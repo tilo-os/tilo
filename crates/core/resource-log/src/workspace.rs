@@ -1,8 +1,8 @@
 //! The workspace log: members, their devices, grants and servers, as resources of the
 //! workspace's own log, and the decisions every device derives from them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -189,47 +189,109 @@ impl Grant {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct MemberInfo {
     roles: BTreeSet<String>,
     acts_for: Option<MemberId>,
 }
 
-/// The workspace's members, devices, grants and servers at a position of its log.
-#[derive(Clone, Debug, Default)]
-pub struct Directory {
-    pub workspace: WorkspaceId,
-    pub root: ResourceId,
-    pub position: Position,
-    members: HashMap<MemberId, MemberInfo>,
-    devices: HashMap<DeviceKey, MemberId>,
-    grants: Vec<Grant>,
-    pub servers: Vec<DeviceKey>,
-    pub replication: usize,
+/// One key's values over the workspace log's positions, oldest first: each with the
+/// position it took effect at, `None` while the key is gone.
+#[derive(Clone, Debug)]
+struct Versions<T>(Vec<(Position, Option<T>)>);
+
+impl<T> Default for Versions<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
 }
 
-impl Directory {
-    pub fn from_state(workspace: WorkspaceId, state: &LogState) -> Self {
-        let mut out = Self {
-            workspace,
-            root: state.log,
-            position: state.position,
-            replication: 2,
-            ..Self::default()
-        };
-        if let Some(root) = state.get(state.log)
-            && let Some(Value::Int(r)) = root.value("replication")
-        {
-            out.replication = usize::try_from(*r).unwrap_or(2).max(1);
+impl<T: PartialEq> Versions<T> {
+    fn at(&self, position: Position) -> Option<&T> {
+        let i = self.0.partition_point(|(p, _)| *p <= position);
+        i.checked_sub(1)
+            .and_then(|i| self.0.get(i))
+            .and_then(|(_, v)| v.as_ref())
+    }
+
+    fn set(&mut self, position: Position, value: Option<T>) {
+        if self.0.last().map(|(_, v)| v) == Some(&value) || (self.0.is_empty() && value.is_none()) {
+            return;
         }
-        for r in state.resources() {
-            if state.is_removed(r.id) || r.resource_type.app != APP {
+        match self.0.last_mut() {
+            Some((p, v)) if *p == position => *v = value,
+            _ => self.0.push((position, value)),
+        }
+    }
+
+    fn truncate_after(&mut self, position: Position) {
+        let keep = self.0.partition_point(|(p, _)| *p <= position);
+        self.0.truncate(keep);
+    }
+}
+
+/// The workspace's members, devices, grants and servers over every position, appended
+/// to as the workspace log moves. A reading at a position ignores what came later, so
+/// readers at older positions stay right while it grows, and its size is the number of
+/// changes, not positions times members.
+#[derive(Debug, Default)]
+struct Tables {
+    members: HashMap<MemberId, Versions<MemberInfo>>,
+    devices: HashMap<DeviceKey, Versions<MemberId>>,
+    grants: HashMap<ResourceId, Versions<Grant>>,
+    /// The grant resources that were ever at a scope.
+    by_scope: HashMap<ResourceId, BTreeSet<ResourceId>>,
+    /// What a member or device resource stands for, to follow its removal.
+    member_of: HashMap<ResourceId, MemberId>,
+    device_of: HashMap<ResourceId, DeviceKey>,
+    servers: Versions<Vec<DeviceKey>>,
+    replication: Versions<usize>,
+    /// The position the tables are complete up to.
+    head: Position,
+}
+
+impl Tables {
+    /// Takes in the resources `ids` of the workspace log as they are in `state`, at
+    /// `position`.
+    fn apply(
+        &mut self,
+        state: &LogState,
+        ids: impl IntoIterator<Item = ResourceId>,
+        position: Position,
+    ) {
+        let mut servers_changed = false;
+        for id in ids {
+            let resource = state.get(id).filter(|r| r.resource_type.app == APP);
+            let live = resource.filter(|_| !state.is_removed(id));
+            if id == state.log {
+                servers_changed = true;
+                let replication = live
+                    .and_then(|r| r.value("replication"))
+                    .and_then(|v| {
+                        if let Value::Int(n) = v {
+                            usize::try_from(*n).ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(2)
+                    .max(1);
+                self.replication.set(position, Some(replication));
                 continue;
             }
+            let Some(r) = resource else { continue };
             match r.resource_type.name.as_str() {
                 "member" => {
-                    if let Some(identity) = r.value("identity").and_then(Value::as_member) {
-                        let roles = r
+                    let Some(identity) = r
+                        .value("identity")
+                        .and_then(Value::as_member)
+                        .or_else(|| self.member_of.get(&id).copied())
+                    else {
+                        continue;
+                    };
+                    self.member_of.insert(id, identity);
+                    let info = live.map(|r| MemberInfo {
+                        roles: r
                             .field("roles")
                             .and_then(Field::set)
                             .map(|s| {
@@ -238,59 +300,209 @@ impl Directory {
                                     .map(str::to_owned)
                                     .collect()
                             })
-                            .unwrap_or_default();
-                        let acts_for = r.value("acts_for").and_then(Value::as_member);
-                        out.members.insert(identity, MemberInfo { roles, acts_for });
-                    }
+                            .unwrap_or_default(),
+                        acts_for: r.value("acts_for").and_then(Value::as_member),
+                    });
+                    self.members
+                        .entry(identity)
+                        .or_default()
+                        .set(position, info);
+                }
+                "device" => {
+                    let Some(key) = r
+                        .value("key")
+                        .and_then(device_key)
+                        .or_else(|| self.device_of.get(&id).copied())
+                    else {
+                        continue;
+                    };
+                    self.device_of.insert(id, key);
+                    let member = live.and_then(|r| r.value("member").and_then(Value::as_member));
+                    self.devices.entry(key).or_default().set(position, member);
                 }
                 "grant" => {
-                    if let Some(g) = Grant::from_resource(r) {
-                        out.grants.push(g);
+                    let grant = live.and_then(Grant::from_resource);
+                    if let Some(g) = &grant {
+                        self.by_scope.entry(g.scope).or_default().insert(id);
                     }
+                    self.grants.entry(id).or_default().set(position, grant);
                 }
+                "server" => servers_changed = true,
                 _ => {}
             }
         }
-        for r in state.resources() {
-            if state.is_removed(r.id) || r.resource_type != device_type() {
-                continue;
-            }
-            if let (Some(key), Some(member)) = (
-                r.value("key").and_then(device_key),
-                r.value("member").and_then(Value::as_member),
-            ) && out.members.contains_key(&member)
-            {
-                out.devices.insert(key, member);
-            }
+        if servers_changed {
+            let list = state
+                .children(state.log, "servers", 0, usize::MAX)
+                .into_iter()
+                .filter(|id| !state.is_removed(*id))
+                .filter_map(|id| state.get(id)?.value("device").and_then(device_key))
+                .collect();
+            self.servers.set(position, Some(list));
         }
-        out.servers = state
-            .children(state.log, "servers", 0, usize::MAX)
-            .into_iter()
-            .filter_map(|id| state.get(id)?.value("device").and_then(device_key))
-            .collect();
-        out
+        self.head = self.head.max(position);
+    }
+
+    /// Forgets what was taken in after `position`: entries taken back.
+    fn truncate_after(&mut self, position: Position) {
+        if self.head <= position {
+            return;
+        }
+        self.members
+            .values_mut()
+            .for_each(|v| v.truncate_after(position));
+        self.devices
+            .values_mut()
+            .for_each(|v| v.truncate_after(position));
+        self.grants
+            .values_mut()
+            .for_each(|v| v.truncate_after(position));
+        self.servers.truncate_after(position);
+        self.replication.truncate_after(position);
+        self.head = position;
+    }
+}
+
+/// The tables of a workspace log, shared between the log, which appends to them, and
+/// every reading of them.
+#[derive(Clone, Debug, Default)]
+pub struct Timeline(Arc<RwLock<Tables>>);
+
+impl Timeline {
+    /// The tables of a workspace log's state as it is.
+    pub fn of(state: &LogState) -> Self {
+        let t = Self::default();
+        t.rebuild(state);
+        t
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Tables> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, Tables> {
+        self.0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Takes in what one entry at `position` changed.
+    pub fn advance(&self, state: &LogState, touched: &BTreeSet<ResourceId>, position: Position) {
+        self.write().apply(state, touched.iter().copied(), position);
+    }
+
+    /// Takes in every resource of the state at its position.
+    pub fn rebuild(&self, state: &LogState) {
+        let mut t = self.write();
+        *t = Tables::default();
+        t.apply(
+            state,
+            std::iter::once(state.log).chain(state.ids()),
+            state.position,
+        );
+    }
+
+    pub fn truncate_after(&self, position: Position) {
+        self.write().truncate_after(position);
+    }
+
+    pub fn head(&self) -> Position {
+        self.read().head
+    }
+
+    /// The directory at `position`.
+    pub fn at(&self, workspace: WorkspaceId, root: ResourceId, position: Position) -> Directory {
+        Directory {
+            workspace,
+            root,
+            position,
+            timeline: self.clone(),
+        }
+    }
+}
+
+/// The workspace's members, devices, grants and servers at a position of its log.
+#[derive(Clone, Debug, Default)]
+pub struct Directory {
+    pub workspace: WorkspaceId,
+    pub root: ResourceId,
+    pub position: Position,
+    timeline: Timeline,
+}
+
+impl Directory {
+    /// The directory of a workspace log's state as it is, on its own.
+    pub fn from_state(workspace: WorkspaceId, state: &LogState) -> Self {
+        Timeline::of(state).at(workspace, state.log, state.position)
     }
 
     pub fn is_member(&self, member: MemberId) -> bool {
-        self.members.contains_key(&member)
+        self.timeline
+            .read()
+            .members
+            .get(&member)
+            .and_then(|v| v.at(self.position))
+            .is_some()
     }
 
-    /// The member a device writes for, if it is certified.
+    /// The member a device writes for, if it is certified and its member is one.
     pub fn device_member(&self, device: DeviceKey) -> Option<MemberId> {
-        self.devices.get(&device).copied()
+        let t = self.timeline.read();
+        let member = *t.devices.get(&device)?.at(self.position)?;
+        t.members.get(&member)?.at(self.position).map(|_| member)
     }
 
     /// The person an agent acts for.
     pub fn acts_for(&self, member: MemberId) -> Option<MemberId> {
-        self.members.get(&member)?.acts_for
+        self.timeline
+            .read()
+            .members
+            .get(&member)?
+            .at(self.position)?
+            .acts_for
+    }
+
+    pub fn servers(&self) -> Vec<DeviceKey> {
+        self.timeline
+            .read()
+            .servers
+            .at(self.position)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn replication(&self) -> usize {
+        self.timeline
+            .read()
+            .replication
+            .at(self.position)
+            .copied()
+            .unwrap_or(2)
     }
 
     pub fn is_server(&self, device: DeviceKey) -> bool {
-        self.servers.contains(&device)
+        self.timeline
+            .read()
+            .servers
+            .at(self.position)
+            .is_some_and(|s| s.contains(&device))
+    }
+
+    /// The number of members, for measurements.
+    pub fn member_count(&self) -> usize {
+        self.timeline
+            .read()
+            .members
+            .values()
+            .filter(|v| v.at(self.position).is_some())
+            .count()
     }
 
     /// What the grants decide for `member` invoking `action` on a resource whose ids from
-    /// the workspace's root down to itself are `chain`.
+    /// the workspace's root down to itself are `chain`. Only grants on the chain are
+    /// looked at, so the cost does not grow with the workspace's other grants.
     pub fn decide(
         &self,
         member: MemberId,
@@ -298,7 +510,9 @@ impl Directory {
         resource_type: &ResourceType,
         action: &str,
     ) -> Effect {
-        let Some(info) = self.members.get(&member) else {
+        let t = self.timeline.read();
+        let Some(info) = t.members.get(&member).and_then(|v| v.at(self.position)) else {
+            drop(t);
             return Effect::Deny;
         };
         let Some(last) = chain.len().checked_sub(1) else {
@@ -306,49 +520,48 @@ impl Directory {
         };
         // (depth of the scope, type named, action named, the member's own, effect)
         let mut best: Option<(usize, bool, bool, bool, Effect)> = None;
-        for g in &self.grants {
-            let own = match &g.who {
-                Grantee::Member(m) => {
-                    if *m != member {
-                        continue;
-                    }
-                    true
+        for (at, scope) in chain.iter().enumerate() {
+            let Some(ids) = t.by_scope.get(scope) else {
+                continue;
+            };
+            for g in ids
+                .iter()
+                .filter_map(|id| t.grants.get(id)?.at(self.position))
+            {
+                if g.scope != *scope {
+                    continue;
                 }
-                Grantee::Role(role) => {
-                    if !info.roles.contains(role) {
-                        continue;
-                    }
-                    false
+                let own = match &g.who {
+                    Grantee::Member(m) if *m == member => true,
+                    Grantee::Role(role) if info.roles.contains(role) => false,
+                    _ => continue,
+                };
+                let reaches = match g.depth {
+                    Depth::Itself => at == last,
+                    Depth::Children => at.saturating_add(1) == last,
+                    Depth::Subtree => true,
+                };
+                if !reaches
+                    || g.resource_type
+                        .as_ref()
+                        .is_some_and(|ty| ty != resource_type)
+                    || g.action.as_deref().is_some_and(|a| a != action)
+                {
+                    continue;
                 }
-            };
-            let Some(at) = chain.iter().rposition(|id| *id == g.scope) else {
-                continue;
-            };
-            let reaches = match g.depth {
-                Depth::Itself => at == last,
-                Depth::Children => at.saturating_add(1) == last,
-                Depth::Subtree => true,
-            };
-            if !reaches {
-                continue;
-            }
-            if g.resource_type.as_ref().is_some_and(|t| t != resource_type) {
-                continue;
-            }
-            if g.action.as_deref().is_some_and(|a| a != action) {
-                continue;
-            }
-            let rank = (
-                at,
-                g.resource_type.is_some(),
-                g.action.is_some(),
-                own,
-                g.effect,
-            );
-            if best.as_ref().is_none_or(|b| rank > *b) {
-                best = Some(rank);
+                let rank = (
+                    at,
+                    g.resource_type.is_some(),
+                    g.action.is_some(),
+                    own,
+                    g.effect,
+                );
+                if best.as_ref().is_none_or(|b| rank > *b) {
+                    best = Some(rank);
+                }
             }
         }
+        drop(t);
         best.map_or(Effect::Deny, |b| b.4)
     }
 
@@ -372,18 +585,18 @@ impl Directory {
     /// The first is its origin unless an epoch certificate moved it.
     pub fn placement(&self, log: LogId) -> Vec<DeviceKey> {
         let mut scored: Vec<(Hash, DeviceKey)> = self
-            .servers
-            .iter()
+            .servers()
+            .into_iter()
             .map(|s| {
                 let mut bytes = log.0.to_vec();
                 bytes.extend_from_slice(&s.0);
-                (Hash::of("tilo resource-log placement", &bytes), *s)
+                (Hash::of("tilo resource-log placement", &bytes), s)
             })
             .collect();
         scored.sort_by_key(|s| std::cmp::Reverse(s.0));
         scored
             .into_iter()
-            .take(self.replication)
+            .take(self.replication())
             .map(|(_, s)| s)
             .collect()
     }
@@ -394,40 +607,52 @@ fn device_key(value: &Value) -> Option<DeviceKey> {
     Some(DeviceKey(bytes))
 }
 
-/// The workspace log's directories at every position since this device started keeping
-/// it, so a batch is checked against the grants at its stamp.
+/// The workspace log's directory at every position from where this device started
+/// keeping it to its ordered head, so a batch is checked against the grants at its
+/// stamp. It reads the workspace log's own timeline.
 #[derive(Clone, Debug, Default)]
 pub struct Directories {
-    by_position: BTreeMap<Position, Arc<Directory>>,
+    workspace: WorkspaceId,
+    root: ResourceId,
+    timeline: Option<Timeline>,
+    first: Position,
+    head: Position,
 }
 
 impl Directories {
+    /// The directory at `position`, when this device has the workspace log that far.
     pub fn at(&self, position: Position) -> Option<Arc<Directory>> {
-        self.by_position
-            .range(..=position)
-            .next_back()
-            .map(|(_, d)| Arc::clone(d))
+        let timeline = self.timeline.as_ref()?;
+        // Before where this device's copy starts it knows only the grants from there on.
+        (position <= self.head)
+            .then(|| Arc::new(timeline.at(self.workspace, self.root, position.max(self.first))))
     }
 
     pub fn latest(&self) -> Option<Arc<Directory>> {
-        self.by_position.values().next_back().cloned()
+        self.at(self.head)
     }
 
-    pub fn record(&mut self, directory: Directory) {
-        self.by_position
-            .insert(directory.position, Arc::new(directory));
-    }
-
-    /// Forgets directories older than `position`, keeping the one in force there.
-    pub fn prune(&mut self, position: Position) {
-        let keep = self
-            .by_position
-            .range(..=position)
-            .next_back()
-            .map(|(p, _)| *p);
-        if let Some(keep) = keep {
-            self.by_position = self.by_position.split_off(&keep);
+    /// Follows the workspace log's timeline, ordered up to `head`.
+    pub fn follow(
+        &mut self,
+        workspace: WorkspaceId,
+        root: ResourceId,
+        timeline: &Timeline,
+        first: Position,
+        head: Position,
+    ) {
+        if self.timeline.is_none() {
+            self.first = first;
         }
+        self.workspace = workspace;
+        self.root = root;
+        self.timeline = Some(timeline.clone());
+        self.head = head;
+    }
+
+    /// The position this device has the workspace log to.
+    pub fn head(&self) -> Position {
+        self.head
     }
 }
 

@@ -170,6 +170,12 @@ impl LogState {
         self.resources.insert(resource.id, resource);
     }
 
+    /// A resource's fields, to change in place. Fields are not indexed, so this keeps
+    /// the indexes; character lamports are the caller's to note.
+    pub(crate) fn fields_mut(&mut self, id: ResourceId) -> Option<&mut BTreeMap<String, Field>> {
+        self.resources.get_mut(&id).map(|r| &mut r.fields)
+    }
+
     /// Records that a resource changed at `position`, in place.
     pub fn mark_changed(&mut self, id: ResourceId, position: Position) {
         if let Some(r) = self.resources.get_mut(&id) {

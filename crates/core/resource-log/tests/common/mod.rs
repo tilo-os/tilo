@@ -375,12 +375,12 @@ pub fn text_of(node: &Node, log: LogId, id: ResourceId, field: &str) -> String {
 
 /// The edit that types `s` at visible index `at` of a text field, as a device sees it.
 pub fn type_at(node: &Node, log: LogId, id: ResourceId, field: &str, at: usize, s: &str) -> Edit {
-    let text = node
-        .resource(log, id)
-        .and_then(|r| r.text(field))
-        .cloned()
-        .unwrap_or_default();
-    let after = if at == 0 { None } else { text.id_at(at - 1) };
+    let text = node.resource(log, id).and_then(|r| r.text(field));
+    let after = if at == 0 {
+        None
+    } else {
+        text.and_then(|t| t.id_at(at - 1))
+    };
     Edit::Splice {
         field: field.to_owned(),
         after,

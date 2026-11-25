@@ -16,6 +16,7 @@ name = "it"
 path = "tests/it.rs"
 
 [dependencies]
+bao-tree = { workspace = true, features = ["serde"] }
 blake3.workspace = true
 ed25519-dalek.workspace = true
 postcard = { workspace = true, features = ["alloc", "use-std"] }

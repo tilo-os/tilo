@@ -12,7 +12,7 @@ use crate::entry::{Body, Entry, EntryHead, Sealer};
 use crate::id::{DeviceKey, Hash, LogId, MemberId, Position, ResourceId, Signer, WorkspaceId};
 use crate::state::{LogState, Resource};
 use crate::value::Value;
-use crate::workspace::{Directories, Directory, Effect, WithWorkspace};
+use crate::workspace::{Directories, Directory, Effect, Timeline, WithWorkspace};
 
 /// What a device keeps of a log.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
@@ -166,6 +166,12 @@ pub struct Log {
     /// This device's own entries since the last trim, by position, to send again if a new
     /// origin did not have them.
     own: Vec<(Position, Entry)>,
+    /// In the workspace log, its members, devices, grants and servers over its positions,
+    /// advanced by each entry's touched resources so no entry rebuilds them.
+    timeline: Option<Timeline>,
+    /// The position the timeline starts at: 0 when it was built entry by entry, else the
+    /// position of the state it was rebuilt from.
+    timeline_from: Position,
 }
 
 impl Log {
@@ -183,6 +189,39 @@ impl Log {
             open_grants: 0,
             epochs: Vec::new(),
             own: Vec::new(),
+            timeline: workspace_log.then(Timeline::default),
+            timeline_from: 0,
+        }
+    }
+
+    /// The workspace log's timeline, and the position it starts at.
+    pub fn timeline(&self) -> Option<(&Timeline, Position)> {
+        self.timeline.as_ref().map(|t| (t, self.timeline_from))
+    }
+
+    /// The workspace log's directory just before `position`.
+    fn own_directory(&self, workspace: WorkspaceId, position: Position) -> Option<Directory> {
+        self.timeline
+            .as_ref()
+            .map(|t| t.at(workspace, self.id, position.saturating_sub(1)))
+    }
+
+    fn advance_timeline(&self, touched: &BTreeSet<ResourceId>, position: Position) {
+        if let Some(t) = &self.timeline {
+            t.advance(&self.state, touched, position);
+        }
+    }
+
+    fn cut_timeline(&self, after: Position) {
+        if let Some(t) = &self.timeline {
+            t.truncate_after(after);
+        }
+    }
+
+    fn rebuild_timeline(&mut self) {
+        if let Some(t) = &self.timeline {
+            t.rebuild(&self.state);
+            self.timeline_from = self.state.position;
         }
     }
 
@@ -294,8 +333,11 @@ impl Log {
         let genesis = self.is_genesis(position);
         // The workspace log checks itself: a device writing to it checks against its own
         // copy, including entries of its own not yet ordered.
-        let own = (self.checks_itself && !genesis)
-            .then(|| Directory::from_state(env.workspace, &self.state));
+        let own = if genesis {
+            None
+        } else {
+            self.own_directory(env.workspace, position)
+        };
         let directory = own.as_ref().or(directory);
         if !genesis {
             let directory = directory.ok_or_else(|| {
@@ -344,6 +386,7 @@ impl Log {
             applied.undo(&mut self.state);
             return refuse("a workspace's first entry makes its founder a member with this device");
         }
+        self.advance_timeline(&applied.touched, position);
         body.touches = touches;
         self.next_seq = seq.saturating_add(1);
         let head = EntryHead {
@@ -380,11 +423,15 @@ impl Log {
     }
 
     fn unapply_pending(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
         for p in self.pending.iter_mut().rev() {
             if let Some(applied) = p.applied.take() {
                 applied.undo(&mut self.state);
             }
         }
+        self.cut_timeline(self.head.position.saturating_add(self.open.len() as u64));
     }
 
     /// Runs this device's pending entries again on top of the order. Entries now refused
@@ -437,13 +484,12 @@ impl Log {
             return refuse("the entry is for another workspace");
         }
         let genesis = self.is_genesis(position);
-        let own_directory;
-        let directory = if self.checks_itself && !genesis {
-            own_directory = Directory::from_state(env.workspace, &self.state);
-            Some(&own_directory)
+        let own = if genesis {
+            None
         } else {
-            directory
+            self.own_directory(env.workspace, position)
         };
+        let directory = own.as_ref().or(directory);
         if !genesis {
             let directory =
                 directory.ok_or_else(|| ApplyError::Refused("no directory".to_owned()))?;
@@ -501,6 +547,7 @@ impl Log {
             applied.undo(&mut self.state);
             return refuse("a workspace's first entry makes its founder a member with this device");
         }
+        self.advance_timeline(&applied.touched, position);
         Ok(applied)
     }
 
@@ -845,6 +892,8 @@ impl Log {
             self.head = head;
         }
         self.state.position = self.head.position;
+        // Resources from elsewhere carry no entries to advance by.
+        self.rebuild_timeline();
         let latest = directories.latest();
         self.reapply_pending(latest.as_deref(), env);
     }
@@ -878,6 +927,7 @@ impl Log {
         log.state.position = checkpoint.head.position;
         log.head = checkpoint.head;
         log.next_seq = checkpoint.next_seq;
+        log.rebuild_timeline();
         log
     }
 

@@ -121,9 +121,20 @@ decides which of two crossing moves comes last, and that one is refused on every
 device. Removing a resource marks it removed with all it holds; restoring brings
 all of it back.
 
-**Blobs.** A blob field holds `(hash, length)`; the bytes are fetched from any
-device that has them, by verified range (BLAKE3 streaming, iroh-blobs). A device
-that keeps a resource pins the blobs it names; a blob nothing pins is dropped.
+**Blobs.** A blob field holds `(hash, length)`, the hash being the plain BLAKE3
+hash of the bytes. The bytes never enter the log. They move as verified ranges in
+the format iroh-blobs uses: the bytes of whole 16 KiB groups plus the inner hashes
+that prove them, 0.4 % more than the bytes. A receiver checks each group against the
+hash before it counts as held, so a device can take any range from any device that
+has it. On disk a blob is its bytes, its tree of inner hashes, and, for a blob held
+in part, the list of ranges held. Adding a file reads it once, copying and hashing
+in the same pass.
+
+A server that orders or stores an entry naming a blob it lacks fetches it from the
+device that sent the entry. A device reading part of a large file fetches that part
+from the servers placing the log, the next server when one does not answer. Blobs
+are served only to the workspace's devices. A device that keeps a resource pins the
+blobs it names; a blob nothing pins is dropped.
 
 A verb is app code. It reads and writes through the same field edits, so
 everything it does is one of the rows above. Its type's `check` runs after it on
@@ -230,6 +241,13 @@ One bad entry is refused on its own; the log stays readable.
 - **The workspace log checks itself.** Its first entry, by the founding member's
   device, makes the founder a member with every grant. Every later entry is checked
   against the workspace log's own state before it.
+- **The directory over time.** A device keeps the workspace's members, devices,
+  grants and servers as one list of versions per key, each with the position it took
+  effect at, and appends to them with the resources each workspace entry touched.
+  Reading at a position ignores later versions, so a batch is checked at its stamp
+  however far the workspace has moved since. The size is the number of changes. A
+  grant is found through its scope, so a check reads only the grants on the
+  resource's own chain, whatever the workspace's other grants.
 
 ## 8. State, history and retention
 
@@ -324,15 +342,23 @@ than what changed, and a long gap replays no entry.
 
 - Entries, batches and state travel as postcard frames, many per message; one
   signature covers a batch or a `State` answer, never each resource.
-- Applying an entry costs its action plus its touched resources. A text splice costs
-  the runs it walks.
+- Applying an entry costs its action plus its touched resources. A text splice
+  changes the text in place and records how to take itself back, so its cost is the
+  runs it walks, not the length of the text.
 - Blob bytes go straight from disk to the network and back through iroh-blobs; the
   log carries only their hashes.
-- Measured on one core, release build, the laptop and three servers simulated in one
-  process with every entry signed and checked: typing 4,400 entries per second end
-  to end, the text staying one run; creating 79,000 resources per second in groups;
-  opening a log of 20,000 paragraphs whole at 114 MB/s; the file store appending at
-  770 MB/s and reading back at 400 MB/s.
+- Measured on one core, release build, every device and server simulated in one
+  process with every entry signed and checked:
+  - typing 4,400 entries per second end to end through three servers, the text
+    staying one run, and 3,800 per second into a text of a million characters;
+  - creating 60,000 to 79,000 resources per second in groups;
+  - opening a log of 20,000 paragraphs whole at 114 MB/s;
+  - the file store appending at 770 MB/s and reading back at 400 MB/s;
+  - adding a 1 GiB file at 750 MB/s (copy, hash, sync), and moving it between two
+    devices at 685 MB/s with both ends checking;
+  - a workspace of 10,000 members, 10,050 grants and 5,000 logs on 20 servers: a
+    grant check takes 125 ns, opening a document costs 716 bytes as it does with
+    1,000 members, and origins spread 217 to 281 logs per server.
 
 ## 11. Opening a file
 

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{DeviceKey, Hash, LogId, Position, ResourceId};
 use crate::state::{Field, LogState, Placement, Resource, ResourceType};
-use crate::text::{CharId, CharSpan, Text, TextError};
+use crate::text::{CharId, CharSpan, Text};
 use crate::value::{OrderKey, Value};
 
 /// A built-in edit. The platform applies these; app code changes resources only through
@@ -183,7 +183,60 @@ pub struct Tx<'a> {
     made: u32,
     next_lamport: u64,
     touched: BTreeSet<ResourceId>,
-    saved: Vec<(ResourceId, Option<Resource>)>,
+    /// Resources saved whole this action; changes to them need no other record.
+    whole: BTreeSet<ResourceId>,
+    saved: Vec<Undo>,
+}
+
+/// How to take back one change.
+#[derive(Debug)]
+pub enum Undo {
+    /// The resource as it was, or `None` when it did not exist.
+    Whole(ResourceId, Option<Resource>),
+    /// A splice into a text field, taken back by its inverse so a long text is never
+    /// copied for an edit.
+    Splice {
+        id: ResourceId,
+        field: String,
+        inserted: Option<(CharId, u64)>,
+        deleted: Vec<CharSpan>,
+        /// The field did not exist before the splice.
+        new_field: bool,
+        changed: Position,
+    },
+}
+
+impl Undo {
+    fn apply(self, state: &mut LogState) {
+        match self {
+            Self::Whole(_, Some(r)) => state.put(r),
+            Self::Whole(id, None) => {
+                state.forget(id);
+            }
+            Self::Splice {
+                id,
+                field,
+                inserted,
+                deleted,
+                new_field,
+                changed,
+            } => {
+                if let Some(fields) = state.fields_mut(id) {
+                    if new_field {
+                        fields.remove(&field);
+                    } else if let Some(Field::Text(t)) = fields.get_mut(&field) {
+                        if let Some((first, len)) = inserted {
+                            t.uninsert(first, len);
+                        }
+                        for span in deleted {
+                            t.undelete(span);
+                        }
+                    }
+                }
+                state.mark_changed(id, changed);
+            }
+        }
+    }
 }
 
 impl<'a> Tx<'a> {
@@ -195,6 +248,7 @@ impl<'a> Tx<'a> {
             made: 0,
             next_lamport: ctx.lamport,
             touched: BTreeSet::new(),
+            whole: BTreeSet::new(),
             saved: Vec::new(),
         }
     }
@@ -240,8 +294,10 @@ impl<'a> Tx<'a> {
     }
 
     fn save(&mut self, id: ResourceId) {
-        if self.touched.insert(id) {
-            self.saved.push((id, self.state.get(id).cloned()));
+        self.touched.insert(id);
+        if self.whole.insert(id) {
+            self.saved
+                .push(Undo::Whole(id, self.state.get(id).cloned()));
         }
     }
 
@@ -382,25 +438,52 @@ impl<'a> Tx<'a> {
             device: self.ctx.device,
         };
         let count = text.chars().count() as u64;
-        self.update(target, |r| {
-            let mut t = match r.fields.remove(field) {
-                None => Text::default(),
-                Some(Field::Text(t)) => t,
-                Some(other) => {
-                    r.fields.insert(field.to_owned(), other);
-                    return refuse(format!("{field} is not text"));
-                }
-            };
-            for span in delete {
-                t.delete(*span);
+        let changed = self.live(target)?.changed;
+        let covered = self.whole.contains(&target);
+        let Some(fields) = self.state.fields_mut(target) else {
+            return refuse(format!("no resource {target:?}"));
+        };
+        let new_field = !fields.contains_key(field);
+        let Field::Text(t) = fields
+            .entry(field.to_owned())
+            .or_insert_with(|| Field::Text(Text::default()))
+        else {
+            return refuse(format!("{field} is not text"));
+        };
+        // Check the anchor before changing anything, so a refused splice leaves the text.
+        if let Some(anchor) = after
+            && !t.contains(anchor)
+        {
+            if new_field {
+                fields.remove(field);
             }
-            let inserted = t.insert(after, first, text);
-            r.fields.insert(field.to_owned(), Field::Text(t));
-            inserted.or_else(|e| match e {
-                TextError::UnknownAnchor => refuse("the text has no character the edit follows"),
-                TextError::DuplicateId => refuse("the edit's characters are already in the text"),
-            })
-        })?;
+            return refuse("the text has no character the edit follows");
+        }
+        if !text.is_empty() && t.contains(first) {
+            return refuse("the edit's characters are already in the text");
+        }
+        let mut deleted = Vec::new();
+        for span in delete {
+            deleted.extend(t.delete(*span));
+        }
+        if t.insert(after, first, text).is_err() {
+            // Unreachable after the checks above; take the deletion back to stay whole.
+            for span in deleted {
+                t.undelete(span);
+            }
+            return refuse("the text has no character the edit follows");
+        }
+        self.touched.insert(target);
+        if !covered {
+            self.saved.push(Undo::Splice {
+                id: target,
+                field: field.to_owned(),
+                inserted: (count > 0).then_some((first, count)),
+                deleted,
+                new_field,
+                changed,
+            });
+        }
         self.next_lamport = self.next_lamport.saturating_add(count);
         Ok(())
     }
@@ -454,13 +537,8 @@ impl<'a> Tx<'a> {
     /// Takes back everything this action changed.
     pub fn rollback(self) {
         let Self { state, saved, .. } = self;
-        for (id, before) in saved.into_iter().rev() {
-            match before {
-                Some(r) => state.put(r),
-                None => {
-                    state.forget(id);
-                }
-            }
+        for undo in saved.into_iter().rev() {
+            undo.apply(state);
         }
     }
 
@@ -490,19 +568,14 @@ impl<'a> Tx<'a> {
 #[derive(Debug, Default)]
 pub struct Committed {
     pub touched: BTreeSet<ResourceId>,
-    pub undo: Vec<(ResourceId, Option<Resource>)>,
+    pub undo: Vec<Undo>,
 }
 
 impl Committed {
     /// Restores what the action changed.
     pub fn undo(self, state: &mut LogState) {
-        for (id, before) in self.undo.into_iter().rev() {
-            match before {
-                Some(r) => state.put(r),
-                None => {
-                    state.forget(id);
-                }
-            }
+        for undo in self.undo.into_iter().rev() {
+            undo.apply(state);
         }
     }
 }

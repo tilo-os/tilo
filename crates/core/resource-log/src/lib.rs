@@ -15,6 +15,7 @@
 
 pub mod action;
 pub mod batch;
+pub mod blobs;
 pub mod entry;
 pub mod id;
 pub mod log;

@@ -25,10 +25,10 @@ fn a_workspace_starts_with_its_founder_and_every_server_knows_it() {
     let w = World::new(6, 2);
     for s in &w.servers {
         let d = w.net.get(*s).directory().expect("directory");
-        assert_eq!(d.servers.len(), 6);
+        assert_eq!(d.servers().len(), 6);
         assert_eq!(d.device_member(w.laptop), Some(w.founder.identity.member()));
         assert!(
-            d.servers
+            d.servers()
                 .iter()
                 .all(|s| d.device_member(*s) == Some(w.founder.identity.member()))
         );

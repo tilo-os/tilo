@@ -8,6 +8,7 @@ use crate::entry::Entry;
 use crate::id::{DeviceKey, Hash, LogId, Position, ResourceId, Signature};
 use crate::log::{Covers, Keeps};
 use crate::state::Resource;
+use crate::value::BlobRef;
 
 /// Which resources of a log a `Fetch` asks for.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
@@ -92,6 +93,22 @@ pub enum Message {
         cursor: u64,
         logs: Vec<(LogId, Position)>,
     },
+    /// Asks for ranges of a blob, as range boundaries in 1 KiB chunks.
+    BlobGet {
+        blob: BlobRef,
+        ranges: Vec<u64>,
+    },
+    /// Ranges of a blob with the hashes that prove them.
+    BlobData {
+        blob: BlobRef,
+        ranges: Vec<u64>,
+        encoded: Vec<u8>,
+    },
+    /// The answering device does not hold these ranges.
+    BlobMissing {
+        blob: BlobRef,
+        ranges: Vec<u64>,
+    },
 }
 
 impl Message {
@@ -117,7 +134,11 @@ impl Message {
             | Self::History { log, .. }
             | Self::HistoryAnswer { log, .. } => Some(*log),
             Self::Epoch { cert } => Some(cert.log),
-            Self::Feed { .. } | Self::FeedAnswer { .. } => None,
+            Self::Feed { .. }
+            | Self::FeedAnswer { .. }
+            | Self::BlobGet { .. }
+            | Self::BlobData { .. }
+            | Self::BlobMissing { .. } => None,
         }
     }
 }

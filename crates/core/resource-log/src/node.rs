@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::action::{ApplyError, Apps};
 use crate::batch::{Batch, EpochCertificate, Head, sign_state, state_signed};
+use crate::blobs::{self, BlobError, BlobStore, boundaries, from_boundaries};
 use crate::entry::{Body, Entry, Sealer};
 use crate::id::{
     DeviceKey, Hash, LogId, MemberId, Position, ResourceId, Signature, Signer, WorkspaceId,
@@ -14,7 +15,32 @@ use crate::log::{Covers, Env, Invocation, Keeps, Log, LogError, Outcome};
 use crate::state::Resource;
 use crate::store::Store;
 use crate::sync::{Message, Want, resources_hash};
+use crate::value::BlobRef;
 use crate::workspace::{Directories, Directory};
+use bao_tree::{ChunkNum, ChunkRanges};
+
+/// Splits ranges into pieces of at most `BLOB_PIECE` chunks.
+fn pieces(ranges: &ChunkRanges) -> Vec<ChunkRanges> {
+    let mut out = Vec::new();
+    for pair in ranges.boundaries().chunks(2) {
+        let (start, end) = match pair {
+            [s, e] => (s.0, e.0),
+            [s] => (s.0, u64::MAX),
+            _ => continue,
+        };
+        let mut at = start;
+        while at < end {
+            let next = at.saturating_add(BLOB_PIECE).min(end);
+            out.push(ChunkRanges::from(ChunkNum(at)..ChunkNum(next)));
+            at = next;
+        }
+    }
+    out
+}
+
+/// A blob travels in pieces of this many 1 KiB chunks (4 MiB), each its own message,
+/// so a large file streams and a lost piece costs one piece.
+const BLOB_PIECE: u64 = 4096;
 
 /// Below this many entries a follower catching up gets the entries; above, the resources
 /// that changed.
@@ -51,6 +77,7 @@ pub struct Counters {
     pub entries_applied: u64,
     pub entries_skipped: u64,
     pub resources_received: u64,
+    pub blob_bytes_received: u64,
 }
 
 /// The engine every device runs.
@@ -74,6 +101,10 @@ pub struct Node {
     feed_cursor: BTreeMap<DeviceKey, u64>,
     pub counters: Counters,
     pub server: Option<ServerPart>,
+    /// The blobs this device keeps, when it keeps any.
+    pub blobs: Option<BlobStore>,
+    /// For each blob being fetched, the devices still to ask after the current one.
+    blob_sources: HashMap<Hash, (BlobRef, Vec<DeviceKey>)>,
 }
 
 /// What a server keeps beyond a device.
@@ -108,7 +139,16 @@ impl Node {
             feed_cursor: BTreeMap::new(),
             counters: Counters::default(),
             server: None,
+            blobs: None,
+            blob_sources: HashMap::new(),
         }
+    }
+
+    /// Gives this device a blob store.
+    #[must_use]
+    pub fn with_blobs(mut self, store: BlobStore) -> Self {
+        self.blobs = Some(store);
+        self
     }
 
     /// A server: a device that orders the logs placed on it and keeps all of their history
@@ -375,7 +415,167 @@ impl Node {
             }
             Message::Feed { since } => self.on_feed(from, since),
             Message::FeedAnswer { cursor, logs } => self.on_feed_answer(from, cursor, logs),
+            Message::BlobGet { blob, ranges } => {
+                self.on_blob_get(from, blob, &from_boundaries(&ranges));
+            }
+            Message::BlobData {
+                blob,
+                ranges,
+                encoded,
+            } => self.on_blob_data(from, blob, &from_boundaries(&ranges), &encoded),
+            Message::BlobMissing { blob, ranges } => {
+                self.on_blob_missing(blob, &from_boundaries(&ranges));
+            }
         }
+    }
+
+    // ----- blobs -----
+
+    /// Adds bytes to this device's blob store, to name in a field.
+    pub fn add_blob(&mut self, data: impl std::io::Read, len: u64) -> Result<BlobRef, BlobError> {
+        self.blobs
+            .as_mut()
+            .ok_or(BlobError::Missing)?
+            .add(data, len)
+    }
+
+    /// Fetches `range` of a blob a resource of `log` names, from the servers placing the
+    /// log, the log's reader first. Ranges this device holds are not asked for.
+    pub fn fetch_blob(&mut self, log: LogId, blob: BlobRef, range: std::ops::Range<u64>) {
+        let Some(store) = &self.blobs else { return };
+        let missing = store.missing(blob, range);
+        if missing.is_empty() {
+            return;
+        }
+        let me = self.key();
+        let mut sources: Vec<DeviceKey> = self.reader_for(log).into_iter().collect();
+        for s in self.placement(log) {
+            if s != me && !sources.contains(&s) {
+                sources.push(s);
+            }
+        }
+        sources.reverse();
+        let Some(first) = sources.pop() else { return };
+        self.blob_sources.insert(blob.hash, (blob, sources));
+        self.request_blob(first, blob, &missing);
+    }
+
+    /// Asks the next device for what is still missing of every blob being fetched: what a
+    /// device does when a request timed out.
+    pub fn retry_blobs(&mut self) {
+        let Some(store) = &self.blobs else { return };
+        let mut asks = Vec::new();
+        for (blob, sources) in self.blob_sources.values_mut() {
+            let missing = store.missing(*blob, 0..blob.len);
+            if let Some(next) = sources.pop() {
+                asks.push((next, *blob, missing));
+            }
+        }
+        for (to, blob, missing) in asks {
+            self.request_blob(to, blob, &missing);
+        }
+    }
+
+    fn request_blob(&mut self, to: DeviceKey, blob: BlobRef, ranges: &ChunkRanges) {
+        let clipped = ranges.clone() & blobs::all_chunks(blob);
+        for piece in pieces(&clipped) {
+            self.send(
+                to,
+                Message::BlobGet {
+                    blob,
+                    ranges: boundaries(&piece),
+                },
+            );
+        }
+    }
+
+    /// Serves blob ranges to a device of the workspace.
+    fn on_blob_get(&mut self, from: DeviceKey, blob: BlobRef, ranges: &ChunkRanges) {
+        let member = self
+            .directory()
+            .is_some_and(|d| d.device_member(from).is_some() || d.is_server(from));
+        let Some(store) = &self.blobs else { return };
+        if !member {
+            return;
+        }
+        let mut out = Vec::new();
+        let message = match store.encode(blob, ranges, &mut out) {
+            Ok(()) => Message::BlobData {
+                blob,
+                ranges: boundaries(ranges),
+                encoded: out,
+            },
+            Err(_) => Message::BlobMissing {
+                blob,
+                ranges: boundaries(ranges),
+            },
+        };
+        self.send(from, message);
+    }
+
+    fn on_blob_data(
+        &mut self,
+        from: DeviceKey,
+        blob: BlobRef,
+        ranges: &ChunkRanges,
+        encoded: &[u8],
+    ) {
+        let Some(store) = &mut self.blobs else { return };
+        self.counters.blob_bytes_received = self
+            .counters
+            .blob_bytes_received
+            .saturating_add(encoded.len() as u64);
+        if let Err(e) = store.decode(blob, ranges, encoded) {
+            self.rejected.push((
+                ResourceId::default(),
+                from,
+                format!("blob {:?}: {e}", blob.hash),
+            ));
+            self.on_blob_missing(blob, ranges);
+        } else if store.has_all(blob.hash) {
+            self.blob_sources.remove(&blob.hash);
+        }
+    }
+
+    /// Asks the next device for ranges the last one did not have.
+    fn on_blob_missing(&mut self, blob: BlobRef, ranges: &ChunkRanges) {
+        let Some(next) = self
+            .blob_sources
+            .get_mut(&blob.hash)
+            .and_then(|(_, s)| s.pop())
+        else {
+            return;
+        };
+        self.request_blob(next, blob, ranges);
+    }
+
+    /// Fetches, from `from`, the blobs an entry names that this server lacks.
+    fn fetch_named_blobs(&mut self, from: DeviceKey, body: &Body) {
+        let Some(store) = &self.blobs else { return };
+        let mut named = Vec::new();
+        blobs::in_action(&body.action, &body.args, &mut named);
+        let wanted: Vec<(BlobRef, ChunkRanges)> = named
+            .into_iter()
+            .filter(|b| !store.has_all(b.hash))
+            .map(|b| (b, store.missing(b, 0..b.len)))
+            .collect();
+        for (blob, missing) in wanted {
+            self.blob_sources
+                .entry(blob.hash)
+                .or_insert_with(|| (blob, Vec::new()));
+            self.request_blob(from, blob, &missing);
+        }
+    }
+
+    /// The blobs the resources this device keeps name: the ones it must not drop.
+    pub fn pinned_blobs(&self) -> BTreeSet<Hash> {
+        let mut out = Vec::new();
+        for l in self.logs.values() {
+            for r in l.state().resources() {
+                blobs::in_resource(r, &mut out);
+            }
+        }
+        out.into_iter().map(|b| b.hash).collect()
     }
 
     fn on_refused(&mut self, log: LogId, entry: Hash, reason: String) {
@@ -471,15 +671,17 @@ impl Node {
     }
 
     fn record_directory(&mut self) {
-        if let Some(ws) = self.logs.get(&self.me.workspace_log) {
-            let d = Directory::from_state(self.me.workspace, ws.state());
-            if self
-                .directories
-                .latest()
-                .is_none_or(|l| l.position != d.position)
-            {
-                self.directories.record(d);
-            }
+        if let Some(ws) = self.logs.get(&self.me.workspace_log)
+            && let Some((timeline, from)) = ws.timeline()
+        {
+            let head = ws.head().position;
+            self.directories.follow(
+                self.me.workspace,
+                self.me.workspace_log,
+                timeline,
+                from,
+                head,
+            );
         }
     }
 
@@ -561,6 +763,11 @@ impl Node {
                         let full: Vec<Entry> = entries.iter().flatten().cloned().collect();
                         if full.len() == batch.header.entries.len() {
                             self.publish(log_id, &batch, &full);
+                            for e in &full {
+                                if let Some(body) = e.open(self.me.sealer.as_ref()) {
+                                    self.fetch_named_blobs(from, &body);
+                                }
+                            }
                         }
                     }
                     self.after_change(from, log_id);
@@ -599,10 +806,7 @@ impl Node {
     }
 
     fn on_epoch(&mut self, from: DeviceKey, cert: &EpochCertificate) {
-        let servers = self
-            .directory()
-            .map(|d| d.servers.clone())
-            .unwrap_or_default();
+        let servers = self.directory().map(|d| d.servers()).unwrap_or_default();
         let Some(l) = self.logs.get_mut(&cert.log) else {
             return;
         };
@@ -703,6 +907,9 @@ impl Node {
                 let body = e.open(self.me.sealer.as_ref());
                 match l.admit(e, &directory, env) {
                     Ok(position) => {
+                        if let Some(b) = &body {
+                            self.fetch_named_blobs(from, b);
+                        }
                         if let (Some(s), Some(b)) = (&mut self.server, body) {
                             s.touches.insert(id, (b.target, b.touches));
                         }
@@ -820,10 +1027,7 @@ impl Node {
         if l.head().origin != me {
             return;
         }
-        let servers = self
-            .directory()
-            .map(|d| d.servers.clone())
-            .unwrap_or_default();
+        let servers = self.directory().map(|d| d.servers()).unwrap_or_default();
         let head = l.head().position;
         let mut new = Vec::new();
         if let Some(s) = &mut self.server {
@@ -1082,10 +1286,7 @@ impl Node {
     /// Takes over `log` as its origin with a certificate a majority signed, and tells the
     /// followers it knows.
     pub fn take_over(&mut self, cert: &EpochCertificate) -> bool {
-        let servers = self
-            .directory()
-            .map(|d| d.servers.clone())
-            .unwrap_or_default();
+        let servers = self.directory().map(|d| d.servers()).unwrap_or_default();
         let Some(l) = self.logs.get_mut(&cert.log) else {
             return false;
         };

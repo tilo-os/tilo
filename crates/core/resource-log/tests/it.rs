@@ -14,12 +14,16 @@
 )]
 // One test binary instead of one per file; #[path] keeps the files in place.
 
+#[path = "blobs.rs"]
+mod blobs;
 #[path = "common/mod.rs"]
 mod common;
 #[path = "merge.rs"]
 mod merge;
 #[path = "permissions.rs"]
 mod permissions;
+#[path = "scale.rs"]
+mod scale;
 #[path = "servers.rs"]
 mod servers;
 #[path = "sparse.rs"]

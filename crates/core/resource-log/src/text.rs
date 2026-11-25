@@ -88,6 +88,25 @@ impl Run {
     }
 }
 
+/// Appends a run, joining it to the last when it continues it: same device, the next
+/// ids. Joined runs are the same characters in the same order, in fewer runs.
+fn push_joined(out: &mut Vec<Run>, run: Run) {
+    if let Some(last) = out.last_mut()
+        && last.first.device == run.first.device
+        && last.first.lamport.saturating_add(last.len() as u64) == run.first.lamport
+    {
+        if !last.deleted.is_empty() || !run.deleted.is_empty() {
+            last.deleted.resize(last.len(), false);
+            let mut more = run.deleted;
+            more.resize(run.chars.len(), false);
+            last.deleted.extend(more);
+        }
+        last.chars.extend(run.chars);
+        return;
+    }
+    out.push(run);
+}
+
 /// Why a text edit cannot apply.
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
 pub enum TextError {
@@ -192,16 +211,16 @@ impl Text {
     }
 
     /// Marks the characters of `span` deleted. Characters it names that the text does not
-    /// hold are skipped: they belong to an insert this device has not applied.
-    pub fn delete(&mut self, span: CharSpan) {
+    /// hold are skipped: they belong to an insert this device has not applied. Returns the
+    /// spans this changed, the characters that were visible, to take the deletion back.
+    pub fn delete(&mut self, span: CharSpan) -> Vec<CharSpan> {
+        let mut changed: Vec<CharSpan> = Vec::new();
         let mut remaining = span.len;
         let mut at = span.start;
         while remaining > 0 {
-            let Some((r, o)) = self.locate(at) else {
-                return;
-            };
+            let Some((r, o)) = self.locate(at) else { break };
             let Some(cur) = self.runs.get_mut(r) else {
-                return;
+                break;
             };
             if cur.deleted.is_empty() {
                 cur.deleted = vec![false; cur.len()];
@@ -211,12 +230,92 @@ impl Text {
             let end = o
                 .saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
                 .min(cur.len());
+            let first = cur.first;
             if let Some(slice) = cur.deleted.get_mut(o..end) {
-                slice.fill(true);
+                for (k, d) in slice.iter_mut().enumerate() {
+                    if !*d {
+                        *d = true;
+                        let id = first.offset(o.saturating_add(k));
+                        match changed.last_mut() {
+                            Some(last)
+                                if last.start.device == id.device
+                                    && last.start.lamport.saturating_add(last.len)
+                                        == id.lamport =>
+                            {
+                                last.len = last.len.saturating_add(1);
+                            }
+                            _ => changed.push(CharSpan { start: id, len: 1 }),
+                        }
+                    }
+                }
             }
             remaining = remaining.saturating_sub(n);
             at = at.offset(usize::try_from(n).unwrap_or(usize::MAX));
         }
+        changed
+    }
+
+    /// Takes back a deletion: the characters of `span` are visible again.
+    pub fn undelete(&mut self, span: CharSpan) {
+        let mut remaining = span.len;
+        let mut at = span.start;
+        while remaining > 0 {
+            let Some((r, o)) = self.locate(at) else {
+                return;
+            };
+            let Some(cur) = self.runs.get_mut(r) else {
+                return;
+            };
+            let available = cur.len().saturating_sub(o) as u64;
+            let n = remaining.min(available);
+            let end = o
+                .saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
+                .min(cur.len());
+            if let Some(slice) = cur.deleted.get_mut(o..end) {
+                slice.fill(false);
+            }
+            if cur.deleted.iter().all(|d| !*d) {
+                cur.deleted.clear();
+            }
+            remaining = remaining.saturating_sub(n);
+            at = at.offset(usize::try_from(n).unwrap_or(usize::MAX));
+        }
+    }
+
+    /// Takes back an insert: removes the `len` characters from `first` on, wherever runs
+    /// split them since, and joins runs that become neighbours in id order again.
+    pub fn uninsert(&mut self, first: CharId, len: u64) {
+        let end = first.lamport.saturating_add(len);
+        let mut out: Vec<Run> = Vec::with_capacity(self.runs.len());
+        for mut run in std::mem::take(&mut self.runs) {
+            let run_end = run.first.lamport.saturating_add(run.len() as u64);
+            if run.first.device != first.device
+                || run_end <= first.lamport
+                || run.first.lamport >= end
+            {
+                push_joined(&mut out, run);
+                continue;
+            }
+            let cut_from =
+                usize::try_from(first.lamport.saturating_sub(run.first.lamport)).unwrap_or(0);
+            let cut_to = usize::try_from(end.saturating_sub(run.first.lamport))
+                .unwrap_or(usize::MAX)
+                .min(run.len());
+            let tail = run.split(cut_to);
+            let _gone = run.split(cut_from);
+            if run.len() > 0 {
+                push_joined(&mut out, run);
+            }
+            if tail.len() > 0 {
+                push_joined(&mut out, tail);
+            }
+        }
+        self.runs = out;
+    }
+
+    /// Whether the text holds the character `id`, deleted or not.
+    pub fn contains(&self, id: CharId) -> bool {
+        self.locate(id).is_some()
     }
 
     fn locate(&self, id: CharId) -> Option<(usize, usize)> {
@@ -252,6 +351,14 @@ impl Text {
     pub fn id_at(&self, index: usize) -> Option<CharId> {
         let mut left = index;
         for run in &self.runs {
+            // A run with nothing deleted is skipped or indexed whole.
+            if run.deleted.is_empty() {
+                if left < run.len() {
+                    return Some(run.first.offset(left));
+                }
+                left = left.saturating_sub(run.len());
+                continue;
+            }
             for i in 0..run.len() {
                 if run.is_deleted(i) {
                     continue;
@@ -381,6 +488,35 @@ mod tests {
             }]
         );
         assert_eq!(t.id_at(5), Some(id(20, 2)));
+    }
+
+    #[test]
+    fn an_insert_and_a_delete_are_taken_back_exactly() {
+        let mut t = Text::from_str(id(1, 1), "hello world");
+        let before = t.clone();
+        t.insert(Some(id(5, 1)), id(20, 2), ", dear").unwrap();
+        let changed = t.delete(CharSpan {
+            start: id(7, 1),
+            len: 5,
+        });
+        assert_eq!(t.content(), "hello, dear ");
+        assert_eq!(
+            t.delete(CharSpan {
+                start: id(7, 1),
+                len: 5
+            }),
+            vec![],
+            "deleting again changes nothing"
+        );
+        for span in changed {
+            t.undelete(span);
+        }
+        t.uninsert(id(20, 2), 6);
+        assert_eq!(t, before);
+        // Typing then taking the typing back leaves one run.
+        t.insert(Some(id(11, 1)), id(12, 1), "!").unwrap();
+        t.uninsert(id(12, 1), 1);
+        assert_eq!(t, before);
     }
 
     #[test]

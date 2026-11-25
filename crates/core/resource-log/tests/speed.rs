@@ -48,6 +48,33 @@ fn speed_of_writing() {
         n
     );
 
+    // Typing into a text of a million characters costs what typing into a short one
+    // does: a splice changes the text in place and keeps only how to take it back.
+    let book = w.start(w.laptop, "book", doc_type(), vec![text_field("body")]);
+    let page = "x".repeat(1_000_000);
+    let e = type_at(w.net.get(w.laptop), book, book, "body", 0, &page);
+    w.net
+        .node(w.laptop)
+        .invoke(book, Invocation::edit(book, e))
+        .unwrap();
+    w.net.run();
+    let started = Instant::now();
+    for i in 0..2_000 {
+        let e = type_at(w.net.get(w.laptop), book, book, "body", 500_000 + i, "y");
+        w.net
+            .node(w.laptop)
+            .invoke(book, Invocation::edit(book, e))
+            .unwrap();
+        if i % 500 == 499 {
+            w.net.run();
+        }
+    }
+    w.net.run();
+    eprintln!(
+        "typing into a million characters: {:.0} entries/s end to end",
+        per_second(2_000.0, started)
+    );
+
     // Field sets on many resources, in groups of 100 per entry.
     let keys = OrderKey::after_n(None, 50_000);
     let started = Instant::now();
@@ -194,6 +221,76 @@ fn speed_of_the_file_store() {
     eprintln!(
         "file store reopen and read: {:.0} MB/s",
         read as f64 / 1e6 / started.elapsed().as_secs_f64()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Bytes made on the fly, so a large blob needs no memory.
+struct Stream {
+    left: u64,
+    state: u64,
+}
+
+impl std::io::Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = buf
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        for b in &mut buf[..n] {
+            self.state = self
+                .state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            *b = (self.state >> 56) as u8;
+        }
+        self.left -= n as u64;
+        Ok(n)
+    }
+}
+
+#[test]
+#[ignore = "a measurement; run in release"]
+fn speed_of_blobs() {
+    use resource_log::blobs::{BlobStore, chunks_of};
+    let dir = std::env::temp_dir().join(format!("resource-log-blob-speed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut a = BlobStore::open(&dir.join("a")).unwrap();
+    let mut b = BlobStore::open(&dir.join("b")).unwrap();
+    let len: u64 = 1 << 30;
+    let started = Instant::now();
+    let blob = a
+        .add(
+            Stream {
+                left: len,
+                state: 7,
+            },
+            len,
+        )
+        .unwrap();
+    eprintln!(
+        "blob add (copy, hash, fsync): {:.0} MB/s",
+        len as f64 / 1e6 / started.elapsed().as_secs_f64()
+    );
+    // Device to device in 4 MiB pieces: encode with checking on the way out, decode
+    // with checking on the way in, as the sync messages carry them.
+    let piece: u64 = 4 << 20;
+    let started = Instant::now();
+    let mut wire = 0_u64;
+    let mut at = 0;
+    while at < len {
+        let ranges = chunks_of(at..(at + piece).min(len));
+        let mut out = Vec::with_capacity(usize::try_from(piece).unwrap() + 65_536);
+        a.encode(blob, &ranges, &mut out).unwrap();
+        wire += out.len() as u64;
+        b.decode(blob, &ranges, &out[..]).unwrap();
+        at += piece;
+    }
+    let secs = started.elapsed().as_secs_f64();
+    assert!(b.has_all(blob.hash));
+    eprintln!(
+        "blob transfer (encode, check, decode, check, write): {:.0} MB/s, {:.2} % overhead on the wire",
+        len as f64 / 1e6 / secs,
+        (wire as f64 / len as f64 - 1.0) * 100.0
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

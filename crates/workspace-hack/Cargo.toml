@@ -23,6 +23,7 @@ aho-corasick = { version = "1" }
 anyhow = { version = "1" }
 arrayvec = { version = "0.7" }
 async-channel = { version = "2" }
+bao-tree = { version = "0.16", default-features = false, features = ["experimental-mixed", "fs", "serde", "tokio_fsm", "validate"] }
 base16ct-6f8ce4dd05d13bba = { package = "base16ct", version = "0.2", default-features = false, features = ["alloc"] }
 base16ct-dff4ba8e3ae991db = { package = "base16ct", version = "1", default-features = false, features = ["alloc"] }
 base64 = { version = "0.22" }
@@ -114,6 +115,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 imagesize = { version = "0.14" }
 indexmap = { version = "2", features = ["rayon", "serde"] }
 ipnet = { version = "2", features = ["serde"] }
+iroh-io = { version = "0.6" }
 itertools = { version = "0.13" }
 kurbo = { version = "0.13" }
 lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
@@ -160,6 +162,7 @@ rand-c38e5c1d305a1b54 = { package = "rand", version = "0.8" }
 rand_chacha-274715c4dabd11b0 = { package = "rand_chacha", version = "0.9", default-features = false, features = ["std"] }
 rand_chacha-468e82937335b1c9 = { package = "rand_chacha", version = "0.3" }
 rand_core = { version = "0.6", default-features = false, features = ["std"] }
+range-collections = { version = "0.4", features = ["new_unchecked", "serde"] }
 rcgen = { version = "0.14" }
 read-fonts-4beaf6d1349630b6 = { package = "read-fonts", version = "0.41", default-features = false, features = ["experimental_font_api", "std"] }
 read-fonts-f645eb7eb1285ab4 = { package = "read-fonts", version = "0.39" }
@@ -250,6 +253,7 @@ aho-corasick = { version = "1" }
 anyhow = { version = "1" }
 arrayvec = { version = "0.7" }
 async-channel = { version = "2" }
+bao-tree = { version = "0.16", default-features = false, features = ["experimental-mixed", "fs", "serde", "tokio_fsm", "validate"] }
 base16ct-6f8ce4dd05d13bba = { package = "base16ct", version = "0.2", default-features = false, features = ["alloc"] }
 base16ct-dff4ba8e3ae991db = { package = "base16ct", version = "1", default-features = false, features = ["alloc"] }
 base64 = { version = "0.22" }
@@ -344,6 +348,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 imagesize = { version = "0.14" }
 indexmap = { version = "2", features = ["rayon", "serde"] }
 ipnet = { version = "2", features = ["serde"] }
+iroh-io = { version = "0.6" }
 itertools = { version = "0.13" }
 kurbo = { version = "0.13" }
 lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
@@ -391,6 +396,7 @@ rand-c38e5c1d305a1b54 = { package = "rand", version = "0.8" }
 rand_chacha-274715c4dabd11b0 = { package = "rand_chacha", version = "0.9", default-features = false, features = ["std"] }
 rand_chacha-468e82937335b1c9 = { package = "rand_chacha", version = "0.3" }
 rand_core = { version = "0.6", default-features = false, features = ["std"] }
+range-collections = { version = "0.4", features = ["new_unchecked", "serde"] }
 rcgen = { version = "0.14" }
 read-fonts-4beaf6d1349630b6 = { package = "read-fonts", version = "0.41", default-features = false, features = ["experimental_font_api", "std"] }
 read-fonts-f645eb7eb1285ab4 = { package = "read-fonts", version = "0.39" }
