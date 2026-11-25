@@ -75,8 +75,9 @@ The entry's id is the BLAKE3 hash of the signed envelope.
 | `approval` | when the grant says Ask, the asked person's device signature over the entry's envelope without it |
 | `task`, `gesture` | the run or task, and the gesture keystrokes are coalesced by |
 
-Ids an action makes are `BLAKE3(entry id, n)` for its n-th new resource, so every
-device makes the same ids.
+Ids an action makes are `BLAKE3(log, device, seq, n)` for its n-th new resource.
+Every device computes the same ids, the author before the entry is ordered, and no
+two entries make the same one because a device never repeats a `seq` in a log.
 
 `touches` names resources, never values. A replay that changes a resource the entry
 does not name refuses the entry. It lets a device that keeps part of a log know
@@ -151,6 +152,10 @@ both stops taking that origin's batches.
 
 The origin keeps each device's entries in `seq` order and drops a repeated `seq`.
 
+A log with nothing ordered yet knows its origin only from placement, which a device
+that has not caught up with the workspace can get wrong. It takes its first batch's
+origin when the workspace, at that batch's grants stamp, names it a server.
+
 ### 5.2 Admission
 
 The origin checks the signature, that the device is certified for the member, and
@@ -169,6 +174,12 @@ its remaining provisional ones on top again. An entry that is refused at its
 position is taken back and its author is told. Field edits that combine by the
 table in §4 (text, counters, sets, children) give the same result in any order, so
 they show as final at once.
+
+When a batch opens with the device's own provisional entries, in the order it made
+them and checked under the same grants, nothing came before them: they are already
+applied as ordered, and the device confirms them without running anything again.
+A device typing replays its own keystrokes only when another device's entry or a
+change of grants lands between them.
 
 ### 5.4 Grants stamp
 
@@ -274,13 +285,20 @@ never anything a server has not confirmed it stores.
 
 | Message | Answer |
 |---|---|
-| `Submit(entries)` | `Accepted(log, positions)` or `Refused(entry, reason)` |
-| `Heads(logs)` | each log's epoch, position and last batch hash |
-| `Fetch(log, resources)` (by id, or a parent's children in a range) | `State(log, position, resources)`, signed by the answering server |
-| `Follow(log, from, keeps)` | batches from `from`, then as they come; entry bodies for every entry if it keeps all, else for those whose `touches` it keeps |
-| `Changed(log, since, keeps)` | the resources it keeps that changed since `since`, at the current position |
+| `Submit(entries)` | `Accepted(log, positions)`, `Refused(entry, reason)`, or `Redirect(log, origin)` from a server that does not order the log |
+| `Fetch(log, resources)` (by id, or a parent's children in a range) | `State` holding those resources |
+| `Follow(log, from, keeps)` | the batches after `from` when there are at most 1,024 positions to cover and the server stores them, else a `State` holding what the device keeps that changed after `from`; then batches as they come, with entry bodies for every entry if it keeps all, else for those whose `touches` it keeps |
 | `History(log, range)` | entries and batches |
-| `Feed(since)` | `(log, position)` for the logs the device follows, and the next cursor |
+| `Feed(since)` | `(log, position)` for the logs the device follows that moved, and the next cursor |
+
+A `State` answer carries the log's head, the resources, and what it covers, signed
+together by the answering server:
+
+| Covers | What the device concludes about resources it keeps and the answer leaves out |
+|---|---|
+| whole | there are none: these are every resource of the log |
+| since `p` | when the device is at `p`, they did not change and are current at the head |
+| asked | they may have changed, and are fetched again |
 
 A device asks the log's server; a server that does not place the log answers with
 the servers that do. Two member devices sync with the same messages, so a laptop
@@ -297,9 +315,10 @@ stated position, and a view shows what is still missing as missing.
 
 ### 10.4 Catching up
 
-A device back from offline asks `Heads`. For a short gap it follows from its
-position. For a long one it asks `Changed` and receives only the resources it keeps
-that changed. Neither costs more than what changed.
+A device back from offline reads the feeds of its servers and follows each log that
+moved from its own position. For a short gap the answer is the batches; for a long
+one it is a `State` covering what changed since that position. Neither costs more
+than what changed, and a long gap replays no entry.
 
 ### 10.5 Speed
 
@@ -309,6 +328,11 @@ that changed. Neither costs more than what changed.
   the runs it walks.
 - Blob bytes go straight from disk to the network and back through iroh-blobs; the
   log carries only their hashes.
+- Measured on one core, release build, the laptop and three servers simulated in one
+  process with every entry signed and checked: typing 4,400 entries per second end
+  to end, the text staying one run; creating 79,000 resources per second in groups;
+  opening a log of 20,000 paragraphs whole at 114 MB/s; the file store appending at
+  770 MB/s and reading back at 400 MB/s.
 
 ## 11. Opening a file
 
