@@ -545,6 +545,7 @@ members = [
     "crates/engines/pim-lines",
     "crates/ui/spellcheck",
     "crates/core/tilo-words",
+    "crates/core/resource-log",
 
     # Windows
     "crates/compat/compat-catalogue",

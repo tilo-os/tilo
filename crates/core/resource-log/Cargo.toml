@@ -1,0 +1,29 @@
+[package]
+name = "resource-log"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+license = "MIT"
+description = "Tilo's resource log: every change as a signed action, one order per log, state derived, sync of what a device keeps"
+
+[lib]
+name = "resource_log"
+path = "src/lib.rs"
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[dependencies]
+blake3.workspace = true
+ed25519-dalek.workspace = true
+postcard = { workspace = true, features = ["alloc", "use-std"] }
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+workspace-hack = { version = "0.1" }
+
+[lints]
+workspace = true
