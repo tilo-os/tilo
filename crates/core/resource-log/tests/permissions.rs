@@ -11,7 +11,7 @@ use resource_log::node::Node;
 use resource_log::state::Field;
 use resource_log::value::Value;
 use resource_log::workspace::{self, Depth, Effect, Grantee};
-use resource_log::{Action, NoApps};
+use resource_log::{Action, NoApps, ResourceId};
 
 fn set(field: &str, value: Value) -> Edit {
     Edit::Set {
@@ -352,4 +352,97 @@ fn a_forged_first_entry_does_not_found_a_workspace() {
         env,
     );
     assert!(result.is_err(), "{result:?}");
+}
+
+#[test]
+fn a_device_that_got_the_grants_as_a_snapshot_agrees_on_entries_made_before_it() {
+    let mut w = World::new(3, 2);
+    let bob = Person::new("bob");
+    let bob_laptop = w.admit(&bob, &["editor"], 0);
+    w.grant(
+        Grantee::Role("editor".to_owned()),
+        ws_root(),
+        Depth::Subtree,
+        None,
+        Effect::Allow,
+    );
+    let doc = w.start(w.laptop, "quiet", doc_type(), vec![]);
+    w.net.node(bob_laptop).open(doc, resource_log::Want::All);
+    w.net.run();
+    w.net
+        .node(bob_laptop)
+        .invoke(doc, Invocation::edit(doc, set("title", "Bob's".into())))
+        .unwrap();
+    w.net.run();
+    // Later Bob may no longer write there, and the workspace log moves on far enough that
+    // a new device gets it as resources rather than entries.
+    w.grant(
+        Grantee::Member(bob.identity.member()),
+        doc,
+        Depth::Subtree,
+        None,
+        Effect::Deny,
+    );
+    for i in 0..1_100 {
+        let g = workspace::Grant {
+            who: Grantee::Role(format!("role-{i}")),
+            scope: ResourceId::named(&format!("folder-{i}")),
+            depth: Depth::Subtree,
+            resource_type: None,
+            action: None,
+            effect: Effect::Allow,
+        };
+        let key = w.key();
+        w.net
+            .node(w.laptop)
+            .invoke(
+                ws_root(),
+                Invocation::new(ws_root(), workspace::grant(&g, key)),
+            )
+            .unwrap();
+        if i % 100 == 99 {
+            w.net.run();
+        }
+    }
+    w.net.run();
+    let tablet = w.add_device(&Person::new("ada"), 6);
+    assert!(w.net.get(tablet).directory().is_some());
+
+    // The tablet catches up on the quiet document from its start. Bob's entry was allowed
+    // when it was made; the tablet's copy of the grants starts after, so it gets the
+    // document as resources and agrees with everyone else.
+    w.net.down.insert(tablet);
+    w.net.node(tablet).open(doc, resource_log::Want::All);
+    w.net.run();
+    w.net.down.remove(&tablet);
+    let origin = w.origin_of(doc);
+    w.net.node(tablet).follow_through(doc, origin);
+    w.net.run();
+    assert_eq!(
+        w.net
+            .get(tablet)
+            .resource(doc, doc)
+            .and_then(|r| r.value("title")),
+        Some(&Value::from("Bob's"))
+    );
+    assert_eq!(
+        snapshot(w.net.get(tablet), doc),
+        snapshot(w.net.get(w.laptop), doc)
+    );
+    assert!(w.net.get(tablet).rejected.is_empty());
+    // New entries are stamped where the tablet can check them, and arrive as entries.
+    let applied = w.net.get(tablet).counters.entries_applied;
+    w.net
+        .node(w.laptop)
+        .invoke(doc, Invocation::edit(doc, set("title", "Ada's".into())))
+        .unwrap();
+    w.net.run();
+    assert_eq!(w.net.get(tablet).counters.entries_applied, applied + 1);
+    assert_eq!(
+        w.net
+            .get(tablet)
+            .resource(doc, doc)
+            .and_then(|r| r.value("title")),
+        Some(&Value::from("Ada's"))
+    );
 }

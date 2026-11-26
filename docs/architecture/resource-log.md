@@ -131,7 +131,9 @@ in part, the list of ranges held. Adding a file reads it once, copying and hashi
 in the same pass.
 
 A server that orders or stores an entry naming a blob it lacks fetches it from the
-device that sent the entry. A device reading part of a large file fetches that part
+device that sent the entry, and from the entry's author when that device does not
+have it yet: a second server can hear of an entry before the origin holds its bytes.
+Each range moves on to the next device by itself. A device reading part of a large file fetches that part
 from the servers placing the log, the next server when one does not answer. Blobs
 are served only to the workspace's devices. A device that keeps a resource pins the
 blobs it names; a blob nothing pins is dropped.
@@ -189,8 +191,17 @@ they show as final at once.
 When a batch opens with the device's own provisional entries, in the order it made
 them and checked under the same grants, nothing came before them: they are already
 applied as ordered, and the device confirms them without running anything again.
-A device typing replays its own keystrokes only when another device's entry or a
-change of grants lands between them.
+
+Text splices commute: a character's place comes from its id and its anchor, not from
+when it arrives. So when every provisional entry and every entry of the incoming
+batch is text splices, no two of them delete the same character, and no type they
+touch has a `check` that reads text, the device applies the batch on top of its
+provisional entries without taking them back, and moves them to their new
+positions. The result is the order's, down to when each resource last changed. Two
+people typing into one text replay nothing; a device replays its own entries only
+when a non-text entry, an overlapping delete or a change of grants lands between
+them. An app declares whether its type's check reads text; the default is that it
+does.
 
 ### 5.4 Grants stamp
 
@@ -248,6 +259,10 @@ One bad entry is refused on its own; the log stays readable.
   however far the workspace has moved since. The size is the number of changes. A
   grant is found through its scope, so a check reads only the grants on the
   resource's own chain, whatever the workspace's other grants.
+- **A directory that starts late.** A device that took the workspace as a `State`
+  has versions only from that position on, and cannot check a batch stamped before
+  it. It says where its directory starts when it follows a log, and a server whose
+  stored batches carry an older stamp answers with a `State` instead.
 
 ## 8. State, history and retention
 
@@ -305,7 +320,7 @@ never anything a server has not confirmed it stores.
 |---|---|
 | `Submit(entries)` | `Accepted(log, positions)`, `Refused(entry, reason)`, or `Redirect(log, origin)` from a server that does not order the log |
 | `Fetch(log, resources)` (by id, or a parent's children in a range) | `State` holding those resources |
-| `Follow(log, from, keeps)` | the batches after `from` when there are at most 1,024 positions to cover and the server stores them, else a `State` holding what the device keeps that changed after `from`; then batches as they come, with entry bodies for every entry if it keeps all, else for those whose `touches` it keeps |
+| `Follow(log, from, keeps, stamps_from)` | the batches after `from` when there are at most 1,024 positions to cover, the server stores them, and none is stamped before `stamps_from` (where the device's directory starts); else a `State` holding what the device keeps that changed after `from`; then batches as they come, with entry bodies for every entry if it keeps all, else for those whose `touches` it keeps |
 | `History(log, range)` | entries and batches |
 | `Feed(since)` | `(log, position)` for the logs the device follows that moved, and the next cursor |
 
@@ -345,8 +360,8 @@ than what changed, and a long gap replays no entry.
 - Applying an entry costs its action plus its touched resources. A text splice
   changes the text in place and records how to take itself back, so its cost is the
   runs it walks, not the length of the text.
-- Blob bytes go straight from disk to the network and back through iroh-blobs; the
-  log carries only their hashes.
+- Blob bytes go from disk to the network and back as verified ranges (§4); the log
+  carries only their hashes.
 - Measured on one core, release build, every device and server simulated in one
   process with every entry signed and checked:
   - typing 4,400 entries per second end to end through three servers, the text
@@ -359,6 +374,12 @@ than what changed, and a long gap replays no entry.
   - a workspace of 10,000 members, 10,050 grants and 5,000 logs on 20 servers: a
     grant check takes 125 ns, opening a document costs 716 bytes as it does with
     1,000 members, and origins spread 217 to 281 logs per server.
+- Measured with every device and server on its own thread, talking TCP on
+  localhost, release build, on a shared build machine: a 1 GiB file reached both
+  servers placing its log 3.3 to 5.9 s after it was added, and a phone fetched it
+  whole at 330 to 720 MB/s; two devices typing into one text at once made 2,900
+  entries per second between them, and all four copies were equal 14 ms after the
+  last key.
 
 ## 11. Opening a file
 

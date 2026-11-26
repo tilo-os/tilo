@@ -75,11 +75,17 @@ impl Run {
     /// Splits off the characters from `at` on.
     fn split(&mut self, at: usize) -> Self {
         let chars = self.chars.split_off(at);
-        let deleted = if self.deleted.is_empty() {
+        let mut deleted = if self.deleted.is_empty() {
             Vec::new()
         } else {
             self.deleted.split_off(at)
         };
+        // Keep "nothing deleted" one form, so equal texts compare equal.
+        for d in [&mut self.deleted, &mut deleted] {
+            if d.iter().all(|x| !*x) {
+                d.clear();
+            }
+        }
         Self {
             first: self.first.offset(at),
             chars,

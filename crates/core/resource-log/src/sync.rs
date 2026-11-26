@@ -47,10 +47,14 @@ pub enum Message {
     },
     /// Send this log's batches from `from` on, as they come. `keeps` says which entry
     /// bodies to send.
+    /// Follows a log from `from`. `stamps_from` is where the follower's copy of the
+    /// workspace's grants begins: a batch stamped before it cannot be checked there, so the
+    /// answer covers that stretch as resources instead.
     Follow {
         log: LogId,
         from: Position,
         keeps: Keeps,
+        stamps_from: Position,
     },
     Unfollow {
         log: LogId,

@@ -151,6 +151,14 @@ pub trait Apps: Send + Sync {
         let _ = (tx, resource);
         Ok(())
     }
+
+    /// Whether the type's `check` reads its text fields. When it does not, text splices
+    /// from different devices commute, and a device applies another's splices on top of
+    /// its own unconfirmed ones instead of taking those back and running them again.
+    fn check_reads_text(&self, resource_type: &ResourceType) -> bool {
+        let _ = resource_type;
+        true
+    }
 }
 
 /// No app code: only field edits.
@@ -159,6 +167,10 @@ pub struct NoApps;
 impl Apps for NoApps {
     fn run(&self, _tx: &mut Tx<'_>, verb: &Verb<'_>) -> Result<(), ApplyError> {
         refuse(format!("{}#{} is not installed", verb.app, verb.name))
+    }
+
+    fn check_reads_text(&self, _resource_type: &ResourceType) -> bool {
+        false
     }
 }
 

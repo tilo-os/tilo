@@ -623,9 +623,8 @@ impl Directories {
     /// The directory at `position`, when this device has the workspace log that far.
     pub fn at(&self, position: Position) -> Option<Arc<Directory>> {
         let timeline = self.timeline.as_ref()?;
-        // Before where this device's copy starts it knows only the grants from there on.
-        (position <= self.head)
-            .then(|| Arc::new(timeline.at(self.workspace, self.root, position.max(self.first))))
+        (position >= self.first && position <= self.head)
+            .then(|| Arc::new(timeline.at(self.workspace, self.root, position)))
     }
 
     pub fn latest(&self) -> Option<Arc<Directory>> {
@@ -650,6 +649,12 @@ impl Directories {
         self.head = head;
     }
 
+    /// Where this device's copy of the grants begins: it got the workspace log as
+    /// resources at this position, so it cannot check a batch stamped before it.
+    pub fn first(&self) -> Position {
+        self.first
+    }
+
     /// The position this device has the workspace log to.
     pub fn head(&self) -> Position {
         self.head
@@ -665,6 +670,10 @@ pub struct WithWorkspace<'a> {
 impl Apps for WithWorkspace<'_> {
     fn run(&self, tx: &mut Tx<'_>, verb: &Verb<'_>) -> Result<(), ApplyError> {
         self.apps.run(tx, verb)
+    }
+
+    fn check_reads_text(&self, resource_type: &ResourceType) -> bool {
+        resource_type.app != APP && self.apps.check_reads_text(resource_type)
     }
 
     fn check(&self, tx: &Tx<'_>, resource: &Resource) -> Result<(), ApplyError> {

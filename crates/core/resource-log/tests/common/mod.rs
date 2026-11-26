@@ -443,3 +443,6 @@ pub fn want_children(parent: ResourceId, field: &str, limit: u32) -> Want {
         limit,
     }
 }
+
+#[path = "tcp.rs"]
+pub mod tcp;

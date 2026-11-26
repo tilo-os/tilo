@@ -79,6 +79,109 @@ fn people_typing_into_one_paragraph_at_once_end_with_the_same_text() {
     assert_eq!(w.net.get(ada).log(doc).unwrap().pending(), 0);
 }
 
+/// The edit that deletes visible characters `range` of a text field, as a device sees it.
+fn delete_at(
+    node: &resource_log::node::Node,
+    doc: ResourceId,
+    range: std::ops::Range<usize>,
+) -> Edit {
+    let text = node
+        .resource(doc, doc)
+        .and_then(|r| r.text("body"))
+        .unwrap();
+    Edit::Splice {
+        field: "body".to_owned(),
+        after: None,
+        text: String::new(),
+        delete: range
+            .map(|i| resource_log::text::CharSpan {
+                start: text.id_at(i).unwrap(),
+                len: 1,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn splices_from_two_devices_go_on_top_of_each_other_and_end_as_the_order_has_them() {
+    let mut w = World::new(3, 2);
+    let bob = Person::new("bob");
+    let bob_laptop = w.admit(&bob, &["editor"], 0);
+    w.grant(
+        Grantee::Role("editor".to_owned()),
+        ws_root(),
+        Depth::Subtree,
+        None,
+        Effect::Allow,
+    );
+    let doc = w.start(w.laptop, "doc", doc_type(), vec![text_field("body")]);
+    w.net.node(bob_laptop).open(doc, Want::All);
+    w.net.run();
+    let ada = w.laptop;
+    let edit = type_at(w.net.get(ada), doc, doc, "body", 0, "Hello world");
+    w.net
+        .node(ada)
+        .invoke(doc, Invocation::edit(doc, edit))
+        .unwrap();
+    w.net.run();
+    let invoke = |w: &mut World, k, edit| {
+        w.net
+            .node(k)
+            .invoke(doc, Invocation::edit(doc, edit))
+            .unwrap();
+    };
+
+    // Both type and delete different characters without hearing from each other: neither
+    // takes its own typing back when the other's arrives.
+    for (i, c) in ", dear".chars().enumerate() {
+        let edit = type_at(w.net.get(ada), doc, doc, "body", 5 + i, &c.to_string());
+        invoke(&mut w, ada, edit);
+    }
+    let edit = delete_at(w.net.get(bob_laptop), doc, 0..1);
+    invoke(&mut w, bob_laptop, edit);
+    for c in ['!', '!'] {
+        let len = text_of(w.net.get(bob_laptop), doc, doc, "body")
+            .chars()
+            .count();
+        let edit = type_at(w.net.get(bob_laptop), doc, doc, "body", len, &c.to_string());
+        invoke(&mut w, bob_laptop, edit);
+    }
+    w.net.run();
+    let origin = w.origin_of(doc);
+    let ordered = snapshot(w.net.get(origin), doc);
+    for k in [ada, bob_laptop] {
+        assert_eq!(
+            snapshot(w.net.get(k), doc),
+            ordered,
+            "the same as the order"
+        );
+        assert_eq!(w.net.get(k).log(doc).unwrap().replayed(), 0);
+    }
+    assert_eq!(
+        text_of(w.net.get(ada), doc, doc, "body"),
+        "ello, dear world!!"
+    );
+
+    // Both delete the same word: the order decides, each takes its own back and runs it
+    // again, and they still end the same.
+    let edit = delete_at(w.net.get(ada), doc, 10..16);
+    invoke(&mut w, ada, edit);
+    let edit = delete_at(w.net.get(bob_laptop), doc, 11..16);
+    invoke(&mut w, bob_laptop, edit);
+    w.net.run();
+    let ordered = snapshot(w.net.get(origin), doc);
+    for k in [ada, bob_laptop] {
+        assert_eq!(snapshot(w.net.get(k), doc), ordered);
+    }
+    assert_eq!(text_of(w.net.get(ada), doc, doc, "body"), "ello, dear!!");
+    assert!(
+        w.net.get(ada).log(doc).unwrap().replayed()
+            + w.net.get(bob_laptop).log(doc).unwrap().replayed()
+            > 0,
+        "overlapping deletes go the long way"
+    );
+}
+
 #[test]
 fn two_moves_that_would_nest_each_inside_the_other_leave_one_applied() {
     let mut w = World::new(3, 2);

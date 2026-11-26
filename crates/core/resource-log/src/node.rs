@@ -103,8 +103,16 @@ pub struct Node {
     pub server: Option<ServerPart>,
     /// The blobs this device keeps, when it keeps any.
     pub blobs: Option<BlobStore>,
-    /// For each blob being fetched, the devices still to ask after the current one.
-    blob_sources: HashMap<Hash, (BlobRef, Vec<DeviceKey>)>,
+    /// The blobs being fetched, and from whom.
+    blob_sources: HashMap<Hash, Fetching>,
+}
+
+/// A blob being fetched: the devices that may have it, best first, and which of them a
+/// retry asks.
+struct Fetching {
+    blob: BlobRef,
+    sources: Vec<DeviceKey>,
+    asked: usize,
 }
 
 /// What a server keeps beyond a device.
@@ -287,6 +295,7 @@ impl Node {
                 log: log_id,
                 from,
                 keeps,
+                stamps_from: self.directories.first(),
             },
         );
         self.send(server, Message::Fetch { log: log_id, want });
@@ -303,6 +312,7 @@ impl Node {
                     log: ws,
                     from,
                     keeps: Keeps::All,
+                    stamps_from: self.directories.first(),
                 },
             );
         }
@@ -327,7 +337,15 @@ impl Node {
         let keeps = l.keeps().clone();
         let from = l.head().position;
         self.origins.insert(log, server);
-        self.send(server, Message::Follow { log, from, keeps });
+        self.send(
+            server,
+            Message::Follow {
+                log,
+                from,
+                keeps,
+                stamps_from: self.directories.first(),
+            },
+        );
     }
 
     /// Asks for a log's entries between two positions.
@@ -352,6 +370,7 @@ impl Node {
                     log: log_id,
                     from,
                     keeps,
+                    stamps_from: self.directories.first(),
                 },
             );
         }
@@ -379,7 +398,8 @@ impl Node {
                 log,
                 from: position,
                 keeps,
-            } => self.on_follow(from, log, position, &keeps),
+                stamps_from,
+            } => self.on_follow(from, log, position, &keeps, stamps_from),
             Message::Unfollow { log } => {
                 if let Some(s) = &mut self.server
                     && let Some(f) = s.followers.get_mut(&log)
@@ -424,7 +444,7 @@ impl Node {
                 encoded,
             } => self.on_blob_data(from, blob, &from_boundaries(&ranges), &encoded),
             Message::BlobMissing { blob, ranges } => {
-                self.on_blob_missing(blob, &from_boundaries(&ranges));
+                self.on_blob_missing(from, blob, &from_boundaries(&ranges));
             }
         }
     }
@@ -454,9 +474,17 @@ impl Node {
                 sources.push(s);
             }
         }
-        sources.reverse();
-        let Some(first) = sources.pop() else { return };
-        self.blob_sources.insert(blob.hash, (blob, sources));
+        let Some(first) = sources.first().copied() else {
+            return;
+        };
+        self.blob_sources.insert(
+            blob.hash,
+            Fetching {
+                blob,
+                sources,
+                asked: 0,
+            },
+        );
         self.request_blob(first, blob, &missing);
     }
 
@@ -465,10 +493,10 @@ impl Node {
     pub fn retry_blobs(&mut self) {
         let Some(store) = &self.blobs else { return };
         let mut asks = Vec::new();
-        for (blob, sources) in self.blob_sources.values_mut() {
-            let missing = store.missing(*blob, 0..blob.len);
-            if let Some(next) = sources.pop() {
-                asks.push((next, *blob, missing));
+        for f in self.blob_sources.values_mut() {
+            f.asked = f.asked.saturating_add(1);
+            if let Some(next) = f.sources.get(f.asked) {
+                asks.push((*next, f.blob, store.missing(f.blob, 0..f.blob.len)));
             }
         }
         for (to, blob, missing) in asks {
@@ -531,26 +559,32 @@ impl Node {
                 from,
                 format!("blob {:?}: {e}", blob.hash),
             ));
-            self.on_blob_missing(blob, ranges);
+            self.on_blob_missing(from, blob, ranges);
         } else if store.has_all(blob.hash) {
             self.blob_sources.remove(&blob.hash);
         }
     }
 
-    /// Asks the next device for ranges the last one did not have.
-    fn on_blob_missing(&mut self, blob: BlobRef, ranges: &ChunkRanges) {
-        let Some(next) = self
-            .blob_sources
-            .get_mut(&blob.hash)
-            .and_then(|(_, s)| s.pop())
-        else {
+    /// Asks the device after `from` for ranges `from` did not have. Each range moves on
+    /// alone, so one missing piece does not skip a source for the others.
+    fn on_blob_missing(&mut self, from: DeviceKey, blob: BlobRef, ranges: &ChunkRanges) {
+        let Some(next) = self.blob_sources.get(&blob.hash).and_then(|f| {
+            let after = f
+                .sources
+                .iter()
+                .position(|s| *s == from)
+                .map_or(0, |i| i.saturating_add(1));
+            f.sources.get(after).copied()
+        }) else {
             return;
         };
         self.request_blob(next, blob, ranges);
     }
 
-    /// Fetches, from `from`, the blobs an entry names that this server lacks.
-    fn fetch_named_blobs(&mut self, from: DeviceKey, body: &Body) {
+    /// Fetches the blobs an entry names that this server lacks: from `from` first, then
+    /// from the device that made the entry, which added the bytes. A server ordering the
+    /// entry may not hold them yet when another server asks it.
+    fn fetch_named_blobs(&mut self, from: DeviceKey, author: DeviceKey, body: &Body) {
         let Some(store) = &self.blobs else { return };
         let mut named = Vec::new();
         blobs::in_action(&body.action, &body.args, &mut named);
@@ -559,10 +593,19 @@ impl Node {
             .filter(|b| !store.has_all(b.hash))
             .map(|b| (b, store.missing(b, 0..b.len)))
             .collect();
+        let me = self.key();
         for (blob, missing) in wanted {
-            self.blob_sources
+            let f = self
+                .blob_sources
                 .entry(blob.hash)
-                .or_insert_with(|| (blob, Vec::new()));
+                .or_insert_with(|| Fetching {
+                    blob,
+                    sources: vec![from],
+                    asked: 0,
+                });
+            if author != me && !f.sources.contains(&author) {
+                f.sources.push(author);
+            }
             self.request_blob(from, blob, &missing);
         }
     }
@@ -664,6 +707,7 @@ impl Node {
                         log,
                         from: at,
                         keeps,
+                        stamps_from: self.directories.first(),
                     },
                 );
             }
@@ -765,7 +809,7 @@ impl Node {
                             self.publish(log_id, &batch, &full);
                             for e in &full {
                                 if let Some(body) = e.open(self.me.sealer.as_ref()) {
-                                    self.fetch_named_blobs(from, &body);
+                                    self.fetch_named_blobs(from, e.envelope.device, &body);
                                 }
                             }
                         }
@@ -784,7 +828,9 @@ impl Node {
                     ));
                     return;
                 }
-                Err(LogError::NotNext) => {
+                // A gap, or batches this device cannot check: ask again from its head, and
+                // the server covers what it cannot check as resources.
+                Err(LogError::NotNext | LogError::StampTooOld(_)) => {
                     let keeps = l.keeps().clone();
                     let at = l.head().position;
                     self.send(
@@ -793,6 +839,7 @@ impl Node {
                             log: log_id,
                             from: at,
                             keeps,
+                            stamps_from: self.directories.first(),
                         },
                     );
                     return;
@@ -832,6 +879,7 @@ impl Node {
                     log: cert.log,
                     from: at,
                     keeps,
+                    stamps_from: self.directories.first(),
                 },
             );
         }
@@ -905,10 +953,11 @@ impl Node {
                     break;
                 };
                 let body = e.open(self.me.sealer.as_ref());
+                let author = e.envelope.device;
                 match l.admit(e, &directory, env) {
                     Ok(position) => {
                         if let Some(b) = &body {
-                            self.fetch_named_blobs(from, b);
+                            self.fetch_named_blobs(from, author, b);
                         }
                         if let (Some(s), Some(b)) = (&mut self.server, body) {
                             s.touches.insert(id, (b.target, b.touches));
@@ -1040,12 +1089,61 @@ impl Node {
             }
         }
         for server in new {
-            self.on_follow(server, ws, 0, &Keeps::All);
+            self.on_follow(server, ws, 0, &Keeps::All, 0);
             let _ = head;
         }
     }
 
-    fn on_follow(&mut self, from: DeviceKey, log_id: LogId, position: Position, keeps: &Keeps) {
+    /// The stored batches after `position` for a follower, when the gap is short, the
+    /// server still has them, and the follower can check them: a batch stamped before its
+    /// copy of the grants begins cannot be, so that stretch goes as resources instead.
+    fn tail_batches(
+        &self,
+        log_id: LogId,
+        position: Position,
+        head: Position,
+        keeps: &Keeps,
+        stamps_from: Position,
+    ) -> Option<Vec<(Batch, Vec<Option<Entry>>)>> {
+        let store = &self.server.as_ref()?.store;
+        let first = store.first(log_id).unwrap_or(u64::MAX);
+        let short = head.saturating_sub(position) <= TAIL && first <= position.saturating_add(1);
+        if !short || (!keeps.is_all() && position == 0) {
+            return None;
+        }
+        let stored = store
+            .batches(log_id, position.saturating_add(1), head)
+            .ok()?;
+        let checkable = log_id == self.me.workspace_log
+            || stored.iter().all(|(b, _)| b.header.grants >= stamps_from);
+        if !checkable {
+            return None;
+        }
+        Some(
+            stored
+                .into_iter()
+                .filter(|(b, _)| b.header.first > position)
+                .map(|(b, entries)| {
+                    (
+                        b,
+                        entries
+                            .into_iter()
+                            .map(|e| self.filter_entry(e, keeps))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn on_follow(
+        &mut self,
+        from: DeviceKey,
+        log_id: LogId,
+        position: Position,
+        keeps: &Keeps,
+        stamps_from: Position,
+    ) {
         if self.server.is_none() {
             return;
         }
@@ -1067,7 +1165,6 @@ impl Node {
             return;
         };
         let head = l.head();
-        let part = !keeps.is_all();
         let cert = self
             .server
             .as_ref()
@@ -1084,34 +1181,9 @@ impl Node {
         if position >= head.position {
             return;
         }
-        let first = self
-            .server
-            .as_ref()
-            .and_then(|s| s.store.first(log_id))
-            .unwrap_or(u64::MAX);
-        let short =
-            head.position.saturating_sub(position) <= TAIL && first <= position.saturating_add(1);
-        if short && !(part && position == 0) {
-            let stored = self
-                .server
-                .as_ref()
-                .and_then(|s| {
-                    s.store
-                        .batches(log_id, position.saturating_add(1), head.position)
-                        .ok()
-                })
-                .unwrap_or_default();
-            let batches: Vec<(Batch, Vec<Option<Entry>>)> = stored
-                .into_iter()
-                .filter(|(b, _)| b.header.first > position)
-                .map(|(b, entries)| {
-                    let out = entries
-                        .into_iter()
-                        .map(|e| self.filter_entry(e, keeps))
-                        .collect();
-                    (b, out)
-                })
-                .collect();
+        if let Some(batches) =
+            self.tail_batches(log_id, position, head.position, keeps, stamps_from)
+        {
             self.send(
                 from,
                 Message::Batches {

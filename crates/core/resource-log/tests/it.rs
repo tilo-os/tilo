@@ -20,6 +20,8 @@ mod blobs;
 mod common;
 #[path = "merge.rs"]
 mod merge;
+#[path = "network.rs"]
+mod network;
 #[path = "permissions.rs"]
 mod permissions;
 #[path = "scale.rs"]

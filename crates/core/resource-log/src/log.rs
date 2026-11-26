@@ -1,16 +1,17 @@
 //! One log on one device: the resources it keeps, the order it has applied, and its own
 //! entries the order has not reached yet.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::action::{Action, ApplyError, Apps, Committed, Edit, Tx, TxContext, refuse, run};
+use crate::action::{Action, ApplyError, Apps, Committed, Edit, Tx, TxContext, Undo, refuse, run};
 use crate::batch::{Batch, BatchHeader, EpochCertificate, Head};
 use crate::entry::{Body, Entry, EntryHead, Sealer};
 use crate::id::{DeviceKey, Hash, LogId, MemberId, Position, ResourceId, Signer, WorkspaceId};
 use crate::state::{LogState, Resource};
+use crate::text::CharSpan;
 use crate::value::Value;
 use crate::workspace::{Directories, Directory, Effect, Timeline, WithWorkspace};
 
@@ -68,6 +69,8 @@ pub enum LogError {
     WrongEntries,
     #[error("the workspace log has not reached the batch's grants stamp {0}")]
     NeedWorkspace(Position),
+    #[error("the batch's grants stamp {0} is before this device's copy of the grants")]
+    StampTooOld(Position),
     #[error("the epoch certificate is not signed by a majority of servers")]
     BadCertificate,
     #[error("this log was not started")]
@@ -157,6 +160,8 @@ pub struct Log {
     head: Head,
     stale: BTreeSet<ResourceId>,
     pending: Vec<Pending>,
+    /// How many times a pending entry ran again because the order put another before it.
+    replayed: u64,
     next_seq: u64,
     /// Entries this device admitted as origin that no batch carries yet.
     open: Vec<Entry>,
@@ -184,6 +189,7 @@ impl Log {
             head: Head::default(),
             stale: BTreeSet::new(),
             pending: Vec::new(),
+            replayed: 0,
             next_seq: 1,
             open: Vec::new(),
             open_grants: 0,
@@ -239,6 +245,12 @@ impl Log {
 
     pub fn stale(&self) -> &BTreeSet<ResourceId> {
         &self.stale
+    }
+
+    /// How many times a pending entry of this device's ran again because the order put
+    /// another before it.
+    pub fn replayed(&self) -> u64 {
+        self.replayed
     }
 
     pub fn pending(&self) -> usize {
@@ -443,6 +455,7 @@ impl Log {
     ) -> Vec<(Entry, String)> {
         let mut refused = Vec::new();
         let pending = std::mem::take(&mut self.pending);
+        self.replayed = self.replayed.saturating_add(pending.len() as u64);
         let base = self.head.position.saturating_add(self.open.len() as u64);
         for mut p in pending {
             let position = base
@@ -642,11 +655,13 @@ impl Log {
         let directory = if self.checks_itself {
             None
         } else {
-            Some(
-                directories
-                    .at(batch.header.grants)
-                    .ok_or(LogError::NeedWorkspace(batch.header.grants))?,
-            )
+            let stamp = batch.header.grants;
+            let missing = if stamp < directories.first() {
+                LogError::StampTooOld(stamp)
+            } else {
+                LogError::NeedWorkspace(stamp)
+            };
+            Some(directories.at(stamp).ok_or(missing)?)
         };
         for (id, entry) in batch.header.entries.iter().zip(entries) {
             match entry {
@@ -661,7 +676,16 @@ impl Log {
             directory.as_deref().map(|d| d.position),
             &mut outcomes,
         );
-        if confirmed == entries.len() {
+        if confirmed == entries.len()
+            || self.commute(
+                batch,
+                entries,
+                confirmed,
+                directory.as_deref(),
+                env,
+                &mut outcomes,
+            )
+        {
             self.head = batch.head();
             self.state.position = self.head.position;
             return Ok(Applied {
@@ -731,6 +755,125 @@ impl Log {
             self.own.push((position, p.entry));
         }
         n
+    }
+
+    /// Applies the rest of a batch, from `from`, on top of this device's pending entries
+    /// without taking them back, when all of them are text splices that delete nothing
+    /// the other side deletes, into types whose checks do not read text. Such splices
+    /// commute: characters are placed by their ids, not by when they arrive, so the text
+    /// ends as the order makes it. Returns false, having changed nothing, otherwise.
+    fn commute(
+        &mut self,
+        batch: &Batch,
+        entries: &[Option<Entry>],
+        from: usize,
+        directory: Option<&Directory>,
+        env: Env<'_>,
+        outcomes: &mut Vec<(Position, Hash, Outcome)>,
+    ) -> bool {
+        if self.checks_itself || self.pending.is_empty() {
+            return false;
+        }
+        let apps = WithWorkspace {
+            workspace: env.workspace,
+            apps: env.apps,
+        };
+        let Some(ours) = self.pending_splices(&apps) else {
+            return false;
+        };
+        let mut bodies = Vec::new();
+        for (id, entry) in batch.header.entries.iter().zip(entries).skip(from) {
+            let Some(body) = entry.as_ref().and_then(|e| e.open(env.sealer)) else {
+                return false;
+            };
+            let mut deletes = Vec::new();
+            let commutes = !self.pending.iter().any(|p| p.entry.id() == *id)
+                && splices_only(&body.action, &mut deletes)
+                && !deletes.iter().any(|d| ours.iter().any(|o| overlaps(d, o)))
+                && !std::iter::once(body.target)
+                    .chain(body.touches.iter().copied())
+                    .any(|r| self.reads_text(&apps, r));
+            if !commutes {
+                return false;
+            }
+            bodies.push(body);
+        }
+        let mut last = BTreeMap::new();
+        let theirs = batch
+            .header
+            .entries
+            .iter()
+            .zip(entries)
+            .enumerate()
+            .skip(from);
+        for ((i, (id, entry)), body) in theirs.zip(bodies) {
+            let Some(e) = entry else { continue };
+            let position = batch.header.first.saturating_add(i as u64);
+            let outcome = self.apply_ordered(e, Some(body), position, directory, env);
+            if let Outcome::Applied(touched) = &outcome {
+                last.extend(touched.iter().map(|r| (*r, position)));
+            }
+            outcomes.push((position, *id, outcome));
+        }
+        let base = batch.head().position.saturating_add(self.open.len() as u64);
+        self.renumber_pending(base, last);
+        true
+    }
+
+    /// What this device's pending entries delete, when every one of them is text splices
+    /// that made no new field into types whose checks do not read text.
+    fn pending_splices(&self, apps: &WithWorkspace<'_>) -> Option<Vec<CharSpan>> {
+        let mut deletes = Vec::new();
+        for p in &self.pending {
+            let applied = p.applied.as_ref()?;
+            if !splices_only(&p.body.action, &mut deletes) {
+                return None;
+            }
+            for u in &applied.undo {
+                match u {
+                    Undo::Splice { id, new_field, .. }
+                        if !*new_field && !self.reads_text(apps, *id) => {}
+                    _ => return None,
+                }
+            }
+        }
+        Some(deletes)
+    }
+
+    fn reads_text(&self, apps: &WithWorkspace<'_>, id: ResourceId) -> bool {
+        self.state
+            .get(id)
+            .is_some_and(|r| apps.check_reads_text(&r.resource_type))
+    }
+
+    /// Moves this device's pending entries after entries the order put before them:
+    /// each now runs at a later position, so what they restore when taken back, and when
+    /// the resources they touch last changed, follow. `last` holds where the order last
+    /// changed each resource.
+    fn renumber_pending(&mut self, base: Position, mut last: BTreeMap<ResourceId, Position>) {
+        let mut touched = BTreeSet::new();
+        for (k, p) in self.pending.iter_mut().enumerate() {
+            let position = base.saturating_add(k as u64).saturating_add(1);
+            let Some(applied) = &mut p.applied else {
+                continue;
+            };
+            for u in &mut applied.undo {
+                if let Undo::Splice { id, changed, .. } = u
+                    && let Some(before) = last.get(id)
+                {
+                    *changed = *before;
+                }
+            }
+            for id in &applied.touched {
+                last.insert(*id, position);
+                touched.insert(*id);
+            }
+        }
+        for id in touched {
+            if let Some(position) = last.get(&id) {
+                self.state.mark_changed(id, *position);
+            }
+        }
     }
 
     // ----- the origin -----
@@ -1086,4 +1229,22 @@ fn run_checks(tx: &Tx<'_>, apps: &dyn Apps) -> Result<(), ApplyError> {
         }
     }
     Ok(())
+}
+
+/// Whether `action` is text splices only, adding what they delete to `deletes`.
+fn splices_only(action: &Action, deletes: &mut Vec<CharSpan>) -> bool {
+    match action {
+        Action::Edit(Edit::Splice { delete, .. }) => {
+            deletes.extend(delete.iter().copied());
+            true
+        }
+        Action::Group(calls) => calls.iter().all(|(_, a)| splices_only(a, deletes)),
+        _ => false,
+    }
+}
+
+fn overlaps(a: &CharSpan, b: &CharSpan) -> bool {
+    a.start.device == b.start.device
+        && a.start.lamport < b.start.lamport.saturating_add(b.len)
+        && b.start.lamport < a.start.lamport.saturating_add(a.len)
 }
