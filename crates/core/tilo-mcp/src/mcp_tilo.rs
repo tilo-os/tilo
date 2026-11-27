@@ -382,33 +382,44 @@ fn action_app(action: &ActionDescriptor, listed: &str) -> String {
         .and_then(|rest| rest.rsplit_once('.'))
         .map_or_else(|| listed.to_owned(), |(app, _)| app.to_owned())
 }
-
-/// What a resource's actions are, in its line of a listing: how many, and how a program calls
-/// the first of them (`3 actions: session.open_search, session.step_focus, …`).
-pub(super) fn actions_note<'a>(
-    actions: &[&'a ActionDescriptor],
-    called: &impl Fn(&'a ActionDescriptor) -> Option<&'a str>,
-) -> String {
+/// The actions a row offers, as its line names them: how many, and how a program calls the
+/// first three, from their declarations.
+pub(super) fn actions_note(
+    row: &tilo_actions::tree::answers::Row,
+    declared: &[tilo_actions::tree::Declared],
+) -> Option<String> {
     const NAMED: usize = 3;
-    let names: Vec<&str> = actions
+    if row.actions.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = row
+        .actions
         .iter()
-        .filter_map(|action| called(action))
+        .filter_map(|id| {
+            declared
+                .iter()
+                .find(|declared| declared.action.address.action == *id)
+                .and_then(|declared| declared.call.as_deref())
+        })
         .map(|call| call.split_once('(').map_or(call, |(name, _)| name))
         .take(NAMED.saturating_add(1))
         .collect();
-    let count = if actions.len() == 1 {
+    let count = if row.actions.len() == 1 {
         "1 action".to_owned()
     } else {
-        format!("{} actions", actions.len())
+        format!("{} actions", row.actions.len())
     };
     if names.is_empty() {
-        return format!("[{count}]");
+        return Some(format!("[{count}]"));
     }
-    let more = if actions.len() > NAMED { ", …" } else { "" };
+    let more = if row.actions.len() > NAMED {
+        ", …"
+    } else {
+        ""
+    };
     let shown: Vec<&str> = names.into_iter().take(NAMED).collect();
-    format!("[{count}: {}{more}]", shown.join(", "))
+    Some(format!("[{count}: {}{more}]", shown.join(", ")))
 }
-
 /// Whether `word` is written as a reference is (`n3`, `t91`).
 fn looks_like_ref(word: &str) -> bool {
     let mut chars = word.chars();
@@ -1225,7 +1236,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// resource of a tilolang app (`tl.<app>.<Type>`), which a program passes as the value it
     /// is. `None` for any other.
     pub(super) fn listed_reference(&self, kind: &str, id: &str) -> Option<String> {
-        let (app, ty) = kind.strip_prefix("tl.")?.rsplit_once('.')?;
+        // A listing names a resource by the form a program types it with (`tasks.Task`), whose
+        // published kind is the same name under `tl.`.
+        let published = kind
+            .strip_prefix("tl.")
+            .map_or_else(|| format!("tl.{kind}"), str::to_owned);
+        let (app, ty) = published.strip_prefix("tl.")?.rsplit_once('.')?;
         if !ty.starts_with(|c: char| c.is_ascii_uppercase()) {
             return None;
         }

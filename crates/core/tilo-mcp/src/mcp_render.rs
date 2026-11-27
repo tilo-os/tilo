@@ -39,12 +39,12 @@ pub(super) fn skip_answered(text: &mut String, answered: usize) -> usize {
 /// cut at `max_chars` with the cursor for the rest, else ending in the app's
 /// cursor for its next page (`app_cursor`) when it gave one.
 pub(super) fn read_answer(
-    read: &ResourceRead,
+    read: &Resource,
     already: usize,
     app_cursor: Option<&str>,
     max_chars: Option<usize>,
 ) -> String {
-    let mut text = read.render();
+    let mut text = render(read);
     let skipped = skip_answered(&mut text, already);
     let limit = max_chars.unwrap_or(READ_CHARS).clamp(200, 200_000);
     let cut = cut_at_line(&mut text, limit);
@@ -83,21 +83,52 @@ pub(super) fn short(text: &str, chars: usize) -> String {
     format!("{}…", head.trim_end())
 }
 
-/// `(p, q?, kind:a|b)`, from the action's parameters.
-pub(super) fn params_line(action: &ActionDescriptor) -> String {
-    if action.params.is_empty() {
+/// `(p, q?, kind:a|b)`, from the action's declared parameters.
+pub(super) fn params_line(params: &[tilo_actions::ActionParam]) -> String {
+    if params.is_empty() {
         return String::new();
     }
-    let params = action
-        .params
-        .iter()
-        .map(page::param)
-        .collect::<Vec<_>>()
-        .join(", ");
+    let params = params.iter().map(param_line).collect::<Vec<_>>().join(", ");
     format!("({params})")
 }
 
-pub(super) fn risk_note(action: &ActionDescriptor) -> String {
+/// One parameter as its declaration writes it: its name, `?` when optional, its choices or its
+/// type where it is not text, and the range its schema names.
+fn param_line(param: &tilo_actions::ActionParam) -> String {
+    let mut text = param.name.to_string();
+    if !param.required {
+        text.push('?');
+    }
+    if !param.choices.is_empty() {
+        let choices = param
+            .choices
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        text.push(':');
+        text.push_str(&choices.join("|"));
+    } else if param.ty != tilo_actions::ParamType::Text {
+        text.push(':');
+        text.push_str(param.ty.label());
+    }
+    if let Some(range) = param.schema.as_deref().and_then(page::range) {
+        text.push(' ');
+        text.push_str(&range);
+    }
+    if param.schema.is_some()
+        && matches!(
+            param.ty,
+            tilo_actions::ParamType::Object | tilo_actions::ParamType::Array
+        )
+    {
+        text.push('*');
+    }
+    text
+}
+
+/// What an action's declaration says an agent should know before calling it: its risk when it
+/// is more than low, and why it cannot run now.
+fn risk_note(action: &ActionDescriptor) -> String {
     match page::risk_note(&action.contract) {
         Some(note) => format!(" [{note}]"),
         None => String::new(),
@@ -109,7 +140,7 @@ pub(super) fn risk_note(action: &ActionDescriptor) -> String {
 /// program can.
 pub(super) fn action_line(action: &ActionDescriptor, called: Option<&str>) -> String {
     let mut line = called.map_or_else(
-        || format!("#{}{}", action.address.action, params_line(action)),
+        || format!("#{}{}", action.address.action, params_line(&action.params)),
         str::to_owned,
     );
     let label = action.action_label.trim();
@@ -145,7 +176,7 @@ pub(super) fn action_page(path: &str, action: &ActionDescriptor, called: Option<
         page.push_str("\nno parameters");
     }
     for param in &action.params {
-        let _ = write!(page, "\n  {}", page::param(param));
+        let _ = write!(page, "\n  {}", param_line(param));
         let description = param.description.trim();
         if !description.is_empty() && !description.eq_ignore_ascii_case(param.name.as_ref()) {
             let _ = write!(page, " — {}", first_sentence(description));
@@ -157,8 +188,8 @@ pub(super) fn action_page(path: &str, action: &ActionDescriptor, called: Option<
     page
 }
 
-/// How the value of a structured parameter is written, where its declaration
-/// says so: what the star after an object or a list stands for.
+/// How the value of a structured parameter is written, where its declaration says so: what the
+/// star after an object or a list stands for.
 fn written_as(param: &tilo_actions::ActionParam) -> Option<String> {
     matches!(
         param.ty,
@@ -242,8 +273,61 @@ pub(super) fn block_line(block: &Value) -> Option<String> {
     Some(line)
 }
 
-/// What an app's read or an action's output is, as the least text that says
-/// it ([`ResourceRead::render`]).
+/// What a read answers as text: its markdown stays markdown, a document's blocks become
+/// markdown with their ids, children become a list, and anything else compact JSON.
+pub(super) fn render(read: &Resource) -> String {
+    let markdown = read
+        .fields
+        .get("markdown")
+        .or_else(|| {
+            read.fields
+                .get("content")
+                .and_then(|content| content.get("markdown"))
+        })
+        .and_then(Value::as_str);
+    if let Some(markdown) = markdown {
+        // A note's read keeps its title beside its body.
+        return match read.fields.get("title").and_then(Value::as_str) {
+            Some(title) if read.fields.contains_key("markdown") => format!("# {title}\n{markdown}"),
+            _ => markdown.to_owned(),
+        };
+    }
+    if let Some(Value::Array(blocks)) = read.fields.get("blocks") {
+        let lines: Vec<String> = blocks.iter().filter_map(block_line).collect();
+        if !lines.is_empty() || blocks.is_empty() {
+            let mut text = String::new();
+            if let Some(title) = read.fields.get("title").and_then(Value::as_str) {
+                let _ = writeln!(text, "# {title}");
+            }
+            text.push_str(&lines.join("\n"));
+            return text;
+        }
+    }
+    if let Some(list) = children_list(read) {
+        return list;
+    }
+    strip_blank(&Value::Object(read.fields.clone())).to_string()
+}
+
+/// The children, one line each under the list they are in: the name and the item to read it by.
+fn children_list(read: &Resource) -> Option<String> {
+    let mut text = String::new();
+    let mut list = None;
+    for child in &read.children {
+        if list != Some(&child.list) {
+            let _ = writeln!(text, "{}:", child.list);
+            list = Some(&child.list);
+        }
+        let _ = writeln!(text, "  {}  ({})", child.name, child.item);
+    }
+    (!text.is_empty()).then(|| text.trim_end().to_owned())
+}
+
+/// What an app's read or an action's output is, as the least text that says it.
 pub(super) fn render_value(value: &Value) -> String {
-    ResourceRead::of(value).render()
+    match value {
+        Value::Object(_) => render(&Resource::of(value, "", None)),
+        Value::Null => String::new(),
+        other => strip_blank(other).to_string(),
+    }
 }

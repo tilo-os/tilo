@@ -1,9 +1,10 @@
 //! The one shape every refusal of the API has, and the HTTP status its code
 //! goes with (`docs/developers/api.md`, Errors).
 
-use super::answers::{ActionRow, ErrorBody};
+use super::answers::ErrorBody;
 use hyper::StatusCode;
 use serde_json::Value;
+use tilo_actions::tree::answers::ActionRow;
 
 /// A refusal, as the API answers it.
 #[derive(Clone, Debug)]

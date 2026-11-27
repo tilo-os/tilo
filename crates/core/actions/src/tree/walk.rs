@@ -167,6 +167,12 @@ pub enum Unresolved {
         why: String,
         code: String,
     },
+    /// What `app_id` lists has no action `action`; `said` names what it has.
+    NoAction {
+        app_id: String,
+        action: String,
+        said: String,
+    },
     /// A name the walk could not place, said whole (one several resources or apps carry, a
     /// window of another app, an action no resource offers).
     Said(String),
@@ -239,6 +245,7 @@ impl fmt::Display for Unresolved {
                 out.write_str("the app cannot list what it has right now; try again")
             }
             Self::Unavailable(reason) | Self::Said(reason) => out.write_str(reason),
+            Self::NoAction { said, .. } => write!(out, "unknown_action: {said}"),
             Self::NoSuch { name, at, has } if has.is_empty() => {
                 write!(out, "no {name} in {at}; it lists nothing here")
             }
@@ -507,21 +514,25 @@ pub fn is_window(provider: &str, entry: &Value) -> bool {
 /// app each name means and the paths its listings resolved, each bounded. What it kept is
 /// checked by the provider when a call reaches it, so a stale one costs a refusal, never a
 /// wrong write; a refusal drops what was kept of that app ([`Self::forget_app`]).
+#[derive(Clone)]
 pub struct Tree<P> {
     provider: P,
     caller: Caller,
     workspace: String,
     pause: Arc<dyn Pause>,
-    asker: Option<Asker<P>>,
+    asker: Option<Arc<Asker<P>>>,
     /// The directory levels read, by the provider that serves them and the resource they hold.
-    dirs: Mutex<HashMap<String, Levels>>,
+    dirs: Arc<Mutex<HashMap<String, Levels>>>,
     /// Where each name was found: the provider a call found or started the app on, the app an
     /// installed name means, or a decision no grant can change — never what this caller may
     /// open, which the workspace decides on every call.
-    apps: Mutex<HashMap<String, Looked>>,
+    apps: Arc<Mutex<HashMap<String, Looked>>>,
     /// The paths listings resolved, by the path as written and the directory revision they
     /// were resolved at.
-    listings: Mutex<HashMap<(String, String), ListingResolution>>,
+    listings: Arc<Mutex<HashMap<(String, String), ListingResolution>>>,
+    /// The language its caller reads, stamped onto every catalogue page it asks for one that
+    /// names none: a listing names its actions in it.
+    language: Option<String>,
 }
 
 impl<P> Tree<P> {
@@ -533,17 +544,31 @@ impl<P> Tree<P> {
             workspace,
             pause,
             asker: None,
-            dirs: Mutex::default(),
-            apps: Mutex::default(),
-            listings: Mutex::default(),
+            dirs: Arc::default(),
+            apps: Arc::default(),
+            listings: Arc::default(),
+            language: None,
         }
     }
 
     /// The tree asking its catalogue pages with `asker` rather than the provider's `query`.
     #[must_use]
     pub fn asking(mut self, asker: Asker<P>) -> Self {
-        self.asker = Some(asker);
+        self.asker = Some(Arc::new(asker));
         self
+    }
+
+    /// This tree read in `language` (`de-DE`), where a page it asks for names none: a listing
+    /// names its actions in it.
+    #[must_use]
+    pub fn in_language(mut self, language: Option<String>) -> Self {
+        self.language = language;
+        self
+    }
+
+    /// [`Self::in_language`] on a tree already held.
+    pub fn set_language(&mut self, language: Option<String>) {
+        self.language = language;
     }
 
     /// The provider every call of this tree goes to.
@@ -619,7 +644,11 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
     ///
     /// # Errors
     /// The provider refused it, did not answer in time, or dropped it unanswered.
-    pub async fn ask(&self, query: CatalogueQuery) -> Result<CataloguePage, Unresolved> {
+    pub async fn ask(&self, mut query: CatalogueQuery) -> Result<CataloguePage, Unresolved> {
+        // A page asked for in no language is read in the one this caller reads.
+        if query.language.is_none() {
+            query.language.clone_from(&self.language);
+        }
         let until = self.pause.now().saturating_add(ANSWER_WAIT);
         let left = || until.saturating_sub(self.pause.now());
         loop {
@@ -644,11 +673,11 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         }
     }
 
-    /// Every publisher this caller may browse in its workspace, each by its provider id with
-    /// what it is: an application's window (a numeric peer) or one of the host's own services
-    /// (`tilo.desktop`), by the app id it answers for. Host services first, then windows
-    /// oldest first, so the newest window of an app is its last entry. With them, the
-    /// revision the provider answered at.
+    /// Every publisher in this caller's workspace, each by its provider id with what it is: an
+    /// application's window (a numeric peer) or one of the host's own services
+    /// (`tilo.desktop`), by the app id it answers for, and whether a listing browses it. Host
+    /// services first, then windows oldest first, so the newest window of an app is its last
+    /// entry. With them, the revision the provider answered at.
     ///
     /// # Errors
     /// The provider could not be asked.
@@ -662,13 +691,14 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         let mut listed = page
             .providers
             .into_iter()
-            .filter(|provider| provider.browsable && provider.workspace == self.workspace)
+            .filter(|provider| provider.workspace == self.workspace)
             .map(|provider| {
                 let peer = provider.provider.parse::<u64>().ok();
                 let mut entry = serde_json::json!({
                     "provider": provider.provider,
                     "app_id": provider.app_id,
                     "document_id": provider.document_id,
+                    "browsable": provider.browsable,
                 });
                 if let (Some(peer), Some(fields)) = (peer, entry.as_object_mut()) {
                     fields.insert("peer_id".to_owned(), serde_json::json!(peer));
@@ -2085,5 +2115,171 @@ pub fn as_the_service(provider: &str, root: &mut Level) {
 impl From<Unresolved> for String {
     fn from(unresolved: Unresolved) -> Self {
         unresolved.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outcome::{ActionOutput, InvocationId};
+    use crate::remote::{
+        ActionCallError, ActionProvider, CataloguePage, CatalogueProvider, CatalogueQuery,
+        InvocationState, InvokeRequest, Pending, ReceiptStatus,
+    };
+    use crate::tree::{LsAsk, PlainForms, Walk};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// A walk with no clock: no test here waits for one.
+    struct NoPause;
+
+    impl Pause for NoPause {
+        fn pause(&self, _how_long: Duration) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+            Box::pin(std::future::ready(()))
+        }
+
+        fn now(&self) -> Duration {
+            Duration::ZERO
+        }
+    }
+
+    /// One browsable app's window and one a listing does not browse, as a workspace publishes
+    /// them, with nothing in either directory. It keeps the language each page was asked in.
+    #[derive(Clone, Default)]
+    struct Published(std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>);
+
+    impl ActionProvider for Published {
+        fn query(
+            &self,
+            _caller: &Caller,
+            query: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(query.language.clone());
+            Pending::ready(Ok(if query.provider.is_some() {
+                CataloguePage {
+                    revision: "1".into(),
+                    exhausted: true,
+                    ..CataloguePage::default()
+                }
+            } else {
+                CataloguePage {
+                    revision: "1".into(),
+                    providers: vec![
+                        CatalogueProvider {
+                            provider: "1".into(),
+                            app_id: "so.tilo.notes".into(),
+                            workspace: "acme".into(),
+                            document_id: String::new(),
+                            browsable: true,
+                        },
+                        CatalogueProvider {
+                            provider: "2".into(),
+                            app_id: "so.tilo.hooks".into(),
+                            workspace: "acme".into(),
+                            document_id: String::new(),
+                            browsable: false,
+                        },
+                    ],
+                    ..CataloguePage::default()
+                }
+            }))
+        }
+
+        fn invoke(
+            &self,
+            _caller: &Caller,
+            request: InvokeRequest,
+        ) -> Pending<Result<crate::remote::InvocationReceipt, ActionCallError>> {
+            Pending::ready(Ok(crate::remote::InvocationReceipt {
+                invocation: request.invocation,
+                status: ReceiptStatus::Completed {
+                    output: ActionOutput::default(),
+                },
+            }))
+        }
+
+        fn observe(&self, _caller: &Caller, _id: &InvocationId) -> Option<InvocationState> {
+            None
+        }
+
+        fn cancel(
+            &self,
+            _caller: &Caller,
+            _id: &InvocationId,
+        ) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Ok(()))
+        }
+    }
+
+    fn walk() -> Walk<Arc<Published>> {
+        Walk::new(Tree::new(
+            Arc::new(Published::default()),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ))
+    }
+
+    #[tokio::test]
+    async fn a_walk_names_its_rows_in_the_language_its_caller_reads() {
+        let walk = walk();
+        let pages = Arc::clone(&walk.provider().0);
+        let _ = walk
+            .clone()
+            .in_language(Some("de-DE".to_owned()))
+            .ls(LsAsk::default(), std::future::ready(None::<PlainForms>))
+            .await
+            .unwrap();
+        let asked = pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert!(!asked.is_empty(), "the walk asked for a page");
+        assert!(
+            asked
+                .iter()
+                .all(|language| language.as_deref() == Some("de-DE")),
+            "every page is asked in the caller's language: {asked:?}"
+        );
+        // A walk that names no language asks for none: the workspace reads the person's own.
+        pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        let _ = walk
+            .clone()
+            .ls(LsAsk::default(), std::future::ready(None::<PlainForms>))
+            .await
+            .unwrap();
+        let asked = pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert!(
+            asked.iter().all(Option::is_none),
+            "a walk with no language asks for none: {asked:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_provider_a_listing_does_not_browse_is_still_reached_by_its_path() {
+        let walk = walk();
+        let (_, published) = walk.providers().await.unwrap();
+        assert_eq!(published.len(), 2, "every publisher of the workspace");
+        let walked = walk
+            .ls(LsAsk::default(), std::future::ready(None::<PlainForms>))
+            .await
+            .unwrap();
+        let listing = walked.listing.unwrap();
+        let names: Vec<&str> = listing.rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["notes"], "the apps a listing shows");
+        let reference = walk.app_ref("hooks").await.unwrap();
+        assert!(
+            matches!(reference, AppRef::Running { ref provider, .. } if provider == "2"),
+            "a path naming it resolves where it runs"
+        );
     }
 }

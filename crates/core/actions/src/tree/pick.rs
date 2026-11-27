@@ -1,7 +1,13 @@
 //! Which node a segment of an address names, and which action a name asks
 //! for: by rank, the best one, or an error naming the several it could be.
 
-use super::{CLOSE_MATCHES, NAMES_LISTED, Node, close_matches};
+#![allow(
+    clippy::items_after_test_module,
+    reason = "the tests sit beside the picking they test, and the helpers a walk reads after them \
+              are no worse for it than any other order"
+)]
+
+use super::{CLOSE_MATCHES, DEEP_READS, Levels, NAMES_LISTED, Node, Resolved, close_matches};
 use crate::{ActionDescriptor, OperationKind};
 
 /// The names programs give the types of resources: what tells
@@ -262,5 +268,123 @@ mod tests {
             found.map(|node| node.id.as_str()),
             Some("notes.page:aaaaaaaa")
         );
+    }
+}
+
+/// The actions published on `nodes`, each with the path below the app that names the
+/// resource it is on, and on what each of the `held` containers holds.
+pub fn published_on(
+    nodes: &[Node],
+    held: &[(Node, Vec<Node>)],
+    levels: &Levels,
+) -> Vec<(String, ActionDescriptor)> {
+    let mut published = Vec::new();
+    for node in nodes {
+        let path = path_of(node, levels).unwrap_or_else(|| node.name(nodes));
+        for action in &node.actions {
+            published.push((path.clone(), action.clone()));
+        }
+        let Some((_, inside)) = held.iter().find(|(container, _)| container.id == node.id) else {
+            continue;
+        };
+        for child in inside {
+            let at = format!("{path}/{}", child.name(inside));
+            for action in &child.actions {
+                published.push((at.clone(), action.clone()));
+            }
+        }
+    }
+    published
+}
+
+/// The names below an app that reach `node`, in the levels this call read
+/// (`Notebook/Todo`), or `None` when they do not reach it.
+fn path_of(node: &Node, levels: &Levels) -> Option<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut current = node.clone();
+    for _ in 0..DEEP_READS {
+        let level = levels
+            .values()
+            .find(|level| level.children.iter().any(|seen| seen.id == current.id))?;
+        names.push(current.name(&level.children));
+        if current.parent.is_empty() {
+            names.reverse();
+            return Some(names.join("/"));
+        }
+        current = levels
+            .values()
+            .flat_map(|level| level.children.iter())
+            .find(|seen| seen.id == current.parent)?
+            .clone();
+    }
+    None
+}
+
+/// The action `name` means anywhere in what `resolved` names: the target's
+/// own actions (`notes/Todo#rename`), else one the app publishes on a
+/// resource of its own (`settings#add-email-account` is on `settings.root`).
+/// `ranked` is what the app answered for `name`, each action with how well it
+/// is named and the key of the resource it is published on. Several
+/// resources carrying it equally well is refused naming them, each with the
+/// path that names it: the app alone does not mean one of two.
+pub fn pick_action_anywhere<'a>(
+    name: &str,
+    resolved: &'a Resolved,
+    ranked: &[(u8, String, &'a ActionDescriptor)],
+) -> Result<(Option<String>, &'a ActionDescriptor), String> {
+    let error = match pick_action(name, &resolved.actions, &resolved.path) {
+        Ok(action) => return Ok((None, action)),
+        Err(error) => error,
+    };
+    // An action some way below what the path names is not that resource's:
+    // a note's own action is the note's, not the notebook's. The app is the
+    // one name that stands for what it publishes anywhere in its directory.
+    if resolved.node.is_some() {
+        return Err(error);
+    }
+    let Some(best) = ranked.iter().map(|(rank, ..)| *rank).min() else {
+        return Err(error);
+    };
+    let mut found: Vec<(String, &'a ActionDescriptor)> = Vec::new();
+    for (_, key, action) in ranked.iter().filter(|(rank, ..)| *rank == best) {
+        if !found.iter().any(|(_, seen)| seen.address == action.address) {
+            found.push((key.clone(), action));
+        }
+    }
+    match found.as_slice() {
+        [(key, only)] => Ok((Some(key.clone()), only)),
+        // A person is told the few that may be meant, not every action of an
+        // app that happens to share a word with the one asked for.
+        many => Err(format!(
+            "{name} names {} actions in {}: {}; name one with the resource it is on",
+            many.len(),
+            resolved.path,
+            many.iter()
+                .take(CLOSE_MATCHES)
+                .map(|(key, action)| format!("{}/{}#{}", resolved.path, key, action.address.action))
+                .chain(
+                    (many.len() > CLOSE_MATCHES)
+                        .then(|| format!("… +{}", many.len().saturating_sub(CLOSE_MATCHES)))
+                )
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// `action`, unless the catalogue lists it to the agent as refused: its permissions deny it
+/// ([`crate::Availability::not_allowed`]), said with where that is changed, or it only
+/// changes what the person at the publishing device sees
+/// ([`crate::Availability::shown_here`]), said naming it. Either is refused before the
+/// workspace is asked anything.
+pub fn not_allowed(action: crate::ActionDescriptor) -> Result<crate::ActionDescriptor, String> {
+    match action.contract.availability.refusal() {
+        Some((crate::Availability::PRIVATE_VIEW, refused)) => Err(format!(
+            "{}: #{} {refused}; do what it leads to with the app's own actions",
+            crate::Availability::PRIVATE_VIEW,
+            action.address.action
+        )),
+        Some((_, refused)) => Err(format!("not_permitted: {refused}")),
+        None => Ok(action),
     }
 }

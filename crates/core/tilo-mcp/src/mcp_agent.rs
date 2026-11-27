@@ -35,12 +35,10 @@ mod ask;
 mod find;
 #[path = "mcp_agent_launch.rs"]
 mod launch;
-use launch::{opens_a_file, starts_app};
-use tilo_actions::tree::{DEEP_READS, kept_by, names_files};
+use tilo_actions::tree::answers::{Listing, Resource};
+use tilo_actions::tree::{Forms, LsAsk, Unresolved, Walked};
 #[path = "mcp_agent_link.rs"]
 mod link;
-#[path = "mcp_agent_list.rs"]
-mod list;
 #[path = "mcp_agent_record.rs"]
 mod record;
 #[path = "mcp_render.rs"]
@@ -55,8 +53,8 @@ mod undo_invocation;
 mod view;
 #[path = "mcp_watch.rs"]
 pub(super) mod watch;
-use answer::{action_named, action_row, actions_named, answer_of, outcome, text_result};
-use render::{action_line, action_page, block_line, parse_read_cursor, read_answer, strip_blank};
+use answer::{answer_of, outcome, text_result};
+use render::{parse_read_cursor, read_answer};
 pub use tilo::TaskHosts;
 pub(super) use tilo::TaskLink;
 use tilo::actions_note;
@@ -65,11 +63,6 @@ pub(super) use tilo::{ProgramForms, Programs};
 
 #[cfg(test)]
 use super::CatalogueRow;
-use tilo_actions::tree::ROOT_PEEK;
-/// Lines `tilo_ls` answers before a cursor: as many as the tree reads a level near for.
-const LS_LINES: usize = tilo_actions::tree::LISTED_NEAR;
-/// Root-resource read searches a session keeps, by app and directory revision.
-const SWEPT_READS: usize = 256;
 /// Hits `tilo_find` answers.
 const FIND_HITS: usize = 15;
 /// Characters of a read answered before the rest is cut.
@@ -78,9 +71,6 @@ const READ_CHARS: usize = 12_000;
 /// `read+<characters already answered>`, then `+<the app's cursor>` when the
 /// cut answer was a page the app's own cursor asked for.
 const READ_CURSOR: &str = "read+";
-/// The most rows one page of a listing answers: a bound on what one call holds and sends,
-/// and enough that a tracker of a company's issues is listed in a couple of calls.
-const LS_PAGE_MAX: usize = 1_000;
 /// Longest label shown whole in a listing line.
 const LABEL_CHARS: usize = 60;
 /// Longest first sentence of an action's description in an action's page.
@@ -181,20 +171,21 @@ impl Reply {
 mod mcp_agent_paths;
 mod mcp_agent_tools;
 
-#[allow(
-    clippy::wildcard_imports,
-    reason = "split out of this module, it reads this module's names"
-)]
-mod mcp_agent_pick;
-
-use mcp_agent_pick::{pick_action_anywhere, published_on};
 pub(super) use mcp_agent_tools::{earlier_tool, held_until_ended, tool_definitions};
 use tilo_actions::tree::{
-    Address, AppRef, CLOSE_MATCHES, InstalledApp, Level, Levels, LsCursor, Names, Node, PageMark,
-    Resolved, TypeNames, action_rank, app_names, app_of, below_app, bound_key, is_program_form,
-    list_names, listed_as, named_beyond_its_start, only_by_id, path_name, pick_action,
-    reads_action, shared_names,
+    Address, AppRef, Levels, Resolved, TypeNames, app_names, app_of, below_app, is_program_form,
+    list_names, path_name, reads_action,
 };
+
+impl tilo_actions::tree::Forms for ProgramForms {
+    fn kind(&self, kind: &str) -> Option<&str> {
+        Self::kind(self, kind)
+    }
+
+    fn called(&self, action: &ActionDescriptor, listed: &str) -> Option<&str> {
+        Self::called(self, action, listed)
+    }
+}
 
 /// `forms` as the names a pick reads types by.
 fn typed(forms: Option<&ProgramForms>) -> Option<&dyn TypeNames> {
@@ -218,284 +209,12 @@ fn cut_at_line(text: &mut String, chars: usize) -> Option<usize> {
     Some(total.saturating_sub(text.chars().count()))
 }
 
-/// The arguments `reader`, offered by `owner`, reads `resolved` with: the
-/// target as its `item` when an ancestor reads it, the app's cursor, and as
-/// large a page as a paged read allows.
-fn read_arguments(
-    resolved: &Resolved,
-    owner: &str,
-    reader: &ActionDescriptor,
-    app_cursor: Option<&str>,
-) -> Result<serde_json::Map<String, Value>, String> {
-    let mut arguments = serde_json::Map::new();
-    let has = |name: &str| {
-        reader
-            .params
-            .iter()
-            .any(|param| param.name.as_ref() == name)
-    };
-    if let Some(node) = resolved.node.as_ref().filter(|node| node.id != owner)
-        && let Some(param) = reader
-            .params
-            .iter()
-            .find(|param| param.name.as_ref() == "item")
-    {
-        // A read that names an item by a reference takes the resource's own
-        // fields; one that names it by its key takes the key the listing prints.
-        arguments.insert(
-            "item".into(),
-            match param.ty {
-                tilo_actions::ParamType::Object => json!({
-                    "id": node.id,
-                    "kind": node.resource_type,
-                    "label": node.label,
-                }),
-                // A chain's read names its item by the address it is an item of the chain at,
-                // which is what a listing's row carries; a resource published under a bound id
-                // goes by the key its id carries.
-                _ => Value::String(if node.key == node.id {
-                    node.id.clone()
-                } else {
-                    node.key.clone()
-                }),
-            },
-        );
-    }
-    if let Some(cursor) = app_cursor {
-        if has("cursor") {
-            arguments.insert("cursor".into(), cursor.to_owned().into());
-        } else {
-            return Err(format!(
-                "{} reads in one piece; it takes no cursor",
-                resolved.path
-            ));
-        }
-    }
-    // A paged read asks for as much as it allows.
-    for param in &reader.params {
-        if param.name.as_ref() == "pageSize"
-            && param.required
-            && !arguments.contains_key("pageSize")
-        {
-            let bound = param
-                .schema
-                .as_deref()
-                .and_then(|schema| schema.get("maximum"))
-                .and_then(Value::as_u64)
-                .unwrap_or(64);
-            arguments.insert("pageSize".into(), bound.into());
-        }
-    }
-    Ok(arguments)
-}
-
 /// The cursor for the rest of a read cut after `answered` characters of the
 /// page `app_cursor` asked for (the first page when `None`).
 fn read_cursor(answered: usize, app_cursor: Option<&str>) -> String {
     match app_cursor {
         Some(app_cursor) => format!("{READ_CURSOR}{answered}+{app_cursor}"),
         None => format!("{READ_CURSOR}{answered}"),
-    }
-}
-
-/// A resource as a read answers it, typed: what a program takes from
-/// `tilo_read` (its structured form), and what the markdown read is a
-/// rendering of. One reader answers both, at the same cost.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(super) struct ResourceRead {
-    /// The resource read, as a path the other tools take.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub(super) path: String,
-    /// Its kind, as the app names it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) kind: Option<String>,
-    /// What the app answered, each field typed as the app typed it, but for
-    /// the lists of what the resource holds, which are its children.
-    pub(super) fields: Value,
-    /// What it holds, each by the name a person reads and the reference a
-    /// read or an action takes.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(super) children: Vec<ChildRef>,
-    /// The app's cursor for the next page, passed back as `cursor`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) cursor: Option<String>,
-}
-
-/// One thing a resource holds, as its read lists it.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(super) struct ChildRef {
-    /// The list of the read it is in (`pages`).
-    pub(super) list: String,
-    /// Its title, name or label.
-    pub(super) name: String,
-    /// The app's own key for it: what a read takes as its `item`.
-    pub(super) item: String,
-    /// The path that reads it or acts on it, once the read is of a path.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub(super) path: String,
-}
-
-impl ResourceRead {
-    /// `value`, an app's read or an action's output, taken apart: a list    /// whose every entry names an item and a title, or holds a collection's
-    /// row (`{id, value}`), is children, the rest is fields.
-    fn of(value: &Value) -> Self {
-        let kind = value.get("kind").and_then(Value::as_str).map(str::to_owned);
-        let mut fields = value.clone();
-        let mut children = Vec::new();
-        if let Value::Object(map) = &mut fields {
-            let mut whole = Vec::new();
-            for (list, entries) in map.iter() {
-                let Value::Array(entries) = entries else {
-                    continue;
-                };
-                let named: Vec<ChildRef> = entries
-                    .iter()
-                    .filter_map(|entry| child(list, entry, kind.as_deref()))
-                    .collect();
-                if !named.is_empty() && named.len() == entries.len() {
-                    whole.push(list.clone());
-                }
-                children.extend(named);
-            }
-            for list in whole {
-                map.remove(&list);
-            }
-        }
-        Self {
-            path: String::new(),
-            kind,
-            cursor: next_cursor(value),
-            fields,
-            children,
-        }
-    }
-
-    /// The read of the resource at `path`, its children addressed under it.
-    fn at(mut self, path: &str, kind: Option<&str>) -> Self {
-        for child in &mut self.children {
-            child.path = format!("{path}/{}", path_name(&child.item));
-        }
-        path.clone_into(&mut self.path);
-        if self.kind.is_none() {
-            self.kind = kind.map(str::to_owned);
-        }
-        self
-    }
-
-    /// The least text that says it: markdown stays markdown, a document's
-    /// blocks become markdown with their ids, children become a list, and
-    /// anything else compact JSON.
-    fn render(&self) -> String {
-        match &self.fields {
-            Value::String(text) => text.clone(),
-            Value::Object(fields) => {
-                let markdown = fields
-                    .get("markdown")
-                    .or_else(|| {
-                        fields
-                            .get("content")
-                            .and_then(|content| content.get("markdown"))
-                    })
-                    .and_then(Value::as_str);
-                if let Some(markdown) = markdown {
-                    // A note's read keeps its title beside its body.
-                    return match fields.get("title").and_then(Value::as_str) {
-                        Some(title) if fields.contains_key("markdown") => {
-                            format!("# {title}\n{markdown}")
-                        }
-                        _ => markdown.to_owned(),
-                    };
-                }
-                if let Some(Value::Array(blocks)) = fields.get("blocks") {
-                    let lines: Vec<String> = blocks.iter().filter_map(block_line).collect();
-                    if !lines.is_empty() || blocks.is_empty() {
-                        let mut text = String::new();
-                        if let Some(title) = fields.get("title").and_then(Value::as_str) {
-                            let _ = writeln!(text, "# {title}");
-                        }
-                        text.push_str(&lines.join("\n"));
-                        return text;
-                    }
-                }
-                if let Some(list) = self.children_list() {
-                    return list;
-                }
-                strip_blank(&self.fields).to_string()
-            }
-            Value::Null => String::new(),
-            other => strip_blank(other).to_string(),
-        }
-    }
-
-    /// The children, one line each under the list they are in: the name and
-    /// the item to read it by.
-    fn children_list(&self) -> Option<String> {
-        let mut text = String::new();
-        let mut list = None;
-        for child in &self.children {
-            if list != Some(&child.list) {
-                let _ = writeln!(text, "{}:", child.list);
-                list = Some(&child.list);
-            }
-            let _ = writeln!(text, "  {}  ({})", child.name, child.item);
-        }
-        (!text.is_empty()).then(|| text.trim_end().to_owned())
-    }
-}
-
-/// `entry`, an entry of the list `list` a read answers, as the child it
-/// names: a listing's row (`{item, title}`), or a collection's row
-/// (`{id, value}`, the value as the model writes it), whose id is the item's
-/// own and whose name is the title, name, label or text its value carries,
-/// else the id's last step. A collection's item is addressed by the resource
-/// id its collection publishes it under (`chat.messages/messages/m1`), which
-/// is what a read or an action takes.
-fn child(list: &str, entry: &Value, kind: Option<&str>) -> Option<ChildRef> {
-    let row = |item: String, name: String| ChildRef {
-        list: list.to_owned(),
-        name,
-        item,
-        path: String::new(),
-    };
-    // A collection's entry holds its item's id and value and nothing else,
-    // and the read names the collection's kind, which the item's address is
-    // built from.
-    let collection_row = entry.as_object().is_some_and(|fields| {
-        fields.len() == 2 && fields.contains_key("id") && fields.contains_key("value")
-    });
-    if let (true, Some(kind), Some(id), Some(value)) = (
-        collection_row,
-        kind,
-        entry.get("id").and_then(Value::as_str),
-        entry.get("value"),
-    ) {
-        let named = ["title", "name", "label", "text"]
-            .iter()
-            .find_map(|key| value.get(*key).and_then(Value::as_str))
-            .map(|text| text.lines().next().unwrap_or(text).trim())
-            .filter(|name| !name.is_empty());
-        let tail = id.rsplit('/').next().unwrap_or(id).to_owned();
-        return Some(row(
-            format!("{kind}/{list}/{id}"),
-            named.unwrap_or(&tail).to_owned(),
-        ));
-    }
-    let item = entry.get("item").and_then(Value::as_str)?;
-    let name = ["title", "name", "label"]
-        .iter()
-        .find_map(|key| entry.get(*key).and_then(Value::as_str))?;
-    Some(row(item.to_owned(), name.to_owned()))
-}
-
-/// The output's cursor to continue a read from, when the app gave one.
-fn next_cursor(value: &Value) -> Option<String> {
-    let found = ["nextCursor", "next_cursor"]
-        .iter()
-        .find_map(|key| value.get(*key))?;
-    match found {
-        Value::String(text) if !text.is_empty() => Some(text.clone()),
-        Value::Number(number) => Some(number.to_string()),
-        _ => None,
     }
 }
 
@@ -548,7 +267,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// Answer one agent tool call.
     /// `structured` when the caller asked for typed answers
     /// (`_meta["so.tilo.mcp"].structured`): a read answers its
-    /// [`ResourceRead`].
+    /// [`Resource`].
     pub(super) async fn agent_call(&self, name: &str, args: Value, structured: bool) -> Value {
         // A program may have run steps before the one refused: running it
         // again would run them twice.
@@ -567,6 +286,19 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         args: Value,
     ) -> Result<Value, super::Refused> {
         let program = name == "tilo";
+        if name == "tilo_ls" {
+            let args: LsArgs = parse(args).map_err(|why| typed_refusal(&why.into()))?;
+            let listing = self
+                .ls_typed(LsAsk {
+                    path: args.path.as_deref(),
+                    cursor: args.cursor.as_deref(),
+                    limit: args.limit,
+                    kind: args.kind.as_deref(),
+                })
+                .await?;
+            return serde_json::to_value(listing)
+                .map_err(|why| super::Refused::new("failed", why.to_string()));
+        }
         match self.agent_reply(name, args, true).await {
             Ok(Reply {
                 structured: Some(typed),
@@ -588,14 +320,26 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 reply.text,
             )),
             Err(failure) if program => Ok(answer::refused(&failure, false)),
-            Err(failure) => Err(super::Refused {
-                error: answer::refused(&failure, true)
-                    .get("error")
-                    .cloned()
-                    .unwrap_or_default(),
-                action: None,
-            }),
+            Err(failure) => Err(typed_refusal(&failure)),
         }
+    }
+
+    /// What `ask` lists, typed, its path read as the tools read one: a listing's typed refusal
+    /// when it lists nothing, or what the path names is said instead.
+    pub(super) async fn ls_typed(&self, mut ask: LsAsk<'_>) -> Result<Listing, super::Refused> {
+        let expanded;
+        if let Some(path) = ask.path {
+            expanded = self
+                .expand_reference(path)
+                .await
+                .map_err(|failure| typed_refusal(&failure))?;
+            ask.path = Some(&expanded);
+        }
+        self.listed(ask)
+            .await
+            .map_err(|failure| typed_refusal(&failure))?
+            .listing
+            .map_err(|said| super::Refused::new("not_found", said))
     }
 
     /// What one agent tool call did: its words, and its typed result when `structured`.
@@ -679,427 +423,165 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         });
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one listing, its text lines and its typed rows in the order it writes them"
-    )]
+    /// What `args` lists: its words, written over the walk's typed listing, and that listing
+    /// when `structured`.
     async fn agent_ls(&self, args: LsArgs, structured: bool) -> Result<Reply, Failure> {
-        let cursor = match args.cursor.as_deref() {
-            None | Some("") => LsCursor {
-                offset: 0,
-                resume: None,
-                after: None,
-            },
-            Some(cursor) => LsCursor::parse(cursor)
-                .ok_or_else(|| "cursor is not one tilo_ls issued".to_owned())?,
+        let ask = LsAsk {
+            path: args.path.as_deref(),
+            cursor: args.cursor.as_deref(),
+            limit: args.limit,
+            kind: args.kind.as_deref(),
         };
-        let offset = cursor.offset;
-        let limit = args.limit.unwrap_or(LS_LINES).clamp(1, LS_PAGE_MAX);
-        // What this page lists up to: how far an app's own page is read for it.
-        let end = offset.saturating_add(limit);
-        let (want_resources, want_actions) = match args.kind.as_deref() {
-            None | Some("") => (true, true),
-            Some("resources") => (true, false),
-            Some("actions") => (false, true),
-            Some(other) => {
-                return Err(format!("kind is resources or actions, not {other}").into());
-            }
-        };
-        let path = args.path.as_deref().map(str::trim).unwrap_or_default();
-        if path.is_empty() {
-            return self.list_apps(offset, limit, structured).await;
-        }
-        if let Some(app) = path
-            .strip_prefix("record:")
-            .filter(|app| !app.contains(':'))
-        {
-            return Box::pin(self.agent_records(app, structured)).await;
-        }
-        let parsed = Address::parse(path)?;
-        // How a program writes what this lists: the listing is the one a program reads, and a
-        // path names what it lists the same way, so the path is resolved by it too.
-        let forms_timed = super::timing_start();
-        let forms = self.program_forms().await.unwrap_or_default();
-        super::timing_done("ls.forms", forms_timed);
-        let resolving = super::timing_start();
-        // A page read on from one before it lists what the app's path named when that page
-        // was read, by the resolution kept for the directory revision its cursor names: the
-        // app's directory has not moved on since, or its pages would not be read from it. The
-        // path is resolved again only when no page of that revision was listed.
-        let mut reused = cursor
-            .resume
-            .as_ref()
-            .and_then(|(mark, _)| self.tree.listing_resolution(path, &mark.revision));
-        let cached = reused.is_some();
-        let mut resolved = match reused.take() {
-            Some(resolved) => resolved,
-            None => std::sync::Arc::new(
-                if names_files(&app_of(&parsed)) && parsed.action.is_none() {
-                    self.files_resolved(&parsed, &forms, end).await?
-                } else {
-                    match self.resolve_with(&parsed, Some(&forms), end).await? {
-                        Ok(resolved) => resolved,
-                        Err(note) => {
-                            super::timing_done("ls.resolve", resolving);
-                            return Ok(Reply::ok(note));
-                        }
-                    }
-                },
-            ),
-        };
-        super::timing_done("ls.resolve", resolving);
-        self.acted_in(&resolved.provider, &resolved.app_id);
-        // By value: a page that reads the directory as it moved on resolves the path again
-        // below, and what it lists is still named under the same app.
-        let listed_app = resolved.app_id.clone();
-        let called = |action: &ActionDescriptor| forms.called(action, &listed_app);
-        if let Some(action) = &parsed.action {
-            let (named_at, found) = match self.pick_action_in(action, &resolved).await {
-                Ok(found) => found,
-                Err(error) if error.contains(&format!(" has no action {action}")) => {
-                    return Err(self
-                        .not_offered_here(&resolved.app_id, action)
-                        .await
-                        .unwrap_or_else(|| format!("unknown_action: {error}"))
-                        .into());
-                }
-                Err(error) => return Err(error.into()),
-            };
-            let mut reply = Reply::ok(action_page(&named_at, &found, called(&found)));
-            if structured {
-                reply.structured = Some(json!({
-                    "path": named_at,
-                    "kind": resolved
-                        .node
-                        .as_ref()
-                        .map_or(resolved.app_id.as_str(), |node| {
-                            forms.kind(&node.resource_type).unwrap_or(&node.resource_type)
-                        }),
-                    "actions": [action_row(&found)],
-                    "rows": [],
-                }));
-            }
-            return Ok(reply);
-        }
-        // What the resource holds, read as far as this page reaches: a
-        // directory read stops at its bound, and a listing paging past it
-        // reads on, so every resource is reachable and the cursor says
-        // whether more follow.
-        let mut children = resolved.children.clone();
-        // The index of `children`'s first among everything listed: a page
-        // read on from where the last one ended starts past the start.
-        let mut first = 0usize;
-        let mut read: Option<(Level, usize)> = None;
-        // Whether this page had to read the directory again from its first
-        // page because the app published a change since the page before it.
-        let mut restarted = false;
-        // The absolute index this page starts at: the cursor's offset, or the
-        // row after the one the page before ended at when a change moved the
-        // rows before it.
-        let mut page_start = offset;
-        if want_resources && resolved.node.is_some() {
-            let resumed = match (&cursor.resume, &resolved.node) {
-                (Some((mark, skip)), Some(node)) if offset > 0 => self
-                    .tree
-                    .level_from(
-                        &resolved.provider,
-                        &node.id,
-                        mark.clone(),
-                        skip.saturating_add(limit),
-                    )
-                    .await?
-                    .map(|level| {
-                        // Where writes put resources before the row it reads on from, the
-                        // resource the page before ended at is found again: this page starts
-                        // after it.
-                        let past = cursor.after.as_deref().and_then(|after| {
-                            level.children.iter().position(|child| child.id == after)
-                        });
-                        let skip = past.map_or(*skip, |at| at.saturating_add(1).max(*skip));
-                        (level, skip)
-                    })
-                    .filter(|(level, skip)| level.children.len() >= *skip),
-                _ => None,
-            };
-            if resumed.is_none() && cached && cursor.resume.is_some() {
-                // The app's directory moved on since that page was read, so this page lists
-                // what the path names now: resolved again, and read from its first page.
-                restarted = true;
-                match self.resolve_with(&parsed, Some(&forms), end).await? {
-                    Ok(fresh) => resolved = std::sync::Arc::new(fresh),
-                    Err(note) => return Ok(Reply::ok(note)),
-                }
-            }
-            if let Some(node) = resolved.node.clone()
-                && let Some(level) = resolved.levels.get(&node.id).cloned()
-            {
-                let (level, skipped, from_start) = if let Some((level, skip)) = resumed {
-                    (level, skip, false)
-                } else {
-                    let reading = super::timing_start();
-                    let mut level = self
-                        .tree
-                        .level_reaching(&resolved.provider, &node.id, level, end)
-                        .await?;
-                    // This page carries on after the row the one before ended at, wherever a
-                    // change since put it; only if that row is gone does the offset stand.
-                    let skipped = cursor
-                        .after
-                        .as_deref()
-                        .and_then(|after| {
-                            level
-                                .children
-                                .iter()
-                                .position(|child| child.id == after)
-                                .map(|at| at.saturating_add(1))
-                        })
-                        .unwrap_or(offset);
-                    if skipped.saturating_add(limit) > level.children.len() && level.unread() {
-                        level = self
-                            .tree
-                            .level_reaching(
-                                &resolved.provider,
-                                &node.id,
-                                level,
-                                skipped.saturating_add(limit),
-                            )
-                            .await?;
-                    }
-                    super::timing_done("ls.level", reading);
-                    page_start = skipped;
-                    (level, skipped, true)
-                };
-                first = page_start.saturating_sub(skipped);
-                let related: Vec<Node> = resolved
-                    .children
-                    .iter()
-                    .filter(|child| !level.children.iter().any(|read| read.id == child.id))
-                    .cloned()
-                    .collect();
-                children.clone_from(&level.children);
-                // What the resource names beside its directory follows the
-                // directory's last page, once: a page read on from a later page
-                // holds none of the first, which are no more related for that.
-                if !level.unread() && from_start {
-                    children.extend(related);
-                }
-                read = Some((level, first));
-            }
-        }
-        let unread = read.as_ref().is_some_and(|(level, _)| level.unread());
-        let page_end = page_start.saturating_add(limit);
-        // Each entry is a resource's line, and its row; then the resource's
-        // own actions, a line each. A page is a window of them.
-        let mut entries: Vec<(String, Option<Value>)> = Vec::new();
-        if want_resources {
-            // Whether a read answers the rows listed here without their
-            // offering one: the resource they are listed under reads one of
-            // its items at a time, as a notebook reads its notes. A row
-            // neither that nor its own actions read is only a place inside
-            // what lists it (an option, a choice), which the row says.
-            let inherited_read = read
-                .as_ref()
-                .map(|(level, _)| &level.own)
-                .or_else(|| resolved.node.is_none().then_some(&resolved.actions))
-                .and_then(|own| reads_action(own))
-                .is_some_and(|read| {
-                    read.params
-                        .iter()
-                        .any(|param| param.name.as_ref() == "item")
-                });
-            let titled = Names::of(children.iter().chain(&resolved.node));
-            let shared = shared_names(&children, &titled);
-            entries.resize(first, (String::new(), None));
-            for (index, child) in children.iter().enumerate() {
-                let index = first.saturating_add(index);
-                if index < page_start || index >= page_end {
-                    // Off this page: only counted.
-                    entries.push((String::new(), None));
-                    continue;
-                }
-                // A resource a program passes as a value goes by a reference, as an answer's.
-                let mut line = self
-                    .listed_reference(&child.resource_type, &child.id)
-                    .map(|reference| format!("{reference}  "))
-                    .unwrap_or_default();
-                let name = child.name_in(&titled);
-                line.push_str(&name);
-                if child.container {
-                    line.push('/');
-                }
-                // What the resource is, by the name a program types its type with
-                // (`tasks.Task`): the one name a listing prints and a path resolves by, so a
-                // row read off the listing walks back to this very resource. Never the
-                // published kind (`tl.<app>.<Type>`), which no program writes.
-                let _ = write!(
-                    line,
-                    "  {}",
-                    forms
-                        .kind(&child.resource_type)
-                        .unwrap_or(&child.resource_type)
-                );
-                // A title two rows share does not say which is which: the row's
-                // own id does, beside it.
-                if shared.contains(&name.trim().to_lowercase()) {
-                    let _ = write!(line, "  {}", child.id);
-                }
-                let listed: Vec<&ActionDescriptor> = child.listed_actions().collect();
-                if !listed.is_empty() {
-                    let called = |action| forms.called(action, &resolved.app_id);
-                    let _ = write!(line, "  {}", actions_note(&listed, &called));
-                }
-                let row = child.listing_row(
-                    &resolved.path,
-                    &name,
-                    forms
-                        .kind(&child.resource_type)
-                        .unwrap_or(&child.resource_type),
-                    inherited_read || reads_action(&child.actions).is_some(),
-                );
-                entries.push((line, Some(row)));
-            }
-            let (mut lines, mut rows) = (Vec::new(), Vec::new());
-            (self.other_resources(&parsed, &resolved, (&mut lines, &mut rows))).await;
-            entries.extend(lines.into_iter().zip(rows.into_iter().map(Some)));
-        }
-        // What acts on an item this resource holds is listed on that item,
-        // bound to it; a call naming the item still finds it here.
-        let own: Vec<ActionDescriptor> = resolved
-            .actions
-            .iter()
-            .filter(|action| !action.contract.needs_an_item())
-            .cloned()
-            .collect();
-        if want_actions {
-            entries.extend(
-                own.iter()
-                    .map(|action| (action_line(action, called(action)), None)),
-            );
-        }
-        let total = entries.len();
-        // The actions of each kind of resource on the page, once: a row names
-        // the ones it offers, by id. Each is named here; what one takes in full is
-        // answered where that one action is asked for.
-        let mut kinds = serde_json::Map::new();
-        let mut named_kinds: std::collections::HashSet<(&str, &str)> =
-            std::collections::HashSet::new();
-        for child in children
-            .iter()
-            .skip(page_start.saturating_sub(first))
-            .take(limit)
-        {
-            let kind = forms
-                .kind(&child.resource_type)
-                .unwrap_or(&child.resource_type);
-            let listed = kinds.entry(kind).or_insert_with(|| json!([]));
-            if let Value::Array(listed) = listed {
-                for action in child.listed_actions() {
-                    if named_kinds.insert((kind, action.address.action.as_str())) {
-                        listed.push(action_named(action));
-                    }
-                }
-            }
-        }
-        let mut text = resolved.path.clone();
-        // What this is, by the same name its own row here would give it.
-        if let Some(node) = &resolved.node {
-            let _ = write!(
-                text,
-                "  ({})",
-                forms
-                    .kind(&node.resource_type)
-                    .unwrap_or(&node.resource_type)
-            );
-        } else {
-            let _ = write!(text, "  ({})", resolved.app_id);
-        }
-        let mut rows: Vec<Value> = Vec::new();
-        for (line, row) in entries.into_iter().skip(page_start).take(limit) {
-            text.push('\n');
-            text.push_str(&line);
-            rows.extend(row);
-        }
-        // The next page starts at the directory page its first resource
-        // was read in, when one was.
-        let next = (page_end < total || unread).then(|| {
-            let resume = read.as_ref().and_then(|(level, first)| {
-                let node = resolved.node.as_ref()?;
-                level.row_mark(&node.id, page_end.checked_sub(*first)?).map(
-                    |(cursor, revision, skip)| {
-                        (
-                            PageMark {
-                                row: 0,
-                                cursor,
-                                revision,
-                            },
-                            skip,
-                        )
-                    },
-                )
-            });
-            // The resource this page ends at, when it ends in the directory read.
-            let after = read.as_ref().and_then(|(level, first)| {
-                let last = end.checked_sub(first.saturating_add(1))?;
-                Some(level.children.get(last)?.id.clone())
-            });
-            LsCursor {
-                offset: page_end,
-                after: resume.as_ref().and(after),
-                resume,
-            }
-        });
-        // The page after this one lists by this path's resolution at the directory revision
-        // its cursor names, rather than resolving the path again.
-        if let Some(cursor) = &next
-            && let Some((mark, _)) = &cursor.resume
-        {
-            self.tree
-                .remember_listing_resolution(path, &mark.revision, &resolved);
-        }
-        let next = next.map(|cursor| cursor.write());
-        if let Some(next) = &next {
-            if unread {
-                let _ = write!(text, "\n… more: cursor \"{next}\"");
-            } else {
-                let _ = write!(
-                    text,
-                    "\n… {} more: cursor \"{next}\"",
-                    total.saturating_sub(end)
-                );
-            }
-        } else if total == 0 {
-            text.push_str("\n(nothing here)");
-        }
-        if restarted {
-            text.push_str("\nthe directory changed; this page reads on from the last row it read");
-        }
-        let mut reply = Reply::ok(text);
+        let walked = self.listed(ask).await?;
+        let mut reply = Reply::ok(self.text(&walked));
         if structured {
-            let kind = resolved
-                .node
-                .as_ref()
-                .map_or(resolved.app_id.as_str(), |node| {
-                    forms
-                        .kind(&node.resource_type)
-                        .unwrap_or(&node.resource_type)
-                })
-                .to_owned();
-            let mut answer = json!({
-                "path": resolved.path,
-                "kind": kind,
-                "rows": rows,
-                "actions": actions_named(&own),
-                "kinds": kinds,
-            });
-            if restarted && let Some(fields) = answer.as_object_mut() {
-                fields.insert("restarted".into(), json!(true));
-            }
-            if let (Some(fields), Some(next)) = (answer.as_object_mut(), next) {
-                fields.insert("next_cursor".into(), json!(next));
-            }
-            reply.structured = Some(answer);
+            reply.structured = walked
+                .listing
+                .ok()
+                .map(|listing| serde_json::to_value(listing).map_err(|error| error.to_string()))
+                .transpose()?;
         }
         Ok(reply)
+    }
+
+    /// What `ask` lists in this session: an action the app declares and this caller is not
+    /// offered is refused as that.
+    pub(super) async fn listed(&self, ask: LsAsk<'_>) -> Result<Walked, Failure> {
+        let walked = match self.tree.ls(ask, self.program_forms()).await {
+            Ok(walked) => walked,
+            Err(Unresolved::NoAction {
+                app_id,
+                action,
+                said,
+            }) => {
+                return Err(self
+                    .not_offered_here(&app_id, &action)
+                    .await
+                    .unwrap_or_else(|| format!("unknown_action: {said}"))
+                    .into());
+            }
+            Err(other) => return Err(other.into()),
+        };
+        if let Some(on) = &walked.on {
+            self.acted_in(&on.1, &on.0);
+        }
+        Ok(walked)
+    }
+
+    /// What a listing says to whoever reads words: a line a row, and what follows the page. The
+    /// words come from the listing's own fields and the declarations it named its actions by, so
+    /// no line is written twice for the same fact.
+    fn text(&self, walked: &Walked) -> String {
+        let Ok(listing) = &walked.listing else {
+            return walked.listing.as_ref().err().cloned().unwrap_or_default();
+        };
+        if let Some(page) = &walked.page {
+            return render::action_page(&listing.path, &page.action, page.call.as_deref());
+        }
+        // The records of an app, each by the path a read takes it at.
+        if listing.kind.is_none() {
+            return listing
+                .rows
+                .iter()
+                .map(|row| row.path.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        let apps = listing.kind.as_deref() == Some("apps");
+        let mut text = if apps {
+            String::from("apps")
+        } else {
+            format!(
+                "{}  ({})",
+                listing.path,
+                listing.kind.as_deref().unwrap_or_default()
+            )
+        };
+        for row in &listing.rows {
+            text.push('\n');
+            if apps {
+                let state = row.state.as_deref().unwrap_or_default();
+                let _ = write!(text, "{}  {}  {state}", row.name, row.label);
+            } else {
+                self.row_line(&mut text, row, &walked.declared);
+            }
+        }
+        for action in &listing.actions {
+            if let Some(declared) = walked
+                .declared
+                .iter()
+                .find(|declared| declared.action.address.action == action.id)
+            {
+                text.push('\n');
+                text.push_str(&render::action_line(
+                    &declared.action,
+                    declared.call.as_deref(),
+                ));
+            }
+        }
+        if let Some(next) = &listing.next_cursor {
+            match listing.left {
+                Some(left) => {
+                    let _ = write!(text, "\n… {left} more: cursor \"{next}\"");
+                }
+                None => {
+                    let _ = write!(text, "\n… more: cursor \"{next}\"");
+                }
+            }
+        }
+        if listing.rows.is_empty() && listing.actions.is_empty() && listing.next_cursor.is_none() {
+            if apps {
+                if walked.unread.is_none() {
+                    text.push_str("\nnone: no app runs in this workspace and none is installed");
+                }
+            } else {
+                text.push_str("\n(nothing here)");
+            }
+        }
+        if let Some(said) = &walked.unread {
+            let _ = write!(text, "\nthe installed apps could not be read: {said}");
+        }
+        if walked.unopened {
+            text.push_str("\nthe person decides which apps an agent may open in this workspace");
+        }
+        if walked.restarted {
+            text.push_str("\nthe directory changed; this page reads on from the last row it read");
+        }
+        text
+    }
+
+    /// One row of a listing as a line: what it is called, its kind, the id that tells it from a
+    /// row titled the same, and the actions it offers, each as its declaration calls it.
+    fn row_line(
+        &self,
+        text: &mut String,
+        row: &tilo_actions::tree::answers::Row,
+        declared: &[tilo_actions::tree::Declared],
+    ) {
+        // Another document of the app is named by the path that reads it.
+        if row.path.contains('@') {
+            let _ = write!(text, "{}/  {}", row.path, row.label);
+            return;
+        }
+        // A resource a program passes as a value goes by a reference, as an answer's.
+        if let Some(id) = row.id.as_deref()
+            && let Some(reference) = self.listed_reference(&row.kind, id)
+        {
+            let _ = write!(text, "{reference}  ");
+        }
+        text.push_str(&row.name);
+        if row.has_children {
+            text.push('/');
+        }
+        let _ = write!(text, "  {}", row.kind);
+        if row.shared
+            && let Some(id) = &row.id
+        {
+            let _ = write!(text, "  {id}");
+        }
+        if let Some(note) = actions_note(row, declared) {
+            let _ = write!(text, "  {note}");
+        }
     }
 
     /// The surface `app_id` publishes, in the form it is kept by
@@ -1155,54 +637,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     }
 
     async fn agent_read(&self, args: ReadArgs, structured: bool) -> Result<Reply, Failure> {
-        if let Some((app, record)) = record::read_path(&args.path) {
+        if let Some((app, record)) = tilo_actions::tree::record_path(&args.path) {
             // Boxed: the wait it holds is no part of every agent call's future.
             return Box::pin(self.agent_record((app, record), args.parts, args.after)).await;
         }
-        let parsed = Address::parse(&args.path)?;
-        if parsed.action.is_some() {
-            return Err("tilo_read reads a resource; run an action with tilo_do".into());
-        }
-        // A bare app answers what it publishes whether or not it runs: the
-        // signed package's surface is what its types are read from, and what
-        // its records are decided against, before its first window.
-        if structured
-            && below_app(&parsed).is_empty()
-            && let Ok(AppRef::Installed { app_id, .. } | AppRef::Running { app_id, .. }) =
-                self.tree.app_ref(&app_of(&parsed)).await
-            && let Some(surface) = self.surface_bytes(&app_id).await
-        {
-            return Ok(Self::app_surface(&app_of(&parsed), &app_id, &surface));
-        }
-        // A path in Files reads the workspace's own folder, wherever its tree is kept: a file
-        // by its path, or what a folder holds. A window of Files shows another device's folder,
-        // which a path in the workspace does not name.
-        let (mut resolved, forms) = if names_files(&app_of(&parsed)) {
-            let forms = self.program_forms().await.unwrap_or_default();
-            let resolved = self.folder_resolved(&parsed, &forms, usize::MAX).await?;
-            (resolved, Some(forms))
-        } else {
-            match self.resolve(&parsed).await? {
-                (Ok(resolved), forms) => (resolved, forms),
-                (Err(note), _) => return Ok(Reply::ok(note)),
-            }
-        };
-        self.acted_in(&resolved.provider, &resolved.app_id);
-        // A typed read of an app, with no resource named, answers what the app publishes: the
-        // surface its resources and actions are declared in, which a generated SDK's types are
-        // read from (`tilo sdk gen -w`).
-        if structured
-            && resolved.node.is_none()
-            && let Some(surface) = self.surface_bytes(&resolved.app_id).await
-        {
-            return Ok(Self::app_surface(
-                &resolved.path,
-                &resolved.app_id,
-                &surface,
-            ));
-        }
-        let provider = resolved.provider.clone();
-        let mut levels = std::mem::take(&mut resolved.levels);
         // A cursor this tool issued for the rest of a cut answer reads the
         // same page again and answers from where the cut was; any other is
         // the app's own.
@@ -1210,62 +648,88 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             None => (0, None),
             Some(cursor) => parse_read_cursor(&cursor).unwrap_or((0, Some(cursor))),
         };
-        let (output, outside) = if let Some((owner, reader)) =
-            self.reader(&resolved, &mut levels).await?
-        {
-            let arguments = read_arguments(&resolved, &owner, &reader, app_cursor.as_deref())?;
-            let value = Box::pin(self.run(
-                RemoteActionTarget {
-                    provider,
-                    address: reader.address.clone(),
-                },
-                arguments,
-                tilo_actions::InvocationId::new(),
-                None,
-                self.held_for(None),
-                &mut None,
-            ))
-            .await?;
-            let answered = outcome(&value);
-            if answered.failed {
-                return Ok(answered);
-            }
-            // What a document says is whoever wrote it's, and what its provider says carries
-            // content from outside is that when it is read by a path too: either reaches a
-            // model behind the label, every page of it.
-            let outside = value.get(crate::UNTRUSTED).is_some() || reader.contract.reads_document();
-            let output = value.pointer("/update/output/value").cloned();
-            (output.unwrap_or_default(), outside)
-        } else {
-            match self.unread(&resolved).await? {
-                Ok(reading) => (reading, false),
-                Err(reply) => return Ok(reply),
-            }
+        let forms = self.program_forms().await;
+        let run = |provider: String,
+                   address: tilo_actions::ActionAddress,
+                   arguments: serde_json::Map<String, Value>|
+         -> tilo_actions::tree::ReadCall<'_, Result<Value, Unresolved>> {
+            Box::pin(self.run_read(provider, address, arguments))
         };
-        let mut read = ResourceRead::of(&output).at(
-            &resolved.path,
-            resolved
-                .node
-                .as_ref()
-                .map(|node| node.resource_type.as_str()),
-        );
-        // A program reads what a listing showed, so the type it reads is the one the listing
-        // named (`tasks.Task`), whether the app's own answer gave it or the node's kind did.
-        if let (Some(forms), Some(kind)) = (forms.as_ref(), read.kind.clone())
-            && let Some(form) = forms.kind(&kind)
-        {
-            read.kind = Some(form.to_owned());
-        }
+        let surface = |app: String| -> tilo_actions::tree::ReadCall<'_, Option<Vec<u8>>> {
+            Box::pin(async move { self.surface_bytes(&app).await })
+        };
+        let host = tilo_actions::tree::ReadHost {
+            run: &run,
+            surface: &surface,
+        };
+        let reading = self
+            .tree
+            .read(
+                tilo_actions::tree::ReadAsk {
+                    path: &args.path,
+                    app_cursor: app_cursor.as_deref(),
+                    surface: structured,
+                },
+                forms.as_ref().map(|forms| forms as &dyn Forms),
+                &host,
+            )
+            .await
+            .map_err(|why| match why {
+                // The host's own refusal is answered as it refused.
+                Unresolved::Asked(host) => Failure::from(host),
+                other => Failure::from(other),
+            })?;
+        let (resource, outside) = match reading {
+            tilo_actions::tree::Reading::Record { .. } => {
+                return Err("read a record, not a resource".into());
+            }
+            tilo_actions::tree::Reading::Surface { path, app, surface } => {
+                return Ok(Self::app_surface(&path, &app, &surface));
+            }
+            tilo_actions::tree::Reading::NamesAction => {
+                return Err("tilo_read reads a resource; run an action with tilo_do".into());
+            }
+            tilo_actions::tree::Reading::Said(said) => return Ok(Reply::ok(said)),
+            tilo_actions::tree::Reading::Failed(value) => return Ok(outcome(&value)),
+            tilo_actions::tree::Reading::NoReader(resolved) => {
+                // A read its caller's rules keep off their directory is theirs to be refused:
+                // the app still publishes one, and the host answers whether this turn may read
+                // it.
+                if let Some(refused) = self.refused_read_answer(&resolved).await? {
+                    return Ok(refused);
+                }
+                // A resource a service publishes itself (a section of the settings) reads as
+                // what it publishes, read where every record is.
+                let Some(node) = resolved.node.as_ref() else {
+                    return Ok(no_read_action(&resolved));
+                };
+                let Ok(Some(reading)) = self.reading(&resolved.app_id, &node.id).await else {
+                    return Ok(no_read_action(&resolved));
+                };
+                let mut resource = tilo_actions::tree::answers::Resource::of(
+                    &reading,
+                    &resolved.path,
+                    Some(node.resource_type.as_str()),
+                );
+                if let (Some(forms), Some(kind)) = (forms.as_ref(), resource.kind.clone())
+                    && let Some(form) = Forms::kind(forms, &kind)
+                {
+                    resource.kind = Some(form.to_owned());
+                }
+                (resource, false)
+            }
+            tilo_actions::tree::Reading::Resource { resource, outside } => (resource, outside),
+        };
         if structured {
             // Typed, and paged by the app alone: the characters a text read
             // is cut at mean nothing to a program.
             let mut reply = Reply::ok(String::new());
             reply.structured =
-                Some(serde_json::to_value(&read).map_err(|error| error.to_string())?);
+                Some(serde_json::to_value(&resource).map_err(|error| error.to_string())?);
             return Ok(if outside { reply.labelled() } else { reply });
         }
         let reply = Reply::ok(read_answer(
-            &read,
+            &resource,
             already,
             app_cursor.as_deref(),
             args.max_chars,
@@ -1273,105 +737,26 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         Ok(if outside { reply.labelled() } else { reply })
     }
 
-    /// What `resolved`, which no action reads, reads as: refused where its caller's rules keep
-    /// it off their directory (the host answers whether this turn may read it), a resource a
-    /// service publishes itself (a section of the settings) as its reading, read where every
-    /// record is, and otherwise why it is not read: the actions it has instead.
-    async fn unread(&self, resolved: &Resolved) -> Result<Result<Value, Reply>, Failure> {
-        if let Some(refused) = self.refused_read_answer(resolved).await? {
-            return Ok(Err(refused));
-        }
-        if let Some(node) = &resolved.node
-            && let Ok(Some(reading)) = self.reading(&resolved.app_id, &node.id).await
-        {
-            return Ok(Ok(reading));
-        }
-        Ok(Err(no_read_action(resolved)))
-    }
-
-    /// The action that reads `resolved`, and the id of the resource that
-    /// offers it: the target's own, or its nearest ancestor's, which takes
-    /// the target as its `item`.
-    async fn reader(
+    /// Run the action a read names: the host's answer, or why it refused.
+    async fn run_read(
         &self,
-        resolved: &Resolved,
-        levels: &mut Levels,
-    ) -> Result<Option<(String, ActionDescriptor)>, String> {
-        if let Some(found) = reads_action(&resolved.actions) {
-            let owner = resolved
-                .node
-                .as_ref()
-                .map_or_else(|| found.address.resource.clone(), |node| node.id.clone());
-            return Ok(Some((owner, found)));
-        }
-        for ancestor in resolved.chain.iter().rev().skip(1) {
-            let level = self
-                .tree
-                .level(&resolved.provider, &ancestor.id, levels)
-                .await?;
-            if let Some(found) = reads_action(&level.own) {
-                return Ok(Some((ancestor.id.clone(), found)));
-            }
-        }
-        // The app's root resources: a notebook reads its pages. A read that
-        // names no item answers a document whole, and a resource inside it is
-        // that read's to answer: a listing that takes no item would answer
-        // every item with the whole document.
-        //
-        // Which root resource that is depends on the app's directory alone, so
-        // it is looked for once an app's directory stands still: a path that no
-        // root resource reads otherwise reads every one of them, and a walk
-        // over an app's empty places would pay that for each.
-        let sweep = (resolved.provider.clone(), resolved.revision.clone());
-        if !sweep.1.is_empty()
-            && let Some(known) = self.swept_reads.lock_recover().get(&sweep).cloned()
-        {
-            return Ok(known);
-        }
-        let root = self.tree.level(&resolved.provider, "", levels).await?;
-        let reading_item = |found: &ActionDescriptor| {
-            resolved.node.is_none()
-                || found
-                    .params
-                    .iter()
-                    .any(|param| param.name.as_ref() == "item")
-        };
-        // The app's own root first: an app's directory publishes the workspace's documents, so
-        // a document of a package the app's code uses may stand before the app's own. A read of
-        // the app itself answers the app's own root resource.
-        let app = resolved.app_id.clone();
-        let own = |id: &str| kept_by(id, &app);
-        let mut found = None;
-        for own_first in [true, false] {
-            for node in root
-                .children
-                .iter()
-                .filter(|node| own(&node.id) == own_first)
-            {
-                let level = self
-                    .tree
-                    .level(&resolved.provider, &node.id, levels)
-                    .await?;
-                if let Some(reading) = reads_action(&level.own)
-                    .or_else(|| reads_action(&node.actions))
-                    .filter(reading_item)
-                {
-                    found = Some((node.id.clone(), reading));
-                    break;
-                }
-            }
-            if found.is_some() {
-                break;
-            }
-        }
-        if !sweep.1.is_empty() {
-            let mut swept = self.swept_reads.lock_recover();
-            if swept.len() >= SWEPT_READS {
-                swept.clear();
-            }
-            swept.insert(sweep, found.clone());
-        }
-        Ok(found)
+        provider: String,
+        address: tilo_actions::ActionAddress,
+        arguments: serde_json::Map<String, Value>,
+    ) -> Result<Value, Unresolved> {
+        let value = Box::pin(self.run(
+            RemoteActionTarget { provider, address },
+            arguments,
+            tilo_actions::InvocationId::new(),
+            None,
+            self.held_for(None),
+            &mut None,
+        ))
+        .await;
+        value.map_err(|why| match why {
+            crate::BridgeError::Host(host) => Unresolved::Asked(host),
+            crate::BridgeError::Bridge(said) => Unresolved::Said(said),
+        })
     }
 
     async fn agent_do(&self, args: DoArgs, structured: bool) -> Result<Reply, Failure> {
@@ -1550,7 +935,11 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             } => {
                 let mut reply = outcome(&value);
                 if reply.failed && reply.text.contains("invalid_arguments") {
-                    let _ = write!(reply.text, "\n{}", action_page(&path, &descriptor, None));
+                    let _ = write!(
+                        reply.text,
+                        "\n{}",
+                        render::action_page(&path, &descriptor, None)
+                    );
                 }
                 self.invocations_moved();
                 let shown = self
@@ -1569,7 +958,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                         // What the action takes, beside why running it did not
                         // work: the same page the text appends.
                         if reply.failed {
-                            fields.insert("action".into(), action_row(&descriptor));
+                            fields.insert(
+                                "action".into(),
+                                json!(tilo_actions::tree::action_row(&descriptor)),
+                            );
                             if let Some(error) =
                                 fields.get_mut("error").and_then(Value::as_object_mut)
                             {
@@ -1595,67 +987,18 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         action == OPEN_TERMINAL && below_app(parsed).is_empty() && names_terminal(&app_of(parsed))
     }
 
-    /// The app `parsed` names and the provider its `action` runs in, and
-    /// whether the path pinned it; `None` for starting the app itself
-    /// ([`Self::launch`]). One of an installed app's own actions
-    /// (`terminal#run`) starts the app first and runs in what it opened, so
-    /// the caller asks once — except opening the workspace's shell on a
-    /// terminal, which the device that serves the workspace answers at its
-    /// Terminal record ([`Self::on_workspace_shell`]).
+    /// The app `parsed` names and the provider its `action` runs in, and whether the path
+    /// pinned it; `None` for starting the app itself ([`Self::launch`]).
     async fn acting_in(
         &self,
         parsed: &Address,
         action: &str,
         wait_ms: Option<u64>,
     ) -> Result<Option<(String, String, bool)>, String> {
-        // A terminal on the workspace's shell is the device's to open: the app need not be
-        // installed here.
-        if Self::on_workspace_shell(parsed, action) {
-            return Ok(Some((
-                tilo_app_id::apps::TERMINAL.to_owned(),
-                tilo_app_id::apps::TERMINAL.to_owned(),
-                true,
-            )));
-        }
-        let reference = match self.tree.app_ref(&app_of(parsed)).await {
-            Ok(reference) => reference,
-            // An action's answer names the resource it made by its kind
-            // (`tasks.tracker/issues/7`), which is a path the next command
-            // takes as it is.
-            Err(why) => match self.tree.app_of_type(&app_of(parsed)).await {
-                Some((app_id, provider, pinned)) => {
-                    return Ok(Some((app_id, provider, pinned)));
-                }
-                None => return Err(why.into()),
-            },
-        };
-        match reference {
-            AppRef::Installed { opens: false, .. } => {
-                Err(tilo_actions::tree::Unresolved::NotRunning {
-                    name: app_of(parsed),
-                    opens: false,
-                }
-                .to_string())
-            }
-            AppRef::Installed { .. } if starts_app(action) && below_app(parsed).is_empty() => {
-                Ok(None)
-            }
-            // Any other action, on the app or on a resource inside it, starts the app without a
-            // window first and is then done where its path points: a fresh workspace's first
-            // `notes/Notes#new_note` works the way the refusal for a read says it will.
-            AppRef::Installed { app_id, .. } => {
-                let provider = self
-                    .tree
-                    .started_provider(&app_id, wait_ms.map(std::time::Duration::from_millis))
-                    .await?;
-                Ok(Some((app_id, provider, true)))
-            }
-            AppRef::Running {
-                app_id,
-                provider,
-                pinned,
-            } => Ok(Some((app_id, provider, pinned))),
-        }
+        self.tree
+            .acting_in(parsed, action, wait_ms)
+            .await
+            .map_err(|why| why.to_string())
     }
 
     /// Run the one action `path` names, answering what the host answered as it is.
@@ -1671,142 +1014,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         }
     }
 
-    /// The action `name` means in what `resolved` names, with the path to
-    /// the resource it is published on: the target's own actions, else — a
-    /// path naming the app — the actions the app publishes on the resources
-    /// it lists, one bounded read deep (a Settings root, a notebook's
-    /// notes), never a walk of the app.
-    async fn pick_action_in(
-        &self,
-        name: &str,
-        resolved: &Resolved,
-    ) -> Result<(String, ActionDescriptor), String> {
-        // A path naming the app means what the app publishes on its
-        // resources: its root's, and those of the resources one level down
-        // in the containers it lists (a notebook's notes are the app's), as
-        // far as one listing reads, never a walk of the app. The target's own
-        // actions are asked first: they need no listing.
-        if let Ok(action) = pick_action(name, &resolved.actions, &resolved.path) {
-            return Ok((resolved.path.clone(), action.clone()));
-        }
-        let mut levels = resolved.levels.clone();
-        let mut published: Vec<(String, ActionDescriptor)> = Vec::new();
-        if resolved.node.is_none() {
-            // The app's own level first: an action one of its top resources
-            // offers by that id (`notes#create-page` is the notebook's) is
-            // found without reading what the containers hold, so finding it
-            // costs the same however many notes there are.
-            let top = self.tree.level(&resolved.provider, "", &mut levels).await?;
-            if let Some((path, action)) =
-                only_by_id(name, &published_on(&top.children, &[], &levels))
-            {
-                return Ok((format!("{}/{path}", resolved.path), action.clone()));
-            }
-            let root = self
-                .tree
-                .app_children(&resolved.provider, &mut levels)
-                .await?;
-            // What a container publishes of its own, read with what it holds,
-            // is the app's as its root's own actions are.
-            if let Ok(action) = pick_action(name, &root.own, &resolved.path) {
-                return Ok((resolved.path.clone(), action.clone()));
-            }
-            // The containers at the app's top hold what is one level down;
-            // what they hold is listed beside them already, and what that
-            // holds in turn is a walk of the app.
-            let mut held = Vec::new();
-            for container in root
-                .children
-                .iter()
-                .filter(|node| node.container && node.parent.is_empty())
-            {
-                let inside = self
-                    .tree
-                    .level(&resolved.provider, &container.id, &mut levels)
-                    .await?;
-                held.push((container.clone(), inside.children));
-            }
-            published = published_on(&root.children, &held, &levels);
-        }
-        let ranked: Vec<(u8, String, &ActionDescriptor)> = published
-            .iter()
-            .filter_map(|(path, action)| Some((action_rank(name, action)?, path.clone(), action)))
-            .collect();
-        let (path, action) = match pick_action_anywhere(name, resolved, &ranked) {
-            Ok(found) => found,
-            Err(error) => {
-                return Err(self.kept_here(name, resolved).await.unwrap_or(error));
-            }
-        };
-        // The path to the resource it is published on; the action follows
-        // its `#`, as every path's does.
-        let named_at = match path {
-            Some(path) => format!("{}/{}", resolved.path, path),
-            None => resolved.path.clone(),
-        };
-        Ok((named_at, action.clone()))
-    }
-
-    /// Why `name` is refused when it names, by its id, an action the app keeps for the person at
-    /// its device, wherever in the app it stands: such an action is never listed to an agent,
-    /// and a call of it is told whose it is rather than that the app has no such action. `None`
-    /// when the path names a resource (its own actions were asked by id already) or the app
-    /// keeps none by that id.
-    async fn kept_here(&self, name: &str, resolved: &Resolved) -> Option<String> {
-        if resolved.node.is_some() {
-            return None;
-        }
-        let page = self
-            .ask(CatalogueQuery {
-                provider: Some(resolved.provider.clone()),
-                action: Some(name.to_owned()),
-                ..CatalogueQuery::default()
-            })
-            .await
-            .ok()?;
-        page.rows
-            .into_iter()
-            .filter_map(|row| row.action)
-            .find_map(|found| super::refusal::not_allowed(found).err())
-    }
-
     /// The action `action` on the resolved target, by its id, asked of the
-    /// app by its address at the revision the target was found at: an
-    /// action on a notebook is found without a page of the notebook's notes.
-    /// `None` when the target offers no action by that id (or the directory
-    /// moved on), for the caller to list it.
-    /// The action `action` on the resource `resolved` names, as the app publishes
-    /// it now: the exact target asked of the workspace, with the availability it
-    /// holds for this caller. `None` where the app's own rows already delivered
-    /// it ([`delivered_action`]) or the app has no directory revision to ask at.
-    async fn action_named(
-        &self,
-        resolved: &Resolved,
-        action: &str,
-    ) -> Result<Option<ActionDescriptor>, String> {
-        let (Some(node), false) = (&resolved.node, resolved.revision.is_empty()) else {
-            return Ok(None);
-        };
-        let Ok(page) = self
-            .ask(CatalogueQuery {
-                provider: Some(resolved.provider.clone()),
-                target: Some(tilo_actions::ActionAddress::new(node.id.clone(), action)),
-                revision: Some(resolved.revision.clone()),
-                max_results: 1,
-                ..CatalogueQuery::default()
-            })
-            .await
-        else {
-            return Ok(None);
-        };
-        page.rows
-            .into_iter()
-            .filter_map(|row| row.action)
-            .find(|found| found.address.resource == node.id && found.address.action == action)
-            .map(super::refusal::not_allowed)
-            .transpose()
-    }
-
     /// Resolve a whole path in the tree. A segment written the way a program types a type
     /// (`tasks.Task`) is read as that type first, by the names the task's programs give the
     /// types: only a segment written that way asks them, so a path of titles (`notes/Todo`)
@@ -1826,20 +1034,16 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             Err(other) => Err(other.into()),
         }
     }
+}
 
-    /// [`Tree::resolve_with`] as a listing reads it: the resolution, or what the path names
-    /// said instead.
-    async fn resolve_with(
-        &self,
-        parsed: &Address,
-        forms: Option<&ProgramForms>,
-        reaching: usize,
-    ) -> Result<Result<Resolved, String>, String> {
-        match self.tree.resolve_with(parsed, typed(forms), reaching).await {
-            Ok(resolved) => Ok(Ok(resolved)),
-            Err(note) if note.is_note() => Ok(Err(note.to_string())),
-            Err(other) => Err(other.into()),
-        }
+/// `failure` as a typed caller is refused with it.
+fn typed_refusal(failure: &Failure) -> super::Refused {
+    super::Refused {
+        error: answer::refused(failure, true)
+            .get("error")
+            .cloned()
+            .unwrap_or_default(),
+        action: None,
     }
 }
 

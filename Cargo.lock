@@ -15184,6 +15184,7 @@ dependencies = [
  "jiff 0.2.37",
  "postcard",
  "regex-lite",
+ "schemars",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

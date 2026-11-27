@@ -172,7 +172,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let mut publishing: Vec<(String, String)> = Vec::new();
         for row in page.rows {
             let Some(found) = row.action else { continue };
-            let found = crate::refusal::not_allowed(found)?;
+            let found = tilo_actions::tree::not_allowed(found)?;
             if !publishing
                 .iter()
                 .any(|(resource, _)| *resource == found.address.resource)

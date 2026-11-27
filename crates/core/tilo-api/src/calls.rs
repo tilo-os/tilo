@@ -916,10 +916,42 @@ impl Calls {
         path: Option<&str>,
         cursor: Option<&str>,
     ) -> Result<Value> {
+        // This computer's daemon serves its own workspace's tree here: the listing is the
+        // walk's, with no tool call made. Another workspace, and a key's session, answer over
+        // the wire, where the host walks the same tree.
+        if let At::Daemon {
+            server,
+            workspace: own,
+            ..
+        } = &self.at
+            && workspace.is_none_or(|asked| asked == own)
+        {
+            let ask = tilo_actions::tree::LsAsk {
+                path,
+                cursor,
+                ..tilo_actions::tree::LsAsk::default()
+            };
+            let plain = std::future::ready(None::<tilo_actions::tree::PlainForms>);
+            let listing = Box::pin(server.walk().ls(ask, plain))
+                .await
+                .map_err(|why| {
+                    anyhow::Error::new(Refusal::said(&crate::session::listed_refusal(
+                        why.to_string(),
+                    )))
+                })?;
+            let listing = listing.listing.map_err(|said| {
+                anyhow::Error::new(Refusal::said(&crate::session::listed_refusal(format!(
+                    "not_found: {said}"
+                ))))
+            })?;
+            return Ok(serde_json::to_value(listing)?);
+        }
         let mut arguments = json!({});
         put(&mut arguments, "path", path);
         put(&mut arguments, "cursor", cursor);
-        shaped::<answers::Listing>(self.typed(workspace, "tilo_ls", arguments, None).await?)
+        shaped::<tilo_actions::tree::answers::Listing>(
+            self.typed(workspace, "tilo_ls", arguments, None).await?,
+        )
     }
 
     /// The resource `path` names in `workspace` (the account with none), from `cursor`, as
@@ -1720,7 +1752,19 @@ fn connected(socket: Option<&Path>) -> Result<tilo_files::native::socket::Stream
 /// The agent surface over `provider` in `workspace`, as `person`. It starts no task's host of
 /// its own: its programs run in the daemon, as the person, in this server's program session there.
 fn served(provider: Provider, workspace: &str, person: &str) -> McpServer<Provider> {
-    McpServer::for_person(provider, workspace.to_owned(), person).with_programs_on_device()
+    McpServer::for_person(provider, workspace.to_owned(), person)
+        .with_programs_on_device()
+        .in_language(locale())
+}
+
+/// The language this process reads, from its locale: `de_DE.UTF-8` is `de-DE`. A `C` or
+/// `POSIX` locale, or none, names none.
+fn locale() -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|name| {
+        let value = std::env::var(name).ok()?;
+        let tag = value.split(['.', '@']).next()?.trim();
+        (!tag.is_empty() && !matches!(tag, "C" | "POSIX")).then(|| tag.replace('_', "-"))
+    })
 }
 
 /// A group of its own for one call, titled `title`: History names it so.
@@ -1735,18 +1779,20 @@ fn action_answer(mut answer: Value) -> Result<Value> {
     {
         fields.insert("invocation".into(), invocation);
     }
-    shaped::<answers::ActionAnswer>(answer)
+    shaped::<tilo_actions::tree::answers::ActionAnswer>(answer)
 }
 
 /// What `tilo_read` answered for `path`, as the resource [`Session::read`] answers: a record's
 /// reading is the resource at its path, as the API's read answers it too.
 pub(crate) fn read_answer(path: &str, read: Value) -> Result<Value> {
-    shaped::<answers::Resource>(answers::record_resource(path, read))
+    shaped::<tilo_actions::tree::answers::Resource>(tilo_actions::tree::answers::record_resource(
+        path, read,
+    ))
 }
 
 /// `value` as `T` answers it, or why it does not.
 fn shaped<T: serde::de::DeserializeOwned + serde::Serialize>(value: Value) -> Result<Value> {
-    answers::typed::<T>(value).map_err(|why| {
+    tilo_actions::tree::answers::typed::<T>(value).map_err(|why| {
         anyhow!(
             "the workspace answered {} in an unexpected shape: {why}",
             std::any::type_name::<T>()

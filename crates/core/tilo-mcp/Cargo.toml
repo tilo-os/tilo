@@ -29,7 +29,7 @@ serde.workspace = true
 serde_json.workspace = true
 tilo-action-policy = { path = "../action-policy" }
 tilo-action-calls = { path = "../action-calls", features = ["answer-reads"] }
-tilo-actions = { path = "../actions", features = ["answer-reads", "off-worker"] }
+tilo-actions = { path = "../actions", features = ["answer-reads", "off-worker", "walk"] }
 tilo-workspace-records = { path = "../workspace-records" }
 tilo-app-id.workspace = true
 tilo-clock = { path = "../../platform/tilo-clock" }

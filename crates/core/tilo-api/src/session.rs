@@ -900,7 +900,65 @@ impl Session {
             Value::Null => json!({}),
             arguments => arguments,
         };
-        let workspace = match (self.pinned(), workspace) {
+        match self.reached(workspace, Some(&arguments)).await? {
+            Some(workspace) => {
+                self.typed_in(&workspace, None, tool, arguments, group)
+                    .await
+            }
+            None => Box::pin(self.own.typed(tool, arguments, group))
+                .await
+                .map_err(|refused| {
+                    ApiError::of_answer(Some(&refused.error), refused.action.as_ref())
+                }),
+        }
+    }
+
+    /// What `ask` lists in `workspace` (`None` for the account, or for the one workspace a
+    /// session for one acts in), typed: the walk's listing, as every route lists.
+    ///
+    /// # Errors
+    /// The session reaches no such workspace, or the listing was refused.
+    pub async fn ls(
+        &self,
+        workspace: Option<&str>,
+        ask: tilo_actions::tree::LsAsk<'_>,
+        language: Option<&str>,
+    ) -> Result<tilo_actions::tree::answers::Listing, ApiError> {
+        self.touch();
+        let path = ask.path.map(|path| json!({"path": path}));
+        let plain = || std::future::ready(None::<tilo_actions::tree::PlainForms>);
+        // The language goes with the call: the session's walk is shared by every key that
+        // reaches this grant.
+        let walked = if let Some(workspace) = self.reached(workspace, path.as_ref()).await? {
+            let served = self.served(&workspace, None).await?;
+            let walk = served
+                .server
+                .walk()
+                .clone()
+                .in_language(language.map(str::to_owned));
+            Box::pin(walk.ls(ask, plain())).await
+        } else {
+            let walk = self
+                .own
+                .walk()
+                .clone()
+                .in_language(language.map(str::to_owned));
+            Box::pin(walk.ls(ask, plain())).await
+        }
+        .map_err(|why| listed_refusal(why.to_string()))?;
+        walked
+            .listing
+            .map_err(|said| ApiError::new("not_found", said))
+    }
+
+    /// The workspace a call naming `workspace` with `arguments` goes to, or `None` for the
+    /// account's own tree.
+    async fn reached(
+        &self,
+        workspace: Option<&str>,
+        arguments: Option<&Value>,
+    ) -> Result<Option<String>, ApiError> {
+        Ok(Some(match (self.pinned(), workspace) {
             (Some(pinned), Some(asked)) if pinned != asked => {
                 return Err(beyond_scope());
             }
@@ -909,15 +967,9 @@ impl Session {
                 .workspace_id(named)
                 .await
                 .unwrap_or_else(|| named.to_owned()),
-            (None, None) if on_account(Some(&arguments)) => {
-                return Box::pin(self.own.typed(tool, arguments, group))
-                    .await
-                    .map_err(ApiError::from);
-            }
+            (None, None) if on_account(arguments) => return Ok(None),
             (None, None) => return Err(ApiError::new("invalid_request", NAME_THE_WORKSPACE)),
-        };
-        self.typed_in(&workspace, None, tool, arguments, group)
-            .await
+        }))
     }
 
     /// [`Self::typed`] in `workspace`, on the queue of the program session `program` when it
@@ -1121,5 +1173,18 @@ fn timing_done(step: &'static str, started: Option<Instant>) {
             "TIMING {step} {}",
             started.elapsed().as_micros()
         );
+    }
+}
+
+/// Why a listing was refused, as the API answers refusals: the code the walk's words start
+/// with where they name one, else `not_found`.
+pub(crate) fn listed_refusal(why: String) -> ApiError {
+    let coded = |code: &&str| {
+        code.chars()
+            .all(|character| character.is_ascii_lowercase() || character == '_')
+    };
+    match why.split_once(": ") {
+        Some((code, said)) if coded(&code) => ApiError::new(code, said),
+        _ => ApiError::new("not_found", why),
     }
 }

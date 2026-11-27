@@ -520,6 +520,14 @@ impl Notes {
         let mut rows = self.rows(&provider);
         for row in &mut rows {
             row.provider.clone_from(&provider);
+            // The app words its verbs in the language its caller reads: a listing asked for in
+            // German names the rename in German, as this app's catalogue does.
+            if query.language.as_deref() == Some("de-DE")
+                && let Some(action) = row.action.as_mut()
+                && action.address.action == "rename"
+            {
+                action.action_label = "Umbenennen".to_owned();
+            }
         }
         // One only the person at the device takes is told of when named, never listed.
         let shown = |row: &CatalogueRow| {
@@ -1851,5 +1859,43 @@ fn an_action_is_named_by_its_id_or_its_title_at_its_path() {
         let (text, failed) = tool(&server, "tilo_do", json!({"path": "notes/Todo/body#fly"})).await;
         assert!(failed, "{text}");
         assert_eq!(host.invoked().len(), 2, "nothing unclear is invoked");
+    });
+}
+
+/// A client's `initialize` names the language it reads beside its workspace and key, and the
+/// listing it then asks for names the app's verbs in it: the edge from the client's handshake to
+/// the words an agent reads.
+#[test]
+fn an_initialize_language_names_the_listings_verbs() {
+    let initialize = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18",
+        "clientInfo":{"name":"Claude Code"},
+        "capabilities":{"experimental":{"so.tilo":{"language":"de-DE"}}}}}"#;
+    let hello = crate::session_api::parse_hello(initialize).expect("the initialize is read");
+    assert_eq!(
+        hello.language.as_deref(),
+        Some("de-DE"),
+        "the language the client reads, beside its workspace and key"
+    );
+    run(async {
+        let notes = Notes::new(true);
+        let (text, failed) = tool(
+            &agent(&notes).in_language(hello.language),
+            "tilo_ls",
+            json!({"path": "notes/Todo"}),
+        )
+        .await;
+        assert!(!failed, "{text}");
+        assert!(text.contains("Umbenennen"), "the verb in German: {text}");
+
+        // A client that names none reads the app's own words.
+        let (text, failed) = tool(
+            &agent(&notes).in_language(None),
+            "tilo_ls",
+            json!({"path": "notes/Todo"}),
+        )
+        .await;
+        assert!(!failed, "{text}");
+        assert!(text.contains("Rename note"), "the app's own words: {text}");
     });
 }

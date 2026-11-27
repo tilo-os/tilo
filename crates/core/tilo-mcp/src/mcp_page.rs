@@ -3,7 +3,6 @@
 use serde_json::Value;
 use std::collections::HashMap;
 use tilo_actions::remote::CatalogueRow;
-use tilo_actions::{ActionParam, Availability, ParamType, RiskLevel};
 
 /// Resource ids up to this long are shown as they are: `sheets.workbook`
 /// reads better than a handle and costs about as much.
@@ -54,37 +53,10 @@ impl Handles {
     }
 }
 
-pub fn param(param: &ActionParam) -> String {
-    let mut text = param.name.to_string();
-    if !param.required {
-        text.push('?');
-    }
-    if !param.choices.is_empty() {
-        let choices = param
-            .choices
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        text.push(':');
-        text.push_str(&choices.join("|"));
-    } else if param.ty != ParamType::Text {
-        text.push(':');
-        text.push_str(param.ty.label());
-    }
-    if let Some(range) = param.schema.as_deref().and_then(range) {
-        text.push(' ');
-        text.push_str(&range);
-    }
-    if param.schema.is_some() && matches!(param.ty, ParamType::Object | ParamType::Array) {
-        text.push('*');
-    }
-    text
-}
-
 /// A numeric schema's bounds as `1..64`, `1..` or `..64`: a caller that
 /// guesses past one fails a whole call. Bounds that only restate an integer
 /// type's limits (`0..4294967295`) say nothing a caller would reach.
-fn range(schema: &Value) -> Option<String> {
+pub(super) fn range(schema: &Value) -> Option<String> {
     let bound = |key: &str| {
         schema.get(key).filter(|value| {
             value
@@ -103,27 +75,27 @@ fn range(schema: &Value) -> Option<String> {
     Some(format!("{}..{}", show(minimum), show(maximum)))
 }
 
-/// What an action's contract says an agent should know before calling it:
-/// its risk when it is more than low, and why it is unavailable.
-pub fn risk_note(contract: &tilo_actions::ActionContract) -> Option<String> {
+/// What an action's declaration says an agent should know before calling it: its risk when it
+/// is more than low, and why it cannot run now.
+pub(super) fn risk_note(contract: &tilo_actions::ActionContract) -> Option<String> {
     let mut notes = Vec::new();
     match contract.risk {
-        RiskLevel::None | RiskLevel::Low => {}
-        risk => notes.push(risk_label(risk).to_owned()),
+        tilo_actions::RiskLevel::None | tilo_actions::RiskLevel::Low => {}
+        risk => notes.push(risk_label(risk).to_string()),
     }
-    if let Availability::Unavailable { reason, .. } = &contract.availability {
+    if let tilo_actions::Availability::Unavailable { reason, .. } = &contract.availability {
         notes.push(format!("unavailable: {reason}"));
     }
     (!notes.is_empty()).then(|| notes.join(", "))
 }
 
-const fn risk_label(risk: RiskLevel) -> &'static str {
+const fn risk_label(risk: tilo_actions::RiskLevel) -> &'static str {
     match risk {
-        RiskLevel::None => "none",
-        RiskLevel::Low => "low",
-        RiskLevel::Destructive => "destructive",
-        RiskLevel::Privileged => "privileged",
-        RiskLevel::Sensitive => "sensitive",
+        tilo_actions::RiskLevel::None => "none",
+        tilo_actions::RiskLevel::Low => "low",
+        tilo_actions::RiskLevel::Destructive => "destructive",
+        tilo_actions::RiskLevel::Privileged => "privileged",
+        tilo_actions::RiskLevel::Sensitive => "sensitive",
     }
 }
 

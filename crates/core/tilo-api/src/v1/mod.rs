@@ -29,7 +29,6 @@ pub mod routing;
 use crate::session::Session;
 use crate::store::Grant;
 use crate::{Body, Reply, Server, now_ms};
-use answers::typed;
 use errors::ApiError;
 use hyper::body::{Bytes, Frame};
 use hyper::{HeaderMap, Method, StatusCode, header};
@@ -40,6 +39,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
 use std::sync::Arc;
+use tilo_actions::tree::answers::typed;
 
 /// The API's major version, which every answer names.
 pub const API_VERSION: &str = "1";
@@ -310,6 +310,9 @@ struct Caller<'a> {
     group: Option<Value>,
     /// The invocation an idempotent action runs as.
     invocation: Option<String>,
+    /// The language the client reads, as `Accept-Language` declares it: a listing it asks for
+    /// names its actions in it. The session is shared, so this goes with the call.
+    language: Option<String>,
 }
 
 impl<'a> Caller<'a> {
@@ -344,6 +347,13 @@ impl<'a> Caller<'a> {
         };
         let group = header(INVOCATION_HEADER)
             .map(|id| json!({"id": id, "title": header(INVOCATION_TITLE_HEADER).unwrap_or(id)}));
+        // The first tag a client prefers; a wildcard or none names none.
+        let language = header("accept-language")
+            .and_then(|header| header.split(',').next())
+            .and_then(|tag| tag.split(';').next())
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty() && *tag != "*")
+            .map(str::to_owned);
         Ok(Self {
             server,
             grant,
@@ -356,6 +366,7 @@ impl<'a> Caller<'a> {
             body: request.body,
             group,
             invocation: None,
+            language,
         })
     }
 
@@ -435,16 +446,25 @@ impl<'a> Caller<'a> {
                     .query("limit")
                     .map(|limit| {
                         limit
-                            .parse::<u64>()
+                            .parse::<usize>()
                             .map_err(|_| ApiError::new("invalid_arguments", "`limit` is a number"))
                     })
                     .transpose()?;
-                let mut args = json!({});
-                for name in ["path", "cursor", "kind"] {
-                    args = with(args, name, self.query(name));
-                }
-                let listed = self.call("tilo_ls", with(args, "limit", limit)).await?;
-                shaped::<answers::Listing>(listed).map(Answer::ok)
+                let ask = tilo_actions::tree::LsAsk {
+                    path: self.query("path"),
+                    cursor: self.query("cursor"),
+                    limit,
+                    kind: self.query("kind"),
+                };
+                let workspace = self.workspace();
+                let workspace = Some(workspace.as_str()).filter(|workspace| !workspace.is_empty());
+                let listed = self
+                    .session
+                    .ls(workspace, ask, self.language.as_deref())
+                    .await?;
+                serde_json::to_value(listed)
+                    .map(Answer::ok)
+                    .map_err(|why| ApiError::malformed("Listing", &why.to_string()))
             }
             "readResource" | "readAccountResource" => {
                 self.check_surface(&self.workspace()).await?;
@@ -453,7 +473,7 @@ impl<'a> Caller<'a> {
                     "cursor",
                     self.query("cursor"),
                 );
-                let read = answers::record_resource(
+                let read = tilo_actions::tree::answers::record_resource(
                     self.params.get("path"),
                     self.call("tilo_read", args).await?,
                 );
@@ -462,7 +482,12 @@ impl<'a> Caller<'a> {
                     .and_then(Value::as_str)
                     .zip(read.get("surface").and_then(Value::as_str))
                     .map(|(app, surface)| surface_version(app, surface));
-                shaped::<answers::Resource>(with(read, "surface_version", version)).map(Answer::ok)
+                shaped::<tilo_actions::tree::answers::Resource>(with(
+                    read,
+                    "surface_version",
+                    version,
+                ))
+                .map(Answer::ok)
             }
             _ => {
                 let path = self
@@ -912,7 +937,7 @@ fn action_answer(mut answer: Value, workspace: &str) -> Result<Answer, ApiError>
         .get("invocation")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let body = shaped::<answers::ActionAnswer>(answer)?;
+    let body = shaped::<tilo_actions::tree::answers::ActionAnswer>(answer)?;
     if pending {
         return Ok(Answer::Json {
             status: StatusCode::ACCEPTED,

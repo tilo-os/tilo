@@ -6,34 +6,10 @@ use std::collections::{HashMap, HashSet};
 use crate::ActionDescriptor;
 use crate::api::ActionAddress;
 use crate::remote::CatalogueRow;
-use serde_json::{Value, json};
 
 use super::names::{bound_key, path_name};
 
 impl Node {
-    /// This resource as a row of a listing under `parent`: the name its line
-    /// prints, the actions it offers by their ids, and whether a read answers
-    /// it as a resource of its own (`reads`), or it is only a place inside
-    /// what it is listed under (an option, a choice): those are part of their
-    /// parent's read and name no resource, so a walk that reads resources one
-    /// by one reads only the rows that say so.
-    pub fn listing_row(&self, parent: &str, name: &str, resource_type: &str, reads: bool) -> Value {
-        json!({
-            "path": format!("{parent}/{name}"),
-            "name": name,
-            "id": self.id,
-            "key": self.key,
-            "label": self.label,
-            "kind": resource_type,
-            "has_children": self.container,
-            "reads": reads,
-            "actions": self
-                .listed_actions()
-                .map(|action| action.address.action.clone())
-                .collect::<Vec<_>>(),
-        })
-    }
-
     /// The actions a listing shows it offering: what acts on an item it
     /// holds is listed on that item, bound to it, and found here only by a
     /// call that names it.

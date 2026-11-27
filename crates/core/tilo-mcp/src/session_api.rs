@@ -103,6 +103,9 @@ pub struct Hello {
     /// decides, admitted only for a workspace they may let an agent into. `None` asks for the
     /// workspace in front of them.
     pub workspace: Option<String>,
+    /// The language the client reads ([`LANGUAGE`]), as it declares it: its listings name
+    /// their actions in it.
+    pub language: Option<String>,
     /// The agent key the client presents ([`KEY`]): the one the person started the session with
     /// for an agent, which admits it as that key's agent without asking them; one the session does
     /// not hold, or one taken back, is refused. Kept out of [`Self::request`].
@@ -124,6 +127,11 @@ pub const KEY: &str = "/params/capabilities/experimental/so.tilo/key";
 /// Where a client's `initialize` names the session it is: `params.capabilities.experimental
 /// ["so.tilo"]["session-name"]`, as its own harness names it. `tilo mcp` writes it.
 pub const SESSION_NAME: &str = "/params/capabilities/experimental/so.tilo/session-name";
+
+/// Where a client's `initialize` says which language it reads (`de-DE`): `params.capabilities
+/// .experimental["so.tilo"]["language"]`. MCP names no locale field, so it is one of ours; a
+/// client that gives none reads the person's own.
+pub const LANGUAGE: &str = "/params/capabilities/experimental/so.tilo/language";
 
 /// The provider the session's own resources (its shell, layout, windows and notices) are
 /// published under on its servers: what the catalogue lists them under and an invocation names.
@@ -219,6 +227,7 @@ pub fn parse_hello(line: &[u8]) -> Result<Hello, HelloError> {
             .unwrap_or_else(|| UNNAMED_CLIENT.to_owned()),
         client_version: bounded_text(info.and_then(|info| info.get("version"))),
         session_name: bounded_text(request.pointer(SESSION_NAME)),
+        language: bounded_text(request.pointer(LANGUAGE)),
         workspace: bounded_text(request.pointer(WORKSPACE)),
         request,
     })
@@ -456,7 +465,10 @@ where
     // else by the name the person's shell gave the connection.
     let group = format!("server-{}", uuid::Uuid::new_v4().simple());
     let shown = hello.session_name.clone().unwrap_or(name);
-    let server = server.agent_named(&shown).with_agent_session(group);
+    let server = server
+        .agent_named(&shown)
+        .with_agent_session(group)
+        .in_language(hello.language.clone());
     let server = server.with_task_hosts(tasks);
     serve_server(stream, hello.request, server)
 }
@@ -487,7 +499,11 @@ where
         move || client_connected(&stream)
     };
     match admit(&hello, &probe) {
-        Ok(server) => serve_server(stream, hello.request, server),
+        Ok(server) => serve_server(
+            stream,
+            hello.request,
+            server.in_language(hello.language.clone()),
+        ),
         Err(message) => {
             let id = hello.request.get("id").cloned().unwrap_or_default();
             write_line(&mut stream, &error_reply(&id, &message));

@@ -1,7 +1,7 @@
 //! What an agent tool answers typed: one answer for a call that ran, one
 //! for a call that did not, and the rows a listing and a refusal carry.
 use super::render::render_value;
-use super::{ActionDescriptor, Failure, Reply, Value, json};
+use super::{Failure, Reply, Value, json};
 use crate::UNTRUSTED;
 use std::fmt::Write as _;
 
@@ -302,59 +302,6 @@ pub(super) fn answer_of(value: &Value) -> Value {
         answer.insert(UNTRUSTED.into(), untaken.clone());
     }
     Value::Object(answer)
-}
-
-/// One action of a listing, typed: what it is called, what it takes, what
-/// running it may reach, and the schema of its result where it declares one.
-pub(super) fn action_row(action: &ActionDescriptor) -> Value {
-    let mut row = json!({
-        "id": action.address.action,
-        "label": action.action_label,
-        "params": action.params,
-        "kind": action.contract.kind,
-    });
-    if let Some(fields) = row.as_object_mut() {
-        if let Some(description) = action
-            .description
-            .as_deref()
-            .filter(|text| !text.trim().is_empty())
-        {
-            fields.insert("description".into(), json!(description.trim()));
-        }
-        if let tilo_actions::ResultSpec::Json { schema } = &action.contract.result {
-            fields.insert("result".into(), schema.clone());
-        }
-    }
-    row
-}
-
-/// One action of a listing of what a thing holds, typed: what it is called, what it may reach,
-/// and each thing it takes by its name and type with whether it must be given. What a
-/// parameter means, its choices and its schema are answered where that one action is asked for
-/// ([`action_row`]): said of every action of every kind on a page they were nine tenths of a
-/// listing, and its rows stood behind them.
-pub(super) fn action_named(action: &ActionDescriptor) -> Value {
-    let takes: Vec<Value> = action
-        .params
-        .iter()
-        .map(|param| {
-            json!({
-                "name": param.name,
-                "ty": param.ty,
-                "required": param.required,
-            })
-        })
-        .collect();
-    json!({
-        "id": action.address.action,
-        "label": action.action_label,
-        "params": takes,
-        "kind": action.contract.kind,
-    })
-}
-
-pub(super) fn actions_named(actions: &[ActionDescriptor]) -> Vec<Value> {
-    actions.iter().map(action_named).collect()
 }
 
 /// What an invocation whose person is asked says of it.

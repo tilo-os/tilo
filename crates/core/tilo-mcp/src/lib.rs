@@ -76,11 +76,6 @@ pub type Observation = std::sync::Arc<
         + Sync,
 >;
 
-/// The root resource whose read answers a path, and that read: what an app's
-/// directory answered once its root resources were read for one that answers
-/// a place offering no read of its own.
-type SweptRead = Option<(String, tilo_actions::ActionDescriptor)>;
-
 pub(crate) use session::Session;
 
 /// One MCP session. Its requests are answered through `&self`, so a client
@@ -92,7 +87,7 @@ pub struct McpServer<H> {
     /// The workspace's published tree as this session walks it, over the host asked
     /// patiently: every path a tool names is resolved here, and what it read is kept for the
     /// calls after.
-    tree: tilo_actions::tree::Tree<std::sync::Arc<H>>,
+    tree: tilo_actions::tree::Walk<std::sync::Arc<H>>,
     retire_execution: fn(&H, &Caller),
     /// Told of each look at an invocation this session makes, when a turn
     /// times what its tools waited for.
@@ -193,7 +188,6 @@ pub struct McpServer<H> {
     /// none of its own for, by the app and the revision its directory was read
     /// at: reading every root resource to find it is done once, not once a
     /// call.
-    swept_reads: std::sync::Mutex<std::collections::HashMap<(String, String), SweptRead>>,
     /// The documents whose window this session's changes showed the person
     /// ([`McpServer::changed_shown`]).
     showed: std::sync::Mutex<std::collections::HashSet<String>>,
@@ -557,6 +551,14 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         self
     }
 
+    /// This session's listings and reads are named in `language` (`de-DE`), the language its
+    /// client reads: the actions and resources it names say what they are in it.
+    #[must_use]
+    pub fn in_language(mut self, language: Option<String>) -> Self {
+        self.tree.set_language(language);
+        self
+    }
+
     /// One session of `person` themselves in `workspace`: a REPL the host admitted because
     /// the person said so (a desktop's MCP server). Every call is the person's own, attributed
     /// to them and decided by their own authority, as their own input is. Its own fresh
@@ -640,7 +642,6 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             acted: std::sync::Mutex::default(),
             changing: std::sync::Mutex::default(),
             resolved_paths: std::sync::Mutex::default(),
-            swept_reads: std::sync::Mutex::default(),
             showed: std::sync::Mutex::default(),
             invocation_waiters: std::sync::Mutex::default(),
             unfollowed: std::sync::Arc::default(),
@@ -707,14 +708,16 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         host: &std::sync::Arc<H>,
         caller: &Caller,
         workspace: &str,
-    ) -> tilo_actions::tree::Tree<std::sync::Arc<H>> {
-        tilo_actions::tree::Tree::new(
-            std::sync::Arc::clone(host),
-            caller.clone(),
-            workspace.to_owned(),
-            std::sync::Arc::new(catalogue_ask::TokioPause::new()),
+    ) -> tilo_actions::tree::Walk<std::sync::Arc<H>> {
+        tilo_actions::tree::Walk::new(
+            tilo_actions::tree::Tree::new(
+                std::sync::Arc::clone(host),
+                caller.clone(),
+                workspace.to_owned(),
+                std::sync::Arc::new(catalogue_ask::TokioPause::new()),
+            )
+            .asking(Box::new(catalogue_ask::off_the_runtime)),
         )
-        .asking(Box::new(catalogue_ask::off_the_runtime))
     }
 
     /// The caller this connection's actions run as: the agent it is, acting
@@ -1434,9 +1437,8 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     .iter()
                     .any(|definition| definition["name"].as_str() == Some(call.name.as_str())) =>
             {
-                Ok(self
-                    .agent_call(&call.name, call.arguments, structured)
-                    .await)
+                // Boxed: each agent tool's own future is no part of every request's.
+                Ok(Box::pin(self.agent_call(&call.name, call.arguments, structured)).await)
             }
             Ok(_) => Err("Unknown tool".into()),
             Err(e) => Err(e),
@@ -1455,13 +1457,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         arguments: Value,
         invocation: Option<Value>,
     ) -> Result<Value, Refused> {
-        if self.caller.execution_id().is_some() && !self.caller.execution_is_live() {
-            return Err(Refused::new("unavailable", "execution session ended"));
-        }
-        let _turn = self
-            .turn("tools/call", &json!({"name": name}))
-            .await
-            .map_err(|why| Refused::new("unavailable", why))?;
+        let _turn = self.typed_turn(name).await?;
         let (name, arguments) = match agent::earlier_tool(name, &arguments) {
             Ok(Some((name, arguments))) => (name, arguments),
             Ok(None) => (name, arguments),
@@ -1499,6 +1495,25 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         };
         STEP.scope(step, STEP_INVOCATION.scope(declared, called))
             .await
+    }
+
+    /// The workspace's tree as this session walks it: what a route that answers types reads,
+    /// without the tools' words or a turn of its own.
+    pub fn walk(&self) -> &tilo_actions::tree::Walk<std::sync::Arc<H>> {
+        &self.tree
+    }
+
+    /// The turn a typed call of `name` works in, once its execution session is still live.
+    async fn typed_turn(
+        &self,
+        name: &str,
+    ) -> Result<Option<[tokio::sync::SemaphorePermit<'_>; 2]>, Refused> {
+        if self.caller.execution_id().is_some() && !self.caller.execution_is_live() {
+            return Err(Refused::new("unavailable", "execution session ended"));
+        }
+        self.turn("tools/call", &json!({"name": name}))
+            .await
+            .map_err(|why| Refused::new("unavailable", why))
     }
 
     /// The turn a request of this session works in: at most [`MAX_WORKING`]

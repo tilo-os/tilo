@@ -18,7 +18,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         invocation: Option<String>,
         wait_ms: Option<u64>,
     ) -> Result<(Value, Reply), String> {
-        if !below_app(parsed).is_empty() || !starts_app(action) {
+        if !below_app(parsed).is_empty() || !tilo_actions::tree::starts_app(action) {
             return Err(tilo_actions::tree::Unresolved::NotRunning {
                 name: app_of(parsed),
                 opens: true,
@@ -179,12 +179,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// can be done.
     pub(super) async fn running(
         &self,
-        resolved: &super::Resolved,
+        provider: &str,
+        app_id: &str,
         action: &str,
     ) -> Result<Done, super::Failure> {
-        let app_id = resolved.app_id.as_str();
         let not_shown = if action == tilo_actions::remote::APPLICATION_OPEN_ACTION {
-            self.show(&resolved.provider, app_id).await.err()
+            self.show(provider, app_id).await.err()
         } else {
             None
         };
@@ -192,7 +192,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         // it on, so a caller opening an app that runs learns the window it
         // attached to and the record that window shows, as the open that made
         // it said.
-        let record = self.listed_record(&resolved.provider).await;
+        let record = self.listed_record(provider).await;
         let value = match record {
             Some(record) => json!({"update": {
                 "state": "succeeded",
@@ -305,12 +305,6 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     }
 }
 
-/// Whether `action` is the word that starts an app: its `open` (with its window) or its `start`.
-pub(super) fn starts_app(action: &str) -> bool {
-    action == tilo_actions::remote::APPLICATION_OPEN_ACTION
-        || action == tilo_actions::remote::APPLICATION_START_ACTION
-}
-
 /// What Files says of a name that is neither an absolute path nor an entry of the folder it
 /// shows (`FilesState::named_file` in the Files app): by these words a bare name it does not
 /// show is known, and is then read as a path in the workspace's own folder.
@@ -325,10 +319,4 @@ fn reads_by_bare_name(action: &str, arguments: &serde_json::Map<String, Value>) 
             .get("file")
             .and_then(Value::as_str)
             .is_some_and(|file| !file.trim().is_empty() && !file.contains('/'))
-}
-
-/// Whether `arguments` are those of an app's own `open` of a file: they name the file's
-/// content, as the workspace's open reads it.
-pub(super) fn opens_a_file(arguments: &serde_json::Map<String, Value>) -> bool {
-    arguments.contains_key("content")
 }

@@ -2,6 +2,7 @@
 //! straight away the next time the session names the same path.
 
 use super::*;
+use tilo_actions::tree::Calling;
 
 /// The action a path named, as resolving it found it: what the session's
 /// next call of the same path invokes without resolving it again.
@@ -225,87 +226,70 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         if let Some(refusal) = self.undeclared_action(&parsed, &action).await {
             return Err(refusal);
         }
-        // The app is looked up once: resolving the path in it does not ask
-        // again which apps run.
-        let Some((app_id, provider, pinned)) = self
-            .acting_in(&parsed, &action, wait_ms)
-            .await
-            .map_err(|why| refused_as("not_found", why))?
-        else {
-            let AppRef::Installed { app_id, .. } = self.tree.app_ref(&app_of(&parsed)).await?
-            else {
-                return Err(format!("{} started while it was asked to", app_of(&parsed)).into());
-            };
-            return (self.launched((&parsed, &app_id, &action), arguments, invocation, wait_ms))
-                .await
-                .map(answered);
-        };
+        // A terminal on the workspace's shell is the device's to open: the app need not be
+        // installed here.
+        let acting = Self::on_workspace_shell(&parsed, &action).then(|| {
+            (
+                tilo_app_id::apps::TERMINAL.to_owned(),
+                tilo_app_id::apps::TERMINAL.to_owned(),
+                true,
+            )
+        });
         // A path names a type the way a listing does (`tasks.Task`), so an action is found on
-        // the resource a listing showed: such a segment is read by the program form first, and
-        // a form no app declares is read plainly, as a title may be.
+        // the resource a listing showed: such a segment is read by the program form first.
         let forms = self.forms_named(&parsed).await;
-        // What this session read of the app's directory answers the path where
-        // it names the resource: a write on another of the app's resources
-        // asks the workspace for nothing but the write.
-        let mut levels = self.tree.levels_kept(&provider);
-        let mut resolved = if pinned {
-            self.tree
-                .resolve_in(
-                    &parsed,
-                    app_id.clone(),
-                    provider.clone(),
-                    false,
-                    typed(forms.as_ref()),
-                    &mut levels,
-                    usize::MAX,
-                )
-                .await
-                .map_err(|why| refused_as("not_found", why.to_string()))?
-        } else {
-            self.tree
-                .resolve_published(
-                    &parsed,
-                    app_id.clone(),
-                    provider.clone(),
-                    false,
-                    typed(forms.as_ref()),
-                    &mut levels,
-                    usize::MAX,
-                )
-                .await
-                .map_err(|why| refused_as("not_found", why.to_string()))?
-        };
-        if forms.is_some() && resolved.chain.is_empty() {
-            resolved = if pinned {
-                self.tree
-                    .resolve_in(
-                        &parsed,
-                        app_id,
-                        provider,
-                        false,
-                        None,
-                        &mut levels,
-                        usize::MAX,
-                    )
-                    .await?
-            } else {
-                self.tree
-                    .resolve_published(
-                        &parsed,
-                        app_id,
-                        provider,
-                        false,
-                        None,
-                        &mut levels,
-                        usize::MAX,
-                    )
-                    .await?
-            };
-        }
-        self.tree.keep_levels(&resolved.provider, &resolved.levels);
-        self.acted_in(&resolved.provider, &resolved.app_id);
-        self.resolve_in_target(&parsed, &action, resolved, arguments, invocation, wait_ms)
+        let calling = self
+            .tree
+            .call(tilo_actions::tree::CallAsk {
+                parsed: &parsed,
+                action: &action,
+                arguments: &arguments,
+                wait_ms,
+                forms: typed(forms.as_ref()),
+                acting,
+            })
             .await
+            .map_err(|why| {
+                let said = match why {
+                    // A refusal the action itself carries (it is kept for the person at the
+                    // app's device) is read as what it says, not as the path naming nothing.
+                    tilo_actions::tree::Unresolved::Said(said) => said,
+                    other => refused_as("not_found", other.to_string()),
+                };
+                Failure::from(said)
+            })?;
+        match calling {
+            Calling::At(call) => Ok(Resolution::At(
+                Box::new(ResolvedAction {
+                    app_id: call.app_id,
+                    provider: call.provider,
+                    path: call.path,
+                    descriptor: call.action,
+                }),
+                arguments,
+            )),
+            Calling::Launch {
+                app_id,
+                provider,
+                action,
+                opens,
+            } => {
+                if opens {
+                    self.acted_in(&provider, &app_id);
+                    return self
+                        .running(&provider, &app_id, &action)
+                        .await
+                        .map(answered);
+                }
+                self.launched((&parsed, &app_id, &action), arguments, invocation, wait_ms)
+                    .await
+                    .map(answered)
+            }
+            Calling::Unnamed { resolved, error } => {
+                let asked = (arguments, invocation, wait_ms);
+                Box::pin(self.unoffered(&resolved, &action, &error, asked)).await
+            }
+        }
     }
 
     /// Whether the installed app `app_id` declares `action` in the surface its package
@@ -320,7 +304,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// name none of them has is no action of it, answered before anything starts for it.
     async fn undeclared_action(&self, parsed: &Address, action: &str) -> Option<Failure> {
         if !below_app(parsed).is_empty()
-            || starts_app(action)
+            || tilo_actions::tree::starts_app(action)
             || Self::on_workspace_shell(parsed, action)
         {
             return None;
@@ -355,105 +339,4 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let file = collab_types::surface::SurfaceFile::from_json(text.as_ref()).ok()?;
         Some(crate::offered::declared(&file, action).is_some())
     }
-
-    /// The action `action` in the target `resolved`: the action and the path
-    /// to the resource it is published on, or how the call ended instead (its
-    /// app started or launched, or the workspace refused it).
-    async fn resolve_in_target(
-        &self,
-        parsed: &Address,
-        action: &str,
-        mut resolved: Resolved,
-        arguments: serde_json::Map<String, Value>,
-        invocation: Option<String>,
-        wait_ms: Option<u64>,
-    ) -> Result<Resolution, Failure> {
-        let answered = |done: Done| Resolution::Done(Box::new(done));
-        // The rows the path was resolved through carry the actions each resource
-        // offers: the action named is run from what the workspace already
-        // answered, and only a name none of them holds is asked of it again.
-        let (named_at, descriptor) = if let Some(found) = delivered_action(&resolved, action) {
-            (resolved.path.clone(), crate::refusal::not_allowed(found)?)
-        } else if let Some(descriptor) = self.action_named(&resolved, action).await? {
-            (resolved.path.clone(), descriptor)
-        } else {
-            // Not one of the target's actions by its id: what the target
-            // offers decides (a label, the start of an id), as listing it
-            // shows. A path naming the app alone means the app's own
-            // actions and those it publishes on its resources.
-            if let Some(node) = resolved.node.clone() {
-                let mut levels = std::mem::take(&mut resolved.levels);
-                let here = self
-                    .tree
-                    .level(&resolved.provider, &node.id, &mut levels)
-                    .await?;
-                resolved.levels = levels;
-                resolved.actions = if here.own.is_empty() {
-                    node.actions.clone()
-                } else {
-                    here.own
-                };
-            }
-            // `notes#open` is what the listing of a stopped app says to
-            // call; once the app runs, it answers what is in it.
-            let opens = below_app(parsed).is_empty() && arguments.is_empty();
-            // There it names the app's own verb, never an action whose id only begins with it
-            // (Notes' `open-link`): one by its whole id was asked above.
-            if opens && starts_app(action) {
-                return self.running(&resolved, action).await.map(answered);
-            }
-            // With arguments the word that starts an app is no other action's either: it names
-            // an action of the running app only where the app calls one that, by its id or its
-            // label, never another whose id merely begins with it, which nobody asked for.
-            let starts = below_app(parsed).is_empty() && starts_app(action);
-            let picked = self.pick_action_in(action, &resolved).await;
-            // Found, and refused below as the word that starts an app: the word only begins
-            // the id of another action the app offers.
-            let begins_another = starts && picked.is_ok();
-            match named_beyond_its_start(starts, action, &resolved.path, picked) {
-                Ok((at, found)) => (at, crate::refusal::not_allowed(found)?),
-                // The open's own arguments are a file, which reaches the app's open whether
-                // the app runs or not. Arguments that name no file are another action's where
-                // the app offers one the word begins: the caller is told which, and nothing
-                // is run.
-                Err(_) if starts && (opens_a_file(&arguments) || !begins_another) => {
-                    let opening = (parsed, resolved.app_id.as_str(), action);
-                    return self
-                        .launched(opening, arguments, invocation, wait_ms)
-                        .await
-                        .map(answered);
-                }
-                // Not offered here: the workspace decides whether it is the caller's role
-                // that keeps it from them, as a call by its address is decided.
-                Err(error) => {
-                    let asked = (arguments, invocation, wait_ms);
-                    return Box::pin(self.unoffered(&resolved, action, &error, asked)).await;
-                }
-            }
-        };
-        self.tree.keep_levels(&resolved.provider, &resolved.levels);
-        let known = ResolvedAction {
-            app_id: resolved.app_id,
-            provider: resolved.provider,
-            path: named_at,
-            descriptor,
-        };
-        Ok(Resolution::At(Box::new(known), arguments))
-    }
-}
-
-/// The action `action` among the actions the rows `resolved` read delivered for
-/// its target, when they hold it: what the workspace answered with the path,
-/// without asking it again.
-fn delivered_action(resolved: &Resolved, action: &str) -> Option<ActionDescriptor> {
-    let resource = resolved.node.as_ref().map(|node| node.id.as_str());
-    resolved
-        .actions
-        .iter()
-        .chain(resolved.node.iter().flat_map(|node| node.actions.iter()))
-        .find(|descriptor| {
-            descriptor.address.action == action
-                && resource.is_none_or(|resource| descriptor.address.resource == resource)
-        })
-        .cloned()
 }

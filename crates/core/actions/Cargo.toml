@@ -35,6 +35,10 @@ off-worker = ["dep:tokio"]
 # The questions a program outside Tilo asks the person at the device (`asks`): the channel the
 # session receives them on.
 asks = ["dep:tokio"]
+# Walking the published tree for a caller: listing, reading and calling what a path names, with
+# the typed answers every way in gives. The browser's runtime and the desktop's model only pass
+# actions around, and leave it off.
+walk = ["dep:schemars"]
 
 [dependencies]
 tilo-member-types.workspace = true
@@ -78,6 +82,8 @@ tilo-content = { version = "0.1.0", path = "../content", default-features = fals
 tracing.workspace = true
 tilo-app-id = { version = "0.1.0", path = "../tilo-app-id" }
 tilo-canonical-json = { version = "0.1.0", path = "../../platform/tilo-canonical-json" }
+# The typed answers of a walk describe themselves (`walk`).
+schemars = { version = "1.2", features = ["derive"], optional = true }
 # What a person types for a secret take is wiped from memory once handed over.
 zeroize.workspace = true
 

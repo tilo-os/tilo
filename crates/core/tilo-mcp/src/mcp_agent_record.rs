@@ -1,7 +1,6 @@
 //! `tilo_read` of `record:<app>:<record>`: a record of the workspace as any reader reads it, through the one record API
 //! ([`tilo_actions::remote::ResourceReads`]): its content as a structured value whatever app keeps
-//! it, decided as the agent may read it now, and woken by the next write to it. `tilo_ls` of
-//! `record:<app>` lists the records of the app the agent may read, each by that path.
+//! it, decided as the agent may read it now, and woken by the next write to it.
 
 use super::{ActionProvider, Failure, McpServer, Reply};
 use tilo_actions::remote::ResourceReadRequest;
@@ -12,73 +11,7 @@ const RECORD_WAIT_MS: u32 = 25_000;
 /// Longest answer, in characters, a record read gives: a longer chain is read a part at a time.
 const RECORD_CHARS: usize = 200_000;
 
-/// The app and record a `tilo_read` path `record:<app>:<record>` reads. App ids hold no colon; a
-/// record id may (`uuid:…`), and an empty one is the app's own record.
-pub(super) fn read_path(path: &str) -> Option<(&str, &str)> {
-    path.strip_prefix("record:")?
-        .split_once(':')
-        .filter(|(app, _)| !app.is_empty())
-}
-
 impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
-    /// `tilo_ls` of `record:<app>` (`record:` for every app's): the records of the workspace the
-    /// record API lists for the agent, as a read with `listing` answers them, each by the path
-    /// `tilo_read` reads it at.
-    pub(super) async fn agent_records(
-        &self,
-        app: &str,
-        structured: bool,
-    ) -> Result<Reply, Failure> {
-        let reads = self
-            .host()
-            .resource_reads()
-            .ok_or_else(|| tilo_actions::remote::RESOURCE_READS_UNAVAILABLE.to_owned())?;
-        let caller = self.execution_caller();
-        let read = ResourceReadRequest {
-            workspace: caller.workspace().unwrap_or_default().to_owned(),
-            app: app.to_owned(),
-            record: String::new(),
-            joined: false,
-            after: None,
-            wait_ms: None,
-            answer: tilo_actions::remote::ReadAnswer::Listing,
-        };
-        let listing = answered(reads, &caller, read)
-            .await
-            .map_err(|error| error.to_string())?;
-        let listed: Vec<(&str, &str)> = listing
-            .get("records")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|listed| Some((listed["app"].as_str()?, listed["record"].as_str()?)))
-            .collect();
-        let path = |(app, record): &(&str, &str)| format!("record:{app}:{record}");
-        let text = listed.iter().map(path).collect::<Vec<_>>().join("\n");
-        let mut reply = Reply::ok(text);
-        if structured {
-            let rows: Vec<serde_json::Value> = listed
-                .iter()
-                .map(|listed| {
-                    let (app, record) = listed;
-                    serde_json::json!({
-                        "path": path(listed),
-                        "name": record,
-                        "id": record,
-                        "label": record,
-                        "kind": app,
-                        "has_children": false,
-                        "reads": true,
-                        "actions": [],
-                    })
-                })
-                .collect();
-            reply.structured =
-                Some(serde_json::json!({"path": format!("record:{app}"), "rows": rows}));
-        }
-        Ok(reply)
-    }
-
     /// `tilo_read` of `record:<app>:<record>`: the record (its chain of parts, when `parts`), once
     /// it differs from the revision `after` or the wait passed.
     pub(super) async fn agent_record(
