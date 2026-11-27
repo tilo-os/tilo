@@ -1,7 +1,7 @@
-//! `engine.call`, `engine.start`, `engine.job` and `engine.cancel` end to end: an app's action
-//! asks the device for work by name and reads the answer as JSON; a long job is the device's
-//! record, which runs the actions its start named as it moves and ends, and which an action or a
-//! view reads. A device that answers no engine work refuses, rather than pretending.
+//! `engine.call`, `engine.start`, `engine.job`, `engine.wait` and `engine.cancel` end to end: an
+//! app's action asks the device for work by name and reads the answer as JSON; a long job is the
+//! device's record, which runs the actions its start named as it moves and ends, which an action
+//! or a view reads, and which an action waits on to answer what it did. A device that answers no engine work refuses, rather than pretending.
 
 #[cfg(test)]
 mod cases {
@@ -83,6 +83,24 @@ action paint_and_note(p: Page) {
         .err(why) => {
             p.words = why
         }
+    }
+}
+
+/// Paint, and answer what the painting came to: the run waits for the job to end.
+action paint_and_wait(p: Page) -> Text {
+    match engine.start("page.paint", "second") {
+        .ok(job) => {
+            p.job = job
+            let j = engine.wait(job)
+            if j.state == .done {
+                p.painted = j.detail
+                "painted"
+            } else {
+                p.painted = j.error
+                "not painted"
+            }
+        }
+        .err(why) => why
     }
 }
 
@@ -194,6 +212,8 @@ action refused(p: Page) {
         Rc<RefCell<Vec<String>>>,
         /// Every move of a job whose work is the app's own action: the path and the record.
         Rc<RefCell<Vec<(String, serde_json::Value)>>>,
+        /// The job's record as the device says it stands, when a test set one.
+        Rc<RefCell<Option<serde_json::Value>>>,
     );
 
     /// The job's record as the device that holds it says it stands.
@@ -241,8 +261,11 @@ action refused(p: Page) {
         }
 
         fn job(&self, path: &str) -> Result<Option<serde_json::Value>, String> {
-            Ok((path == JOB)
-                .then(|| record("running", &serde_json::json!({"done": 2, "total": 5}))))
+            Ok((path == JOB).then(|| {
+                self.4.borrow().clone().unwrap_or_else(|| {
+                    record("running", &serde_json::json!({"done": 2, "total": 5}))
+                })
+            }))
         }
 
         fn cancel(&self, job: &str) -> bool {
@@ -430,6 +453,79 @@ action refused(p: Page) {
                 JOB,
                 "the call reads the path the start answered the first time"
             );
+        }
+
+        phase an_action_that_waits_on_its_job_answers_what_the_job_did;
+        {
+            let bench = Bench::new(true);
+            let InvokeOutcome::WaitsJob { run, job } = bench.call("paint_and_wait") else {
+                panic!("the run waits while the job runs");
+            };
+            assert_eq!(job, JOB, "it waits on the job it started");
+            assert!(
+                !bench.rt.job_has_ended(JOB),
+                "a running job has not ended"
+            );
+            assert!(
+                matches!(
+                    bench.rt.job_ended(&run),
+                    Ok(tilolang_runtime::RunOutcome::WaitsJob { .. })
+                ),
+                "a run asked to go on while its job still runs waits again"
+            );
+
+            *bench.device.4.borrow_mut() =
+                Some(record("done", &serde_json::json!({"url": "tilo-blob://painted"})));
+            assert!(bench.rt.job_has_ended(JOB));
+            let ended = bench.rt.job_ended(&run).expect("the run goes on");
+            assert_eq!(
+                ended,
+                tilolang_runtime::RunOutcome::Done(Value::text("painted")),
+                "the action answers what its job did"
+            );
+            assert_eq!(
+                bench.text("painted"),
+                r#"{"url":"tilo-blob://painted"}"#,
+                "the run reads the job's last record"
+            );
+            assert_eq!(
+                bench.device.0.borrow().len(),
+                1,
+                "the run goes on from its journal: the job started once"
+            );
+        }
+
+        phase a_job_that_failed_or_was_stopped_reaches_the_run_that_waits;
+        {
+            let bench = Bench::new(true);
+            let InvokeOutcome::WaitsJob { run, .. } = bench.call("paint_and_wait") else {
+                panic!("the run waits while the job runs");
+            };
+            assert!(bench.rt.cancel_job(JOB), "the device stops the job");
+            assert_eq!(bench.device.2.borrow().as_slice(), [JOB.to_owned()]);
+            *bench.device.4.borrow_mut() = Some(record(
+                "cancelled",
+                &serde_json::json!({"why": "stopped by the person"}),
+            ));
+            assert_eq!(
+                bench.rt.job_ended(&run).expect("the run goes on"),
+                tilolang_runtime::RunOutcome::Done(Value::text("not painted")),
+                "the action decides what a stopped job means"
+            );
+            assert_eq!(bench.text("painted"), "stopped by the person");
+
+            // A job already over when the run reaches its wait is read at once.
+            let bench = Bench::new(true);
+            *bench.device.4.borrow_mut() = Some(record(
+                "failed",
+                &serde_json::json!({"why": "the printer is out of paper"}),
+            ));
+            assert_eq!(
+                bench.call("paint_and_wait"),
+                InvokeOutcome::Done(Value::text("not painted")),
+                "nothing waits on a job that already ended"
+            );
+            assert_eq!(bench.text("painted"), "the printer is out of paper");
         }
 
         phase an_action_reads_where_a_job_stands_and_stops_it;

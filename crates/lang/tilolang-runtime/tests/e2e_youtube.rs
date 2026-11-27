@@ -64,6 +64,7 @@ mod cases {
                             .invoke_admitted(&me(), (call.as_str(), values), None)
                             .unwrap_or_else(|why| panic!("{action}, the person said yes: {why}"));
                     }
+                    InvokeOutcome::WaitsJob { job, .. } => panic!("the run waits on the job {job}"),
                     InvokeOutcome::Waits { run, .. } => {
                         asked = true;
                         let (call, values) = self.dispatch.asked();
@@ -115,6 +116,7 @@ mod cases {
                             .invoke_admitted(&me(), (call.as_str(), values), None)
                             .unwrap_or_else(|why| panic!("{call}, the person said yes: {why}"));
                     }
+                    InvokeOutcome::WaitsJob { job, .. } => panic!("the run waits on the job {job}"),
                     InvokeOutcome::Waits { run, .. } => {
                         let (call, values) = self.dispatch.asked();
                         let answer = match self

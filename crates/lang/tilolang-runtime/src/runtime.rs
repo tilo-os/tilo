@@ -1211,6 +1211,16 @@ impl Runtime {
         self.core.answer_call(run, answer)
     }
 
+    /// Run on the run `run`, which waits for the job it named to end (`engine.wait`), now that
+    /// it has ([`Self::job_has_ended`]): the wait reads the job's last record.
+    ///
+    /// # Errors
+    ///
+    /// `NotPending` when the run waits on no job; otherwise as running it on.
+    pub fn job_ended(&self, run: &RunId) -> Result<crate::run::RunOutcome, RuntimeError> {
+        self.core.job_ended(run)
+    }
+
     /// Say that the call `call`, which a view waits on to run what follows it (a `then`),
     /// ended, `done` or not: what a host that answered a person's ask says of the call it ran.
     pub fn call_ended(&self, call: &str, done: bool) {
@@ -1619,6 +1629,34 @@ impl Runtime {
         if states.get(&key) != Some(&value) {
             states.set(key, value);
         }
+    }
+
+    /// Whether the job `path` has ended, as this device's engine reads its record now: what a run
+    /// waiting on it (`engine.wait`) goes on once it has ([`Self::job_ended`]). A job no engine
+    /// here knows of has ended too: the wait says so when the run goes on.
+    #[must_use]
+    pub fn job_has_ended(&self, path: &str) -> bool {
+        let record = match self.core.engine_work.borrow().as_ref() {
+            Some(host) => host.job(path),
+            None => return true,
+        };
+        match record {
+            Ok(Some(record)) => record
+                .get("state")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(|state| !matches!(state, "queued" | "running")),
+            Ok(None) | Err(_) => true,
+        }
+    }
+
+    /// Stop the job `path` this device's engine runs: what stopping the invocation a run waiting
+    /// on it serves does. Whether the engine stopped it.
+    pub fn cancel_job(&self, path: &str) -> bool {
+        self.core
+            .engine_work
+            .borrow()
+            .as_ref()
+            .is_some_and(|host| host.cancel(path))
     }
 
     /// The jobs views read (`engine.job`) since the last take, which the host follows from now

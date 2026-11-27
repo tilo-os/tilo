@@ -113,6 +113,11 @@ impl Core {
                 let job = self.text(a.h(0)?)?;
                 self.ret_h(self.engine_job(&job))
             }
+            Imp::EngineWait => {
+                let job = self.text(a.h(0)?)?;
+                let ended = self.engine_wait(&job)?;
+                self.ret_h(ended)
+            }
             Imp::EngineStream => {
                 let app = self.text(a.h(0)?)?;
                 let op = self.text(a.h(1)?)?;
@@ -338,6 +343,63 @@ impl Core {
             Ok(Value::Error(_)) | Err(_) => Value::none(),
             Ok(record) => record,
         }
+    }
+
+    /// The job `path` once it ended (`engine.wait`): its last record, journaled, so a run that
+    /// runs again reads what it read. A job still running stops the run, which the host runs on
+    /// once it ended ([`crate::Runtime::job_ended`]).
+    fn engine_wait(&self, path: &str) -> HResult<Value> {
+        {
+            let mut frames = self.frames.borrow_mut();
+            let Some(run) = frames.run_mut() else {
+                return trap("only an action waits on a job: a view is drawn again, never held");
+            };
+            if let Some(entry) = run.journal.entries.get(run.cursor) {
+                let JournalEntry::Engine {
+                    kind, name, answer, ..
+                } = entry
+                else {
+                    return trap("the run diverged from its journal: expected a job's end");
+                };
+                if kind != "wait" || name != path {
+                    return trap(format!(
+                        "the run diverged from its journal: it now waits on `{path}`, where it \
+                         asked the device to {kind} `{name}`"
+                    ));
+                }
+                let answer = answer.clone();
+                run.cursor = run.cursor.saturating_add(1);
+                return Ok(answer);
+            }
+        }
+        let record = match self.engine_work.borrow().as_ref() {
+            Some(host) => host.job(path).map_err(HostFail::Trap)?,
+            None => return trap(no_engine()),
+        };
+        let Some(record) = record else {
+            return trap(format!("this device runs no job `{path}` to wait on"));
+        };
+        let ended = record
+            .get("state")
+            .and_then(serde_json::Value::as_str)
+            .is_none_or(|state| !matches!(state, "queued" | "running"));
+        if !ended {
+            let mut frames = self.frames.borrow_mut();
+            if let Some(run) = frames.run_mut() {
+                run.journal.pending = Some(crate::run::Pending::Job {
+                    job: path.to_owned(),
+                });
+            }
+            return Err(HostFail::Suspend);
+        }
+        let ended = job_value(&record);
+        self.journal_push(JournalEntry::Engine {
+            kind: "wait".to_owned(),
+            name: path.to_owned(),
+            input: String::new(),
+            answer: ended.clone(),
+        })?;
+        Ok(ended)
     }
 
     fn engine_stop(&self, job: &str) -> bool {

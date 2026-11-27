@@ -94,6 +94,11 @@ impl Runtime {
                  the job asks the call, and the batch runs over what it answered"
                     .to_owned(),
             ),
+            Ok(crate::InvokeOutcome::WaitsJob { .. }) => Err(
+                "the app's step waits on a job, which one batch cannot: the step is the job's \
+                 own work"
+                    .to_owned(),
+            ),
             Ok(crate::InvokeOutcome::Denied) => Err("the app's step was denied".to_owned()),
             Err(error) => Err(error.to_string()),
         }

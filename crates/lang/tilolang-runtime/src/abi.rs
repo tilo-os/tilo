@@ -495,6 +495,7 @@ imports! {
     (EngineCall, "engine_call", "iii", "i"),
     (EngineStart, "engine_start", "iiiii", "i"),
     (EngineJob, "engine_job", "i", "i"),
+    (EngineWait, "engine_wait", "i", "i"),
     (EngineStream, "engine_stream", "iii", "i"),
     (EngineState, "engine_state", "i", "i"),
     (EnginePicture, "engine_picture", "iii", "i"),

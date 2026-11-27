@@ -86,10 +86,22 @@ impl OutCalls {
     pub(crate) fn wait_on(&mut self, host: &Host) -> Option<Answer> {
         let mut last = None;
         while let Some(waiting) = host.take_waiting() {
+            let call = match waiting.on {
+                tilolang_tilo::host::Awaits::Call(call) => call,
+                // No device runs a job for an app this service hosts: a run that waits on one
+                // ends refused, in words its caller reads.
+                tilolang_tilo::host::Awaits::Job(job) => {
+                    let (completer, answer) = tilo_actions::remote::pending();
+                    completer.complete(Err(ApiError::Failed(format!(
+                        "the app waits for the job {job}, which no device runs where it is hosted"
+                    ))));
+                    return Some(answer);
+                }
+            };
             if let Some(run) = waiting.run {
-                self.waiting.insert(waiting.call.clone(), run);
+                self.waiting.insert(call.clone(), run);
             }
-            last = Some(waiting.call);
+            last = Some(call);
         }
         let call = last?;
         let (completer, answer) = tilo_actions::remote::pending();
@@ -135,6 +147,11 @@ impl OutCalls {
                         self.answers.insert(call, invocation);
                     }
                     continue;
+                }
+                Ok(tilolang_runtime::RunOutcome::WaitsJob { job, .. }) => {
+                    Err(ApiError::Failed(format!(
+                        "the app waits for the job {job}, which no device runs where it is hosted"
+                    )))
                 }
                 Ok(tilolang_runtime::RunOutcome::Done(_)) => Ok(ActionOutput::default()),
                 // The dispatch refused what the run called: the run ended, and its invocation

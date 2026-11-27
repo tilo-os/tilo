@@ -1825,6 +1825,7 @@ mod cases {
                 );
                 asked.push(action);
                 match m.w.dispatch.allow(&m.w.rt, &run) {
+                    RunOutcome::WaitsJob { job, .. } => panic!("the run waits on the job {job}"),
                     RunOutcome::Waits { .. } => {}
                     RunOutcome::Done(v) => break v,
                 }
@@ -1900,6 +1901,7 @@ mod cases {
             let finished = loop {
                 asked.push(m.w.dispatch.asked().0);
                 match m.w.dispatch.allow(&m.w.rt, &run) {
+                    RunOutcome::WaitsJob { job, .. } => panic!("the run waits on the job {job}"),
                     RunOutcome::Waits { .. } => {}
                     RunOutcome::Done(v) => break v,
                 }

@@ -129,6 +129,7 @@ mod cases {
             match &outcome {
                 InvokeOutcome::Denied => panic!("{action} was denied"),
                 InvokeOutcome::Asked(what) => panic!("{action} asks: {what}"),
+                InvokeOutcome::WaitsJob { job, .. } => panic!("{action} waits on the job {job}"),
                 InvokeOutcome::Waits { call, .. } => panic!("{action} waits on {call}"),
                 InvokeOutcome::Done(_) => outcome,
             }

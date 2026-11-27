@@ -249,6 +249,9 @@ impl Runtime {
             Ok(RunOutcome::Waits { .. }) => {
                 ProgramOutcome::Failed("a program's call was left unanswered".to_owned())
             }
+            Ok(RunOutcome::WaitsJob { job, .. }) => ProgramOutcome::Failed(format!(
+                "a program waits on no job: `{job}` was left running"
+            )),
             Err(e) => ProgramOutcome::Failed(e.to_string()),
         };
         (io, outcome)

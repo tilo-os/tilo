@@ -3338,7 +3338,9 @@ impl Checker<'_> {
     /// or not a window is open. Where the first argument is one of the app's own actions, that
     /// action is the job's work, called batch after batch in the app's process (see
     /// `step_jobs`). `engine.job(path)` reads that record; a view reads it too, and
-    /// runs again as the job moves. A stream is a job whose newest frame the device keeps,
+    /// runs again as the job moves. `engine.wait(job)` stops the action's run until the job ends
+    /// and hands it the job's last record, so the action answers what the job did. A stream is a
+    /// job whose newest frame the device keeps,
     /// shown by the address `"tilo-live://" + job` and moved on without the app asking; what it
     /// says of itself — connecting, running, or why it ended — is `engine.state`, a reading a
     /// view shows and runs again for when the stream says something new. A picture is the same
@@ -3352,16 +3354,18 @@ impl Checker<'_> {
         let result = || Ty::Result(Box::new(Ty::Text), Box::new(Ty::Text));
         let asks_input = match name.name.as_str() {
             "call" | "start" | "stream" | "picture" => true,
-            "state" | "job" | "cancel" | "check" => false,
+            "state" | "job" | "wait" | "cancel" | "check" => false,
             other => {
                 self.err(
                     "E022",
                     name.span,
                     format!(
-                        "`engine` has `call`, `start`, `job`, `stream`, `state`, `picture`, `check` \
-                         and `cancel`, not `{other}`: `engine.call(op, input)`, \
+                        "`engine` has `call`, `start`, `job`, `wait`, `stream`, `state`, \
+                         `picture`, `check` and `cancel`, not `{other}`: \
+                         `engine.call(op, input)`, \
                          `engine.start(op, input, done: j -> finished(r, j))`, \
-                         `engine.job(path)`, `engine.stream(op, input)`, `engine.state(job)`, \
+                         `engine.job(path)`, `engine.wait(job)`, `engine.stream(op, input)`, \
+                         `engine.state(job)`, \
                          `engine.picture(op, input)`, `engine.check(check_id)` and \
                          `engine.cancel(job)`"
                     ),
@@ -3568,6 +3572,10 @@ impl Checker<'_> {
                 )
             }
             "state" => Ex::host(Imp::EngineState, vec![work], Ty::Text),
+            // The run stops until the job ends and goes on with its last record: the action that
+            // waits answers what its job did, as one that calls another app answers once that
+            // app has.
+            "wait" => Ex::host(Imp::EngineWait, vec![work], super::platform::host_ty("Job")),
             "job" => Ex::host(
                 Imp::EngineJob,
                 vec![work],

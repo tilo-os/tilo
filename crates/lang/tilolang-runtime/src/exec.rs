@@ -163,6 +163,11 @@ pub enum InvokeOutcome {
         run: RunId,
         call: String,
     },
+    /// It waits, as the run `run`, for the job `job` the device runs to end (`engine.wait`).
+    WaitsJob {
+        run: RunId,
+        job: String,
+    },
     /// It needs a person's yes first: the call `call` went through the dispatch asking them, and
     /// the app runs it when they answer.
     Asked(String),
@@ -174,6 +179,7 @@ impl From<RunOutcome> for InvokeOutcome {
         match outcome {
             RunOutcome::Done(value) => Self::Done(value),
             RunOutcome::Waits { run, call } => Self::Waits { run, call },
+            RunOutcome::WaitsJob { run, job } => Self::WaitsJob { run, job },
         }
     }
 }
@@ -1886,7 +1892,7 @@ impl Core {
                 let settled = match &outcome {
                     // A run waiting on another app's answer is still one action: what it wrote
                     // stays apart until it ends, and a failure after the answer takes it all back.
-                    Ok(RunOutcome::Waits { .. }) => Ok(()),
+                    Ok(RunOutcome::Waits { .. } | RunOutcome::WaitsJob { .. }) => Ok(()),
                     Ok(_) | Err(RuntimeError::Stopped(_)) => store.end_run(&invocation),
                     Err(_) => {
                         store.abort_run(&invocation);
@@ -1904,7 +1910,10 @@ impl Core {
                 };
                 // A run that waits has not ended: it goes on as a new one, and the view waiting
                 // on it keeps waiting.
-                if !matches!(outcome, Ok(RunOutcome::Waits { .. })) {
+                if !matches!(
+                    outcome,
+                    Ok(RunOutcome::Waits { .. } | RunOutcome::WaitsJob { .. })
+                ) {
                     self.ended(&invocation, outcome.is_ok());
                 }
                 return outcome;
@@ -2067,6 +2076,11 @@ impl Core {
                             self.store.borrow_mut().save_journal(run, &journal)?;
                             let run = run.clone();
                             return Ok(RunEnd::Waits(RunOutcome::Waits { run, call }));
+                        }
+                        Some(Pending::Job { job }) => {
+                            self.store.borrow_mut().save_journal(run, &journal)?;
+                            let run = run.clone();
+                            return Ok(RunEnd::Waits(RunOutcome::WaitsJob { run, job }));
                         }
                         Some(Pending::Step(step)) => {
                             if let Some(waits) = self.take_step(run, &mut journal, &step)? {
@@ -2725,6 +2739,20 @@ impl Core {
         };
         journal.entries.push(entry);
         self.store.borrow_mut().save_journal(run, &journal)?;
+        self.drive_chain(run, journal)
+    }
+
+    /// Run on the run `run`, which waits for the job it named to end (`engine.wait`), now that
+    /// it has: the wait reads the job's last record, and the run goes on from it.
+    ///
+    /// # Errors
+    ///
+    /// `NotPending` when the run waits on no job; otherwise as running it on.
+    pub fn job_ended(&self, run: &RunId) -> Result<RunOutcome, RuntimeError> {
+        let mut journal = self.waiting_journal(run)?;
+        let Some(Pending::Job { .. }) = journal.pending.take() else {
+            return Err(RuntimeError::NotPending(run.clone()));
+        };
         self.drive_chain(run, journal)
     }
 

@@ -346,6 +346,9 @@ mod cases {
                             .invoke_admitted(&me(), (call.as_str(), values), None)
                             .unwrap_or_else(|why| panic!("{action}, the person said yes: {why}"));
                     }
+                    InvokeOutcome::WaitsJob { job, .. } => {
+                        panic!("{action} waits on the job {job}")
+                    }
                     InvokeOutcome::Waits { run, .. } => {
                         let (call, values) = self.vision.question();
                         let answer = match self

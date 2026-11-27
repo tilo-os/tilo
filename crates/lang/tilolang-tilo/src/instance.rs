@@ -2588,7 +2588,11 @@ impl Instance {
             }
             // It waits on a call it made through the dispatch, or on a person's yes to one: the
             // record it waits in is drawn by the shell's one asking view, and the answer runs it.
-            Ok(InvokeOutcome::Waits { .. } | InvokeOutcome::Asked(_)) => Ok(()),
+            Ok(
+                InvokeOutcome::Waits { .. }
+                | InvokeOutcome::WaitsJob { .. }
+                | InvokeOutcome::Asked(_),
+            ) => Ok(()),
             Ok(InvokeOutcome::Denied) => Err(Words::phrase("tilolang-ask-denied")),
             Err(error) => Err(Words::Plain(error.to_string())),
         }
@@ -2849,7 +2853,11 @@ impl Instance {
             }
             // It waits on a call it made through the dispatch, or on a person's yes to one: the
             // record it waits in is drawn by the shell's one asking view, and the answer runs it.
-            Ok(InvokeOutcome::Waits { .. } | InvokeOutcome::Asked(_)) => {
+            Ok(
+                InvokeOutcome::Waits { .. }
+                | InvokeOutcome::WaitsJob { .. }
+                | InvokeOutcome::Asked(_),
+            ) => {
                 pending.forget();
                 self.form = None;
                 self.out.push(ToUi::Form(None));

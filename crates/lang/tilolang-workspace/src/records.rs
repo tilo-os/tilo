@@ -576,6 +576,9 @@ impl Opened {
             InvokeOutcome::Asked(_) | InvokeOutcome::Waits { .. } => {
                 Err(format!("{app}#{action} waits for an answer"))
             }
+            InvokeOutcome::WaitsJob { job, .. } => Err(format!(
+                "{app}#{action} waits for the job {job}, which no device runs here"
+            )),
         }
     }
 

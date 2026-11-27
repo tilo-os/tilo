@@ -1295,6 +1295,22 @@ impl ViewInstance {
         })
     }
 
+    /// Run `next` once the paused run `run` has ended, as the step of a `then` it waits on.
+    fn then_after(
+        &self,
+        run: &crate::ids::RunId,
+        next: &ActionRef,
+        gesture: Option<&str>,
+    ) -> Result<(), RuntimeError> {
+        let invocation = self.core.await_end(run)?;
+        self.then_waiting.borrow_mut().push((
+            invocation,
+            ActionRef::clone(next),
+            gesture.map(str::to_owned),
+        ));
+        Ok(())
+    }
+
     fn run_then(
         &self,
         aref: &ActionRef,
@@ -1311,13 +1327,12 @@ impl ViewInstance {
             // The step waits on a call: what follows it runs when the step is done, not
             // now, while it is paused.
             InvokeOutcome::Waits { run, call } => {
-                let invocation = self.core.await_end(&run)?;
-                self.then_waiting.borrow_mut().push((
-                    invocation,
-                    ActionRef::clone(next),
-                    gesture.map(str::to_owned),
-                ));
+                self.then_after(&run, next, gesture)?;
                 Ok(InvokeOutcome::Waits { run, call })
+            }
+            InvokeOutcome::WaitsJob { run, job } => {
+                self.then_after(&run, next, gesture)?;
+                Ok(InvokeOutcome::WaitsJob { run, job })
             }
             // The step waits for a person's yes to the call it is: what follows it runs when
             // that call ends, as one that waits on an answer does.
@@ -2047,7 +2062,9 @@ impl ViewInstance {
         let mut aref = ActionRef::new(action, vec![target, value]);
         aref.author = Some(view_module);
         Ok(match self.run_in(&aref, gesture)? {
-            InvokeOutcome::Done(_) | InvokeOutcome::Waits { .. } => EditOutcome::Applied,
+            InvokeOutcome::Done(_)
+            | InvokeOutcome::Waits { .. }
+            | InvokeOutcome::WaitsJob { .. } => EditOutcome::Applied,
             InvokeOutcome::Asked(_) => EditOutcome::NeedsApproval,
             InvokeOutcome::Denied => EditOutcome::Denied,
         })

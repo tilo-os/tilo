@@ -269,6 +269,10 @@ impl Core {
             Ok(InvokeOutcome::Waits { call, .. }) => {
                 self.record_of(invoker, Some(aref), "done", "", &call)
             }
+            // It waits for the job it started to end, and answers then.
+            Ok(InvokeOutcome::WaitsJob { job, .. }) => {
+                self.record_of(invoker, Some(aref), "done", "", &job)
+            }
             Ok(InvokeOutcome::Denied) => self.record_of(invoker, Some(aref), "denied", "", ""),
             Err(e) => self.record_of(invoker, Some(aref), "failed", &e.to_string(), ""),
         }

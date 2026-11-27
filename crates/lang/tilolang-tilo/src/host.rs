@@ -173,13 +173,23 @@ pub struct RootView {
     pub view: Option<String>,
 }
 
+/// What a stopped run waits on before it goes on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Awaits {
+    /// The answer to the invocation the child call went out under, as [`Runtime::answer_call`]
+    /// resumes the run with it.
+    Call(String),
+    /// The end of the job the device runs, by its path (`engine.wait`), as
+    /// [`Runtime::job_ended`] runs the run on once it ended.
+    Job(String),
+}
+
 /// A call a run made through the dispatch and waits on: the invocation it went out under, and
 /// the run that waits, when the action it was made in runs as one (`None` for a press, whose
 /// call the dispatch runs on its own).
 pub struct Waiting {
-    /// The invocation the child call went out under, as [`Runtime::answer_call`] resumes the
-    /// run with its answer.
-    pub call: String,
+    /// What it waits on: the child call it made, or the end of a job it started.
+    pub on: Awaits,
     /// The run that waits on the answer; `None` when the call is the whole of the work.
     pub run: Option<tilolang_runtime::ids::RunId>,
 }
@@ -956,6 +966,7 @@ impl HostInner {
             InvokeOutcome::Done(_)
             | InvokeOutcome::Denied
             | InvokeOutcome::Waits { .. }
+            | InvokeOutcome::WaitsJob { .. }
             | InvokeOutcome::Asked(_) => {
                 returned.remove(action);
             }
@@ -1237,14 +1248,25 @@ impl HostInner {
             // answers nobody, and the dispatch runs it.
             InvokeOutcome::Waits { run, call } => {
                 self.stopped.replace(Some(Waiting {
-                    call,
+                    on: Awaits::Call(call),
+                    run: Some(run),
+                }));
+            }
+            // It waits for a job it started to end: the run goes on once it has, and the plan
+            // is the change it wrote before waiting.
+            InvokeOutcome::WaitsJob { run, job } => {
+                self.stopped.replace(Some(Waiting {
+                    on: Awaits::Job(job),
                     run: Some(run),
                 }));
             }
             // It needs a person's yes first: the call went through the dispatch, which
             // records it as an asked invocation and answers with the result.
             InvokeOutcome::Asked(call) => {
-                self.stopped.replace(Some(Waiting { call, run: None }));
+                self.stopped.replace(Some(Waiting {
+                    on: Awaits::Call(call),
+                    run: None,
+                }));
             }
             InvokeOutcome::Denied => return Err("the action is not allowed".to_owned()),
         }

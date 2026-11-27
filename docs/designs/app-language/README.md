@@ -619,6 +619,21 @@ is `""`.
 A host with no device (a window with no session, a test) runs the batches and keeps the record
 here, and its `done:` and `progress:` run when its host runs them, as a device op's do.
 
+An action that answers what its job did waits on it: `engine.wait(job)` stops the run until the
+job ends and hands it the job's last record, as a call of another app's action stops it until
+that app answers. The invocation stays open meanwhile, and whoever follows it (a window, an agent,
+a key) reads the action's answer once it ends; stopping the invocation stops the job, and the run
+goes on with the job cancelled:
+
+```
+action run(s: Session, command: Text) -> Ran {
+    match engine.start("run", json.encode(ask)) {
+        .ok(job) => ran_of(engine.wait(job))
+        .err(why) => failed(why)
+    }
+}
+```
+
 A call names its op in quotes, and the action that asks it takes on what the op's declaration
 says, so no call can leave it out: the checker refuses an op the package does not declare, one
 whose name is known only when the action runs (an action that picks between ops asks each by

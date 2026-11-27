@@ -31,10 +31,10 @@ pub struct Pressed {
 pub enum PressOutcome {
     /// It ran, and answered this.
     Done(Value),
-    /// It waits on the call `call` it made, as the run `run`.
+    /// It waits, as the run `run`, on what `on` names: a call it made, or a job's end.
     Waits {
         run: crate::runtime::ids::RunId,
-        call: String,
+        on: crate::host::Awaits,
     },
     /// It waits for the person's yes to the call it made of itself, which runs when they answer.
     Asked,
@@ -49,7 +49,11 @@ impl PressOutcome {
             Ok(InvokeOutcome::Done(value)) => Self::Done(value.clone()),
             Ok(InvokeOutcome::Waits { run, call }) => Self::Waits {
                 run: run.clone(),
-                call: call.clone(),
+                on: crate::host::Awaits::Call(call.clone()),
+            },
+            Ok(InvokeOutcome::WaitsJob { run, job }) => Self::Waits {
+                run: run.clone(),
+                on: crate::host::Awaits::Job(job.clone()),
             },
             Ok(InvokeOutcome::Asked(_)) => Self::Asked,
             Ok(InvokeOutcome::Denied) => Self::Failed("the person did not allow it".to_owned()),

@@ -142,6 +142,9 @@ pub enum Pending {
     /// The answer to the call `call` the run made of another app's action, journaled as
     /// `action`.
     Call { call: String, action: ActionId },
+    /// The end of the job `job` the device runs (`engine.wait`): the run goes on once it ended,
+    /// with the job's last record.
+    Job { job: String },
     /// The action the run invoked next: it runs from the journal, and the run goes on from its
     /// result.
     Step(Step),
@@ -328,5 +331,11 @@ pub enum RunOutcome {
     Waits {
         run: RunId,
         call: String,
+    },
+    /// It waits for the job `job` the device runs to end (`engine.wait`): the host runs it on
+    /// once the job has ([`crate::Runtime::job_ended`]).
+    WaitsJob {
+        run: RunId,
+        job: String,
     },
 }

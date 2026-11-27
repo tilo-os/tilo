@@ -31,6 +31,9 @@ action check(t: Text) -> Text { return twice(t) }";
                 InvokeOutcome::Done(v) => v,
                 InvokeOutcome::Asked(call) => panic!("{action} stopped to ask {call}"),
                 InvokeOutcome::Denied => panic!("{action} was denied"),
+                InvokeOutcome::WaitsJob { job, .. } => {
+                    panic!("{action} stopped to wait on the job {job}")
+                }
                 InvokeOutcome::Waits { .. } => panic!("{action} stopped to wait on a call"),
             }
         }

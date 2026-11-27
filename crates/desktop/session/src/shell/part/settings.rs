@@ -81,6 +81,11 @@ impl ShellPart {
             | tilolang_tilo::runtime::InvokeOutcome::Asked(_) => {
                 return Err(format!("`{action}` waits for a person's approval"));
             }
+            tilolang_tilo::runtime::InvokeOutcome::WaitsJob { job, .. } => {
+                return Err(format!(
+                    "`{action}` waits for the job {job}, which the shell holds no run for"
+                ));
+            }
             tilolang_tilo::runtime::InvokeOutcome::Denied => {
                 return Err(format!("`{action}` is not allowed"));
             }

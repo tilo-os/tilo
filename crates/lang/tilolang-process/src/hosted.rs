@@ -54,7 +54,7 @@ use tilolang_tilo::background::Waker;
 use tilolang_tilo::bundle::Bundle;
 use tilolang_tilo::call::Callees;
 use tilolang_tilo::dispatched::{CallLink, Dispatched};
-use tilolang_tilo::host::Host;
+use tilolang_tilo::host::{Awaits, Host};
 use tilolang_tilo::instance::{Config, Instance, LaterBuilds, Locale, Mode, Platform, Publication};
 use tilolang_tilo::naming::HOST_RESOURCE;
 use tilolang_tilo::publish::{Caller, Moved, Planner, Publications, publish_package};
@@ -1978,6 +1978,8 @@ pub struct Hosted {
     waiting_calls: Rc<RefCell<BTreeMap<String, Invocation>>>,
     /// The child calls a run waits on, by the invocation each went out under.
     children: Rc<RefCell<BTreeMap<String, Child>>>,
+    /// The runs that wait for a job they started to end (`engine.wait`), by the job's path.
+    awaited_jobs: RefCell<BTreeMap<String, Child>>,
     /// The person's presses on their way through the dispatch, each a call of its own.
     presses: Rc<RefCell<Presses>>,
     /// The invocations whose cancel was passed on to the calls their runs wait on: a run that
@@ -2064,11 +2066,11 @@ pub struct Hosted {
 enum Ran {
     /// It ran, and this is what it answers.
     Done(tilo_actions::ActionOutput),
-    /// It waits on a child call it made: the call's id, the run that waits on it (`None`
-    /// when no run does, the call itself being the served invocation's work), and the action
-    /// whose result the run's value is answered as when it ends.
+    /// It waits on a child call it made or on a job's end (`on`), the run that waits on it
+    /// (`None` when no run does, the call itself being the served invocation's work), and the
+    /// action whose result the run's value is answered as when it ends.
     Waits {
-        call: String,
+        on: Awaits,
         run: Option<tilolang_tilo::runtime::ids::RunId>,
         action: Option<ServedAction>,
     },
@@ -2097,7 +2099,7 @@ impl Served {
 enum PressRan {
     Done(tilo_actions::ActionOutput),
     Waits {
-        call: String,
+        on: Awaits,
         run: Option<tilolang_tilo::runtime::ids::RunId>,
         action: Option<ServedAction>,
     },
@@ -2504,6 +2506,7 @@ impl Hosted {
             children,
             presses,
             stopping: RefCell::default(),
+            awaited_jobs: RefCell::default(),
             sending: false,
             left_runs_ended: false,
             platform: platform_roots,
@@ -2969,6 +2972,31 @@ impl Hosted {
         };
         for job in host.runtime().take_wanted_jobs() {
             self.invocations.follow_job(&job);
+        }
+        // A run waiting on a job goes on once the job ended, with its last record.
+        let awaited: Vec<String> = self.awaited_jobs.borrow().keys().cloned().collect();
+        for job in &awaited {
+            self.invocations.follow_job(job);
+        }
+        let ended: Vec<String> = self
+            .awaited_jobs
+            .borrow()
+            .keys()
+            .filter(|job| host.runtime().job_has_ended(job))
+            .cloned()
+            .collect();
+        for job in ended {
+            let Some(child) = self.awaited_jobs.borrow_mut().remove(&job) else {
+                continue;
+            };
+            let Some(run) = child.run else {
+                continue;
+            };
+            self.job_ended(
+                &run,
+                child.served,
+                (child.person, child.action, child.signed),
+            );
         }
     }
 
@@ -3563,7 +3591,11 @@ impl Hosted {
             // another app or on a person, which answers nobody here.
             Ok(InvokeOutcome::Done(_) | InvokeOutcome::Asked(_)) => None,
             Ok(InvokeOutcome::Waits { run, call }) => {
-                self.waiting(call, Some(run), None, (None, None, None));
+                self.waiting(Awaits::Call(call), Some(run), None, (None, None, None));
+                None
+            }
+            Ok(InvokeOutcome::WaitsJob { run, job }) => {
+                self.waiting(Awaits::Job(job), Some(run), None, (None, None, None));
                 None
             }
             Ok(other) => {
@@ -4080,9 +4112,9 @@ impl Hosted {
             Ok(Ran::Done(output)) if self.checks.continues(id, invocation, &output) => None,
             Ok(Ran::Done(output)) => Some(InvocationUpdate::Succeeded { invocation, output }),
             // What it calls answers later: the invocation ends with the run, not now.
-            Ok(Ran::Waits { call, run, action }) => {
+            Ok(Ran::Waits { on, run, action }) => {
                 let waits = (person.map(str::to_owned), action, signed);
-                self.waiting(call, run, Some(served), waits);
+                self.waiting(on, run, Some(served), waits);
                 None
             }
             Err(error) => {
@@ -4190,7 +4222,7 @@ impl Hosted {
     /// the served invocation ends with the run.
     fn waiting(
         &self,
-        call: String,
+        on: Awaits,
         run: Option<tilolang_tilo::runtime::ids::RunId>,
         served: Option<Served>,
         (person, action, signed): Waits,
@@ -4204,17 +4236,24 @@ impl Hosted {
         {
             tracing::warn!(%run, %error, "the served invocation was not kept with the run");
         }
-        self.children.borrow_mut().insert(
-            call,
-            Child {
-                run,
-                served,
-                person,
-                asked: None,
-                action,
-                signed,
-            },
-        );
+        let child = Child {
+            run,
+            served,
+            person,
+            asked: None,
+            action,
+            signed,
+        };
+        match on {
+            Awaits::Call(call) => {
+                self.children.borrow_mut().insert(call, child);
+            }
+            // Its record is followed as it moves ([`Self::follow_jobs`]), and the run goes on
+            // once it ended.
+            Awaits::Job(job) => {
+                self.awaited_jobs.borrow_mut().insert(job, child);
+            }
+        }
     }
 
     /// Ask the dispatch how the call `invocation`, which a run waits on, stands once it has moved
@@ -4256,6 +4295,27 @@ impl Hosted {
     /// and the check it started that it waits on once its run ended. Whether any waits.
     fn stop_calls_of(&self, served: u64) -> bool {
         let pressed = self.presses.borrow().delivered_as(served);
+        let of_this = |child: &Child| {
+            child.served.is_some_and(|of| match of {
+                Served::Delivered(id, _) => id == served,
+                Served::Pressed(press) => Some(press) == pressed,
+            })
+        };
+        // A job a run of it waits on stops: the run goes on with the job cancelled.
+        let jobs: Vec<String> = self
+            .awaited_jobs
+            .borrow()
+            .iter()
+            .filter(|(_, child)| of_this(child))
+            .map(|(job, _)| job.clone())
+            .collect();
+        if let Some(host) = self.instance.host() {
+            for job in &jobs {
+                if !host.runtime().cancel_job(job) {
+                    tracing::warn!(app = self.spec.app, %job, "a stopped run's job was not stopped");
+                }
+            }
+        }
         let calls: Vec<(String, Served)> = self
             .children
             .borrow()
@@ -4298,7 +4358,7 @@ impl Hosted {
                 tracing::warn!(app = self.spec.app, %error, "a stopped run's call was not stopped");
             }
         }
-        !calls.is_empty()
+        !calls.is_empty() || !jobs.is_empty()
     }
 
     /// Say that a task or workspace request reached an app's instance, which does not run them.
@@ -4523,8 +4583,41 @@ impl Hosted {
         &mut self,
         run: &tilolang_tilo::runtime::ids::RunId,
         served: Option<Served>,
-        (person, action, signed): Waits,
+        waits: Waits,
         answer: Invoked,
+    ) {
+        self.run_on(run, served, waits, |runtime, run| {
+            runtime.answer_call(run, answer)
+        });
+    }
+
+    /// Run on the run `run`, which waited for the job it named to end, now that it has: as
+    /// [`Self::resume`] does with a call's answer, the wait reads the job's last record.
+    fn job_ended(
+        &mut self,
+        run: &tilolang_tilo::runtime::ids::RunId,
+        served: Option<Served>,
+        waits: Waits,
+    ) {
+        self.run_on(
+            run,
+            served,
+            waits,
+            tilolang_tilo::runtime::Runtime::job_ended,
+        );
+    }
+
+    /// Run on the run `run` through `step`, as the invocation it serves: it ends, and the served
+    /// invocation is answered with what it did, or it waits again, kept here.
+    fn run_on(
+        &mut self,
+        run: &tilolang_tilo::runtime::ids::RunId,
+        served: Option<Served>,
+        (person, action, signed): Waits,
+        step: impl FnOnce(
+            &tilolang_tilo::runtime::Runtime,
+            &tilolang_tilo::runtime::ids::RunId,
+        ) -> Result<RunOutcome, tilolang_tilo::runtime::RuntimeError>,
     ) {
         let Some(host) = self.instance.host() else {
             return;
@@ -4542,7 +4635,7 @@ impl Hosted {
                 });
             });
         }
-        let outcome = host.runtime().answer_call(run, answer);
+        let outcome = step(host.runtime(), run);
         SERVING.with(|slot| *slot.borrow_mut() = None);
         self.store.serve(None);
         self.store.serve_signed(None);
@@ -4579,7 +4672,20 @@ impl Hosted {
                 }
             }
             Ok(RunOutcome::Waits { run, call }) => {
-                self.waiting(call, Some(run), served, (person, action, signed));
+                self.waiting(
+                    Awaits::Call(call),
+                    Some(run),
+                    served,
+                    (person, action, signed),
+                );
+            }
+            Ok(RunOutcome::WaitsJob { run, job }) => {
+                self.waiting(
+                    Awaits::Job(job),
+                    Some(run),
+                    served,
+                    (person, action, signed),
+                );
             }
             Err(error) => {
                 self.instance.commit_planned();
@@ -4637,8 +4743,8 @@ impl Hosted {
         } = pressed;
         let ran = match outcome {
             PressOutcome::Done(value) => PressRan::Done(output_of(&self.spec.app, &value)),
-            PressOutcome::Waits { run, call } => PressRan::Waits {
-                call,
+            PressOutcome::Waits { run, on } => PressRan::Waits {
+                on,
                 run: Some(run),
                 action: None,
             },
@@ -4704,9 +4810,9 @@ impl Hosted {
             PressRan::Done(output) => {
                 self.answer_served(served, InvocationUpdate::Succeeded { invocation, output });
             }
-            PressRan::Waits { call, run, action } => {
+            PressRan::Waits { on, run, action } => {
                 let person = Some(self.spec.person.clone());
-                self.waiting(call, run, Some(served), (person, action, None));
+                self.waiting(on, run, Some(served), (person, action, None));
             }
             PressRan::Failed(refused) => self.answer_served(served, failed(invocation, refused)),
         }
@@ -4971,7 +5077,7 @@ impl Hosted {
             // waits on its answer, and is answered when it comes.
             if let Some(waiting) = host.take_waiting() {
                 return Ok(Ran::Waits {
-                    call: waiting.call,
+                    on: waiting.on,
                     run: waiting.run,
                     action: Some(ServedAction {
                         app: action.app,
@@ -5352,8 +5458,8 @@ impl Hosted {
             self.press_line().end();
             let outcome = match &ran {
                 Ok(Ran::Done(output)) => PressRan::Done(output.clone()),
-                Ok(Ran::Waits { call, run, action }) => PressRan::Waits {
-                    call: call.clone(),
+                Ok(Ran::Waits { on, run, action }) => PressRan::Waits {
+                    on: on.clone(),
                     run: run.clone(),
                     action: action.clone(),
                 },
@@ -5379,7 +5485,7 @@ impl Hosted {
             }
             // It calls another app and waits on the answer: the run goes on when it comes. A
             // press answers nobody, so nothing is answered for it.
-            Ok(Ran::Waits { call, run, .. }) => self.waiting(call, run, None, (None, None, None)),
+            Ok(Ran::Waits { on, run, .. }) => self.waiting(on, run, None, (None, None, None)),
             Err(refused) => self.instance.failed(refused.message),
         }
         // What the press queued outside the workspace waits as a declared effect, and the

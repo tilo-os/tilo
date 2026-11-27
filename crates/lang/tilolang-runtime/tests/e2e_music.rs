@@ -65,6 +65,7 @@ mod cases {
             while let InvokeOutcome::Waits { run, .. } = outcome {
                 outcome = match self.dispatch.allow(&self.rt, &run) {
                     RunOutcome::Done(value) => InvokeOutcome::Done(value),
+                    RunOutcome::WaitsJob { run, job } => InvokeOutcome::WaitsJob { run, job },
                     RunOutcome::Waits { run, call } => InvokeOutcome::Waits { run, call },
                 };
             }
@@ -361,6 +362,7 @@ mod cases {
                 while let InvokeOutcome::Waits { run, .. } = outcome {
                     outcome = match s.dispatch.allow(&s.rt, &run) {
                         RunOutcome::Done(value) => InvokeOutcome::Done(value),
+                        RunOutcome::WaitsJob { run, job } => InvokeOutcome::WaitsJob { run, job },
                         RunOutcome::Waits { run, call } => InvokeOutcome::Waits { run, call },
                     };
                 }
@@ -402,6 +404,7 @@ mod cases {
             while let InvokeOutcome::Waits { run, .. } = outcome {
                 outcome = match s.dispatch.allow(&s.rt, &run) {
                     RunOutcome::Done(value) => InvokeOutcome::Done(value),
+                    RunOutcome::WaitsJob { run, job } => InvokeOutcome::WaitsJob { run, job },
                     RunOutcome::Waits { run, call } => InvokeOutcome::Waits { run, call },
                 };
             }
@@ -511,6 +514,7 @@ mod spotify_cases {
             while let InvokeOutcome::Waits { run, .. } = outcome {
                 outcome = match self.dispatch.allow(&self.rt, &run) {
                     RunOutcome::Done(value) => InvokeOutcome::Done(value),
+                    RunOutcome::WaitsJob { run, job } => InvokeOutcome::WaitsJob { run, job },
                     RunOutcome::Waits { run, call } => InvokeOutcome::Waits { run, call },
                 };
             }

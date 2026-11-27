@@ -659,6 +659,8 @@ imports! {
     EngineCall = "engine_call" ([H, H, H] -> [H]);
     EngineStart = "engine_start" ([H, H, H, H, H] -> [H]);
     EngineJob = "engine_job" ([H] -> [H]);
+    // The run waits for the job to end, and goes on with its last record.
+    EngineWait = "engine_wait" ([H] -> [H]);
     EngineStream = "engine_stream" ([H, H, H] -> [H]);
     EngineState = "engine_state" ([H] -> [H]);
     EnginePicture = "engine_picture" ([H, H, H] -> [H]);
