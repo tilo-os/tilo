@@ -310,8 +310,6 @@ impl Session {
                 self.compositor.cancel_suspend();
                 if sleep.prepared && !sleep.locked_before {
                     self.compositor.unlock()?;
-                    // With the lock lifted, the screen that showed it goes.
-                    self.stop_lock_screen();
                     self.follow_lock()?;
                 }
                 tracing::info!("the machine did not sleep; the session stays awake");

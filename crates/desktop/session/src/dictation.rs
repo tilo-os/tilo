@@ -4,69 +4,456 @@
 //! The dictation itself is [`tilo_dictation`]'s: it holds the recognizer, the
 //! microphone and the per-dictation consent, and publishes its status as a
 //! resource beside the session's other services. This module is the session's
-//! part of it: it carries the person's keys and the sheet's answers into the
-//! service, shows what it says on the sheet, and is the one place that reads
-//! the focused field and writes into it — the compositor's text-input
-//! boundary for what the apps it shows draw, and the desktop's own published
-//! field for the search the session draws itself.
+//! part of it: it carries the person's keys and the card's answers into the
+//! service, says where the dictation stands on the card the shell draws
+//! (`desktop:dictation`), and is the one place that reads the focused field
+//! and writes into it — the compositor's text-input boundary for what the apps
+//! it shows draw, and the desktop's own published field for the search the
+//! session draws itself.
 //!
-//! Nothing here answers consent. The card's buttons answer the sheet's own
-//! state ([`DictationState`]), and the service refuses an answer that names
-//! another dictation than the one it is waiting for.
+//! The card asks about the field the person types in and leaves it the keyboard: it stands over
+//! the windows ([`Part::Dictation`]) and takes Enter and Escape alone. Allowing the microphone and
+//! copying what was heard are the person's own answers (`attended`): whoever acts for them is asked
+//! first, and the service refuses them from anyone acting for the person. Every answer names the
+//! dictation it answers, and the service refuses one that names another than the one it waits for.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
+use serde::Serialize;
+use serde_json::{Map, Value};
 use settings_store::hardware::ShortcutAction;
+use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
 use tilo_compositor::{Compositor, TEXT_MIME, TextField, TextFieldRefusal, TextInsertion};
 
 use tilo_dictation::{
     DictationError, DictationLink, DictationService, DictationStatus, Field, FieldRefusal,
     Insertion, Request, SessionId, Target,
 };
+use tilo_service::{Service, Started, decode, offer, reading};
+use tilo_session_core::desktop::overlays::{Overlays, Part};
 use tilo_session_core::desktop::state::{DesktopHandle, TypedField, TypedInsertion, TypedRefusal};
-use tilo_sheets::SheetState as _;
-use tilo_sheets::dictation::{Answer, DictationState, Failure, Prompt, RecoveryReason, Stage};
 
-use crate::Options;
+pub use tilo_device_surfaces::overlays::DictationCardEffect;
+
 use crate::clipboard::Clipboard;
-use crate::sheets::Sheet;
+use crate::i18n::{t, t_args};
+
+/// The card's resource in the session's catalogue.
+pub const DICTATION_CARD: &str = "desktop:dictation";
 
 /// How much of what is being heard the card shows: the last words, so the person sees the
-/// recognizer following them without the sheet working through a long transcript every frame.
+/// recognizer following them without the card working through a long transcript every frame.
 const PREVIEW_SCALARS: usize = 160;
 
-/// Dictation as the session has it: the service's handle, and the sheet the person is asked on.
+/// The card as the session publishes it: where the dictation stands, in the person's words, and
+/// the answers it takes.
+#[derive(tilo_resource::Row)]
+#[row(kind = "desktop.dictation", label = "Dictation", effects = DictationCardEffect)]
+pub struct DictationReading;
+
+/// The stage a dictation is in, as the card shows it: one for each step between the person's key
+/// and the words in their field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stage {
+    /// Waiting for the person to allow the microphone for this dictation.
+    #[default]
+    Asking,
+    /// Waiting for the field to ask for typing.
+    Preparing,
+    /// Starting the local recognizer; the microphone is off.
+    Loading,
+    /// Recording: what is heard follows in [`Prompt::draft`].
+    Listening,
+    /// Stopping the microphone.
+    StoppingMicrophone,
+    /// The text is being finished.
+    Finishing,
+    /// Stopping what was left of the dictation.
+    Stopping,
+    /// Nothing was inserted; the transcript can be copied.
+    Recovery,
+    /// The dictation could not run, or what it heard could not be inserted.
+    Unavailable,
+}
+
+impl Stage {
+    /// The stage's name, as the reading spells it.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Asking => "asking",
+            Self::Preparing => "preparing",
+            Self::Loading => "loading",
+            Self::Listening => "listening",
+            Self::StoppingMicrophone => "stopping-microphone",
+            Self::Finishing => "finishing",
+            Self::Stopping => "stopping",
+            Self::Recovery => "recovery",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// Why a transcript was kept instead of inserted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecoveryReason {
+    /// The person changed their personal dictionary while dictating.
+    VocabularyChanged,
+    /// The transcript was longer than a field takes at once.
+    TooLong,
+}
+
+/// Why a dictation stopped, as the card says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    /// No field had the focus, or the field takes a secret.
+    Field,
+    /// The field is a terminal's, where spoken words would be commands.
+    UnsupportedField,
+    /// The dictation before this one still stopped.
+    Busy,
+    /// The field the person typed into is no longer the one it was asked about.
+    TargetChanged,
+    /// The dictation ran past its window.
+    TimedOut,
+    /// No local speech model is set up.
+    ModelRequired,
+    /// The model does not recognise the person's language.
+    LanguageUnavailable,
+    /// The microphone could not be opened.
+    MicrophoneUnavailable,
+    /// The person's dictionary changed or went away.
+    VocabularyUnavailable,
+    /// The microphone's audio broke off.
+    AudioInterrupted,
+    /// Anything else: local dictation is unavailable.
+    Unavailable,
+}
+
+impl Failure {
+    /// The card's words for it.
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Field => "dictation-editable-required",
+            Self::UnsupportedField => "dictation-unsupported-field",
+            Self::Busy => "dictation-busy",
+            Self::TargetChanged => "dictation-target-changed",
+            Self::TimedOut => "dictation-timeout",
+            Self::ModelRequired => "dictation-model-required",
+            Self::LanguageUnavailable => "dictation-language-unavailable",
+            Self::MicrophoneUnavailable => "dictation-microphone-unavailable",
+            Self::VocabularyUnavailable => "dictation-vocabulary-unavailable",
+            Self::AudioInterrupted => "dictation-audio-interrupted",
+            Self::Unavailable => "dictation-unavailable",
+        }
+    }
+}
+
+/// Where the dictation stands, as the card shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Prompt {
+    /// The dictation this is: answers name it, so a retired card cannot answer its successor.
+    id: u64,
+    stage: Stage,
+    /// The live hypothesis while recording, already cut to what the card shows; empty otherwise.
+    draft: String,
+    /// What went wrong, when the dictation could not run or was not inserted.
+    failure: Option<Failure>,
+    /// Why the transcript is kept, while `stage` is `Recovery`.
+    recovery: Option<RecoveryReason>,
+    /// The kept transcript reached the clipboard.
+    copied: bool,
+    /// The clipboard could not take the kept transcript.
+    copy_failed: bool,
+}
+
+/// One answer as the card's reading carries it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+struct AnswerReading {
+    answer: &'static str,
+    label: String,
+}
+
+/// The card's reading ([`tilo_device_surfaces::overlays::dictation_card_surface`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+struct CardReading {
+    open: bool,
+    session: u64,
+    stage: &'static str,
+    title: String,
+    state: Option<String>,
+    body: String,
+    caption: Option<String>,
+    primary: Option<AnswerReading>,
+    secondary: Option<AnswerReading>,
+    escape: &'static str,
+}
+
+/// An answer by its name on the reading, with its words.
+fn answer(answer: &'static str, key: &str) -> AnswerReading {
+    AnswerReading {
+        answer,
+        label: t(key),
+    }
+}
+
+impl Prompt {
+    /// What the card says at this stage, and the answers it takes: the one Enter gives first.
+    fn reading(&self) -> CardReading {
+        let mut caption = None;
+        let mut state = None;
+        let (title, body) = match self.stage {
+            Stage::Asking => {
+                caption = Some(t("dictation-ask-caption"));
+                (t("dictation-ask-title"), t("dictation-ask-body"))
+            }
+            Stage::Preparing => (t("dictation-title"), t("dictation-preparing")),
+            Stage::Loading => (t("dictation-title"), t("dictation-loading")),
+            Stage::StoppingMicrophone => (t("dictation-title"), t("dictation-stopping-microphone")),
+            Stage::Stopping => (t("dictation-title"), t("dictation-stopping")),
+            Stage::Listening => {
+                let body = if self.draft.trim().is_empty() {
+                    t("dictation-listening")
+                } else {
+                    t_args(
+                        "dictation-live-preview",
+                        &[(
+                            "text",
+                            tilo_ui_base::i18n::ArgValue::from(self.draft.as_str()),
+                        )],
+                    )
+                };
+                (t("dictation-title"), body)
+            }
+            Stage::Finishing => (t("dictation-title"), t("dictation-finishing")),
+            Stage::Recovery => {
+                state = Some(t("dictation-microphone-off"));
+                caption = Some(if self.copy_failed {
+                    t("dictation-copy-failed")
+                } else if self.copied {
+                    t("dictation-copied")
+                } else {
+                    t("dictation-recovery-kept")
+                });
+                let body = match self.recovery {
+                    Some(RecoveryReason::VocabularyChanged) => t("dictation-recovery-vocabulary"),
+                    Some(RecoveryReason::TooLong) | None => t("dictation-recovery-too-long"),
+                };
+                (t("dictation-recovery-title"), body)
+            }
+            Stage::Unavailable => {
+                let said = self.failure.unwrap_or(Failure::Unavailable).key();
+                (t("dictation-unavailable-title"), t(said))
+            }
+        };
+        // What is warming up or finishing can be given up; what is already stopping cannot, and
+        // closes itself. A missing model leads with the way to set one up.
+        let (primary, secondary) = match self.stage {
+            Stage::Asking => (
+                Some(answer("allow", "dictation-allow")),
+                Some(answer("deny", "dictation-deny")),
+            ),
+            Stage::Preparing | Stage::Loading | Stage::Finishing => {
+                (None, Some(answer("cancel", "dictation-cancel")))
+            }
+            Stage::StoppingMicrophone | Stage::Stopping => (None, None),
+            Stage::Listening => (
+                Some(answer("finish", "dictation-finish")),
+                Some(answer("cancel", "dictation-cancel")),
+            ),
+            Stage::Recovery => (
+                Some(answer("copy", "dictation-copy")),
+                Some(answer("discard", "dictation-discard")),
+            ),
+            Stage::Unavailable if self.failure == Some(Failure::ModelRequired) => (
+                Some(answer("set-up", "dictation-open-settings")),
+                Some(answer("cancel", "dictation-close")),
+            ),
+            Stage::Unavailable => (Some(answer("cancel", "dictation-close")), None),
+        };
+        // Escape says no to the microphone, keeps nothing of what was heard, and shuts a card
+        // that could do nothing.
+        let escape = match self.stage {
+            Stage::Asking => "deny",
+            Stage::Recovery => "discard",
+            Stage::Preparing
+            | Stage::Loading
+            | Stage::Listening
+            | Stage::StoppingMicrophone
+            | Stage::Finishing
+            | Stage::Stopping
+            | Stage::Unavailable => "cancel",
+        };
+        CardReading {
+            open: true,
+            session: self.id,
+            stage: self.stage.as_str(),
+            title,
+            state,
+            body,
+            caption,
+            primary,
+            secondary,
+            escape,
+        }
+    }
+}
+
+/// What the card shows and what was answered on it, shared by the session's dictation and the
+/// card's service.
+#[derive(Default)]
+struct Card {
+    prompt: Option<Prompt>,
+    answers: Vec<DictationCardEffect>,
+}
+
+/// The card as one of the session's services: its reading and its answers.
+pub(crate) struct Served {
+    card: Rc<RefCell<Card>>,
+    published: CardReading,
+}
+
+impl Served {
+    fn now(&self) -> CardReading {
+        self.card
+            .borrow()
+            .prompt
+            .as_ref()
+            .map(Prompt::reading)
+            .unwrap_or_default()
+    }
+
+    /// Take `effect` for the dictation shown, the one it names.
+    fn take(&self, effect: DictationCardEffect) -> Result<Started, ApiError> {
+        let mut card = self.card.borrow_mut();
+        let shown = card.prompt.as_ref().map(|prompt| prompt.id);
+        if shown.is_none() || shown != u64::try_from(named(effect)).ok() {
+            return Err(ApiError::Unavailable {
+                code: "no-dictation".into(),
+                reason: "No dictation by that number waits for an answer".into(),
+            });
+        }
+        card.answers.push(effect);
+        Ok(Started::Done(ActionOutput::default()))
+    }
+}
+
+/// The dictation `effect` answers.
+const fn named(effect: DictationCardEffect) -> i64 {
+    match effect {
+        DictationCardEffect::Allow { session }
+        | DictationCardEffect::Deny { session }
+        | DictationCardEffect::Finish { session }
+        | DictationCardEffect::Cancel { session }
+        | DictationCardEffect::Copy { session }
+        | DictationCardEffect::Discard { session }
+        | DictationCardEffect::SetUp { session } => session,
+    }
+}
+
+/// Whether `effect` is the person's own answer, never one given for them: the microphone listening,
+/// or what it heard leaving for the clipboard.
+const fn the_persons_own(effect: DictationCardEffect) -> bool {
+    matches!(
+        effect,
+        DictationCardEffect::Allow { .. } | DictationCardEffect::Copy { .. }
+    )
+}
+
+impl Service for Served {
+    fn resources(&self) -> Vec<ResourceSpec> {
+        // What is being heard is the person's own: the session's programs read it, an app does not.
+        vec![offer::<DictationCardEffect>(
+            tilo_resource::LiveRow::typed::<DictationReading>(
+                DICTATION_CARD,
+                t("session-resource-dictation"),
+            )
+            .into_resource()
+            .with_personal_reading(),
+        )]
+    }
+
+    fn read(&self, resource: &str) -> Option<Value> {
+        (resource == DICTATION_CARD).then(|| reading(&self.now()))
+    }
+
+    fn poll(&mut self) -> bool {
+        let now = self.now();
+        if now == self.published {
+            return false;
+        }
+        self.published = now;
+        true
+    }
+
+    fn invoke(
+        &mut self,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        if resource != DICTATION_CARD {
+            return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
+        }
+        let effect = decode::<DictationCardEffect>(&self.resources(), resource, action, arguments)?;
+        self.take(effect)
+    }
+
+    /// An agent, a bot or an automation gives up or finishes a dictation as the keys do, and never
+    /// answers for the person: the microphone listens, and what it heard leaves, only on their own
+    /// answer.
+    fn invoke_as(
+        &mut self,
+        invoker: &tilo_actions::ActionInvoker,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        if resource != DICTATION_CARD {
+            return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
+        }
+        let effect = decode::<DictationCardEffect>(&self.resources(), resource, action, arguments)?;
+        let acting = &invoker.acting;
+        let for_the_person =
+            acting.is_agent() || acting.is_bot() || acting.is_automation() || acting.app.is_some();
+        if for_the_person && the_persons_own(effect) {
+            return Err(ApiError::ConfirmationRequired);
+        }
+        self.take(effect)
+    }
+}
+
+/// Dictation as the session has it: the service's handle, and the card the person is asked on.
 pub(crate) struct Dictation {
     link: DictationLink,
-    /// The card's state; `None` when the sheet did not mount.
-    state: Option<DictationState>,
-    /// The card is up.
-    up: Cell<bool>,
+    /// What the card shows, and the answers given on it.
+    card: Rc<RefCell<Card>>,
+    /// Where the card stands over the windows.
+    overlays: Overlays,
     /// The person asked to be taken where the speech models are set up.
     model_setup: Cell<bool>,
-    /// What the card was last told, so it is woken only on a change.
-    shown: RefCell<Option<Prompt>>,
 }
 
 impl Dictation {
-    /// Start the dictation service and mount the sheet that asks about the microphone.
+    /// Start the dictation service and the card that asks about the microphone.
     pub(crate) fn mount(
-        compositor: &mut Compositor,
-        surfaces: &mut tilo_session_core::surfaces::Surfaces,
         services: &Rc<RefCell<tilo_service::Services>>,
-        options: &Options,
+        overlays: Overlays,
     ) -> Self {
         let (service, link) = DictationService::start();
-        services.borrow_mut().add(Box::new(service));
-        let state = mount_sheet(compositor, surfaces, options);
+        let card = Rc::new(RefCell::new(Card::default()));
+        let mut services = services.borrow_mut();
+        services.add(Box::new(service));
+        services.add(Box::new(Served {
+            card: Rc::clone(&card),
+            published: CardReading::default(),
+        }));
         Self {
             link,
-            state,
-            up: Cell::new(false),
+            card,
+            overlays,
             model_setup: Cell::new(false),
-            shown: RefCell::new(None),
         }
     }
 
@@ -74,13 +461,6 @@ impl Dictation {
     /// once: the session opens it and clears the ask.
     pub(crate) fn take_model_setup(&self) -> bool {
         self.model_setup.replace(false)
-    }
-
-    /// The card's presentation: where it sits; `None` when the sheet did not mount.
-    pub(crate) fn presentation(&self) -> Option<&tilo_sheets::Presentation> {
-        self.state
-            .as_ref()
-            .map(tilo_sheets::SheetState::presentation)
     }
 
     /// A key the person pressed asked for dictation.
@@ -94,7 +474,7 @@ impl Dictation {
         self.link.request(request);
     }
 
-    /// Carry the dictation on: what was asked of it, what the person answered on the sheet, what
+    /// Carry the dictation on: what was asked of it, what the person answered on the card, what
     /// the recognizer heard, and the field it writes into.
     pub(crate) fn step(
         &self,
@@ -180,28 +560,28 @@ impl Dictation {
         locked: bool,
         now: Instant,
     ) {
-        let Some(state) = &self.state else {
-            return;
-        };
-        for answer in state.take_answers() {
+        let answers = std::mem::take(&mut self.card.borrow_mut().answers);
+        for answer in answers {
             if locked {
                 continue;
             }
+            let Some(id) = u64::try_from(named(answer)).ok().map(SessionId::new) else {
+                continue;
+            };
             match answer {
-                Answer::Allow(id) => {
+                DictationCardEffect::Allow { .. } => {
                     let mut fields = Fields { compositor, own };
-                    if let Err(error) = self.link.allow(SessionId::new(id), &mut fields, now) {
+                    if let Err(error) = self.link.allow(id, &mut fields, now) {
                         self.link.failed(error);
                     }
                 }
-                Answer::Deny(id) | Answer::Cancel(id) => {
-                    self.link.cancel(SessionId::new(id));
+                DictationCardEffect::Deny { .. } | DictationCardEffect::Cancel { .. } => {
+                    self.link.cancel(id);
                 }
-                Answer::Finish(id) => {
-                    let _ = self.link.stop_recording(SessionId::new(id));
+                DictationCardEffect::Finish { .. } => {
+                    let _ = self.link.stop_recording(id);
                 }
-                Answer::Copy(id) => {
-                    let id = SessionId::new(id);
+                DictationCardEffect::Copy { .. } => {
                     let copied = self.link.recovery(id).is_some_and(|text| {
                         clipboard.copy_for_person(
                             compositor,
@@ -212,13 +592,13 @@ impl Dictation {
                     });
                     self.link.copied(id, copied);
                 }
-                Answer::Discard(id) => {
-                    self.link.discard_recovery(SessionId::new(id));
+                DictationCardEffect::Discard { .. } => {
+                    self.link.discard_recovery(id);
                 }
-                Answer::SetUp(id) => {
+                DictationCardEffect::SetUp { .. } => {
                     // The model the dictation needed is installed where the person manages them:
                     // the card closes, and the session takes them there (`take_model_setup`).
-                    self.link.cancel(SessionId::new(id));
+                    self.link.cancel(id);
                     self.model_setup.set(true);
                 }
             }
@@ -228,23 +608,12 @@ impl Dictation {
     /// Put the card up with where the dictation stands, and take it down when there is nothing left
     /// to answer.
     fn show(&self) {
-        let Some(state) = &self.state else {
-            return;
-        };
         let prompt = self.prompt();
-        if *self.shown.borrow() != prompt {
-            state.show(prompt.clone());
-            self.shown.borrow_mut().clone_from(&prompt);
-        }
-        match (&prompt, self.up.get()) {
-            (Some(_), false) => {
-                state.presentation().open(true);
-                self.up.set(true);
-            }
-            (None, true) => {
-                state.presentation().close();
-                self.up.set(false);
-            }
+        let up = prompt.is_some();
+        self.card.borrow_mut().prompt = prompt;
+        match (up, self.overlays.is_open(Part::Dictation)) {
+            (true, false) => self.overlays.open(Part::Dictation, None),
+            (false, true) => self.overlays.close(Part::Dictation),
             _ => {}
         }
     }
@@ -298,7 +667,7 @@ impl Dictation {
     }
 }
 
-/// The stage the card shows for `status` ; `None` when there is nothing to show.
+/// The stage the card shows for `status`; `None` when there is nothing to show.
 const fn stage(status: DictationStatus) -> Option<Stage> {
     Some(match status {
         DictationStatus::Idle => return None,
@@ -464,35 +833,6 @@ impl OwnFields for DesktopHandle {
                 TypedRefusal::NoField => FieldRefusal::NoField,
                 TypedRefusal::Secret => FieldRefusal::Secret,
             }),
-        }
-    }
-}
-
-/// Mount the dictation sheet: it asks, and the session answers, without taking the person's typing
-/// from the field they are dictating into.
-fn mount_sheet(
-    compositor: &mut Compositor,
-    surfaces: &mut tilo_session_core::surfaces::Surfaces,
-    options: &Options,
-) -> Option<DictationState> {
-    let who = (options.device.as_str(), options.person.as_str());
-    match Sheet::mount(
-        tilo_sheets::dictation::definition(),
-        DictationState::default(),
-        who,
-        (options.presentation)(),
-        options.scale,
-    ) {
-        Ok(sheet) => {
-            let state = sheet.state().clone();
-            let sheet = sheet.typing_through().layer();
-            compositor.add_surface(sheet.clone());
-            surfaces.add(sheet);
-            Some(state)
-        }
-        Err(error) => {
-            tracing::warn!(%error, "dictation sheet not mounted");
-            None
         }
     }
 }

@@ -1262,7 +1262,6 @@ doc = false
 "tilo-settings-model" = { path = "../../crates/sdk/settings-model", default-features = false, features = ["default", "model"] }
 "tilo-settings-store" = { path = "../../crates/desktop/settings", default-features = false, features = ["model", "watch"] }
 "tilo-sheet" = { path = "../../crates/engines/tilo-sheet", default-features = false, features = [] }
-"tilo-sheets" = { path = "../../crates/desktop/sheets", default-features = false, features = [] }
 "tilo-shm" = { path = "../../crates/platform/tilo-shm", default-features = false, features = [] }
 "tilo-socket" = { path = "../../crates/platform/tilo-socket", default-features = false, features = ["tokio"] }
 "tilo-sort" = { path = "../../crates/platform/tilo-sort", default-features = false, features = [] }
@@ -3740,7 +3739,6 @@ doc = false
 "tilo-settings-model" = { path = "../../crates/sdk/settings-model", default-features = false, features = ["default", "model"] }
 "tilo-settings-store" = { path = "../../crates/desktop/settings", default-features = false, features = ["model", "watch"] }
 "tilo-sheet" = { path = "../../crates/engines/tilo-sheet", default-features = false, features = [] }
-"tilo-sheets" = { path = "../../crates/desktop/sheets", default-features = false, features = [] }
 "tilo-shm" = { path = "../../crates/platform/tilo-shm", default-features = false, features = [] }
 "tilo-socket" = { path = "../../crates/platform/tilo-socket", default-features = false, features = ["tokio"] }
 "tilo-sort" = { path = "../../crates/platform/tilo-sort", default-features = false, features = [] }

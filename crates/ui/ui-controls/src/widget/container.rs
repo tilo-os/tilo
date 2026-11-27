@@ -638,15 +638,19 @@ impl Widget for Container {
                     .with_semantic_key(key.clone())
             });
         }
-        Some(
-            AccessNode::new(Role::Button)
-                .with_semantic_key(self.activation.id())
-                .with_state(
-                    AccessState::new()
-                        .focusable(true)
-                        .focused(self.activation.state.focused),
-                ),
-        )
+        // A control the container's landmark names is a button of that name: a keycap pressed to
+        // change its shortcut is named for the shortcut, not for its keys.
+        let node = AccessNode::new(Role::Button)
+            .with_semantic_key(self.activation.id())
+            .with_state(
+                AccessState::new()
+                    .focusable(true)
+                    .focused(self.activation.state.focused),
+            );
+        Some(match &self.landmark {
+            Some((name, _)) => node.with_name(name.clone()),
+            None => node,
+        })
     }
 
     /// So an outer container's event-routing short-circuit honours an

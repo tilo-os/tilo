@@ -8,3 +8,36 @@ fn the_shell_compiles_over_the_session_s_declared_actions() {
     tilolang_tilo::shell::compile()
         .unwrap_or_else(|why| panic!("the shell does not compile:\n{why}"));
 }
+
+/// Every file of the shell's package ships with the session, its scenarios and the presets they
+/// stage aside: a view written in a file the session leaves out is one no session can draw.
+#[test]
+fn the_session_runs_every_file_of_the_shell_package() {
+    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/shell");
+    let mut on_disk: Vec<String> = std::fs::read_dir(&package)
+        .expect("the shell's package")
+        .map(|entry| {
+            entry
+                .expect("a file of the package")
+                .file_name()
+                .into_string()
+                .expect("a name")
+        })
+        .filter(|name| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension == "tl")
+                && name != "scenarios.tl"
+                && name != "presets.tl"
+        })
+        .collect();
+    on_disk.sort();
+    let shipped: Vec<String> = tilolang_tilo::shell::SHELL_FILES
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    assert_eq!(
+        shipped, on_disk,
+        "the session ships the shell's files, in path order"
+    );
+}

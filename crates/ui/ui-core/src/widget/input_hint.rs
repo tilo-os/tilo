@@ -21,7 +21,7 @@ use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
 
 #[path = "input_hint_component.rs"]
 mod component;
-pub use component::InputHintProps;
+pub use component::{DeclaredInputHint, InputHintProps};
 
 pub(crate) const HEIGHT: f64 = 22.0;
 const CAP_GAP: f64 = 3.0;

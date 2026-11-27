@@ -19,10 +19,9 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
+use tilo_device_surfaces::workspace_settings::Tab;
 use tilo_session::{Options, Session};
 use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
-use tilo_sheets::SheetState as _;
-use tilo_sheets::workspace_settings::Tab;
 
 /// A headless session on one display, its control socket at `socket` .
 fn session(socket: &Path) -> Session {
@@ -94,10 +93,7 @@ fn a_sheet_the_person_opened_is_in_the_snapshot_and_its_controls_are_listed() {
         .workspace_settings()
         .expect("the session hosts the workspace settings sheet")
         .clone();
-    assert!(
-        state.presentation().is_open(),
-        "the sheet the person opened is up"
-    );
+    assert!(state.is_open(), "the sheet the person opened is up");
 
     // The next frame is the sheet's: the display changed where the sheet stands, over a large part
     // of it.
@@ -164,14 +160,11 @@ fn the_invite_sheet_the_launchpad_opens_is_drawn_and_listed() {
     session
         .step(std::time::Duration::from_millis(1))
         .expect("a frame");
-    let state = session
+    let open = session
         .invite_sheet()
         .expect("the session hosts the invite sheet")
-        .clone();
-    assert!(
-        state.presentation().is_open(),
-        "the launchpad's invite card puts the sheet up"
-    );
+        .is_open();
+    assert!(open, "the launchpad's invite card puts the sheet up");
 
     let sheet = snapshot(&mut session, &socket, &root.path().join("invite.png"));
     let (x0, y0, x1, y1, changed) = differed(&shell, &sheet);

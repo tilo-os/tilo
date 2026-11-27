@@ -20,6 +20,9 @@ pub(super) struct FooterKey {
     pub(super) rect: Rect,
     pub(super) focused: bool,
     pub(super) enabled: bool,
+    /// Whether it is the answer the dialog leads with, which the keyboard starts on when the
+    /// dialog opens: Enter then gives it, and Tab walks on to the others.
+    pub(super) leads: bool,
     pub(super) test_id: String,
 }
 
@@ -43,6 +46,7 @@ impl FooterKey {
             rect: Rect::ZERO,
             focused: false,
             enabled: true,
+            leads: false,
             test_id: format!("{}.{name}", dialog.unwrap_or("modal")),
         }
     }
@@ -123,6 +127,10 @@ impl Widget for FooterKey {
 
     fn is_enabled(&self) -> bool {
         self.enabled
+    }
+
+    fn is_default_keyboard_focus(&self) -> bool {
+        self.leads && self.enabled
     }
 
     fn set_focus(&mut self, focused: bool) {

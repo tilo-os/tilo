@@ -61,8 +61,9 @@ pub struct TextInputProps {
     #[component(event(value = String))]
     pub select: Event,
     /// Escape let go of what was being typed: the field clears, and what it stands in goes
-    /// (a caret on the canvas).
-    #[component(event)]
+    /// (a caret on the canvas). Carries what the field held, so a field that held nothing can
+    /// close what it stands in (a search, whose Escape clears it first and closes it next).
+    #[component(event(value = String))]
     pub cancel: Event,
     /// The field's text went from empty to non-empty: the first change, carrying the text it
     /// holds now. An entry makes the item it names here, from the first keystroke.
@@ -75,6 +76,13 @@ pub struct TextInputProps {
     /// The field lost the keyboard: an entry left empty is taken away by what listens.
     #[component(event)]
     pub blur: Event,
+    /// What the letters typed into a secret field say of the keyboard's Caps Lock changed:
+    /// carries whether it is on now, which a masked field cannot show by its letters.
+    #[component(event(value = bool))]
+    pub caps_lock: Event,
+    /// What was typed was refused (a password that did not unlock): the field's edge says so, and
+    /// it shakes once as it turns.
+    pub invalid: bool,
     /// A caret on a surface rather than a field in a form: no well and no fill, only
     /// as wide as what it holds, growing as the words are typed. The canvas's caret.
     pub caret: bool,
@@ -112,6 +120,8 @@ impl Default for TextInputProps {
             begin: Event::None,
             changed: Event::None,
             blur: Event::None,
+            caps_lock: Event::None,
+            invalid: false,
             caret: false,
             secret: false,
             verbatim: false,
@@ -182,6 +192,8 @@ impl Described for TextInput {
             begin,
             changed,
             blur,
+            caps_lock,
+            invalid,
             caret,
             secret,
             verbatim,
@@ -236,6 +248,10 @@ impl Described for TextInput {
         input.set_begin_event(begin);
         input.set_changed_event(changed);
         input.set_blur_event(blur);
+        input.set_caps_lock_event(caps_lock);
+        // A field that comes up already refused says so without shaking: only a refusal the
+        // person sees happen shakes it.
+        input.invalid = invalid;
         input = input.with_selection_event(select);
         input.set_cancel_event(cancel);
         if caret {
@@ -278,6 +294,8 @@ impl Described for TextInput {
             begin,
             changed,
             blur,
+            caps_lock,
+            invalid,
             caret,
             secret,
             verbatim,
@@ -348,6 +366,8 @@ impl Described for TextInput {
         self.set_begin_event(begin);
         self.set_changed_event(changed);
         self.set_blur_event(blur);
+        self.set_caps_lock_event(caps_lock);
+        tilo_ui_base::widget::Widget::set_invalid(self, invalid);
         true
     }
 }

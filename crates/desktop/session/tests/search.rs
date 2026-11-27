@@ -32,7 +32,6 @@ use tilo_session::{AppActions, AppLists, Lists, Options, SearchOptions, Session}
 use tilo_session_core::desktop::verbs::{
     LAUNCHPAD_RESOURCE, SEARCH_RESOURCE, SEARCH_ROW_KIND, SHELL_RESOURCE, launchpad_card_id,
 };
-use tilo_sheets::SheetState as _;
 use tilo_workspace_search::{AppContentIndex, IndexSearch};
 
 /// The platform search action every window and the shell publish: what a window's search control, its
@@ -754,7 +753,7 @@ fn a_welcome_card_does_what_its_published_action_does() {
     until(&mut session, |session| {
         session
             .invite_sheet()
-            .is_some_and(|state| state.presentation().is_open())
+            .is_some_and(tilo_session::invite::Sheet::is_open)
     });
 }
 
@@ -1044,13 +1043,16 @@ fn a_search_for_the_workspaces_grants_opens_workspace_settings() {
             serde_json::json!({}),
         );
         until(&mut session, |session| {
-            session.workspace_settings().is_some()
+            session
+                .workspace_settings()
+                .is_some_and(tilo_session::workspace_settings::WorkspaceSettingsState::is_open)
         });
-        session
-            .workspace_settings()
-            .expect("the session hosts the workspace settings")
-            .presentation()
-            .close();
+        invoke(
+            &mut session,
+            tilo_session::workspace_settings::WORKSPACE_SETTINGS,
+            "close",
+            serde_json::json!({}),
+        );
     }
 }
 

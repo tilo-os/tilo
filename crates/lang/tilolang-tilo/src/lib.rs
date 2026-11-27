@@ -59,6 +59,7 @@ pub mod reading;
 pub mod readings;
 
 pub mod keyboard;
+pub mod lock;
 pub mod onboarding;
 pub mod resources;
 pub mod schema;

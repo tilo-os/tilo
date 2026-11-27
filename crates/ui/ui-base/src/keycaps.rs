@@ -330,6 +330,8 @@ pub(crate) fn canonical_modifier(token: &str) -> Option<KeyboardModifier> {
     Some(match token.trim().to_ascii_lowercase().as_str() {
         "super" | "meta" | "cmd" | "command" | "logo" => KeyboardModifier::System,
         "ctrl" | "control" => KeyboardModifier::Control,
+        // The platform's own: Ctrl here, ⌘ on a Mac.
+        "primary" => KeyboardModifier::Command,
         "alt" | "option" => KeyboardModifier::Alt,
         "altgr" => KeyboardModifier::AltGr,
         "shift" => KeyboardModifier::Shift,

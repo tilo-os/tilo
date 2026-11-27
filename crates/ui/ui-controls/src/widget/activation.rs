@@ -76,6 +76,9 @@ pub struct Activation {
     cursor: Point,
     /// It opens or shows something (a view operation), which a double-click asks for once.
     opens: bool,
+    /// A press leaves the keyboard where it is: the ground under a field, which is no control
+    /// of its own, never takes the keys from the field a person types in.
+    keeps_focus: bool,
 }
 
 std::thread_local! {
@@ -96,6 +99,13 @@ impl Activation {
             id: id.into(),
             ..Self::default()
         }
+    }
+
+    /// The same activation, whose press leaves the keyboard where it is.
+    #[must_use]
+    pub fn keeping_focus(mut self) -> Self {
+        self.keeps_focus = true;
+        self
     }
 
     pub fn id(&self) -> &str {
@@ -216,7 +226,7 @@ impl Activation {
                 match state {
                     ElementState::Pressed if inside => {
                         self.press(rect);
-                        if self.is_enabled() {
+                        if self.is_enabled() && !self.keeps_focus {
                             *ctx.focus_target = Some(ctx.node_id);
                         }
                         *ctx.handled = true;

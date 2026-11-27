@@ -5,13 +5,15 @@
 use std::time::Duration;
 
 use tilo_session::Session;
-use tilo_sheets::SheetState as _;
 
 use super::{
     CLUB_WORKSPACE, ask_to_join, club_entry, community_entry, community_site, joining_site, now_ms,
     open_directory, page_of, session, site, this_computer,
 };
 use crate::common::window::{Client, KEY_ESCAPE, click, tap_key};
+
+/// What the sheet's search field is named, as assistive technology reads it.
+const SEARCH: &str = "Search public workspaces, or paste a link or code";
 
 /// The session with the directory's sheet up, and a client window focused behind it.
 fn sheet_over_a_window() -> (Session, Client) {
@@ -52,8 +54,9 @@ fn typing_reaches_the_sheets_field_and_not_the_window_behind_it() {
             session.step(Duration::from_millis(2)).expect("step");
             client.exchange();
             session
-                .workspace_directory()
-                .is_some_and(|state| state.query() == "salon")
+                .accessible_labels()
+                .iter()
+                .any(|label| label.contains("Nothing matches") && label.contains("salon"))
         },
     );
     assert_eq!(
@@ -79,7 +82,7 @@ fn escape_closes_the_sheet_and_never_reaches_the_window() {
     assert!(
         session
             .workspace_directory()
-            .is_some_and(|state| state.presentation().is_open()),
+            .is_some_and(tilo_session::directory::Sheet::is_open),
         "the sheet is up to begin with"
     );
     let seen_before = client.seen.keys.clone();
@@ -90,7 +93,7 @@ fn escape_closes_the_sheet_and_never_reaches_the_window() {
         client.exchange();
         session
             .workspace_directory()
-            .is_some_and(|state| !state.presentation().is_open())
+            .is_some_and(|state| !state.is_open())
     });
     assert_eq!(
         client.seen.keys, seen_before,
@@ -120,7 +123,7 @@ fn a_click_outside_the_sheet_never_reaches_the_window() {
         client.exchange();
         session
             .workspace_directory()
-            .is_some_and(|state| !state.presentation().is_open())
+            .is_some_and(|state| !state.is_open())
             .then_some(())
     });
     assert!(
@@ -128,7 +131,7 @@ fn a_click_outside_the_sheet_never_reaches_the_window() {
         "the press beside the card closed the sheet; it stays {} and the window saw {:?}",
         session
             .workspace_directory()
-            .is_some_and(|state| state.presentation().is_open()),
+            .is_some_and(tilo_session::directory::Sheet::is_open),
         client.seen.buttons
     );
     assert_eq!(
@@ -149,7 +152,7 @@ fn a_click_inside_the_sheet_reaches_its_controls() {
         session
             .step(Duration::from_millis(16))
             .expect("a turn of the session");
-        sheet_control(session, "Search public workspaces, or paste a link or code")
+        sheet_control(session, SEARCH)
     });
     let buttons_before = client.seen.buttons.clone();
     click(
@@ -157,7 +160,8 @@ fn a_click_inside_the_sheet_reaches_its_controls() {
         field.0 + field.2 / 2.0,
         field.1 + field.3 / 2.0,
     );
-    tap_key(&mut session, 30);
+    // "q" is in no listing's name, what it is or its host: the list says nothing matches it.
+    tap_key(&mut session, 16);
     client.exchange();
     crate::common::until(
         &mut session,
@@ -167,8 +171,9 @@ fn a_click_inside_the_sheet_reaches_its_controls() {
             session.step(Duration::from_millis(2)).expect("step");
             client.exchange();
             session
-                .workspace_directory()
-                .is_some_and(|state| state.query() == "a")
+                .accessible_labels()
+                .iter()
+                .any(|label| label.contains("Nothing matches") && label.contains('q'))
         },
     );
     assert_eq!(
@@ -224,7 +229,7 @@ fn choosing_join_joins_through_the_listings_entry() {
     assert!(
         session
             .workspace_directory()
-            .is_none_or(|state| !state.presentation().is_drawn()),
+            .is_none_or(|state| !state.is_open()),
         "the sheet is done once the join started"
     );
 }
@@ -238,17 +243,23 @@ fn a_sheet_the_session_closed_stops_being_drawn() {
     let mut session = session();
     session.step(Duration::from_millis(1)).unwrap();
     open_directory(&mut session);
-    let state = session
-        .workspace_directory()
-        .expect("the session hosts the workspace directory")
-        .clone();
-    state.presentation().close();
+    crate::common::until(&mut session, "the shell to draw the sheet", |session| {
+        session.step(Duration::from_millis(16)).expect("step");
+        sheet_control(session, SEARCH).is_some()
+    });
+    session
+        .invoke(
+            tilo_session::directory::WORKSPACE_DIRECTORY,
+            "done",
+            &serde_json::Map::new(),
+        )
+        .expect("the session closes the sheet");
     crate::common::until(
         &mut session,
         "the closed sheet to stop being drawn",
         |session| {
             session.step(Duration::from_millis(16)).expect("step");
-            !state.presentation().is_drawn()
+            sheet_control(session, SEARCH).is_none()
         },
     );
 }

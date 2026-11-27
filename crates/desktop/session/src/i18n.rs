@@ -13,6 +13,15 @@ const CATALOGUES: &[(&str, &str)] = &[
 
 tilo_ui_base::embedded_catalog!(pub(crate) fn, ["en-US", "de-DE"]);
 
+/// The message `key` in the person's language, with `args` filled in as text.
+pub(crate) fn words(key: &str, args: &[(&str, &str)]) -> String {
+    let args: Vec<(&str, tilo_ui_base::i18n::ArgValue)> = args
+        .iter()
+        .map(|(name, value)| (*name, tilo_ui_base::i18n::ArgValue::from(*value)))
+        .collect();
+    t_args(key, &args)
+}
+
 /// The message `key` in the person's language with `args`, and `source` where the catalogue holds
 /// no such message: what a host says for a thing the catalogue has no word for.
 #[cfg(target_os = "linux")]

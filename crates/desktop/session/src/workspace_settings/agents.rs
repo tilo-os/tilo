@@ -20,6 +20,7 @@ use tilo_app::tilo_workspace_agent::{
     KIND, OWNER, WorkspaceAgents as Record, workspace_agents as actions,
 };
 use tilo_desktop_model::{Layout, Workspace};
+use tilo_device_surfaces::workspace_settings as sheet;
 use tilo_member_types::MemberId;
 use tilo_resource::Id;
 use tilo_session_client::daemon_documents::DaemonShell;
@@ -27,7 +28,6 @@ use tilo_session_core::desktop::authority::WorkspaceAuthority as _;
 use tilo_session_core::desktop::i18n::{t, t_args};
 use tilo_session_core::desktop::people::PeopleNames;
 use tilo_session_core::desktop::workspace_settings::{self as domain, agent_access};
-use tilo_sheets::workspace_settings as sheet;
 
 use crate::followed_resource::FollowedResource;
 
@@ -209,7 +209,7 @@ impl Agents {
         person: &str,
         (names, apps): (&PeopleNames, &dyn domain::AppDirectory),
         review: Option<&str>,
-    ) -> sheet::Agents {
+    ) -> sheet::AgentsPane {
         let Some(workspace) = tree.active_workspace() else {
             return self.not_available();
         };
@@ -239,12 +239,12 @@ impl Agents {
 
     /// The tab with nothing to show here: no workspace in front, or the agents could not be opened
     /// on this device.
-    fn not_available(&self) -> sheet::Agents {
+    fn not_available(&self) -> sheet::AgentsPane {
         *self.shown.borrow_mut() = Some(Seen {
             revision: 0,
             answered: 0,
         });
-        sheet::Agents {
+        sheet::AgentsPane {
             intro: sheet::Intro {
                 title: t_args("workspace-settings-agents-count", &[("count", 0.into())]),
                 help: t("workspace-settings-agents-help"),
@@ -258,11 +258,11 @@ impl Agents {
             model_default: t("workspace-settings-agent-model-default-choice"),
             manage: false,
             header: t("workspace-settings-agents-header"),
-            empty: (
-                t("workspace-settings-agents-empty-title"),
-                t("workspace-settings-agents-unavailable"),
-            ),
-            ..sheet::Agents::default()
+            empty: sheet::Empty {
+                title: t("workspace-settings-agents-empty-title"),
+                detail: t("workspace-settings-agents-unavailable"),
+            },
+            ..sheet::AgentsPane::default()
         }
     }
 
@@ -278,12 +278,12 @@ impl Agents {
         ),
         may: May,
         review: Option<&str>,
-    ) -> sheet::Agents {
+    ) -> sheet::AgentsPane {
         let state = record.get();
         let manage = may.manage;
-        let agents: Vec<sheet::Agent> = state
+        let agents: Vec<sheet::WorkspaceAgent> = state
             .made_by_people()
-            .map(|agent| sheet::Agent {
+            .map(|agent| sheet::WorkspaceAgent {
                 key: agent.id.0.clone(),
                 name: agent.name.clone(),
                 status: added_by(names, workspace, record, &agent.acts_for),
@@ -306,7 +306,7 @@ impl Agents {
                 may,
             )
         });
-        sheet::Agents {
+        sheet::AgentsPane {
             intro: sheet::Intro {
                 title: t_args(
                     "workspace-settings-agents-count",
@@ -343,10 +343,10 @@ impl Agents {
             agents,
             review_label: t("workspace-settings-review-access"),
             retire_label: t("workspace-settings-retire-agent"),
-            empty: (
-                t("workspace-settings-agents-empty-title"),
-                t("workspace-settings-agents-empty-detail"),
-            ),
+            empty: sheet::Empty {
+                title: t("workspace-settings-agents-empty-title"),
+                detail: t("workspace-settings-agents-empty-detail"),
+            },
             footnote: (!manage).then(|| t("workspace-settings-owner-only")),
             review,
         }
@@ -355,15 +355,21 @@ impl Agents {
     /// Each app's row in a review: its kinds, each with the answer it has now, as the segmented
     /// choice shows them.
     fn access_apps(rows: &[agent_access::AgentAccessRow]) -> Vec<sheet::AccessApp> {
-        let answer_index = |answer: tilo_action_policy::Answer| {
-            agent_access::ANSWERS
-                .iter()
-                .position(|candidate| *candidate == answer)
-                .unwrap_or_default()
+        // Each answer by its key, with its label: the segments a kind's line offers.
+        let answer = |answer: tilo_action_policy::Answer| {
+            let (key, label) = match answer {
+                tilo_action_policy::Answer::Allow => ("allow", "workspace-settings-answer-allow"),
+                tilo_action_policy::Answer::Ask => ("ask", "workspace-settings-answer-ask"),
+                tilo_action_policy::Answer::Deny => ("deny", "workspace-settings-answer-deny"),
+            };
+            sheet::AgentAnswer {
+                key: key.to_owned(),
+                label: t(label),
+            }
         };
         rows.iter()
             .map(|row| sheet::AccessApp {
-                icon: Self::access_icon(&row.app),
+                icon: Self::access_icon(&row.app).name().to_owned(),
                 scope: row.scope.key(),
                 label: row.label.clone(),
                 customised: row.customised(),
@@ -373,8 +379,13 @@ impl Agents {
                     .map(|cell| sheet::KindLine {
                         kind: agent_access::kind_key(cell.kind).to_owned(),
                         label: agent_access::kind_label(cell.kind),
-                        answer: answer_index(cell.answer),
-                        choices: row.choices(cell),
+                        answer: answer(cell.answer).key,
+                        choices: row
+                            .choices(cell)
+                            .into_iter()
+                            .filter_map(|at| agent_access::ANSWERS.get(at).copied())
+                            .map(answer)
+                            .collect(),
                         caption: Self::kind_caption(row, *cell),
                     })
                     .collect(),
@@ -466,11 +477,6 @@ impl Agents {
             editable,
             can_retire: may.manage || record.may("retire-agent"),
             retire: t("workspace-settings-retire-agent"),
-            answers: [
-                t("workspace-settings-answer-allow"),
-                t("workspace-settings-answer-ask"),
-                t("workspace-settings-answer-deny"),
-            ],
             reset: t("workspace-settings-agent-access-reset"),
             custom: t("workspace-settings-agent-access-set-here"),
             apps: Self::access_apps(&rows),

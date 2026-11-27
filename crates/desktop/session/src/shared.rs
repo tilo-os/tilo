@@ -478,7 +478,7 @@ impl Shared {
         // where the catalogue a place reads is, and never by the pass that asked them.
         self.search.poll_finds();
         crate::directory::follow(
-            self.directory.as_ref(),
+            self.directory.as_deref(),
             &self.directory_store,
             &*self.telling(),
             &crate::platform::directory::SessionDirectory(self),

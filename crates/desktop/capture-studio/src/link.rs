@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use tilo_sheets::{Presentation, SheetState};
+use crate::{Presentation, SheetState};
 use ui::capture::{
     AudioCaptureMode, CaptureDestination, CapturePreview, CaptureTarget, MarkupExport,
     RegionAnchor, ScreenshotKept, ScreenshotSendDevice, SourceMode,

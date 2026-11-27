@@ -32,9 +32,9 @@ use std::sync::OnceLock;
 /// answers with the path Cargo built it at, as the run's own binaries do.
 ///
 /// ```ignore
-/// // The session's lock screen is an app of the session's own package tree, so
-/// // no `CARGO_BIN_EXE_*` names it.
-/// let lock_screen = tilo_test_env::sibling_binary("tilo-lock-screen", "tilo-lock-screen");
+/// // The program a session runs tilolang in is another package's binary, so no
+/// // `CARGO_BIN_EXE_*` names it.
+/// let process = tilo_test_env::sibling_binary("tilolang-process", "tilolang-process");
 /// ```
 ///
 /// # Panics
@@ -146,9 +146,9 @@ mod tests {
         {
             let named = Build::of(Path::new("/work/target/ci/deps/session-4f2c")).unwrap();
             assert_eq!(
-                named.binary("tilo-lock-screen"),
+                named.binary("tilo-session"),
                 Path::new("/work/target/ci")
-                    .join(format!("tilo-lock-screen{}", env::consts::EXE_SUFFIX))
+                    .join(format!("tilo-session{}", env::consts::EXE_SUFFIX))
             );
         }
 

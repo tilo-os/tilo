@@ -733,30 +733,13 @@ fn primary_window_attributes(
             })
         }
 
-        /// Whether the session starts this process as its lock screen: the window then asks the
-        /// compositor for the session's lock instead of being placed by the shell.
-        fn session_lock_from_env() -> bool {
-            std::env::var("TILO_SURFACE_LOCK").is_ok_and(|value| {
-                let value = value.trim();
-                value == "1" || value.eq_ignore_ascii_case("true")
-            })
-        }
-
-        let window_attributes = if session_lock_from_env() {
-            // The lock screen is the compositor's to size and give every
-            // input to; it has no title bar of ours.
-            window_attributes
+        let window_attributes = match layer_surface_from_env() {
+            // A layer surface says where it goes by its anchors, with no title bar of ours; the
+            // compositor composites it like any other client.
+            Some(placement) => window_attributes
                 .with_decorations(false)
-                .with_session_lock()
-        } else {
-            match layer_surface_from_env() {
-                // A layer surface says where it goes by its anchors, with no title bar of ours; the
-                // compositor composites it like any other client.
-                Some(placement) => window_attributes
-                    .with_decorations(false)
-                    .with_layer_surface(placement),
-                None => window_attributes,
-            }
+                .with_layer_surface(placement),
+            None => window_attributes,
         };
         let window_attributes = window_attributes.with_name(app_id, "");
         match tag {

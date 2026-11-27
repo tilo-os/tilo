@@ -4,7 +4,6 @@
 //! is a test, and every state is written as a picture beside the shell's own.
 
 use super::*;
-use tilo_test_env::SpawnUnderEnvLock as _;
 use ui::live_activity::{Control, ControlKind, Kind, Published, Summary};
 
 /// The app whose song plays.
@@ -442,39 +441,6 @@ fn song_without_a_cover() -> serde_json::Value {
     song
 }
 
-/// One capture the app at `app` draws of `scenario` in `theme`, as the frame
-/// it wrote: a surface app draws in the theme the person's settings give it,
-/// which in a test session is not the theme the session's own parts take, so
-/// the app's capture frontend draws the same screen in the theme named.
-fn app_capture(
-    app: &std::path::Path,
-    beside: &std::path::Path,
-    scenario: &str,
-    theme: &str,
-) -> image::RgbaImage {
-    let at = beside.join(format!("{scenario}.png"));
-    let mut command = std::process::Command::new(app);
-    command
-        .args(["--scenario", scenario, "--shots"])
-        .arg(&at)
-        .env("TILO_SHOTS_THEME", theme);
-    // The app beside this test was built beside another build directory, whose prepared catalog
-    // this run may not hold: it sets text in the one this process verified.
-    if let Some(catalog) = tilo_ui_base::font_catalog::catalog_root() {
-        command.env(tilo_ui_base::font_catalog::OVERRIDE_ENV, catalog);
-    }
-    let drawn = command.output_locked().expect("the app draws its capture");
-    assert!(
-        drawn.status.success(),
-        "{} draws {scenario}: {}",
-        app.display(),
-        String::from_utf8_lossy(&drawn.stderr)
-    );
-    image::open(&at)
-        .expect("the capture is a picture")
-        .to_rgba8()
-}
-
 /// How bright a frame is, of 255: the light theme draws the screen light, the dark one dark.
 fn brightness(frame: &[u8]) -> f64 {
     let (sum, count) = frame
@@ -587,27 +553,29 @@ fn the_lock_screen_shows_the_song_in_the_light_theme() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let dir = shots_dir();
     std::fs::create_dir_all(&dir).expect("create the shots directory");
-    let beside = tempfile::Builder::new()
-        .prefix("lock-light-")
-        .tempdir_in(&dir)
-        .expect("a directory beside the captures");
-    let app = super::lock::lock_screen().program;
-    let quiet = app_capture(&app, beside.path(), "plain", "light");
-    let drawn = app_capture(&app, beside.path(), "playing", "light");
-    let (width, height) = (drawn.width(), drawn.height());
-    let painted = changed(quiet.as_raw(), drawn.as_raw(), width, 0, height);
+    let mut locked = super::lock::Locked::themed(super::shell::light_presentation);
+    let quiet = locked.quiet.clone();
+    let drawn = locked.plays(
+        Some(playing_song()),
+        |media| media["title"] == "Glasslight",
+        &quiet,
+    );
+    let painted = changed(&quiet.rgba, &drawn.rgba, drawn.width, 0, drawn.height);
     assert!(
         painted > 500,
         "the lock screen draws the song's card over the screen it shows without one: {painted} pixels"
     );
     assert!(
-        brightness(drawn.as_raw()) > 150.0,
+        brightness(&drawn.rgba) > 150.0,
         "the screen is drawn in the light theme: {} of 255",
-        brightness(drawn.as_raw())
+        brightness(&drawn.rgba)
     );
-    std::fs::copy(
-        beside.path().join("playing.png"),
+    image::save_buffer(
         dir.join("u2-lock-light.png"),
+        &drawn.rgba,
+        drawn.width,
+        drawn.height,
+        image::ColorType::Rgba8,
     )
-    .expect("the capture is written");
+    .expect("write the frame");
 }

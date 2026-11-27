@@ -21,11 +21,11 @@ use std::rc::Rc;
 use tilo_actions::ActionAddress;
 use tilo_session_core::surface::{KeyClaim, KeyModifiers};
 
+use crate::shell::guide::{Caught, State as GuideState};
 use tilo_session_core::desktop::osd::OsdKind;
 use tilo_session_core::desktop::overlays::{Overlays, Part, SwitcherScope};
 use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
 use tilo_session_core::shell::OVERLAYS;
-use tilo_sheets::shortcut_guide::{Caught, State as GuideState};
 use ui::shortcut_table::{FixedAction, KeyChord, ShortcutAction, ShortcutConfig};
 use ui::winit::keyboard::{Key, NamedKey};
 
@@ -320,11 +320,8 @@ impl WalkKeys {
 /// The session's sheets as its keys read them.
 #[derive(Clone, Default)]
 pub(crate) struct SheetKeys {
-    /// The display sheet's presentation: Super+P puts it up while it is not there, and once it is,
-    /// the chord moves inside it instead.
-    pub(crate) displays: Option<tilo_sheets::Presentation>,
-    /// The sheets that ask the person something over the shell ([`crate::sheets::mount::Sheets::modal`]).
-    pub(crate) modal: Vec<tilo_sheets::Presentation>,
+    /// Whether Super+P moved the display sheet's highlight on this opening, so Enter applies it.
+    pub(crate) display_highlight: Rc<Cell<bool>>,
 }
 
 /// The surface that takes the session's keys; it shows nothing.
@@ -433,10 +430,10 @@ impl SessionKeys {
     }
 
     /// Whether `press` is the display sheet's chord, which puts the sheet up: Super+P, as the
-    /// desktop's fixed table names it. A sheet that is up is not opened again: what is drawn takes
-    /// the chord and moves the highlight inside it.
+    /// desktop's fixed table names it. A sheet that is up is not opened again: the chord moves the
+    /// highlight inside it ([`Self::display_sheet_key`]).
     fn opens_the_display_sheet(&self, press: &Press) -> bool {
-        if self.sheets.displays.is_none() {
+        if self.overlays.is_open(Part::Displays) {
             return false;
         }
         let Key::Character(letter) = &press.key else {
@@ -444,6 +441,51 @@ impl SessionKeys {
         };
         let held = press.modifiers;
         letter.eq_ignore_ascii_case("p") && held.logo && !held.shift && !held.ctrl && !held.alt
+    }
+
+    /// What `press` asks of the display sheet while it is up: Super+P and Down move its highlight to
+    /// the next layout, Up to the one before, and Enter applies the one they reached. Every other
+    /// key is the sheet's view's.
+    fn display_sheet_key(&self, press: &Press) -> Option<Invocation> {
+        if !press.pressed || !self.overlays.is_open(Part::Displays) {
+            return None;
+        }
+        let held = press.modifiers;
+        match &press.key {
+            Key::Character(letter)
+                if letter.eq_ignore_ascii_case("p")
+                    && held.logo
+                    && !held.shift
+                    && !held.ctrl
+                    && !held.alt
+                    && !press.repeat =>
+            {
+                Some(Invocation::new(crate::display_sheet::DISPLAY_SHEET, "next"))
+            }
+            Key::Named(step @ (NamedKey::ArrowDown | NamedKey::ArrowUp))
+                if !held.logo && !held.shift && !held.ctrl && !held.alt =>
+            {
+                let action = if *step == NamedKey::ArrowDown {
+                    "next"
+                } else {
+                    "previous"
+                };
+                Some(Invocation::new(crate::display_sheet::DISPLAY_SHEET, action))
+            }
+            Key::Named(NamedKey::Enter)
+                if self.sheets.display_highlight.get()
+                    && !held.logo
+                    && !held.shift
+                    && !held.ctrl
+                    && !held.alt =>
+            {
+                Some(Invocation::new(
+                    crate::display_sheet::DISPLAY_SHEET,
+                    "apply",
+                ))
+            }
+            _ => None,
+        }
     }
 
     /// The desktop's shortcut `press` is bound to, as the table names it.
@@ -612,12 +654,11 @@ impl SessionKeys {
     }
 
     /// Whether `press` waits for a question drawn over the shell: a sheet asking the person
-    /// something holds the keys.
+    /// something, or the question a display change asks, holds the keys.
     fn holds_for_a_question(&self, press: &Press) -> bool {
-        self.sheets
-            .modal
-            .iter()
-            .any(tilo_sheets::Presentation::is_drawn)
+        Part::ALL
+            .into_iter()
+            .any(|part| part.holds_chords() && self.overlays.is_open(part))
             && Self::device_key(press).is_none()
             && (press.pressed || !self.held.borrow().contains_key(&press.code))
     }
@@ -632,6 +673,10 @@ impl SessionKeys {
         // and could not be used). A chord under Super is held back rather than answering the
         // question as its bare key would. A device key answers as it does anywhere, and an app's
         // shortcut held before the question came still hears its release.
+        // The display sheet's own two chords, while it is up.
+        if self.display_sheet_key(press).is_some() {
+            return KeyClaim::Take;
+        }
         if self.holds_for_a_question(press) {
             return if press.pressed && press.modifiers.logo {
                 KeyClaim::Take
@@ -675,6 +720,10 @@ impl SessionKeys {
 
     /// Answer a press the session claimed, or the release of one.
     pub(crate) fn answer(&self, press: &Press) {
+        if let Some(invocation) = self.display_sheet_key(press) {
+            self.invocations.borrow_mut().push(invocation);
+            return;
+        }
         if self.holds_for_a_question(press) {
             return;
         }
@@ -1149,17 +1198,14 @@ mod tests {
         // A question over the shell holds the keys: no chord of the sessiontop's opens anything beneath
         // it, and once it is answered the chords act again.
         {
-            let question = tilo_sheets::Presentation::default();
+            let overlays = Overlays::new();
             let mut keys = NativeKeys::new(
                 SessionKeys::new(
                     Rc::default(),
                     Presses::default(),
                     Rc::default(),
-                    ShellKeys::new(Overlays::new()),
-                    SheetKeys {
-                        displays: None,
-                        modal: vec![question.clone()],
-                    },
+                    ShellKeys::new(overlays.clone()),
+                    SheetKeys::default(),
                     ControllerKeys::default(),
                 ),
                 None,
@@ -1167,7 +1213,7 @@ mod tests {
             );
             let tab = key(keysyms::Tab, None, held("a"));
             let overview = key(keysyms::Tab, None, held("l"));
-            question.open(false);
+            overlays.open(Part::WorkspaceSettings, None);
             assert_eq!(
                 keys.claim_key(&tab, false, false),
                 KeyClaim::Pass,
@@ -1180,8 +1226,7 @@ mod tests {
             );
             keys.key(&overview);
             assert!(asked(&keys).is_empty());
-            question.close();
-            question.gone();
+            overlays.close(Part::WorkspaceSettings);
             assert_eq!(keys.claim_key(&tab, false, false), KeyClaim::TakeRepeating);
         }
 

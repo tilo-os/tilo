@@ -65,13 +65,6 @@ pub use os_actions::SessionAction;
 
 pub use tilo_onboarding_session::ceremony::Ceremony;
 
-/// How many times the session starts the lock screen's app for one lock
-/// before it draws the lock itself: a screen whose app goes is started
-/// again, and one that keeps going is not staying up at all. The lock stays,
-/// and the session's own view of it takes over, because a lock is never
-/// lifted for anything but the right password.
-pub(crate) const LOCK_SCREEN_TRIES: u32 = 3;
-
 /// The lock screen's passwords being checked, off the loop.
 pub(crate) struct Unlocking {
     pub(crate) user: String,
@@ -1147,25 +1140,19 @@ impl Session {
         // The shell draws the banners itself from what it reads (`Shell.banner`).
         notices.show_banners_elsewhere();
 
+        // Whether Super+P moved the display sheet's highlight, which Enter then applies.
+        let display_highlight = Rc::new(Cell::new(false));
+
         // The sheets, over the desktop and its panels.
-        let sheets = crate::sheets::mount::mount_sheets(&mut compositor, &mut published, &options);
-        let modal_sheets = sheets.modal();
-        // What stands over the desktop and takes the keys of its own: while one of them is
-        // drawn, the shell's own controls stay behind it.
-        let mut sheet_presentations = modal_sheets.clone();
-        if let Some(guide) = &sheets.shortcut_guide {
-            sheet_presentations.push(tilo_sheets::SheetState::presentation(guide).clone());
-        }
-        let crate::sheets::mount::Sheets {
-            workspace_settings,
-            directory,
-            invite,
-            display_confirm,
-            power_hold,
-            displays: displays_sheet,
-            shortcut_guide: guide_sheet,
-            lock_view,
-        } = sheets;
+        // The lock screen, ready before anything can lock: it stands on every display while the
+        // session is locked.
+        let lock_layer = Rc::new(RefCell::new(crate::lock_screen::LockLayer::new(
+            options.scale,
+            compositor.waker(),
+            &options.person,
+        )));
+        compositor.add_surface(lock_layer.clone());
+        published.add(Rc::clone(&lock_layer) as tilo_session_core::surfaces::Shared);
         // Where a report about Tilo itself goes, as this computer is told:
         // the box a report is written in opens to it.
         let feedback = crate::feedback::Destination::configured();
@@ -1178,7 +1165,7 @@ impl Session {
                 host_power: options.machine.is_owned(),
                 locking: options.verifier.available(),
             },
-            directory.is_some(),
+            true,
             feedback.is_some(),
             &options.lists,
         );
@@ -1214,16 +1201,21 @@ impl Session {
         let controller_keys: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         // The guide's state while it is up: the key surface holds back what
         // would act behind the guide and hands it the chord it waits for.
-        let guide_state = Rc::new(tilo_sheets::shortcut_guide::State::new(
+        let guide_state = Rc::new(crate::shell::guide::State::new(
             Rc::clone(&shortcuts),
             portal_shortcuts.clone().map(|portal| {
                 Rc::new(crate::shell::shortcut_guide::PortalShortcuts(portal))
-                    as Rc<dyn tilo_sheets::shortcut_guide::AppShortcuts>
+                    as Rc<dyn crate::shell::guide::AppShortcuts>
             }),
             Rc::clone(&controller),
         ));
-        let shortcut_guide =
-            crate::shell::shortcut_guide::ShortcutGuide::new(guide_sheet, Rc::clone(&guide_state));
+        // A session in a window of another desktop gets no Super: that desktop keeps it.
+        guide_state
+            .set_host((!options.machine.is_owned()).then_some(crate::shell::guide::Host::Desktop));
+        let shortcut_guide = crate::shell::shortcut_guide::ShortcutGuide::new(
+            Rc::clone(&guide_state),
+            overlays.clone(),
+        );
         let guide_keys = Rc::clone(&guide_state);
         let (commands, controls_reading, invocations, triggered) = mount_controls(
             &mut compositor,
@@ -1234,10 +1226,7 @@ impl Session {
                 controller: Rc::clone(&controller),
                 controller_keys: Rc::clone(&controller_keys),
                 sheets: crate::keys::SheetKeys {
-                    displays: displays_sheet
-                        .as_ref()
-                        .map(|state| tilo_sheets::SheetState::presentation(state).clone()),
-                    modal: modal_sheets,
+                    display_highlight: Rc::clone(&display_highlight),
                 },
                 overlays: overlays.clone(),
                 surfaces: Some(surfaces),
@@ -1662,6 +1651,21 @@ impl Session {
         for app in services.borrow().apps() {
             session_services.keep_records_of(&app);
         }
+        // The question a risky display change asks, on every display: its reading and its
+        // answers, which the loop carries back where the change waits.
+        let confirmation = crate::display_confirm::Confirmation::over(overlays.clone());
+        services.borrow_mut().add(Box::new(confirmation.served()));
+        let power_asking = crate::power_hold::Hold::over(overlays.clone());
+        services.borrow_mut().add(Box::new(power_asking.served()));
+        // The Super+P display sheet: the layouts and the wireless displays, and what was chosen.
+        let display_sheet = crate::display_sheet::DisplaySheet::new(
+            overlays.clone(),
+            display_highlight,
+            options.projector.clone(),
+            &options.wake.handle(),
+        );
+        services.borrow_mut().add(Box::new(display_sheet.served()));
+        services.borrow_mut().add(Box::new(shortcut_guide.served()));
         // The shell's own readings and verbs, on the same API every other
         // service answers on.
         crate::shell::state::ShellService::mount(
@@ -1750,13 +1754,8 @@ impl Session {
             .borrow_mut()
             .add(Box::new(crate::quick_settings::QuickSettingsService::new()));
         // Dictation joins the services: its recognizer, microphone and
-        // consent are only the session's, and the sheet asks about them.
-        let dictation = crate::dictation::Dictation::mount(
-            &mut compositor,
-            &mut published,
-            &services,
-            &options,
-        );
+        // consent are only the session's, and the card the shell draws asks about them.
+        let dictation = crate::dictation::Dictation::mount(&services, overlays.clone());
         // The questions about the person's apps answer through the registry
         // of their downloaded programs, which is one of the services.
         let app_sheets = crate::app_sheets::AppSheets::new(
@@ -1869,7 +1868,7 @@ impl Session {
         window_shares
             .borrow_mut()
             .answer_through(Rc::clone(&landings));
-        let inviting = crate::invite::Invite::new(
+        let inviting = Rc::new(crate::invite::Invite::new(
             Rc::new(crate::platform::invite::InviteWorkspace {
                 landings: Rc::clone(&landings),
                 handle: handle.clone(),
@@ -1881,7 +1880,24 @@ impl Session {
             }),
             Rc::clone(&clipboard) as Rc<dyn crate::platform::clipboard::Clipboard>,
             Rc::clone(&directory_store),
-        );
+        ));
+        // "Join a workspace…" and "Invite people" over the desktop: the session's readings, which
+        // the shell draws.
+        let directory = Rc::new(crate::directory::Sheet::new(overlays.clone()));
+        services.borrow_mut().add(Box::new(directory.served()));
+        let invite = Rc::new(crate::invite::Sheet::new(overlays.clone()));
+        // Workspace settings over the desktop: the session's reading, which the shell draws.
+        let workspace_settings =
+            crate::workspace_settings::WorkspaceSettingsState::new(overlays.clone());
+        services
+            .borrow_mut()
+            .add(Box::new(workspace_settings.served()));
+        services
+            .borrow_mut()
+            .add(Box::new(crate::invite::Served::new(
+                Rc::clone(&invite),
+                Rc::clone(&inviting),
+            )));
         // The shell's record is kept in the person's own workspace, and what another of their
         // devices writes there is drawn here.
         let shell_home = crate::sync::device_identity().map(|identity| {
@@ -1987,14 +2003,14 @@ impl Session {
             waking: crate::wake::Wake::new(),
             keyboard_and_pointer: shared_input,
             wake_handle: options.wake.handle(),
-            workspace_settings,
+            workspace_settings: Some(workspace_settings),
             ws_settings_fed: Cell::new(None),
             capabilities_fed: Cell::new(None),
             workspace_tabs,
             agents,
             daemon,
-            directory,
-            invite,
+            directory: Some(directory),
+            invite: Some(invite),
             inviting,
             delete_workspace_ask: RefCell::default(),
             deletions: RefCell::default(),
@@ -2006,9 +2022,7 @@ impl Session {
             owner_session: crate::owner_session::SessionFollow::default(),
             owner_devices,
             shell_home,
-            display_confirm,
-            power_hold,
-            power_asking: crate::power_hold::Hold::default(),
+            power_asking,
             power: options.power.clone(),
             notices,
             moves: crate::window_move::Moves::new(
@@ -2069,7 +2083,6 @@ impl Session {
             controller_keys,
             shell_seat,
             sheet_up,
-            sheets: sheet_presentations,
             app_sheets,
         };
         shared.lend_to_apps();
@@ -2295,9 +2308,7 @@ impl Session {
                 verdicts: std::sync::mpsc::channel(),
                 wake: loop_wake,
             },
-            lock_starts: 0,
-            lock_view: lock_view.map(crate::lock_screen::LockView::new),
-            lock_shown: crate::lock_screen::LockShown::App,
+            lock_layer,
             recovery: options.recovery.take(),
             teardown: std::mem::replace(
                 &mut options.teardown,
@@ -2349,12 +2360,8 @@ impl Session {
             numbers,
             published_displays,
             published_storage,
-            confirmation: crate::display_confirm::Confirmation::default(),
-            display_sheet: crate::display_sheet::DisplaySheet::new(
-                displays_sheet,
-                options.projector.clone(),
-                &options.wake.handle(),
-            ),
+            confirmation,
+            display_sheet,
             projection_video: crate::projection_video::ProjectionVideo::new(),
             rotation: crate::rotation::Rotation::mount(options.accelerometer),
             sources,
@@ -2481,11 +2488,6 @@ impl Session {
         self.follow_displays()?;
         self.shared.follow_invitable();
         for surface in &self.surface_apps {
-            // The lock screen is started when the session locks: what its
-            // window shows is never the shell's to open.
-            if surface.lock {
-                continue;
-            }
             let workspace = self.shared.active_workspace_id();
             self.surfaces
                 .start_or_log(&mut self.compositor, surface, &workspace);
@@ -2708,12 +2710,6 @@ impl Session {
     /// Stop the surface app `name`, if it runs.
     pub fn stop_surface(&mut self, name: &str) {
         self.surfaces.stop(name);
-    }
-
-    /// The surface the session starts as its lock screen, when it has one.
-    #[must_use]
-    pub fn lock_screen(&self) -> Option<&crate::surfaces::Surface> {
-        self.surface_apps.iter().find(|surface| surface.lock)
     }
 
     /// Ask the surface app `name` to run `action` of `resource`, as one of
@@ -3368,8 +3364,7 @@ impl Session {
             return Ok(());
         }
         self.compositor.lock_now()?;
-        self.start_lock_screen();
-        Ok(())
+        self.follow_lock()
     }
 
     /// Whether this session can lock at all: a password it can check, and a
@@ -3386,9 +3381,7 @@ impl Session {
             tracing::warn!("no password can be checked here: not locking");
             return false;
         }
-        // A session whose lock screen's app is not there still locks: the
-        // session draws the lock itself.
-        if self.lock_screen().is_none() && self.lock_view.is_none() {
+        if !self.lock_layer.borrow().ready() {
             tracing::warn!("nothing here shows the lock: not locking");
             return false;
         }

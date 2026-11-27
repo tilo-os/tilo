@@ -209,11 +209,8 @@ build_host() {
         -p tilo-model-gateway --bin tilo-model-gateway \
         --features server,host-backend,local-models,runtime-client
 }
-# The session's surfaces: the window menu, the lock screen, the quick settings panel and the
-# on-screen keyboard are programs of their own, which the session starts from beside its own
-# executable, and the audio service is the helper it starts the same way. A session without them
-# is a desktop with no menus, no panel, no keyboard and no sound, so the dev session installs all
-# of them.
+# The audio service is a helper the session starts from beside its own executable. A session
+# without it is a desktop with no sound, so the dev session installs it.
 #
 # In a build of their own: the panel is an app whose features the session's build must not
 # unify (and vice versa), and `dev-overrides` belongs to the session alone.
@@ -221,7 +218,6 @@ build_surfaces() {
     local args
     mapfile -t args < <(profile_args "$host_profile")
     cargo build --locked --timings "${args[@]}" \
-        -p tilo-lock-screen --bin tilo-lock-screen \
         -p tilo-audio-service --bin tilo-audio
 }
 # The tilolang host, in a build of its own: built with the session, the features the session
@@ -380,11 +376,9 @@ else
     python3 tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$out/fonts" --scope product
 fi
 for name in "${host_bins[@]}"; do cp -p "$target/$host_profile/$name" "$out/bin/"; done
-# The session's surfaces, which it starts from beside its own executable under
-# the names the OS image installs them as.
-for name in tilo-lock-screen tilo-audio; do
-    cp -p "$target/$host_profile/$name" "$out/bin/"
-done
+# The session's audio service, which it starts from beside its own executable under the name the
+# OS image installs it as.
+cp -p "$target/$host_profile/tilo-audio" "$out/bin/"
 # The stand-in mail server a user story starts beside its shells, under the name that says what
 # it is (the stack stages the same example as `mail-stand-in`).
 cp -p "$target/$host_profile/examples/mail_stand_in" "$out/bin/mail-stand-in"

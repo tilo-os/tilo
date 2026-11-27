@@ -4,15 +4,24 @@
 //! from them.
 
 use tilo_action_policy::Role;
+use tilo_device_surfaces::workspace_settings as sheet;
 use tilo_session_core::desktop::i18n::t;
 use tilo_session_core::desktop::workspace_settings as domain;
 use tilo_session_core::desktop::workspace_settings::people::PeopleContent;
-use tilo_sheets::workspace_settings as sheet;
 
 /// The People tab as `content` (the workspace's members, in the viewer's words) shows it.
 #[must_use]
-pub fn tab(content: PeopleContent) -> sheet::People {
-    sheet::People {
+pub fn tab(content: PeopleContent) -> sheet::PeoplePane {
+    let custom_roles: Vec<sheet::RoleChoice> = content
+        .custom_roles
+        .into_iter()
+        .map(|(key, label)| sheet::RoleChoice {
+            key,
+            label,
+            allows: String::new(),
+        })
+        .collect();
+    sheet::PeoplePane {
         count: content.count,
         status: content.status,
         header: content.header,
@@ -21,22 +30,7 @@ pub fn tab(content: PeopleContent) -> sheet::People {
         people: content
             .people
             .into_iter()
-            .map(|entry| sheet::Person {
-                key: entry.user,
-                name: entry.name,
-                you: entry.you,
-                role: entry.role,
-                role_key: Some(entry.role_key),
-                additional_roles: entry.additional_roles,
-                scope: entry.scope,
-                extra: entry.extra,
-                offers: match entry.offers {
-                    domain::people::Offers::Nothing => sheet::Offers::Nothing,
-                    domain::people::Offers::Role => sheet::Offers::Role,
-                    domain::people::Offers::RoleAndRemove => sheet::Offers::RoleAndRemove,
-                },
-                can_manage: entry.can_manage,
-            })
+            .map(|entry| member(entry, &custom_roles))
             .collect(),
         roles: Role::ALL
             .into_iter()
@@ -47,15 +41,7 @@ pub fn tab(content: PeopleContent) -> sheet::People {
                 allows: domain::role_capability_preview(role),
             })
             .collect(),
-        custom_roles: content
-            .custom_roles
-            .into_iter()
-            .map(|(key, label)| sheet::RoleChoice {
-                key,
-                label,
-                allows: String::new(),
-            })
-            .collect(),
+        custom_roles,
         role_editor: sheet::RoleEditor {
             manage: content.manage_roles,
             title: t("workspace-settings-custom-roles"),
@@ -71,7 +57,10 @@ pub fn tab(content: PeopleContent) -> sheet::People {
                 confirm: t("workspace-settings-delete-role-confirm"),
             },
         },
-        empty: content.empty,
+        empty: sheet::Empty {
+            title: content.empty.0,
+            detail: content.empty.1,
+        },
         note: content.note,
         holders_header: content.holders_header,
         holders: content
@@ -98,6 +87,39 @@ pub fn tab(content: PeopleContent) -> sheet::People {
             review: String::new(),
             confirm: t("workspace-settings-transfer-confirm"),
         },
+    }
+}
+
+/// One member's row, their custom roles named among `custom_roles`.
+fn member(entry: domain::people::Person, custom_roles: &[sheet::RoleChoice]) -> sheet::Member {
+    sheet::Member {
+        // Under the name: the parts of the workspace their role is over, when it is not
+        // all of it, then their custom roles, then their extra permissions.
+        details: entry
+            .scope
+            .as_deref()
+            .into_iter()
+            .chain(
+                custom_roles
+                    .iter()
+                    .filter(|role| entry.additional_roles.contains(&role.key))
+                    .map(|role| role.label.as_str()),
+            )
+            .chain(entry.extra.as_deref())
+            .collect::<Vec<_>>()
+            .join(", "),
+        key: entry.user,
+        name: entry.name,
+        you: entry.you,
+        role: entry.role,
+        role_key: Some(entry.role_key),
+        additional_roles: entry.additional_roles,
+        offers: match entry.offers {
+            domain::people::Offers::Nothing => sheet::Offers::Nothing,
+            domain::people::Offers::Role => sheet::Offers::Role,
+            domain::people::Offers::RoleAndRemove => sheet::Offers::RoleAndRemove,
+        },
+        can_manage: entry.can_manage,
     }
 }
 
@@ -148,6 +170,7 @@ pub fn tab_label(tab: sheet::Tab) -> sheet::TabLabel {
     };
     sheet::TabLabel {
         tab,
+        key: tab.key().to_owned(),
         label: t(label),
         short: t(short),
     }
@@ -161,8 +184,8 @@ pub fn role_line(role: Option<Role>) -> String {
 
 /// The note the sheet shows when the workspace refused a change: the workspace's own reason.
 #[must_use]
-pub fn refusal(reason: &str) -> sheet::Notice {
-    sheet::Notice {
+pub fn refusal(reason: &str) -> sheet::Refusal {
+    sheet::Refusal {
         title: t("workspace-settings-refused"),
         detail: Some(reason.to_owned()),
     }

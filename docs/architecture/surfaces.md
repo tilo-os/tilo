@@ -188,21 +188,21 @@ none.
   display by construction (`Anchor::display_of`); a surface drawn once for the
   whole desktop says `Anchor::Fill`.
 
-## Sheets are apps
+## Sheets are views
 
-A sheet over the desktop is an ordinary framework app (`crates/desktop/sheets`):
-a resource whose actions are published, a view built from toolkit widgets, and
-scenarios that render it headless. The shell mounts its component in its own
-process and hosts it as a layer (`overlay_host/sheet_apps.rs`, `SheetHost`): the
-layer only places the app over the display it opens on and gives it the
-layer's input; the app draws, keeps its own keyboard model and publishes its
-own accessibility tree. What only the shell can do for it the shell lends the
-app as a sheet (`ProcessContext::lend`): plain data in (whether the sheet is up,
-what this session offers) and requests out (what the person chose), which the
-shell carries out. A sheet's window is `WindowRole::Sheet`, so it stands on no
-ground of its own and the desktop shows around it. The power menu, the
-question about a tool's display change, the Super+P display sheet, the
-shortcut guide and "Join a workspace…" are apps.
+A sheet over the desktop is a view of the shell's (`apps/tl/shell/sheets.tl`,
+`displays.tl`, `directory.tl`, `invite.tl`, `dictation.tl`, `guide.tl`,
+`workspace_settings.tl`) over a resource the session publishes on the device
+(`crates/desktop/device-surfaces`): the reading says what the sheet shows, and
+the sheet's controls ask the resource's actions, which the session carries out
+and a tool or an agent calls the same way. The display question, the Super+P
+display sheet, the shortcut guide, inviting, dictation's consent, "Join a
+workspace…" and the workspace's settings are such views.
+
+The lock screen is one too (`apps/tl/lock`, over the device's `lock`): the
+session runs the copy this build ships in its own process, over every display
+while it is locked, as it runs setup, so no package a person installed draws
+it.
 
 The workspace overview (Super+Tab) is not a sheet. It is the shell's view
 (`apps/tl/shell/overview.tl`): it reads the shell the session publishes and

@@ -104,6 +104,13 @@
           }
         },
         {
+          "name": "identity",
+          "doc": "The identity the colour of a face shown by `name` comes from, where the view knows the person only by their name and key: someone in a public workspace a site lists.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "glyph",
           "doc": "A glyph instead of initials, on a neutral square: a group, an app.",
           "type": {
@@ -159,7 +166,7 @@
     },
     {
       "name": "Backdrop",
-      "doc": "What stands under everything a view draws: the shell's wallpaper, the ground of a surface the system itself draws before anything else (setup), or a scrim that dims what it covers.",
+      "doc": "What stands under everything a view draws: the shell's wallpaper, the ground of a surface the system itself draws before anything else (setup), a scrim that dims what it covers, or the artwork a person signs in on (the lock screen).",
       "props": [
         {
           "name": "label",
@@ -179,11 +186,18 @@
                 "cases": [
                   "wallpaper",
                   "trusted",
-                  "scrim"
+                  "scrim",
+                  "sign_in"
                 ]
               }
             }
           }
+        }
+      ],
+      "events": [
+        {
+          "name": "press",
+          "doc": "The ground was pressed where nothing over it took the press. Without it the backdrop takes no press."
         }
       ],
       "semantics": {
@@ -2903,7 +2917,7 @@
     },
     {
       "name": "InputHint",
-      "doc": "The keys of a shortcut as drawn keycaps, in the person's own keyboard legends.",
+      "doc": "What answers an action, drawn the way the person's hands meet it: the keys of a shortcut as keycaps in their own keyboard's legends, a controller's buttons in the legends of the controller they hold, or a gesture on the glass. Keys by default; `buttons` or `gesture` instead. A hint the view lets the person press (`on press`) is a button named by `label`: the keycaps of a shortcut pressed to change it.",
       "props": [
         {
           "name": "keys",
@@ -2911,8 +2925,42 @@
           "type": {
             "list": "text"
           },
-          "required": true,
           "positional": true
+        },
+        {
+          "name": "buttons",
+          "doc": "A controller's buttons pressed together, by their place on the pad rather than their legend: `south`, `east`, `west`, `north`, `dpad_left`, `dpad_right`, `dpad_up`, `dpad_down`, `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_stick`, `right_stick`, `start`, `select`, `guide`, `sl` or `sr`. Each is drawn with the legend of the controller in the person's hands (`A` on one, `✕` on another).",
+          "type": {
+            "list": "text"
+          }
+        },
+        {
+          "name": "gesture",
+          "doc": "A gesture on a touchscreen: `tap`, `double_tap`, `long_press`, `swipe_left`, `swipe_right`, `swipe_up`, `swipe_down`, `pinch_in` or `pinch_out`.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "fingers",
+          "doc": "How many fingers a swipe takes; one when it is not said.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "label",
+          "doc": "What pressing it does, as assistive technology names the button: the shortcut it changes.",
+          "type": {
+            "option": "text"
+          }
+        }
+      ],
+      "events": [
+        {
+          "name": "press",
+          "doc": "It was pressed (a click, Enter or Space, an assistive technology).",
+          "press": true
         }
       ],
       "semantics": {
@@ -3572,6 +3620,20 @@
         {
           "name": "queue",
           "doc": "Whether the queue shows. Without it there is no queue control.",
+          "type": {
+            "option": "bool"
+          }
+        },
+        {
+          "name": "can_previous",
+          "doc": "Whether the player has a song before this one: a player that has none offers no previous control. Unsaid, it has one whenever the previous control is handled.",
+          "type": {
+            "option": "bool"
+          }
+        },
+        {
+          "name": "can_next",
+          "doc": "Whether the player has a song after this one: a player that has none offers no next control. Unsaid, it has one whenever the next control is handled.",
           "type": {
             "option": "bool"
           }
@@ -4519,8 +4581,15 @@
         },
         {
           "name": "primary_enabled",
-          "doc": "The main answer cannot be taken yet, so it is disabled.",
+          "doc": "Whether the main answer can be taken now: a dialog says when it cannot yet (a field still empty), and its main answer is disabled until then.",
           "type": "bool"
+        },
+        {
+          "name": "width",
+          "doc": "The widest the sheet is drawn, logical pixels: a question's width unless it says. A sheet that lays out a table (the keys of the desktop side by side) asks for more.",
+          "type": {
+            "option": "float"
+          }
         }
       ],
       "parts": [
@@ -8263,6 +8332,11 @@
           "data": true
         },
         {
+          "name": "invalid",
+          "doc": "What was typed was refused (a password that did not unlock): the field's edge says so, and it shakes once as it turns.",
+          "type": "bool"
+        },
+        {
           "name": "caret",
           "doc": "A caret on a surface rather than a field in a form: no well and no fill, only as wide as what it holds, growing as the words are typed. The canvas's caret.",
           "type": "bool"
@@ -8298,7 +8372,8 @@
         },
         {
           "name": "cancel",
-          "doc": "Escape let go of what was being typed: the field clears, and what it stands in goes (a caret on the canvas)."
+          "doc": "Escape let go of what was being typed: the field clears, and what it stands in goes (a caret on the canvas). Carries what the field held, so a field that held nothing can close what it stands in (a search, whose Escape clears it first and closes it next).",
+          "value": "text"
         },
         {
           "name": "begin",
@@ -8313,6 +8388,11 @@
         {
           "name": "blur",
           "doc": "The field lost the keyboard: an entry left empty is taken away by what listens."
+        },
+        {
+          "name": "caps_lock",
+          "doc": "What the letters typed into a secret field say of the keyboard's Caps Lock changed: carries whether it is on now, which a masked field cannot show by its letters.",
+          "value": "bool"
         }
       ],
       "bindings": [

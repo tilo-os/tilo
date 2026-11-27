@@ -905,10 +905,6 @@
       "libraries": 85775,
       "tests": 3018512
     },
-    "tilo-lock-screen": {
-      "libraries": 0,
-      "tests": 717604304
-    },
     "tilo-media": {
       "libraries": 62979749,
       "tests": 198242264
@@ -1200,10 +1196,6 @@
     "tilo-settings-records": {
       "libraries": 387791,
       "tests": 5752208
-    },
-    "tilo-sheets": {
-      "libraries": 138851813,
-      "tests": 2567705848
     },
     "tilo-sort": {
       "libraries": 278116,

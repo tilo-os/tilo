@@ -30,6 +30,7 @@
   "apps/tl/gallery/fleet.json",
   "apps/tl/git-client/fleet.json",
   "apps/tl/hex-editor/fleet.json",
+  "apps/tl/lock/fleet.json",
   "apps/tl/logs/fleet.json",
   "apps/tl/mail/fleet.json",
   "apps/tl/maps/fleet.json",

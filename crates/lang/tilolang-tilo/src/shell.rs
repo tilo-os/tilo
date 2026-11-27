@@ -46,12 +46,28 @@ pub const SHELL_FILES: &[(&str, &str)] = &[
         include_str!("../../../../apps/tl/shell/chrome.tl"),
     ),
     (
+        "dictation.tl",
+        include_str!("../../../../apps/tl/shell/dictation.tl"),
+    ),
+    (
+        "directory.tl",
+        include_str!("../../../../apps/tl/shell/directory.tl"),
+    ),
+    (
+        "displays.tl",
+        include_str!("../../../../apps/tl/shell/displays.tl"),
+    ),
+    (
         "docks.tl",
         include_str!("../../../../apps/tl/shell/docks.tl"),
     ),
     (
         "feedback.tl",
         include_str!("../../../../apps/tl/shell/feedback.tl"),
+    ),
+    (
+        "guide.tl",
+        include_str!("../../../../apps/tl/shell/guide.tl"),
     ),
     (
         "hints.tl",
@@ -64,6 +80,10 @@ pub const SHELL_FILES: &[(&str, &str)] = &[
     (
         "identify.tl",
         include_str!("../../../../apps/tl/shell/identify.tl"),
+    ),
+    (
+        "invite.tl",
+        include_str!("../../../../apps/tl/shell/invite.tl"),
     ),
     (
         "launcher.tl",
@@ -144,6 +164,10 @@ pub const SHELL_FILES: &[(&str, &str)] = &[
         include_str!("../../../../apps/tl/shell/window_menu.tl"),
     ),
     (
+        "workspace_settings.tl",
+        include_str!("../../../../apps/tl/shell/workspace_settings.tl"),
+    ),
+    (
         "workspaces.tl",
         include_str!("../../../../apps/tl/shell/workspaces.tl"),
     ),
@@ -154,8 +178,8 @@ const SHELL_IDS: &str = include_str!("../../../../apps/tl/shell/app.ids");
 /// Every file of the shell package this build ships, by the name the package knows it by
 /// (`app.tl`, `strips.tl`, …) and its source: the same copy [`compile`] compiles, so
 /// "make it mine" copies exactly the style a person is looking at (`shell.md` §6). Its
-/// scenarios (`scenarios.tl`) are not here: they are fixtures, never part of the package a
-/// session runs.
+/// scenarios (`scenarios.tl`) and their presets (`presets.tl`) are not here: they are fixtures,
+/// never part of the package a session runs.
 #[must_use]
 pub const fn sources() -> &'static [(&'static str, &'static str)] {
     SHELL_FILES

@@ -8,8 +8,12 @@ mod agents;
 #[cfg(target_os = "linux")]
 mod emoji;
 #[cfg(target_os = "linux")]
+mod served;
+#[cfg(target_os = "linux")]
 mod shell;
 
+#[cfg(target_os = "linux")]
+pub use served::{WORKSPACE_SETTINGS, WorkspaceSettingsReading, WorkspaceSettingsState};
 #[cfg(target_os = "linux")]
 pub(crate) use shell::*;
 
@@ -67,11 +71,11 @@ impl domain::AppDirectory for Directory {
 pub fn document_access_pane(
     mut routes: Vec<(String, String)>,
     rules: Vec<collab_types::DocumentAccessRule>,
-    mut recipients: Vec<tilo_sheets::workspace_settings::Choice>,
-) -> tilo_sheets::workspace_settings::DocumentAccess {
+    mut recipients: Vec<tilo_device_surfaces::workspace_settings::Choice>,
+) -> tilo_device_surfaces::workspace_settings::DocumentAccess {
     use sheet::Choice;
+    use tilo_device_surfaces::workspace_settings as sheet;
     use tilo_session_core::desktop::i18n::t;
-    use tilo_sheets::workspace_settings as sheet;
     routes = routes
         .into_iter()
         .filter_map(|(app, document)| {
@@ -85,11 +89,21 @@ pub fn document_access_pane(
         .collect();
     routes.sort();
     routes.dedup();
+    let mut by_document = std::collections::BTreeMap::<_, Vec<sheet::Rule>>::new();
+    for rule in rules {
+        by_document
+            .entry((rule.app, rule.document))
+            .or_default()
+            .push(sheet::Rule {
+                who: rule.recipient,
+                access: rule.access,
+            });
+    }
     let documents = routes
         .into_iter()
         .map(|(app, document)| {
-            if app.is_empty() {
-                let label = if document.is_empty() {
+            let label = if app.is_empty() {
+                if document.is_empty() {
                     t("workspace-settings-access-all-apps")
                 } else {
                     let name = crate::app_names::listed_name(&document)
@@ -98,19 +112,27 @@ pub fn document_access_pane(
                         "workspace-settings-access-app-default",
                         &[("app", name.into())],
                     )
-                };
-                return ((app, document), label);
-            }
-            let name = crate::app_names::listed_name(&app).unwrap_or_else(|| app.clone());
-            let label = if document.is_empty()
-                || (app == fs_protocol::tree::FILES_APP
-                    && document == fs_protocol::tree::document_id())
-            {
-                name
+                }
             } else {
-                format!("{name}: {document}")
+                let name = crate::app_names::listed_name(&app).unwrap_or_else(|| app.clone());
+                if document.is_empty()
+                    || (app == fs_protocol::tree::FILES_APP
+                        && document == fs_protocol::tree::document_id())
+                {
+                    name
+                } else {
+                    format!("{name}: {document}")
+                }
             };
-            ((app, document), label)
+            let rules = by_document
+                .remove(&(app.clone(), document.clone()))
+                .unwrap_or_default();
+            sheet::Document {
+                app,
+                document,
+                label,
+                rules,
+            }
         })
         .collect();
     recipients.insert(
@@ -132,22 +154,13 @@ pub fn document_access_pane(
         label: t(label),
     })
     .collect();
-    let mut by_document = std::collections::BTreeMap::<_, std::collections::BTreeMap<_, _>>::new();
-    for rule in rules {
-        by_document
-            .entry((rule.app, rule.document))
-            .or_default()
-            .insert(rule.recipient, rule.access);
-    }
     sheet::DocumentAccess {
         title: t("workspace-settings-document-access"),
         documents,
-        rules: by_document,
         recipients,
         levels,
         document_label: t("workspace-settings-document-label"),
         access_label: t("workspace-settings-document-access"),
-        apply: t("workspace-settings-document-apply"),
         empty: t("workspace-settings-document-empty"),
     }
 }

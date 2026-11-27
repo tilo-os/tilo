@@ -31,9 +31,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 
+use crate::i18n::t;
 use runtime_portal::environment_socket::{Reply, Request};
 use tilo_session_core::desktop::state::DesktopHandle;
-use tilo_sheets::word;
 
 use super::{ASK_EVERY, PeerRefusal, Serving, WAIT};
 
@@ -126,7 +126,7 @@ pub(super) fn workspace(
                     )
                 })
             })
-            .ok_or_else(|| word("mcp-server-no-workspace"));
+            .ok_or_else(|| t("mcp-server-no-workspace"));
     };
     handle
         .read(|tree| {
@@ -143,7 +143,7 @@ pub(super) fn workspace(
                     )
                 })
         })
-        .ok_or_else(|| word("mcp-server-workspace-refused"))
+        .ok_or_else(|| t("mcp-server-workspace-refused"))
 }
 
 /// The workspace a connection from `origin` that asked for `asked` works in:
@@ -162,11 +162,11 @@ pub(super) fn workspace_for(
         Origin::Host => workspace(handle, person, asked),
         Origin::Environment(environment) => {
             if asked.is_some_and(|asked| asked != environment.workspace) {
-                return Err(word("mcp-server-environment-workspace"));
+                return Err(t("mcp-server-environment-workspace"));
             }
             // Still on the shell, and still one the person may let it into.
             workspace(handle, person, Some(&environment.workspace))
-                .map_err(|_| word("mcp-server-workspace-gone"))
+                .map_err(|_| t("mcp-server-workspace-gone"))
         }
     }
 }

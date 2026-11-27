@@ -23,8 +23,6 @@ use tilo_actions::ResourceSpec;
 use tilo_compositor::{InputEvent, OutputConfig, Screenshot};
 use tilo_session::{Options, Session, SessionConfig};
 use tilo_session_core::desktop::verbs::{CHROME_RESOURCE, DISPLAY_KIND};
-use tilo_sheets::SheetState as _;
-use tilo_sheets::shortcut_guide::{Guide, Pair};
 use tilo_ui_base::{input::KeyLegend, input::KeyboardBinding, input::KeyboardModifier};
 
 const WIDTH: i32 = 1000;
@@ -32,8 +30,6 @@ const HEIGHT: i32 = 700;
 
 /// What a key sends, evdev codes.
 const KEY_ESCAPE: u32 = 1;
-const KEY_TAB: u32 = 15;
-const KEY_ENTER: u32 = 28;
 const KEY_LEFT_CTRL: u32 = 29;
 const KEY_K: u32 = 37;
 const KEY_LEFT_SHIFT: u32 = 42;
@@ -44,6 +40,9 @@ const KEY_F1: u32 = 59;
 const KEY_UP: u32 = 103;
 const KEY_PAGEUP: u32 = 104;
 const KEY_LEFT_META: u32 = 125;
+
+/// The guide's resource.
+const GUIDE: &str = "desktop:shortcut-guide";
 
 /// The shortcut table is the person's settings, and the tests that change it save there: they take
 /// turns rather than overwrite each other's table.
@@ -78,6 +77,15 @@ fn session_with(config: SessionConfig, outputs: &[OutputConfig]) -> Session {
     // on no workspace at all.
     until(&mut session, |session| workspace(session).is_some());
     session
+}
+
+/// Whether the shell draws `text` anywhere, as assistive technology reads it.
+fn shows(session: &Session, text: &str) -> bool {
+    session.a11y_windows().into_iter().any(|(_, _, tree)| {
+        tree.nodes
+            .iter()
+            .any(|(_, node)| node.label().is_some_and(|label| label.contains(text)))
+    })
 }
 
 fn one_display() -> Session {
@@ -130,18 +138,98 @@ fn until(session: &mut Session, mut done: impl FnMut(&Session) -> bool) {
     });
 }
 
+/// One shortcut of a navigation row, as the guide publishes it.
+#[derive(Clone, Debug, serde::Deserialize)]
+struct Shortcut {
+    action: String,
+    label: String,
+    keys: Vec<String>,
+}
+
+impl Shortcut {
+    /// The chord its keys name.
+    fn keys(&self) -> KeyboardBinding {
+        KeyboardBinding::from_keys(self.keys.iter().map(String::as_str))
+    }
+}
+
+/// A navigation row: its two shortcuts, and whether either differs from its default.
+#[derive(Clone, Debug, serde::Deserialize)]
+struct Pair {
+    previous: Shortcut,
+    next: Shortcut,
+    changed: bool,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct Keys {
+    keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct Row {
+    label: String,
+    keys: Vec<Keys>,
+}
+
+/// One gesture of the touchscreen's part of the guide.
+#[derive(Clone, Debug, serde::Deserialize)]
+struct TouchRow {
+    label: String,
+    gesture: String,
+    fingers: i64,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct Touch {
+    intro: String,
+    rows: Vec<TouchRow>,
+}
+
+/// What hosts the session and the keys it keeps.
+#[derive(Clone, Debug, serde::Deserialize)]
+struct HostKeys {
+    host: String,
+    keys: Vec<String>,
+    note: String,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct Group {
+    rows: Vec<Row>,
+}
+
+/// The guide as the session publishes it to the shell and to anyone reading
+/// `desktop:shortcut-guide`.
+#[derive(Clone, Debug, serde::Deserialize)]
+struct Guide {
+    open: bool,
+    modality: String,
+    pairs: Vec<Pair>,
+    groups: Vec<Group>,
+    notes: Vec<String>,
+    listening: Option<String>,
+    refused: Option<String>,
+    feedback: Option<String>,
+    touch: Option<Touch>,
+    host: Option<HostKeys>,
+}
+
 /// What the guide shows now.
 fn guide(session: &Session) -> Guide {
-    session
-        .shortcut_guide()
-        .expect("the guide sheet mounted")
-        .guide()
+    let reading = session
+        .read(GUIDE)
+        .expect("the session publishes its shortcut guide");
+    serde_json::from_value(reading).expect("the guide reads as published")
 }
 
 fn up(session: &Session) -> bool {
-    session
-        .shortcut_guide()
-        .is_some_and(|state| state.presentation().is_open())
+    guide(session).open
+}
+
+/// Whether the shell draws the guide: its Done, somewhere on screen.
+fn drawn(session: &Session) -> Option<(f64, f64, f64, f64)> {
+    session.shell_control("Done")
 }
 
 /// The displays the shell publishes, in reading order.
@@ -163,21 +251,13 @@ fn displays(session: &Session) -> Vec<ResourceSpec> {
     })
 }
 
-/// Work on the display `index` of the shell, counting from the left, and wait until the sheets
-/// follow it there.
+/// Work on the display `index` of the shell, counting from the left.
 fn focus(session: &mut Session, index: usize) {
     let display = displays(session)[index].id.clone();
     session
         .invoke(display.as_str(), "focus-display", &serde_json::Map::new())
         .unwrap_or_else(|error| panic!("{display:?} focus: {error:?}"));
-    let left = i32::try_from(index).expect("a display") * WIDTH;
-    let place = (left, 0, WIDTH, HEIGHT);
-    until(session, |session| {
-        session
-            .shortcut_guide()
-            .and_then(|state| state.presentation().place())
-            == Some(place)
-    });
+    session.step(Duration::from_millis(1)).expect("step");
 }
 
 /// A frame of `output` , once the session has drawn what it has.
@@ -202,10 +282,11 @@ fn binding(modifiers: &[KeyboardModifier], key: &str) -> KeyboardBinding {
 /// Every chord the guide's essentials name.
 fn essential_chords(guide: &Guide) -> Vec<KeyboardBinding> {
     guide
-        .essentials
+        .groups
         .iter()
-        .flatten()
-        .flat_map(|(_, keys)| keys.clone())
+        .flat_map(|group| &group.rows)
+        .flat_map(|row| &row.keys)
+        .map(|keys| KeyboardBinding::from_keys(keys.keys.iter().map(String::as_str)))
         .collect()
 }
 
@@ -248,37 +329,48 @@ fn launcher_up(session: &Session) -> bool {
         .is_some_and(|reading| reading["here"] == "launcher")
 }
 
-/// Ask the guide for the new keys of the shortcut `action` , as a person does: the first keycap
-/// holds the keyboard when the guide opens and every row stands two, so Tab walks to the keycap and
-/// Enter takes it.
+/// Press the guide's button named `label` , as a person's assistive tool presses it.
+#[track_caller]
+fn press(session: &mut Session, label: &str) {
+    let (place, node) = session
+        .a11y_windows()
+        .into_iter()
+        .find_map(|(place, _, tree)| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == ui::accesskit::Role::Button && node.label() == Some(label)
+                })
+                .map(|(id, _)| (place, *id))
+        })
+        .unwrap_or_else(|| panic!("the guide shows a button {label:?}"));
+    assert!(session.a11y_perform(place, node, &tilo_ui_base::a11y::Action::Activate));
+    session.step(Duration::from_millis(1)).expect("step");
+}
+
+/// Ask the guide for the new keys of the shortcut `action` , as a person does: they press its
+/// keycap.
 #[track_caller]
 fn listen_for(session: &mut Session, action: &str) {
     let guide_now = guide(session);
-    let row = guide_now
+    let label = guide_now
         .pairs
         .iter()
-        .position(|pair| pair.previous.action == action || pair.next.action == action)
-        .unwrap_or_else(|| panic!("the guide has no {action} row"));
-    let keycap = row * 2 + usize::from(guide_now.pairs[row].next.action == action);
-    for _ in 0..keycap {
-        tap(session, KEY_TAB);
-    }
-    tap(session, KEY_ENTER);
+        .flat_map(|pair| [&pair.previous, &pair.next])
+        .find(|shortcut| shortcut.action == action)
+        .unwrap_or_else(|| panic!("the guide has no {action} key"))
+        .label
+        .clone();
+    press(session, &label);
     until(session, |session| {
         guide(session).listening.as_deref() == Some(action)
     });
 }
 
-/// Press the Reset a changed row offers, as a person does: Tab past that row's own keycaps (and the
-/// Resets of the rows above) and take it.
+/// Press the Reset a changed row offers, as a person does.
 #[track_caller]
 fn reset_pair(session: &mut Session, action: &str) {
-    // The guide keeps the keyboard on the row the person rebound: its first
-    // keycap. The row's second keycap stands after it and Reset after that,
-    // so Tab walks to Reset from where they already are.
-    tap(session, KEY_TAB);
-    tap(session, KEY_TAB);
-    tap(session, KEY_ENTER);
+    press(session, "Reset to default");
     until(session, |session| !pair(&guide(session), action).changed);
 }
 
@@ -303,9 +395,7 @@ tilo_test_env::scenario! {
         tap(&mut session, KEY_F1);
         until(&mut session, up);
         assert!(
-            session
-                .shortcut_guide()
-                .is_some_and(|state| state.presentation().is_drawn()),
+            drawn(&session).is_some(),
             "something of the guide is on screen"
         );
 
@@ -332,7 +422,7 @@ tilo_test_env::scenario! {
             ]
         );
         assert_eq!(
-            guide.pairs[0].previous.keys,
+            guide.pairs[0].previous.keys(),
             binding(&[KeyboardModifier::System], "left"),
             "the live chord, not a default the guide remembers"
         );
@@ -344,12 +434,12 @@ tilo_test_env::scenario! {
         assert!(
             essential_chords(&guide).contains(&binding(&[], "printscreen")),
             "the screenshot key is an essential: {:?}",
-            guide.essentials
+            guide.groups
         );
         assert!(
             essential_chords(&guide).contains(&binding(&[KeyboardModifier::System], "space")),
             "so is search: {:?}",
-            guide.essentials
+            guide.groups
         );
         assert!(
             !guide.notes.is_empty(),
@@ -377,6 +467,56 @@ tilo_test_env::scenario! {
         until(&mut session, |session| !up(session));
     }
 
+    phase the_shell_draws_the_keys_in_the_persons_words;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut session = one_display();
+
+        tap(&mut session, KEY_F1);
+        until(&mut session, |session| drawn(session).is_some());
+        assert_eq!(guide(&session).modality, "keys", "the keyboard leads");
+        for words in ["Keyboard shortcuts", "Windows and workspaces", "Switch windows", "Close tab"] {
+            assert!(session.shell_says(words), "the guide says {words:?}");
+        }
+        // Every note is drawn under the essentials.
+        for note in guide(&session).notes {
+            assert!(session.shell_says(&note), "the guide notes {note:?}");
+        }
+    }
+
+    phase a_key_waiting_for_its_chord_says_what_to_press_and_how_to_leave;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut session = one_display();
+
+        tap(&mut session, KEY_F1);
+        until(&mut session, |session| drawn(session).is_some());
+        listen_for(&mut session, "next-workspace");
+        let said = guide(&session)
+            .feedback
+            .expect("the guide says what to press");
+        assert_eq!(said, "Press a new shortcut for “Next workspace”");
+        until(&mut session, |session| {
+            session.shell_says(&said) && session.shell_says("Cancel")
+        });
+        tap(&mut session, KEY_ESCAPE);
+        until(&mut session, |session| guide(session).feedback.is_none());
+        assert!(up(&session), "Escape leaves the wait, not the guide");
+    }
+
+    phase an_agent_closes_the_guide_through_the_same_action;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut session = one_display();
+
+        tap(&mut session, KEY_F1);
+        until(&mut session, |session| drawn(session).is_some());
+        session
+            .invoke(GUIDE, "done", &serde_json::Map::new())
+            .expect("the guide's Done is an action like any other");
+        until(&mut session, |session| !up(session) && drawn(session).is_none());
+    }
+
     phase the_guide_shows_the_chord_the_person_rebound;
     {
         let _settled = tilo_ui_base::motion::testing::settled();
@@ -398,12 +538,12 @@ tilo_test_env::scenario! {
                 "j"
             )),
             "search reads as the person bound it: {:?}",
-            guide.essentials
+            guide.groups
         );
         assert!(
             !chords.contains(&binding(&[KeyboardModifier::System], "space")),
             "the default it left behind is gone: {:?}",
-            guide.essentials
+            guide.groups
         );
     }
 
@@ -419,11 +559,7 @@ tilo_test_env::scenario! {
 
         tap(&mut session, KEY_F1);
         until(&mut session, up);
-        until(&mut session, |session| {
-            session
-                .shortcut_guide()
-                .is_some_and(|state| state.presentation().is_drawn())
-        });
+        until(&mut session, |session| drawn(session).is_some_and(|(x, ..)| x >= f64::from(WIDTH)));
         let after_left = shot(&mut session, "HEADLESS-1");
         let after_right = shot(&mut session, "HEADLESS-2");
         assert_ne!(
@@ -439,11 +575,7 @@ tilo_test_env::scenario! {
 
         tap(&mut session, KEY_F1);
         until(&mut session, |session| !up(session));
-        until(&mut session, |session| {
-            session
-                .shortcut_guide()
-                .is_some_and(|state| !state.presentation().is_drawn())
-        });
+        until(&mut session, |session| drawn(session).is_none());
         let closed = shot(&mut session, "HEADLESS-2");
         assert_eq!(
             pixel(&closed, centre.0, centre.1),
@@ -459,11 +591,7 @@ tilo_test_env::scenario! {
 
         chord(&mut session, &[KEY_LEFT_META, KEY_LEFT_SHIFT, KEY_SLASH]);
         until(&mut session, up);
-        assert!(
-            session
-                .shortcut_guide()
-                .is_some_and(|state| state.presentation().is_open())
-        );
+        assert!(drawn(&session).is_some(), "the shell draws it");
         chord(&mut session, &[KEY_LEFT_META, KEY_LEFT_SHIFT, KEY_SLASH]);
         until(&mut session, |session| !up(session));
         assert!(!up(&session));
@@ -501,7 +629,7 @@ fn a_navigation_shortcut_takes_the_chord_pressed_for_it_in_the_guide() {
     rebind(&mut session, "previous-workspace", MINE);
     let guide = guide(&session);
     assert_eq!(
-        pair(&guide, "previous-workspace").previous.keys,
+        pair(&guide, "previous-workspace").previous.keys(),
         binding(&[KeyboardModifier::Control, KeyboardModifier::Alt], "k"),
         "the row reads the keys just pressed"
     );
@@ -509,7 +637,7 @@ fn a_navigation_shortcut_takes_the_chord_pressed_for_it_in_the_guide() {
         pair(&guide, "previous-workspace").changed,
         "and differs from its default"
     );
-    assert_eq!(guide.message, None, "nothing was refused");
+    assert_eq!(guide.refused, None, "nothing was refused");
     assert!(
         up(&session),
         "changing a shortcut leaves the guide up to change another"
@@ -548,12 +676,12 @@ fn a_chord_another_shortcut_holds_is_refused_by_its_name() {
 
     // Super+Up maximizes by default, so it is no shortcut to change here.
     chord(&mut session, &[KEY_LEFT_META, KEY_UP]);
-    until(&mut session, |session| guide(session).message.is_some());
+    until(&mut session, |session| guide(session).refused.is_some());
     let guide_now = guide(&session);
-    let named = tilo_sheets::word("shortcut-name-maximize-window");
-    let message = guide_now.message.clone().expect("the refusal is said");
+    let named = "Maximize window";
+    let message = guide_now.refused.clone().expect("the refusal is said");
     assert!(
-        message.contains(&named),
+        message.contains(named),
         "the shortcut in the way: {message}"
     );
     assert_eq!(
@@ -562,7 +690,7 @@ fn a_chord_another_shortcut_holds_is_refused_by_its_name() {
         "the guide keeps waiting for the new keys"
     );
     assert_eq!(
-        pair(&guide_now, "previous-workspace").previous.keys,
+        pair(&guide_now, "previous-workspace").previous.keys(),
         binding(&[KeyboardModifier::System], "pageup"),
         "nothing changed"
     );
@@ -570,7 +698,7 @@ fn a_chord_another_shortcut_holds_is_refused_by_its_name() {
     tap(&mut session, KEY_ESCAPE);
     until(&mut session, |session| guide(session).listening.is_none());
     assert_eq!(
-        guide(&session).message,
+        guide(&session).refused,
         None,
         "Escape takes the refusal back"
     );
@@ -587,10 +715,10 @@ fn a_printable_key_alone_is_refused_for_what_it_would_break() {
     listen_for(&mut session, "previous-workspace");
 
     tap(&mut session, KEY_K);
-    until(&mut session, |session| guide(session).message.is_some());
+    until(&mut session, |session| guide(session).refused.is_some());
     assert_eq!(
-        guide(&session).message,
-        Some(tilo_sheets::word("guide-rebind-needs-modifier")),
+        guide(&session).refused,
+        Some("Add Super, Ctrl, Alt or Shift to printable keys.".to_owned()),
         "a bare key would run instead of typing"
     );
     assert_eq!(
@@ -599,7 +727,7 @@ fn a_printable_key_alone_is_refused_for_what_it_would_break() {
         "the guide keeps waiting"
     );
     assert_eq!(
-        pair(&guide(&session), "previous-workspace").previous.keys,
+        pair(&guide(&session), "previous-workspace").previous.keys(),
         binding(&[KeyboardModifier::System], "pageup"),
         "nothing changed"
     );
@@ -620,7 +748,7 @@ fn a_changed_pair_goes_back_to_its_defaults_from_the_guide() {
     assert!(up(&session), "the guide stays up over the reset");
     let guide_now = guide(&session);
     assert_eq!(
-        pair(&guide_now, "previous-workspace").previous.keys,
+        pair(&guide_now, "previous-workspace").previous.keys(),
         binding(&[KeyboardModifier::System], "pageup"),
         "the default chord is back"
     );
@@ -671,4 +799,139 @@ fn the_guide_holds_the_desktops_chords_back_while_it_is_up() {
     until(&mut session, |session| workspace(session) == first);
     chord(&mut session, &[KEY_LEFT_META, KEY_SPACE]);
     until(&mut session, launcher_up);
+}
+
+#[test]
+fn a_touched_screen_shows_its_gestures_in_the_guide() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = one_display();
+    tap(&mut session, KEY_F1);
+    until(&mut session, up);
+    assert!(
+        guide(&session).touch.is_none(),
+        "a machine nobody touched has no gestures to show"
+    );
+    tap(&mut session, KEY_F1);
+    until(&mut session, |session| !up(session));
+
+    // A finger on the glass says the machine can be touched.
+    for event in [
+        InputEvent::TouchDown {
+            slot: 0,
+            x: 40.0,
+            y: 40.0,
+        },
+        InputEvent::TouchFrame,
+        InputEvent::TouchUp { slot: 0 },
+        InputEvent::TouchFrame,
+    ] {
+        session.compositor().input(event).expect("the touch");
+        session.step(Duration::from_millis(1)).expect("step");
+    }
+    tap(&mut session, KEY_F1);
+    until(&mut session, up);
+    let touch = guide(&session).touch.expect("the guide shows the gestures");
+    assert_eq!(
+        touch.intro,
+        "Three fingers move along windows and between strips; four fingers switch workspaces."
+    );
+    let rows: Vec<(&str, &str, i64)> = touch
+        .rows
+        .iter()
+        .map(|row| (row.label.as_str(), row.gesture.as_str(), row.fingers))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Focus next window", "swipe_left", 3),
+            ("Focus previous window", "swipe_right", 3),
+            ("Strip above", "swipe_up", 3),
+            ("Strip below", "swipe_down", 3),
+            ("Previous workspace", "swipe_up", 4),
+            ("Next workspace", "swipe_down", 4),
+            ("Open overview", "pinch_in", 1),
+            ("Close overview", "pinch_out", 1),
+        ]
+    );
+    until(&mut session, |session| {
+        shows(session, "Open overview") && shows(session, "Close overview")
+    });
+}
+
+#[test]
+fn a_hosted_session_names_the_keys_its_host_keeps_and_shows_the_others() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut owned = one_display();
+    tap(&mut owned, KEY_F1);
+    until(&mut owned, up);
+    let own = guide(&owned);
+    assert!(
+        own.host.is_none(),
+        "a session that owns its machine keeps every key"
+    );
+    drop(owned);
+
+    let mut hosted = crate::common::headless_on(
+        &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+        Options {
+            collab: false,
+            machine: tilo_session::Machine::Window,
+            services: vec![Box::new(settings_sections::service::SettingsService::new())],
+            ..Options::default()
+        },
+    );
+    until(&mut hosted, |session| workspace(session).is_some());
+    tap(&mut hosted, KEY_F1);
+    until(&mut hosted, up);
+    let guide = guide(&hosted);
+    let host = guide
+        .host
+        .clone()
+        .expect("a session in another desktop's window names its host");
+    assert_eq!(host.host, "desktop");
+    assert_eq!(host.keys, ["Super"], "the desktop around it keeps Super");
+    assert!(
+        host.note.contains("keeps Super"),
+        "the note says why Super does nothing here: {}",
+        host.note
+    );
+    until(&mut hosted, |session| shows(session, "keeps Super"));
+
+    // Where Super is kept and a row has another chord, the other one is what the guide shows.
+    let held = |keys: &Keys| keys.keys.iter().any(|key| key == "Super");
+    let rows = |guide: &Guide| -> Vec<Row> {
+        guide
+            .groups
+            .iter()
+            .flat_map(|group| group.rows.clone())
+            .collect()
+    };
+    let hosted_rows = rows(&guide);
+    let mixed: Vec<Row> = rows(&own)
+        .into_iter()
+        .filter(|row| row.keys.iter().any(held) && row.keys.iter().any(|keys| !held(keys)))
+        .collect();
+    assert!(
+        !mixed.is_empty(),
+        "some essential answers to Super and to another chord: {:?}",
+        own.groups
+    );
+    for row in mixed {
+        let shown = hosted_rows
+            .iter()
+            .find(|hosted| hosted.label == row.label)
+            .expect("the row is still in the guide");
+        let others: Vec<&Vec<String>> = row
+            .keys
+            .iter()
+            .filter(|keys| !held(keys))
+            .map(|keys| &keys.keys)
+            .collect();
+        let showing: Vec<&Vec<String>> = shown.keys.iter().map(|keys| &keys.keys).collect();
+        assert_eq!(
+            showing, others,
+            "{} shows the chords that reach it",
+            row.label
+        );
+    }
 }

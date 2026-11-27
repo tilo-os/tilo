@@ -930,18 +930,19 @@ impl App {
     /// ([`Widget::take_focus_request`]), in the tree the host has just laid out: as a press
     /// focuses it, so no other control keeps drawing or typing as focused. A request is
     /// answered where the tree it names stands, so one a rebuild cannot resolve waits for it.
-    /// A dialog holding the keyboard keeps it. Whether the requested control
-    /// has the keyboard now.
+    /// A dialog holding the keyboard keeps it: while it does, the focus order is the dialog's own,
+    /// so a field it shows (the PIN a receiver asks for once it is chosen) takes the keyboard and
+    /// one behind it does not. Whether the requested control has the keyboard now.
     pub(super) fn apply_focus_request(&mut self) -> bool {
         let Some(id) = self.root_widget.take_focus_request() else {
             return false;
         };
-        if self.accessibility.focus_trap_active {
-            return false;
-        }
         // No control: the tree ends the keyboard's place in an editor (a bound editor the view
         // rebuilt for another record, or a view asking for none).
         if id.is_empty() {
+            if self.accessibility.focus_trap_active {
+                return false;
+            }
             self.set_focused_node(None);
             return true;
         }

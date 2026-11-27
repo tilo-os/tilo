@@ -32,6 +32,7 @@ pub use recorder::{
 };
 
 pub mod link;
+mod presentation;
 pub mod resource;
 pub mod surface;
 
@@ -39,6 +40,7 @@ pub use link::{
     Ask, Failed, Failure, Finished, Kept, Link, MarkupImage, Recording, Refusal, Scene, Selection,
     Sent, Studio, Take, WriteCause,
 };
+pub use presentation::{Phase, Presentation, SheetState};
 pub use resource::{Capture, CaptureEffect, CaptureStudioApp};
 pub use surface::StudioSurface;
 
@@ -71,7 +73,7 @@ pub fn definition() -> &'static ui::prelude::ApplicationDefinition {
 
 #[cfg(test)]
 mod tests {
-    use tilo_sheets::SheetState as _;
+    use crate::SheetState as _;
     use ui::capture::{CapturePreview, ScreenshotKept, ScreenshotSendDevice};
     use ui::vello::kurbo::Rect;
     use ui::widget::Widget;

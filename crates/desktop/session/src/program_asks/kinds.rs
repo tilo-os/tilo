@@ -5,6 +5,7 @@
 //! always worded from. What a program said itself (polkit's message, an app's reason, a
 //! network's name) is shown as it said it, never as our words.
 
+use crate::i18n::{t, words};
 use serde_json::Value;
 use tilo_action_types::Lifetime;
 use tilo_actions::remote::asked::{
@@ -32,7 +33,6 @@ use tilo_portal::trigger::Trigger;
 use tilo_portal::usb::UsbQuestion;
 use tilo_portal::wallpaper::WallpaperQuestion;
 use tilo_service::{Answer, Question};
-use tilo_sheets::{word, words};
 use zeroize::Zeroizing;
 
 use crate::app_names::claimant;
@@ -96,7 +96,7 @@ impl Grant {
     /// What the notice says was allowed.
     pub(crate) fn words(&self) -> (String, String) {
         (
-            word("portal-allowed-title"),
+            t("portal-allowed-title"),
             words(
                 "portal-allowed-detail",
                 &[("app", &self.app_label), ("what", &what(&self.capability))],
@@ -167,7 +167,7 @@ fn launcher_answer(
     if name {
         let typed = first(typed);
         if !valid_name(&typed) {
-            return Err(word("portal-launcher-bad-name"));
+            return Err(t("portal-launcher-bad-name"));
         }
         values.push(typed);
     }
@@ -182,7 +182,7 @@ fn launcher_answer(
 fn entry_answer(typed: &mut Vec<Zeroizing<String>>) -> Result<Answer, Retry> {
     let typed = first(typed);
     if typed.trim().is_empty() {
-        return Err(word("portal-secret-incomplete"));
+        return Err(t("portal-secret-incomplete"));
     }
     Ok(Answer {
         choice: Some(0),
@@ -210,7 +210,7 @@ impl Reply {
                 choice: Some(
                     *choice
                         .and_then(|picked| choices.get(picked))
-                        .ok_or_else(|| word("agent-ask-pick"))?,
+                        .ok_or_else(|| t("agent-ask-pick"))?,
                 ),
                 ..Answer::default()
             },
@@ -219,7 +219,7 @@ impl Reply {
                     choice
                         .and_then(|picked| names.get(picked))
                         .cloned()
-                        .ok_or_else(|| word("agent-ask-pick"))?,
+                        .ok_or_else(|| t("agent-ask-pick"))?,
                 ],
                 ..Answer::default()
             },
@@ -254,9 +254,9 @@ impl Reply {
             },
             Self::Puk => {
                 let [puk, pin, again] = <[Zeroizing<String>; 3]>::try_from(typed)
-                    .map_err(|_| word("portal-secret-required"))?;
+                    .map_err(|_| t("portal-secret-required"))?;
                 if *pin != *again {
-                    return Err(word("portal-sim-pins-differ"));
+                    return Err(t("portal-sim-pins-differ"));
                 }
                 Answer {
                     values: vec![puk, pin],
@@ -391,7 +391,7 @@ pub(crate) fn put(
     // the person's answer is the plain permission the portal gives ("Allow"), never the call's own
     // action, which is `answer` for every program's question.
     if matches!(reply, Reply::Confirm) && facts.verb.is_empty() {
-        facts.verb = word("portal-allow");
+        facts.verb = t("portal-allow");
     }
     if retry.is_some() {
         facts.retry = retry;
@@ -475,7 +475,7 @@ fn durations(may_keep: bool) -> (Vec<String>, Reply) {
         .enumerate()
         .filter(|(_, lifetime)| !matches!(lifetime, Lifetime::Until(_)))
         .filter(|(_, lifetime)| may_keep || !lifetime.is_durable())
-        .map(|(choice, lifetime)| (word(&format!("portal-allow-{}", lifetime.key())), choice))
+        .map(|(choice, lifetime)| (t(&format!("portal-allow-{}", lifetime.key())), choice))
         .unzip();
     (labels, Reply::Choose(choices))
 }
@@ -501,7 +501,7 @@ fn access(who: &str, details: Value) -> Kind {
                 asked
                     .reason
                     .clone()
-                    .unwrap_or_else(|| word("portal-access-detail")),
+                    .unwrap_or_else(|| t("portal-access-detail")),
             ),
         )
     };
@@ -515,7 +515,7 @@ fn what(capability: &str) -> String {
     match capability {
         "screenshot" | "screencast" | "remote-desktop" | "camera" | "microphone" | "speaker"
         | "location" | "print" | "usb" | "input-capture" | "global-shortcuts" | "notification"
-        | "secret" | "host-shell" => word(&format!("portal-access-{capability}")),
+        | "secret" | "host-shell" => t(&format!("portal-access-{capability}")),
         _ => words("portal-access-generic", &[("capability", capability)]),
     }
 }
@@ -529,9 +529,9 @@ fn reach(who: &str, details: Value) -> Kind {
     let mut facts = asking(
         words(
             "portal-access-title",
-            &[("app", who), ("what", &word("portal-access-network"))],
+            &[("app", who), ("what", &t("portal-access-network"))],
         ),
-        Some(word(if any {
+        Some(t(if any {
             "portal-network-any"
         } else if calls_only {
             // Nothing is a site here: the one line is the call itself.
@@ -541,7 +541,7 @@ fn reach(who: &str, details: Value) -> Kind {
         })),
     );
     if !any {
-        let site = word("portal-network-site");
+        let site = t("portal-network-site");
         facts.facts.extend(asked.hosts.into_iter().map(|host| {
             // `*.domain` is every name under it, shown as the reach it is rather than as a glob
             // a person has to decode.
@@ -552,7 +552,7 @@ fn reach(who: &str, details: Value) -> Kind {
             fact(site.clone(), shown)
         }));
         if asked.calls && !calls_only {
-            facts.facts.push(line(word("portal-network-calls")));
+            facts.facts.push(line(t("portal-network-calls")));
         }
     }
     Some((facts, Reply::Confirm))
@@ -819,7 +819,7 @@ fn admitted(who: &str, details: Value) -> Kind {
         Some(if asked.now.is_some() {
             words("mcp-server-admission-known", &[("agent", &asked.agent)])
         } else {
-            word("mcp-server-admission-detail")
+            t("mcp-server-admission-detail")
         }),
     );
     facts.by = AskedBy::Program {
@@ -831,7 +831,7 @@ fn admitted(who: &str, details: Value) -> Kind {
     if let Some(now) = &asked.now {
         facts
             .facts
-            .push(fact(word("mcp-server-admission-now"), now.clone()));
+            .push(fact(t("mcp-server-admission-now"), now.clone()));
         let (choices, reply) = durations(true);
         facts.choices = choices;
         return Some((facts, reply));
@@ -919,7 +919,7 @@ fn email(who: &str, details: Value) -> Kind {
     let asked: EmailQuestion = serde_json::from_value(details).ok()?;
     let mut facts = asking(
         words("portal-email-title", &[("app", who)]),
-        Some(word("portal-email-detail")),
+        Some(t("portal-email-detail")),
     );
     let mut list = |key: &str, addresses: &[String]| {
         if !addresses.is_empty() {
@@ -952,9 +952,9 @@ fn background(who: &str, details: Value) -> Kind {
         Some(asked.name),
     );
     facts.choices = vec![
-        word("portal-background-background"),
-        word("portal-background-running"),
-        word("portal-background-active"),
+        t("portal-background-background"),
+        t("portal-background-running"),
+        t("portal-background-active"),
     ];
     let rows = [BACKGROUND, RUNNING, ACTIVE].map(|result| result as usize);
     Some((facts, Reply::Choose(rows.to_vec())))
@@ -962,7 +962,7 @@ fn background(who: &str, details: Value) -> Kind {
 
 fn wallpaper(who: &str, details: Value) -> Kind {
     let asked: WallpaperQuestion = serde_json::from_value(details).ok()?;
-    let where_ = word(match asked.set_on.as_str() {
+    let where_ = t(match asked.set_on.as_str() {
         "lockscreen" => "portal-wallpaper-lockscreen",
         "both" => "portal-wallpaper-both",
         _ => "portal-wallpaper-background",
@@ -987,7 +987,7 @@ fn printing(who: &str, details: Value) -> Kind {
             "portal-print-title",
             &[("app", who), ("title", &asked.title)],
         ),
-        Some(tilo_sheets::words_with(
+        Some(crate::i18n::t_args(
             "portal-print-detail",
             &[("copies", copies)],
         )),
@@ -1011,7 +1011,7 @@ fn screenshot(who: &str, details: Value) -> Kind {
     Some((
         asking(
             words("portal-screenshot-title", &[("app", who)]),
-            Some(word("portal-screenshot-detail")),
+            Some(t("portal-screenshot-detail")),
         ),
         Reply::Confirm,
     ))
@@ -1048,9 +1048,9 @@ fn app_chooser(who: &str, details: Value) -> Kind {
         .or_else(|| asked.uri.clone())
         .unwrap_or_default();
     let mut facts = asking(
-        word("portal-app-choice-title"),
+        t("portal-app-choice-title"),
         Some(if what.is_empty() {
-            word("portal-app-choice-detail-any")
+            t("portal-app-choice-detail-any")
         } else {
             words("portal-app-choice-detail", &[("app", who), ("what", &what)])
         }),
@@ -1079,19 +1079,19 @@ fn launcher(who: &str, details: Value) -> Kind {
             "portal-launcher-title",
             &[("app", who), ("name", &asked.name)],
         ),
-        Some(word("portal-launcher-detail")),
+        Some(t("portal-launcher-detail")),
     );
     if asked.editable_name {
         facts.takes = vec![Take {
             initial: Some(asked.name.clone()),
-            ..take(word("portal-launcher-name"), false)
+            ..take(t("portal-launcher-name"), false)
         }];
     }
     if asked.editable_icon {
         facts.choices = vec![
-            word("portal-launcher-app-icon"),
-            word("portal-launcher-monogram-icon"),
-            word("portal-launcher-web-icon"),
+            t("portal-launcher-app-icon"),
+            t("portal-launcher-monogram-icon"),
+            t("portal-launcher-web-icon"),
         ];
     }
     let icons = facts.choices.len();
@@ -1108,7 +1108,7 @@ fn shortcuts(who: &str, details: Value) -> Kind {
     let asked: ShortcutsQuestion = serde_json::from_value(details).ok()?;
     let mut facts = asking(
         words("portal-shortcuts-title", &[("app", who)]),
-        Some(word("portal-shortcuts-detail")),
+        Some(t("portal-shortcuts-detail")),
     );
     let mut bindings = Vec::new();
     for row in &asked.shortcuts {
@@ -1116,7 +1116,7 @@ fn shortcuts(who: &str, details: Value) -> Kind {
         match (row.status.as_deref(), &row.taken_by) {
             (Some("reserved"), _) => facts
                 .facts
-                .push(fact(name.clone(), word("portal-shortcut-reserved"))),
+                .push(fact(name.clone(), t("portal-shortcut-reserved"))),
             (Some("taken"), Some(app)) => facts.facts.push(fact(
                 name.clone(),
                 words("portal-shortcut-taken", &[("app", &claimant(app))]),
@@ -1252,16 +1252,16 @@ fn files_folder(workspace: Option<&str>) -> Option<String> {
 /// The administrator's password, which reaches polkit's helper and nothing else.
 fn authentication(details: Value) -> Kind {
     let asked: AuthenticateDetails = serde_json::from_value(details).ok()?;
-    let mut facts = asking(asked.message.clone(), Some(word("portal-auth-heading")));
+    let mut facts = asking(asked.message.clone(), Some(t("portal-auth-heading")));
     facts
         .facts
-        .push(fact(word("portal-auth-action"), asked.action_id.clone()));
+        .push(fact(t("portal-auth-action"), asked.action_id.clone()));
     facts.by = AskedBy::Program {
-        name: word("portal-auth-heading"),
+        name: t("portal-auth-heading"),
         app_id: None,
     };
     facts.retry = asked.notice.as_ref().map(|notice| match notice {
-        Notice::Message { key } => word(key),
+        Notice::Message { key } => t(key),
         Notice::Verbatim(text) => text.clone(),
     });
     facts.takes = vec![Take {
@@ -1305,7 +1305,7 @@ fn say(text: &Words) -> String {
 /// agent alone.
 fn network_secrets(details: Value) -> Kind {
     let asked: SecretsDetails = serde_json::from_value(details).ok()?;
-    let retry_line = word("portal-network-retry");
+    let retry_line = t("portal-network-retry");
     let mut retried = false;
     let detail: Vec<String> = asked
         .detail
@@ -1322,10 +1322,10 @@ fn network_secrets(details: Value) -> Kind {
         facts.on = Some(network.clone());
     }
     facts.by = AskedBy::Program {
-        name: word("portal-network-asker"),
+        name: t("portal-network-asker"),
         app_id: None,
     };
-    let refused = asked.refusal.as_ref().map(|refusal| word(&refusal.key));
+    let refused = asked.refusal.as_ref().map(|refusal| t(&refusal.key));
     let Some(sim) = &asked.sim else {
         facts.takes = asked
             .fields
@@ -1345,13 +1345,13 @@ fn network_secrets(details: Value) -> Kind {
             .fields
             .iter()
             .find(|field| field.rule == FieldRule::WpaPassphrase)
-            .map(|_| word("portal-secret-wifi-length"))
+            .map(|_| t("portal-secret-wifi-length"))
         {
             facts.facts.push(line(rule));
         }
         let remember = asked.remember.is_some();
         if remember {
-            facts.choices = vec![word("portal-connect"), word("portal-remember-device")];
+            facts.choices = vec![t("portal-connect"), t("portal-remember-device")];
         }
         return Some((facts, Reply::Secrets { remember }));
     };
@@ -1367,18 +1367,18 @@ fn network_secrets(details: Value) -> Kind {
                 asked
                     .fields
                     .first()
-                    .map_or_else(|| word("portal-network-sim-pin"), |field| say(&field.label)),
+                    .map_or_else(|| t("portal-network-sim-pin"), |field| say(&field.label)),
                 true,
             )];
-            facts.retry = refused.or_else(|| retried.then(|| word("portal-sim-pin-wrong")));
+            facts.retry = refused.or_else(|| retried.then(|| t("portal-sim-pin-wrong")));
             Some((facts, Reply::Secrets { remember: false }))
         }
         // The new PIN is asked twice so a typo does not lock the SIM again.
         SimUnlockStep::Puk => {
             facts.takes = vec![
-                take(word("portal-sim-puk"), true),
-                take(word("portal-sim-new-pin"), true),
-                take(word("portal-sim-new-pin-again"), true),
+                take(t("portal-sim-puk"), true),
+                take(t("portal-sim-new-pin"), true),
+                take(t("portal-sim-new-pin-again"), true),
             ];
             facts.retry = refused;
             Some((facts, Reply::Puk))
@@ -1392,7 +1392,7 @@ fn cannot_join(details: Value) -> Kind {
     let mut facts = asking(say(&asked.title), Some(say(&asked.body)));
     facts.choices = vec![say(&asked.join)];
     facts.by = AskedBy::Program {
-        name: word("portal-network-asker"),
+        name: t("portal-network-asker"),
         app_id: None,
     };
     Some((facts, Reply::Choose(vec![0])))
@@ -1408,7 +1408,7 @@ fn pairing(details: Value) -> Kind {
         if let Some(code) = &asked.code {
             facts
                 .facts
-                .push(fact(word("bluetooth-prompt-code"), code.clone()));
+                .push(fact(t("bluetooth-prompt-code"), code.clone()));
         }
     };
     let (mut facts, reply) = match asked.method {
@@ -1435,7 +1435,7 @@ fn pairing(details: Value) -> Kind {
             if let Some(service) = asked
                 .service_key
                 .as_deref()
-                .map(word)
+                .map(t)
                 .or_else(|| asked.service.clone())
             {
                 facts.facts.push(line(words(
@@ -1455,7 +1455,7 @@ fn pairing(details: Value) -> Kind {
                 title(key),
                 Some(explain("bluetooth-prompt-explain-request")),
             );
-            facts.takes = vec![take(word("bluetooth-prompt-code"), secret)];
+            facts.takes = vec![take(t("bluetooth-prompt-code"), secret)];
             (facts, Reply::Entry)
         }
         // A code on show asks nothing: it is a notice ([`code_on_show`]).
@@ -1496,7 +1496,7 @@ fn code_on_show(details: Value) -> Option<Shown> {
         from: device.to_owned(),
         title: words("bluetooth-prompt-title-display", &[("device", device)]),
         body: body.join("\n"),
-        stop: word("bluetooth-prompt-cancel"),
+        stop: t("bluetooth-prompt-cancel"),
     })
 }
 
@@ -1518,25 +1518,25 @@ mod tests {
         assert_eq!(
             facts.facts,
             vec![
-                line(word("portal-network-hosts")),
+                line(t("portal-network-hosts")),
                 fact(
-                    word("portal-network-site"),
+                    t("portal-network-site"),
                     words("portal-network-site-domain", &[("domain", "discord.media")]),
                 ),
-                fact(word("portal-network-site"), "discord.com".to_owned()),
-                line(word("portal-network-calls")),
+                fact(t("portal-network-site"), "discord.com".to_owned()),
+                line(t("portal-network-calls")),
             ]
         );
 
         // `*` is said as any site and lists none.
         let (any, _) =
             reach("Mail", serde_json::json!({"hosts": ["*"]})).expect("the question is shown");
-        assert_eq!(any.facts, vec![line(word("portal-network-any"))]);
+        assert_eq!(any.facts, vec![line(t("portal-network-any"))]);
         assert_eq!(
             any.words,
             words(
                 "portal-access-title",
-                &[("app", "Mail"), ("what", &word("portal-access-network"))]
+                &[("app", "Mail"), ("what", &t("portal-access-network"))]
             )
         );
     }

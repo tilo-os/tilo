@@ -634,7 +634,7 @@ impl ListedSession {
     }
 
     /// The session's sheet as the session holds it.
-    fn settings(&mut self) -> tilo_sheets::workspace_settings::Settings {
+    fn settings(&mut self) -> tilo_device_surfaces::workspace_settings::WorkspaceSettings {
         self.session()
             .workspace_settings()
             .expect("the session hosts workspace settings")
@@ -663,10 +663,9 @@ impl ListedSession {
     }
 }
 
-/// The sheet the session hosts, as the person at this session presses it.
-fn settings_sheet(
-    session: &mut ListedSession,
-) -> tilo_app_test_host::TestApp<tilo_sheets::workspace_settings::WorkspaceSettingsApp> {
+/// Workspace settings on the workspace in front, open on its People tab, as the person at this
+/// session opens them.
+fn settings_sheet(session: &mut ListedSession) {
     session
         .session()
         .invoke(
@@ -676,26 +675,29 @@ fn settings_sheet(
         )
         .expect("settings opens on the workspace in front");
     session.frames();
-    let state = session
-        .session()
-        .workspace_settings()
-        .expect("the session hosts workspace settings")
-        .clone();
-    let mut app = tilo_app_test_host::TestApp::<
-        tilo_sheets::workspace_settings::WorkspaceSettingsApp,
-    >::for_person_with_lent(&session.person, state)
-    .expect("the sheet");
-    app.harness().resize((1280, 900)).expect("a screen");
-    app.settle();
-    app.effect(
-        &tilo_sheets::workspace_settings::WorkspaceSettingsEffect::ShowTab {
+    ask(
+        session,
+        &tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect::ShowTab {
             tab: "people".to_owned(),
         },
-    )
-    .expect("show the people");
+    );
+}
+
+/// Ask the settings for `effect`, as the shell's view does when the person presses its control.
+fn ask(
+    session: &mut ListedSession,
+    effect: &tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect,
+) {
+    use tilo_resource::Effect as _;
+    session
+        .session()
+        .invoke(
+            crate::workspace_settings::WORKSPACE_SETTINGS,
+            effect.id(),
+            &effect.arguments(),
+        )
+        .unwrap_or_else(|error| panic!("the settings take {}: {error:?}", effect.id()));
     session.frames();
-    app.settle();
-    app
 }
 
 /// The role the sheet shows for `who` .
@@ -710,32 +712,6 @@ fn shown_role(session: &mut ListedSession, who: &str) -> Option<String> {
         .and_then(|listed| listed.role_key)
 }
 
-/// Press the control `id` of `app` , as a person's own gesture.
-fn press(
-    app: &mut tilo_app_test_host::TestApp<tilo_sheets::workspace_settings::WorkspaceSettingsApp>,
-    id: &str,
-) {
-    app.harness()
-        .perform_named(id, &tilo_ui_base::a11y::Action::Activate)
-        .unwrap_or_else(|error| panic!("press {id}: {error}"));
-    app.settle();
-}
-
-/// Activate the element `name` says, as a screen reader does.
-fn activate(
-    app: &mut tilo_app_test_host::TestApp<tilo_sheets::workspace_settings::WorkspaceSettingsApp>,
-    name: &str,
-) {
-    let node = app
-        .harness()
-        .a11y_node_named(name)
-        .unwrap_or_else(|| panic!("no element says {name:?}"));
-    app.harness()
-        .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
-        .unwrap_or_else(|error| panic!("activate {name}: {error}"));
-    app.settle();
-}
-
 /// The People tab shows the workspace's people as its governance has them,
 /// and the role the person gives there is the workspace's own change: her
 /// device takes it as it takes every change of the workspace.
@@ -743,23 +719,26 @@ fn activate(
 fn a_role_the_people_tab_sets_reaches_the_other_members_device() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = a_listed_session();
-    let mut app = settings_sheet(&mut session);
+    settings_sheet(&mut session);
     let ada = session.ada.clone();
     assert_eq!(
         shown_role(&mut session, &ada).as_deref(),
         Some("editor"),
         "the People tab shows her as the workspace has her"
     );
-    press(&mut app, &format!("ws-people-role-{ada}"));
-    activate(&mut app, "Commenter");
+    ask(
+        &mut session,
+        &tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect::SetRole {
+            member: ada.clone(),
+            role: "commenter".to_owned(),
+        },
+    );
     session.frames_until(|session| shown_role(session, &ada).as_deref() == Some("commenter"));
-    app.settle();
     assert_eq!(
         shown_role(&mut session, &ada).as_deref(),
         Some("commenter"),
         "the sheet's row says what the workspace now has her as"
     );
-    drop(app);
     session.close();
     assert_eq!(
         her_device_takes(
@@ -782,16 +761,15 @@ fn a_role_the_people_tab_sets_reaches_the_other_members_device() {
 fn a_refused_role_change_says_why_and_keeps_the_role() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = a_listed_session();
-    let mut app = settings_sheet(&mut session);
-    app.effect(
-        &tilo_sheets::workspace_settings::WorkspaceSettingsEffect::SetRole {
-            member: session.ada.clone(),
+    settings_sheet(&mut session);
+    let ada = session.ada.clone();
+    ask(
+        &mut session,
+        &tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect::SetRole {
+            member: ada,
             role: "owner".to_owned(),
         },
-    )
-    .expect("the sheet asks for the role");
-    session.frames();
-    app.settle();
+    );
     let notice = session
         .settings()
         .notice
@@ -844,15 +822,13 @@ fn a_refused_grant_change_says_why_and_keeps_the_grant() {
         .lasting(tilo_action_types::Lifetime::Session),
     );
     session.session().handle().replace_tree(tree);
-    let mut app = settings_sheet(&mut session);
-    app.effect(
-        &tilo_sheets::workspace_settings::WorkspaceSettingsEffect::ShowTab {
+    settings_sheet(&mut session);
+    ask(
+        &mut session,
+        &tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect::ShowTab {
             tab: "permissions".to_owned(),
         },
-    )
-    .expect("show the permissions");
-    session.frames();
-    app.settle();
+    );
     let granted = session
         .settings()
         .permissions
@@ -863,7 +839,6 @@ fn a_refused_grant_change_says_why_and_keeps_the_grant() {
         .expect("the sheet lists the permission the workspace gives");
     // The confirmation is open when another of the workspace's devices takes the grant back, so
     // what this sheet has is out of date.
-    press(&mut app, &format!("ws-permission-revoke-{}", granted.key));
     let mut tree = session.session().handle().read(Clone::clone);
     tilo_session_core::desktop::workspace_settings::apply_revoke(
         tree.active_workspace_mut().expect("a workspace in front"),
@@ -872,9 +847,12 @@ fn a_refused_grant_change_says_why_and_keeps_the_grant() {
     )
     .expect("another device takes the grant back");
     session.session().handle().replace_tree(tree);
-    press(&mut app, "ws-settings-decision.primary");
-    session.frames();
-    app.settle();
+    ask(
+        &mut session,
+        &tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect::Revoke {
+            grant: granted.key.clone(),
+        },
+    );
     let notice = session
         .settings()
         .notice

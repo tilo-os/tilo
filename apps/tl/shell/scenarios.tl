@@ -4769,3 +4769,461 @@ scenario "a window replacing" {
         ),
     )
 }
+
+/// Workspace settings' tabs, as the session names them.
+fn staged_ws_tabs() -> List<device.TabLabel> {
+    return [
+        device.TabLabel(tab: .general, key: "general", label: "General", short: "General"),
+        device.TabLabel(tab: .people, key: "people", label: "People", short: "People"),
+        device.TabLabel(tab: .agents, key: "agents", label: "Agents", short: "Agents"),
+        device.TabLabel(
+            tab: .permissions,
+            key: "permissions",
+            label: "Privacy & Security",
+            short: "Privacy",
+        ),
+        device.TabLabel(tab: .apps, key: "apps", label: "Apps & Files", short: "Apps"),
+        device.TabLabel(tab: .emoji, key: "emoji", label: "Emoji", short: "Emoji"),
+    ]
+}
+
+/// A question workspace settings ask before a change that cannot be taken back with a press.
+fn staged_ws_decision(title: Text, confirm: Text) -> device.Decision {
+    return device.Decision(
+        title: title,
+        description: "This cannot be undone.",
+        keep: "Keep",
+        review: "Review activity",
+        confirm: confirm,
+    )
+}
+
+/// Workspace settings of Studio as its owner Ada sees them, on `tab`: two people beside her, an
+/// agent, a permission given, an app's choices and an emoji.
+fn staged_ws(tab: device.Tab) -> device.WorkspaceSettings {
+    return staged_ws_as(tab, "Owner", true, .none, .none)
+}
+
+/// Workspace settings of Studio on `tab` for someone whose role is `role`: whether they may
+/// rename it, the servers keeping it, and the agent under review.
+fn staged_ws_as(
+    tab: device.Tab,
+    role: Text,
+    can_rename: Bool,
+    servers: Option<device.Servers>,
+    review: Option<device.AgentReview>,
+) -> device.WorkspaceSettings {
+    return device.WorkspaceSettings(
+        open: true,
+        title: "Workspace settings",
+        name: "Studio",
+        role: role,
+        close: "Close",
+        tabs: staged_ws_tabs(),
+        tab: tab,
+        general: device.General(
+            identity: device.Group(
+                title: "Workspace identity",
+                description: "What everyone here sees it called.",
+            ),
+            name_label: "Workspace name",
+            can_rename: can_rename,
+            invite: device.Group(title: "Invite people", description: "A link brings someone in."),
+            invite_label: "Create invite",
+            can_invite: true,
+            glance_title: "At a glance",
+            stats: [device.Stat(label: "members", value: "3")],
+            devices: device.Group(
+                title: "Your devices",
+                description: "Where this workspace shows.",
+            ),
+            device_rows: [
+                device.WorkspaceDevice(
+                    key: "aa11",
+                    label: "This computer",
+                    toggle: "Shown",
+                    shown: true,
+                ),
+                device.WorkspaceDevice(
+                    key: "bb22",
+                    label: "Phone",
+                    toggle: "Not shown",
+                    shown: false,
+                ),
+            ],
+            move_earlier: "Move earlier",
+            move_later: "Move later",
+            can_move_earlier: false,
+            can_move_later: true,
+            leave: device.Group(
+                title: "Leave workspace",
+                description: "It stays with the people in it.",
+            ),
+            leave_label: "Leave",
+            leavable: true,
+            delete: .some(
+                device.Group(title: "Delete workspace", description: "Everything in it goes."),
+            ),
+            delete_label: "Delete",
+            delete_decision: staged_ws_decision("Delete Studio?", "Delete workspace"),
+            servers: servers,
+        ),
+        people: device.PeoplePane(
+            count: "3 people",
+            status: "Removing someone takes them out of every document here.",
+            header: "People",
+            you_tag: "You",
+            remove: "Remove",
+            people: [
+                device.Member(
+                    key: "ada",
+                    name: "Ada Lovelace",
+                    you: true,
+                    role: "Owner",
+                    offers: .nothing,
+                ),
+                device.Member(
+                    key: "bo",
+                    name: "Bo Lindqvist",
+                    role: "Editor",
+                    role_key: .some("editor"),
+                    offers: .role_and_remove,
+                    can_manage: true,
+                ),
+            ],
+            roles: [
+                device.RoleChoice(key: "viewer", label: "Viewer", allows: "Reads everything"),
+                device.RoleChoice(key: "editor", label: "Editor", allows: "Changes documents"),
+            ],
+            role_editor: device.RoleEditor(
+                manage: true,
+                title: "Custom roles",
+                create: "New role",
+                name: "Role name",
+                rename: "Rename",
+                save: "Save",
+                remove_decision: staged_ws_decision("Delete this role?", "Delete role"),
+            ),
+            empty: device.Empty(title: "Nobody else here", detail: "Invite someone."),
+            remove_decision: staged_ws_decision("Remove Bo Lindqvist?", "Remove"),
+            // Only the workspace's owner hands it over.
+            may_transfer: role == "Owner",
+            transfer: "Hand over",
+            transfer_decision: device.Decision(
+                title: "Hand the workspace over?",
+                description: "It becomes theirs: they decide who is in it, what each of them may do, and what you keep. This cannot be undone.",
+                keep: "Keep it",
+                confirm: "Hand it over",
+            ),
+        ),
+        agents: device.AgentsPane(
+            intro: device.Intro(
+                title: "Agents",
+                help: "What works here for you.",
+                authority: "You manage",
+            ),
+            add: "New agent",
+            create: "Create",
+            cancel: "Cancel",
+            name: "Agent name",
+            model: "Model",
+            model_default: "The workspace's default",
+            manage: true,
+            header: "Agents",
+            agents: [
+                device.WorkspaceAgent(
+                    key: "analyst",
+                    name: "Analyst",
+                    status: "Added by you",
+                    model: "Model: Sonnet from Anthropic",
+                ),
+            ],
+            review: review,
+            review_label: "Review access",
+            retire_label: "Remove",
+            empty: device.Empty(title: "No agents", detail: "Make one to work here."),
+        ),
+        permissions: device.Permissions(
+            intro: device.Intro(
+                title: "Privacy & Security",
+                help: "Beyond each role.",
+                authority: "You manage",
+            ),
+            manage: true,
+            composer: device.Composer(
+                header: "Give a permission",
+                who: "Who",
+                who_agent: "Which agent",
+                subjects: [
+                    device.Choice(key: "member:bo", label: "Bo Lindqvist"),
+                    device.Choice(key: "agent:analyst", label: "Analyst"),
+                ],
+                nobody: "Nobody to give it to",
+                what: "What it allows",
+                permissions: [
+                    device.Choice(key: "network", label: "Reach the network"),
+                    device.Choice(key: "camera", label: "Use the camera"),
+                ],
+                how_long: "For how long",
+                expiries: [
+                    device.Choice(key: "always", label: "Until revoked"),
+                    device.Choice(key: "until", label: "Until a time"),
+                ],
+                until_day: "Ends on",
+                until_time: "At",
+                grant: "Give",
+            ),
+            sections: [
+                device.Holders(
+                    title: "People",
+                    permissions: [
+                        device.Permission(
+                            key: "grant-2",
+                            holder: "Bo Lindqvist",
+                            detail: "Reach the network, given by you",
+                            expiry: "Until revoked",
+                        ),
+                    ],
+                ),
+            ],
+            revoke: "Revoke",
+            empty: device.Empty(title: "Nothing given", detail: "Each role is all anyone has."),
+            revoke_decision: staged_ws_decision("Revoke this permission?", "Revoke"),
+        ),
+        apps: device.AppsPane(
+            intro: device.Intro(
+                title: "Apps & Files",
+                help: "What opens what.",
+                authority: "You manage",
+            ),
+            header: "Kinds of files",
+            workspace_choice: "Everyone here",
+            your_choice: "You",
+            rows: [
+                device.AppRow(
+                    resource: "ext:md",
+                    label: "Markdown",
+                    workspace: "Notes",
+                    yours: "Writer",
+                ),
+            ],
+            manage: true,
+            empty: device.Empty(title: "Nothing opens here yet", detail: "Install an app."),
+        ),
+        emoji: device.EmojiPane(
+            count: "1 emoji",
+            help: "Everyone here can use them.",
+            add: "Add emoji",
+            can_add: true,
+            emoji: [
+                device.Emoji(
+                    name: "wave",
+                    added_by: "Added by you",
+                    remove: .some("Remove :wave:"),
+                ),
+            ],
+            empty: device.Empty(title: "No emoji yet", detail: "Add a picture."),
+        ),
+    )
+}
+
+/// Workspace settings over the shell, on the General tab.
+scenario "workspace settings" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(device.workspace_settings, staged_ws(.general))
+}
+
+/// Workspace settings of a workspace this computer and another server keep, as its owner sees
+/// them.
+scenario "workspace settings, servers" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(
+        device.workspace_settings,
+        staged_ws_as(
+            .general,
+            "Owner",
+            true,
+            .some(
+                device.Servers(
+                    group: device.Group(
+                        title: "Servers",
+                        description: "What keeps the workspace when your devices sleep.",
+                    ),
+                    host_label: "Server address",
+                    add_label: "Add",
+                    remove_label: "Remove",
+                    rows: [
+                        device.WorkspaceServer(
+                            key: "here",
+                            label: "This computer",
+                            here: true,
+                            note: .some("Keeps it here"),
+                        ),
+                        device.WorkspaceServer(key: "relay.example", label: "relay.example"),
+                    ],
+                ),
+            ),
+            .none,
+        ),
+    )
+}
+
+/// Workspace settings as a viewer sees them: the name is the workspace's, not theirs to change.
+scenario "workspace settings, as a viewer" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(device.workspace_settings, staged_ws_as(.general, "Viewer", false, .none, .none))
+}
+
+/// Workspace settings on the People tab.
+scenario "workspace settings, people" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(device.workspace_settings, staged_ws(.people))
+}
+
+/// Workspace settings on the People tab, as a member who does not own the workspace.
+scenario "workspace settings, people as a member" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(device.workspace_settings, staged_ws_as(.people, "Editor", false, .none, .none))
+}
+
+/// Workspace settings on the Agents tab.
+scenario "workspace settings, agents" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(device.workspace_settings, staged_ws(.agents))
+}
+
+/// Workspace settings reviewing the agent Analyst: what it may do in Notes, its model and what it
+/// may spend.
+scenario "workspace settings, an agent's review" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(
+        device.workspace_settings,
+        staged_ws_as(
+            .agents,
+            "Owner",
+            true,
+            .none,
+            .some(
+                device.AgentReview(
+                    agent: "analyst",
+                    name: "Analyst",
+                    status: "Added by you",
+                    back: "Agents",
+                    note: "In apps, outside effects ask you first or are denied.",
+                    editable: true,
+                    can_retire: true,
+                    retire: "Remove",
+                    reset: "Use defaults",
+                    custom: "Set here",
+                    apps: [
+                        device.AccessApp(
+                            icon: "notebook",
+                            scope: "app:so.tilo.notes",
+                            label: "Notes",
+                            customised: true,
+                            kinds: [
+                                device.KindLine(
+                                    kind: "change",
+                                    label: "Changes",
+                                    answer: "ask",
+                                    choices: [
+                                        device.AgentAnswer(key: "allow", label: "Allow"),
+                                        device.AgentAnswer(key: "ask", label: "Ask first"),
+                                        device.AgentAnswer(key: "deny", label: "Deny"),
+                                    ],
+                                ),
+                                device.KindLine(
+                                    kind: "outside",
+                                    label: "Outside effects",
+                                    answer: "deny",
+                                    choices: [
+                                        device.AgentAnswer(key: "ask", label: "Ask first"),
+                                        device.AgentAnswer(key: "deny", label: "Deny"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                    models: .some(
+                        device.Models(
+                            title: "Model",
+                            summary: "Sonnet from Anthropic",
+                            choices: [
+                                device.ModelChoice(
+                                    key: "local/sonnet",
+                                    label: "Sonnet from Anthropic",
+                                    in_use: true,
+                                ),
+                                device.ModelChoice(
+                                    key: "local/haiku",
+                                    label: "Haiku from Anthropic",
+                                ),
+                            ],
+                            can_choose: true,
+                        ),
+                    ),
+                    limit: .some(
+                        device.Limit(
+                            title: "Spend a day",
+                            summary: "No limit",
+                            today: "$0 today",
+                            note: "What it may spend a day, across the workspace.",
+                            placeholder: "Dollars",
+                            set: "Set",
+                            can_choose: true,
+                        ),
+                    ),
+                    use_model: "Use",
+                    in_use: "In use",
+                    exceptions_title: "Always allowed",
+                    stop: "Stop",
+                ),
+            ),
+        ),
+    )
+}
+
+/// Workspace settings on the Privacy & Security tab.
+scenario "workspace settings, permissions" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(device.workspace_settings, staged_ws(.permissions))
+}
+
+/// Workspace settings on the Apps & Files tab.
+scenario "workspace settings, apps" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(device.workspace_settings, staged_ws(.apps))
+}
+
+/// Workspace settings on the Emoji tab.
+scenario "workspace settings, emoji" {
+    stage(device.overlays, device.Overlays(here: "workspace-settings"))
+    stage(device.workspace_settings, staged_ws(.emoji))
+}
+
+/// The display sheet after the displays refused the layout chosen on it.
+scenario "the display sheet, a layout refused" {
+    stage(
+        device.display_sheet,
+        device.DisplaySheet(
+            open: true,
+            status: "Couldn't apply this layout: the second display is gone",
+            words: device.DisplaySheetWords(title: "Displays"),
+        ),
+    )
+}
+
+/// Logging out while two apps hold work that is not saved.
+scenario "logging out, apps holding unsaved work" {
+    stage(device.overlays, device.Overlays(here: "power-hold"))
+    stage(
+        device.power_hold,
+        device.PowerHold(
+            open: true,
+            title: "Log out?",
+            body: "Notes: 2 notes are not saved, Writer: an article is not saved. Logging out closes them.",
+            carry: "Log out anyway",
+            cancel: "Stay",
+        ),
+    )
+}

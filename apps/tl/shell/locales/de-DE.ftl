@@ -2704,3 +2704,112 @@ d-yt2eannm = Was die Wahl bedeutet
     .w-your-face-the-window-you-re = Dein Gesicht, das Fenster, in dem du bist, und dein Zeiger
 
 d-hwde6vlc = Zuletzt geändert
+
+d-qgu3tolx = Diktatkarte
+
+d-sdkno5mi = Auf das Diktat antworten
+    .doc = Gibt die Antwort `answer` der Karte für das Diktat, das sie zeigt.
+
+d-sdkno5mi-answer = Antwort
+
+d-ocnjfjmz = Arbeitsbereiche finden
+
+d-73dc2xyn = Arbeitsbereich in der Liste
+
+d-t5gr4p34 = Escape in der Suche
+    .doc = Escape in der Suche: Erst geht, was getippt wurde, und wenn nichts getippt ist, schließt sich das Blatt.
+
+d-t5gr4p34-held = Gehalten
+
+d-p6euhb64 = Anzeigen
+
+d-tl6ib3p7 = Anordnungen der Anzeigen
+
+d-vcm2ltz5 = Anordnung wählen
+    .doc = Wählt die Anordnung, die `key` nennt.
+    .w-the-displays-are-answering-a-change = Die Anzeigen antworten gerade auf eine Änderung
+
+d-vcm2ltz5-key = Anordnung
+
+d-3wlyy7h7 = Anordnung wählen~present
+
+d-3ty5st5a = Empfänger
+    .doc = Zeile oder Taste eines Empfängers: stoppt den, der gerade überträgt; wählt einen, der nach einer PIN fragen kann, zuerst, damit die PIN vor dem Verbinden getippt wird; verbindet jeden anderen.
+    .w-it-is-connecting = Er verbindet sich gerade
+
+d-3ty5st5a-receiver = Empfänger
+
+d-3ty5st5a-link = Verbindung
+
+d-3ty5st5a-choose_first = Zuerst wählen
+
+d-3ty5st5a-pin = PIN
+
+d-2f7m7sjq = Empfänger~present
+
+d-tz2xtxv5 = Mit dem gewählten Empfänger verbinden
+    .doc = Enter im PIN-Feld: verbindet den gewählten Empfänger mit dem, was getippt wurde.
+
+d-tz2xtxv5-pin = PIN
+
+d-cmpqbfnm = Leute einladen
+
+d-4eb5dfgg = Einladungsoptionen
+
+d-ko7rni2r = Einladung übergeben
+
+d-rbhtls7c = Frage zur Anzeigeänderung
+
+d-ve4masl4 = Tasten eines Kürzels
+
+d-rqxofcxt = Taste
+
+d-xogjaakx = Controller-Tasten
+
+d-v2f2twxy = Tastenkürzel
+    .w-escape = Esc
+
+## Arbeitsbereichseinstellungen
+d-esewtrwa = Die bestätigte Änderung vornehmen
+    .doc = Nimmt die Änderung vor, die die Person bestätigt hat.
+d-esewtrwa-change = Änderung
+d-esewtrwa-key = Schlüssel
+d-opnojjkh = Den Arbeitsbereich umbenennen
+    .doc = Gibt einen geänderten Namen an die Sitzung weiter, wie es das Verlassen des Felds, des Tabs oder des Blatts tut.
+d-opnojjkh-name = Name
+d-vjkuof42 = Einen Tab der Arbeitsbereichseinstellungen zeigen
+    .doc = Zeigt den Tab `tab`; der getippte Name wird zuerst weitergegeben.
+d-vjkuof42-tab = Tab
+d-vjkuof42-name = Name
+d-yqlus5ol = Arbeitsbereichseinstellungen schließen
+    .doc = Schließt das Blatt; der getippte Name wird zuerst weitergegeben.
+d-yqlus5ol-name = Name
+d-5twplann = Einen Server hinzufügen
+    .doc = Lässt den Server mit der Adresse `host` den Arbeitsbereich ebenfalls halten; eine leere Adresse fragt nichts.
+d-5twplann-host = Adresse
+d-ue2cw7y3 = Eine Rolle speichern
+    .doc = Nennt die eigene Rolle `role` (eine neue, wenn leer) `name`; ein leerer Name fragt nichts.
+d-ue2cw7y3-role = Rolle
+d-ue2cw7y3-name = Name
+d-hg7i3grm = Einen Agenten hinzufügen
+    .doc = Legt einen Agenten namens `name` an, der mit `model` plant; ohne Namen fragt ein Druck nichts.
+d-hg7i3grm-name = Name
+d-hg7i3grm-model = Modell
+d-6d2b7riy = Eine Berechtigung geben
+    .doc = Gibt `subject` die Berechtigung `permission`, so lange wie `lasts` sagt: eine bis `until` endet an `day` zur Uhrzeit `at` und wird gegeben, sobald beides gewählt ist und noch bevorsteht.
+    .w-only-the-people-who-manage-the = Nur wer die Berechtigungen des Arbeitsbereichs verwaltet, gibt sie
+    .w-choose-who-it-is-for-and = Wähle, für wen sie ist und was sie erlaubt
+    .w-pick-a-day-and-a-time = Wähle einen Tag und eine Uhrzeit in der Zukunft, an denen sie endet
+d-6d2b7riy-subject = Für wen
+d-6d2b7riy-permission = Berechtigung
+d-6d2b7riy-lasts = Dauer
+d-6d2b7riy-day = Tag
+d-6d2b7riy-at = Uhrzeit
+d-wfblw7uq = Arbeitsbereichseinstellungen
+d-rjlzca4w = Agenten
+d-orwl6a7v = Überprüfung eines Agenten
+d-utuuqoek = Berechtigung geben
+d-k7o5dub6 = Berechtigung geben
+d-d2xsqu3k = Datenzugriff
+d-rthbcda7 = Apps & Dateien
+d-otodkiuy = Emoji

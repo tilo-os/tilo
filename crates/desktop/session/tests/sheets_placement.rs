@@ -20,7 +20,6 @@ use tilo_actions::ResourceSpec;
 use tilo_compositor::{Compositor, OutputConfig, Screenshot};
 use tilo_session::{Options, Session};
 use tilo_session_core::desktop::verbs::DISPLAY_KIND;
-use tilo_sheets::SheetState as _;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 
 const WIDTH: i32 = 1000;
@@ -136,6 +135,44 @@ fn right() -> (i32, i32, i32, i32) {
     (WIDTH, 0, WIDTH, HEIGHT)
 }
 
+/// Put the display sheet up, as Super+P does.
+fn open_display_sheet(session: &mut Session) {
+    session
+        .invoke(
+            tilo_session_core::shell::DISPLAYS_RESOURCE,
+            "open-sheet",
+            &serde_json::Map::new(),
+        )
+        .expect("the display sheet opens");
+}
+
+/// Where the surface stack places the display sheet while it is up, `(x, y, w, h)` .
+fn display_sheet_place(session: &Session) -> Option<(f64, f64, f64, f64)> {
+    let overlays = session.read(tilo_session_core::shell::OVERLAYS)?;
+    let surface = overlays["stack"]
+        .as_array()?
+        .iter()
+        .find(|surface| surface["part"] == "displays")?
+        .clone();
+    let place = &surface["place"];
+    Some((
+        place["x"].as_f64()?,
+        place["y"].as_f64()?,
+        place["w"].as_f64()?,
+        place["h"].as_f64()?,
+    ))
+}
+
+/// Whether the place `(x, y, w, h)` lies on the display `(dx, dy, dw, dh)` .
+fn on_display(place: (f64, f64, f64, f64), display: (i32, i32, i32, i32)) -> bool {
+    let (x, y, w, h) = place;
+    let (dx, dy, dw, dh) = display;
+    x >= f64::from(dx)
+        && y >= f64::from(dy)
+        && x + w <= f64::from(dx + dw)
+        && y + h <= f64::from(dy + dh)
+}
+
 /// The first row under the top bar: everything below is the shell the banners and cards float over.
 fn under_bar() -> i32 {
     #[allow(
@@ -176,28 +213,15 @@ tilo_test_env::scenario! {
         let before_left = shot(&mut session, "HEADLESS-1");
         let before_right = shot(&mut session, "HEADLESS-2");
 
-        session
-            .display_sheet()
-            .expect("display sheet")
-            .presentation()
-            .open(true);
+        open_display_sheet(&mut session);
         client.pump(&mut session, |session, _| {
-            let presentation = session
-                .display_sheet()
-                .expect("display sheet")
-                .presentation();
-            presentation.place() == Some(right()) && presentation.is_open()
+            display_sheet_place(session).is_some_and(|place| on_display(place, right()))
         });
-        let sheet = session
-            .display_sheet()
-            .expect("display sheet")
-            .presentation();
-        assert_eq!(
-            sheet.place(),
-            Some(right()),
-            "the sheet covers the display in focus"
+        let place = display_sheet_place(&session).expect("the sheet is up for the person");
+        assert!(
+            on_display(place, right()),
+            "the sheet stands on the display in focus: {place:?}"
         );
-        assert!(sheet.is_open(), "and is up for the person");
         // The sheet's card stands in the middle of the display it covers.
         let (cx, cy) = (WIDTH + WIDTH / 2, HEIGHT / 2);
 
@@ -331,17 +355,9 @@ tilo_test_env::scenario! {
         );
 
         let before = shot(&mut session, "HEADLESS-1");
-        session
-            .display_sheet()
-            .expect("display sheet")
-            .presentation()
-            .open(true);
+        open_display_sheet(&mut session);
         client.pump(&mut session, |session, _| {
-            session
-                .display_sheet()
-                .expect("display sheet")
-                .presentation()
-                .is_open()
+            display_sheet_place(session).is_some()
         });
         // The sheet's card stands in the middle of the display.
         let (cx, cy) = (WIDTH / 2, HEIGHT / 2);
@@ -376,11 +392,7 @@ tilo_test_env::scenario! {
         let seen_before = client.seen.keys.clone();
         client.tap(&mut session, KEY_ESCAPE);
         client.pump(&mut session, |session, _| {
-            !session
-                .display_sheet()
-                .expect("display sheet")
-                .presentation()
-                .is_open()
+            display_sheet_place(session).is_none()
         });
         assert_eq!(
             client.seen.keys, seen_before,

@@ -208,8 +208,8 @@ pub use overlay_scrollbar::OverlayScrollbar;
 pub mod input_hint;
 pub mod shortcut_recorder;
 pub use {
-    input_hint::InputDeviceGlyph, input_hint::InputHint, input_hint::InputHintProps,
-    input_hint::LegendConventions,
+    input_hint::DeclaredInputHint, input_hint::InputDeviceGlyph, input_hint::InputHint,
+    input_hint::InputHintProps, input_hint::LegendConventions,
 };
 pub mod canvas_navigation_hint;
 pub use {canvas_navigation_hint::CanvasNavigation, canvas_navigation_hint::CanvasNavigationHint};

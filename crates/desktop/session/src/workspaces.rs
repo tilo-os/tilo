@@ -30,7 +30,6 @@ use std::rc::Rc;
 use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
 use tilo_resource::Invoke;
 use tilo_session_core::desktop::state::DesktopHandle;
-use tilo_sheets::SheetState as _;
 use tilo_startup_metrics::JOIN_FLOW_TARGET;
 use tilo_user_identity::{ListedWorkspace, WorkspaceList};
 use tilo_workspace_service::workspaces::person_list;
@@ -1374,7 +1373,7 @@ impl crate::Shared {
             if !self.directory_store.settling() {
                 // The person lands in the workspace they joined: the directory has nothing left to
                 // say.
-                state.presentation().close();
+                state.close();
             }
         }
     }

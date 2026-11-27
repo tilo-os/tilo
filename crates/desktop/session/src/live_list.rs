@@ -726,10 +726,10 @@ fn transport_resource(
 pub(crate) fn lock_media(
     rows: &tilo_workspace_service::live::LiveRows,
     services: &tilo_service::Services,
-) -> Option<tilo_sheets::lock::Media> {
+) -> Option<tilo_device_surfaces::lock::Media> {
     let (_, spec, reading) = transport_resource(rows, services)?;
     let declares = |name: &str| spec.actions.iter().any(|a| a.id == name);
-    Some(tilo_sheets::lock::Media {
+    Some(tilo_device_surfaces::lock::Media {
         title: spec.label.clone(),
         subtitle: crate::app_names::app_name(spec.app().unwrap_or_default()),
         playing: reading.as_ref().is_some_and(reads_as_playing),

@@ -6,9 +6,9 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::i18n::t;
 use tilo_actions::ResourceSpec;
 use tilo_service::Services;
-use tilo_sheets::word;
 
 use super::ProgramAsks;
 use super::kinds::{Grant, Shown};
@@ -105,7 +105,7 @@ impl ProgramNotices {
         for grant in self.asks.take_granted() {
             let (title, body) = grant.words();
             let mut notice = Notice::new(grant.app_label.clone(), 1, title, body)
-                .choosing(vec![(TAKE_BACK.to_owned(), word("portal-revoke"))]);
+                .choosing(vec![(TAKE_BACK.to_owned(), t("portal-revoke"))]);
             notice.tag = format!("{GRANTED}{}:{}", grant.app_id, grant.device);
             notices.show(&notice);
             self.granted.borrow_mut().insert(notice.tag, grant);

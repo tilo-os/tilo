@@ -1,12 +1,9 @@
 //! The lock screen's state, published as the session's own resource: the clock, what the device
 //! says about itself, what plays, and the answer to the last password.
-//! The lock screen is a process of its own, so nothing here crosses an `Rc` between the two: the
-//! session keeps the state, publishes it as [`LOCK`], and the app reads it and invokes its actions
-//! as any app reaches a service. The password is the screen's until the person asks to unlock: it
-//! is typed into the screen's zeroizing field, and [`LockEffect::Unlock`] hands the session what
-//! was typed, which checks it off the loop and publishes what came of it.
-//! The screen keeps two things of its own and fills them in as it shows them: whether Caps Lock is
-//! on (only its own typing can tell) and whether it draws its touch keyboard.
+//! The session keeps the state and publishes it as [`LOCK`]; the lock screen's view reads it and
+//! asks its actions, as a tool or an agent here does. What is typed goes to the session as it is
+//! typed ([`LockEffect::TypePassword`]) and is kept zeroizing; [`LockEffect::Unlock`] checks it off
+//! the loop, and the reading says what came of it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -14,9 +11,9 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
+use tilo_device_surfaces::lock::{Lock as Shown, LockEffect, Media};
 use tilo_resource::LiveRow;
 use tilo_service::{Service, Started, decode, offer, reading};
-use tilo_sheets::lock::{LockEffect, Media, Shown, no_password};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::MEDIA;
@@ -30,7 +27,7 @@ pub const LOCK: &str = "lock";
 #[row(kind = "lock.screen", label = "Lock screen", effects = LockEffect)]
 pub(crate) struct LockScreen;
 
-/// How long the screen is given to dissolve once the password unlocked it: leaving is an animation,
+/// How long the screen is given to leave once the password unlocked it: leaving is an animation,
 /// and an animation never holds a session locked.
 const DISSOLVE_LIMIT: Duration = Duration::from_secs(1);
 
@@ -48,10 +45,8 @@ pub struct Lock {
     asked: Rc<RefCell<Vec<LockEffect>>>,
     /// The password was accepted, and when the screen started leaving.
     dissolving: Rc<Cell<Option<ui::time::Instant>>>,
-    /// The screen has finished dissolving.
+    /// The screen has finished leaving.
     gone: Rc<Cell<bool>>,
-    /// The screen was told it may go: it is asked once, not every frame.
-    told: Rc<Cell<bool>>,
 }
 
 impl Lock {
@@ -85,7 +80,6 @@ impl Lock {
         }
         self.dissolving.set(None);
         self.gone.set(false);
-        self.told.set(false);
         self.show(Shown {
             error: None,
             checking: false,
@@ -94,11 +88,10 @@ impl Lock {
         });
     }
 
-    /// The password was accepted: the screen dissolves and says when it is gone with
-    /// [`LockEffect::Dissolved`].
+    /// The password was accepted: the screen leaves, and says when it is gone with
+    /// [`Lock::left`].
     pub fn unlocked(&self) {
         self.gone.set(false);
-        self.told.set(false);
         self.dissolving.set(Some(ui::time::now()));
         self.show(Shown {
             error: None,
@@ -106,6 +99,13 @@ impl Lock {
             unlocking: true,
             ..self.shown()
         });
+    }
+
+    /// The screen has finished leaving.
+    pub(crate) fn left(&self) {
+        if self.dissolving.get().is_some() {
+            self.gone.set(true);
+        }
     }
 
     /// Whether the lock may be lifted now: the screen finished leaving, or it was given long enough
@@ -128,14 +128,14 @@ impl Lock {
     }
 
     /// What the screen asked of the session beyond unlocking — the next keyboard layout, a power
-    /// action, the screen leaving — oldest first.
+    /// action, the transport — oldest first.
     pub fn take_asked(&self) -> Vec<LockEffect> {
         std::mem::take(&mut *self.asked.borrow_mut())
     }
 
     /// Take in what the screen asked: the password it typed, or the attempt to unlock with what is
-    /// in its field. The lock screen's app asks through the resource and the session's own view
-    /// through its channel; both land here, so both are checked the same way.
+    /// in its field. The lock screen's view and a tool here both ask through the resource, so both land
+    /// here and are checked the same way.
     pub(crate) fn take_in(&self, effect: &LockEffect) {
         match effect {
             LockEffect::TypePassword { password } => {
@@ -157,7 +157,6 @@ impl Lock {
                     ..self.shown()
                 });
             }
-            LockEffect::Dissolved => self.gone.set(true),
             _ => {}
         }
         self.asked.borrow_mut().push(effect.clone());
@@ -180,12 +179,31 @@ impl LockService {
     }
 }
 
+/// The lock screen's resource, offering what the screen asks.
+pub(crate) fn resource() -> ResourceSpec {
+    offer::<LockEffect>(
+        LiveRow::typed::<LockScreen>(LOCK, crate::i18n::t("session-lock-screen")).into_resource(),
+    )
+}
+
+/// What the screen says when there is no password to unlock with.
+pub(crate) fn no_password() -> String {
+    crate::i18n::t("lock-no-password")
+}
+
+/// What the screen says when the password did not unlock.
+pub fn wrong_password() -> String {
+    crate::i18n::t("lock-wrong-password")
+}
+
+/// What the screen says when the password could not be checked.
+pub(crate) fn unavailable() -> String {
+    crate::i18n::t("lock-unavailable")
+}
+
 impl Service for LockService {
     fn resources(&self) -> Vec<ResourceSpec> {
-        vec![offer::<LockEffect>(
-            LiveRow::typed::<LockScreen>(LOCK, crate::i18n::t("session-lock-screen"))
-                .into_resource(),
-        )]
+        vec![resource()]
     }
 
     fn read(&self, resource: &str) -> Option<Value> {

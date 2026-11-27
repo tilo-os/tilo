@@ -132,3 +132,56 @@ view power_sheet() {
         }
     }
 }
+
+/// The question a risky display change asks: keep it, put the previous layout back, or keep it
+/// and stop asking about the tool that made it. It stands on every display at once, so it is seen
+/// even when the change blanked one of them, and over everything the person had open. Keep has
+/// the keyboard (Enter keeps), Escape reverts, and running out of time reverts. The words are the
+/// session's, in the person's language, and so is the countdown; each answer is the question's
+/// own action (`desktop:display-confirm`), and keeping is the person's to give.
+view display_confirm_sheet() {
+    let q = device.display_confirm
+    if q.open {
+        ui.ModalDialog(
+            title: q.title,
+            icon: .monitor,
+            description: q.description,
+            open: true,
+            primary: q.keep,
+            secondary: q.revert,
+            tertiary: q.trust,
+            primary_enabled: not q.answering,
+        ) {
+            on act_primary: device.keep(q)
+            on act_secondary: device.revert(q)
+            on act_tertiary: device.keep_and_trust(q)
+            on dismiss: device.revert(q)
+            ui.Text(q.status, role: .caption, secondary: true)
+        }
+    }
+}
+
+/// The question logging out or shutting down asks while an app holds work that is not saved: what
+/// is about to happen, the apps that would lose work in their own words, and the two answers. It
+/// stands over everything the person had open. Losing unsaved work is not something Enter
+/// presses, so the way out is the safe answer; Escape stays. The words are the session's, and
+/// each answer is the question's own action (`desktop:power-hold`).
+view power_hold_sheet() {
+    let q = device.power_hold
+    if q.open {
+        ui.ModalDialog(
+            title: q.title,
+            icon: .power,
+            description: q.body,
+            open: true,
+            primary: q.carry,
+            secondary: q.cancel,
+            destructive: true,
+        ) {
+            on act_primary: device.carry(q)
+            on act_secondary: device.cancel(q)
+            on dismiss: device.cancel(q)
+            ui.Text(q.body)
+        }
+    }
+}

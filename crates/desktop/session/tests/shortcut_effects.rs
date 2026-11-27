@@ -28,7 +28,6 @@ use tilo_desktop_model::{
 use tilo_session::shell::state::WINDOW_MENU;
 use tilo_session::{Options, Session, SessionConfig};
 use tilo_session_core::desktop::verbs::{CHROME_RESOURCE, SEARCH_RESOURCE};
-use tilo_sheets::SheetState as _;
 use ui::shortcut_table::{KeyChord, ShortcutAction, ShortcutConfig, ShortcutHome, fixed_shortcut};
 
 /// One display's refresh: how often the session asks its clients for their next frame.
@@ -257,8 +256,8 @@ fn type_at_the_seat(session: &mut Session, text: &str) {
 
 fn guide_up(session: &Session) -> bool {
     session
-        .shortcut_guide()
-        .is_some_and(|state| state.presentation().is_open())
+        .read("desktop:shortcut-guide")
+        .is_some_and(|guide| guide["open"] == true)
 }
 
 /// Every app the shell shows a window of, or holds a window for while its app arrives.

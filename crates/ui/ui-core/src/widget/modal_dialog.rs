@@ -1834,11 +1834,13 @@ impl Widget for ModalDialog<dyn Widget> {
             .map(|header| header.as_mut().build_layout(taffy, theme, node_map));
         self.header_node = header_node;
         let dialog = self.test_id.clone();
+        let leads = self.default_slot();
         self.keys = self
             .slots_in_focus_order()
             .into_iter()
-            .map(|slot| {
-                FooterKey::new(
+            .map(|slot| FooterKey {
+                leads: Some(slot) == leads,
+                ..FooterKey::new(
                     slot,
                     self.slot_action(slot),
                     dialog.as_deref(),

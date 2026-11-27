@@ -39,6 +39,7 @@ use std::time::Duration;
 use tilo_action_policy::agent_answers::Preset;
 use tilo_action_types::Lifetime;
 
+use crate::i18n::{t, words};
 use peer_facts::PeerFacts;
 use serde::{Deserialize, Serialize};
 use tilo_actions::remote::{
@@ -52,7 +53,6 @@ use tilo_lock::MutexRecover as _;
 use tilo_mcp::session_api::{Consent, Hello};
 use tilo_service::{Answer, AskSender, Asked, Question, Wake};
 use tilo_session_core::desktop::state::DesktopHandle;
-use tilo_sheets::{word, words};
 
 use crate::Shared;
 use crate::agent_sessions::{AgentSessions, Doing};
@@ -758,12 +758,12 @@ impl Loop {
         members: &Members<'_>,
     ) -> Consent {
         let Some(choice) = answer.and_then(|answer| answer.choice) else {
-            return Consent::Refuse(word("mcp-server-declined"));
+            return Consent::Refuse(t("mcp-server-declined"));
         };
         let preset = match &waiting.menu {
             Menu::Presets(presets) => match presets.get(choice).copied() {
                 Some(preset) => Some(preset),
-                None => return Consent::Refuse(word("mcp-server-declined")),
+                None => return Consent::Refuse(t("mcp-server-declined")),
             },
             Menu::Times => None,
         };
@@ -772,7 +772,7 @@ impl Loop {
             Menu::Presets(_) => Some(Lifetime::Session),
         };
         let Some(remembered) = remembered else {
-            return Consent::Refuse(word("mcp-server-declined"));
+            return Consent::Refuse(t("mcp-server-declined"));
         };
         let consent = as_member(
             members,
@@ -2525,7 +2525,7 @@ fn serve_admitted(
         Some(first),
         || {
             let Some([workspace, person, member, name]) = starting.lock_recover().take() else {
-                return Err(word("mcp-server-not-started"));
+                return Err(t("mcp-server-not-started"));
             };
             let host = Host::new(Some(Arc::clone(broker)), Arc::clone(session))
                 .with_session_actions(session.actions())
@@ -2538,7 +2538,7 @@ fn serve_admitted(
                 .and_then(|keys| AgentSigner::grant(keys, &workspace, (&member, &name), &person))
                 .map_err(|why| {
                     tracing::warn!(%workspace, agent = %name, %why, "MCP server: the agent has no key of its own here");
-                    format!("{}: {why}", word("mcp-server-not-started"))
+                    format!("{}: {why}", t("mcp-server-not-started"))
                 })?;
             sessions.certified(&agent_session);
             Ok((
@@ -2631,13 +2631,13 @@ fn ask(
         match decided.try_recv() {
             Ok(consent) => return consent,
             Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                return Consent::Refuse(word("mcp-server-withdrawn"));
+                return Consent::Refuse(t("mcp-server-withdrawn"));
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
         }
         if !connected() {
             // Dropping `decided` withdraws the question.
-            return Consent::Refuse(word("mcp-server-withdrawn"));
+            return Consent::Refuse(t("mcp-server-withdrawn"));
         }
         std::thread::sleep(ASK_EVERY);
     }

@@ -263,7 +263,7 @@ pub(crate) struct Shared {
     /// Workspace settings, the questions the session asks for apps and
     /// services, and the one deleting a workspace asks, by their mounts.
     #[cfg(target_os = "linux")]
-    pub(crate) workspace_settings: Option<tilo_sheets::workspace_settings::WorkspaceSettingsState>,
+    pub(crate) workspace_settings: Option<crate::workspace_settings::WorkspaceSettingsState>,
     /// The shell's revision and the workspace state's, as workspace settings
     /// was last fed at: its panes are rebuilt when either changed under it.
     pub(crate) ws_settings_fed: Cell<Option<(u64, u64)>>,
@@ -275,16 +275,8 @@ pub(crate) struct Shared {
     /// changes through Chat's record of the workspace.
     #[cfg(target_os = "linux")]
     pub(crate) workspace_tabs: crate::workspace_settings::WorkspaceTabs,
-    /// The question about a display change, which stands on every display
-    /// at once so it is seen even when the change blanked one of them.
-    #[cfg(target_os = "linux")]
-    pub(crate) display_confirm: Option<tilo_sheets::display_confirm::ConfirmState>,
-    /// The question logging out or shutting down asks while an app holds
-    /// work that is not saved, and what the person asked for until they
-    /// answer it.
-    #[cfg(target_os = "linux")]
-    pub(crate) power_hold: Option<tilo_sheets::power_hold::PowerHoldState>,
-    /// Which power effect waits for the answer above.
+    /// The question logging out or shutting down asks while an app holds work that is not saved,
+    /// and which power effect waits for the person's answer.
     #[cfg(target_os = "linux")]
     pub(crate) power_asking: crate::power_hold::Hold,
     /// The machine's power service, when this session runs its own: what apps hold back logging
@@ -293,11 +285,11 @@ pub(crate) struct Shared {
     pub(crate) power: Option<tilo_session_power::PowerLink>,
     /// The workspaces this computer may join or open.
     #[cfg(target_os = "linux")]
-    pub(crate) directory: Option<tilo_sheets::directory::DirectoryState>,
+    pub(crate) directory: Option<Rc<crate::directory::Sheet>>,
     /// Inviting people: the sheet a link into the workspace in front is made
     /// from, and what it made in this opening.
-    pub(crate) invite: Option<tilo_sheets::invite::InviteState>,
-    pub(crate) inviting: crate::invite::Invite,
+    pub(crate) invite: Option<Rc<crate::invite::Sheet>>,
+    pub(crate) inviting: Rc<crate::invite::Invite>,
     /// The question deleting a workspace asks the person, and the workspace it is about, until
     /// they answer it.
     pub(crate) delete_workspace_ask:
@@ -517,8 +509,6 @@ pub(crate) struct Shared {
     /// Whether a sheet of the session's stands over the desktop: it takes the keys of its own,
     /// and the shell's controls stay behind it.
     pub(crate) sheet_up: Rc<Cell<bool>>,
-    /// The sheets whose being drawn sets [`Self::sheet_up`]: the modal ones and the guide.
-    pub(crate) sheets: Vec<tilo_sheets::Presentation>,
     /// The questions about the person's apps: whether to add a program they
     /// downloaded to their apps, and whether to uninstall one.
     #[cfg(target_os = "linux")]
@@ -613,20 +603,9 @@ pub struct Session {
     /// Checking the passwords the lock screen was given.
     #[cfg(target_os = "linux")]
     pub(crate) unlocking: crate::platform::session::Unlocking,
-    /// How many times the session started the lock screen's app for the
-    /// lock in force: a screen that keeps going is not staying up at all,
-    /// and the session draws the lock itself from then on.
+    /// The lock screen, over every display while the session is locked.
     #[cfg(target_os = "linux")]
-    pub(crate) lock_starts: u32,
-    /// The lock drawn in this process, for the locks the lock screen's app
-    /// cannot show.
-    #[cfg(target_os = "linux")]
-    pub(crate) lock_view: Option<crate::lock_screen::LockView>,
-    /// What shows the lock in force: the lock screen's app, or, when that app
-    /// cannot show it, [`Session::lock_view`] — nothing but this process then
-    /// draws and unlocks it.
-    #[cfg(target_os = "linux")]
-    pub(crate) lock_shown: crate::lock_screen::LockShown,
+    pub(crate) lock_layer: Rc<RefCell<crate::lock_screen::LockLayer>>,
     /// The login's lock record: the state this session ends in is published
     /// to it, and a session that ends without doing so comes back locked.
     #[cfg(target_os = "linux")]

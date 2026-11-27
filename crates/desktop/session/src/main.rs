@@ -1218,12 +1218,6 @@ fn device_options(
         } else {
             tilo_session::no_session_actions
         },
-        // The lock screen, the on-screen keyboard and quick settings are the
-        // session's own apps: the screen is started when the session locks,
-        // the keyboard whenever the person may want it, under the hands they
-        // type with, and quick settings for the session's life, shown while
-        // the stack has its popover up.
-        surfaces: surfaces(),
         user: tilo_session::unlock::login_user(),
         verifier: tilo_session::unlock::installed(),
         state: tilo_paths::state_dir(),
@@ -1232,28 +1226,6 @@ fn device_options(
         vpn: owned.then(Vpn::machine),
         ..Options::default()
     }
-}
-
-/// The surface apps the session starts itself: its lock screen, which runs when the session
-/// locks; a machine without one loses that surface, never the session. The on-screen keyboard is
-/// a view the session runs itself ([`tilo_session::keyboard`]).
-#[cfg(target_os = "linux")]
-fn surfaces() -> Vec<tilo_session::surfaces::Surface> {
-    lock_screen()
-}
-
-/// The lock screen, when one is installed: the app whose window asks the compositor for the
-/// session's lock, drawn on every output and given every input while the session is locked.
-#[cfg(target_os = "linux")]
-fn lock_screen() -> Vec<tilo_session::surfaces::Surface> {
-    let program = match tilo_session::surfaces::program_path("tilo-lock-screen") {
-        Ok(program) => program,
-        Err(error) => {
-            eprintln!("tilo-session: no lock screen: {error}");
-            return Vec::new();
-        }
-    };
-    vec![tilo_session::surfaces::Surface::new("lock", program).lock()]
 }
 
 /// `program` started with `rest` on `environment` 's displays and on the session's bus, when it

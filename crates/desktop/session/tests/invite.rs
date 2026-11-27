@@ -14,15 +14,12 @@
 use std::time::{Duration, SystemTime};
 
 use ed25519_dalek::SigningKey;
-use tilo_app_test_host::TestApp;
 use tilo_compositor::InputEvent;
 use tilo_desktop_model::WorkspaceId;
 use tilo_network_actor::DeviceIdentity;
 use tilo_peer_state::join::Role;
 use tilo_peer_state::owner::{self, DeviceWorkspaces};
 use tilo_session::Session;
-use tilo_sheets::SheetState as _;
-use tilo_sheets::invite::InviteApp;
 use tilo_ui_base::a11y::Action as A11yAction;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 
@@ -133,25 +130,80 @@ fn press(session: &mut Session, (x, y, width, height): (f64, f64, f64, f64)) {
     }
 }
 
+/// The invite sheet as the session publishes it (`desktop:invite-sheet`): what the shell draws.
+#[derive(Debug, serde::Deserialize)]
+struct Sheet {
+    open: bool,
+    may_invite: bool,
+    roles: Vec<Part>,
+    shown: Option<Link>,
+    pending: Vec<serde_json::Value>,
+    note: Option<Note>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Part {
+    label: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Link {
+    link: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Note {
+    text: String,
+}
+
+fn sheet(session: &Session) -> Sheet {
+    let reading = session
+        .read("desktop:invite-sheet")
+        .expect("the session publishes the invite sheet");
+    serde_json::from_value(reading).expect("the invite sheet reads as published")
+}
+
 /// The invitations the invite sheet lists for the workspace in front, once there are `count`.
 fn invitations_on_the_sheet(session: &mut Session, count: usize) -> usize {
     let mut listed = 0;
     crate::common::until(session, "the sheet lists the links made", |session| {
-        listed = session
-            .invite_sheet()
-            .map_or(0, |state| state.invite().pending.len());
+        listed = sheet(session).pending.len();
         listed == count
     });
     listed
 }
 
-/// Decode pixels painted by the invitation sheet on its screen, using the same
-/// detector as Camera. The decoder returns the QR payload and version.
-fn scanned(app: &mut TestApp<InviteApp>) -> Result<(Vec<u8>, usize), String> {
-    app.settle();
-    let harness = app.harness();
-    let (width, height) = harness.device_size();
-    let rgba = image::RgbaImage::from_raw(width, height, harness.render_rgba())
+/// Press the control of the sheet the shell draws that assistive technology names `label`, as a
+/// person does: a button, or one of a chooser's segments. `false` when the sheet shows none.
+fn press_named(session: &mut Session, label: &str) -> bool {
+    let found = session
+        .a11y_windows()
+        .into_iter()
+        .find_map(|(place, _, tree)| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| {
+                    matches!(
+                        node.role(),
+                        ui::accesskit::Role::Button | ui::accesskit::Role::RadioButton
+                    ) && node.label() == Some(label)
+                })
+                .map(|(id, _)| (place, *id))
+        });
+    let Some((place, node)) = found else {
+        return false;
+    };
+    assert!(session.a11y_perform(place, node, &A11yAction::Activate));
+    settle(session);
+    true
+}
+
+/// Decode the pixels the session shows on its display, using the same detector as Camera. The
+/// decoder returns the QR payload and version.
+fn scanned(session: &mut Session, name: &str) -> Result<(Vec<u8>, usize), String> {
+    settle(session);
+    let shot = crate::common::shot(session, name);
+    let rgba = image::RgbaImage::from_raw(shot.width, shot.height, shot.rgba)
         .ok_or("the screen did not paint")?;
     let mut prepared =
         rqrr::PreparedImage::prepare(image::DynamicImage::ImageRgba8(rgba).to_luma8());
@@ -169,7 +221,6 @@ fn scanned(app: &mut TestApp<InviteApp>) -> Result<(Vec<u8>, usize), String> {
 /// test does before it can make a link.
 struct Hosted {
     session: crate::common::held::Hosted,
-    state: tilo_sheets::invite::InviteState,
     /// This computer's person, by their key.
     person: [u8; 32],
     workspace: WorkspaceId,
@@ -213,15 +264,16 @@ fn hosted(home: &mut tilo_test_env::TestHome) -> Hosted {
     });
     press(&mut session, place.expect("the bar's Invite"));
     settle(&mut session);
-    let sheet = session
-        .invite_sheet()
-        .expect("the session hosts the invite sheet")
-        .clone();
     assert!(
-        sheet.presentation().is_open(),
+        sheet(&session).open,
         "the bar's Invite puts the invite sheet up"
     );
-    assert!(sheet.invite().may_invite, "the person may invite here");
+    crate::common::until(
+        &mut session,
+        "the shell draws the invite sheet",
+        |session| session.shell_control("Create link").is_some(),
+    );
+    assert!(sheet(&session).may_invite, "the person may invite here");
     let workspace = session
         .handle()
         .read(|tree| {
@@ -231,46 +283,29 @@ fn hosted(home: &mut tilo_test_env::TestHome) -> Hosted {
         .expect("the workspace the session made");
     Hosted {
         session,
-        state: sheet,
         person,
         workspace,
     }
 }
 
-/// The sheet for `state` , drawn on a screen.
-fn sheet_app(state: &tilo_sheets::invite::InviteState) -> TestApp<InviteApp> {
-    let mut app = TestApp::<InviteApp>::for_person_with_lent("person", state.clone())
-        .expect("the sheet draws");
-    app.harness()
-        .resize((WIDTH as u32, HEIGHT as u32))
-        .expect("a screen");
-    app.settle();
-    app
-}
-
 /// Press the sheet's create button, and answer with the link it shows once the session has it: a
 /// short link is shown when its site has kept it.
-fn press_create(app: &mut TestApp<InviteApp>, session: &mut Session) -> String {
-    app.harness()
-        .perform_named("invite-create", &A11yAction::Activate)
-        .expect("the create button is pressed");
-    app.settle();
-    settle(session);
+fn press_create(session: &mut Session) -> String {
+    assert!(
+        press_named(session, "Create link") || press_named(session, "Create another link"),
+        "the sheet offers to make a link: {:?}",
+        session.accessible_labels()
+    );
     let mut link = String::new();
     let mut note = None;
     let made = crate::common::reached(session, |session| {
-        let invite = session
-            .invite_sheet()
-            .map(tilo_sheets::invite::InviteState::invite);
+        let invite = sheet(session);
         link = invite
+            .shown
             .as_ref()
-            .and_then(|invite| invite.created.as_ref())
-            .map(|created| created.link.clone())
+            .map(|shown| shown.link.clone())
             .unwrap_or_default();
-        note = invite
-            .as_ref()
-            .and_then(|invite| invite.note.as_ref())
-            .map(|note| note.text.clone());
+        note = invite.note.map(|note| note.text);
         !link.is_empty()
     });
     assert!(
@@ -298,7 +333,6 @@ fn a_link_the_sheet_makes_admits_a_second_persons_device() {
     home.env().set(settings_store::relay::ENV, "none");
     let Hosted {
         mut session,
-        state,
         person,
         workspace,
     } = hosted(&mut home);
@@ -306,8 +340,7 @@ fn a_link_the_sheet_makes_admits_a_second_persons_device() {
 
     // They make a link at the part the sheet opens on: the sheet asks, the session makes it through
     // the shell, and the sheet shows the link back.
-    let mut app = sheet_app(&state);
-    let link = press_create(&mut app, &mut session);
+    let link = press_create(&mut session);
     let locator = tilo_workspace_join::native::InvitationLink::parse(&link)
         .unwrap_or_else(|| panic!("the link names the invitation its workspace keeps: {link:?}"));
     assert_eq!(locator.reference.workspace, workspace);
@@ -316,49 +349,34 @@ fn a_link_the_sheet_makes_admits_a_second_persons_device() {
         1,
         "the link is the workspace's invitation the person made"
     );
-    crate::common::app_shot(&mut app, "invite-sheet");
 
     // The link is shown as a code to scan: a scanner reads back exactly what the person hands over.
-    let made = session
-        .invite_sheet()
-        .and_then(|state| state.invite().created)
-        .expect("the link the sheet made");
     assert_eq!(
-        scanned(&mut app).map(|(read, _)| read),
-        Ok(made.link.clone().into_bytes()),
-        "the code is the link, read back out of the QR the sheet draws"
+        scanned(&mut session, "invite-sheet").map(|(read, _)| read),
+        Ok(link.clone().into_bytes()),
+        "the code is the link, read back out of the QR the shell draws"
     );
     // Every part the sheet offers makes a link of its own, and every link's code is that link the
     // same way.
-    let mut shown = made.link;
-    for part in 0..state.invite().roles.len() {
-        app.harness()
-            .perform_named(
-                &format!("invite-role:segment:{part}"),
-                &A11yAction::Activate,
-            )
-            .expect("the part's chip is pressed");
-        app.settle();
-        app.harness()
-            .perform_named("invite-create", &A11yAction::Activate)
-            .expect("the create button is pressed");
-        app.settle();
+    let mut shown = link.clone();
+    for part in sheet(&session).roles {
+        assert!(
+            press_named(&mut session, &part.label),
+            "the sheet offers the part {:?}",
+            part.label
+        );
+        let made = press_create(&mut session);
         // The link is signed off the loop and shows once it landed.
         crate::common::until(&mut session, "the sheet shows the part's link", |session| {
-            session
-                .invite_sheet()
-                .and_then(|state| state.invite().created)
-                .is_some_and(|made| made.link != shown)
+            sheet(session).shown.is_some_and(|made| made.link != shown)
         });
-        let made = session
-            .invite_sheet()
-            .and_then(|state| state.invite().created)
-            .expect("a link for the part");
-        shown.clone_from(&made.link);
+        let made = sheet(&session).shown.map_or(made, |made| made.link);
+        shown.clone_from(&made);
         assert_eq!(
-            scanned(&mut app).map(|(read, _)| read),
-            Ok(made.link.clone().into_bytes()),
-            "the code of a link at part {part} is its link, read back"
+            scanned(&mut session, "invite-sheet-part").map(|(read, _)| read),
+            Ok(made.into_bytes()),
+            "the code of a link at part {:?} is its link, read back",
+            part.label
         );
     }
 
@@ -441,25 +459,37 @@ fn a_native_invitation_scans_from_the_sheet_and_admits_over_iroh() {
     home.env().set(settings_store::relay::ENV, "none");
     let Hosted {
         mut session,
-        state,
         workspace,
         ..
     } = hosted(&mut home);
-    let mut app = sheet_app(&state);
-    let link = press_create(&mut app, &mut session);
+    let link = press_create(&mut session);
     let locator = tilo_workspace_join::native::InvitationLink::parse(&link)
         .expect("a compact native invitation");
     assert_eq!(locator.reference.workspace, workspace);
     assert_eq!(invitations_on_the_sheet(&mut session, 1), 1);
-    crate::common::app_shot(&mut app, "invite-sheet-native");
+    // The code reads in either appearance the person chooses, as Settings sets it.
     let mut read = String::new();
-    for theme in [
-        tilo_ui_base::theme::Theme::light(),
-        tilo_ui_base::theme::Theme::dark(),
-    ] {
-        app.harness().set_theme(theme);
-        let (bytes, _) = scanned(&mut app).expect("Camera can read the painted QR");
-        assert_eq!(bytes, link.as_bytes());
+    for mode in ["light", "dark"] {
+        let arguments = serde_json::json!({ "value": mode })
+            .as_object()
+            .expect("an object")
+            .clone();
+        session
+            .invoke(
+                "settings/appearance",
+                &settings_store::workspace::verb("mode"),
+                &arguments,
+            )
+            .unwrap_or_else(|error| panic!("the appearance turns {mode}: {error:?}"));
+        crate::common::until(&mut session, "the appearance to turn", |session| {
+            session
+                .read("settings/appearance")
+                .and_then(|section| section.get("mode").cloned())
+                == Some(serde_json::json!(mode))
+        });
+        let (bytes, _) = scanned(&mut session, &format!("invite-sheet-native-{mode}"))
+            .expect("Camera can read the painted QR");
+        assert_eq!(bytes, link.as_bytes(), "the code reads in {mode}");
         read = String::from_utf8(bytes).expect("the QR carries a link");
     }
 

@@ -58,21 +58,28 @@ class ComponentManifestPolicyTests(unittest.TestCase):
                       "\n".join(check.audit(root)))
 
     def test_session_surface_programs_are_shipped_beside_the_session(self):
-        with self.subTest(phase='a surface app no component ships fails at its call site'):
+        # A session that starts a program of its own from beside itself, at this call site.
+        started = mock.patch.object(check, "session_programs", return_value=(
+            [("crates/desktop/session/src/main.rs", 7, "tilo-probe")], []))
+        fonts = '{ from = "/usr/share/fonts/tilo/", to = "/usr/share/fonts/tilo/", tree = true, layer = "direct" },\n'
+        with self.subTest(phase='a surface app no component ships fails at its call site'), started:
             root = self.fixture()
-            self.edit(root / "os/components.toml",
-                      '  { from = "tilo-lock-screen", to = "/usr/bin/tilo-lock-screen", mode = "0755" },\n', "")
             errors = "\n".join(check.audit(root))
-            self.assertIn("crates/desktop/session/src/main.rs:", errors)
-            self.assertIn("starts 'tilo-lock-screen' beside itself", errors)
-            self.assertIn('to = "/usr/bin/tilo-lock-screen"', errors)
-        with self.subTest(phase='a surface app installed where the session does not look fails'):
+            self.assertIn("crates/desktop/session/src/main.rs:7", errors)
+            self.assertIn("starts 'tilo-probe' beside itself", errors)
+            self.assertIn('to = "/usr/bin/tilo-probe"', errors)
+        with self.subTest(phase='a surface app installed beside the session passes'), started:
             root = self.fixture()
-            self.edit(root / "os/components.toml", '{ from = "tilo-lock-screen", to = "/usr/bin/tilo-lock-screen"',
-                      '{ from = "tilo-lock-screen", to = "/usr/libexec/tilo-lock-screen"')
+            self.edit(root / "os/components.toml", fonts,
+                      fonts + '  { from = "tilo-probe", to = "/usr/bin/tilo-probe", mode = "0755" },\n')
+            self.assertNotIn("tilo-probe", "\n".join(check.audit(root)))
+        with self.subTest(phase='a surface app installed where the session does not look fails'), started:
+            root = self.fixture()
+            self.edit(root / "os/components.toml", fonts,
+                      fonts + '  { from = "tilo-probe", to = "/usr/libexec/tilo-probe", mode = "0755" },\n')
             errors = "\n".join(check.audit(root))
-            self.assertIn("starts 'tilo-lock-screen' beside itself, but no component installs it there", errors)
-            self.assertIn("/usr/libexec/tilo-lock-screen", errors)
+            self.assertIn("starts 'tilo-probe' beside itself, but no component installs it there", errors)
+            self.assertIn("/usr/libexec/tilo-probe", errors)
 
     def test_session_surface_programs_are_read_from_literals_and_constants(self):
         temporary = tempfile.TemporaryDirectory()
@@ -465,7 +472,6 @@ class InstallerTests(unittest.TestCase):
             self.assertIn("tilo-session/dev-overrides", features)
             self.assertEqual(set(bins), {"tilo-runtime", "tilo-vm",
                                          "tilo-test-registry", "tilo-session",
-                                         "tilo-lock-screen",
                                          "tilo-secret-service", "tilolang-process"})
             _, _, production_features = installer.cargo_plan(dev, False)
             self.assertFalse([feature for feature in production_features

@@ -170,6 +170,28 @@ const DEVICE_ROOTS: &[(&str, &str, &str)] = &[
     ("said", "Said", "session:notice"),
     ("overlays", "Overlays", "desktop:overlays"),
     ("power_menu", "PowerMenu", "desktop:power-menu"),
+    (
+        "display_confirm",
+        "DisplayConfirm",
+        "desktop:display-confirm",
+    ),
+    ("power_hold", "PowerHold", "desktop:power-hold"),
+    // The lock screen, which only the session's own lock view reads.
+    ("lock", "Lock", "lock"),
+    (
+        "workspace_settings",
+        "WorkspaceSettings",
+        "desktop:workspace-settings",
+    ),
+    ("display_sheet", "DisplaySheet", "desktop:display-sheet"),
+    ("dictation_card", "DictationCard", "desktop:dictation"),
+    (
+        "workspace_directory",
+        "WorkspaceDirectory",
+        "desktop:workspace-directory",
+    ),
+    ("invite_sheet", "InviteSheet", "desktop:invite-sheet"),
+    ("shortcut_guide", "ShortcutGuide", "desktop:shortcut-guide"),
     ("people", "People", "session:people"),
     ("shares", "Shares", "session:window-share"),
     ("invite", "Invite", "session:invite"),

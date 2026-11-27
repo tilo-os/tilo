@@ -1,33 +1,55 @@
-//! "Keep this display change?" on its sheet, whatever opened the question.
+//! "Keep these display settings?" on every display, whatever opened the question.
 //!
 //! A display change can leave the person unable to see or reach their screen.
 //! Two places stage one: a layout tool on the privileged display socket,
 //! whose risky change waits inside the compositor ([`DisplayEvent::Confirm`]),
 //! and Settings, whose change waits in its settings
 //! ([`DisplayTransaction`](settings_store::hardware::DisplayTransaction)).
-//! Both are one question here, on the sheet
-//! of [`tilo_sheets::display_confirm`]: one state, one question, one place that
-//! answers it. The question stands on every display that is on, so it is
-//! seen even when the change blanked another one, and the countdown is read
-//! again on every settle pass: nothing counts down on a timer of its own.
+//! Both are one question here: one state, one question, one place that
+//! answers it. The session publishes it as `desktop:display-confirm`, its words
+//! in the person's language and its answers as actions, and the shell draws it
+//! on every display that is on, so it is seen even when the change blanked
+//! another one. The countdown is read again whenever the reading is: nothing
+//! counts down on a timer of its own, and the service wakes the loop for the
+//! next second.
 //!
 //! An answer goes back where the change waits: the compositor keeps or
 //! reverts the tool's change, and the settings transaction is asked to
 //! confirm or revert itself, the same path Settings' own Keep and Revert
-//! take.
+//! take. Keeping is the person's answer (`attended`): whoever acts for them is
+//! asked first. Reverting is safe for anyone.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
+use serde_json::{Map, Value};
 use settings_store::display_tools::{DisplayTool, TrustedDisplayTools};
+use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
 use tilo_compositor::{Compositor, DisplayEvent};
+use tilo_service::{Service, Started, decode, offer, reading};
+use tilo_session_core::desktop::overlays::{Overlays, Part};
 
-use tilo_sheets::SheetState as _;
-use tilo_sheets::display_confirm::{self, ConfirmEffect, ConfirmState};
+pub use tilo_device_surfaces::overlays::DisplayConfirmEffect;
 
 use crate::display_settings::{self, Displays};
 use crate::i18n::{t, t_args};
 use crate::platform::notice::{Notice, Notices};
 use tilo_ui_base::i18n::ArgValue;
+
+/// The question's resource in the session's catalogue.
+pub const DISPLAY_CONFIRM: &str = "desktop:display-confirm";
+
+/// The question as the session publishes it: whether a display change waits for the person, what
+/// it asks, and the answers it takes.
+#[derive(tilo_resource::Row)]
+#[row(
+    kind = "desktop.display-confirm",
+    label = "Display change",
+    effects = DisplayConfirmEffect
+)]
+pub struct DisplayConfirmReading;
 
 /// The change the question stands for.
 enum Change {
@@ -59,6 +81,191 @@ struct Asked {
 #[derive(Default)]
 pub(crate) struct Confirmation {
     asked: Option<Asked>,
+    /// What the published question shows, and the answers given to it since the last pass.
+    shown: Rc<RefCell<Shown>>,
+    /// The surfaces over the desktop: the question stands in them while it is asked, over
+    /// everything, and holds the keyboard.
+    overlays: Overlays,
+}
+
+/// What the question shows now, shared with the service that publishes it.
+#[derive(Default)]
+struct Shown {
+    question: Option<Question>,
+    answers: Vec<DisplayConfirmEffect>,
+}
+
+/// The question as it stands: what made the change, when the previous layout comes back, and
+/// whether an answer is being recorded.
+#[derive(Clone, Debug, PartialEq)]
+struct Question {
+    tool: Option<String>,
+    deadline: Deadline,
+    answering: bool,
+}
+
+/// When the previous layout comes back without an answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Deadline {
+    /// On the compositor's clock.
+    At(Instant),
+    /// In milliseconds since the Unix epoch, as Settings' transaction keeps it.
+    Wall(u64),
+    /// Not counting down yet.
+    Unknown,
+}
+
+impl Deadline {
+    /// How long is left.
+    fn left(self) -> Option<Duration> {
+        match self {
+            Self::At(at) => Some(at.saturating_duration_since(tilo_clock::now())),
+            Self::Wall(at) => Some(Duration::from_millis(
+                at.saturating_sub(tilo_clock::unix_now_ms()),
+            )),
+            Self::Unknown => None,
+        }
+    }
+}
+
+/// The question as it reads.
+#[derive(Debug, Default, PartialEq, Serialize)]
+struct QuestionReading {
+    open: bool,
+    title: String,
+    status: String,
+    description: String,
+    keep: String,
+    revert: String,
+    trust: Option<String>,
+    answering: bool,
+}
+
+impl Question {
+    fn reading(&self) -> QuestionReading {
+        let title = self.tool.as_ref().map_or_else(
+            || t("display-confirm-title"),
+            |tool| {
+                t_args(
+                    "display-confirm-tool-title",
+                    &[("tool", ArgValue::Text(tool.clone()))],
+                )
+            },
+        );
+        QuestionReading {
+            open: true,
+            title,
+            status: status(self.deadline.left().map(seconds_left), self.answering),
+            description: t("display-confirm-a11y-description"),
+            keep: t("display-confirm-keep"),
+            revert: t("display-confirm-revert"),
+            trust: self.tool.as_ref().map(|tool| {
+                t_args(
+                    "display-confirm-always",
+                    &[("tool", ArgValue::Text(tool.clone()))],
+                )
+            }),
+            answering: self.answering,
+        }
+    }
+}
+
+/// The status line under the title: the countdown while the change waits for the person, that its
+/// answer is being recorded, or that nothing is counting down yet.
+fn status(seconds_left: Option<u64>, answering: bool) -> String {
+    if answering {
+        return t("display-confirm-answer-pending");
+    }
+    seconds_left.map_or_else(
+        || t("display-confirm-applying"),
+        |seconds| {
+            let seconds = f64::from(u32::try_from(seconds).unwrap_or(u32::MAX));
+            t_args(
+                "display-confirm-countdown",
+                &[("seconds", ArgValue::Number(seconds))],
+            )
+        },
+    )
+}
+
+/// The question as one of the session's services: its reading and its answers.
+pub(crate) struct Served {
+    shown: Rc<RefCell<Shown>>,
+    published: QuestionReading,
+}
+
+impl Service for Served {
+    fn resources(&self) -> Vec<ResourceSpec> {
+        vec![offer::<DisplayConfirmEffect>(
+            tilo_resource::LiveRow::typed::<DisplayConfirmReading>(
+                DISPLAY_CONFIRM,
+                t("session-resource-display-confirm"),
+            )
+            .into_resource(),
+        )]
+    }
+
+    fn read(&self, resource: &str) -> Option<Value> {
+        (resource == DISPLAY_CONFIRM).then(|| reading(&self.now()))
+    }
+
+    fn poll(&mut self) -> bool {
+        let now = self.now();
+        if now == self.published {
+            return false;
+        }
+        self.published = now;
+        true
+    }
+
+    /// The next second of the countdown.
+    fn wakes_in(&self) -> Option<Duration> {
+        let shown = self.shown.borrow();
+        let question = shown.question.as_ref()?;
+        let left = question.deadline.left()?;
+        let into = left.subsec_millis();
+        (!left.is_zero())
+            .then(|| Duration::from_millis(u64::from(if into == 0 { 1000 } else { into })))
+    }
+
+    fn invoke(
+        &mut self,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        if resource != DISPLAY_CONFIRM {
+            return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
+        }
+        let effect =
+            decode::<DisplayConfirmEffect>(&self.resources(), resource, action, arguments)?;
+        let mut shown = self.shown.borrow_mut();
+        let Some(question) = shown.question.as_ref() else {
+            return Err(ApiError::Unavailable {
+                code: "no-question".into(),
+                reason: "No display change is waiting for an answer".into(),
+            });
+        };
+        if effect == DisplayConfirmEffect::KeepAndTrust && question.tool.is_none() {
+            return Err(ApiError::Unavailable {
+                code: "no-tool".into(),
+                reason: "No known tool made this display change".into(),
+            });
+        }
+        shown.answers.push(effect);
+        Ok(Started::Done(ActionOutput::default()))
+    }
+}
+
+impl Served {
+    fn now(&self) -> QuestionReading {
+        self.shown
+            .borrow()
+            .question
+            .as_ref()
+            .map(Question::reading)
+            .unwrap_or_default()
+    }
 }
 
 impl Confirmation {
@@ -69,18 +276,34 @@ impl Confirmation {
     pub(crate) fn follow(
         &mut self,
         compositor: &mut Compositor,
-        state: &ConfirmState,
         displays: &Displays,
         notices: &dyn Notices,
     ) {
         for event in compositor.take_display_events() {
             self.hear(event, notices);
         }
-        for effect in state.take_asked() {
+        let answers = std::mem::take(&mut self.shown.borrow_mut().answers);
+        for effect in answers {
             self.answer(effect, compositor, displays);
         }
         self.follow_settings(displays);
-        self.tell(state);
+        self.tell();
+    }
+
+    /// The question, standing in `overlays` while it is asked.
+    pub(crate) fn over(overlays: Overlays) -> Self {
+        Self {
+            overlays,
+            ..Self::default()
+        }
+    }
+
+    /// The question as one of the session's services, publishing what [`Self::follow`] keeps.
+    pub(crate) fn served(&self) -> Served {
+        Served {
+            shown: Rc::clone(&self.shown),
+            published: QuestionReading::default(),
+        }
     }
 
     /// What the compositor reported about display tools' changes.
@@ -161,8 +384,13 @@ impl Confirmation {
     }
 
     /// Record the person's answer on the change they were asked about.
-    fn answer(&mut self, effect: ConfirmEffect, compositor: &mut Compositor, displays: &Displays) {
-        let keep = effect != ConfirmEffect::Revert;
+    fn answer(
+        &mut self,
+        effect: DisplayConfirmEffect,
+        compositor: &mut Compositor,
+        displays: &Displays,
+    ) {
+        let keep = effect != DisplayConfirmEffect::Revert;
         let recorded = {
             let Some(asked) = self.asked.as_mut() else {
                 return;
@@ -173,7 +401,7 @@ impl Confirmation {
             asked.answering = true;
             match &asked.change {
                 Change::Tool { id, tool, .. } => {
-                    if effect == ConfirmEffect::KeepAndTrust {
+                    if effect == DisplayConfirmEffect::KeepAndTrust {
                         trust(tool.as_ref(), compositor);
                     }
                     if keep {
@@ -203,39 +431,34 @@ impl Confirmation {
         }
     }
 
-    /// Say the question, or take it down. The countdown is read from the change's deadline here, on
-    /// every pass: it is the loop's own wait that brings the next reading, never a clock the
-    /// question runs.
-    fn tell(&self, state: &ConfirmState) {
-        let presentation = state.presentation();
-        let Some(asked) = &self.asked else {
-            if presentation.is_drawn() {
-                presentation.close();
+    /// Say the question, or take it down. The countdown is read from the change's deadline
+    /// whenever the question is read: the service wakes the loop for its next second, and no
+    /// clock of the question's own runs.
+    fn tell(&self) {
+        let question = self.asked.as_ref().map(|asked| {
+            let (tool, deadline) = match &asked.change {
+                Change::Tool { tool, deadline, .. } => (
+                    tool.as_ref().map(|tool| tool.name().to_owned()),
+                    Deadline::At(*deadline),
+                ),
+                Change::Settings { deadline, .. } => {
+                    (None, deadline.map_or(Deadline::Unknown, Deadline::Wall))
+                }
+            };
+            Question {
+                tool,
+                deadline,
+                answering: asked.answering,
             }
-            return;
-        };
-        let seconds = match &asked.change {
-            Change::Tool { deadline, .. } => {
-                let left = deadline.saturating_duration_since(tilo_clock::now());
-                Some(seconds_left(left))
+        });
+        let asked = question.is_some();
+        self.shown.borrow_mut().question = question;
+        if asked != self.overlays.is_open(Part::DisplayConfirm) {
+            if asked {
+                self.overlays.open(Part::DisplayConfirm, None);
+            } else {
+                self.overlays.close(Part::DisplayConfirm);
             }
-            Change::Settings { deadline, .. } => deadline.map(|deadline| {
-                seconds_left(Duration::from_millis(
-                    deadline.saturating_sub(tilo_clock::unix_now_ms()),
-                ))
-            }),
-        };
-        let tool = match &asked.change {
-            Change::Tool { tool, .. } => tool.as_ref().map(|tool| tool.name().to_owned()),
-            Change::Settings { .. } => None,
-        };
-        state.asking(
-            tool,
-            display_confirm::status(seconds, asked.answering),
-            asked.answering,
-        );
-        if !presentation.is_drawn() {
-            presentation.open(false);
         }
     }
 }
@@ -290,6 +513,100 @@ mod tests {
             &crate::notifications::told::Told::default(),
         );
         confirmation
+    }
+
+    /// The question as the shell reads it, and what pressing `action` on it does.
+    fn press(served: &mut Served, action: &str) -> Result<Started, ApiError> {
+        served.invoke(DISPLAY_CONFIRM, action, &Map::new())
+    }
+
+    tilo_test_env::scenario! {
+        fn the_question_is_published_in_the_persons_words_and_takes_its_answers;
+
+        phase nothing_waits_and_nothing_is_answered;
+        {
+            let confirmation = Confirmation::default();
+            let mut served = confirmation.served();
+            assert_eq!(served.read(DISPLAY_CONFIRM).unwrap()["open"], false);
+            assert!(press(&mut served, "revert").is_err(), "no question to answer");
+            assert_eq!(served.wakes_in(), None, "nothing counts down");
+        }
+
+        phase a_tools_change_names_the_tool_counts_down_and_offers_trusting_it;
+        {
+            let mut confirmation = Confirmation::default();
+            confirmation.hear(
+                DisplayEvent::Confirm {
+                    id: 7,
+                    tool: Some("/usr/bin/kanshi".into()),
+                    within: Duration::from_secs(15),
+                },
+                &crate::notifications::told::Told::default(),
+            );
+            confirmation.tell();
+            let mut served = confirmation.served();
+            assert!(served.poll(), "the question is news");
+            let question = served.read(DISPLAY_CONFIRM).unwrap();
+            assert_eq!(question["open"], true);
+            assert!(question["title"].as_str().unwrap().contains("kanshi"));
+            assert!(question["trust"].as_str().unwrap().contains("kanshi"));
+            assert_eq!(question["status"], status(Some(15), false));
+            assert_eq!(question["keep"], t("display-confirm-keep"));
+            assert!(
+                served.wakes_in().is_some_and(|next| next <= Duration::from_secs(1)),
+                "the service wakes for the countdown's next second"
+            );
+            assert!(confirmation.overlays.is_open(Part::DisplayConfirm), "it stands over everything");
+
+            press(&mut served, "keep-and-trust").unwrap();
+            assert_eq!(
+                confirmation.shown.borrow().answers,
+                [DisplayConfirmEffect::KeepAndTrust],
+                "the answer waits for the loop to carry it where the change waits"
+            );
+        }
+
+        phase a_settings_change_offers_no_tool_to_trust;
+        {
+            let confirmation = Confirmation::default();
+            confirmation.shown.borrow_mut().question = Some(Question {
+                tool: None,
+                deadline: Deadline::Unknown,
+                answering: false,
+            });
+            let mut served = confirmation.served();
+            let question = served.read(DISPLAY_CONFIRM).unwrap();
+            assert_eq!(question["trust"], Value::Null);
+            assert_eq!(question["status"], t("display-confirm-applying"));
+            assert!(press(&mut served, "keep-and-trust").is_err());
+            press(&mut served, "revert").unwrap();
+        }
+
+        phase an_agent_reverts_at_once_but_keeping_is_the_persons_answer;
+        {
+            use tilo_resource::Effect as _;
+            for declaration in DisplayConfirmEffect::declarations() {
+                assert_eq!(
+                    declaration.attended,
+                    declaration.id != "revert",
+                    "only Revert needs nobody attending: {}",
+                    declaration.id
+                );
+            }
+        }
+
+        phase the_question_goes_down_with_its_change;
+        {
+            let mut confirmation = asked_about_a_tool(7);
+            confirmation.tell();
+            confirmation.hear(
+                DisplayEvent::Reverted { id: 7 },
+                &crate::notifications::told::Told::default(),
+            );
+            confirmation.tell();
+            assert!(!confirmation.overlays.is_open(Part::DisplayConfirm));
+            assert_eq!(confirmation.served().read(DISPLAY_CONFIRM).unwrap()["open"], false);
+        }
     }
 
     tilo_test_env::scenario! {

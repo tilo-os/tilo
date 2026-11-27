@@ -15,17 +15,14 @@ use tilo_app::tilo_workspace_emoji::{
     EmojiImage, OWNER, WorkspaceEmoji as Record, workspace_emoji as actions,
 };
 use tilo_desktop_model::{Layout, Workspace};
+use tilo_device_surfaces::workspace_settings as sheet;
 use tilo_portal::file_chooser::{FILE_CHOOSER_QUESTION, FileChooserQuestion, PickerFilter};
 use tilo_service::{AskSender, Asked, Question};
 use tilo_session_client::daemon_documents::DaemonShell;
 use tilo_session_core::desktop::i18n::{t, t_args};
 use tilo_session_core::desktop::people::PeopleNames;
 use tilo_session_core::desktop::workspace_settings::{self as domain, emoji_pane};
-use tilo_sheets::workspace_settings as sheet;
-use tilo_ui_base::{
-    workspace_emoji::CustomEmoji, workspace_emoji::Small, workspace_emoji::WorkspaceEmoji,
-    workspace_emoji::make_small,
-};
+use tilo_ui_base::{workspace_emoji::Small, workspace_emoji::make_small};
 
 use crate::followed_resource::FollowedResource;
 
@@ -118,25 +115,13 @@ impl Emoji {
         let state = record.get();
         let me = record.me();
         let may_add = record.may(ADD);
-        let pictures = WorkspaceEmoji::new(
-            state
-                .emoji
-                .iter()
-                .map(|(name, emoji)| CustomEmoji {
-                    name: name.clone(),
-                    image: Arc::from(emoji.image.bytes()),
-                })
-                .collect(),
-        );
         let entries: Vec<sheet::Emoji> = state
             .emoji
             .iter()
             .map(|(name, added)| sheet::Emoji {
                 name: name.clone(),
                 added_by: added_by(names, workspace, me, &added.added_by),
-                picture: pictures
-                    .image(name)
-                    .map(|image| sheet::Picture { image, revision }),
+                picture: collab_types::photo_url(added.image.bytes()),
                 remove: Self::would_remove(&record, &added.added_by, me).map(|_| {
                     t_args(
                         "workspace-settings-emoji-remove",
@@ -158,14 +143,14 @@ impl Emoji {
             can_add: may_add && self.choosing.borrow().is_none(),
             notice: self.notice.borrow().as_ref().map(notice),
             emoji: entries,
-            empty: (
-                t("workspace-settings-emoji-empty-title"),
-                if may_add {
+            empty: sheet::Empty {
+                title: t("workspace-settings-emoji-empty-title"),
+                detail: if may_add {
                     t("workspace-settings-emoji-empty-detail")
                 } else {
                     t("workspace-settings-emoji-empty-detail-viewer")
                 },
-            ),
+            },
             footnote: (!may_add).then(|| t("workspace-settings-emoji-editors-add")),
         }
     }
@@ -182,10 +167,10 @@ impl Emoji {
             count: t_args("workspace-settings-emoji-count", &[("count", 0.into())]),
             help: t("workspace-settings-emoji-help"),
             add: t("workspace-settings-emoji-add"),
-            empty: (
-                t("workspace-settings-emoji-empty-title"),
-                t("workspace-settings-emoji-unavailable"),
-            ),
+            empty: sheet::Empty {
+                title: t("workspace-settings-emoji-empty-title"),
+                detail: t("workspace-settings-emoji-unavailable"),
+            },
             ..sheet::EmojiPane::default()
         }
     }
@@ -480,8 +465,8 @@ fn added_by(
 }
 
 /// The tab's notice of what did not happen.
-fn notice(notice: &emoji_pane::EmojiNotice) -> sheet::Notice {
-    sheet::Notice {
+fn notice(notice: &emoji_pane::EmojiNotice) -> sheet::Refusal {
+    sheet::Refusal {
         title: notice.title.clone(),
         detail: notice.detail.clone(),
     }

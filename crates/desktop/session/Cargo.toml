@@ -197,15 +197,17 @@ ui = { package = "tilo-ui-app", path = "../../ui/ui-app", default-features = fal
 tilo-ui-render = { version = "0.1.0", path = "../../ui/ui-render", features = ["dmabuf-import"], default-features = false }
 serde.workspace = true
 serde_json.workspace = true
-# The sheets the desktop shows over everything: the offers an action
-# publishes and the effects a person answers with.
-tilo-sheets = { path = "../sheets" }
 # The shortcuts a person saved and the triggers that start them without
 # anyone invoking them.
 tilo-automation = { path = "../../core/automation" }
 tilo-startup-metrics = { version = "0.1.0", path = "../../platform/startup-metrics" }
 # The public workspaces sites list, their entries, and where a join stands.
 tilo-workspace-directory = { path = "../../core/workspace-directory" }
+# The sites' directories, read over the network on the app's runtime.
+tilo-net = { version = "0.1.0", path = "../../platform/tilo-net", features = ["http", "json"] }
+# What an entry's invitation is verified as before a workspace is joined: only
+# a grant signed for this person's key joins it.
+tilo-workspace-join = { path = "../../core/workspace-join" }
 # The models a session's own questions run on, and the person's provider settings: the same
 # gateway an app asks, reached on every host.
 agent-provider-config = { package = "tilo-agent-provider-config", path = "../../integrations/provider-config" }
@@ -266,9 +268,6 @@ desktop-entry = { package = "tilo-desktop-entry", path = "../desktop-entry" }
 # the magnifier the compositor applies.
 tilo-accessibility-settings = { path = "../tilo-accessibility-settings" }
 tilo-onboarding-session = { path = "../onboarding-session" }
-# What an entry's invitation is verified as before a workspace is joined: only
-# a grant signed for this person's key joins it.
-tilo-workspace-join = { path = "../../core/workspace-join" }
 # The address an invitation names, signed: this device's own endpoint, for a
 # link it makes into a workspace it holds.
 tilo-delivery-protocol = { path = "../../core/tilo-delivery-protocol" }

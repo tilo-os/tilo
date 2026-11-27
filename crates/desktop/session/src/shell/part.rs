@@ -404,13 +404,7 @@ impl SessionLink {
     }
 
     /// The person's answers to their asked records since the session last took them.
-    pub fn take_answers(
-        &self,
-    ) -> Vec<(
-        String,
-        ActionAddress,
-        serde_json::Map<String, serde_json::Value>,
-    )> {
+    pub fn take_answers(&self) -> Vec<Answer> {
         let answers = std::mem::take(&mut *self.answers.borrow_mut());
         self.served
             .set(self.served.get().wrapping_add(answers.len() as u64));
@@ -431,6 +425,31 @@ impl SessionLink {
             .get(OVERLAYS)
             .and_then(|(_, reading)| reading.get("here")?.as_str().map(str::to_owned))
             .unwrap_or_default()
+    }
+
+    /// Where the surface the shell shows stands, when the session placed it, as `(x, y, w, h)` in
+    /// the desktop's logical layout: a sheet the shell draws stands there, on one display.
+    #[must_use]
+    pub fn surface_place(&self) -> Option<(f64, f64, f64, f64)> {
+        let readings = self.readings.borrow();
+        let place = readings.get(OVERLAYS)?.1.get("place")?;
+        let side = |name: &str| place.get(name)?.as_f64();
+        Some((side("x")?, side("y")?, side("w")?, side("h")?))
+    }
+
+    /// Whether a question stands over the shell (the one a risky display change asks): only its
+    /// answers take it down, so the part stands over the outputs and holds the keyboard for it.
+    #[must_use]
+    pub fn asks(&self) -> bool {
+        self.readings
+            .borrow()
+            .get(OVERLAYS)
+            .and_then(|(_, reading)| reading.get("stack")?.as_array().cloned())
+            .is_some_and(|stack| {
+                stack.iter().any(|surface| {
+                    surface.get("role").and_then(|role| role.as_str()) == Some("question")
+                })
+            })
     }
 }
 
@@ -1059,18 +1078,50 @@ impl ShellPart {
     }
 
     /// Follow whether the part stands over the whole outputs: while a menu it opened is up,
-    /// or while a surface of the shell's is (the overview, the switcher, the launcher, the
-    /// notifications, the workspaces, the composer).
+    /// while a surface of the shell's is (the overview, the switcher, the launcher, the
+    /// notifications, the workspaces, the composer), or while a question stands.
     fn follow_cover(&mut self) {
         // Only an open menu counts, never the closed one a place's frame carries: that would stand
         // the part over every window, so no press or key would reach one.
         let menu = (self.widgets.host_mut().root_widget().modal_capture()).is_some();
-        let surface = !matches!(self.origin.borrow().link.surface().as_str(), "" | "none");
+        let surface = {
+            let origin = self.origin.borrow();
+            let shown = !matches!(origin.link.surface().as_str(), "" | "none");
+            (shown && self.surface_stands_here(&origin.link)) || origin.link.asks()
+        };
         let cover = menu || surface;
         if cover != self.cover.over() {
             self.cover = Cover::of(cover);
             self.place();
         }
+    }
+
+    /// Whether the surface up now stands on this part's display. A sheet the shell draws stands
+    /// once, where the session placed it: the part on another display neither draws it nor takes
+    /// its keys. Every other surface stands on every part.
+    fn surface_stands_here(&self, link: &SessionLink) -> bool {
+        let drawn_once = tilo_session_core::desktop::overlays::Part::named(&link.surface())
+            .is_some_and(tilo_session_core::desktop::overlays::Part::drawn_by_the_shell);
+        let (Some((x, y, w, h)), Some((_, (x0, y0, width, height)))) =
+            (link.surface_place(), self.output.as_ref())
+        else {
+            return true;
+        };
+        if !drawn_once {
+            return true;
+        }
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        cx >= f64::from(*x0)
+            && cx < f64::from(*x0) + f64::from(*width)
+            && cy >= f64::from(*y0)
+            && cy < f64::from(*y0) + f64::from(*height)
+    }
+
+    /// Whether a sheet the shell draws stands on another display than this part's.
+    fn sheet_elsewhere(&self) -> bool {
+        let origin = self.origin.borrow();
+        !matches!(origin.link.surface().as_str(), "" | "none")
+            && !self.surface_stands_here(&origin.link)
     }
 
     /// How much work the part did since it started.
@@ -1800,6 +1851,10 @@ impl tilo_session_core::surfaces::Published for ShellPart {
 
 /// The keysym of Tab, as the layout reports it: Alt+Tab and Alt+Shift+Tab walk the switcher.
 const XKB_TAB: u32 = 0xff09;
+/// Return, the keypad's Enter and Escape: the keys a surface that keeps typing answers.
+const XKB_RETURN: u32 = 0xff0d;
+const XKB_KP_ENTER: u32 = 0xff8d;
+const XKB_ESCAPE: u32 = 0xff1b;
 /// The keysym of `Alt_L`.
 const XKB_ALT_L: u32 = 0xffe9;
 /// The keysym of the key above Tab: `` ` ``, and `~` with Shift held.
@@ -1819,6 +1874,19 @@ enum SwitcherKey {
 }
 
 impl ShellPart {
+    /// Whether the surface up asks about the field the person types in, which keeps the keyboard
+    /// ([`tilo_session_core::desktop::overlays::Part::keeps_typing`]).
+    fn up_keeps_typing(&self) -> bool {
+        tilo_session_core::desktop::overlays::Part::named(&self.origin.borrow().link.surface())
+            .is_some_and(tilo_session_core::desktop::overlays::Part::keeps_typing)
+    }
+
+    /// Whether `key` is one the surface that keeps typing answers: Enter gives its leading answer,
+    /// Escape its way out. Every other key is the field's.
+    fn answers_typing(&self, key: &SurfaceKey) -> bool {
+        self.up_keeps_typing() && matches!(key.keysym, XKB_RETURN | XKB_KP_ENTER | XKB_ESCAPE)
+    }
+
     /// What `key` means to the shell while a surface of the shell's is up, or as a press that
     /// opens one. `None` when it belongs to whatever has the keyboard.
     fn switcher_key(&self, key: &SurfaceKey) -> Option<SwitcherKey> {
@@ -1838,9 +1906,12 @@ impl ShellPart {
         if up == "switcher" && matches!(key.keysym, XKB_ALT_L | 0xffea) && !key.pressed {
             return Some(SwitcherKey::Commit);
         }
+        // The shortcut guide answers its own Escape: it leaves a key waiting for its new chord
+        // (the session's keys), or else closes the guide (its dialog).
+        let guide = up == tilo_session_core::desktop::overlays::Part::ShortcutGuide.as_str();
         match key.keysym {
             0xff0d if key.pressed && up == "switcher" => Some(SwitcherKey::Commit),
-            0xff1b if key.pressed => Some(SwitcherKey::Close),
+            0xff1b if key.pressed && !guide => Some(SwitcherKey::Close),
             _ => None,
         }
     }

@@ -185,7 +185,6 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         siblings = scripts.pop("session-siblings")
         self.assertEqual(siblings["command"][:2], ["bash", "tools/build-sibling-binaries.sh"])
         self.assertEqual(siblings["command"][2:], [
-            "tilo-lock-screen:tilo-lock-screen",
             "tilolang-process:tilolang-process=tilolang-process/app-launch", "launcher:tilo-launcher=launcher/dev-overrides",
             "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents",
             "example-shared-checklist:example-shared-checklist",

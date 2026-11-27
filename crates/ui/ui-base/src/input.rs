@@ -149,6 +149,34 @@ impl KeyboardBinding {
         Self::new(modifiers, key)
     }
 
+    /// The chord's keys by name, modifiers first, as [`Self::from_keys`] reads them back: what a
+    /// view that draws the chord is handed (`["Super", "Left"]`).
+    #[must_use]
+    pub fn key_names(&self) -> Vec<String> {
+        let mut modifiers = self.modifiers.clone();
+        modifiers.compact_sort_by_key(|modifier| crate::keycaps::display_rank(*modifier));
+        modifiers
+            .into_iter()
+            .map(|modifier| {
+                match modifier {
+                    KeyboardModifier::System => "Super",
+                    KeyboardModifier::Command => "Primary",
+                    KeyboardModifier::Control => "Ctrl",
+                    KeyboardModifier::Alt => "Alt",
+                    KeyboardModifier::AltGr => "AltGr",
+                    KeyboardModifier::Shift => "Shift",
+                    KeyboardModifier::Fn => "Fn",
+                }
+                .to_owned()
+            })
+            .chain(std::iter::once(match &self.key {
+                KeyLegend::Character(text) => text.clone(),
+                KeyLegend::Function(number) => format!("F{number}"),
+                named => named.name().to_owned(),
+            }))
+            .collect()
+    }
+
     pub fn command(key: impl AsRef<str>) -> Self {
         Self::new(
             [KeyboardModifier::Command],
@@ -432,6 +460,25 @@ impl BindingSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chord_named_reads_back_as_the_same_chord() {
+        for keys in [
+            vec!["Super", "Left"],
+            vec!["Ctrl", "Alt", "j"],
+            vec!["Super", "Shift", "F11"],
+            vec!["Super", "space"],
+            vec!["Primary", "w"],
+        ] {
+            let binding = KeyboardBinding::from_keys(keys.iter().copied());
+            let named = binding.key_names();
+            assert_eq!(
+                KeyboardBinding::from_keys(named.iter().map(String::as_str)),
+                binding,
+                "{keys:?} read back from {named:?}"
+            );
+        }
+    }
 
     #[test]
     fn input_legends_follow_the_device_and_rebinding_reports_conflicts() {

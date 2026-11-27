@@ -1,7 +1,8 @@
 //! The wireless display sheet: Super+P puts it up over the desktop with the layouts the attached
-//! displays allow and the receivers the projector service found; a receiver that asks for a PIN is
-//! chosen first, the PIN is typed into its field, and Enter streams to it through the projector.
-//! The sheet shows the stream while it runs, and the same key on the receiver stops it.
+//! displays allow and the receivers the projector service found, and moves a highlight through the
+//! layouts while it is up; a receiver that asks for a PIN is chosen first, the PIN is typed into
+//! its field, and Enter streams to it through the projector. The sheet shows the stream while it
+//! runs, and the receiver's own button stops it.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -21,12 +22,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde_json::{Value, json};
 use tilo_compositor::{InputEvent, OutputConfig, Screenshot};
 use tilo_projector::control::{self, ConnectStage, ProjectorEvent, ProjectorRequest};
 use tilo_projector::{ProjectionDevice, ProjectionMode, ProjectionProtocol};
 use tilo_session::{Options, Session};
-use tilo_sheets::SheetState as _;
-use tilo_sheets::displays::{DisplaysState, Layout, Link, Sheet};
 
 const WIDTH: i32 = 1000;
 const HEIGHT: i32 = 700;
@@ -39,7 +39,7 @@ const KEY_4: u32 = 5;
 const KEY_8: u32 = 9;
 const KEY_P: u32 = 25;
 const KEY_ENTER: u32 = 28;
-const KEY_DOWN: u32 = 108;
+const KEY_UP: u32 = 103;
 const KEY_LEFT_META: u32 = 125;
 
 /// A session on `outputs` , its wireless display sheet speaking to the projector on `projector`
@@ -101,20 +101,55 @@ fn until(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
     });
 }
 
-/// The sheet's state: whether it is up and what it shows.
-fn state(session: &Session) -> &DisplaysState {
-    session.display_sheet().expect("the display sheet mounted")
-}
-
-/// What the sheet shows now.
-fn shown(session: &Session) -> Sheet {
-    state(session).sheet()
+/// The sheet as the session publishes it: whether it is up and what it shows.
+fn shown(session: &Session) -> Value {
+    session
+        .read("desktop:display-sheet")
+        .expect("the session publishes the display sheet")
 }
 
 fn up(session: &Session) -> bool {
+    shown(session)["open"] == true
+}
+
+/// Whether the shell draws the sheet: its layouts are on screen.
+fn drawn(session: &Session) -> bool {
+    !session.shell_controls("Extend").is_empty()
+}
+
+/// Whether the shell draws the PIN field: until it does, the sheet's number keys choose layouts,
+/// as what the person sees says.
+fn pin_field_drawn(session: &Session) -> bool {
     session
-        .display_sheet()
-        .is_some_and(|state| state.presentation().is_open())
+        .accessible_labels()
+        .iter()
+        .any(|label| label.contains("PIN or receiver password"))
+}
+
+/// The layouts the sheet offers, by name, and the one `field` marks.
+fn layouts(session: &Session, field: &str) -> (Vec<String>, Option<String>) {
+    let sheet = shown(session);
+    let rows = sheet["layouts"].as_array().cloned().unwrap_or_default();
+    let named = |row: &Value| row["key"].as_str().unwrap_or_default().to_owned();
+    (
+        rows.iter().map(named).collect(),
+        rows.iter().find(|row| row[field] == true).map(named),
+    )
+}
+
+/// The first receiver the sheet lists.
+fn receiver(session: &Session) -> Value {
+    shown(session)["receivers"][0].clone()
+}
+
+/// Make the choice `action` on the sheet, as a press of it in the shell does.
+fn choose(session: &mut Session, action: &str, arguments: &Value) {
+    let Value::Object(arguments) = arguments else {
+        panic!("arguments by name");
+    };
+    session
+        .invoke("desktop:display-sheet", action, arguments)
+        .unwrap_or_else(|error| panic!("the sheet takes {action}: {error}"));
 }
 
 /// A stand-in for the projector service on a real socket: it answers the one connection the session
@@ -208,49 +243,45 @@ fn television() -> ProjectionDevice {
 fn super_p_opens_the_wireless_display_sheet() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session(&docked(), None);
-    assert!(
-        session.display_sheet().is_some(),
-        "the session mounts the display sheet"
-    );
     assert!(!up(&session), "nothing is showing yet");
 
     chord(&mut session, &[KEY_LEFT_META, KEY_P]);
-    until(&mut session, |session| up(session));
-    assert!(
-        session
-            .display_sheet()
-            .is_some_and(|state| state.presentation().is_drawn()),
-        "the sheet is on screen"
-    );
+    until(&mut session, |session| up(session) && drawn(session));
 
-    // Two displays can be arranged every way the sheet offers, and the one they show now is the
-    // highlight.
-    let open = shown(&session);
+    // Two displays can be arranged every way the sheet offers, and the one they show now is marked.
+    let (offered, current) = layouts(&session, "current");
     assert_eq!(
-        open.layouts
-            .iter()
-            .map(|row| row.layout)
-            .collect::<Vec<_>>(),
-        Layout::ALL.to_vec()
+        offered,
+        ["extend", "mirror", "builtin-only", "external-only"],
+        "every layout, in the order 1 to 4 choose them"
     );
-    assert!(open.layouts.iter().all(|row| row.enabled));
-    assert_eq!(
-        open.layouts
+    assert!(
+        shown(&session)["layouts"]
+            .as_array()
+            .expect("layouts")
             .iter()
-            .find(|row| row.current)
-            .map(|row| row.layout),
-        Some(Layout::Extend),
+            .all(|row| row["enabled"] == true)
+    );
+    assert_eq!(
+        current.as_deref(),
+        Some("extend"),
         "the desktop is extended across both displays"
     );
 
+    // Super+P again moves the highlight to the next layout rather than opening anything, and Up
+    // moves it back.
+    chord(&mut session, &[KEY_LEFT_META, KEY_P]);
+    until(&mut session, |session| {
+        layouts(session, "highlighted").1.as_deref() == Some("mirror")
+    });
+    tap(&mut session, KEY_UP);
+    until(&mut session, |session| {
+        layouts(session, "highlighted").1.as_deref() == Some("extend")
+    });
+    assert!(up(&session), "the sheet stays up while the highlight moves");
+
     tap(&mut session, KEY_ESCAPE);
-    until(&mut session, |session| !up(session));
-    assert!(
-        !session
-            .display_sheet()
-            .is_some_and(|state| state.presentation().is_drawn()),
-        "nothing of the sheet is left on screen"
-    );
+    until(&mut session, |session| !up(session) && !drawn(session));
 }
 
 #[test]
@@ -262,31 +293,44 @@ fn a_chosen_receiver_is_asked_for_its_pin_and_projected_to() {
     chord(&mut session, &[KEY_LEFT_META, KEY_P]);
     until(&mut session, |session| up(session));
     // The sheet looks for receivers each time it opens.
-    until(&mut session, |session| !shown(session).receivers.is_empty());
+    until(&mut session, |session| {
+        !shown(session)["receivers"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    });
 
-    let found = shown(&session);
-    assert_eq!(found.receivers.len(), 1);
-    let receiver = found.receivers[0].clone();
-    assert_eq!(receiver.name, "Living room");
-    assert_eq!(receiver.protocol, "AirPlay");
-    assert!(receiver.asks_pin, "an AirPlay receiver asks for its PIN");
-    assert_eq!(receiver.link, Link::Idle);
-
-    // Down walks from the current layout's row to the receiver, and Enter chooses it: nothing
-    // connects until its PIN is typed.
-    let rows = found.layouts.len();
-    for _ in 0..rows {
-        tap(&mut session, KEY_DOWN);
-    }
-    tap(&mut session, KEY_ENTER);
-    until(&mut session, |session| shown(session).asks_pin);
-
-    let asking = shown(&session);
+    let found = receiver(&session);
+    assert_eq!(found["name"], "Living room");
     assert!(
-        asking.receivers[0].chosen,
+        found["line"]
+            .as_str()
+            .is_some_and(|line| line.contains("AirPlay")),
+        "the receiver says how it is reached: {found}"
+    );
+    // The shell's sheet lists it where the person can see and choose it.
+    until(&mut session, |session| {
+        session
+            .accessible_labels()
+            .iter()
+            .any(|label| label.contains("Living room"))
+    });
+    assert_eq!(
+        found["asks_pin"], true,
+        "an AirPlay receiver asks for its PIN"
+    );
+    assert_eq!(found["link"], "idle");
+
+    // Its button chooses it: nothing connects until its PIN is typed.
+    choose(&mut session, "choose", &json!({ "receiver": found["id"] }));
+    until(&mut session, |session| {
+        shown(session)["asks_pin"] == true && pin_field_drawn(session)
+    });
+    assert_eq!(
+        receiver(&session)["chosen"],
+        true,
         "the receiver is the one to stream"
     );
-    assert_eq!(asking.receivers[0].link, Link::Idle);
+    assert_eq!(receiver(&session)["link"], "idle");
     assert_eq!(
         broker.log(),
         vec!["discover"],
@@ -298,28 +342,24 @@ fn a_chosen_receiver_is_asked_for_its_pin_and_projected_to() {
     for digit in [KEY_4, KEY_8, KEY_2, KEY_1] {
         tap(&mut session, digit);
     }
-    assert_eq!(state(&session).pin(), "4821");
     tap(&mut session, KEY_ENTER);
-
     until(&mut session, |session| {
-        shown(session).receivers[0].link == Link::Connected
+        receiver(session)["link"] == "connected"
     });
     assert_eq!(broker.log(), vec!["discover", "connect:4821"]);
     // The sheet shows the running stream's options beside the receiver.
-    let stream = shown(&session)
-        .stream
-        .expect("the running stream's options");
-    assert_eq!(stream.resolution, "Native");
-    assert!(stream.adaptive, "the stream fits the link by itself");
-    assert_eq!(stream.fps, 60);
-    assert!(stream.audio, "the sound goes with the picture");
+    let stream = shown(&session)["stream"].clone();
+    assert_eq!(stream["resolution"], "Native");
+    assert_eq!(
+        stream["adaptive"], true,
+        "the stream fits the link by itself"
+    );
+    assert_eq!(stream["fps"], 60);
+    assert_eq!(stream["audio"], true, "the sound goes with the picture");
 
-    // Down leaves the PIN field for the receiver's row, and Enter on it stops the stream.
-    tap(&mut session, KEY_DOWN);
-    tap(&mut session, KEY_ENTER);
-    until(&mut session, |session| {
-        shown(session).receivers[0].link == Link::Idle
-    });
+    // The receiver's button stops the stream.
+    choose(&mut session, "stop", &json!({}));
+    until(&mut session, |session| receiver(session)["link"] == "idle");
     assert_eq!(broker.log(), vec!["discover", "connect:4821", "stop"]);
 }
 
@@ -383,21 +423,23 @@ fn a_capture_of_the_pin_sheet_withholds_the_pin_and_the_display_shows_it() {
     let mut session = session(&docked(), Some(broker.socket));
 
     chord(&mut session, &[KEY_LEFT_META, KEY_P]);
-    until(&mut session, |session| up(session));
-    until(&mut session, |session| !shown(session).receivers.is_empty());
-    let rows = shown(&session).layouts.len();
-    for _ in 0..rows {
-        tap(&mut session, KEY_DOWN);
-    }
-    tap(&mut session, KEY_ENTER);
-    until(&mut session, |session| shown(session).asks_pin);
+    until(&mut session, |session| up(session) && drawn(session));
+    until(&mut session, |session| {
+        !shown(session)["receivers"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    });
 
-    // Nothing secret is typed yet: the copy is the sheet as it stands.
+    // Nothing secret is on screen yet: the copy is the sheet as it stands.
     let asking = copied(&mut session);
+    let chosen = receiver(&session)["id"].clone();
+    choose(&mut session, "choose", &json!({ "receiver": chosen }));
+    until(&mut session, |session| {
+        shown(session)["asks_pin"] == true && pin_field_drawn(session)
+    });
     for digit in [KEY_4, KEY_8, KEY_2, KEY_1] {
         tap(&mut session, digit);
     }
-    assert_eq!(state(&session).pin(), "4821");
 
     let copy = copied(&mut session);
     let display = displayed(&mut session);
@@ -425,9 +467,7 @@ fn a_capture_of_the_pin_sheet_withholds_the_pin_and_the_display_shows_it() {
         "and is not the placeholder the copy shows"
     );
     assert!(
-        session
-            .display_sheet()
-            .is_some_and(|state| state.presentation().is_drawn()),
+        up(&session) && drawn(&session),
         "the sheet is still up for the person"
     );
 }

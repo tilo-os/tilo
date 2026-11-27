@@ -22,9 +22,9 @@ use std::time::{Duration, Instant};
 
 use crate::common::publisher;
 use tilo_actions::ResourceSpec;
-use tilo_app_test_host::TestApp;
 use tilo_compositor::clipboard_history::TEXT_MIME;
 use tilo_compositor::{Compositor, InputEvent, KeyRepeat, OutputConfig, Selection};
+use tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect;
 use tilo_onboarding_session::ceremony::OnboardingEffect;
 use tilo_session::desktop_services::{Bus, Buses, DesktopServices};
 use tilo_session::{CLIPBOARD_RESOURCE, Options, Session};
@@ -32,8 +32,6 @@ use tilo_session_core::desktop::verbs::{
     CHROME_RESOURCE, LAUNCHPAD_RESOURCE, WINDOW_KIND, launchpad_card_id,
 };
 use tilo_session_core::surfaces::Published;
-use tilo_sheets::SheetState as _;
-use tilo_sheets::workspace_settings::{WorkspaceSettingsApp, WorkspaceSettingsEffect};
 use tilo_test_env::{PrivateBus, ScopedEnv};
 use wayland_client::protocol::{
     wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor, wl_keyboard,
@@ -2141,7 +2139,6 @@ tilo_test_env::scenario! {
 
     phase workspace_settings_renames_the_workspace_through_its_action;
     {
-        use tilo_sheets::SheetState as _;
         let _settled = tilo_ui_base::motion::testing::settled();
         // The name is the workspace's governance's, so the session holds the workspace it founds
         // there, as a session of a person with an identity does: a throwaway one, as
@@ -2179,20 +2176,18 @@ tilo_test_env::scenario! {
             })
         });
         session.step(Duration::from_millis(1)).unwrap();
-        let state = session
-            .workspace_settings()
-            .expect("workspace settings")
-            .clone();
-        state.presentation().open(false);
+        invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
         session.step(Duration::from_millis(1)).unwrap();
         let rename = WorkspaceSettingsEffect::RENAME.id;
-        let sheet = publishers(&session, rename)
-            .into_iter()
-            .find(|resource| resource.starts_with("workspace-settings"))
-            .expect("the open sheet publishes renaming");
+        assert!(
+            publishers(&session, rename)
+                .iter()
+                .any(|resource| resource == tilo_session::workspace_settings::WORKSPACE_SETTINGS),
+            "the settings publish renaming"
+        );
         session
             .invoke(
-                &sheet,
+                tilo_session::workspace_settings::WORKSPACE_SETTINGS,
                 rename,
                 &arguments(serde_json::json!({ "name": "Garden" })),
             )
@@ -2222,7 +2217,6 @@ tilo_test_env::scenario! {
 /// device has.
 #[test]
 fn workspace_settings_shows_a_tab_and_moves_the_workspace() {
-    use tilo_sheets::SheetState as _;
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session();
     session.step(Duration::from_millis(1)).unwrap();
@@ -2230,7 +2224,7 @@ fn workspace_settings_shows_a_tab_and_moves_the_workspace() {
         .workspace_settings()
         .expect("workspace settings")
         .clone();
-    state.presentation().open(false);
+    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
     session.step(Duration::from_millis(1)).unwrap();
     let show = WorkspaceSettingsEffect::SHOW_TAB.id;
     let sheet = publisher(&session, show).expect("the open sheet publishes its tabs");
@@ -2244,7 +2238,7 @@ fn workspace_settings_shows_a_tab_and_moves_the_workspace() {
     session.step(Duration::from_millis(1)).unwrap();
     assert_eq!(
         state.settings().tab,
-        tilo_sheets::workspace_settings::Tab::People,
+        tilo_device_surfaces::workspace_settings::Tab::People,
         "the sheet shows the tab the person picked"
     );
 
@@ -2934,19 +2928,17 @@ fn the_workspace_menu_offers_joining_leaving_and_settings() {
     let settings = session
         .workspace_settings()
         .expect("the session hosts the workspace settings");
-    assert!(
-        settings.presentation().is_open(),
-        "settings opens the sheet"
+    assert!(settings.is_open(), "settings opens the sheet");
+    invoke(
+        &mut session,
+        tilo_session::workspace_settings::WORKSPACE_SETTINGS,
+        "close",
     );
-    settings.presentation().close();
     invoke(&mut session, CHROME_RESOURCE, "join-workspace");
     let state = session
         .workspace_directory()
         .expect("the session hosts the workspace directory");
-    assert!(
-        state.presentation().is_open(),
-        "joining opens the directory"
-    );
+    assert!(state.is_open(), "joining opens the directory");
     let held: Vec<String> = workspaces(&session)
         .into_iter()
         .map(|(name, _)| name)
@@ -2962,7 +2954,7 @@ fn the_workspace_menu_offers_joining_leaving_and_settings() {
         listed.is_empty(),
         "the directory offers what this computer can join, not what it holds: {listed:?}"
     );
-    state.presentation().close();
+    invoke(&mut session, "desktop:workspace-directory", "done");
     invoke(&mut session, CHROME_RESOURCE, "new-workspace");
     assert_eq!(
         workspaces(&session).len(),
@@ -3116,4 +3108,85 @@ fn the_dictation_key_shows_the_session_s_own_card_and_escape_closes_it() {
         "Escape was the card's, never the window's: {:?}",
         client.seen.keys
     );
+}
+
+#[test]
+fn only_the_person_lets_the_microphone_listen_and_an_agent_may_stop_a_dictation() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session();
+    let mut client = mapped(&mut session, "org.example.Editor");
+    pump(&mut session, &mut [&mut client], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+    key(&mut session, keys::LEFT_META, true);
+    key(&mut session, keys::LEFT_SHIFT, true);
+    tap(&mut session, keys::D);
+    key(&mut session, keys::LEFT_SHIFT, false);
+    key(&mut session, keys::LEFT_META, false);
+    pump(&mut session, &mut [&mut client], |session, _| {
+        session
+            .read("desktop:dictation")
+            .is_some_and(|card| card["open"] == true)
+    });
+    let card = session.read("desktop:dictation").expect("the card reads");
+    let dictation = card["session"].clone();
+    assert_eq!(
+        card["title"], "Dictation",
+        "the card says what it is: {card}"
+    );
+    assert_eq!(
+        card["escape"], "cancel",
+        "Escape gives up what is warming up: {card}"
+    );
+
+    // An agent asked to let the microphone listen is refused: the answer is the person's, and the
+    // dictation still waits where it was.
+    let agent = crate::common::agent("helper");
+    let refused = session.invoke_with_actor(
+        &agent,
+        "desktop:dictation",
+        "allow",
+        &serde_json::json!({ "session": dictation }),
+    );
+    assert!(
+        matches!(refused, Err(tilo_actions::ApiError::ConfirmationRequired)),
+        "an agent's allow waits for the person: {refused:?}"
+    );
+    pump(&mut session, &mut [&mut client], |_, _| true);
+    assert_eq!(
+        session.read("dictation:session").expect("dictation reads")["status"],
+        "preparing",
+        "nothing listens on an agent's word"
+    );
+
+    // An answer naming another dictation answers nothing.
+    let stale = session.invoke_with_actor(
+        &agent,
+        "desktop:dictation",
+        "cancel",
+        &serde_json::json!({ "session": dictation.as_i64().expect("a number") + 1 }),
+    );
+    assert!(
+        stale.is_err(),
+        "a card that has gone is not answered: {stale:?}"
+    );
+
+    // Stopping is anyone's, as the dictation keys are: the agent gives the dictation up and the
+    // card goes.
+    session
+        .invoke_with_actor(
+            &agent,
+            "desktop:dictation",
+            "cancel",
+            &serde_json::json!({ "session": dictation }),
+        )
+        .expect("an agent may stop a dictation");
+    pump(&mut session, &mut [&mut client], |session, _| {
+        session
+            .read("dictation:session")
+            .is_some_and(|reading| reading["status"] == "idle")
+            && session
+                .read("desktop:dictation")
+                .is_some_and(|card| card["open"] == false)
+    });
 }

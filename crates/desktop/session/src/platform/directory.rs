@@ -4,10 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::directory::Held;
 use serde::Deserialize;
 use tilo_session_core::desktop::navigation::ChromeEffect;
 use tilo_session_core::desktop::state::DesktopHandle;
-use tilo_sheets::directory::Held;
 use tilo_workspace_directory::Person;
 
 use crate::directory::{Host, Joined, Store};
@@ -110,7 +110,7 @@ pub(crate) fn take(store: &Store, text: &str) -> Result<(), String> {
 /// else, has expired, or is not an invitation.
 pub(crate) fn invited_workspace(text: &str) -> Result<String, String> {
     tilo_workspace_directory::invited_workspace(text, &person()?)
-        .map_err(|error| tilo_sheets::directory::said(&error))
+        .map_err(|error| crate::directory::said(&error))
 }
 
 /// This computer's person: the one its device certificate names.

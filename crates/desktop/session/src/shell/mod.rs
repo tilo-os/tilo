@@ -26,6 +26,7 @@ pub mod state;
 
 pub(crate) mod activities;
 pub(crate) mod asks;
+pub(crate) mod guide;
 pub(crate) mod mount;
 pub(crate) mod osd;
 #[cfg(target_os = "linux")]

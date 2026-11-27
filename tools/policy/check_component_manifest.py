@@ -431,8 +431,8 @@ def check_session_programs(report: Report, manifest) -> None:
     for source, line, identifier in unreadable:
         report.error(f"{source}:{line}", f"the session starts a surface app named by {identifier!r}, "
                      "which this check cannot read as a program name",
-                     'name it as a literal — `program_path("tilo-lock-screen")` — or as a '
-                     '`const IDENTIFIER: &str = "tilo-lock-screen";` in the same file, so the image can '
+                     'name it as a literal — `program_path("tilo-audio")` — or as a '
+                     '`const IDENTIFIER: &str = "tilo-audio";` in the same file, so the image can '
                      "be checked for shipping it.")
     for source, line, name in programs:
         destinations = installed.get(name, [])

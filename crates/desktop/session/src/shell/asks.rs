@@ -639,7 +639,7 @@ impl Shared {
             BRANCH_WORKSPACE => self.branch_shown_workspace(),
             WORKSPACE_SETTINGS => self.open_workspace_settings(),
             JOIN_WORKSPACE => crate::directory::open(
-                self.directory.as_ref(),
+                self.directory.as_deref(),
                 &self.directory_store,
                 &crate::platform::directory::SessionDirectory(self),
             ),
@@ -677,9 +677,7 @@ impl Shared {
         #[cfg(target_os = "linux")]
         if matches!(effect, Effect::LogOut | Effect::ShutDown) {
             let held = crate::power_hold::held_by_apps(self.power.as_ref());
-            if let Some(state) = self.power_hold.as_ref()
-                && self.power_asking.ask(effect, state, held)
-            {
+            if self.power_asking.ask(effect, held) {
                 return;
             }
         }

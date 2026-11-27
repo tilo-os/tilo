@@ -25,6 +25,7 @@ pub mod inputs;
 pub mod keyboard;
 pub mod lists;
 pub mod live;
+pub mod lock;
 pub mod notifications;
 pub mod osd;
 pub mod overlays;
@@ -36,6 +37,7 @@ pub mod room;
 pub mod shares;
 pub mod time;
 pub mod windows;
+pub mod workspace_settings;
 pub mod yours;
 
 /// The device's resources, as their surfaces: each reading and the actions it offers, in the order
@@ -106,6 +108,15 @@ pub fn device_surfaces() -> Vec<Surface> {
         live::surface(),
         overlays::overlays_surface(),
         overlays::power_menu_surface(),
+        overlays::display_confirm_surface(),
+        overlays::power_hold_surface(),
+        overlays::display_sheet_surface(),
+        overlays::dictation_card_surface(),
+        overlays::shortcut_guide_surface(),
+        overlays::workspace_directory_surface(),
+        overlays::invite_sheet_surface(),
+        workspace_settings::workspace_settings_surface(),
+        lock::lock_surface(),
         tilo_app_host::nearby_send::surface(),
         devices::surface(),
         // What another of the person's devices has in front, offered here to continue.

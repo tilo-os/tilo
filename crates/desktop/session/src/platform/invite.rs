@@ -4,10 +4,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::invite as sheet;
 use tilo_actions::remote::session_actions::{INVITE_RESOURCE, ISSUE_INVITATION};
 use tilo_peer_state::join::Role;
 use tilo_session_core::desktop::workspace_settings as domain;
-use tilo_sheets::invite as sheet;
 
 use crate::invite::{Answer, Issued, Refused, Workspace};
 

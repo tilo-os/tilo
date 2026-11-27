@@ -42,12 +42,17 @@ pub enum Ground {
     Trusted,
     /// A dim over what lies beneath, which stays legible: a modal card over the desktop.
     Scrim,
+    /// The artwork a person signs in on, the lock screen's and the greeter's alike
+    /// ([`crate::auth_backdrop`]): opaque, so nothing of a locked session shows through.
+    SignIn,
 }
 
 /// The shell's wallpaper, filling the box it is given.
 pub struct Backdrop {
     rect: Rect,
     ground: Ground,
+    /// What a press on the ground asks, when anything: the lock screen brings up its keyboard.
+    press: tilo_ui_controls::widget::activation::Activation,
 }
 
 impl Default for Backdrop {
@@ -62,6 +67,8 @@ impl Backdrop {
         Self {
             rect: Rect::ZERO,
             ground: Ground::Wallpaper,
+            press: tilo_ui_controls::widget::activation::Activation::new("backdrop")
+                .keeping_focus(),
         }
     }
 
@@ -104,6 +111,19 @@ impl Widget for Backdrop {
         self.rect == Rect::ZERO
     }
 
+    /// A press on the ground, for a view that asks for one; anything drawn over it takes its own
+    /// presses first.
+    fn handle_event(
+        &mut self,
+        event: &winit::event::WindowEvent,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+    ) {
+        if *ctx.handled || !self.press.is_bound() {
+            return;
+        }
+        self.press.handle_pointer(event, ctx, self.rect, &[]);
+    }
+
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         #[allow(
             unused_variables,
@@ -118,6 +138,15 @@ impl Widget for Backdrop {
             Ground::Wallpaper => {}
             Ground::Trusted => return paint_trusted(scene, transform, self.rect, theme),
             Ground::Scrim => return paint_scrim(scene, transform, self.rect, theme),
+            Ground::SignIn => {
+                return crate::auth_backdrop::draw(
+                    scene,
+                    theme,
+                    transform,
+                    self.rect,
+                    crate::auth_backdrop::STILL_SECONDS,
+                );
+            }
         }
         let source = tilo_ui_base::part_paint::wallpaper::installed();
         if let Some(picture) = source

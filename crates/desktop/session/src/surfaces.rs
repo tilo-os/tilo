@@ -128,7 +128,7 @@ pub enum Keyboard {
     None,
     /// When the person clicks it (a panel with a field in it).
     OnDemand,
-    /// Always: the surface is the session's keyboard focus (the lock screen).
+    /// Always: the surface is the session's keyboard focus.
     Exclusive,
 }
 
@@ -169,8 +169,6 @@ pub struct Surface {
     pub exclusive: i32,
     /// How it takes the keyboard.
     pub keyboard: Keyboard,
-    /// Whether its window becomes the session's lock screen instead of a layer surface.
-    pub lock: bool,
     /// The output it stands on when its window names none of its own: the display its client is
     /// connected for, and any output otherwise.
     pub output: Option<String>,
@@ -192,7 +190,6 @@ impl Surface {
             margin: (0, 0, 0, 0),
             exclusive: 0,
             keyboard: Keyboard::None,
-            lock: false,
             output: None,
         }
     }
@@ -262,13 +259,6 @@ impl Surface {
         self
     }
 
-    /// Make the window the session's lock screen.
-    #[must_use]
-    pub fn lock(mut self) -> Self {
-        self.lock = true;
-        self
-    }
-
     /// Stand on the display named `output` , for a window that names no output of its own: the
     /// person's keyboard goes on the display they type on.
     #[must_use]
@@ -311,9 +301,6 @@ impl Surface {
                 self.keyboard.name().to_owned(),
             ),
         ];
-        if self.lock {
-            environment.push((String::from("TILO_SURFACE_LOCK"), String::from("1")));
-        }
         // A surface app is Tilo's own app, whatever desktop this session was started inside: its
         // appearance and its menu entries come from the session's settings, never from a host
         // desktop around it.
@@ -1565,18 +1552,13 @@ mod tests {
             }
         }
 
-        phase a_lock_screen_asks_for_the_session_lock;
+        phase a_covering_surface_takes_the_keyboard;
         {
-            let lock = Surface::new("lock", "/usr/bin/tilo-lock-screen")
-                .lock()
+            let covering = Surface::new("cover", "/usr/bin/tilo-cover")
                 .keyboard(Keyboard::Exclusive)
                 .anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
             let environment: std::collections::BTreeMap<String, String> =
-                lock.environment().into_iter().collect();
-            assert_eq!(
-                environment.get("TILO_SURFACE_LOCK").map(String::as_str),
-                Some("1")
-            );
+                covering.environment().into_iter().collect();
             assert_eq!(
                 environment.get("TILO_SURFACE_KEYBOARD").map(String::as_str),
                 Some("exclusive")

@@ -28,7 +28,7 @@
         },
         {
           "act": [
-            "display-sheet.layouts",
+            "desktop:display-sheet",
             "search"
           ]
         }
@@ -54,7 +54,7 @@
       "ops": [
         {
           "act": [
-            "display-sheet.layouts",
+            "desktop:display-sheet",
             "choose",
             {
               "receiver": "cast:stand-in:living-room"
@@ -63,7 +63,7 @@
         },
         {
           "act": [
-            "display-sheet.layouts",
+            "desktop:display-sheet",
             "connect",
             {
               "receiver": "cast:stand-in:living-room"
@@ -79,7 +79,7 @@
       "ops": [
         {
           "act": [
-            "display-sheet.layouts",
+            "desktop:display-sheet",
             "stop"
           ]
         }

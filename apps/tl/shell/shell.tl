@@ -183,14 +183,20 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
         // over the bar, the dock, quick settings and whatever surface stands over them, so the
         // person answers it where they are looking.
         asked_over_shell()
+        // A risky display change's question, over everything and on every screen.
+        display_confirm_sheet()
+        // Logging out or shutting down while an app holds unsaved work, over everything.
+        power_hold_sheet()
     }
 }
 
 /// The band under the bar: the style's own places, or the surface standing over them.
 template view band(content: View) {
+    // A sheet standing on another display leaves this one as it rests.
     let resting = device.overlays.here == ""
         or device.overlays.here == "none"
         or device.overlays.here == "switcher" and not device.overlays.switcher_revealed
+        or not sheet_here()
     if device.overlays.here == "emoji" {
         // The picker stands over the windows: this layer draws nothing of the style, so
         // the windows stay live behind its card, which is the only thing that takes the
@@ -198,6 +204,25 @@ template view band(content: View) {
         layers(fill) {
             emoji_card()
         }
+    } else if device.overlays.here == "displays" and sheet_here() {
+        // The Super+P display sheet stands over the windows, where the desktop appears.
+        display_sheet()
+    } else if device.overlays.here == "shortcut-guide" and sheet_here() {
+        // The shortcut guide stands over the windows, the keys the person asked about.
+        keyboard_shortcuts_sheet()
+    } else if device.overlays.here == "dictation" and sheet_here() {
+        // The dictation card stands over the field the person types in, which keeps the
+        // keyboard.
+        dictation_card()
+    } else if device.overlays.here == "workspace-directory" and sheet_here() {
+        // "Join a workspace…" stands over the windows, a question the person asked.
+        directory_sheet()
+    } else if device.overlays.here == "invite" and sheet_here() {
+        // "Invite people" stands over the windows of the workspace it invites into.
+        invite_sheet()
+    } else if device.overlays.here == "workspace-settings" and sheet_here() {
+        // Workspace settings stand over the windows of the workspace they look after.
+        workspace_settings_sheet()
     } else if device.overlays.here == "about" {
         // The About sheet stands over the windows, a question the person asked.
         about_sheet()
@@ -627,4 +652,25 @@ view surface() {
             }
         }
     }
+}
+
+/// Whether the surface standing over the windows stands on this display. A sheet appears once,
+/// in the room the session placed it on the display in use (`device.overlays.place`): only this
+/// display draws it and takes its keys, and every other one rests as it was. A surface placed
+/// beside a caret, and one with no place of its own, stands here.
+fn sheet_here() -> Bool {
+    if device.overlays.here == "quick-settings" {
+        return true
+    }
+    if let p = device.overlays.place {
+        let x = p.x + p.w / 2.0
+        let y = p.y + p.h / 2.0
+        let s = device.screen
+        return s.connector == ""
+            or x >= s.x.to_float()
+                and x < (s.x + s.width).to_float()
+                and y >= s.y.to_float()
+                and y < (s.y + s.height).to_float()
+    }
+    return true
 }

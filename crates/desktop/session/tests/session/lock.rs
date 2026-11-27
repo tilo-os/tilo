@@ -1,10 +1,9 @@
-//! The lock screen as the session starts it: a process of its own, showing
-//! what the session publishes as the lock's state on every display, and taking
-//! the person's password back as actions on that resource.
+//! The lock screen as the session shows it: this build's lock view, over the lock's state the
+//! session publishes, on every display, taking the person's password back as actions on that
+//! resource.
 //!
-//! These start the lock screen the way locking does — through the session's
-//! own surface machinery, over an app wire only this test reaches — and type into
-//! it through the compositor: what a person at the machine does. What the
+//! These lock the session the way a person does and type into the screen through the compositor:
+//! what a person at the machine does. What the
 //! screen shows and what it says is read from the session's published resource,
 //! which is what any app of the session reads.
 
@@ -12,14 +11,16 @@ use super::readout::readout_saying;
 use super::*;
 
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use tilo_session::AppSocket;
-use tilo_session::surfaces::Surface;
 
 /// The resource the session publishes the lock as.
 const LOCK: &str = "lock";
+
+/// What the screen says when a password did not unlock.
+pub(super) const WRONG_PASSWORD: &str = "That password did not unlock. Try again.";
 
 /// One display's refresh, while waiting for the lock screen to draw.
 const REFRESH: Duration = Duration::from_millis(16);
@@ -88,12 +89,6 @@ pub(super) fn type_and_enter(session: &mut Session, word: &str) {
     tap(session, ENTER);
 }
 
-/// The lock screen the session starts: the app whose window asks the compositor for the session
-/// lock.
-pub(super) fn lock_screen() -> Surface {
-    Surface::new("lock", screen_binary()).lock()
-}
-
 /// A directory for the app wire's socket that only this user reaches: the broker refuses to serve one
 /// anybody else could open.
 pub(super) fn private_home() -> tempfile::TempDir {
@@ -102,12 +97,6 @@ pub(super) fn private_home() -> tempfile::TempDir {
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))
         .expect("the app wire's directory is this user's");
     root
-}
-
-/// The lock screen's binary: the app of its own package, which this run builds the first time a
-/// test locks into it.
-fn screen_binary() -> PathBuf {
-    tilo_test_env::sibling_binary("tilo-lock-screen", "tilo-lock-screen")
 }
 
 /// A verifier the test answers, so the screen is seen saying it is checking a password while the
@@ -142,7 +131,7 @@ impl tilo_session::unlock::PasswordVerifier for Held {
     }
 }
 
-/// The options a session that starts its lock screen locks with, `verifier` answering the password
+/// The options a session that locks with its lock screen runs on, `verifier` answering the password
 /// it is given.
 fn locking_options(
     verifier: std::sync::Arc<dyn tilo_session::unlock::PasswordVerifier>,
@@ -152,48 +141,25 @@ fn locking_options(
         user: "ada".to_owned(),
         verifier,
         collab: false,
-        surfaces: vec![lock_screen()],
         ..Options::default()
     }
 }
 
-/// The session of `options` on the device's daemon in this test's own process, its apps served on
-/// `socket` , in the device's own workspace: the screen's app reaches the session over the shell
-/// link the daemon hands out, as it does on the person's machine, opens its window's record in the
-/// workspace a launch outside every workspace keeps it in, reads the lock the session publishes
-/// and takes the password on it.
-pub(super) fn on_its_daemon(outputs: &[OutputConfig], socket: &Path, options: Options) -> Session {
-    let mut person = String::new();
-    let session = crate::common::on_its_daemon_with(outputs, |device| {
-        person.clone_from(&device.person);
-        Options {
-            app_socket: AppSocket::At(socket.to_path_buf()),
-            ..options
-        }
-    });
-    let mut own = tilo_desktop_model::Workspace::new(
-        tilo_desktop_model::WorkspaceId::parse(ui::application::PERSONAL_WORKSPACE)
-            .expect("the device's own workspace id"),
-        "Personal",
-    );
-    own.policy.set_owner(person);
-    let own_id = own.id();
-    session.handle().replace_tree(tilo_desktop_model::Layout {
-        active: own_id,
-        workspaces: vec![own],
-        ..tilo_desktop_model::Layout::default()
-    });
-    session
-}
-
 /// A session that starts its lock screen when it locks, serving its services on `socket` and
-/// showing on `outputs` , on the device's daemon in this test's own process.
+/// showing on `outputs` .
 pub(super) fn lockable_session(
     socket: &Path,
     outputs: &[OutputConfig],
     verifier: std::sync::Arc<dyn tilo_session::unlock::PasswordVerifier>,
 ) -> Session {
-    on_its_daemon(outputs, socket, locking_options(verifier))
+    Session::headless(
+        Options {
+            app_socket: AppSocket::At(socket.to_path_buf()),
+            ..locking_options(verifier)
+        },
+        outputs,
+    )
+    .expect("session")
 }
 
 /// What the displays show, as a grid each: what the person in front of them sees.
@@ -211,13 +177,9 @@ pub(super) fn pictures(session: &mut Session, displays: &[&str]) -> Vec<Vec<f64>
         .collect()
 }
 
-/// Step the session until the lock screen's own frame is on `displays` and is not changing any
-/// more: the screen itself — the app's own, once the session runs one — not the session's view
-/// that stands in while the app starts.
-/// The lock screen is an app of its own, drawing on its own clock: the frame it covers the shell
-/// with is not yet what it drew, and how many turns of the session pass before it rests is the
-/// app's to decide. What settles it is the rule [`until_still`] reads — a screen that stopped
-/// changing — never a count of turns of the session.
+/// Step the session until the lock screen's frame is on `displays` and is not changing any more.
+/// The screen arrives on its own motion: what settles it is the rule [`until_still`] reads — a
+/// screen that stopped changing — never a count of turns of the session.
 #[track_caller]
 pub(super) fn until_drawn(
     session: &mut Session,
@@ -228,10 +190,10 @@ pub(super) fn until_drawn(
     let mut waking = Waking::new();
     loop {
         waking.keep(session);
-        let no_app = !session.surfaces().running(LOCK);
-        let now = (session.compositor().lock_drawn()
-            && (no_app || session.compositor().lock_client_drawn()))
-        .then(|| pictures(session, displays));
+        let now = session
+            .compositor()
+            .lock_drawn()
+            .then(|| pictures(session, displays));
         let covers = now.as_ref().is_some_and(|now| {
             now.iter()
                 .zip(was)
@@ -256,59 +218,6 @@ pub(super) fn until_drawn(
         );
         session.step(REFRESH).expect("a turn of the session");
     }
-}
-
-/// What a session that drew the lock itself tells the person, once: the screen they unlocked was
-/// the session's own view of the lock, not the lock screen's app.
-const DREW_THE_LOCK_ITSELF: &str = "Lock screen did not start";
-
-/// The notices the centre holds, as its reading names them on the session's API: each one's id
-/// and its title.
-fn told(session: &Session, centre: &str) -> Vec<(u64, String)> {
-    let reading = session
-        .read(centre)
-        .expect("the session publishes its notifications");
-    let notices: Vec<(u64, String)> = reading["notices"]
-        .as_array()
-        .expect("the centre's reading lists its notices")
-        .iter()
-        .map(|notice| {
-            (
-                notice["number"].as_u64().unwrap_or_default(),
-                notice["title"].as_str().unwrap_or_default().to_owned(),
-            )
-        })
-        .collect();
-    notices
-}
-
-/// The session drew the lock itself, and says so: the person comes back to a shell holding the one
-/// notice that tells them why. It is critical, so no time on screen takes it away, and the shell is
-/// the one they left only once they have taken it back — as the centre's Dismiss does.
-#[track_caller]
-pub(super) fn take_back_the_notice_of_the_locks_own_view(session: &mut Session) {
-    let centre = "session:notifications";
-    let notices = told(session, centre);
-    let [(key, title)] = notices.as_slice() else {
-        panic!("the session told the person one thing while it drew the lock: {notices:?}");
-    };
-    assert_eq!(
-        title, DREW_THE_LOCK_ITSELF,
-        "what the person is told is that the session drew the lock itself"
-    );
-    session
-        .invoke(
-            centre,
-            "dismiss",
-            &serde_json::Map::from_iter([(
-                "notification".to_owned(),
-                serde_json::Value::from(*key),
-            )]),
-        )
-        .expect("the centre takes the notice back");
-    pump(session, &mut [], |session, _| {
-        told(session, centre).is_empty()
-    });
 }
 
 /// Step the session until `displays` show what `was` showed again, settled: the shell, back.
@@ -361,9 +270,8 @@ fn a_password_typed_into_the_lock_screen_unlocks_the_session() {
     });
     let locked = until_drawn(&mut session, &[DISPLAY], &shots);
     assert!(
-        session.surfaces().running("lock"),
-        "the session locked with its lock screen: {:?}",
-        session.surfaces().names()
+        session.compositor().lock_drawn(),
+        "the session locked with its lock screen"
     );
     let colours: std::collections::BTreeSet<Vec<u8>> = session
         .compositor()
@@ -418,7 +326,7 @@ fn a_password_typed_into_the_lock_screen_unlocks_the_session() {
     pump(&mut session, &mut [], |session, _| {
         let reading = session.read(LOCK).expect("the session publishes the lock");
         leaked |= reading.to_string().contains("wrong");
-        reading["error"].as_str() == Some(tilo_sheets::lock::wrong_password().as_str())
+        reading["error"].as_str() == Some(WRONG_PASSWORD)
     });
     assert!(
         !leaked,
@@ -436,7 +344,7 @@ fn a_password_typed_into_the_lock_screen_unlocks_the_session() {
         !session.compositor().locked()
     });
     pump(&mut session, &mut [], |session, _| {
-        !session.surfaces().running("lock")
+        !session.compositor().lock_drawn()
     });
     let after = until_back(&mut session, &[DISPLAY], &shots);
     let back = apart(&after[0], &shots[0]);
@@ -453,8 +361,8 @@ fn a_password_typed_into_the_lock_screen_unlocks_the_session() {
 }
 
 /// The lock is on screen from the first frame after the session locks — the time, whose session it
-/// is and the password field — while the lock screen's app is still starting: a locked session
-/// never shows the person a blank screen that waits for a key.
+/// is and the password field: a locked session never shows the person a blank screen that waits for
+/// a key.
 #[test]
 fn the_lock_shows_its_prompt_from_the_first_frame_after_it_locks() {
     const DISPLAY: &str = "HEADLESS-1";
@@ -543,9 +451,9 @@ fn shown_colours(session: &mut Session, display: &str) -> std::collections::BTre
 }
 
 /// The lock the session holds is what the displays show, and a check reads it the way a locked
-/// session allows: the session's own look at its displays draws the lock screen the app put there,
-/// while a copy that leaves the session is the one placeholder and the development socket takes no
-/// picture at all. Unlocking puts the shell back in both, and the socket draws again.
+/// session allows: the session's own look at its displays draws the lock screen, while a copy that
+/// leaves the session is the one placeholder and the development socket takes no picture at all.
+/// Unlocking puts the shell back in both, and the socket draws again.
 #[test]
 fn a_check_reads_the_lock_screen_the_displays_show_and_unlocking_puts_the_shell_back() {
     const DISPLAY: &str = "HEADLESS-1";
@@ -575,15 +483,14 @@ fn a_check_reads_the_lock_screen_the_displays_show_and_unlocking_puts_the_shell_
     // first one the app drew on its way in.
     until_still(&mut session, DISPLAY);
     assert!(
-        session.surfaces().running("lock"),
-        "the session locked with the lock screen it starts: {:?}",
-        session.surfaces().names()
+        session.compositor().lock_drawn(),
+        "the session locked with its lock screen"
     );
 
-    // The lock screen is on the display, drawn by the app: more than a placeholder's one colour,
-    // and not the placeholder a copy gets. A locked session takes no picture through its
-    // development socket, so a check reads the display the way a locked session allows: the
-    // session's own look at it, the lock screen it shows and nothing behind it.
+    // The lock screen is on the display: more than a placeholder's one colour, and not the
+    // placeholder a copy gets. A locked session takes no picture through its development socket,
+    // so a check reads the display the way a locked session allows: the session's own look at it,
+    // the lock screen it shows and nothing behind it.
     let refused = crate::common::control(
         &mut session,
         &control,
@@ -645,79 +552,6 @@ fn a_check_reads_the_lock_screen_the_displays_show_and_unlocking_puts_the_shell_
         .map(|pixel| [pixel[0], pixel[1], pixel[2], pixel[3]])
         .collect();
     assert!(copy.len() > 8, "a copy is the shots again");
-}
-
-/// A session whose lock screen's app is not installed still locks, and its own view of the lock is
-/// what shows it: locking without one would leave the person with a desktop they cannot come back
-/// to, so the session draws the lock itself, and only the right password lifts it.
-#[test]
-fn a_session_with_no_lock_screen_locks_and_its_own_view_unlocks_it() {
-    const DISPLAY: &str = "HEADLESS-1";
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let home = private_home();
-    let mut session = crate::common::headless_on(
-        &[OutputConfig::new(DISPLAY, WIDTH, HEIGHT)],
-        Options {
-            user: "ada".to_owned(),
-            verifier: std::sync::Arc::new(Sesame),
-            collab: false,
-            app_socket: AppSocket::At(home.path().join("collab.sock")),
-            surfaces: Vec::new(),
-            ..Options::default()
-        },
-    );
-    let _client = mapped(&mut session, "org.example.Terminal");
-    let shots = pictures(&mut session, &[DISPLAY]);
-    invoke(&mut session, tilo_session::SESSION_RESOURCE, "lock");
-    pump(&mut session, &mut [], |session, _| {
-        session.compositor().locked()
-    });
-    assert!(
-        !session.surfaces().running("lock"),
-        "no screen's app is installed: {:?}",
-        session.surfaces().names()
-    );
-    assert!(
-        publisher(&session, "overview").is_none(),
-        "the locked session withholds the desktop's actions"
-    );
-    // What shows the lock is the session's own view of it, over the shell.
-    until_drawn(&mut session, &[DISPLAY], &shots);
-    assert!(
-        session.compositor().locked(),
-        "the lock holds while the session's own view shows it"
-    );
-
-    // A wrong password keeps it locked and says so; the right one lifts it.
-    type_and_enter(&mut session, "wrong");
-    pump(&mut session, &mut [], |session, _| {
-        let reading = session.read(LOCK).expect("the session publishes the lock");
-        assert!(
-            !reading.to_string().contains("wrong"),
-            "the password the person typed is in no reading the session publishes: {reading}"
-        );
-        reading["error"].as_str() == Some(tilo_sheets::lock::wrong_password().as_str())
-    });
-    assert!(
-        session.compositor().locked(),
-        "a wrong password keeps the session locked"
-    );
-    type_and_enter(&mut session, "sesame");
-    pump(&mut session, &mut [], |session, _| {
-        !session.compositor().locked()
-    });
-    // The lock the person saw was the session's own drawing, and the shell they come back to says
-    // so until they take that back; then it is the shell they left.
-    take_back_the_notice_of_the_locks_own_view(&mut session);
-    let after = until_back(&mut session, &[DISPLAY], &shots);
-    assert!(
-        apart(&after[0], &shots[0]) < 24.0,
-        "unlocking clears the lock and shows the shots again"
-    );
-    assert!(
-        publisher(&session, "overview").is_some(),
-        "the unlocked session publishes the desktop's actions again"
-    );
 }
 
 /// A session on two displays, the second smaller than the first: the lock screen covers every one
@@ -784,15 +618,15 @@ fn every_display_shows_the_lock_screen_while_the_session_is_locked() {
         !session.compositor().locked()
     });
     pump(&mut session, &mut [], |session, _| {
-        !session.surfaces().running("lock")
+        !session.compositor().lock_drawn()
     });
     until_back(&mut session, &DISPLAYS, &shots);
 }
 
-/// The lock the power menu offers is the session's own: choosing it starts the lock screen, as the
+/// The lock the power menu offers is the session's own: choosing it puts the lock screen up, as the
 /// session's own action does.
 #[test]
-fn the_power_menus_lock_starts_the_lock_screen() {
+fn the_power_menus_lock_puts_the_lock_screen_up() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let home = private_home();
     let mut session = lockable_session(
@@ -828,9 +662,8 @@ fn the_power_menus_lock_starts_the_lock_screen() {
         session.compositor().locked()
     });
     assert!(
-        session.surfaces().running("lock"),
-        "the session locked with its lock screen: {:?}",
-        session.surfaces().names()
+        session.compositor().lock_drawn(),
+        "the session locked with its lock screen"
     );
 }
 
@@ -852,7 +685,6 @@ fn the_lock_screens_transport_steers_whatever_plays() {
         verifier: std::sync::Arc::new(Sesame),
         collab: false,
         app_socket: AppSocket::At(home.path().join("collab.sock")),
-        surfaces: vec![lock_screen()],
         ..Options::default()
     });
     // The services publish what plays and what the pack holds; the session reads both, and the
@@ -994,7 +826,7 @@ impl tilo_session::Service for PlayerService {
     }
 }
 
-/// A song the player plays, as the audio service publishes it: what the lock screen app names on
+/// A song the player plays, as the audio service publishes it: what the lock screen names on
 /// its card, and what it offers to do with it.
 fn song(title: &str, subtitle: &str, playing: bool, controls: bool) -> serde_json::Value {
     serde_json::json!({
@@ -1170,7 +1002,7 @@ fn until_media(session: &mut Session, media: impl Fn(&serde_json::Value) -> bool
 /// The display the lock screen shows on.
 const DISPLAY: &str = "HEADLESS-1";
 
-/// A locked session whose lock screen is the app, with a player the session hosts: what it
+/// A locked session, with a player the session hosts: what it
 /// publishes of what plays, and what the player was asked.
 pub(super) struct Locked {
     /// The window on the shell the lock came over, which keeps the session's compositor showing a
@@ -1180,14 +1012,13 @@ pub(super) struct Locked {
     asked: Rc<RefCell<Vec<String>>>,
     /// What the player publishes, which the session shows on the lock.
     published: Publishing,
-    /// What the app drew of the session with nothing playing.
+    /// What the screen drew with nothing playing.
     pub(super) quiet: tilo_compositor::Screenshot,
     _home: tempfile::TempDir,
 }
 
 impl Locked {
-    /// Lock a session whose lock screen is the app this repository builds,
-    /// and read the screen it drew with nothing playing.
+    /// Lock a session and read the screen it drew with nothing playing.
     pub(super) fn new() -> Self {
         Self::themed(ui::headless::fixture_runner_inputs)
     }
@@ -1208,7 +1039,6 @@ impl Locked {
                 verifier: std::sync::Arc::new(Sesame),
                 collab: false,
                 app_socket: AppSocket::At(home.path().join("collab.sock")),
-                surfaces: vec![lock_screen()],
                 ..Options::default()
             },
             &[OutputConfig::new(DISPLAY, WIDTH, HEIGHT)],
@@ -1235,6 +1065,7 @@ impl Locked {
     /// Play `now` in the player the session follows and read the screen the app drew in answer to
     /// what it drew in `was` : the session says what plays in its reading, and the app draws that
     /// reading.
+    #[track_caller]
     pub(super) fn plays(
         &mut self,
         now: Option<serde_json::Value>,
@@ -1247,14 +1078,13 @@ impl Locked {
     }
 }
 
-/// What plays reaches the lock screen the session runs as an app of its own,
-/// and the transport it draws steers the player the session hosts.
+/// What plays reaches the lock screen, and the transport it draws steers the player the session
+/// hosts.
 ///
-/// The screen is a process of its own, so what it draws is read from its
-/// frame: each change of the reading the session publishes changes the card
-/// it drew, and the card goes when nothing plays.
+/// What the screen draws is read from its frame: each change of the reading the session publishes
+/// changes the card it drew, and the card goes when nothing plays.
 #[test]
-fn the_lock_screen_app_draws_what_plays_and_its_transport_steers_the_player() {
+fn the_lock_screen_draws_what_plays_and_its_transport_steers_the_player() {
     let _settled = tilo_ui_base::motion::testing::settled();
     // The session publishes the time it is to the minute and the screen draws it: held at the
     // minute the test runs in, the screen changes for what plays and for nothing else.
@@ -1289,7 +1119,7 @@ fn the_lock_screen_app_draws_what_plays_and_its_transport_steers_the_player() {
         let ((x0, _, x1, _), drawn) = redrawn(&playing, &quiet).expect("the app drew what plays");
         assert!(
             drawn > 500,
-            "the lock screen app drew the song, and not {drawn} pixels of it"
+            "the lock screen drew the song, and not {drawn} pixels of it"
         );
         assert!(
             x1 - x0 <= CARD + 40,
@@ -1305,34 +1135,10 @@ fn the_lock_screen_app_draws_what_plays_and_its_transport_steers_the_player() {
             "the app drew the card on the ground it stands on, rather than repainting that ground"
         );
 
-        // The transport the app draws asks the player the session hosts for the song it shows: the
-        // actions the screen publishes are the ones it runs.
-        let published = locked.session.surfaces().published("lock");
-        let transport = published
-            .iter()
-            .find(|published| published.action == "play-pause")
-            .unwrap_or_else(|| panic!("the lock screen app publishes no transport: {published:?}"))
-            .resource
-            .clone();
-        assert!(
-            published.iter().any(
-                |published| published.action == "next-track" && published.resource == transport
-            ),
-            "the transport is one resource of the screen's: {published:?}"
-        );
-        for action in ["play-pause", "next-track"] {
-            assert!(
-                locked
-                    .session
-                    .ask_surface(
-                        "lock",
-                        &transport,
-                        action,
-                        tilo_actions::remote::InvokeArgument::None
-                    )
-                    .is_some(),
-                "the lock screen app runs its own {action}"
-            );
+        // The transport the screen draws asks the player the session hosts for the song it shows,
+        // pressed as the person presses it.
+        for control in ["Pause", "Next track"] {
+            crate::common::press_control(&mut locked.session, control);
         }
         pump(&mut locked.session, &mut [], |_, _| {
             locked.asked.borrow().len() == 2
@@ -1340,7 +1146,7 @@ fn the_lock_screen_app_draws_what_plays_and_its_transport_steers_the_player() {
         assert_eq!(
             *locked.asked.borrow(),
             ["play-pause", "next"],
-            "the transport the lock screen app draws reaches the player the session hosts"
+            "the transport the lock screen draws reaches the player the session hosts"
         );
 
         // Only the title changes: the screen draws the song its reading names.
@@ -1471,7 +1277,6 @@ fn a_level_key_pressed_on_the_lock_screen_answers_over_it() {
                 as std::sync::Arc<dyn tilo_session::unlock::PasswordVerifier>,
             collab: false,
             app_socket: AppSocket::At(home.path().join("collab.sock")),
-            surfaces: vec![lock_screen()],
             services: vec![Box::new(Audio::speakers(Rc::clone(&asked)))],
             ..Options::default()
         },
@@ -1577,7 +1382,7 @@ fn a_lock_that_came_up_while_the_person_typed_takes_their_password_after_it_went
     type_and_enter(&mut session, "wrong");
     pump(&mut session, &mut [], |session, _| {
         let reading = session.read(LOCK).expect("the session publishes the lock");
-        reading["error"].as_str() == Some(tilo_sheets::lock::wrong_password().as_str())
+        reading["error"].as_str() == Some(WRONG_PASSWORD)
     });
     until_drawn(&mut session, &[DISPLAY], &shots);
 
@@ -1702,10 +1507,10 @@ fn a_lock_that_came_up_under_a_moving_pointer_and_a_drag_still_unlocks() {
     });
 }
 
-/// A finger reaches the session's own view of the lock, which stands over everything while it
+/// A finger reaches the lock screen, which stands over everything while it
 /// shows, as a click does: a press on its ground brings up the keyboard it draws for a finger.
 #[test]
-fn a_finger_reaches_the_sessions_own_view_of_the_lock() {
+fn a_finger_on_the_lock_brings_up_its_keyboard() {
     const DISPLAY: &str = "HEADLESS-1";
     let _settled = tilo_ui_base::motion::testing::settled();
     let _clock = tilo_test_env::held_wall_clock();
@@ -1717,7 +1522,6 @@ fn a_finger_reaches_the_sessions_own_view_of_the_lock() {
             verifier: std::sync::Arc::new(Sesame),
             collab: false,
             app_socket: AppSocket::At(home.path().join("collab.sock")),
-            surfaces: Vec::new(),
             ..Options::default()
         },
     );

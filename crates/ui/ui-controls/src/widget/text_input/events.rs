@@ -72,14 +72,16 @@ impl TextInput {
         self.cancel_event = event;
     }
 
-    /// Escape let go of the field: what holds it is told, and nothing typed is kept. `false`
-    /// when nothing listens, so Escape is the field's as it always was.
+    /// Escape let go of the field: what holds it is told what it held, and nothing typed is kept.
+    /// `false` when nothing listens, so Escape is the field's as it always was.
     pub fn cancel(&mut self) -> bool {
         if self.cancel_event.is_none() {
             return false;
         }
+        let held = self.text.clone();
         self.set_text("");
-        self.cancel_event.fire(None);
+        self.cancel_event
+            .fire(Some(tilo_ui_base::component::Value::Text(held)));
         true
     }
 
@@ -97,6 +99,24 @@ impl TextInput {
     /// now: what acts on the words while they are being typed, as a window's search does.
     pub fn set_changed_event(&mut self, event: tilo_ui_base::component::Event) {
         self.changed_event = event;
+    }
+
+    /// Tell `event` whether Caps Lock is on whenever what the letters typed into this secret
+    /// field say of it changes: a masked field hides the letters that would show it.
+    pub fn set_caps_lock_event(&mut self, event: tilo_ui_base::component::Event) {
+        self.caps_event = event;
+    }
+
+    /// Take `text`, typed with Shift held or not, as word of the keyboard's Caps Lock, and tell
+    /// what listens when the guess turns.
+    pub(super) fn observe_caps(&mut self, text: &str, shift: bool) {
+        let was = self.caps.on();
+        self.caps.observe_text(text, shift);
+        let on = self.caps.on();
+        if on != was {
+            self.caps_event
+                .fire(Some(tilo_ui_base::component::Value::Bool(on)));
+        }
     }
 
     /// Tell `event` when the field loses the keyboard: an entry left empty is taken away by what

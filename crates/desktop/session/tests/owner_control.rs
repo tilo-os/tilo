@@ -14,7 +14,7 @@
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -24,9 +24,7 @@ use crate::common::{action_answer, action_frame, invoking, listing, refused};
 use tilo_desktop_model::{
     Layout, Strip, StripId, Tab, TileContent, WindowGroup, WindowWidth, Workspace, WorkspaceId,
 };
-use tilo_session::surfaces::Surface;
 use tilo_session::{Options, Session};
-use tilo_test_env::ScopedEnv;
 
 const PERSON: &str = "Pat";
 /// The window the shell shows: what the lock must not tell the owner's socket about.
@@ -130,27 +128,11 @@ fn layout_tree() -> Layout {
     tree
 }
 
-/// The probe this package's tests ship, in place of the lock screen: it connects and stays up
-/// while the session keeps it, as the screen that shows the lock does.
-fn lock_screen() -> PathBuf {
-    tilo_test_env::sibling_binary("tilo-session", "tilo-surface-probe")
-}
-
-/// Keep the stand-in lock screen up for the test's life: a screen that draws nothing and ends only
-/// when the session stops it, which is what keeps the session locked.
-fn lock_environment() -> ScopedEnv {
-    let mut environment = ScopedEnv::new();
-    environment.set("SURFACE_PROBE_STAY", "1");
-    environment
-}
-
-/// The headless session: its shell with one window on it, both control sockets, and a lock screen
-/// that stays up.
+/// The headless session: its shell with one window on it and both control sockets.
 fn session(root: &Path) -> Session {
     let mut session = crate::common::headless(Options {
         person: PERSON.to_owned(),
         collab: false,
-        surfaces: vec![Surface::new("lock", lock_screen()).lock()],
         test_control: Some(root.join("test-control.sock")),
         admin_control: Some(root.join("admin-control.sock")),
         ..Options::default()
@@ -280,7 +262,6 @@ fn the_owner_socket_serves_the_action_model_and_the_state_it_shows() {
 #[test]
 fn a_locked_session_invokes_nothing_through_the_owner_socket() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let _lock = lock_environment();
     let root = crate::common::private_home();
     let owner = root.path().join("admin-control.sock");
     let dev = root.path().join("test-control.sock");

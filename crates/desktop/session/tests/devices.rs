@@ -30,7 +30,6 @@ use tilo_session::platform::fabric::{
     PersonalFabricAction, PersonalFabricActionEnvelope, REMOTE_AUDIO_CHANNELS,
     REMOTE_AUDIO_FRAME_SAMPLES, REMOTE_AUDIO_PROTOCOL_VERSION, REMOTE_AUDIO_SAMPLE_RATE_HZ,
 };
-use tilo_session::surfaces::Surface;
 use tilo_session::{AppActions, AppLists, Lists, Options, Session};
 use tilo_workspace_service::workspaces::person_workspace::devices::TetherStage;
 use tilo_workspace_service::workspaces::person_workspace::tethering::network_name;
@@ -237,13 +236,6 @@ fn session_with(
             shell_link: Some(daemon.shell_link()),
             user: "ada".to_owned(),
             verifier: std::sync::Arc::new(Sesame),
-            surfaces: vec![
-                Surface::new(
-                    "lock",
-                    tilo_test_env::sibling_binary("tilo-lock-screen", "tilo-lock-screen"),
-                )
-                .lock(),
-            ],
             ..Options::default()
         },
     );

@@ -81,7 +81,7 @@ fn a_capture_of_the_lock_screen_withholds_the_password_field() {
         colours(&display).len()
     );
     assert!(
-        session.compositor().locked() && session.surfaces().running("lock"),
+        session.compositor().locked() && session.compositor().lock_drawn(),
         "and it is still there to unlock"
     );
 }

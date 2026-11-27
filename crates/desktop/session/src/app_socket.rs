@@ -152,7 +152,7 @@ impl Programs {
         }
         answer
             .await
-            .unwrap_or_else(|_| Err(tilo_sheets::word("api-program-declined")))
+            .unwrap_or_else(|_| Err(crate::i18n::t("api-program-declined")))
     }
 
     /// Take back the yes to each run that ended, or runs another executable now: nothing can use
@@ -178,7 +178,7 @@ impl Programs {
     /// session.
     async fn ask(&self, program: &peer_facts::Process) -> Result<(), String> {
         let Some(questions) = &self.questions else {
-            return Err(tilo_sheets::word("api-program-nobody-asked"));
+            return Err(crate::i18n::t("api-program-nobody-asked"));
         };
         let exe = &program.exe;
         let label = exe.file_name().map_or_else(
@@ -203,7 +203,7 @@ impl Programs {
             tilo_action_types::Lifetime::chosen(choice, tilo_clock::unix_now_ms())
         });
         match chosen {
-            None => Err(tilo_sheets::word("api-program-declined")),
+            None => Err(crate::i18n::t("api-program-declined")),
             Some(tilo_action_types::Lifetime::Once | tilo_action_types::Lifetime::Until(_)) => {
                 Ok(())
             }
@@ -312,7 +312,7 @@ async fn hand_api(
             // full is no program the person can be asked about.
             let Some(program) = facts.ok().and_then(|facts| facts.process()) else {
                 tracing::warn!("API: a program the kernel does not name is refused");
-                refuse(stream, &tilo_sheets::word("api-program-unidentified")).await;
+                refuse(stream, &crate::i18n::t("api-program-unidentified")).await;
                 return;
             };
             if let Err(why) = programs.admit(&program).await {

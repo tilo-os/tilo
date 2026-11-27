@@ -10,7 +10,7 @@ use tilo_session_core::desktop::overlays::Overlays;
 use tilo_session_core::surface::{ShellSurface, SurfaceLayer};
 
 use crate::controls::ControlsReading;
-use tilo_sheets::shortcut_guide::State as GuideState;
+use crate::shell::guide::State as GuideState;
 
 use crate::keys::{ControllerKeys, Invocations, PressedChords, Presses, SessionKeys, ShellKeys};
 use crate::platform::keys::NativeKeys;

@@ -523,6 +523,17 @@ pub struct TextInput {
     /// The field lost the keyboard ([`Self::set_blur_event`]): a list's entry that was left
     /// empty is taken away by what listens.
     blur_event: tilo_ui_base::component::Event,
+    /// What the typed letters say of the keyboard's Caps Lock, in a secret field
+    /// ([`Self::set_caps_lock_event`]): only typing can tell, and only a masked field hides what
+    /// was typed from the person typing it.
+    caps: tilo_ui_base::caps_lock::CapsLockEstimate,
+    /// Told when that guess changes: carries whether Caps Lock is on.
+    caps_event: tilo_ui_base::component::Event,
+    /// The field turned invalid since its last paint: the paint starts its shake, where the
+    /// person's motion setting is known.
+    refused: bool,
+    /// The shake a refused field gives, sideways about where it stands.
+    shake: tilo_ui_base::motion::Attention,
     submit_action: Option<ActionEmitter<String>>,
     accessory: Option<Accessory>,
     /// `font_size_override` is a document-space size, never grown by the text
@@ -819,6 +830,10 @@ impl TextInput {
             begin_event: tilo_ui_base::component::Event::None,
             changed_event: tilo_ui_base::component::Event::None,
             blur_event: tilo_ui_base::component::Event::None,
+            caps: tilo_ui_base::caps_lock::CapsLockEstimate::new(),
+            caps_event: tilo_ui_base::component::Event::None,
+            refused: false,
+            shake: tilo_ui_base::motion::Attention::default(),
             submit_action: None,
             accessory: None,
             content_sized: false,
@@ -5115,6 +5130,16 @@ impl Widget for TextInput {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
+        let now = tilo_ui_base::motion::frame_now();
+        if std::mem::take(&mut self.refused) {
+            self.shake.refuse(theme.motion(), now);
+        }
+        // A refused field is drawn where its shake has pushed it, and nothing beside it moves.
+        #[allow(
+            clippy::arithmetic_side_effects,
+            reason = "Affine * Affine is kurbo's float matrix product: it cannot overflow or panic"
+        )]
+        let transform = transform * Affine::translate((self.shake.offset(now).x, 0.0));
         let fallback_presence = Default::default();
         let presence = env.presence.unwrap_or(&fallback_presence);
         self.last_caret_width = theme.caret_width;
@@ -5288,6 +5313,13 @@ impl Widget for TextInput {
             return;
         }
         self.repaint = true;
+        if let WindowEvent::KeyboardInput { event: key, .. } = event
+            && key.state == ElementState::Pressed
+            && self.holds_secret()
+            && let Some(text) = key.text.as_deref()
+        {
+            self.observe_caps(text, ctx.modifiers.state().shift_key());
+        }
         if matches!(event,
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed
         ) || matches!(
@@ -5618,7 +5650,10 @@ impl Widget for TextInput {
     fn is_focusable(&self) -> bool {
         !self.disabled
     }
+    /// A field that turns invalid shakes once, so the person sees which answer was refused; one
+    /// that stays invalid stays still.
     fn set_invalid(&mut self, invalid: bool) {
+        self.refused |= invalid && !self.invalid;
         self.invalid = invalid;
     }
     fn set_focus(&mut self, focused: bool) {
@@ -5902,7 +5937,9 @@ impl Widget for TextInput {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.completion.is_animating()
+        self.refused
+            || self.shake.is_moving(tilo_ui_base::motion::frame_now())
+            || self.completion.is_animating()
             || self.wheel_glide.is_active()
             || self
                 .wheel_glide

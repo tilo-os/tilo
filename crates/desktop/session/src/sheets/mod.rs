@@ -1,25 +1,16 @@
-//! The sheets the session shows over the desktop (the power menu, the display question,
-//! workspace settings), each an app of [`tilo_sheets`] on a layer of its own covering
-//! a display, up while its state's presentation says so. The state is how the session and the
-//! services behind it talk to the sheet: what it shows in, what the person chose out. Its actions
-//! are published through its API while it is up. Which display each sheet covers is placed here
-//! too, from the one the person is working on. Each sheet is the session's: it keeps its state
-//! current and puts it up, and whoever asks reaches that state through the session.
-
-pub(crate) mod mount;
+//! The sheets the session shows over the desktop (the capture studio), each an app on a layer of
+//! its own covering a display, up while its state's presentation
+//! ([`tilo_capture_studio::Presentation`]) says so. The state is how the session and the services behind it talk to the sheet: what it
+//! shows in, what the person chose out. Its actions are published through its API while it is up.
+//! Which display each sheet covers is placed here too, from the one the person is working on.
 
 use crate::platform::surfaces::{AppProcess, Placement};
 use tilo_actions::{ActionAddress, ApiError, ResourceSpec};
-use tilo_session_core::surface::{KeyClaim, Scroll, SurfaceKey};
+use tilo_session_core::surface::{Scroll, SurfaceKey};
 use tilo_session_core::surface::{ShellSurface, SurfaceLayer};
 
+use tilo_capture_studio::SheetState;
 use tilo_session_core::surfaces::Published;
-use tilo_sheets::SheetState;
-use tilo_sheets::directory::DirectoryState;
-use tilo_sheets::display_confirm::ConfirmState;
-use tilo_sheets::invite::InviteState;
-use tilo_sheets::shortcut_guide::GuideState;
-use tilo_sheets::workspace_settings::WorkspaceSettingsState;
 use tilo_ui_base::host_operation::ResourceOperationStart;
 use ui::application::{ApplicationDefinition, ComponentRunnerInputs, prepare_private_surface};
 use ui::vello::kurbo::Rect;
@@ -38,12 +29,6 @@ enum Role {
     /// A command surface: it answers its actions and draws while it is down too, so its key works
     /// with nothing of it shown.
     ServingWhileDown,
-    /// The sheet asks the person something about what they are typing into and leaves the keyboard
-    /// where it was: it takes Enter and Escape, and every other key reaches the field under it.
-    AskingAboutTyping,
-    /// The lock view: drawn and serving over the session's lock, as the lock screen's own process
-    /// would.
-    OverLock,
 }
 
 std::thread_local! {
@@ -134,21 +119,6 @@ impl<S: SheetState> Sheet<S> {
     /// is the whole point of the key that asks it.
     pub(crate) const fn always_serving(mut self) -> Self {
         self.role = Role::ServingWhileDown;
-        self
-    }
-
-    /// Ask about what the person is typing into without taking their typing from them: the sheet
-    /// answers Enter and Escape, the field keeps every other key. A prompt that asks whether to
-    /// listen has to leave the person's typing where it was.
-    pub(crate) const fn typing_through(mut self) -> Self {
-        self.role = Role::AskingAboutTyping;
-        self
-    }
-
-    /// The sheet stands over the session's lock: while the session is locked it is the one thing
-    /// drawn and the one that takes the keyboard and the pointer. The lock view is.
-    pub(crate) const fn over_lock(mut self) -> Self {
-        self.role = Role::OverLock;
         self
     }
 
@@ -344,13 +314,6 @@ impl<S: SheetState> Published for Sheet<S> {
     fn wants_keyboard(&self) -> bool {
         ShellSurface::wants_keyboard(self)
     }
-
-    /// The lock view is the one sheet that shows while the session is locked, so its actions (and
-    /// what assistive technology reads of it) are offered then, as the lock screen's own process
-    /// offers none.
-    fn serves_while_locked(&self) -> bool {
-        self.role == Role::OverLock && self.drawn()
-    }
 }
 
 impl<S: SheetState> ShellSurface for Sheet<S> {
@@ -404,35 +367,8 @@ impl<S: SheetState> ShellSurface for Sheet<S> {
 
     fn wants_keyboard(&self) -> bool {
         // A sheet takes the keys while it is drawn, whatever window has the focus behind it: a
-        // presented modal claims input by construction. One that asks about typing leaves all but
-        // its own two keys to the field under it ([`Self::typing_through`]).
-        self.drawn() && self.role != Role::AskingAboutTyping
-    }
-
-    /// The lock view shows over the session's lock while it is up.
-    fn above_lock(&self) -> bool {
-        self.role == Role::OverLock && self.drawn()
-    }
-
-    /// What shows the lock is this view while the lock screen's app cannot.
-    fn drawn_over_lock(&self) -> bool {
-        self.above_lock()
-    }
-
-    fn claim_key(&mut self, key: &SurfaceKey, _locked: bool, _inhibited: bool) -> KeyClaim {
-        // The card's own two keys: the primary answer on Enter, the way out on Escape. Ordinary
-        // typing is the field's.
-        let answers = self.role == Role::AskingAboutTyping
-            && self.open()
-            && matches!(
-                key.unmodified_keysym,
-                xkeysym::key::Return | xkeysym::key::Escape
-            );
-        if answers {
-            KeyClaim::Take
-        } else {
-            KeyClaim::Pass
-        }
+        // presented modal claims input by construction.
+        self.drawn()
     }
 
     fn key(&mut self, key: &SurfaceKey) {
@@ -456,7 +392,7 @@ impl<S: SheetState> ShellSurface for Sheet<S> {
         // the presentation say so, and the sheet stands drawn taking no input no longer. A sheet
         // that draws its own leave (the power menu) presents no modal and keeps its way out.
         let presentation = self.state.presentation();
-        if presentation.phase() == tilo_sheets::Phase::Leaving
+        if presentation.phase() == tilo_capture_studio::Phase::Leaving
             && !self.host.app_mut().presents_modal()
         {
             presentation.gone();
@@ -504,34 +440,11 @@ impl Session {
     }
 
     /// Every mounted sheet's presentation, in the order it draws.
-    fn sheet_presentations(&self) -> impl Iterator<Item = &tilo_sheets::Presentation> {
-        let shared = &self.shared;
-        [
-            shared
-                .workspace_settings
-                .as_ref()
-                .map(tilo_sheets::SheetState::presentation),
-            shared
-                .directory
-                .as_ref()
-                .map(tilo_sheets::SheetState::presentation),
-            shared
-                .invite
-                .as_ref()
-                .map(tilo_sheets::SheetState::presentation),
-            shared.shortcut_guide.presentation(),
-            shared
-                .display_confirm
-                .as_ref()
-                .map(tilo_sheets::SheetState::presentation),
-            self.display_sheet.presentation(),
-            self.capture_studio
-                .as_ref()
-                .map(crate::capture_studio::CaptureStudio::presentation),
-            shared.dictation.presentation(),
-        ]
-        .into_iter()
-        .flatten()
+    fn sheet_presentations(&self) -> impl Iterator<Item = &tilo_capture_studio::Presentation> {
+        self.capture_studio
+            .as_ref()
+            .map(crate::capture_studio::CaptureStudio::presentation)
+            .into_iter()
     }
 
     /// Ask the person whether to uninstall `app` , by its entry's id in the downloaded programs'
@@ -542,55 +455,27 @@ impl Session {
 
     /// Workspace settings' state: what it shows, kept current by whoever knows the workspace.
     #[must_use]
-    pub fn workspace_settings(&self) -> Option<&WorkspaceSettingsState> {
+    pub fn workspace_settings(&self) -> Option<&crate::workspace_settings::WorkspaceSettingsState> {
         self.shared.workspace_settings.as_ref()
     }
 
     /// The invite sheet's state: the link into the workspace in front, kept current while it is up.
     #[must_use]
-    pub fn invite_sheet(&self) -> Option<&InviteState> {
-        self.shared.invite.as_ref()
+    pub fn invite_sheet(&self) -> Option<&crate::invite::Sheet> {
+        self.shared.invite.as_deref()
     }
 
     /// The workspace directory's state: the workspaces this computer may join or open, shown when
     /// the person asks for them.
     #[must_use]
-    pub fn workspace_directory(&self) -> Option<&DirectoryState> {
-        self.shared.directory.as_ref()
+    pub fn workspace_directory(&self) -> Option<&crate::directory::Sheet> {
+        self.shared.directory.as_deref()
     }
 
     /// The keys a held Super reaches, as the chrome draws them over the shell.
     #[must_use]
     pub fn super_peek(&self) -> &tilo_session_core::desktop::super_peek::SuperPeek {
         &self.shared.super_peek
-    }
-
-    /// The shortcut guide's state: the session puts it up with F1, and it shows the chords the
-    /// session answers.
-    #[must_use]
-    pub fn shortcut_guide(&self) -> Option<&GuideState> {
-        self.shared.shortcut_guide.sheet()
-    }
-
-    /// The state of the question about a display change: what it asks now,
-    /// and where it stands.
-    #[must_use]
-    pub fn display_confirm(&self) -> Option<&ConfirmState> {
-        self.shared.display_confirm.as_ref()
-    }
-
-    /// The state of the question logging out or shutting down asks while an app holds work that
-    /// is not saved.
-    #[must_use]
-    pub fn power_hold(&self) -> Option<&tilo_sheets::power_hold::PowerHoldState> {
-        self.shared.power_hold.as_ref()
-    }
-
-    /// The display sheet: the layouts the attached displays allow and the wireless displays the
-    /// desktop can be streamed to, as it shows them.
-    #[must_use]
-    pub fn display_sheet(&self) -> Option<&tilo_sheets::displays::DisplaysState> {
-        self.display_sheet.state()
     }
 }
 

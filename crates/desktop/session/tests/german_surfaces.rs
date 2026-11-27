@@ -8,7 +8,6 @@
 
 use tilo_actions::ResourceSpec;
 use tilo_actions::api::{ActionDescriptor, survey};
-use tilo_sheets::SheetState as _;
 
 use crate::common::{private_home, seeded_session};
 
@@ -138,30 +137,18 @@ fn the_surviving_surfaces_speak_the_persons_language() {
 /// read through the catalogue the moment it is published. Each card is put up
 /// the way the session puts it up, and read off what it offers.
 fn sheets_name_themselves(session: &tilo_session::Session) {
-    let settings = session.workspace_settings().expect("settings mounted");
-    settings.presentation().open(false);
-    let directory = session
-        .workspace_directory()
-        .expect("the directory mounted");
-    directory.presentation().open(false);
-    let guide = session
-        .shortcut_guide()
-        .expect("the shortcut guide mounted");
-    guide.presentation().open(false);
-    let confirm = session
-        .display_confirm()
-        .expect("the confirm sheet mounted");
-    confirm.presentation().open(false);
-    let displays = session.display_sheet().expect("the display sheet mounted");
-    displays.presentation().open(false);
-
     for (kind, german) in [
         ("desktop.power-menu", "Ein/Aus-Menü"),
-        ("workspace-settings.lens", "Arbeitsbereich-Einstellungen"),
-        ("workspace-directory.listing", "Öffentliche Arbeitsbereiche"),
-        ("shortcut-guide.guide", "Tastenkürzel"),
-        ("display-confirm.question", "Anzeigeänderung"),
-        ("display-sheet.layouts", "Anzeige"),
+        ("desktop.workspace-settings", "Arbeitsbereichseinstellungen"),
+        (
+            "desktop.workspace-directory",
+            "Einem Arbeitsbereich beitreten",
+        ),
+        ("desktop.invite-sheet", "Personen einladen"),
+        ("desktop.dictation", "Diktat"),
+        ("desktop.display-confirm", "Anzeigeänderung"),
+        ("desktop.shortcut-guide", "Tastenkürzel"),
+        ("desktop.display-sheet", "Anzeige"),
     ] {
         assert_eq!(
             named(session, kind).as_deref(),

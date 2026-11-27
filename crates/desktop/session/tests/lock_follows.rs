@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 use tilo_compositor::OutputConfig;
 use tilo_session::daemon_fixture::TestDaemon;
 use tilo_session::platform::fabric::{DeviceAbout, DeviceKind, FabricCapabilities};
-use tilo_session::surfaces::Surface;
 use tilo_session::{Options, Session};
 use tilo_workspace_service::workspaces::person_workspace::devices::OwnerSession;
 use tilo_workspace_service::workspaces::person_workspace::wake::{
@@ -140,13 +139,6 @@ fn a_lock_follows_the_person_and_an_unlock_only_from_a_device_nearby() {
             user: "ada".to_owned(),
             verifier: std::sync::Arc::new(Sesame),
             collab: false,
-            surfaces: vec![
-                Surface::new(
-                    "lock",
-                    tilo_test_env::sibling_binary("tilo-lock-screen", "tilo-lock-screen"),
-                )
-                .lock(),
-            ],
             ..Options::default()
         },
     );
@@ -167,7 +159,7 @@ fn a_lock_follows_the_person_and_an_unlock_only_from_a_device_nearby() {
         |session| session.compositor().locked(),
     );
     until(&mut session, "its lock screen comes up", |session| {
-        session.surfaces().running("lock")
+        session.compositor().lock_drawn()
     });
     // A lock followed from another device is not said as the person's own here, so it spreads no
     // further.

@@ -1,7 +1,8 @@
-//! The workspace settings sheet: what its tabs show of the workspace in front, and what a person's
+//! Workspace settings: what their tabs show of the workspace in front, and what a person's
 //! choices there change.
 
 use super::*;
+use tilo_device_surfaces::workspace_settings::{self as settings, WorkspaceSettings};
 
 /// Who sits here, as the session acts for them.
 const PERSON: &str = "person";
@@ -30,48 +31,72 @@ fn own_workspace(session: &Session, members: &[&str]) {
     session.handle().replace_tree(tree);
 }
 
-/// The sheet as a person presses it: the app the session hosts, lent the state the session lends its
-/// own, so a press arrives as the person's own — the person the session acts as, read from its
-/// device's certificate as the session reads it at start (`identity::own`), never a name of the
-/// test's.
-fn sheet(session: &Session) -> TestApp<WorkspaceSettingsApp> {
-    let person = tilo_session::identity::own_person(&Options::default());
-    let state = session
-        .workspace_settings()
-        .expect("workspace settings")
-        .clone();
-    let mut app =
-        TestApp::<WorkspaceSettingsApp>::for_person_with_lent(&person, state).expect("the sheet");
-    app.harness().resize((1280, 900)).expect("a screen");
-    app.settle();
-    app
-}
-
-/// The Agents tab as the sheet shows it now.
-fn agents_shown(session: &Session) -> tilo_sheets::workspace_settings::Agents {
+/// Ask the settings for `effect`, as a press in the shell's view does: the person's own gesture,
+/// which a change that asks first (a revoke, leaving) has already confirmed.
+fn ask(session: &mut Session, effect: &WorkspaceSettingsEffect) {
     session
         .workspace_settings()
         .expect("workspace settings")
-        .settings()
-        .agents
+        .ask(effect.clone());
+    settle(session);
+}
+
+/// Let the session answer what the settings asked.
+fn settle(session: &mut Session) {
+    for _ in 0..3 {
+        session.step(Duration::from_millis(1)).unwrap();
+    }
+}
+
+/// What the settings show now, as the session publishes them.
+fn shown(session: &Session) -> WorkspaceSettings {
+    let published = session
+        .read(tilo_session::workspace_settings::WORKSPACE_SETTINGS)
+        .expect("the session publishes workspace settings");
+    serde_json::from_value(published).expect("the reading reads as the shell's view reads it")
+}
+
+/// Open workspace settings on the workspace in front, as the workspace's name on the bar does,
+/// on `tab`.
+fn open_on(session: &mut Session, tab: &str) {
+    invoke(session, CHROME_RESOURCE, "workspace-settings");
+    settle(session);
+    ask(
+        session,
+        &WorkspaceSettingsEffect::ShowTab {
+            tab: tab.to_owned(),
+        },
+    );
+    let settings = shown(session);
+    assert!(settings.open, "the settings are up");
+    assert_eq!(
+        settings.tab.key(),
+        tab,
+        "the settings show the tab asked for"
+    );
+}
+
+/// The Agents tab as the settings show it now.
+fn agents_shown(session: &Session) -> settings::AgentsPane {
+    shown(session).agents
 }
 
 /// The agent `key` as the Agents tab lists it.
-fn listed_agent(session: &Session, key: &str) -> tilo_sheets::workspace_settings::Agent {
+fn listed_agent(session: &Session, key: &str) -> settings::WorkspaceAgent {
     agents_shown(session)
         .agents
         .into_iter()
         .find(|agent| agent.key == key)
-        .expect("the sheet lists the agent")
+        .expect("the settings list the agent")
 }
 
 /// The review the Agents tab shows now.
-fn shown_review(session: &Session) -> tilo_sheets::workspace_settings::AgentReview {
+fn shown_review(session: &Session) -> settings::AgentReview {
     agents_shown(session).review.expect("the review is up")
 }
 
 /// The app `scope` 's row in the review the Agents tab shows now.
-fn listed_app(session: &Session, scope: &str) -> tilo_sheets::workspace_settings::AccessApp {
+fn listed_app(session: &Session, scope: &str) -> settings::AccessApp {
     shown_review(session)
         .apps
         .into_iter()
@@ -87,49 +112,6 @@ fn front_workspace(session: &Session) -> String {
             .id()
             .to_string()
     })
-}
-
-/// Press the control `id` of `app` , as a person's own gesture.
-fn press(app: &mut TestApp<WorkspaceSettingsApp>, id: &str) {
-    app.harness()
-        .perform_named(id, &tilo_ui_base::a11y::Action::Activate)
-        .unwrap_or_else(|error| panic!("press {id}: {error}"));
-    app.settle();
-}
-
-/// Activate the element `name` says, as a screen reader does: the menu items a control opens have
-/// no id of their own, only what they say.
-fn activate(app: &mut TestApp<WorkspaceSettingsApp>, name: &str) {
-    let node = app
-        .harness()
-        .a11y_node_named(name)
-        .unwrap_or_else(|| panic!("no element says {name:?}"));
-    app.harness()
-        .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
-        .unwrap_or_else(|error| panic!("activate {name}: {error}"));
-    app.settle();
-}
-
-/// Choose what `app`'s line for `kind` says at `segment` , as a screen reader does: the choice is
-/// one segment of the line, addressed by the app the line answers for. The line's control is named
-/// by its scope rather than the words over it, since two installed apps can share a name (the Rust
-/// Notes and the tilolang Notes are both "Notes") and the words would name either.
-fn choose(app: &mut TestApp<WorkspaceSettingsApp>, scope: &str, kind: &str, segment: usize) {
-    press(
-        app,
-        &format!("ws-agent-answer-{scope}-{kind}:segment:{segment}"),
-    );
-}
-
-/// Show `tab` in the sheet, as pressing its tab does, and let the session answer with the tab it
-/// shows.
-fn show_tab(
-    session: &mut Session,
-    app: &mut TestApp<WorkspaceSettingsApp>,
-    tab: &WorkspaceSettingsEffect,
-) {
-    app.effect(tab).expect("show the tab");
-    settle(session, app);
 }
 
 /// The shell's search, as it publishes it while it is open.
@@ -157,21 +139,23 @@ fn workspace_settings_sets_each_members_role() {
     let mut session = session();
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &["ada", "bo"]);
-    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
-    show_tab(
-        &mut session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "people".to_owned(),
-        },
-    );
-    for (member, role) in [("ada", "Editor"), ("bo", "Commenter")] {
-        press(&mut app, &format!("ws-people-role-{member}"));
-        activate(&mut app, role);
-        session.step(Duration::from_millis(1)).unwrap();
-        app.settle();
+    open_on(&mut session, "people");
+    for (member, role) in [("ada", "editor"), ("bo", "commenter")] {
+        assert!(
+            shown(&session)
+                .people
+                .roles
+                .iter()
+                .any(|choice| choice.key == role),
+            "a member's role button offers {role}"
+        );
+        ask(
+            &mut session,
+            &WorkspaceSettingsEffect::SetRole {
+                member: member.to_owned(),
+                role: role.to_owned(),
+            },
+        );
     }
     let roles = session.handle().read(|tree| {
         let workspace = tree.active_workspace().expect("a workspace in front");
@@ -216,16 +200,16 @@ fn workspace_settings_assigns_a_custom_role_and_uses_it_for_document_access() {
     let mut session = session();
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &["ada", "bo"]);
-    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
+    open_on(&mut session, "people");
 
-    app.effect(&WorkspaceSettingsEffect::SaveCustomRole {
-        role: String::new(),
-        name: "Reviewers".into(),
-    })
-    .unwrap();
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::SaveCustomRole {
+            role: String::new(),
+            name: "Reviewers".into(),
+        },
+    );
+    settle(&mut session);
     let role = session.handle().read(|tree| {
         let workspace = tree.active_workspace().unwrap();
         workspace
@@ -260,8 +244,8 @@ fn workspace_settings_assigns_a_custom_role_and_uses_it_for_document_access() {
             access: "edit".into(),
         },
     ] {
-        app.effect(&effect).unwrap();
-        settle(&mut session, &mut app);
+        ask(&mut session, &effect);
+        settle(&mut session);
     }
 
     session.handle().read(|tree| {
@@ -336,36 +320,12 @@ fn the_people_tab_offers_the_owners_role_as_a_fact() {
     let mut session = session();
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &["ada"]);
-    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
-    show_tab(
-        &mut session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "people".to_owned(),
-        },
-    );
+    open_on(&mut session, "people");
     let owner = session.handle().read(|tree| {
         tree.active_workspace()
             .and_then(|workspace| workspace.policy.owner().map(str::to_owned))
     });
     let owner = owner.expect("the workspace has an owner");
-    assert!(
-        app.harness()
-            .perform_named(
-                &format!("ws-people-role-{owner}"),
-                &tilo_ui_base::a11y::Action::Activate
-            )
-            .is_err(),
-        "the owner's row offers no role to choose"
-    );
-    assert!(
-        app.harness()
-            .perform_named("ws-people-ownership", &tilo_ui_base::a11y::Action::Activate)
-            .is_err(),
-        "the tab offers no ownership control"
-    );
     let row = session
         .workspace_settings()
         .expect("workspace settings")
@@ -377,7 +337,7 @@ fn the_people_tab_offers_the_owners_role_as_a_fact() {
         .expect("the sheet lists the owner");
     assert_eq!(
         row.offers,
-        tilo_sheets::workspace_settings::Offers::Nothing,
+        settings::Offers::Nothing,
         "the owner's row shows their role and offers nothing"
     );
 }
@@ -392,8 +352,7 @@ fn no_workspace_settings_tab_leads_into_the_search() {
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &["ada"]);
     invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
+    settle(&mut session);
     for tab in [
         "general",
         "people",
@@ -402,9 +361,8 @@ fn no_workspace_settings_tab_leads_into_the_search() {
         "apps",
         "emoji",
     ] {
-        show_tab(
+        ask(
             &mut session,
-            &mut app,
             &WorkspaceSettingsEffect::ShowTab {
                 tab: tab.to_owned(),
             },
@@ -412,23 +370,6 @@ fn no_workspace_settings_tab_leads_into_the_search() {
         assert!(
             search_open(&session).is_none(),
             "the {tab} tab opens no search"
-        );
-    }
-    // The two controls that used to, when the governance actions they searched were published, are
-    // gone.
-    show_tab(
-        &mut session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "permissions".to_owned(),
-        },
-    );
-    for gone in ["ws-permissions-roles", "ws-people-ownership"] {
-        assert!(
-            app.harness()
-                .perform_named(gone, &tilo_ui_base::a11y::Action::Activate)
-                .is_err(),
-            "{gone} is not offered"
         );
     }
 }
@@ -441,20 +382,30 @@ fn workspace_settings_gives_and_revokes_a_permission() {
     let mut session = session();
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &["ada"]);
-    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
-    show_tab(
+    open_on(&mut session, "permissions");
+    // Who: ada, as the composer names her; what: the first thing it offers; for always.
+    let composer = shown(&session).permissions.composer;
+    let subject = composer
+        .subjects
+        .iter()
+        .find(|choice| choice.label == "ada")
+        .expect("the composer offers ada")
+        .key
+        .clone();
+    let permission = composer
+        .permissions
+        .first()
+        .expect("the composer offers a permission")
+        .key
+        .clone();
+    ask(
         &mut session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "permissions".to_owned(),
+        &WorkspaceSettingsEffect::Grant {
+            subject,
+            permission,
+            until: None,
         },
     );
-    press(&mut app, "ws-grant-who");
-    activate(&mut app, "ada");
-    press(&mut app, "ws-grant");
-    settle(&mut session, &mut app);
     let given = session
         .workspace_settings()
         .expect("workspace settings")
@@ -475,9 +426,10 @@ fn workspace_settings_gives_and_revokes_a_permission() {
         .read(|tree| tree.active_workspace().expect("a workspace").sandbox.len());
     assert_eq!(held, 1, "the workspace gives ada the network");
 
-    press(&mut app, &format!("ws-permission-revoke-{}", given.key));
-    press(&mut app, "ws-settings-decision.primary");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::Revoke { grant: given.key },
+    );
     let left = session
         .handle()
         .read(|tree| tree.active_workspace().expect("a workspace").sandbox.len());
@@ -575,16 +527,7 @@ fn workspace_settings_lists_an_apps_grant_under_apps_and_revokes_it() {
     let published = workspace.id().to_string();
     session.handle().replace_tree(tree);
     actions.0.borrow_mut().push(chat_posts(&published));
-    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
-    show_tab(
-        &mut session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "permissions".to_owned(),
-        },
-    );
+    open_on(&mut session, "permissions");
     let apps = tilo_session_core::desktop::i18n::t("workspace-settings-section-apps");
     let section = session
         .workspace_settings()
@@ -610,11 +553,12 @@ fn workspace_settings_lists_an_apps_grant_under_apps_and_revokes_it() {
         "the row names the action as the app's catalogue does, not its id or the grant's path: {}",
         given.detail
     );
-    crate::common::app_shot(&mut app, "workspace-settings-app-grant");
-
-    press(&mut app, &format!("ws-permission-revoke-{}", given.key));
-    press(&mut app, "ws-settings-decision.primary");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::Revoke {
+            grant: given.key.clone(),
+        },
+    );
     let left = session.handle().read(|tree| {
         tree.active_workspace()
             .expect("a workspace")
@@ -625,16 +569,16 @@ fn workspace_settings_lists_an_apps_grant_under_apps_and_revokes_it() {
     assert_eq!(left, 0, "the workspace no longer lets Notes post to Chat");
 }
 
-/// The answer the review shows for changes in `app`, by its place among Allow, Ask first and Deny,
-/// and whether the agent's bound sets the app's answers.
-fn changes_answer(session: &Session, app: &str) -> (usize, bool) {
+/// The answer the review shows for changes in `app` (`allow`, `ask` or `deny`), and whether the
+/// agent's bound sets the app's answers.
+fn changes_answer(session: &Session, app: &str) -> (String, bool) {
     let row = listed_app(session, &format!("app:{app}"));
     let line = row
         .kinds
         .iter()
         .find(|line| line.kind == "change")
         .expect("the app's line for changes");
-    (line.answer, row.customised)
+    (line.answer.clone(), row.customised)
 }
 
 /// The answers the workspace's policy keeps for `agent`.
@@ -652,12 +596,6 @@ fn answers_of(session: &Session, agent: &str) -> Vec<tilo_action_policy::Grant> 
             .cloned()
             .collect()
     })
-}
-
-/// Let the session answer an ask the sheet made, and the sheet settle.
-fn settle(session: &mut Session, app: &mut TestApp<WorkspaceSettingsApp>) {
-    session.step(Duration::from_millis(1)).unwrap();
-    app.settle();
 }
 
 /// This device's Settings offer one model the agents may plan with.
@@ -724,24 +662,16 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
     // Nothing of Notes is open or held here: an installed app is answered for before an agent
     // ever reaches for it.
     own_workspace(&session, &[]);
-    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
-    show_tab(
+    open_on(&mut session, "agents");
+    ask(
         &mut session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "agents".to_owned(),
+        &WorkspaceSettingsEffect::AddAgent {
+            name: "helper".to_owned(),
+            model: String::new(),
         },
     );
-    app.effect(&WorkspaceSettingsEffect::AddAgent {
-        name: "helper".to_owned(),
-        model: String::new(),
-    })
-    .expect("the person makes an agent");
     // The tab's write is the device daemon's to make: the row shows once the record is written.
-    pump(&mut session, &mut [], |session, _| {
-        app.settle();
+    crate::common::until(&mut session, "the agent's row", |session| {
         agents_shown(session)
             .agents
             .iter()
@@ -759,14 +689,26 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
     assert_eq!(row.model, "Model: No model chosen in Settings");
     // This computer's choice reaches the workspace's models, which the review offers: the
     // device's daemon follows the settings it saved and links the choice into its workspace.
-    press(&mut app, "ws-agents-review-helper");
-    settle(&mut session, &mut app);
-    pump(&mut session, &mut [], |_, _| {
-        app.settle();
-        app.harness()
-            .a11y_node_named("ws-agent-use-local/sonnet")
-            .is_some()
-    });
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::ReviewAgent {
+            agent: "helper".to_owned(),
+        },
+    );
+    crate::common::until(
+        &mut session,
+        "the workspace offers this computer's model",
+        |session| {
+            agents_shown(session).review.is_some_and(|review| {
+                review.models.is_some_and(|models| {
+                    models
+                        .choices
+                        .iter()
+                        .any(|choice| choice.key == "local/sonnet")
+                })
+            })
+        },
+    );
     let review = shown_review(&session);
     assert!(
         review
@@ -782,10 +724,27 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
             .kinds
             .iter()
             .find(|line| line.kind == kind)
-            .map(|line| line.choices.clone())
+            .map(|line| {
+                line.choices
+                    .iter()
+                    .map(|choice| choice.key.clone())
+                    .collect::<Vec<_>>()
+            })
     };
-    assert_eq!(choices("change"), Some(vec![0, 1, 2]), "{notes:?}");
-    assert_eq!(choices("outside"), Some(vec![1, 2]), "{notes:?}");
+    assert_eq!(
+        choices("change"),
+        Some(vec![
+            "allow".to_owned(),
+            "ask".to_owned(),
+            "deny".to_owned()
+        ]),
+        "{notes:?}"
+    );
+    assert_eq!(
+        choices("outside"),
+        Some(vec!["ask".to_owned(), "deny".to_owned()]),
+        "{notes:?}"
+    );
     assert_eq!(
         notes.kinds[2].caption, None,
         "an app's own name says what reaching outside it means"
@@ -808,17 +767,24 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
         &format!("app:{}", tilo_action_policy::agent_answers::WORKSPACE_APP),
     );
     assert_eq!(members.label, "Members and settings");
-    assert_eq!(members.icon, tilo_ui_base::icons::Icon::Users);
+    assert_eq!(members.icon, tilo_ui_base::icons::Icon::Users.name());
     assert_eq!(
         review.note,
         "In apps, outside effects ask you first or are denied; in your own account you may allow them."
     );
-    // Notes' changes answer Ask first, the second segment of its line (Allow, Ask first, Deny).
-    choose(&mut app, "app:so.tilo.notes", "change", 1);
-    settle(&mut session, &mut app);
+    // Notes' changes answer Ask first.
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::SetAgentAnswer {
+            agent: "helper".to_owned(),
+            scope: "app:so.tilo.notes".to_owned(),
+            kind: "change".to_owned(),
+            answer: "ask".to_owned(),
+        },
+    );
     assert_eq!(
         changes_answer(&session, "so.tilo.notes"),
-        (1, true),
+        ("ask".to_owned(), true),
         "the review shows the person's answer, and that it was set here"
     );
     let answers = answers_of(&session, "helper");
@@ -842,19 +808,28 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
             .is_some_and(|models| models.can_choose),
         "a member who may change the workspace's agents chooses the model"
     );
-    press(&mut app, "ws-agent-use-local/sonnet");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::SetAgentModel {
+            agent: "helper".to_owned(),
+            model: "local/sonnet".to_owned(),
+        },
+    );
     let chosen = shown_review(&session)
         .models
         .expect("the review offers models");
     assert_eq!(chosen.summary, "Sonnet from Anthropic");
-    crate::common::app_shot(&mut app, "workspace-settings-agent-review");
 
-    activate(&mut app, "Use defaults");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::ResetAgentApp {
+            agent: "helper".to_owned(),
+            scope: "app:so.tilo.notes".to_owned(),
+        },
+    );
     assert_eq!(
         changes_answer(&session, "so.tilo.notes"),
-        (0, false),
+        ("allow".to_owned(), false),
         "the app follows the admission again, whose cap admits changes in it"
     );
     assert!(
@@ -862,8 +837,12 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
         "the workspace keeps no answer for it again"
     );
 
-    activate(&mut app, "Remove");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::RemoveAgent {
+            agent: "helper".to_owned(),
+        },
+    );
     let after = agents_shown(&session);
     assert!(after.review.is_none(), "retiring ends the review");
     assert!(after.agents.is_empty(), "the sheet lists no agent again");
@@ -906,16 +885,7 @@ fn workspace_settings_pins_an_app_for_the_workspace() {
     });
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &[]);
-    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
-    show_tab(
-        &mut session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "apps".to_owned(),
-        },
-    );
+    open_on(&mut session, "apps");
     let md = ResourceKind::parse("ext:md").expect("a kind of file");
     let shown = |session: &Session| {
         session
@@ -928,8 +898,12 @@ fn workspace_settings_pins_an_app_for_the_workspace() {
             .find(|row| row.resource == "ext:md")
             .expect("the tab lists .md files")
     };
-    press(&mut app, "ws-apps-workspace-ext:md");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::NextWorkspaceDefault {
+            resource: "ext:md".to_owned(),
+        },
+    );
     let policy = session.handle().read(|tree| {
         tree.active_workspace()
             .expect("a workspace")
@@ -945,8 +919,12 @@ fn workspace_settings_pins_an_app_for_the_workspace() {
     );
     assert_eq!(shown(&session).workspace, "Notes", "the tab says so");
 
-    press(&mut app, "ws-apps-workspace-ext:md");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::NextWorkspaceDefault {
+            resource: "ext:md".to_owned(),
+        },
+    );
     let policy = session.handle().read(|tree| {
         tree.active_workspace()
             .expect("a workspace")
@@ -961,8 +939,12 @@ fn workspace_settings_pins_an_app_for_the_workspace() {
         "a second press moves to the next app that opens .md"
     );
 
-    press(&mut app, "ws-apps-yours-ext:md");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::NextPersonalDefault {
+            resource: "ext:md".to_owned(),
+        },
+    );
     let choice = session.handle().read(|tree| {
         tree.active_workspace()
             .expect("a workspace")
@@ -1056,33 +1038,17 @@ fn workspace_settings_adds_and_removes_the_workspaces_emoji() {
             .id()
             .to_string()
     });
-    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
-    show_tab(
-        &mut session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "emoji".to_owned(),
-        },
-    );
+    open_on(&mut session, "emoji");
 
     // The device answers what the tab offers before the person presses it: the tab offers
     // adding once it said they may add one.
-    pump(&mut session, &mut [], |session, _| {
-        session
-            .workspace_settings()
-            .expect("workspace settings")
-            .settings()
-            .emoji
-            .can_add
+    crate::common::until(&mut session, "the tab offers adding an emoji", |session| {
+        shown(session).emoji.can_add
     });
-    app.settle();
 
     // Add emoji asks the person for a picture: the file chooser's question, answered with the
     // picture the test made, as the person choosing it in their own picker answers.
-    press(&mut app, "ws-emoji-add");
-    session.step(Duration::from_millis(1)).unwrap();
+    ask(&mut session, &WorkspaceSettingsEffect::AddEmoji);
     let question = crate::common::person_asked_next(&mut session);
     assert_eq!(
         question.kind,
@@ -1097,8 +1063,17 @@ fn workspace_settings_adds_and_removes_the_workspaces_emoji() {
         },
     );
 
-    // Chat's emoji document holds it before the tab shows it: what the device holds is read
-    // again until the emoji is in it, and a give-up says what the record was instead.
+    // The tab shows the emoji, and Chat's emoji document holds it: the store commits what a window changed
+    // after a debounce, so what the device holds is read again until the emoji is in it.
+    crate::common::until(&mut session, "the tab lists the emoji", |session| {
+        shown(session).emoji.emoji.iter().any(|emoji| {
+            emoji.name == "wave"
+                && emoji
+                    .picture
+                    .as_deref()
+                    .is_some_and(|picture| picture.starts_with("data:image/png;base64,"))
+        })
+    });
     let held = held_by_chat(&mut session, &workspace, |held| {
         held.is_some_and(|names| names.iter().any(|name| name == "wave"))
     });
@@ -1106,15 +1081,20 @@ fn workspace_settings_adds_and_removes_the_workspaces_emoji() {
         matches!(&held, Ok(Some(names)) if names.iter().any(|name| name == "wave")),
         "Chat's record holds the emoji the tab added: {held:?}"
     );
-    // The tab shows the emoji.
-    pump(&mut session, &mut [], |_, _| {
-        app.settle();
-        app.harness().a11y_node_named(":wave:").is_some()
-    });
-
     // Remove takes it out of the tab and out of Chat's record.
-    press(&mut app, "ws-emoji-remove-wave");
-    session.step(Duration::from_millis(1)).unwrap();
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::RemoveEmoji {
+            name: "wave".to_owned(),
+        },
+    );
+    crate::common::until(&mut session, "the tab lists the emoji no more", |session| {
+        !shown(session)
+            .emoji
+            .emoji
+            .iter()
+            .any(|emoji| emoji.name == "wave")
+    });
     let held = held_by_chat(&mut session, &workspace, |held| {
         held.is_some_and(|names| !names.iter().any(|name| name == "wave"))
     });
@@ -1122,10 +1102,6 @@ fn workspace_settings_adds_and_removes_the_workspaces_emoji() {
         matches!(&held, Ok(Some(names)) if !names.iter().any(|name| name == "wave")),
         "removing the emoji in the tab takes it out of Chat's record: {held:?}"
     );
-    pump(&mut session, &mut [], |_, _| {
-        app.settle();
-        app.harness().a11y_node_named(":wave:").is_none()
-    });
 }
 
 /// What Chat's record of `workspace` holds once `done` says it does, stepping the session
@@ -1147,22 +1123,6 @@ fn held_by_chat(
     }
 }
 
-/// Every name the sheet says, with what it says of it, as a screen reader reads it. A list row
-/// is named by its title and its secondary line; it is said here by the line it is titled with.
-fn said(app: &mut TestApp<WorkspaceSettingsApp>) -> Vec<(String, String)> {
-    let titles: std::collections::HashMap<_, _> =
-        app.harness().a11y_row_titles().into_iter().collect();
-    app.harness()
-        .a11y_nodes()
-        .into_iter()
-        .filter_map(|(id, node)| {
-            let label = node.label()?;
-            let said = titles.get(&id).cloned().unwrap_or_else(|| label.to_owned());
-            Some((said, node.value().unwrap_or_default().to_owned()))
-        })
-        .collect()
-}
-
 /// The General tab says what the workspace is: its name under its label,
 /// inviting people, the workspace at a glance, the devices it shows on and
 /// leaving it.
@@ -1173,41 +1133,48 @@ fn workspace_settings_general_says_what_the_workspace_is() {
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &["ada"]);
     invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
-    let labels = said(&mut app);
-    for wanted in [
-        "Workspace identity",
-        "Workspace name",
-        "Invite people",
-        "Create invite",
-        "At a glance",
-        "Your devices",
-        "Leave workspace",
-        "Leave",
-    ] {
-        assert!(
-            labels.iter().any(|(label, _)| label == wanted),
-            "the General tab says {wanted:?}: {labels:?}"
-        );
-    }
-    assert!(
-        labels
-            .iter()
-            .any(|(label, value)| label == "members" && value == "2"),
-        "the tab says how many share the workspace: {labels:?}"
+    settle(&mut session);
+    let general = shown(&session).general;
+    let said = [
+        general.identity.title.as_str(),
+        general.name_label.as_str(),
+        general.invite.title.as_str(),
+        general.invite_label.as_str(),
+        general.glance_title.as_str(),
+        general.devices.title.as_str(),
+        general.leave.title.as_str(),
+        general.leave_label.as_str(),
+    ];
+    assert_eq!(
+        said,
+        [
+            "Workspace identity",
+            "Workspace name",
+            "Invite people",
+            "Create invite",
+            "At a glance",
+            "Your devices",
+            "Leave workspace",
+            "Leave",
+        ],
+        "the General tab says what the workspace is, in the person's words"
     );
     assert!(
-        !labels
+        general
+            .stats
             .iter()
-            .any(|(label, _)| label.contains("stay on each device")),
-        "nothing says the layout stays on one device: {labels:?}"
+            .any(|stat| stat.label == "members" && stat.value == "2"),
+        "the tab says how many share the workspace: {:?}",
+        general.stats
+    );
+    let everything = serde_json::to_string(&general).expect("the tab as text");
+    assert!(
+        !everything.contains("stay on each device"),
+        "nothing says the layout stays on one device: {everything}"
     );
     assert!(
-        !labels
-            .iter()
-            .any(|(label, _)| label == "Untitled" || label == "Ohne Titel"),
-        "every row is named: {labels:?}"
+        !everything.contains("Untitled") && !everything.contains("Ohne Titel"),
+        "every row is named: {everything}"
     );
 }
 
@@ -1228,11 +1195,8 @@ fn workspace_settings_general_leaves_the_workspace() {
         2,
         "two workspaces to choose from"
     );
-    let mut app = sheet(&session);
-    press(&mut app, "ws-general-leave");
-    for _ in 0..3 {
-        session.step(Duration::from_millis(1)).unwrap();
-    }
+    settle(&mut session);
+    ask(&mut session, &WorkspaceSettingsEffect::Delete);
     assert_eq!(
         session.handle().read(|tree| tree.workspaces.len()),
         1,
@@ -1313,38 +1277,21 @@ fn held_agents(
     }
 }
 
-/// The Agents tab of the workspace in front, open.
-fn agents_tab(session: &mut Session) -> TestApp<WorkspaceSettingsApp> {
-    invoke(session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(session);
-    show_tab(
+/// `name` named in the Agents tab's form and created: the tab makes an agent where Chat's record
+/// keeps it, and lists it.
+fn make_agent(session: &mut Session, name: &str) {
+    ask(
         session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "agents".to_owned(),
+        &WorkspaceSettingsEffect::AddAgent {
+            name: name.to_owned(),
+            model: String::new(),
         },
     );
-    app
-}
-
-/// `name` typed into the Agents tab's field and added: the tab makes an agent where Chat's record
-/// keeps it.
-fn make_agent(session: &mut Session, app: &mut TestApp<WorkspaceSettingsApp>, name: &str) {
-    press(app, "ws-agents-new");
-    app.harness()
-        .perform_named(
-            "ws-agents-name",
-            &tilo_ui_base::a11y::Action::SetValue(name.to_owned()),
-        )
-        .expect("name the agent");
-    app.settle();
-    crate::common::app_shot(app, "workspace-settings-agents-new");
-    press(app, "ws-agents-create");
-    session.step(Duration::from_millis(1)).unwrap();
-    pump(session, &mut [], |_, _| {
-        app.settle();
-        app.harness().a11y_node_named(name).is_some()
+    crate::common::until(session, "the tab lists the new agent", |session| {
+        agents_shown(session)
+            .agents
+            .iter()
+            .any(|agent| agent.name == name)
     });
 }
 
@@ -1359,9 +1306,8 @@ fn workspace_settings_makes_the_workspaces_agents() {
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &[]);
     let workspace = front_workspace(&session);
-    let mut app = agents_tab(&mut session);
-    crate::common::app_shot(&mut app, "workspace-settings-agents-empty");
-    make_agent(&mut session, &mut app, "Analyst");
+    open_on(&mut session, "agents");
+    make_agent(&mut session, "Analyst");
     let row = listed_agent(&session, "analyst");
     assert_eq!(row.name, "Analyst");
     assert_eq!(
@@ -1371,21 +1317,36 @@ fn workspace_settings_makes_the_workspaces_agents() {
     assert_eq!(row.model, "Model: No model chosen in Settings");
     // A member chooses the model it plans with, of the ones the workspace keeps once this
     // computer's choice reached it, and the row says which.
-    press(&mut app, "ws-agents-review-analyst");
-    settle(&mut session, &mut app);
-    pump(&mut session, &mut [], |_, _| {
-        app.settle();
-        app.harness()
-            .a11y_node_named("ws-agent-use-local/sonnet")
-            .is_some()
-    });
-    press(&mut app, "ws-agent-use-local/sonnet");
-    settle(&mut session, &mut app);
-    press(&mut app, "ws-agent-back");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::ReviewAgent {
+            agent: "analyst".to_owned(),
+        },
+    );
+    crate::common::until(
+        &mut session,
+        "the workspace offers this computer's model",
+        |session| {
+            agents_shown(session).review.is_some_and(|review| {
+                review.models.is_some_and(|models| {
+                    models
+                        .choices
+                        .iter()
+                        .any(|choice| choice.key == "local/sonnet")
+                })
+            })
+        },
+    );
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::SetAgentModel {
+            agent: "analyst".to_owned(),
+            model: "local/sonnet".to_owned(),
+        },
+    );
+    ask(&mut session, &WorkspaceSettingsEffect::EndReview);
     let row = listed_agent(&session, "analyst");
     assert_eq!(row.model, "Model: Sonnet from Anthropic");
-    crate::common::app_shot(&mut app, "workspace-settings-agents");
     let admitted = session.handle().read(|tree| {
         tree.active_workspace()
             .unwrap()
@@ -1423,13 +1384,19 @@ fn workspace_settings_retires_the_workspaces_agents() {
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &[]);
     let workspace = front_workspace(&session);
-    let mut app = agents_tab(&mut session);
-    make_agent(&mut session, &mut app, "Analyst");
-    press(&mut app, "ws-agents-remove-analyst");
-    session.step(Duration::from_millis(1)).unwrap();
-    pump(&mut session, &mut [], |_, _| {
-        app.settle();
-        app.harness().a11y_node_named("Analyst").is_none()
+    open_on(&mut session, "agents");
+    make_agent(&mut session, "Analyst");
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::RemoveAgent {
+            agent: "analyst".to_owned(),
+        },
+    );
+    crate::common::until(&mut session, "the tab lists the agent no more", |session| {
+        !agents_shown(session)
+            .agents
+            .iter()
+            .any(|agent| agent.name == "Analyst")
     });
     let held = held_agents(&mut session, &workspace, |held| {
         held.is_some_and(|agents| {
@@ -1465,10 +1432,14 @@ fn workspace_settings_sets_what_an_agent_may_spend_a_day() {
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &[]);
     let workspace = front_workspace(&session);
-    let mut app = agents_tab(&mut session);
-    make_agent(&mut session, &mut app, "Analyst");
-    press(&mut app, "ws-agents-review-analyst");
-    settle(&mut session, &mut app);
+    open_on(&mut session, "agents");
+    make_agent(&mut session, "Analyst");
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::ReviewAgent {
+            agent: "analyst".to_owned(),
+        },
+    );
     let limit = shown_review(&session).limit.expect("the day's limit");
     assert_eq!(limit.summary, "No limit", "nobody set a day yet");
     assert_eq!(limit.today, "$0 today");
@@ -1476,44 +1447,22 @@ fn workspace_settings_sets_what_an_agent_may_spend_a_day() {
         limit.can_choose,
         "the person here may change the workspace's agents"
     );
-    app.harness()
-        .perform_named(
-            "ws-agent-limit-field",
-            &tilo_ui_base::a11y::Action::SetValue("5".to_owned()),
-        )
-        .expect("type the day's limit");
-    app.settle();
-    press(&mut app, "ws-agent-limit-set");
-    settle(&mut session, &mut app);
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::SetAgentSpendLimit {
+            agent: "analyst".to_owned(),
+            dollars: "5".to_owned(),
+        },
+    );
     let limit = shown_review(&session).limit.expect("the day's limit");
     assert_eq!(limit.summary, "$5 a day", "the limit is the record's now");
     assert_eq!(limit.today, "$0 today");
-    // The field takes the room, Set keeps its own at the row's right end, and the two share one
-    // line on the shell as they do in the sheet.
-    let drawn = app.harness().targets();
-    let field = drawn["ws-agent-limit-field"];
-    let button = drawn["ws-agent-limit-set"];
-    assert!(
-        field.width() >= button.width() * 3.0,
-        "the field grows beside Set: field {field:?}, button {button:?}"
-    );
-    assert!(
-        (field.center().y - button.center().y).abs() <= 1.0,
-        "the field and Set share a line: field {field:?}, button {button:?}"
-    );
-    assert!(
-        button.x0 >= field.x1 && button.x0 - field.x1 <= 16.0,
-        "Set sits at the field's right end: field {field:?}, button {button:?}"
-    );
-    crate::common::app_shot(&mut app, "workspace-settings-agent-review-limit");
-    press(&mut app, "ws-agent-back");
-    settle(&mut session, &mut app);
+    ask(&mut session, &WorkspaceSettingsEffect::EndReview);
     let row = listed_agent(&session, "analyst");
     assert_eq!(
         row.spend, "$0 of $5 today",
         "the row counts the day against what the workspace allows"
     );
-    crate::common::app_shot(&mut app, "workspace-settings-agents-spend");
     let held = held_agents(&mut session, &workspace, |held| {
         held.is_some_and(|agents| {
             agents
@@ -1562,16 +1511,7 @@ fn workspace_settings_reads_an_agents_admission_into_chats_record() {
         ));
     }
     session.handle().replace_tree(tree);
-    invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
-    session.step(Duration::from_millis(1)).unwrap();
-    let mut app = sheet(&session);
-    show_tab(
-        &mut session,
-        &mut app,
-        &WorkspaceSettingsEffect::ShowTab {
-            tab: "agents".to_owned(),
-        },
-    );
+    open_on(&mut session, "agents");
 
     let held = held_agents(&mut session, &workspace, |held| {
         held.is_some_and(|agents| agents.len() == 2)

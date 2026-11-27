@@ -515,6 +515,7 @@ impl crate::Session {
         let keyboard = self.shared.keyboard.clone();
         self.serve_keyboard_asks();
         let entry = self.compositor.text_entry();
+        self.shared.shortcut_guide.set_touch(entry.touch_available);
         let preference = self.keyboard_preference;
         // The person's own word on the keyboard stands over the field it was said over: once that
         // field is left, or one is reached, the automatic rule decides again.

@@ -354,15 +354,10 @@ impl Session {
         self.compositor.dispatch(timeout)?;
         tilo_startup_metrics::launch_present_phase("dispatch");
         self.take_input()?;
-        // What stands over the desktop and takes the keys of its own: while one of them is
-        // drawn, the shell's own controls stay behind it.
-        let sheet_up = self.setup_up()
-            || self
-                .shared
-                .sheets
-                .iter()
-                .any(tilo_sheets::Presentation::is_drawn);
-        self.shared.sheet_up.set(sheet_up);
+        // What stands over the desktop and takes the keys of its own: while setup is drawn, the
+        // shell's own controls stay behind it. Every other sheet is the shell's own view, drawn
+        // in its part, which takes the keys itself.
+        self.shared.sheet_up.set(self.setup_up());
         // Whether the desktop's focus is the shell's views: with no client holding or awaiting
         // the keyboard, the shell's bar, dock and surfaces answer it, so a keyboard or a
         // controller reaches them from an empty desktop and leaves them for a window. A window
@@ -941,16 +936,14 @@ impl Session {
         }
         // The question about a display change, before the sheets are placed: one that just opened
         // stands on this pass's displays.
-        if let Some(confirm) = self.shared.display_confirm.as_ref() {
+        {
             let notices = self.shared.telling();
             self.confirmation
-                .follow(&mut self.compositor, confirm, &self.displays, &*notices);
+                .follow(&mut self.compositor, &self.displays, &*notices);
         }
         // The question logging out or shutting down asks while an app holds unsaved work: the
         // effect the person asked for, carried out once they said it may go ahead.
-        if let Some(state) = self.shared.power_hold.as_ref()
-            && let Some(effect) = self.shared.power_asking.follow(state)
-        {
+        if let Some(effect) = self.shared.power_asking.follow() {
             self.shared.carry_out_power(effect);
         }
         self.display_sheet.follow(

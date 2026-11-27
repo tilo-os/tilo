@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use tilo_desktop_model::ownership::SharedDesktop;
 use tilo_session::Session;
+use tilo_session::directory::Status;
 use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
-use tilo_sheets::directory::Status;
 
 /// Point this computer at the community site `site` for the test's lifetime. Returns the
 /// configuration's directory, which goes with it.

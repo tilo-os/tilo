@@ -578,6 +578,44 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_field_the_dialog_shows_takes_the_keyboard_and_one_behind_it_does_not;
+    {
+        let open = Rc::new(Cell::new(false));
+        let asks = Rc::new(std::cell::RefCell::new(None));
+        let mut app = App::new_with_controlled_inputs(
+            State::new(),
+            Box::new(Asking {
+                host: ModalHost::new(Rc::clone(&open)),
+                asks: Rc::clone(&asks),
+            }),
+        );
+        app.init_layout();
+        open.set(true);
+        app.refresh_focus_order();
+        assert!(app.accessibility.focus_trap_active);
+        let named = |app: &App| {
+            app.focused_node.and_then(|id| {
+                app.inspect_node(id, |widget| widget.test_id().map(str::to_owned))
+                    .unwrap()
+            })
+        };
+        let before = named(&app);
+
+        // A control behind the dialog asks for the keyboard: the dialog keeps it.
+        *asks.borrow_mut() = Some("b".to_owned());
+        assert!(!app.apply_focus_request());
+        assert_eq!(named(&app), before, "nothing behind the dialog takes the keys");
+        // So does a view asking for no control at all.
+        *asks.borrow_mut() = Some(String::new());
+        assert!(!app.apply_focus_request());
+        assert_eq!(named(&app), before);
+
+        // What the dialog shows asks, as a field it brings up does: it takes the keyboard.
+        *asks.borrow_mut() = Some("cancel".to_owned());
+        assert!(app.apply_focus_request());
+        assert_eq!(named(&app).as_deref(), Some("cancel"));
+    }
+
     phase an_option_menu_takes_no_control_focus_of_its_own;
     {
         let mut menu = crate::widget::Popover::new().with_items(["One", "Two"]);
@@ -594,6 +632,39 @@ tilo_test_env::scenario! {
             app.focused_node, None,
             "opening a menu takes no control's keyboard"
         );
+    }
+}
+
+/// [`ModalHost`] whose tree asks for the keyboard for the control `asks` names, once, as a field
+/// that wants focus does when it is built.
+struct Asking {
+    host: ModalHost,
+    asks: Rc<std::cell::RefCell<Option<String>>>,
+}
+impl Widget for Asking {
+    fn sync(&mut self, s: &AppModel, p: &ModelPath) {
+        self.host.sync(s, p);
+    }
+    fn build_layout(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        theme: &Theme,
+        node_map: &mut HashMap<NodeId, *mut dyn Widget>,
+    ) -> NodeId {
+        let kid = self.host.build_layout(taffy, theme, node_map);
+        taffy.widget_node(taffy::Style::default(), &[kid], node_map, self)
+    }
+    fn children(&self) -> Vec<&dyn Widget> {
+        vec![&self.host]
+    }
+    fn children_mut(&mut self) -> Vec<&mut (dyn Widget + '_)> {
+        vec![&mut self.host as &mut (dyn Widget + '_)]
+    }
+    fn take_focus_request(&mut self) -> Option<String> {
+        self.asks.borrow_mut().take()
+    }
+    fn name(&self) -> &'static str {
+        "asking"
     }
 }
 

@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 use tilo_compositor::{IdleConfig, InputEvent};
 use tilo_power_mgmt::inhibit::INHIBIT_IDLE;
 use tilo_power_mgmt::{PowerAction, PowerNotification, PowerPolicy, PowerSignal};
-use tilo_session::surfaces::Surface;
 use tilo_session::unlock::{PasswordVerifier, Verdict};
 use tilo_session::{AppSocket, Options, Service, Session};
 use tilo_session_power::{BATTERY, PowerLink, SLEEP, SessionPower};
@@ -324,16 +323,9 @@ fn session(machine: &Machine, service: Box<dyn Service>) -> Session {
     })
 }
 
-/// The lock screen the session starts when it locks: the app whose window asks the compositor for
-/// the session lock, which this run builds the first time a test locks into it.
-fn lock_screen() -> Surface {
-    let binary = tilo_test_env::sibling_binary("tilo-lock-screen", "tilo-lock-screen");
-    Surface::new("lock", binary).lock()
-}
-
-/// A session answering its power through `machine` , whose lock screen the session starts when it
-/// locks. The directory is the app wire's, and only this user reaches it: the broker refuses to serve
-/// one anybody else could open.
+/// A session answering its power through `machine` , which locks with its lock screen. The
+/// directory is the app wire's, and only this user reaches it: the broker refuses to serve one
+/// anybody else could open.
 fn lockable(machine: &Machine, service: Box<dyn Service>) -> (tempfile::TempDir, Session) {
     use std::os::unix::fs::PermissionsExt as _;
     let app_wire = tempfile::tempdir().expect("a directory to serve the app wire in");
@@ -345,7 +337,6 @@ fn lockable(machine: &Machine, service: Box<dyn Service>) -> (tempfile::TempDir,
         user: "ada".to_owned(),
         verifier: Arc::new(Sesame),
         app_socket: AppSocket::At(app_wire.path().join("actions.sock")),
-        surfaces: vec![lock_screen()],
         ..Options::default()
     });
     (app_wire, session)
@@ -364,9 +355,8 @@ fn press(session: &mut Session, keycode: u32) {
     }
 }
 
-/// Step the session until `done` holds. The lock screen is a process of its own, so the wait is in
-/// real time: a screen that has to start and draw is given as long as any app gets on a busy
-/// machine.
+/// Step the session until `done` holds, in real time: what the session draws is given as long as
+/// it gets on a busy machine.
 #[track_caller]
 fn until(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
     let at = std::panic::Location::caller();
@@ -1728,7 +1718,6 @@ fn a_first_login_that_made_no_person_says_why_and_never_locks() {
         user: "ada".to_owned(),
         verifier: Arc::new(Sesame),
         app_socket: AppSocket::At(app_wire.path().join("actions.sock")),
-        surfaces: vec![lock_screen()],
         setup,
         ..Options::default()
     });

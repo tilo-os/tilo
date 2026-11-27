@@ -6,7 +6,7 @@
 //! its `entry.json`; the directory then lists every public workspace it
 //! serves with what it is, who is in it now and how lively it is
 //! ([`tilo_server_protocol::directory`]). The directory sheet's store
-//! (`tilo_sheets::directory::Store`) reads those sites and asks their entries
+//! (`tilo_session::directory`'s store) reads those sites and asks their entries
 //! through this crate.
 //!
 //! A workspace is joined with a pasted invitation, verified for the person:

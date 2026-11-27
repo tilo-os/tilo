@@ -166,7 +166,13 @@ impl ShellSurface for ShellPart {
     fn claim_key(&mut self, key: &SurfaceKey, locked: bool, _inhibited: bool) -> KeyClaim {
         // A shell's overlays answer the keyboard: Alt+Tab walks the switcher, Enter goes there,
         // and Esc closes whatever surface is up. A locked session is not the shell's to answer.
-        if locked || self.switcher_key(key).is_none() {
+        // A surface that asks about the field the person types in takes its own two keys, and the
+        // field keeps every other.
+        if !locked && self.answers_typing(key) {
+            self.input = true;
+            return KeyClaim::Take;
+        }
+        if locked || self.up_keeps_typing() || self.switcher_key(key).is_none() {
             return KeyClaim::Pass;
         }
         self.input = true;
@@ -182,6 +188,7 @@ impl ShellSurface for ShellPart {
         // picture over the windows, not one: a press there is the window's, so the shell takes
         // none of its display.
         if self.cover.over()
+            && !self.up_keeps_typing()
             && self.origin.borrow().link.surface() != tilo_session_core::shell::PEEK_SURFACE
             && let Some((_, (ox, oy, width, height))) = self.output
         {
@@ -307,15 +314,30 @@ impl ShellSurface for ShellPart {
     }
 
     fn wants_keyboard(&self) -> bool {
-        // A sheet of the session's over the desktop — a question, the guide, a sheet's page —
-        // takes the keys that are its own: the shell's controls stay behind it.
+        // Setup over the desktop takes the keys that are its own: the shell's controls stay
+        // behind it.
         if self.origin.borrow().link.sheet_up() {
+            return false;
+        }
+        // A part that shows nothing (its display went, or a fullscreen window owns it) takes no
+        // key: the part on a display still lit has the question or the field.
+        if self.hidden() {
+            return false;
+        }
+        // A sheet the shell draws on another display has the keys there: this part shows nothing
+        // of it.
+        if self.sheet_elsewhere() {
             return false;
         }
         // The held Super's keys are a picture the shell draws over the windows: they take no key,
         // so the window in front keeps the keyboard while they show and every chord it is holding
         // Super for still runs.
         if self.origin.borrow().link.surface() == tilo_session_core::shell::PEEK_SURFACE {
+            return false;
+        }
+        // A surface that asks about the field the person types in leaves them the keyboard: it
+        // claims its own two keys alone (`claim_key`).
+        if self.up_keeps_typing() {
             return false;
         }
         // The shell under the windows takes the keys when one of its own controls put the caret
@@ -329,6 +351,13 @@ impl ShellSurface for ShellPart {
             || self.text_input().is_some()
             || self.widgets.takes_keys()
             || (!self.hidden() && self.origin.borrow().link.on_seat())
+    }
+
+    /// A secret the shell shows (the PIN a receiver asks for, a password typed into a sheet)
+    /// never reaches a screenshot, a recording or a share: every copy draws the part as the
+    /// placeholder while it stands, and the person's own display keeps showing it.
+    fn withholds_captures(&self) -> bool {
+        ShellSurface::withholds_captures(&self.widgets)
     }
 
     /// The regions the shell's translucent material records: the compositor blurs what lies
@@ -358,6 +387,11 @@ impl ShellSurface for ShellPart {
     fn key(&mut self, key: &SurfaceKey) {
         self.input = true;
         self.took_press();
+        // Enter and Escape on a surface that keeps typing are its view's to answer.
+        if self.answers_typing(key) {
+            self.widgets.key(key);
+            return;
+        }
         let Some(action) = self.switcher_key(key) else {
             // A direction its views have no control left for is the desktop's: the focus leaves
             // the bar or dock for the window it points at. The desktop takes the ring away when

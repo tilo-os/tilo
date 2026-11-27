@@ -56,13 +56,17 @@ system-update-restart-body = Deine Fenster sind nach dem Neustart wieder da.
 power-restart = Neu starten
 
 ## Was dieser Computer vom eigenen Update nicht lesen konnte und deshalb nicht
+
 ## ausgeführt hat. Der nächste Blick liest es erneut.
 update-state-unreadable-title = Der Update-Stand ließ sich nicht lesen
 update-state-unreadable-body = Dieser Computer konnte nicht lesen, wie weit das letzte Update gekommen ist, und hat daher nichts unternommen. Er versucht es von selbst erneut; unter Einstellungen, Updates steht, was er weiß.
 
 ## Eine Version, die dieser Computer versucht hat, startete innerhalb ihrer
+
 ## Versuche nicht, und der Bootloader ging auf die Version zurück, die zuvor
+
 ## lief: einmal gesagt, mit dem Ort, an dem die fehlgeschlagenen Versuche
+
 ## hinterlassen haben, was sie fanden.
 system-update-went-back-title = Zurück auf die vorherige Version
 system-update-went-back-body = { $what } startete nach { $tries } Versuchen nicht, deshalb ist dieser Computer auf { $running } zurückgegangen. Was die fehlgeschlagenen Versuche hinterlassen haben: { $summary }.
@@ -71,23 +75,30 @@ system-update-went-back-several-tries = mehreren
 system-update-went-back-runs-before = die vorherige Version
 
 ## Das bereitgestellte Update ließ sich nicht im laufenden Betrieb anwenden und
+
 ## wurde zurückgenommen: einmal je Update gesagt, mit dem Neustart, der es
+
 ## abschließt.
 system-update-live-failed-title = Das Update braucht einen Neustart
 system-update-live-failed-body = Es ließ sich nicht im laufenden Betrieb abschließen, deshalb hat sich noch nichts geändert. Starte den Computer neu, um es abzuschließen.
 
 ## Die Liste der eigenen Arbeitsbereiche, die dieser Computer aufbewahrt hat,
+
 ## ließ sich nicht lesen: er beginnt die Liste neu, statt nichts zu zeigen.
 workspaces-app-name = Arbeitsbereiche
 workspace-not-founded-title = { $name } ließ sich nicht im Arbeitsbereichsdienst dieses Computers speichern
 workspace-not-founded-body = Der Arbeitsbereich ist vorerst nur auf diesem Computer, und diese Sitzung versucht es erneut. { $reason }
 
 ## Der gespeicherte Schreibtisch dieses Geräts ließ sich nicht öffnen: der
+
 ## eigene Schreibtisch liegt weiterhin auf der Platte, und diese Sitzung startet
+
 ## leer, damit nichts darüber geschrieben wird.
 
 ## Der Schreibtisch, den Tilo vor dieser Version führte, der nicht übernommen
+
 ## wurde: er liegt unverändert auf der Platte, und diese Sitzung behält ihren
+
 ## eigenen.
 
 ## Ein Fenster, das dieses Gerät offen ließ und dessen App nicht zurückkam.
@@ -99,10 +110,15 @@ shell-window-waits-for-host = { $app } wartet darauf, dass { $host } dieses Ger�
 shell-window-not-allowed = Dieser Arbeitsbereich lässt { $app } hier nicht öffnen
 
 ## Ein Fenster, das die Aufzeichnung der Person aufbewahrt hat und dessen
+
 ## gespeicherter Zustand sich in dieser Version nicht lesen lässt: sein Tab
+
 ## sagt, warum das Fenster nicht hier ist, statt dass der Platz verschwindet.
+
 ## Die „Immer erlauben“-Antworten, die dieser Rechner für die Agenten an seiner
+
 ## Tür aufbewahrt hat und nicht lesen konnte: jeder Agent, dessen Antwort es
+
 ## war, wird erneut gefragt.
 agent-bindings-app-name = Agenten
 send-to-agent-unnamed = Agent
@@ -114,6 +130,7 @@ agent-bindings-unreadable-title = Deine Antworten zu Agenten ließen sich nicht 
 agent-bindings-unreadable-body = Dieser Rechner konnte nicht lesen, welchen Agenten du hier das Arbeiten erlaubt hast, deshalb fragt er dich erneut, wenn sich der nächste Agent verbindet. Sonst wurde nichts entfernt.
 
 ## Die Registratur der Programme, die die Person heruntergeladen hat, lässt sich
+
 ## nicht lesen: keine ihrer Apps wird aufgelistet, und keine ist fort.
 refused-write-app = Änderungen
 refused-write-title = { $device } nimmt deine Änderung nicht an
@@ -134,6 +151,7 @@ collab-unavailable-title = Zusammenarbeit nicht verfügbar
 collab-unavailable-body = Was du hier tust, bleibt auf diesem Rechner: es erreicht deine anderen Geräte und die Menschen, mit denen du arbeitest, nicht, und nichts von ihnen erreicht dich. { $reason }
 
 ## Warum ein Gerät oder ein Arbeitsbereich eine Änderung nicht angenommen hat,
+
 ## als Fortsetzung des Satzes davor.
 refusal-reason-revoked = dem Gerät wurde der Zugang entzogen
 refusal-reason-expired = die Bescheinigung des Geräts ist abgelaufen
@@ -177,12 +195,15 @@ downloaded-apps-unreadable-title = Deine heruntergeladenen Apps ließen sich nic
 downloaded-apps-unreadable-body = Dieser Rechner konnte die Liste der Programme, die du zu deinen Apps hinzugefügt hast, nicht lesen, deshalb werden sie jetzt nicht aufgelistet. Nichts wurde entfernt: sie sind weiterhin auf diesem Computer.
 
 ## Ein Anzeigewerkzeug wollte eine Anzeigeanordnung erneut anwenden, die die
+
 ## Person gerade zurückgesetzt hatte.
 display-tool-reapply-refused = { $tool } wollte eine Anzeigeanordnung erneut anwenden, die du zurückgesetzt hast
 display-tool-reapply-refused-unknown = Ein Anzeigewerkzeug wollte eine Anzeigeanordnung erneut anwenden, die du zurückgesetzt hast
 
 ## Die eigenen Ressourcen der Sitzung: die Eingabegeräte, der Bildschirm, das
+
 ## Nachtlicht, die Lupe, die Bildschirme, die Zwischenablage und die Fragen zu
+
 ## den Apps der Person.
 session-input = Eingabegeräte
 session-toggle-touchpad = Touchpad ein- oder ausschalten
@@ -344,16 +365,24 @@ session-notifications-undo-clear = Die verworfenen Benachrichtigungen zurückhol
 session-notifications-reply = In der Benachrichtigung antworten
 session-notifications-open = Die Benachrichtigung öffnen
 session-notifications-hand-to-agent = Die Benachrichtigung an deinen Agenten übergeben
+
 ## A notification another of the person's devices projected here: the app it
+
 ## came from and the device that showed it first.
 notification-from-device = { $app } von { $device }
 notification-from-device-only = Von { $device }
+
 ## A notification a program sent from a terminal, with no app this device
+
 ## knows behind it: the person reads where it came from, never a bare
+
 ## command name.
 notification-sender-terminal = Terminal
+
 ## The person asked to report a problem and this computer has nowhere to
+
 ## send one: the report box says so where they asked, rather than opening
+
 ## on an address that would never carry it.
 session-feedback-nowhere = Ein Problem melden
 session-feedback-nowhere-body = Dieser Rechner ist nicht dafür eingerichtet, Berichte an Tilo zu schicken.
@@ -381,8 +410,9 @@ app-list-app-name = Apps
 app-list-gone-title = App nicht gefunden
 app-list-gone-body = Sie ist nicht mehr unter deinen Apps.
 
-lock-screen-failed-title = Sperrbildschirm startete nicht
-lock-screen-failed-body = Dasselbe Passwort entsperrt diesen Rechner.
+lock-no-password = Gib dein Passwort ein, um zu entsperren.
+lock-wrong-password = Das Passwort war falsch. Versuch es noch einmal.
+lock-unavailable = Das Passwort ließ sich nicht prüfen. Der Bildschirm bleibt gesperrt.
 app-list-uninstalled = { $name } deinstalliert
 app-list-uninstalled-file = Ihre Datei liegt im Papierkorb.
 app-list-uninstalled-files = Alle ihre Kopien liegen im Papierkorb.
@@ -401,10 +431,11 @@ device-wake-failed = { $device } konnte nicht aufgeweckt werden
 device-wake-failed-body = In seinem Netzwerk konnte kein Aufwecksignal gesendet werden.
 
 ## Was ein Screenreader über einen Zeiger sagt: wem er gehört und über
+
 ## welchem Fenster er steht.
 
-
 ## Was die Statusanzeige über die Maschine in einer Zeile sagt, für einen
+
 ## Reader, der sie hört statt ihre Symbole zu sehen.
 status-battery = Akku { $percent } %
 status-battery-charging = Akku { $percent } %, wird geladen
@@ -417,8 +448,11 @@ status-wired = Kabelgebunden
 status-wired-named = Kabelgebunden: { $name }
 
 ## Der Schreibtisch wartet, während das Zertifikat dieses Geräts nach der Uhr
+
 ## außerhalb seiner Gültigkeit liegt: Die Identität auf der Platte ist intakt,
+
 ## und der Bildschirm sagt, bis wann die Uhr laufen muss, bevor der
+
 ## Schreibtisch von selbst aufgeht.
 identity-clock-wait-title = Warten auf die Uhr
 identity-clock-wait-body = Deine Tilo-Identität ist sicher. Der Schreibtisch öffnet, sobald Datum und Uhrzeit dieses Computers stimmen.
@@ -450,6 +484,7 @@ paste-undone-body = { $landed } von { $total } waren schon eingefügt. Die bleib
 paste-undone-trouble = { $landed } von { $total } waren schon eingefügt. Die bleiben; der Rest konnte noch nicht zurückgelegt werden: { $reason }
 
 ## Was die eigenen Zeilen des Schreibtischs sagen: die Frage auf dem Avatar der
+
 ## Person, der Tray-Eintrag einer laufenden Anwendung und wie die Personenliste heißt.
 session-answer-ask = Antworten
 session-ask-later = Später fragen
@@ -463,7 +498,9 @@ session-live-seek = Springen zu
 session-live-move = Karte verschieben
 session-agents-stop = Stoppen
 session-people = Personen
+
 ## Wer hier ist: die eigenen Aktionen der Personenliste, die die Gesichter der
+
 ## Leiste und die Karte einer Person wie die jeder anderen App aufrufen.
 people-show = Öffnen, wer hier ist
 people-close = Schließen, wer hier ist
@@ -495,7 +532,9 @@ people-settings-link = Die Einstellungsseite als `settings://devices_access`; de
 session-lock-screen = Sperrbildschirm
 
 ## Was ein in einen anderen Arbeitsbereich verschobenes Fenster fragt, was es
+
 ## sagt, wenn die App dort nicht gestartet ist, und was es sagt, wenn der Eintrag,
+
 ## den das Fenster zeigt, nicht mitkommen konnte.
 window-move-app-name = Arbeitsbereiche
 window-move-ask-title = { $app } nach { $workspace } verschieben?
@@ -561,6 +600,7 @@ profile-picture-not-found = Das Bild liegt nicht mehr dort, wo du es gewählt ha
 profile-picture-not-saved = Dein Bild wurde nicht gespeichert
 
 ## A capture, while the capture studio's bar is down: the card the floating
+
 ## layer and the bar's pill show, and what its controls do.
 capture-recording-title = Bildschirmaufnahme
 capture-recording-stop = Beenden
@@ -606,6 +646,7 @@ mention-notice-someone = Jemand
 mention-notice-open = Öffnen
 
 ## What a call says it wants a device for, when the call asks the person
+
 ## to allow its camera, microphone or screen.
 call-microphone-reason = um im Anruf gehört zu werden
 call-camera-reason = um im Anruf gesehen zu werden
@@ -644,6 +685,7 @@ session-diagnostics-profile-start = Die Bilder der Sitzung profilieren
 session-diagnostics-profile-stop = Das Profilieren der Sitzung beenden
 session-diagnostics-profile-status = Was Profiler und Heap der Sitzung tun
 session-resource-window-menu = Fenstermenü
+
 ## Die Zeilen des Ein/Aus-Menüs, wie Palette, Skript und Agent sie lesen.
 session-power-lock = Bildschirm sperren
 session-power-log-out = Abmelden
@@ -653,6 +695,9 @@ session-power-restart = Neu starten
 session-power-shut-down = Ausschalten
 session-resource-surfaces = Oberflächen
 session-resource-power-menu = Ein/Aus-Menü
+session-resource-display-confirm = Anzeigeänderung
+session-resource-power-hold = Abmelden?
+session-resource-shortcut-guide = Tastenkürzel
 session-resource-keyboard-focus = Tastaturfokus
 session-resource-layout = Layout
 session-resource-layout-history = Layoutverlauf
@@ -821,6 +866,7 @@ airdrop-error-verification = Fingerabdruck stimmt nicht überein. Keine Datei ge
 
 so-tilo-session-notifications-reply = In einer Benachrichtigung mit Antwortfeld antworten
 session-osd = Anzeige
+
 ## Banners
 
 session-banners = Hinweise
@@ -853,8 +899,8 @@ devices-row-requested-allow-once = { $source } fragt danach
 devices-row-send-here = Nimmt den Ton dieses Geräts
 so-tilo-desktop-confirm-approve = Die Aktion ausführen, nach der die Frage fragt
 so-tilo-desktop-confirm-cancel = Nichts ausführen und die Frage schließen
-## Die Aktivität des Arbeitsbereichs, einer App als `so.tilo.activity` gereicht.
 
+## Die Aktivität des Arbeitsbereichs, einer App als `so.tilo.activity` gereicht.
 
 so-tilo-activity = Aktivität
 session-this-computer = Dieser Computer
@@ -904,3 +950,556 @@ pad-map-dial-zoom = Zoomen
 pad-map-dial-brush-size = Pinselgröße
 pad-map-dial-volume = Lautstärke
 pad-map-dial-brightness = Helligkeit
+
+display-confirm-keep = Behalten
+display-confirm-revert = Zurücksetzen
+display-confirm-countdown = Wird in { $seconds } s zurückgesetzt
+display-confirm-applying = Wird angewendet …
+display-confirm-answer-pending = Die Antwort zur Anzeige wird gespeichert…
+display-confirm-tool-title = Die Anzeigeänderung von { $tool } behalten?
+display-confirm-title = Diese Anzeigeeinstellungen behalten?
+display-confirm-always = Behalten und bei { $tool } nicht mehr fragen
+display-confirm-a11y-description = Ein Anzeigewerkzeug hat einen Bildschirm geändert, den du gerade benutzt, oder einen Modus gewählt, den er noch nie gezeigt hat. Dabei kann er schwarz bleiben. Eingabe behält die Änderung; Escape oder Abwarten stellt die vorherige Anordnung wieder her.
+# Abmelden oder Herunterfahren, während eine App ungespeicherte Arbeit hält: die
+# Frage nennt die Apps und lässt die Person fortfahren oder bleiben.
+power-hold-log-out-title = Abmelden?
+power-hold-log-out-body = { $apps }. Beim Abmelden werden sie geschlossen.
+power-hold-shut-down-title = Herunterfahren?
+power-hold-shut-down-body = { $apps }. Beim Herunterfahren werden sie geschlossen.
+power-hold-log-out-anyway = Trotzdem abmelden
+power-hold-shut-down-anyway = Trotzdem herunterfahren
+power-hold-cancel = Bleiben
+
+guide-title = Tastenkürzel
+guide-reopen-hint = Navigationskürzel lassen sich hier ändern
+guide-done = Fertig
+guide-press-new-shortcut = Neues Tastenkürzel für „{ $action }“ drücken
+guide-listening-cancel = Abbrechen
+guide-rebind-needs-modifier = Füge druckbaren Tasten Super, Strg, Alt oder Umschalt hinzu.
+guide-rebind-in-use = Wird bereits für „{ $action }“ verwendet. Drücke ein anderes Tastenkürzel.
+guide-rebind-reserved = F1 und Drucken sind vom Desktop reserviert.
+guide-rebind-unsupported = Dieses Tastenkürzel wird nicht unterstützt. Drücke ein anderes.
+guide-rebind-taken-by-action = Wird bereits zum Ausführen einer Aktion verwendet. Drücke ein anderes Tastenkürzel.
+guide-rebind-save-failed = Das Tastenkürzel konnte nicht gespeichert werden. Drücke ein anderes.
+guide-reset-in-use = Ein Standardwert wird bereits für „{ $action }“ verwendet. Ändere zuerst dieses Tastenkürzel.
+guide-reset-taken-by-action = Ein Standardwert führt jetzt eine Aktion aus. Ändere zuerst dieses Tastenkürzel.
+guide-reset-invalid = Die Standard-Tastenkürzel konnten nicht wiederhergestellt werden.
+guide-reset-save-failed = Die Standardwerte konnten nicht wiederhergestellt werden.
+guide-navigation-heading = Navigationskürzel bearbeiten
+guide-essentials-heading = Desktop-Grundlagen
+guide-group-windows = Fenster und Arbeitsbereiche
+guide-group-search = Suche und System
+guide-group-capture = Aufnahme und Anzeige
+guide-pointer = Zeiger: Fenster anklicken fokussiert es, Tabs oder Gruppen ziehen ordnet sie an, einen Rand ziehen ändert die Größe
+guide-controller-intro = Mit dem Stick oder Steuerkreuz bewegen. Halte { $guide }, um Fenster anzuordnen. In einem Vollbildspiel erreichen nur Kombinationen mit { $guide } den Desktop.
+guide-row-move-focus = Fokus bewegen
+guide-row-select = Auswählen
+guide-row-back = Zurück
+guide-row-app-actions = Aktionen dieser App
+guide-row-search = Suche
+guide-row-tabs = Tabs
+guide-row-workspaces = Arbeitsbereiche
+guide-overview = Übersicht
+guide-row-this-guide = Diese Hilfe
+guide-row-windows = Fenster
+guide-row-strips = Leisten
+guide-row-move-window = Fenster verschieben
+guide-row-quick-settings = Schnelleinstellungen
+guide-reset = Auf Standard zurücksetzen
+guide-row-move-tab = Tab verschieben
+guide-row-maximize = Maximieren oder wiederherstellen
+guide-row-move-group = Gruppe verschieben
+guide-row-resize = Größe ändern
+guide-row-move-group-strip = Gruppe in Leiste verschieben
+guide-unassigned = Nicht belegt
+guide-unassigned-inline = nicht belegt
+guide-strip-jump = Direkt zu einer Leiste mit { $first } … { $last }; Leiste 1 ist die oberste
+guide-app-tab-chords = { $next }, { $previous } und { $reopen } gehen zuerst an die App; die Tab-Kürzel des Desktops hier wirken immer
+guide-published-heading = Deine Tastenkürzel
+guide-touch-intro = Drei Finger bewegen sich entlang der Fenster und zwischen Streifen; vier Finger wechseln den Arbeitsbereich.
+guide-touch-focus-next-window = Nächstes Fenster fokussieren
+guide-touch-focus-previous-window = Vorheriges Fenster fokussieren
+guide-touch-strip-above = Streifen darüber
+guide-touch-strip-below = Streifen darunter
+guide-touch-previous-workspace = Vorheriger Arbeitsbereich
+guide-touch-next-workspace = Nächster Arbeitsbereich
+guide-touch-open-overview = Übersicht öffnen
+guide-touch-close-overview = Übersicht schließen
+guide-browser-keys = In einem Browser-Tab gehören { $close }, { $new }, { $window } und { $switch } dem Browser; nutze die Tasten hier oder installiere Tilo als App, dann wirken sie in Tilo
+guide-host-desktop-keys = Dieser Desktop läuft in einem Fenster eines anderen, und der behält Super; nutze die Tasten hier oder öffne den Desktop auf einem eigenen Bildschirm, dann wirkt Super in Tilo
+shortcut-name-focus-previous-window = Vorheriges Fenster fokussieren
+shortcut-name-focus-next-window = Nächstes Fenster fokussieren
+shortcut-name-previous-tab = Vorheriger Tab
+shortcut-name-next-tab = Nächster Tab
+shortcut-name-attach-tab-left = Tab in die Gruppe links verschieben
+shortcut-name-attach-tab-right = Tab in die Gruppe rechts verschieben
+shortcut-name-maximize-window = Fenster maximieren
+shortcut-name-restore-window = Fenster wiederherstellen
+shortcut-name-previous-strip = Leiste darüber
+shortcut-name-next-strip = Leiste darunter
+shortcut-name-previous-workspace = Vorheriger Arbeitsbereich
+shortcut-name-next-workspace = Nächster Arbeitsbereich
+shortcut-name-move-group-left = Gruppe nach links verschieben
+shortcut-name-move-group-right = Gruppe nach rechts verschieben
+shortcut-name-resize-narrower = Fenster schmaler machen
+shortcut-name-resize-wider = Fenster breiter machen
+shortcut-name-move-group-to-previous-strip = Gruppe in die Leiste darüber verschieben
+shortcut-name-move-group-to-next-strip = Gruppe in die Leiste darunter verschieben
+shortcut-name-reopen-closed-tab = Geschlossenen Tab wieder öffnen
+shortcut-name-search = Überall suchen
+shortcut-name-emoji-picker = Emoji
+shortcut-name-workspace-overview = Übersicht
+shortcut-name-quick-settings = Schnelleinstellungen
+shortcut-name-lock = Bildschirm sperren
+shortcut-name-toggle-fullscreen = Vollbild
+shortcut-name-detach-tab = Tab in neue Gruppe verschieben
+shortcut-name-open-files = Dateien öffnen
+shortcut-name-notifications = Benachrichtigungen
+shortcut-name-clipboard-history = Verlauf der Zwischenablage
+shortcut-name-ask-agent = Agent zur Auswahl fragen
+shortcut-name-say-something = Hier etwas sagen
+shortcut-name-report-problem = Problem melden
+peek-apps = Apps
+peek-agent-search = Agent und Suche
+shortcut-switch-windows = Fenster wechseln
+shortcut-close-tab = Tab schließen
+shortcut-new-window = Neues Fenster
+shortcut-duplicate-tab = Neuer Tab dieser App
+shortcut-strip-switcher = Leistenwechsler
+shortcut-screenshot = Bildschirmfoto
+shortcut-display-layout = Anzeigeanordnung
+shortcut-capture-screenshot = Bildschirmfoto aufnehmen
+shortcut-open-terminal = Terminal öffnen
+shortcut-picture-in-picture = Bild im Bild
+shortcut-save-recent-replay = Letzte Aufnahme speichern
+keyboard-shortcuts-resource = Tastenkürzel
+keyboard-shortcuts-list = Kürzel auflisten
+keyboard-shortcuts-list-description = Jedes Kürzel des Desktops mit seinen aktuellen und voreingestellten Tasten.
+
+directory-title = Einem Arbeitsbereich beitreten
+directory-search = Öffentliche Arbeitsbereiche suchen oder Link oder Code einfügen
+directory-link-or-code = Mit Link oder Code beitreten
+directory-loading = Öffentliche Arbeitsbereiche werden gesucht…
+directory-empty-title = Noch keine öffentlichen Arbeitsbereiche
+directory-empty = Gib eine Website wie tilo.sh ein und drücke die Eingabetaste, um ihre Arbeitsbereiche zu sehen.
+directory-no-match-title = Nichts passt zu „{ $query }“
+directory-no-match = Drücke die Eingabetaste, um es als Website nachzuschlagen.
+directory-failed-title = Arbeitsbereiche konnten nicht gelesen werden
+directory-error-no-workspace = diese Website bietet keine öffentlichen Arbeitsbereiche an
+directory-error-unreachable = die Website war nicht erreichbar
+directory-error-unreadable = die Website hat etwas geantwortet, das kein Verzeichnis ist
+directory-error-status = die Website teilt ihre Arbeitsbereiche gerade nicht
+directory-error-invitation-gone = Dieser Einladungslink funktioniert nicht mehr. Bitte die Person, die ihn geschickt hat, um einen neuen.
+directory-error-invitation-broken = dieser Link öffnet nicht die Einladung, die er nennt
+directory-here-more = +{ $count }
+directory-sites-unread = Einige Websites konnten nicht gelesen werden, daher ist diese Liste unvollständig: { $error }
+directory-listing-gone = Dieser Arbeitsbereich wird nicht mehr aufgeführt. Lies die Website erneut.
+directory-join = Beitreten
+directory-open = Öffnen
+directory-joining = Wird beigetreten…
+directory-join-named = { $name } beitreten
+directory-joining-named = { $name } wird beigetreten
+directory-open-named = { $name } öffnen
+directory-try-again = Erneut versuchen
+directory-community-tag = von { $host }
+directory-already-joining = Du trittst { $name } bereits bei. Es öffnet sich, sobald es bereit ist.
+directory-join-failed = { $name } konnte nicht beigetreten werden: { $error }
+directory-code-failed = Mit diesem Link oder Code konnte nicht beigetreten werden: { $error }
+directory-join-failed-line = Nicht beigetreten: { $error }
+directory-here-now = { $count } gerade hier
+directory-active-today = Heute aktiv
+directory-active-week = Diese Woche aktiv
+directory-quiet = Zuletzt ruhig
+directory-members = { $count ->
+    [one] 1 Mitglied
+   *[other] { $count } Mitglieder
+}
+directory-joins-as = Du trittst als { $role } bei
+directory-role-viewer = Betrachter
+directory-role-commenter = Kommentierende
+directory-role-editor = Bearbeitende
+directory-role-moderator = Moderierende
+directory-role-owner = Eigentümer
+# Inviting people: the link into the workspace in front, and the links that
+# still work.
+invite-title = Personen einladen
+invite-title-workspace = Personen in „{ $workspace }“ einladen
+invite-description = Erstelle einen Link, der jemanden in diesen Arbeitsbereich bringt.
+invite-close = Schließen
+invite-refusal = Du kannst niemanden in diesen Arbeitsbereich einladen. Wer dazukommt, entscheidet seine Inhaberin oder sein Inhaber.
+invite-role-label = Beitritt als
+invite-for-label = Dieser Link ist für
+invite-anyone = Alle mit diesem Link
+invite-joined = { $names } ist beigetreten.
+invite-joined-someone = Jemand ist beigetreten.
+invite-create = Link erstellen
+invite-create-another = Noch einen Link erstellen
+invite-making = Der Link wird erstellt…
+invite-link-label = Der Link
+invite-copy = Link kopieren
+invite-code-alt = Der Einladungslink als Code zum Scannen
+invite-lasting-minutes = { $minutes ->
+    [one] Gilt für die nächste Minute.
+   *[other] Gilt für die nächsten { $minutes } Minuten.
+}
+invite-lasting-hours = { $hours ->
+    [one] Gilt für die nächste Stunde.
+   *[other] Gilt für die nächsten { $hours } Stunden.
+}
+invite-for-anyone = Für alle mit dem Link
+invite-for-person = Für { $name }
+invite-for-someone = Für eine Person, die dieser Arbeitsbereich kennt
+invite-pending-title = Links, die noch gelten
+invite-revoke = Zurücknehmen
+invite-copied = Kopiert
+invite-revoked = Der Link gilt nicht mehr.
+invite-no-answer = Kein Link erstellt: Der Arbeitsbereich hat nicht geantwortet.
+invite-failed = Kein Link erstellt: { $reason }
+invite-revoke-failed = Der Link wurde nicht zurückgenommen: { $reason }
+session-resource-workspace-directory = Einem Arbeitsbereich beitreten
+session-resource-invite-sheet = Personen einladen
+
+dictation-title = Diktat
+dictation-ask-title = In dieses Feld diktieren?
+dictation-ask-body = Das Mikrofon hört einmal zu, nur bis du aufhörst, und das Audio bleibt auf diesem Gerät. Vorher wird nichts aufgenommen.
+dictation-ask-caption = Deine Wörter gehen in das Feld, in dem du warst.
+dictation-allow = Erlauben
+dictation-deny = Jetzt nicht
+dictation-preparing = Das fokussierte bearbeitbare Feld wird geprüft…
+dictation-loading = Lokale Erkennung wird geladen. Das Mikrofon ist aus.
+dictation-listening = Mikrofon an. Sprich, dann setze ein.
+dictation-live-preview = Vorschau: { $text }
+dictation-stopping-microphone = Mikrofon wird gestoppt…
+dictation-finishing = Mikrofon aus. Dein Text wird fertiggestellt…
+dictation-stopping = Diktat wird beendet…
+dictation-finish = Einsetzen
+dictation-cancel = Abbrechen
+dictation-recovery-title = Das Feld hat keine Wörter angenommen
+dictation-microphone-off = Mikrofon aus
+dictation-recovery-too-long = Der Text ist zu lang, um ihn in einem Schritt einzusetzen. Er bleibt 10 Minuten privat aufbewahrt. Kopieren legt ihn in deine Zwischenablage; Verwerfen löscht ihn.
+dictation-recovery-vocabulary = Dein persönliches Wörterbuch hat sich geändert. Beginne ein neues Diktat, um die neuen Wörter zu nutzen. Das Gehörte bleibt 10 Minuten privat aufbewahrt; Kopieren legt es in deine Zwischenablage, Verwerfen löscht es.
+dictation-recovery-kept = 10 Minuten privat aufbewahrt.
+dictation-copied = Kopiert. Füge es in das Feld deiner Wahl ein; der private Entwurf bleibt, bis du ihn verwirfst oder 10 Minuten vergehen.
+dictation-copy-failed = Die Zwischenablage ist nicht verfügbar. Dein Transkript bleibt weiterhin privat aufbewahrt; versuche es noch einmal oder verwirf es.
+dictation-copy = Kopieren
+dictation-discard = Verwerfen
+dictation-unavailable-title = Diktieren ist nicht möglich
+dictation-unavailable = Lokales Diktieren ist nicht verfügbar. Es wurde kein Text eingesetzt.
+dictation-editable-required = Fokussiere ein bearbeitbares Feld. Passwörter nehmen kein Diktat an.
+dictation-unsupported-field = Diktieren wird in Terminal-Feldern noch nicht unterstützt. Fokussiere ein anderes bearbeitbares Feld.
+dictation-busy = Das vorige Diktat wird noch beendet. Versuche es gleich noch einmal.
+dictation-target-changed = Das Feld hat gewechselt. Das Diktat wurde ohne Einsetzen von Text abgebrochen.
+dictation-timeout = Das Diktat ist abgelaufen. Es wurde kein Text eingesetzt.
+dictation-model-required = Installiere ein freigegebenes lokales Sprachmodell, bevor du diktierst.
+dictation-language-unavailable = Dieses Sprachmodell unterstützt die gewünschte Sprache nicht.
+dictation-microphone-unavailable = Kein Zugriff auf das Mikrofon. Prüfe dein Eingabegerät.
+dictation-vocabulary-unavailable = Dein persönliches Wörterbuch hat sich geändert oder ist nicht verfügbar. Das Diktat wurde beendet; beginne ein neues.
+dictation-audio-interrupted = Das Mikrofon-Audio wurde unterbrochen. Es wurde kein Text eingesetzt.
+dictation-close = Schließen
+dictation-open-settings = Einrichten
+session-resource-dictation = Diktat
+
+display-sheet-title = Anzeige
+display-sheet-saving-layout = Anordnung wird gespeichert…
+display-rejected = Diese Anordnung konnte nicht angewendet werden: { $reason }
+display-sheet-a11y-description = Super+P oder die Pfeiltasten wechseln zwischen den Anordnungen, Eingabe übernimmt die erreichte; 1 bis 4 wählen sofort eine, Escape schließt.
+display-mode-extend = Erweitern
+display-mode-extend-detail = Ein Desktop über alle Bildschirme
+display-mode-mirror = Spiegeln
+display-mode-mirror-detail = Dasselbe Bild auf jedem Bildschirm
+display-mode-builtin-only = Nur dieser Bildschirm
+display-mode-builtin-only-detail = Externe Bildschirme werden ausgeschaltet
+display-mode-external-only = Nur extern
+display-mode-external-only-detail = Der eingebaute Bildschirm wird ausgeschaltet
+display-sheet-one-display = Kein weiterer Bildschirm angeschlossen
+display-sheet-one-display-detail = Schließe einen per Kabel an oder wähle einen drahtlosen Bildschirm.
+wireless-heading = Drahtlose Bildschirme
+wireless-share-audio = Audio teilen
+wireless-stream = Stream
+wireless-stream-auto = Automatisch
+wireless-stream-fixed = Fest
+wireless-stream-fps = { $fps } fps
+wireless-credential-label = PIN oder Passwort des Empfängers
+wireless-credential-placeholder = PIN oder Empfängerpasswort
+wireless-credential-hint = Leer lassen, außer der Empfänger fragt danach. Eingabe verbindet.
+wireless-scanning = Bildschirme werden gesucht …
+wireless-scanning-detail = Halte den Empfänger wach und im selben Netzwerk.
+wireless-none = Keine Bildschirme gefunden
+wireless-none-detail = Prüfe, ob WLAN an ist und der Bildschirm zum Übertragen bereit ist.
+wireless-search-again = Erneut suchen
+wireless-try-again = Erneut versuchen
+wireless-device-detail = { $protocol }, { $detail }
+wireless-connected = Verbunden
+wireless-connecting = Wird verbunden …
+wireless-connect = Verbinden
+wireless-stop = Beenden
+wireless-wait = Warten
+wireless-protocols = Miracast, Google Cast, AirPlay und FCast
+session-resource-display-sheet = Anzeige
+session-resource-workspace-settings = Arbeitsbereichseinstellungen
+
+## Display change
+
+## Dictation
+
+## Shortcut guide
+
+## Was die Navigationszeilen der Tastatur bewegen, und was sonst zu den Tasten zu wissen ist: Fenster, Tabs, Leisten und Arbeitsbereiche heißen wie in den Controller-Zeilen oben
+
+## Die Kürzelnamen des Katalogs, die der Leitfaden auflistet
+
+## Public workspaces
+
+## Display sheet
+
+## The system sheets the shell asks with on an app's or a service's behalf
+portal-secret-incomplete = Fülle zuerst aus, was die Frage verlangt.
+portal-allow = Erlauben
+portal-deny = Ablehnen
+portal-allow-once = Einmal erlauben
+portal-allow-session = Für diese Sitzung erlauben
+portal-allow-always = Immer erlauben
+
+## Zugriff auf eine Fähigkeit
+portal-access-title = { $app } möchte { $what } verwenden
+portal-access-detail = Nichts wird geteilt, solange du es nicht erlaubst.
+portal-access-screenshot = deinen Bildschirm als Bild
+portal-access-screencast = deinen Bildschirm
+portal-access-remote-desktop = deinen Bildschirm und deine Eingaben
+portal-access-camera = deine Kamera
+portal-access-microphone = dein Mikrofon
+portal-access-speaker = deine Lautsprecher
+portal-access-location = deinen Standort
+portal-access-print = deine Drucker
+portal-access-usb = deine USB-Geräte
+portal-access-input-capture = deine Tastatur und deinen Zeiger
+portal-access-global-shortcuts = globale Tastenkürzel
+portal-access-notification = deine Benachrichtigungen
+portal-access-secret = deine gespeicherten Passwörter
+portal-access-host-shell = die Shell des Geräts
+portal-access-generic = { $capability }
+portal-access-network = das Internet
+portal-network-hosts = Es erreicht nur diese Seiten. Alle in diesem Arbeitsbereich sehen das und können es zurücknehmen.
+portal-network-any = Es darf jede Seite erreichen. Alle in diesem Arbeitsbereich sehen das und können es zurücknehmen.
+portal-network-site = Seite
+portal-network-calls = Anrufe dürfen Audio und Video an jede Internetadresse senden.
+portal-network-site-domain = jede Adresse unter { $domain }
+
+## Die weiteren Fragen des Portals
+portal-account-title = Deine Identität mit { $app } teilen?
+portal-account-detail = { $app } fragt nach deinem Namen und deiner Konto-Kennung.
+portal-email-title = Die Nachricht öffnen, die { $app } vorbereitet hat?
+portal-email-detail = Prüfe die Nachricht, bevor sie weitergegeben wird.
+portal-email-to = An: { $addresses }
+portal-email-cc = Cc: { $addresses }
+portal-email-bcc = Bcc: { $addresses }
+portal-email-subject = Betreff: { $subject }
+portal-email-attachments = Anhänge: { $count }
+portal-background-title = { $app } weiterlaufen lassen?
+portal-background-background = Im Hintergrund laufen lassen
+portal-background-running = Laufen lassen, solange sein Fenster offen ist
+portal-background-active = Nur im Vordergrund laufen lassen
+portal-wallpaper-title = Das Hintergrundbild von { $app } setzen?
+portal-wallpaper-detail = { $app } ändert { $where }.
+portal-wallpaper-background = deinen Schreibtischhintergrund
+portal-wallpaper-lockscreen = deinen Sperrbildschirm
+portal-wallpaper-both = deinen Schreibtischhintergrund und Sperrbildschirm
+portal-print-title = { $app } „{ $title }“ drucken lassen?
+portal-print-detail = { $copies ->
+    [one] 1 Kopie, auf dem Drucker, den du wählst.
+   *[other] { $copies } Kopien, auf dem Drucker, den du wählst.
+}
+portal-screenshot-title = { $app } einen Bildschirmausschnitt geben?
+portal-screenshot-detail = Es bekommt ein Bild des Bildschirms, wie er jetzt ist.
+portal-usb-title = { $app } USB-Geräte geben?
+portal-usb-detail = { $app } bekommt die angehakten Geräte, bis es nicht mehr fragt oder eins abgezogen wird.
+portal-app-choice-title = Womit öffnen?
+portal-app-choice-detail = { $app } möchte { $what } öffnen
+portal-app-choice-detail-any = Wähle die App, die es öffnet
+portal-launcher-title = { $app } „{ $name }“ zu deinen Apps hinzufügen lassen?
+portal-launcher-detail = Das mitgelieferte Bild wurde geprüft.
+portal-launcher-app-icon = Das eigene Bild der App
+portal-launcher-monogram-icon = Tilo-Monogramm
+portal-launcher-web-icon = Tilo-Websymbol
+portal-launcher-bad-name = Gib dem Starter einen Namen, ohne Steuerzeichen.
+portal-shortcuts-title = { $app } globale Tastenkürzel festlegen lassen?
+portal-shortcuts-detail = Wähle eine Zeile und drücke dann die Tasten. Rücktaste löscht sie.
+portal-shortcut-reserved = Von Tilo belegt. Wähle ein anderes.
+portal-shortcut-taken = Von { $app } belegt. Wähle ein anderes.
+portal-share-title = Deinen Bildschirm mit { $app } teilen?
+portal-share-detail = { $app } sieht, was du teilst, und nichts sonst.
+portal-remote-title = { $app } diesen Rechner steuern lassen?
+portal-remote-detail = { $app } sieht den geteilten Bildschirm und steuert die Eingaben, die du erlaubst.
+portal-remote-devices = Es möchte steuern: { $devices }
+
+## Anmeldung als Administrator
+portal-auth-heading = Administratorzugriff
+portal-auth-ended = Die Anmeldung endete unerwartet.
+portal-auth-rejected = Dieses Passwort wurde nicht angenommen.
+
+## The questions the session shows on the portal sheet: apps' access, the
+
+## administrator's, a network's secrets and a device pairing.
+portal-connect = Verbinden
+portal-remember-device = Auf diesem Gerät merken
+portal-secret-required = Fülle alle Pflichtfelder aus.
+portal-secret-wifi-length = Ein WLAN-Passwort hat 8 bis 63 Zeichen oder 64 Hexadezimalziffern.
+portal-sim-unlock-failed = Die SIM konnte nicht entsperrt werden. Versuche es erneut.
+portal-sim-pin-wrong = Diese PIN ist falsch.
+portal-sim-puk-title = SIM gesperrt
+portal-sim-puk-lead = Zu viele falsche PINs haben die SIM für „{ $network }“ gesperrt. Gib die PUK vom Kartenhalter der SIM ein und wähle eine neue PIN.
+portal-sim-puk-wrong = Diese PUK ist falsch.
+portal-network-this-network = dieses Netzwerk
+portal-network-password = Passwort
+portal-network-key = Schlüssel
+portal-network-user-name = Benutzername
+portal-network-private-key-password = Passwort des privaten Schlüssels
+portal-network-anonymous-identity = Anonyme Identität (optional)
+portal-network-wifi-title = WLAN-Passwort erforderlich
+portal-network-enter-password = Gib das Passwort für „{ $network }“ ein.
+portal-network-wired-sign-in-title = Anmeldung am kabelgebundenen Netzwerk
+portal-network-sign-in-title = Netzwerkanmeldung
+portal-network-sign-in-lead = „{ $network }“ benötigt deinen Benutzernamen und dein Passwort.
+portal-network-vpn-title = VPN-Anmeldung
+portal-network-vpn-lead = Gib die Zugangsdaten für „{ $network }“ ein.
+portal-network-sim-pin-title = SIM-PIN erforderlich
+portal-network-sim-pin-lead = Gib die PIN ein, um die SIM für „{ $network }“ zu entsperren.
+portal-network-sim-pin = SIM-PIN
+portal-network-mobile-title = Passwort für mobiles Breitband erforderlich
+portal-network-dsl-title = DSL-Passwort erforderlich
+portal-network-retry = Der letzte Versuch hat nicht funktioniert. Prüfe die Eingabe und versuche es erneut.
+portal-network-wps = Du kannst auch die WPS-Taste am Router drücken.
+portal-network-cert-pinned = Das Zertifikat des Netzwerks wird mit der Zertifizierungsstelle dieser Verbindung geprüft.
+portal-network-cert-pinned-domain = Das Zertifikat des Netzwerks wird mit der Zertifizierungsstelle dieser Verbindung geprüft. Es muss zu { $domain } gehören.
+portal-network-cert-system = Das Zertifikat des Netzwerks wird mit den vertrauenswürdigen Zertifizierungsstellen des Systems geprüft.
+portal-network-cert-system-domain = Das Zertifikat des Netzwerks wird mit den vertrauenswürdigen Zertifizierungsstellen des Systems geprüft. Es muss zu { $domain } gehören.
+portal-network-cert-unchecked = Das Zertifikat des Netzwerks wird nicht geprüft. Fahre nur in einem Netzwerk fort, dem du vertraust.
+network-cannot-join-title = { $network } konnte nicht verbunden werden
+network-cannot-join-body = Gib das Passwort ein, um dich zu verbinden.
+network-cannot-join-action = Passwort eingeben
+bluetooth-prompt-title-confirm-passkey = Zeigt { $device } diesen Code an?
+bluetooth-prompt-title-display = Gib das auf { $device } ein
+bluetooth-prompt-title-request-passkey = Gib den auf { $device } angezeigten Code ein
+bluetooth-prompt-title-request-pin = Gib die PIN für { $device } ein
+bluetooth-prompt-title-confirm-pairing = Mit { $device } koppeln?
+bluetooth-prompt-title-authorize-service = { $device } verbinden lassen?
+bluetooth-prompt-explain-confirm-passkey = Vergleiche ihn mit dem Code auf dem anderen Gerät. Wenn sie sich unterscheiden, versucht etwas anderes, sich zu koppeln. Lehne dann ab.
+bluetooth-prompt-explain-display = Gib diesen Code auf dem anderen Gerät ein, um die Kopplung abzuschließen.
+bluetooth-prompt-explain-request = Der Code wird auf dem Gerät angezeigt, das du koppelst. Viele Tastaturen verlangen, dass du ihn eintippst und die Eingabetaste drückst.
+bluetooth-prompt-explain-confirm-pairing = Dieses Gerät kann keinen Code zum Vergleichen anzeigen, es gibt also nichts zu prüfen. Fahre nur fort, wenn du diese Kopplung selbst gestartet hast.
+bluetooth-prompt-explain-authorize-service = Ein bereits gekoppeltes Gerät möchte einen neuen Dienst nutzen. Gekoppelte Geräte können Eingaben und Audio an diesen Computer senden.
+bluetooth-prompt-digits-entered = { $entered } von 6 Ziffern eingegeben
+bluetooth-prompt-service = Für { $service }
+bluetooth-service-audio = Audio
+bluetooth-service-calls = Anrufe
+bluetooth-service-remote-control = Mediensteuerung
+bluetooth-service-input = Eingabe
+bluetooth-service-contacts = Kontakte
+bluetooth-service-messages = Nachrichten
+bluetooth-service-files = Dateiübertragung
+bluetooth-service-network = Verbindungsfreigabe
+bluetooth-prompt-cancel = Abbrechen
+portal-allowed-title = Dauerhaft erlaubt
+portal-allowed-detail = { $app } darf { $what } jetzt ohne Nachfrage nutzen. Nimm es zurück, damit Tilo beim nächsten Mal wieder fragt.
+portal-revoke = Zurücknehmen
+
+## Der Agenten-Zugang: ein Programm dieser Anmeldung (ein KI-Agent in einem
+
+## Terminal) bittet darum, in einem Arbeitsbereich als Agenten-Mitglied zu
+
+## arbeiten.
+mcp-server-client = { $client } ({ $program })
+mcp-server-client-in-app = { $who } in { $app }
+mcp-server-admission = In „{ $workspace }“ als Agent { $agent } arbeiten
+mcp-server-admission-detail = Wähle, was er hier tun darf. Der Arbeitsbereich behält deine Wahl, und du kannst sie jederzeit in seinen Einstellungen ändern.
+mcp-server-admission-known = { $agent } arbeitet bereits in diesem Arbeitsbereich. Wenn du ihn erneut zulässt, bleiben die Antworten erhalten, die du ihm gegeben hast.
+mcp-server-admission-now = Was er jetzt tun darf
+mcp-server-admission-custom = Seine Berechtigungen sind in den Einstellungen des Arbeitsbereichs einzeln gesetzt
+mcp-server-preset-observer = Beobachter: liest, was hier ist; ändert nichts
+mcp-server-preset-contributor = Mitwirkender: liest und ändert, und Änderungen lassen sich rückgängig machen; nach außen fragt er zuerst
+mcp-server-preset-operator = Betreiber: liest, ändert und reicht nach außen; was bestätigt werden muss, fragt weiterhin
+mcp-server-no-workspace = Hier gibt es keinen Arbeitsbereich zum Arbeiten.
+mcp-server-client-in-environment = { $who } in der Umgebung „{ $environment }“
+mcp-server-workspace-refused = Von hier aus kannst du keinen Agenten in diesem Arbeitsbereich arbeiten lassen.
+mcp-server-environment-workspace = Ein Programm in einer Umgebung arbeitet nur im Arbeitsbereich dieser Umgebung.
+mcp-server-workspace-gone = Der Arbeitsbereich, in dem dieses Programm arbeiten wollte, existiert nicht mehr.
+mcp-server-withdrawn = Die Anfrage wurde zurückgezogen, bevor jemand sie beantwortet hat.
+mcp-server-declined = Du hast dieses Programm nicht als Agenten hier arbeiten lassen.
+mcp-server-not-started = Die Arbeit dieses Agenten hier konnte nicht beginnen
+
+## Tilos API am Socket der Anmeldung: ein Programm dieser Anmeldung möchte als
+## die Person handeln, und nur ihr Ja zu genau diesem Programm erlaubt es.
+api-program-admission = { $program } als dich handeln lassen
+api-program-admission-detail = Das Programm unter { $path } möchte Tilo als dich nutzen: lesen und ändern, was deine Arbeitsbereiche enthalten. Erlaube es nur, wenn du es gestartet hast.
+api-program-declined = Du hast dieses Programm nicht als dich handeln lassen.
+api-program-unidentified = Dieser Computer konnte nicht erkennen, welches Programm sich verbunden hat, daher wird es nicht bedient.
+api-program-nobody-asked = Hier kann dieses Programm noch niemand als dich handeln lassen, daher wird es nicht bedient.
+
+## The shortcut catalogue on the action API: every desktop shortcut with its
+
+## live and default chords, as the shortcut guide shows them.
+
+## Ein Agent fragt seine Person etwas in eigenen Worten: eine Entscheidung
+
+## oder etwas, das nur sie weiß.
+agent-ask-title = { $agent } fragt dich
+agent-ask-send = Senden
+agent-ask-decline = Nicht antworten
+agent-ask-not-now = Später fragen
+agent-ask-secret-title = { $agent } braucht ein Passwort von dir
+agent-ask-password = Passwort
+agent-ask-sign-in = Anmelden
+agent-ask-notice-app = Agenten
+agent-ask-answer = Antworten
+agent-ask-pick = Wähle eine Antwort.
+
+## Die Fragen des Zusammenarbeitsnetzes: ein Agent auf dem Rechner eines
+
+## Arbeitsbereichs fragt seine Person um Erlaubnis für eine Aktion, und ein
+
+## Gerät bittet sein Geschwistergerät um den Schlüssel, mit dem es startet.
+
+## Wie die Ressource jeder Karte heißt, nach ihrer Art benannt, mit
+
+## Bindestrichen statt Punkten (`power.session` ist `power-session`). Der
+
+## Name, den eine Karte deklariert, ist der englische Text dazu, sodass ein
+
+## Desktop in einer anderen Sprache die Ressource in dieser Sprache benennt.
+power-session = Ein/Aus
+workspace-settings-document-access = Datenzugriff
+workspace-settings-document-label = Gilt für
+workspace-settings-access-all-apps = Alle Apps im Workspace
+workspace-settings-access-app-default = { $app }: Standardzugriff
+workspace-settings-document-everyone = Alle
+workspace-settings-document-inherit = Vererben
+workspace-settings-document-no-access = Kein Zugriff
+workspace-settings-document-view = Darf ansehen
+workspace-settings-document-edit = Darf bearbeiten
+workspace-settings-document-empty = Es gibt keine gemeinsamen Dokumente zu verwalten.
+workspace-settings-custom-roles = Benutzerdefinierte Rollen
+workspace-settings-create-role = Rolle erstellen
+workspace-settings-role-name = Rollenname
+workspace-settings-rename-role = Umbenennen
+workspace-settings-save-role = Rolle speichern
+workspace-settings-delete-role = Diese Rolle löschen?
+workspace-settings-delete-role-detail = Ihre Berechtigungen und Mitgliederzuweisungen werden entfernt.
+workspace-settings-keep-role = Rolle behalten
+workspace-settings-delete-role-confirm = Rolle löschen
+
+## What a program's question shows on the asking view.
+portal-auth-action = Aktion
+portal-network-asker = Netzwerk
+portal-sim-puk = PUK
+portal-sim-new-pin = Neue PIN
+portal-sim-new-pin-again = Neue PIN wiederholen
+portal-sim-pins-differ = Die beiden neuen PINs stimmen nicht überein.
+portal-sim-attempts-left = { $count ->
+    [one] Noch 1 Versuch
+   *[other] Noch { $count } Versuche
+}
+portal-launcher-name = Name
+portal-files-title = Dateien für { $app } wählen
+portal-files-writable-folder = { $app } kann den Inhalt des gewählten Ordners ändern.
+portal-usb-writable = { $device } (beschreibbar)
+bluetooth-prompt-code = Code

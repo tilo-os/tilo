@@ -306,8 +306,8 @@ fn screenshots() -> PathBuf {
 
 impl CaptureStudio {
     /// The studio sheet's presentation: where the sheet sits.
-    pub(crate) fn presentation(&self) -> &tilo_sheets::Presentation {
-        tilo_sheets::SheetState::presentation(&self.state)
+    pub(crate) fn presentation(&self) -> &tilo_capture_studio::Presentation {
+        tilo_capture_studio::SheetState::presentation(&self.state)
     }
 
     /// Open the studio on what an app asked for, as the person's own shortcut opens it: the bar

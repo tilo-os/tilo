@@ -286,15 +286,11 @@ for name in tilo-session tilo-runtime tilo-launcher tilo-install tilo-app-packag
     [[ -f $bin/$name ]] || die "missing $bin/$name (run without --no-build)"
     chmod +x "$bin/$name"
 done
-# The session starts its own surfaces as programs beside it, and its audio
-# service the same way: without one, the dev session is a desktop with no lock
-# screen, no quick settings or no sound, which is a broken session rather than a
-# smaller one.
-for name in tilo-lock-screen tilo-audio; do
-    [[ -f $bin/$name ]] \
-        || die "missing $bin/$name: the session would start without it (run without --no-build)"
-    chmod +x "$bin/$name"
-done
+# The session starts its audio service as a program beside it: without it, the dev session is a
+# desktop with no sound, which is a broken session rather than a smaller one.
+[[ -f $bin/tilo-audio ]] \
+    || die "missing $bin/tilo-audio: the session would start without it (run without --no-build)"
+chmod +x "$bin/tilo-audio"
 # A builder of another architecture builds programs this machine cannot run.
 case $(uname -m) in
     x86_64) machine='X86-64' ;;

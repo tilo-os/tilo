@@ -32,16 +32,11 @@ use tilo_compositor::{Compositor, InputEvent};
 use tilo_session::controller_nav::NavDirection;
 use tilo_session::controllers::{ControllerId, ControllerWake, GamepadSources, Source};
 use tilo_session::{Options, Session, SessionConfig};
-use tilo_sheets::SheetState as _;
-use tilo_sheets::shortcut_guide::{Guide, Modality};
 use tilo_ui_base::ControllerFamily;
-use tilo_ui_base::{
-    input::ControllerButton, input::KeyLegend, input::KeyboardBinding, input::KeyboardModifier,
-};
+use tilo_ui_base::{input::KeyLegend, input::KeyboardBinding, input::KeyboardModifier};
 
 /// What a key sends, evdev codes.
 const KEY_ESCAPE: u32 = 1;
-const KEY_TAB: u32 = 15;
 const KEY_ENTER: u32 = 28;
 const KEY_LEFT_ALT: u32 = 56;
 const KEY_F1: u32 = 59;
@@ -184,18 +179,59 @@ fn window_menu_up(session: &Session) -> bool {
     !session.window_menu_rows().is_empty()
 }
 
+/// One shortcut of a navigation row, as the guide publishes it.
+#[derive(Debug, serde::Deserialize)]
+struct Shortcut {
+    action: String,
+    label: String,
+    keys: Vec<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Pair {
+    previous: Shortcut,
+    next: Shortcut,
+}
+
+/// One controller row: what it does and its buttons, by their places on the pad.
+#[derive(Debug, serde::Deserialize)]
+struct Buttons {
+    label: String,
+    first: Vec<String>,
+}
+
+/// The guide as the session publishes it (`desktop:shortcut-guide`).
+#[derive(Debug, serde::Deserialize)]
+struct Guide {
+    open: bool,
+    modality: String,
+    pairs: Vec<Pair>,
+    buttons: Vec<Buttons>,
+    listening: Option<String>,
+}
+
+impl Guide {
+    /// The buttons of the controller row labelled `label` .
+    fn buttons(&self, label: &str) -> &[String] {
+        &self
+            .buttons
+            .iter()
+            .find(|row| row.label == label)
+            .unwrap_or_else(|| panic!("the guide has no {label:?} row"))
+            .first
+    }
+}
+
 /// What the guide shows now.
 fn guide(session: &Session) -> Guide {
-    session
-        .shortcut_guide()
-        .expect("the guide sheet mounted")
-        .guide()
+    let reading = session
+        .read("desktop:shortcut-guide")
+        .expect("the session publishes its shortcut guide");
+    serde_json::from_value(reading).expect("the guide reads as published")
 }
 
 fn guide_up(session: &Session) -> bool {
-    session
-        .shortcut_guide()
-        .is_some_and(|state| state.presentation().is_open())
+    guide(session).open
 }
 
 /// What a binding spells: `binding(&["Super"], "left")` .
@@ -366,19 +402,19 @@ fn the_guide_explains_the_controller_that_opened_it() {
     fake.press(GamepadButton::Start);
     until(&mut session, guide_up);
     let shown = guide(&session);
-    assert_eq!(shown.modality, Modality::Controller);
-    assert_eq!(shown.controller, Some(ControllerFamily::Nintendo));
+    assert_eq!(shown.modality, "controller");
     // Nintendo prints its confirm button east.
-    assert_eq!(shown.faces.confirm, ControllerButton::East);
-    assert_eq!(shown.faces.cancel, ControllerButton::South);
+    assert_eq!(shown.buttons("Select"), ["east"]);
+    assert_eq!(shown.buttons("Back"), ["south"]);
+    // And the shell draws the rows the controller's way.
+    until(&mut session, |session| session.shell_says("This guide"));
 
     // B backs out of it, and a key of the person's own explains the keyboard again.
     fake.press(GamepadButton::South);
     until(&mut session, |session| !guide_up(session));
     tap(&mut session, KEY_F1);
     until(&mut session, guide_up);
-    assert_eq!(guide(&session).modality, Modality::Keys);
-    assert_eq!(guide(&session).controller, None);
+    assert_eq!(guide(&session).modality, "keys");
 }
 
 #[test]
@@ -388,22 +424,33 @@ fn a_controller_press_changes_a_shortcut_the_guide_waits_for() {
     let fake = Fake::new(ControllerFamily::Xbox);
     let mut session = session_with(&fake);
 
-    // The guide's first keycap holds the keyboard when it opens, and every row stands two: Tab
-    // walks to the keycap, Enter takes it.
+    // The person presses the row's keycap, as their assistive tool does.
     tap(&mut session, KEY_F1);
     until(&mut session, guide_up);
     let action = "previous-tab";
-    let shown = guide(&session);
-    let row = shown
+    let label = guide(&session)
         .pairs
-        .iter()
-        .position(|pair| pair.previous.action == action || pair.next.action == action)
-        .expect("the guide has the previous-tab row");
-    let keycap = row * 2 + usize::from(shown.pairs[row].next.action == action);
-    for _ in 0..keycap {
-        tap(&mut session, KEY_TAB);
-    }
-    tap(&mut session, KEY_ENTER);
+        .into_iter()
+        .flat_map(|pair| [pair.previous, pair.next])
+        .find(|shortcut| shortcut.action == action)
+        .expect("the guide has the previous-tab key")
+        .label;
+    until(&mut session, |session| {
+        session.shell_control(&label).is_some()
+    });
+    let (place, node) = session
+        .a11y_windows()
+        .into_iter()
+        .find_map(|(place, _, tree)| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == ui::accesskit::Role::Button && node.label() == Some(&label)
+                })
+                .map(|(id, _)| (place, *id))
+        })
+        .expect("the guide shows the key's button");
+    assert!(session.a11y_perform(place, node, &tilo_ui_base::a11y::Action::Activate));
     until(&mut session, |session| {
         guide(session).listening.as_deref() == Some(action)
     });
@@ -417,7 +464,7 @@ fn a_controller_press_changes_a_shortcut_the_guide_waits_for() {
             .pairs
             .iter()
             .find(|pair| pair.previous.action == action)
-            .map(|pair| pair.previous.keys.clone()),
+            .map(|pair| KeyboardBinding::from_keys(pair.previous.keys.iter().map(String::as_str))),
         Some(binding(&[], "right")),
         "the D-pad's right is the row's new chord"
     );

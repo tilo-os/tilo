@@ -147,6 +147,27 @@ impl Overlay {
 /// one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Part {
+    /// The question a risky display change asks: over everything, on every display, until it is
+    /// answered or its time runs out.
+    DisplayConfirm,
+    /// The question logging out or shutting down asks while an app holds work that is not saved:
+    /// over everything, until the person goes ahead or stays.
+    PowerHold,
+    /// The dictation card: the question that starts a dictation and what it shows while one runs,
+    /// over the field the person types in, which keeps the keyboard.
+    Dictation,
+    /// The Super+P display sheet: where the desktop appears, and the wireless displays it streams
+    /// to.
+    Displays,
+    /// The shortcut guide: every key the desktop answers, over everything the person asked
+    /// for it from.
+    ShortcutGuide,
+    /// "Join a workspace…": the public workspaces the sites this computer knows list.
+    Directory,
+    /// "Invite people": the link into the workspace in front.
+    Invite,
+    /// Workspace settings: the workspace in front, a tab for each part of it a person looks after.
+    WorkspaceSettings,
     /// The search palette: over everything, the window it was opened from under it.
     Search,
     /// The About sheet: this computer's name and which Tilo it runs.
@@ -173,7 +194,15 @@ pub enum Part {
 
 impl Part {
     /// Every part, topmost first.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 18] = [
+        Self::DisplayConfirm,
+        Self::PowerHold,
+        Self::Dictation,
+        Self::Displays,
+        Self::ShortcutGuide,
+        Self::Directory,
+        Self::Invite,
+        Self::WorkspaceSettings,
         Self::Search,
         Self::About,
         Self::Emoji,
@@ -190,6 +219,14 @@ impl Part {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::DisplayConfirm => "display-confirm",
+            Self::PowerHold => "power-hold",
+            Self::Dictation => "dictation",
+            Self::Displays => "displays",
+            Self::ShortcutGuide => "shortcut-guide",
+            Self::Directory => "workspace-directory",
+            Self::Invite => "invite",
+            Self::WorkspaceSettings => "workspace-settings",
             Self::Search => "search",
             Self::About => "about",
             Self::Emoji => "emoji",
@@ -213,7 +250,14 @@ impl Part {
     #[must_use]
     pub const fn role(self) -> Role {
         match self {
-            Self::Search | Self::About => Role::Dialog,
+            Self::DisplayConfirm | Self::PowerHold | Self::Dictation => Role::Question,
+            Self::Displays
+            | Self::ShortcutGuide
+            | Self::Directory
+            | Self::Invite
+            | Self::WorkspaceSettings
+            | Self::Search
+            | Self::About => Role::Dialog,
             Self::Emoji | Self::Overview | Self::Strips => Role::Overlay,
             Self::Power
             | Self::WindowMenu
@@ -225,18 +269,67 @@ impl Part {
 
     /// Whether the surface stands over the shell beside others: a menu, a popover, the strip labels,
     /// the search, quick settings — one at a time. The overview is the shell itself, the surface
-    /// everything else stands over, so it is not one of them.
+    /// everything else stands over, so it is not one of them; nor is the display question, which
+    /// stands over whatever the person had open and takes none of it down.
     #[must_use]
     pub const fn stands_beside(self) -> bool {
-        !matches!(self, Self::Overview)
+        !matches!(
+            self,
+            Self::Overview | Self::DisplayConfirm | Self::PowerHold | Self::Dictation
+        )
+    }
+
+    /// Whether the surface asks about the field the person types in and leaves them the keyboard:
+    /// it takes Enter and Escape, and every other key reaches the field under it.
+    #[must_use]
+    pub const fn keeps_typing(self) -> bool {
+        matches!(self, Self::Dictation)
+    }
+
+    /// Whether the shell's own view draws the surface while it is up, by the name the surface
+    /// stack reads it by (`here`): a sheet over the windows rather than a part of the shell.
+    #[must_use]
+    pub const fn drawn_by_the_shell(self) -> bool {
+        matches!(
+            self,
+            Self::ShortcutGuide
+                | Self::Directory
+                | Self::Invite
+                | Self::WorkspaceSettings
+                | Self::Displays
+                | Self::Dictation
+        )
+    }
+
+    /// Whether the surface asks the person something over the shell: while it stands, the
+    /// desktop's chords wait until it is answered, and none opens anything beneath it.
+    #[must_use]
+    pub const fn holds_chords(self) -> bool {
+        matches!(
+            self,
+            Self::DisplayConfirm
+                | Self::PowerHold
+                | Self::Directory
+                | Self::Invite
+                | Self::WorkspaceSettings
+                | Self::Displays
+        )
     }
 
     /// Where the surface hangs when the verb that opened it named no place.
     #[must_use]
     pub const fn anchor(self) -> Anchor {
         match self {
-            Self::Overview | Self::Strips => Anchor::Fill,
-            Self::Search | Self::About | Self::Emoji => Anchor::Center,
+            Self::DisplayConfirm | Self::PowerHold | Self::Overview | Self::Strips => Anchor::Fill,
+            Self::Dictation
+            | Self::Displays
+            | Self::ShortcutGuide
+            | Self::Directory
+            | Self::Invite
+            | Self::WorkspaceSettings
+            | Self::Search
+            | Self::About
+            | Self::Emoji => Anchor::Center,
             Self::WindowMenu => Anchor::At(Point::ZERO),
             Self::WorkspaceMenu => Anchor::TopLeading(0.0),
             Self::Power | Self::Centre | Self::QuickSettings => Anchor::TopTrailing(POPOVER_MARGIN),
@@ -292,6 +385,9 @@ pub enum Role {
     Overlay,
     /// A sheet a person asked for and works in.
     Dialog,
+    /// A question the system asks the person, which only its answers take down: Escape and a
+    /// press beside it are its view's to answer.
+    Question,
 }
 
 impl Role {
@@ -302,6 +398,7 @@ impl Role {
             Self::Popup => "popup",
             Self::Overlay => "overlay",
             Self::Dialog => "dialog",
+            Self::Question => "question",
         }
     }
 
@@ -1015,6 +1112,17 @@ impl Overlays {
         self.0.borrow().entry(part).and_then(|entry| entry.place)
     }
 
+    /// The display `part` stands on while it is up: the one its anchor lies on, else the one the
+    /// person works on, else the first. A sheet the shell draws stands there alone, whatever room
+    /// its card takes on it.
+    #[must_use]
+    pub fn display_of(&self, part: Part) -> Option<Rect> {
+        let stack = self.0.borrow();
+        let state = stack.parts.get(&part).filter(|state| state.open)?;
+        let anchor = state.anchor.unwrap_or_else(|| part.anchor());
+        stack.displays.display_for(anchor.display_of())
+    }
+
     /// The surfaces open now, topmost first.
     #[must_use]
     pub fn entries(&self) -> Vec<Entry> {
@@ -1113,8 +1221,11 @@ impl Stack {
     /// The surface that holds the keyboard: one opened over the field the person types in, else
     /// the topmost open one that takes it.
     fn target(&self) -> Option<Part> {
-        self.over()
-            .or_else(|| Part::ALL.into_iter().find(|part| self.is_shown(*part)))
+        self.over().or_else(|| {
+            Part::ALL
+                .into_iter()
+                .find(|part| !part.keeps_typing() && self.is_shown(*part))
+        })
     }
 
     /// The open surface opened over the one the person types in.
@@ -1190,6 +1301,10 @@ mod tests {
                 assert!(!role.closes_on_press_outside(), "{role:?} stays");
             }
             assert!(Role::Popup.closes_on_escape() && Role::Dialog.closes_on_escape());
+            assert!(
+                !Role::Question.closes_on_escape() && !Role::Question.closes_on_press_outside(),
+                "a question only its answers take down"
+            );
             assert!(
                 Role::Overlay.closes_on_escape(),
                 "an overlay is a mode the person leaves, and Escape leaves it"

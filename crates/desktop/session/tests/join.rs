@@ -327,10 +327,7 @@ fn settings_lists_shortcuts(socket: &PathBuf) -> tilo_actions::remote::ReceiptSt
                 invocation,
                 target: RemoteActionTarget {
                     provider: tilo_actions::remote::workspace_provider(WORKSPACE),
-                    address: tilo_actions::ActionAddress::new(
-                        tilo_sheets::keyboard_shortcuts::RESOURCE,
-                        tilo_sheets::keyboard_shortcuts::LIST_ACTION,
-                    ),
+                    address: tilo_actions::ActionAddress::new("keyboard-shortcuts", "list"),
                 },
                 argument: InvokeArgument::None,
                 context: None,

@@ -763,7 +763,7 @@ fn the_card_admitting_an_agent_offers_presets_or_the_answers_it_already_holds() 
     let now = known
         .facts
         .iter()
-        .find(|fact| fact.label == tilo_sheets::word("mcp-server-admission-now"))
+        .find(|fact| fact.label == crate::i18n::t("mcp-server-admission-now"))
         .expect("what it may do now is said");
     assert_eq!(now.value, lines[0], "and says exactly what it holds");
 }

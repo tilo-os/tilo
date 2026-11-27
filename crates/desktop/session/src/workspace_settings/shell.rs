@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 
 use tilo_action_policy::{Refusal, Role};
 use tilo_desktop_model::{Layout, Workspace};
+use tilo_device_surfaces::workspace_settings as sheet;
 use tilo_permissions::caps::Effect;
 use tilo_session_core::desktop::authority::WorkspaceAuthority as _;
 use tilo_session_core::desktop::host::chrome::ChromeIntent;
@@ -16,8 +17,6 @@ use tilo_session_core::desktop::i18n::{t, t_args};
 use tilo_session_core::desktop::people::PeopleNames;
 use tilo_session_core::desktop::state::DesktopHandle;
 use tilo_session_core::desktop::workspace_settings::{self as domain, agent_access};
-use tilo_sheets::SheetState as _;
-use tilo_sheets::workspace_settings as sheet;
 
 use crate::lists::AppLists;
 use crate::search::SessionSearch;
@@ -77,13 +76,15 @@ pub(crate) struct Feeding<'a> {
 
 /// Open the sheet on the workspace in front: its panes as the workspace stands, and its name field
 /// ready for a new name.
-pub(crate) fn open(state: Option<&sheet::WorkspaceSettingsState>, fed: &Feeding<'_>) {
+pub(crate) fn open(
+    state: Option<&crate::workspace_settings::WorkspaceSettingsState>,
+    fed: &Feeding<'_>,
+) {
     let Some(state) = state else {
         return;
     };
     show(state, fed, sheet::Tab::General, None);
-    state.reset();
-    state.presentation().open(false);
+    state.open();
 }
 
 /// Open the sheet on the workspace `workspace` asks for, on `route`'s tab:
@@ -93,7 +94,7 @@ pub(crate) fn open(state: Option<&sheet::WorkspaceSettingsState>, fed: &Feeding<
 /// The person is looking at another workspace — a request never switches
 /// what they see — or this session shows no workspace settings.
 pub(crate) fn open_route(
-    state: Option<&sheet::WorkspaceSettingsState>,
+    state: Option<&crate::workspace_settings::WorkspaceSettingsState>,
     fed: &Feeding<'_>,
     workspace: &str,
     route: runtime_interface::tools::WorkspaceSettingsRoute,
@@ -106,8 +107,7 @@ pub(crate) fn open_route(
         return Err("workspace settings opens for the workspace in front".to_owned());
     }
     show(state, fed, tab_of(route), None);
-    state.reset();
-    state.presentation().open(false);
+    state.open();
     Ok(())
 }
 
@@ -126,11 +126,14 @@ fn tab_of(route: runtime_interface::tools::WorkspaceSettingsRoute) -> sheet::Tab
 /// Keep the sheet's panes current while it is up: the workspace changes while the sheet is open (a
 /// role set, a grant given), and so does what other people do in it — the workspace's emoji among
 /// them.
-pub(crate) fn refresh(state: Option<&sheet::WorkspaceSettingsState>, fed: &Feeding<'_>) {
+pub(crate) fn refresh(
+    state: Option<&crate::workspace_settings::WorkspaceSettingsState>,
+    fed: &Feeding<'_>,
+) {
     let Some(state) = state else {
         return;
     };
-    if !state.presentation().is_open() {
+    if !state.is_open() {
         return;
     }
     let shown = state.settings();
@@ -164,7 +167,7 @@ fn fed_revision(fed: &Feeding<'_>) -> (u64, u64) {
 
 /// Show the sheet's panes as the shell stands for the person, on `tab` .
 fn show(
-    state: &sheet::WorkspaceSettingsState,
+    state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     tab: sheet::Tab,
     review: Option<&str>,
@@ -176,7 +179,7 @@ fn show(
             .active_workspace()
             .map_or_else(String::new, |ws| ws.id().to_string()),
     };
-    let mut shown = settings(
+    let shown = settings(
         &tree,
         fed.person,
         &apps,
@@ -186,14 +189,17 @@ fn show(
         fed.tabs,
         fed.view.map(|view| &**view),
     );
-    shown.notice = state.notice();
     state.show(shown);
     fed.fed.set(Some(fed_revision(fed)));
 }
 
 /// Show the workspace in front on one of the person's devices, or keep it off there: the row says
 /// the choice at once, since a workspace kept off this device leaves the shell under the sheet.
-fn toggle_workspace_device(state: &sheet::WorkspaceSettingsState, fed: &Feeding<'_>, device: &str) {
+fn toggle_workspace_device(
+    state: &crate::workspace_settings::WorkspaceSettingsState,
+    fed: &Feeding<'_>,
+    device: &str,
+) {
     if !toggle_device(fed.handle, fed.personal, device) {
         return;
     }
@@ -203,12 +209,20 @@ fn toggle_workspace_device(state: &sheet::WorkspaceSettingsState, fed: &Feeding<
 }
 
 /// Show one agent's review, or the roster again for `None` , on the tab the sheet was on.
-fn show_review(state: &sheet::WorkspaceSettingsState, fed: &Feeding<'_>, agent: Option<&str>) {
+fn show_review(
+    state: &crate::workspace_settings::WorkspaceSettingsState,
+    fed: &Feeding<'_>,
+    agent: Option<&str>,
+) {
     show(state, fed, state.settings().tab, agent);
 }
 
 /// Show the tab the person picked, and keep it for the next opening.
-fn show_picked_tab(state: &sheet::WorkspaceSettingsState, fed: &Feeding<'_>, tab: &str) {
+fn show_picked_tab(
+    state: &crate::workspace_settings::WorkspaceSettingsState,
+    fed: &Feeding<'_>,
+    tab: &str,
+) {
     let Some(tab) = sheet::Tab::from_key(tab) else {
         return;
     };
@@ -219,7 +233,7 @@ fn show_picked_tab(state: &sheet::WorkspaceSettingsState, fed: &Feeding<'_>, tab
 
 /// Carry out what the person asked for in the sheet.
 pub(crate) fn follow(
-    state: Option<&sheet::WorkspaceSettingsState>,
+    state: Option<&crate::workspace_settings::WorkspaceSettingsState>,
     fed: &Feeding<'_>,
     intents: &RefCell<Vec<ChromeIntent>>,
 ) {
@@ -240,7 +254,7 @@ pub(crate) fn follow(
 /// Carry out the one ask `effect` names. Every ask the sheet can make is answered here, so an
 /// effect added to the sheet is a compile error until the session says what it does with it.
 fn ask(
-    state: &sheet::WorkspaceSettingsState,
+    state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     intents: &RefCell<Vec<ChromeIntent>>,
     effect: sheet::WorkspaceSettingsEffect,
@@ -252,11 +266,10 @@ fn ask(
             show_picked_tab(state, fed, &tab);
         }
         sheet::WorkspaceSettingsEffect::DismissNotice => dismiss_notice(state, fed),
-        // Closing is the sheet's own. The servers keeping a workspace are
-        // chosen over the workspace's own server API, from a page; a
-        // desktop's sheet offers none.
-        sheet::WorkspaceSettingsEffect::Close
-        | sheet::WorkspaceSettingsEffect::AddServer { .. }
+        sheet::WorkspaceSettingsEffect::Close => state.close(),
+        // The servers keeping a workspace are chosen over the workspace's own server API, from a
+        // page; a desktop's settings offer none.
+        sheet::WorkspaceSettingsEffect::AddServer { .. }
         | sheet::WorkspaceSettingsEffect::RemoveServer { .. } => {}
         sheet::WorkspaceSettingsEffect::AddAgent { .. }
         | sheet::WorkspaceSettingsEffect::RemoveAgent { .. }
@@ -315,7 +328,7 @@ fn ask(
 }
 
 fn governance_ask(
-    state: &sheet::WorkspaceSettingsState,
+    state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     effect: sheet::WorkspaceSettingsEffect,
 ) {
@@ -401,7 +414,7 @@ fn governance_ask(
 }
 
 fn set_document_access(
-    state: &sheet::WorkspaceSettingsState,
+    state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     (who, app, document): (String, String, String),
     access: String,
@@ -412,7 +425,7 @@ fn set_document_access(
 }
 
 fn custom_role_change(
-    state: &sheet::WorkspaceSettingsState,
+    state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     change: tilo_action_policy::Change,
 ) {
@@ -423,7 +436,7 @@ fn custom_role_change(
 }
 
 /// Put the sheet's notice away and draw the tab it stands over again, review and all.
-fn dismiss_notice(state: &sheet::WorkspaceSettingsState, fed: &Feeding<'_>) {
+fn dismiss_notice(state: &crate::workspace_settings::WorkspaceSettingsState, fed: &Feeding<'_>) {
     state.dismiss_notice();
     let shown = state.settings();
     let review = shown.agents.review.as_ref().map(|row| row.agent.clone());
@@ -437,11 +450,8 @@ fn intent(intents: &RefCell<Vec<ChromeIntent>>, what: ChromeIntent) {
 
 /// Say over the sheet why the workspace refused a change it answered after the pass that asked:
 /// the panes stand as they were, and the note goes over them.
-fn refused(state: &sheet::WorkspaceSettingsState, reason: &str) {
+fn refused(state: &crate::workspace_settings::WorkspaceSettingsState, reason: &str) {
     state.refuse(crate::workspace_people::refusal(reason));
-    let mut shown = state.settings();
-    shown.notice = state.notice();
-    state.show(shown);
 }
 
 /// Apply `edit` to the workspace in front as `person` , and keep the tree when it changed
@@ -461,7 +471,7 @@ fn edit(
 /// ([`crate::governance::govern`]); one it refuses leaves the shell as it was, and the sheet says why
 /// in the workspace's own words.
 fn govern(
-    state: &sheet::WorkspaceSettingsState,
+    state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     edit: impl Fn(&mut Workspace, &str) -> Result<domain::PolicyEdit, Refusal> + 'static,
 ) {
@@ -491,7 +501,11 @@ fn govern(
 
 /// Say why the workspace refused a change, over the tab the person asked on,
 /// and leave the workspace as it was.
-fn refuse(state: &sheet::WorkspaceSettingsState, fed: &Feeding<'_>, reason: &str) {
+fn refuse(
+    state: &crate::workspace_settings::WorkspaceSettingsState,
+    fed: &Feeding<'_>,
+    reason: &str,
+) {
     state.refuse(crate::workspace_people::refusal(reason));
     let shown = state.settings();
     let review = shown.agents.review.as_ref().map(|row| row.agent.clone());
@@ -517,7 +531,7 @@ fn edit_changed(
 
 /// Move what opens a kind of file or link in the workspace on to the next app that can.
 fn next_workspace_default(
-    state: &sheet::WorkspaceSettingsState,
+    state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     resource: &str,
 ) {
@@ -551,7 +565,11 @@ fn next_workspace_default(
 }
 
 /// Move what opens a kind of file or link for `person` themselves on to the next app that can.
-fn next_personal_default(state: &sheet::WorkspaceSettingsState, fed: &Feeding<'_>, resource: &str) {
+fn next_personal_default(
+    state: &crate::workspace_settings::WorkspaceSettingsState,
+    fed: &Feeding<'_>,
+    resource: &str,
+) {
     let Some(resource) = desktop_policy::ResourceKind::parse(resource) else {
         tracing::debug!(%resource, "no such kind of file or link: nothing changed");
         return;
@@ -722,7 +740,7 @@ impl Feeding<'_> {
 /// Retiring an agent also takes back what the workspace admitted it with: it takes no new work
 /// here, on any device.
 fn agent_ask(
-    state: &sheet::WorkspaceSettingsState,
+    state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     effect: &sheet::WorkspaceSettingsEffect,
 ) {
@@ -759,7 +777,7 @@ fn agent_ask(
 /// ([`domain::agent_access::answers_set`]), written into its governance, which lets a person
 /// answer for their own agent and one who may grant for any.
 fn agent_answers(
-    state: &sheet::WorkspaceSettingsState,
+    state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     effect: &sheet::WorkspaceSettingsEffect,
 ) {
@@ -860,11 +878,12 @@ fn settings(
     personal: Option<&RefCell<Personal>>,
     records: &WorkspaceTabs,
     view: Option<&WorkspaceView>,
-) -> sheet::Settings {
+) -> sheet::WorkspaceSettings {
     let (agents, emoji) = (&records.agents, &records.emoji);
     let workspace = tree.active_workspace();
     let names = PeopleNames::of(tree, person, own_name().as_deref());
-    sheet::Settings {
+    sheet::WorkspaceSettings {
+        open: false,
         title: t("workspace-settings-title"),
         name: workspace.map_or_else(
             || tilo_session_core::desktop::names::workspace(""),
@@ -875,7 +894,7 @@ fn settings(
         tabs: tabs(),
         tab,
         general: general(tree, person, personal, view),
-        people: workspace.map_or_else(sheet::People::default, |ws| {
+        people: workspace.map_or_else(sheet::PeoplePane::default, |ws| {
             let workspace = ws.id().to_string();
             people(
                 ws,
@@ -896,9 +915,9 @@ fn settings(
         agents: if tab == sheet::Tab::Agents {
             agents.pane(tree, person, (&names, apps), review)
         } else {
-            sheet::Agents::default()
+            sheet::AgentsPane::default()
         },
-        apps: workspace.map_or_else(sheet::Apps::default, |ws| {
+        apps: workspace.map_or_else(sheet::AppsPane::default, |ws| {
             let lists = crate::app_icons::app_lists().unwrap_or_default();
             apps_pane(ws, person, &lists)
         }),
@@ -950,8 +969,10 @@ fn general(
             workspace.default_apps.policy.len(),
         )
     });
-    let stat =
-        |key: &str, count: usize| (t_args(key, &[("count", count.into())]), count.to_string());
+    let stat = |key: &str, count: usize| sheet::Stat {
+        label: t_args(key, &[("count", count.into())]),
+        value: count.to_string(),
+    };
     let devices = match (workspace, personal) {
         (Some(workspace), Some(personal)) => personal.borrow().device_choices(workspace.id()),
         _ => Vec::new(),
@@ -995,11 +1016,10 @@ fn general(
         // Which servers keep a workspace is chosen over the workspace's own
         // server API; a desktop's sheet shows none.
         servers: None,
-        move_labels: [
-            t("workspace-settings-move-earlier"),
-            t("workspace-settings-move-later"),
-        ],
-        move_enabled: [at.is_some_and(|at| at > 0), at.is_some_and(|at| at < last)],
+        move_earlier: t("workspace-settings-move-earlier"),
+        move_later: t("workspace-settings-move-later"),
+        can_move_earlier: at.is_some_and(|at| at > 0),
+        can_move_later: at.is_some_and(|at| at < last),
         leave: sheet::Group {
             title: t("workspace-settings-leave"),
             description: t("workspace-settings-leave-description"),
@@ -1044,11 +1064,11 @@ fn going(tree: &Layout, view: Option<&WorkspaceView>) -> Going {
         |workspace| tilo_session_core::desktop::names::workspace(&workspace.name),
     );
     let decision = sheet::Decision {
-        title: tilo_sheets::words("workspace-delete-title", &[("name", name.as_str())]),
-        description: tilo_sheets::word("workspace-delete-body"),
-        keep: tilo_sheets::word("workspace-delete-keep"),
+        title: crate::i18n::words("workspace-delete-title", &[("name", name.as_str())]),
+        description: crate::i18n::t("workspace-delete-body"),
+        keep: crate::i18n::t("workspace-delete-keep"),
         review: String::new(),
-        confirm: tilo_sheets::word("workspace-delete-confirm"),
+        confirm: crate::i18n::t("workspace-delete-confirm"),
     };
     Going {
         sole_member,
@@ -1079,7 +1099,7 @@ fn not_deletable(reason: crate::workspace_view::NotDeletable) -> String {
 
 /// One of the person's devices as the General tab lists it: named as its own label names it, the
 /// one this session runs on saying so.
-fn device_row(choice: &DeviceChoice) -> sheet::Device {
+fn device_row(choice: &DeviceChoice) -> sheet::WorkspaceDevice {
     let named = choice.label.trim();
     let label = match (named.is_empty(), choice.here) {
         (true, true) => t("workspace-settings-device-this"),
@@ -1090,7 +1110,7 @@ fn device_row(choice: &DeviceChoice) -> sheet::Device {
         ),
         (false, false) => named.to_owned(),
     };
-    sheet::Device {
+    sheet::WorkspaceDevice {
         key: hex::encode(choice.device),
         label,
         toggle: t(if choice.shown {
@@ -1156,7 +1176,12 @@ fn own_name() -> Option<String> {
 
 /// The People tab: who shares the workspace, their roles, the holders of
 /// the workspace with what each can read.
-fn people(ws: &Workspace, names: &PeopleNames, person: &str, holders: &[Holder]) -> sheet::People {
+fn people(
+    ws: &Workspace,
+    names: &PeopleNames,
+    person: &str,
+    holders: &[Holder],
+) -> sheet::PeoplePane {
     let kept: Vec<domain::people::MemberHolder> = holders
         .iter()
         .map(|holder| domain::people::MemberHolder {
@@ -1257,15 +1282,17 @@ fn permissions(
                     label,
                 })
                 .collect(),
+            until_day: t("workspace-settings-until-day"),
+            until_time: t("workspace-settings-until-time"),
             grant: t("workspace-settings-grant"),
         },
         documents: manage.then(|| document_access(ws, person, apps, view)),
         sections,
         revoke: t("workspace-settings-revoke"),
-        empty: (
-            t("workspace-settings-permissions-empty-title"),
-            t("workspace-settings-permissions-empty-detail"),
-        ),
+        empty: sheet::Empty {
+            title: t("workspace-settings-permissions-empty-title"),
+            detail: t("workspace-settings-permissions-empty-detail"),
+        },
         footnote: (!manage).then(|| t("workspace-settings-owner-only")),
         revoke_decision: sheet::Decision {
             title: t("workspace-settings-revoke-sheet-title"),
@@ -1320,9 +1347,9 @@ fn document_access(
 
 /// The Apps & Files tab: which app opens each kind of file and link here,
 /// the workspace's choice and the person's own.
-fn apps_pane(ws: &Workspace, person: &str, lists: &AppLists) -> sheet::Apps {
+fn apps_pane(ws: &Workspace, person: &str, lists: &AppLists) -> sheet::AppsPane {
     let manage = ws.may_administer(person);
-    sheet::Apps {
+    sheet::AppsPane {
         intro: sheet::Intro {
             title: t("workspace-settings-apps-intro-title"),
             help: t("workspace-settings-apps-intro-detail"),
@@ -1341,10 +1368,10 @@ fn apps_pane(ws: &Workspace, person: &str, lists: &AppLists) -> sheet::Apps {
             })
             .collect(),
         manage,
-        empty: (
-            t("workspace-settings-apps-empty-title"),
-            t("workspace-settings-apps-empty-detail"),
-        ),
+        empty: sheet::Empty {
+            title: t("workspace-settings-apps-empty-title"),
+            detail: t("workspace-settings-apps-empty-detail"),
+        },
         footnote: (!manage).then(|| t("workspace-settings-owner-only")),
     }
 }

@@ -39,14 +39,13 @@ use tilo_server_protocol::directory::{DirectoryEntry, DirectoryPage, Face, entry
 use tilo_server_protocol::workspaces::Role;
 use tilo_session::{Options, Session};
 use tilo_session_client::{MemoryPeerStore, PeerConfig};
-use tilo_sheets::SheetState as _;
 
 use crate::common::directory::{
     community_site, held, layout, open_directory, pointer_here, recorded_layout, tile_here,
 };
 use crate::common::held::{certified, this_computer_with_an_identity};
 use crate::common::publisher;
-use tilo_sheets::directory::{Listing, ListingAction, Status};
+use tilo_session::directory::{Listing, ListingAction, Status, WORKSPACE_DIRECTORY};
 use tilo_user_identity::DeviceCapabilities;
 
 /// The app the lounge's workspace talks in, and the record its people wrote there before this
@@ -306,10 +305,10 @@ fn ask_to_join(session: &mut Session, key: &str) {
         );
         session.step(Duration::from_millis(10)).unwrap();
     }
-    let sheet = publisher(session, "join").expect("the directory sheet publishes joining");
+    let sheet = publisher(session, "join").expect("the directory publishes joining");
     assert_eq!(
-        sheet, "workspace-directory.listing",
-        "the row's button is the directory sheet's"
+        sheet, WORKSPACE_DIRECTORY,
+        "the row's button is the directory's own action"
     );
     let arguments = serde_json::json!({ "key": key })
         .as_object()
@@ -339,7 +338,6 @@ fn wait_until_the_directory_is_done(session: &mut Session) {
             !session
                 .workspace_directory()
                 .expect("the session hosts the workspace directory")
-                .presentation()
                 .is_open()
         },
     );
@@ -450,10 +448,7 @@ fn opening_the_directory_lists_the_community_sites_public_workspaces() {
         "the site's directory was read: {:?}",
         sheet.directory().note
     );
-    assert!(
-        sheet.presentation().is_open(),
-        "and the sheet is up to show it"
-    );
+    assert!(sheet.is_open(), "and the sheet is up to show it");
     assert_eq!(
         rows(&session),
         [
@@ -490,7 +485,7 @@ fn a_site_that_cannot_be_read_says_so_and_offers_nothing_to_join() {
         .expect("the session hosts the workspace directory");
     assert_eq!(
         sheet.directory().status,
-        Status::Failed(tilo_sheets::word("directory-error-no-workspace")),
+        Status::Failed("that site has no public workspaces to show".to_owned()),
         "the sheet says why nothing was listed"
     );
     assert!(
@@ -1637,7 +1632,7 @@ fn wait_until_the_lounge_is_here(session: &mut Session, lounge: &Lounge) {
         session.people(&lounge.workspace),
         session
             .workspace_directory()
-            .map(tilo_sheets::directory::DirectoryState::directory)
+            .map(tilo_session::directory::Sheet::directory)
     );
 }
 

@@ -22,7 +22,6 @@ use settings_store::hardware::{
 };
 use tilo_compositor::OutputConfig;
 use tilo_session::{Options, Session};
-use tilo_sheets::SheetState as _;
 
 const WIDTH: i32 = 1000;
 const HEIGHT: i32 = 700;
@@ -138,13 +137,31 @@ fn primary_reached(session: &Session) -> bool {
     right.is_some() && session.handle().primary_display() == right
 }
 
-/// The display the sheet would open on right now.
-fn sheet_place(session: &Session) -> Option<(i32, i32, i32, i32)> {
+/// Put the display sheet up, as Super+P does.
+fn open_sheet(session: &mut Session) {
     session
-        .display_sheet()
-        .expect("display sheet")
-        .presentation()
-        .place()
+        .invoke(
+            tilo_session_core::shell::DISPLAYS_RESOURCE,
+            "open-sheet",
+            &serde_json::Map::new(),
+        )
+        .expect("the display sheet opens");
+}
+
+/// The display the sheet stands on while it is up, as `(x, y, w, h)` of that display.
+fn sheet_place(session: &Session) -> Option<(i32, i32, i32, i32)> {
+    let overlays = session.read(tilo_session_core::shell::OVERLAYS)?;
+    let surface = overlays["stack"]
+        .as_array()?
+        .iter()
+        .find(|surface| surface["part"] == "displays")?
+        .clone();
+    let x = surface["place"]["x"].as_f64()?;
+    Some(if x >= f64::from(WIDTH) {
+        right()
+    } else {
+        (0, 0, WIDTH, HEIGHT)
+    })
 }
 
 #[test]
@@ -158,8 +175,7 @@ fn new_windows_and_sheets_open_on_the_primary_the_person_chose() {
     until(&mut session, |session| primary_reached(session));
 
     // The sheet opens on the display the person chose, before anything is open on either of them.
-    let sheet = session.display_sheet().expect("display sheet");
-    sheet.presentation().open(true);
+    open_sheet(&mut session);
     client.pump(&mut session, |session, _| {
         sheet_place(session) == Some(right())
     });
@@ -169,17 +185,9 @@ fn new_windows_and_sheets_open_on_the_primary_the_person_chose() {
         "the sheet opens on the primary display"
     );
     session
-        .display_sheet()
-        .expect("display sheet")
-        .presentation()
-        .close();
-    client.pump(&mut session, |session, _| {
-        !session
-            .display_sheet()
-            .expect("display sheet")
-            .presentation()
-            .is_open()
-    });
+        .invoke("desktop:display-sheet", "close", &serde_json::Map::new())
+        .expect("the sheet closes");
+    client.pump(&mut session, |session, _| sheet_place(session).is_none());
 
     // So does a window the person opens.
     map(&mut session, &mut client, "org.example.Primary");
@@ -212,8 +220,7 @@ fn the_display_the_person_made_primary_is_theirs_again_after_a_restart() {
     let mut session = docked();
     let mut client = client(&mut session);
     until(&mut session, |session| primary_reached(session));
-    let sheet = session.display_sheet().expect("display sheet");
-    sheet.presentation().open(true);
+    open_sheet(&mut session);
     client.pump(&mut session, |session, _| {
         sheet_place(session) == Some(right())
     });

@@ -205,7 +205,7 @@ fn controls(map: &tilo_compositor::PadMap, config: Option<&TabletConfig>) -> Vec
         let does = if config.and_then(|config| config.pad_map_button) == Some(button) {
             Does::ShowsMap
         } else if let Some(shortcut) = config.and_then(|config| config.pad_buttons.get(&button)) {
-            Does::Shortcut(tilo_sheets::word(&shortcut.label_key()))
+            Does::Shortcut(t(&shortcut.label_key()))
         } else if let Some(label) = label(control) {
             Does::App(label)
         } else if !pad.groups.is_empty() && group_of(control).is_none() {

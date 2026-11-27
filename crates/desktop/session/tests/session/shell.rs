@@ -368,7 +368,7 @@ fn the_overview_pictures_the_shells_windows() {
     assert!(
         !session
             .workspace_directory()
-            .is_some_and(|directory| directory.presentation().is_open()),
+            .is_some_and(tilo_session::directory::Sheet::is_open),
         "the overview opens no sheet of its own"
     );
     let pictures = session.overview_pictures();

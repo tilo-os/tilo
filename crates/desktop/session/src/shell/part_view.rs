@@ -435,10 +435,11 @@ impl PartView {
         else {
             return Err(format!("{} declares no view `{}`", spec.app, spec.view));
         };
-        // A part whose state is one of the session's own resources (the on-screen keyboard) reads
-        // it as the session's package declares it, the package every view already reads.
-        let meta = if spec.surface.app == super::part::SESSION_APP {
-            tilolang_tilo::platform::session_package()?
+        // A part whose state is one of the platform's published resources (the on-screen
+        // keyboard's, the lock screen's) reads it as that platform package declares it, the
+        // package every view already reads.
+        let meta = if spec.surface.text.is_empty() {
+            tilolang_tilo::platform::platform_package(&spec.surface.app)?
         } else {
             let surfaces = catalogue::parse_surfaces(&spec.surface.text)?;
             catalogue::package_of(&spec.surface.app, &spec.surface.title, &surfaces)

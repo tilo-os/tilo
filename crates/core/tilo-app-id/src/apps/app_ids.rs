@@ -28,6 +28,7 @@ first_party_apps! {
     FIREWALL => "so.tilo.firewall",
     GIT_CLIENT => "so.tilo.git-client",
     HEX_EDITOR => "so.tilo.hex-editor",
+    LOCK => "so.tilo.lock",
     LOGS => "so.tilo.logs",
     MAIL => "so.tilo.mail",
     MAPS => "so.tilo.maps",

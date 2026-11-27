@@ -16022,7 +16022,6 @@ dependencies = [
  "tilo-callstream",
  "tilo-clock",
  "tilo-media",
- "tilo-sheets",
  "tilo-test-env",
  "workspace-hack",
 ]
@@ -18190,21 +18189,6 @@ dependencies = [
 [[package]]
 name = "tilo-lock"
 version = "0.1.0"
-
-[[package]]
-name = "tilo-lock-screen"
-version = "0.1.0"
-dependencies = [
- "image",
- "libc",
- "tempfile",
- "tilo-app",
- "tilo-compositor",
- "tilo-sheets",
- "tilo-test-env",
- "tracing",
- "workspace-hack",
-]
 
 [[package]]
 name = "tilo-machine"
@@ -20625,6 +20609,7 @@ dependencies = [
  "tilo-model-client",
  "tilo-native-media",
  "tilo-neighbour-wire",
+ "tilo-net",
  "tilo-network-actor",
  "tilo-network-secret-agent",
  "tilo-nm",
@@ -20668,7 +20653,6 @@ dependencies = [
  "tilo-session-power",
  "tilo-settings-model",
  "tilo-settings-store",
- "tilo-sheets",
  "tilo-socket",
  "tilo-speaker-service",
  "tilo-startup-metrics",
@@ -20970,34 +20954,6 @@ dependencies = [
  "tilo-test-env",
  "workspace-hack",
  "zip",
-]
-
-[[package]]
-name = "tilo-sheets"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "tempfile",
- "tilo-action-types",
- "tilo-actions",
- "tilo-app",
- "tilo-app-test-host",
- "tilo-clock",
- "tilo-net",
- "tilo-rt",
- "tilo-server-protocol",
- "tilo-settings-store",
- "tilo-startup-metrics",
- "tilo-test-env",
- "tilo-workspace-directory",
- "tilo-workspace-join",
- "tokio",
- "tracing",
- "url",
- "workspace-hack",
- "zeroize",
 ]
 
 [[package]]
@@ -28701,7 +28657,6 @@ dependencies = [
  "tilo-settings-model",
  "tilo-settings-store",
  "tilo-sheet",
- "tilo-sheets",
  "tilo-shm",
  "tilo-socket",
  "tilo-sort",

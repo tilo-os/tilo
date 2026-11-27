@@ -16,6 +16,9 @@ pub struct AvatarProps {
     pub who: Option<Person>,
     /// What it is called when it shows no one: a group, a thing.
     pub name: Option<String>,
+    /// The identity the colour of a face shown by `name` comes from, where the view knows the
+    /// person only by their name and key: someone in a public workspace a site lists.
+    pub identity: Option<String>,
     /// A glyph instead of initials, on a neutral square: a group, an app.
     pub glyph: Option<Icon>,
     /// A square rather than a circle: an account or a site, not a person.
@@ -72,7 +75,8 @@ impl AvatarProps {
         self.who.as_ref().map_or_else(
             || {
                 let name = self.name.clone().unwrap_or_default();
-                (name.clone(), name)
+                let identity = self.identity.clone().unwrap_or_else(|| name.clone());
+                (name, identity)
             },
             |who| (who.name.clone(), who.identity.id().to_owned()),
         )

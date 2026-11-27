@@ -498,11 +498,18 @@ impl crate::Session {
             }
             SessionCommand::Displays { mode } => {
                 let changes = displays::arrange(mode, &self.compositor.outputs());
-                // A refused display mode leaves the displays as they were.
-                if !changes.is_empty()
-                    && let Err(error) = self.compositor.configure_outputs(&changes)
-                {
-                    tracing::warn!(%error, ?mode, "the displays were not arranged");
+                // A refused display mode leaves the displays as they were, and the sheet says why.
+                let arranged = if changes.is_empty() {
+                    Ok(())
+                } else {
+                    self.compositor.configure_outputs(&changes)
+                };
+                match arranged {
+                    Ok(()) => self.display_sheet.applied(),
+                    Err(error) => {
+                        tracing::warn!(%error, ?mode, "the displays were not arranged");
+                        self.display_sheet.refused(error.to_string());
+                    }
                 }
                 Ok(())
             }

@@ -24,8 +24,6 @@ use settings_store::hardware::{
 };
 use tilo_compositor::{InputEvent, OutputConfig as CompositorOutput, Screenshot};
 use tilo_session::{Options, Session, SessionConfig};
-use tilo_sheets::SheetState as _;
-use tilo_sheets::display_confirm::{self, Question};
 use wayland_client::protocol::{wl_registry, wl_registry::WlRegistry};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop, event_created_child,
@@ -44,6 +42,7 @@ const HEIGHT: i32 = 800;
 /// What a key sends, evdev codes.
 const KEY_TAB: u32 = 15;
 const KEY_ENTER: u32 = 28;
+const KEY_ESCAPE: u32 = 1;
 
 /// A session with `count` displays side by side.
 fn session(count: usize) -> Session {
@@ -115,12 +114,31 @@ fn until(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
     });
 }
 
-/// The question on the person's displays now, if one does.
-fn asking(session: &Session) -> Option<Question> {
-    session
-        .display_confirm()
-        .filter(|state| state.presentation().is_drawn())
-        .map(tilo_sheets::display_confirm::ConfirmState::question)
+/// What the question about a display change says now, as the session publishes it to the shell.
+#[derive(Debug)]
+struct Asked {
+    title: String,
+    status: String,
+    /// The answer that also stops asking about the tool, offered for a known tool only.
+    trust: Option<String>,
+    answering: bool,
+}
+
+/// The question on the person's displays now, if one stands.
+fn asking(session: &Session) -> Option<Asked> {
+    let question = session.read("desktop:display-confirm")?;
+    let text = |field: &str| question[field].as_str().unwrap_or_default().to_owned();
+    (question["open"] == true).then(|| Asked {
+        title: text("title"),
+        status: text("status"),
+        trust: question["trust"].as_str().map(str::to_owned),
+        answering: question["answering"] == true,
+    })
+}
+
+/// How many displays the shell draws the question on: its Keep, on each of them.
+fn shown_on(session: &Session) -> usize {
+    session.shell_controls("Keep").len()
 }
 
 /// Press and release `keycode` on the session's keyboard.
@@ -305,9 +323,10 @@ fn a_countdown_tick_keeps_the_keyboard_where_the_person_tabbed() {
     let asked = tilo_clock::testing::with_monotonic_time(start, || {
         tool.rescale(&mut session, "HEADLESS-1", 2.0);
         until(&mut session, |session| {
-            asking(session).is_some_and(|question| question.displays.len() == 2)
+            asking(session).is_some() && shown_on(session) == 2
         });
-        // The person tabs to the second answer.
+        // The question opens on Keep; the person tabs on to the answer after it: keep, and stop
+        // asking about this tool.
         tap(&mut session, KEY_TAB);
         asking(&session).expect("the question stands").status
     });
@@ -317,9 +336,7 @@ fn a_countdown_tick_keeps_the_keyboard_where_the_person_tabbed() {
         until(&mut session, |session| {
             asking(session).is_some_and(|question| question.status != asked)
         });
-        // The answer they tabbed to is still theirs, and the third answer is the one they tab to
-        // next: Keep and stop asking about this tool.
-        tap(&mut session, KEY_TAB);
+        // The answer they tabbed to is still theirs: Enter gives it.
         tap(&mut session, KEY_ENTER);
         until(&mut session, |session| asking(session).is_none());
     });
@@ -341,13 +358,17 @@ fn a_change_that_could_dark_a_screen_asks_and_keep_leaves_it() {
     // The change applies, and the person is asked about it on the display that is still on, with
     // the time they have left.
     until(&mut session, |session| {
-        asking(session).is_some_and(|question| question.displays.len() == 1)
+        asking(session).is_some() && shown_on(session) == 1
     });
     let asked = asking(&session).expect("the question stands");
-    assert_eq!(asked.tool, None, "Settings made the change");
+    assert_eq!(
+        asked.title, "Keep these display settings?",
+        "Settings made the change"
+    );
+    assert_eq!(asked.trust, None, "no tool to stop asking about");
     assert!(!asked.answering);
     assert!(
-        (0..=15).any(|seconds| asked.status == display_confirm::status(Some(seconds), false)),
+        asked.status.starts_with("Reverting in "),
         "the countdown shows: {:?}",
         asked.status
     );
@@ -366,6 +387,32 @@ fn a_change_that_could_dark_a_screen_asks_and_keep_leaves_it() {
 }
 
 #[test]
+fn escape_puts_the_previous_layout_back_at_once() {
+    let _home = tilo_test_env::TestHome::new().unwrap();
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session(2);
+    let (connectors, set) = attached(&mut session);
+    let (left, right) = (connectors[0].clone(), connectors[1].clone());
+    stage_turning_off(&set, &left, &right);
+
+    until(&mut session, |session| {
+        asking(session).is_some() && shown_on(session) == 1
+    });
+    assert!(!lit(&mut session, &right), "the change applied first");
+
+    // Escape is Revert, without waiting for the countdown.
+    tap(&mut session, KEY_ESCAPE);
+    until(&mut session, |session| {
+        asking(session).is_none() && lit(session, &right)
+    });
+    assert_eq!(
+        DisplayTransaction::load().map(|transaction| transaction.state),
+        Some(DisplayTransactionState::Reverted),
+        "the previous layout is back"
+    );
+}
+
+#[test]
 fn walking_away_puts_the_previous_layout_back_and_takes_the_question_down() {
     let _home = tilo_test_env::TestHome::new().unwrap();
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -376,6 +423,14 @@ fn walking_away_puts_the_previous_layout_back_and_takes_the_question_down() {
 
     until(&mut session, |session| asking(session).is_some());
     assert!(!lit(&mut session, &right), "the change applied first");
+    // The card asks to keep the settings and counts down to putting them back.
+    let asked = asking(&session).expect("the question stands");
+    assert_eq!(asked.title, "Keep these display settings?");
+    assert!(
+        asked.status.starts_with("Reverting in "),
+        "the countdown shows: {:?}",
+        asked.status
+    );
 
     // The person does not answer; the deadline passes.
     let mut transaction = DisplayTransaction::load().expect("the change waits");
@@ -422,13 +477,17 @@ fn a_tools_risky_change_asks_on_every_display_and_keeping_it_for_good_is_remembe
             tool.rescale(&mut session, "HEADLESS-1", 2.0);
 
             until(&mut session, |session| {
-                asking(session).is_some_and(|question| question.displays.len() == 2)
+                asking(session).is_some() && shown_on(session) == 2
             });
             let asked = asking(&session).expect("the question stands");
-            assert_eq!(
-                asked.tool.as_deref(),
-                Some(mine.name()),
-                "the question names the tool that made the change"
+            assert!(
+                asked.title.contains(mine.name()),
+                "the question names the tool that made the change: {}",
+                asked.title
+            );
+            assert!(
+                asked.trust.is_some_and(|trust| trust.contains(mine.name())),
+                "a known tool can be trusted from now on"
             );
             assert!(lit(&mut session, "HEADLESS-1") && lit(&mut session, "HEADLESS-2"));
             assert!(
@@ -440,9 +499,8 @@ fn a_tools_risky_change_asks_on_every_display_and_keeping_it_for_good_is_remembe
             let card_left = shot(&mut session, "HEADLESS-1");
             let card_right = shot(&mut session, "HEADLESS-2");
 
-            // Keep and stop asking about this tool: the third answer, after Keep and Revert in the
-            // keyboard's order.
-            tap(&mut session, KEY_TAB);
+            // Keep and stop asking about this tool: the question opens on Keep, and this answer is
+            // the next in the keyboard's order.
             tap(&mut session, KEY_TAB);
             tap(&mut session, KEY_ENTER);
             until(&mut session, |session| asking(session).is_none());

@@ -1,88 +1,320 @@
-//! The lock screen, as the session keeps it: the screen's app goes up when the person's lock locks
-//! and comes down when it unlocks, is started again when it is gone, is given what to show, and is
-//! given the passwords typed on it off the loop; one that unlocks lifts the lock. When the app
-//! cannot show the lock at all — no such program, or one that will not stay up — the session draws
-//! the same view itself ([`LockView`]), so a lock never lifts itself.
+//! The lock screen, as the session keeps it: this build's lock view (`apps/tl/lock`) over the
+//! session's `lock` reading, standing on every display while the session is locked and coming down
+//! when it unlocks. The session keeps what it shows current, carries out what it asks, checks the
+//! passwords it was given off the loop, and lifts the lock for one that unlocks.
+//!
+//! The view is trusted, as setup is: the session runs the copy this build ships, never a package a
+//! person installed or bound, and prepares it when the session starts. A session whose lock view
+//! cannot be prepared does not lock ([`crate::Session::can_lock`]), so a lock never leaves the
+//! machine with nothing that could lift it.
+
+use std::sync::Arc;
+use std::task::Waker;
+use std::time::{Duration, Instant};
 
 use tilo_compositor::Error;
-use tilo_sheets::SheetState as _;
+use tilo_device_surfaces::lock::{
+    BatteryStatus, LinkKind, LinkStatus, Lock, LockDisplay, LockEffect, Status,
+};
+use tilo_session_core::surface::{Scroll, ShellSurface, SurfaceLayer};
+use tilo_session_core::surface::{SurfaceIme, SurfaceKey, SurfaceTextInput};
+use tilo_session_core::surfaces::Published;
+use tilo_ui_base::host_operation::ResourceOperationStart;
 
+use crate::SessionAction;
 use crate::lock_service;
+use crate::shell::part_view::{PartSurface, PartView, Spec};
 use crate::unlock;
-use crate::{LOCK_SCREEN_TRIES, SessionAction};
 
-/// The lock screen drawn in the session's own process, for the locks its app cannot show: the same
-/// sheet the lock screen's app is, lent the same state. What it asks goes to the session over a
-/// channel of this process, and what the session publishes is written into the view it draws.
-pub(crate) struct LockView {
-    state: tilo_sheets::lock::LockState,
-    effects: std::sync::mpsc::Receiver<tilo_sheets::lock::LockEffect>,
-    /// The person typed into this view while it stood in for the app: it keeps the lock until the
-    /// lock ends, so what they type is never split between two fields.
-    typed: std::cell::Cell<bool>,
-    /// The lock screen's app has drawn since the session locked: from then on the app shows this
-    /// lock, and the view stands in for it no more.
-    app_shown: std::cell::Cell<bool>,
+/// The lock view's part, as the overlay stack and assistive technology name it.
+const PART: &str = "lock";
+
+/// How long the screen waits for a key, a press or a finger before it shows the artwork alone.
+const QUIET_AFTER: Duration = Duration::from_secs(20);
+
+/// The lock screen on its layer: this build's lock view, over every display while the session is
+/// locked.
+pub(crate) struct LockLayer {
+    part: PartView,
+    /// The prepared view, or why it could not be.
+    spec: Result<Spec, String>,
+    /// The reading the view has now.
+    reading: String,
+    person: String,
+    waker: Waker,
+    /// When the screen goes quiet unless someone touches it first, while it is up and awake.
+    quiet_at: Option<Instant>,
+    /// The password was accepted, and the view was handed a frame since: it is leaving.
+    leaving: bool,
 }
 
-impl LockView {
-    /// The view of `state` , taking what it asks here.
-    pub(crate) fn new(state: tilo_sheets::lock::LockState) -> Self {
-        let (outgoing, effects) = std::sync::mpsc::channel();
-        state.ask_with(outgoing);
+impl LockLayer {
+    /// The lock layer for `person`'s session, drawing at `scale` and waking `waker` when its view
+    /// has something to ask. The view is prepared now, so a lock finds it ready.
+    pub(crate) fn new(scale: f64, waker: Waker, person: &str) -> Self {
+        let spec = tilolang_tilo::lock::compile().and_then(|compiled| {
+            let dir = crate::parts::shipped_package(&compiled, PART)
+                .ok_or("this build's lock screen could not be written to run")?;
+            Ok(Spec {
+                app: tilolang_tilo::lock::LOCK_APP.to_owned(),
+                view: tilolang_tilo::lock::LOCK_VIEW.to_owned(),
+                dir,
+                surface: PartSurface {
+                    id: lock_service::LOCK.to_owned(),
+                    kind: lock_service::LOCK.to_owned(),
+                    app: tilolang_tilo::platform::DEVICE_APP.to_owned(),
+                    title: "Lock screen".to_owned(),
+                    // The device's own resource, which the device's package declares.
+                    text: String::new(),
+                },
+            })
+        });
+        if let Err(why) = &spec {
+            tracing::error!(%why, "the lock screen cannot be prepared: this session will not lock");
+        }
         Self {
-            state,
-            effects,
-            typed: std::cell::Cell::new(false),
-            app_shown: std::cell::Cell::new(false),
+            part: PartView::new(PART, scale, std::rc::Rc::new(|| true)),
+            spec,
+            reading: String::new(),
+            person: person.to_owned(),
+            waker,
+            quiet_at: None,
+            leaving: false,
         }
     }
 
-    /// What the view asked since the session last looked, oldest first.
-    pub(crate) fn take_effects(&self) -> Vec<tilo_sheets::lock::LockEffect> {
-        let effects: Vec<_> = self.effects.try_iter().collect();
-        if !effects.is_empty() {
-            self.typed.set(true);
+    /// Whether a lock can be shown: the view was prepared.
+    pub(crate) fn ready(&self) -> bool {
+        self.spec.is_ok()
+    }
+
+    /// Whether the lock view stands over the displays.
+    pub(crate) fn up(&self) -> bool {
+        self.part.is_open()
+    }
+
+    /// Whether the view has left: it drew a frame since the lock started leaving, and its leaving
+    /// animation is over.
+    fn left(&self) -> bool {
+        self.leaving && self.part.next_deadline().is_none()
+    }
+
+    /// Show `lock` over every display: the view opens with the first reading and takes each one
+    /// after it. `quiet_at` is when the screen goes quiet unless touched first.
+    fn show(&mut self, lock: &Lock, quiet_at: Option<Instant>) {
+        self.quiet_at = quiet_at;
+        if !lock.unlocking {
+            self.leaving = false;
         }
+        let reading = tilo_service::reading(lock).to_string();
+        if self.part.is_open() {
+            if reading != self.reading && self.part.publish(&reading) {
+                self.reading = reading;
+            }
+            return;
+        }
+        let spec = match &self.spec {
+            Ok(spec) => spec,
+            Err(why) => {
+                tracing::error!(%why, "the lock screen cannot show the lock");
+                return;
+            }
+        };
+        let waker = self.waker.clone();
+        match self.part.open(
+            spec,
+            &self.person,
+            Arc::new(move || waker.wake_by_ref()),
+            &reading,
+        ) {
+            Ok(()) => self.reading = reading,
+            Err(why) => tracing::error!(%why, "the lock screen's view did not run"),
+        }
+    }
+
+    /// Take the view down: the lock has lifted.
+    fn hide(&mut self) {
+        self.part.close();
+        self.reading.clear();
+        self.quiet_at = None;
+        self.leaving = false;
+    }
+
+    /// What the view asked since the session last looked, as the lock's own effects, oldest
+    /// first. An ask that is no effect of the lock's is refused where it was made.
+    fn take_effects(&self) -> Vec<LockEffect> {
+        let published = [lock_service::resource()];
+        let mut effects = Vec::new();
+        self.part.serve(|ask| {
+            let arguments: serde_json::Map<String, serde_json::Value> = ask
+                .arguments
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
+            let effect = tilo_resource::effect::decode::<LockEffect>(
+                &published,
+                &ask.resource,
+                &ask.action,
+                &arguments,
+            )
+            .map_err(|error| error.to_string())?;
+            effects.push(effect);
+            Ok(())
+        });
         effects
     }
+}
 
-    /// Put the view up on every display and show it `shown` , keeping what only the view can know —
-    /// whether Caps Lock is on, and whether it draws its touch keyboard.
-    fn open(&self, shown: tilo_sheets::lock::Shown) {
-        let presentation = self.state.presentation();
-        if !presentation.is_open() {
-            presentation.open(false);
-        }
-        self.state.show(tilo_sheets::lock::Shown {
-            caps_lock: self.state.shown().caps_lock,
-            keyboard: self.state.shown().keyboard,
-            ..shown
-        });
+impl Published for LockLayer {
+    /// The lock's resource is the session's lock service's; the layer publishes what it draws.
+    fn resources(&mut self) -> Vec<tilo_actions::ResourceSpec> {
+        Vec::new()
     }
 
-    /// The view has left the screen: nothing of it is drawn.
-    fn close(&self) {
-        self.typed.set(false);
-        if self.state.presentation().is_drawn() {
-            self.state.presentation().gone();
+    fn invoke(
+        &mut self,
+        address: &tilo_actions::ActionAddress,
+        _arguments: &serde_json::Map<String, serde_json::Value>,
+        _look: &mut tilo_session_core::surfaces::Look<'_>,
+    ) -> Result<ResourceOperationStart, tilo_actions::ApiError> {
+        Err(tilo_actions::ApiError::Unknown(address.clone()))
+    }
+
+    fn accessible_labels(&mut self) -> Vec<String> {
+        self.part.accessible_labels()
+    }
+
+    /// The lock's controls by name, so a tool presses the field and the buttons the person sees.
+    fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
+        self.part.controls()
+    }
+
+    fn press(&mut self, name: &str) -> Result<(), String> {
+        self.part.press(name)
+    }
+
+    fn a11y_tree(&mut self) -> Option<ui::accesskit::TreeUpdate> {
+        if !self.up() {
+            return None;
         }
+        self.part.a11y_tree()
+    }
+
+    fn a11y_name(&self) -> Option<String> {
+        Some(crate::i18n::t("session-lock-screen"))
+    }
+
+    fn a11y_action(
+        &mut self,
+        target: ui::accesskit::NodeId,
+        action: &tilo_ui_base::a11y::Action,
+    ) -> bool {
+        self.up() && self.part.a11y_action(target, action)
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        self.up()
+    }
+
+    fn offered(&self) -> bool {
+        self.up()
+    }
+
+    /// The lock is the one surface a locked session offers.
+    fn serves_while_locked(&self) -> bool {
+        self.up()
     }
 }
 
-/// The tag the person is told under that the session draws the lock itself: telling it again
-/// replaces what was told, so one notice says it however many times a lock's screen is chosen.
-const DREW_THE_LOCK: &str = "lock-screen-failed";
+impl ShellSurface for LockLayer {
+    fn layers(&self) -> Vec<SurfaceLayer> {
+        self.part.layers()
+    }
 
-/// What shows the lock while the session is locked: the lock screen's app, or the session's own
-/// view when that app cannot show it at all.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum LockShown {
-    /// The lock screen's app shows the lock.
-    #[default]
-    App,
-    /// The app cannot show the lock: the session draws the same view itself.
-    View,
+    fn accepts_pointer(&self, _x: f64, _y: f64) -> bool {
+        // The lock covers every display: the pointer reaches nothing under it.
+        self.up()
+    }
+
+    fn pointer_motion(&mut self, x: f64, y: f64) {
+        self.part.pointer_motion(x, y);
+    }
+
+    fn pointer_leave(&mut self) {
+        self.part.pointer_leave();
+    }
+
+    fn pointer_button(&mut self, button: u32, pressed: bool) {
+        self.part.pointer_button(button, pressed);
+    }
+
+    fn pointer_axis(&mut self, scroll: Scroll) {
+        self.part.pointer_axis(scroll);
+    }
+
+    fn pointer_modifiers(&mut self, held: tilo_session_core::surface::KeyModifiers) {
+        self.part.pointer_modifiers(held);
+    }
+
+    fn takes_fingers(&self, _x: f64, _y: f64) -> bool {
+        false
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        self.up()
+    }
+
+    fn key(&mut self, key: &SurfaceKey) {
+        self.part.key(key);
+    }
+
+    fn text_input(&self) -> Option<SurfaceTextInput> {
+        self.part.text_input()
+    }
+
+    fn ime(&mut self, event: SurfaceIme) {
+        self.part.ime(event);
+    }
+
+    fn above_lock(&self) -> bool {
+        self.up()
+    }
+
+    /// The lock is what the displays show while the session is locked.
+    fn drawn_over_lock(&self) -> bool {
+        self.up()
+    }
+
+    /// What is typed into the field never leaves the person's own displays.
+    fn withholds_captures(&self) -> bool {
+        self.up()
+    }
+
+    fn prepare_frame(&mut self) -> bool {
+        let drew = self.part.prepare_frame();
+        // The frame that took the leaving reading starts the view's leave.
+        self.leaving |= self.reading.contains("\"unlocking\":true");
+        drew
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        [self.part.next_deadline(), self.quiet_at]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    fn set_frame_interval(&mut self, interval: Duration) {
+        self.part.set_frame_interval(interval);
+    }
+
+    fn cursor(&self) -> tilo_session_core::surface::CursorIcon {
+        self.part.cursor()
+    }
+
+    fn outputs_changed(&mut self, outputs: &[tilo_session_core::surface::SurfaceOutput]) {
+        self.part.outputs_changed(outputs);
+    }
 }
 
 impl crate::Session {
@@ -109,11 +341,7 @@ impl crate::Session {
                     // the chrome, which a locked session draws nothing of.
                     self.shared.surfaces.clear_panel();
                     self.shared.surfaces.clear_shell();
-                    // The lock screen shows afresh, and is started when the session runs none.
-                    self.lock_starts = 0;
-                    self.lock_shown = LockShown::App;
                     lock.lifted();
-                    self.start_lock_screen();
                 }
                 SessionTransition::Unlocked => {
                     // The person unlocked here, whether they typed it or another device of theirs
@@ -121,12 +349,8 @@ impl crate::Session {
                     self.shared
                         .owner_session
                         .changed_by_person(tilo_clock::unix_now_ms());
-                    self.lock_starts = 0;
-                    self.lock_shown = LockShown::App;
                     lock.lifted();
-                    // The lock ends with the screen that showed it: one that is still up goes, and
-                    // the compositor lifts the lock with it.
-                    self.stop_lock_screen();
+                    self.lock_layer.borrow_mut().hide();
                 }
                 SessionTransition::Suspend => {
                     // The idle timers ran out: the machine sleeps, unless something holds it awake.
@@ -143,71 +367,56 @@ impl crate::Session {
         }
     }
 
-    /// Follow the session's lock: put the lock screen up when it locks and down when it unlocks,
-    /// start it again when it is gone, and draw the same view here when the app cannot show the
-    /// lock at all; keep what it shows current, carry out what it asks, check the passwords it was
-    /// given off the loop, and lift the lock for one that unlocks. Nothing but an accepted password
-    /// lifts a lock. A suspend the idle timers asked for goes to the system.
-    /// Show the lock while the session is locked, by its lock screen: a screen that will not stay
-    /// up is not one the session can lean on, so after a few starts it draws the lock itself,
-    /// rather than leave it with nothing able to unlock it.
-    fn start_lock_screen_once(&mut self, unlocking: bool) {
-        if self.compositor.session_locked()
-            && !unlocking
-            && self.lock_shown == LockShown::App
-            && let Some(name) = self.lock_screen().map(|surface| surface.name.clone())
-            && !self.surfaces.running(&name)
-        {
-            if self.lock_starts >= LOCK_SCREEN_TRIES {
-                self.show_lock_view("the lock screen would not stay up");
-            } else {
-                self.start_lock_screen();
-            }
-        }
-    }
-
+    /// Follow the session's lock: show the lock screen while the session is locked and take it
+    /// down when it unlocks; keep what it shows current, carry out what it asks, check the
+    /// passwords it was given off the loop, and lift the lock for one that unlocks. Nothing but an
+    /// accepted password lifts a lock. A suspend the idle timers asked for goes to the system.
     pub(crate) fn follow_lock(&mut self) -> Result<(), Error> {
         let lock = self.shared.lock.clone();
         self.follow_session_transitions(&lock);
-        // What the session's own view asked goes in first: it asks the same things the app does,
-        // over the same path, so the same check answers it.
-        if let Some(view) = &self.lock_view {
-            for effect in view.take_effects() {
-                lock.take_in(&effect);
-            }
+        // What the lock screen asked goes in first, over the same path a tool's ask takes, so the
+        // same check answers it.
+        let asked = self.lock_layer.borrow().take_effects();
+        for effect in asked {
+            lock.take_in(&effect);
         }
-        // What the screen asked of the session besides unlocking.
         for asked in lock.take_asked() {
             self.answer_lock(&asked);
         }
         // A locked session is shown by its lock screen: the person's own lock, the idle timer and
-        // the machine going to sleep all lock it here, and one place starts what shows it. Nothing
-        // but the screen offers an action while it is up. A lock a client put up of its own is that
-        // client's, and ends with it.
+        // the machine going to sleep all lock it here. Nothing but the screen offers an action
+        // while it is up. A lock a client put up of its own is that client's, and ends with it.
         let locked = self.compositor.locked();
         self.shared.published.locked(locked);
-        self.start_lock_screen_once(lock.shown().unlocking);
         // Whose session it is, as their own avatar on the bar names them: read while the lock is up,
         // since it is shown nowhere else.
-        let (person, hue) = if locked {
+        let (person, colour) = if locked {
             let networked = self.shared.sync.as_ref();
             let own = networked.map_or_else(crate::sync::OwnPresence::default, |sync| sync.own());
             let (name, identity) =
                 crate::people::own_face(networked.map(|_| &own), &self.shared.person);
+            let (red, green, blue) = crate::people::own_rgb(&identity);
             (
                 tilo_ui_base::presence::person_label(&name),
-                Some(crate::people::own_hue(&identity)),
+                Some(format!("{red:02x}{green:02x}{blue:02x}")),
             )
         } else {
             let shown = lock.shown();
-            (shown.person, shown.hue)
+            (shown.person, shown.colour)
         };
-        lock.show(tilo_sheets::lock::Shown {
+        // The screen goes quiet once no one touched the machine for a while, and comes back with
+        // the next key, press or finger.
+        let idle = self.compositor.input_idle();
+        let quiet = idle >= QUIET_AFTER;
+        let quiet_at = (!quiet)
+            .then(|| Instant::now().checked_add(QUIET_AFTER.saturating_sub(idle)))
+            .flatten();
+        lock.show(Lock {
             screens: self.lock_screens(),
             clock: tilo_ui_base::clock::time_of_day(tilo_ui_base::clock::local_now()),
             date: tilo_ui_base::format::day_heading(tilo_ui_base::clock::today(), false),
             person,
-            hue,
+            colour,
             status: self.lock_status(),
             // What is live in the workspaces, by its own type's actions, before the player here.
             media: crate::live_list::lock_media(
@@ -217,23 +426,11 @@ impl crate::Session {
             .or_else(|| {
                 lock_service::media(&self.shared.readings, self.shared.handoff.borrow().as_ref())
             }),
+            quiet,
             ..lock.shown()
         });
-        // The session's own view stands on every display while it shows the lock, and leaves with
-        // the lock. It also stands until the lock screen's app has drawn: the app takes a moment to
-        // start, and the lock is on screen, prompt and all, from the first frame after it locks. A
-        // person who typed into it meanwhile keeps it for the rest of this lock.
-        if let Some(view) = &self.lock_view {
-            let locked = self.compositor.session_locked();
-            let app_shown = locked && (view.app_shown.get() || self.compositor.lock_client_drawn());
-            view.app_shown.set(app_shown);
-            let typed = view.typed.get() || view.state.holds_typing();
-            view.typed.set(locked && typed);
-            if locked && (self.lock_shown == LockShown::View || !app_shown || typed) {
-                view.open(lock.shown());
-            } else {
-                view.close();
-            }
+        if self.compositor.session_locked() {
+            self.lock_layer.borrow_mut().show(&lock.shown(), quiet_at);
         }
         // The machine may sleep once the lock screen's frame is in.
         self.admit_sleep_if_locked();
@@ -250,27 +447,24 @@ impl crate::Session {
                 });
             if let Err(error) = checking {
                 tracing::warn!(%error, "the password could not be checked");
-                lock.refuse(tilo_sheets::lock::unavailable());
+                lock.refuse(lock_service::unavailable());
             }
         }
         while let Ok(verdict) = self.unlocking.verdicts.1.try_recv() {
             match verdict {
                 unlock::Verdict::Unlocks => lock.unlocked(),
-                unlock::Verdict::Wrong => lock.refuse(tilo_sheets::lock::wrong_password()),
-                unlock::Verdict::Unavailable => lock.refuse(tilo_sheets::lock::unavailable()),
+                unlock::Verdict::Wrong => lock.refuse(lock_service::wrong_password()),
+                unlock::Verdict::Unavailable => lock.refuse(lock_service::unavailable()),
             }
         }
-        // The screen leaves before the shell comes back: the lock ends once it
-        // has dissolved, or once it has had long enough to, and the screen
-        // goes with the lock. A screen that is not up has nothing to leave,
-        // and the lock lifts at once rather than waiting on an animation
-        // nothing draws.
+        // The screen leaves before the shell comes back: the lock ends once it has had the time
+        // its leaving takes. A screen that is not up has nothing to leave, and the lock lifts at
+        // once rather than waiting on an animation nothing draws.
         if lock.shown().unlocking {
-            let shown_by = self
-                .lock_screen()
-                .is_some_and(|surface| self.surfaces.running(&surface.name))
-                || (self.lock_shown == LockShown::View && self.lock_view.is_some());
-            if shown_by && !lock.dissolve_finished() {
+            if self.lock_layer.borrow().left() {
+                lock.left();
+            }
+            if self.lock_layer.borrow().up() && !lock.dissolve_finished() {
                 // Keep the loop turning while the screen leaves; it is one short animation, and
                 // nothing else is going on.
                 self.unlocking.wake.wake_by_ref();
@@ -291,79 +485,10 @@ impl crate::Session {
         self.follow_lock()
     }
 
-    /// The lock screen's app cannot show the lock `reason` : the session draws the same view itself
-    /// from now on, and tells the person once why the screen they see is not the app's.
-    fn show_lock_view(&mut self, reason: &'static str) {
-        if self.lock_shown == LockShown::View {
-            return;
-        }
-        self.lock_shown = LockShown::View;
-        // Nothing the app drew is the lock any more: the session draws it itself, and what that
-        // view shows is the lock from now on, from the first frame.
-        self.compositor.forget_lock_screen();
-        if self.lock_view.is_some() {
-            tracing::error!(
-                reason,
-                "the lock screen cannot show the lock: the session draws it"
-            );
-        } else {
-            tracing::error!(
-                reason,
-                "the lock screen cannot show the lock, and the session has no view of its own: the lock stays"
-            );
-        }
-        // What shows a lock is chosen where the person asked for the lock and again when the
-        // compositor says it locked, and a later lock may find the same: told under one tag, the
-        // notice stands on the shell once, however often that is.
-        self.shared.telling().show(
-            &crate::platform::notice::Notice::new(
-                String::new(),
-                2,
-                crate::i18n::t("lock-screen-failed-title"),
-                crate::i18n::t("lock-screen-failed-body"),
-            )
-            .tagged(DREW_THE_LOCK),
-        );
-    }
-
-    /// Start the lock screen, if it does not run: a locked session is shown by its screen, whoever
-    /// locked it, and the screen is what takes the password that lifts the lock. One that is not
-    /// installed, or will not start, is one the session draws itself instead.
-    pub(crate) fn start_lock_screen(&mut self) {
-        let Some(surface) = self.lock_screen().cloned() else {
-            self.show_lock_view("no lock screen is installed");
-            return;
-        };
-        if self.surfaces.running(&surface.name) {
-            return;
-        }
-        // The screen this one replaces drew the lock until now, and is gone: what it drew is not
-        // this screen, so it goes, and the session's own view of the lock stands on every display
-        // until the new screen has drawn. A person who types into the lock meanwhile types into
-        // that view, which keeps what they type, rather than into a screen that is not there.
-        self.compositor.forget_lock_screen();
-        if let Some(view) = &self.lock_view {
-            view.app_shown.set(false);
-        }
-        self.lock_starts = self.lock_starts.saturating_add(1);
-        if let Err(error) = self.start_surface(&surface) {
-            tracing::warn!(%error, "the lock screen did not start");
-            self.show_lock_view("the lock screen did not start");
-        }
-    }
-
-    /// Stop the lock screen, if it runs: the compositor lifts the lock with the client that held
-    /// it.
-    pub(crate) fn stop_lock_screen(&mut self) {
-        if let Some(name) = self.lock_screen().map(|surface| surface.name.clone()) {
-            self.surfaces.stop(&name);
-        }
-    }
-
     /// The displays the lock stands on, in the lock screen's own coordinates (the corner of the
     /// rectangle they all make): the one the person works on first, as it takes the prompt, then
     /// the others in reading order, which show the artwork alone.
-    fn lock_screens(&self) -> Vec<tilo_sheets::lock::Screen> {
+    fn lock_screens(&self) -> Vec<LockDisplay> {
         lock_screens(
             self.compositor
                 .outputs()
@@ -375,25 +500,30 @@ impl crate::Session {
     }
 
     /// What the device says about itself, as the lock screen shows it.
-    pub(crate) fn lock_status(&self) -> tilo_sheets::lock::Status {
+    pub(crate) fn lock_status(&self) -> Status {
         let readings = self.shared.readings.borrow();
-        tilo_sheets::lock::Status {
-            link: readings.link(),
-            battery: readings
-                .charge()
-                .map(|(percent, charging)| tilo_sheets::lock::Battery {
-                    percent: Some(percent),
-                    charging,
-                }),
+        Status {
+            link: readings.link().map(|link| LinkStatus {
+                kind: match link.kind {
+                    ui::widget::LinkKind::Wired => LinkKind::Wired,
+                    ui::widget::LinkKind::Wifi => LinkKind::Wifi,
+                    ui::widget::LinkKind::Offline => LinkKind::Offline,
+                },
+                name: link.name,
+            }),
+            battery: readings.charge().map(|(percent, charging)| BatteryStatus {
+                percent: Some(i64::from(percent)),
+                charging,
+                failing: percent <= ui::widget::StatusCluster::CRITICAL && !charging,
+            }),
             layout: self.lock_layout(self.shared.lock_layout.get()),
             next_layout: self.next_lock_layout(),
-            layouts: self.shared.lock_layouts.len(),
-            // The screen draws its own keyboard: a touch-only device can always ask for it.
-            keyboard: true,
+            layouts: i64::try_from(self.shared.lock_layouts.len()).unwrap_or(i64::MAX),
             power: !self.shared.hosted,
             // What waits behind the unlock, as the bar's bell counts it: a locked machine still
             // says the person has news.
-            notifications: self.shared.notifications.borrow().desktop().unread(),
+            notifications: i64::try_from(self.shared.notifications.borrow().desktop().unread())
+                .unwrap_or(i64::MAX),
         }
     }
 
@@ -417,8 +547,7 @@ impl crate::Session {
     }
 
     /// Carry out what the lock screen asked of the session besides unlocking.
-    pub(crate) fn answer_lock(&mut self, asked: &tilo_sheets::lock::LockEffect) {
-        use tilo_sheets::lock::LockEffect;
+    pub(crate) fn answer_lock(&mut self, asked: &LockEffect) {
         match asked {
             LockEffect::NextLayout => {
                 let count = self.shared.lock_layouts.len();
@@ -458,14 +587,9 @@ impl crate::Session {
             LockEffect::Suspend => self.session_action(SessionAction::Suspend),
             LockEffect::Restart => self.session_action(SessionAction::Restart),
             LockEffect::ShutDown => self.session_action(SessionAction::ShutDown),
-            // What was typed is the field's until the screen asks to unlock,
-            // what the field held is taken when it does, the keyboard it
-            // draws is the screen's to show or put away, and it says itself
-            // when it has left.
-            LockEffect::TypePassword { .. }
-            | LockEffect::Unlock
-            | LockEffect::ShowKeyboard
-            | LockEffect::Dissolved => {}
+            // What was typed is the session's until the screen asks to unlock, and what it held is
+            // taken when it does.
+            LockEffect::TypePassword { .. } | LockEffect::Unlock => {}
         }
     }
 }
@@ -476,7 +600,7 @@ impl crate::Session {
 fn lock_screens(
     outputs: impl Iterator<Item = (i32, i32, i32, i32)>,
     working: Option<(i32, i32, i32, i32)>,
-) -> Vec<tilo_sheets::lock::Screen> {
+) -> Vec<LockDisplay> {
     let mut outputs: Vec<(i32, i32, i32, i32)> =
         outputs.filter(|(_, _, w, h)| *w > 0 && *h > 0).collect();
     if outputs.len() < 2 {
@@ -487,11 +611,11 @@ fn lock_screens(
     outputs.sort_by_key(|output| (Some(*output) != working, output.1, output.0));
     outputs
         .into_iter()
-        .map(|(x, y, width, height)| tilo_sheets::lock::Screen {
-            x: x.saturating_sub(left),
-            y: y.saturating_sub(top),
-            width,
-            height,
+        .map(|(x, y, width, height)| LockDisplay {
+            x: i64::from(x.saturating_sub(left)),
+            y: i64::from(y.saturating_sub(top)),
+            width: i64::from(width),
+            height: i64::from(height),
         })
         .collect()
 }

@@ -5,10 +5,9 @@
 
 use std::time::Duration;
 
-use tilo_app_test_host::TestApp;
+use tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect;
 use tilo_session::Session;
 use tilo_session_core::desktop::i18n::t;
-use tilo_sheets::workspace_settings::WorkspaceSettingsApp;
 
 use crate::common::held::{
     WORKSPACE, hosted_session, hosted_session_asked, this_computer, workspace_held_here,
@@ -188,21 +187,11 @@ fn the_settings_of_a_sole_members_workspace_offer_deleting_it() {
         "and it says why"
     );
 
-    // The row asks first, over the settings, and the yes is the shell's.
-    let state = session
+    // The row asks first, over the settings (the shell's view); the yes is the shell's.
+    session
         .workspace_settings()
         .expect("workspace settings")
-        .clone();
-    let mut app = TestApp::<WorkspaceSettingsApp>::for_person_with_lent("person", state)
-        .expect("the sheet draws");
-    app.harness().resize((1280, 900)).expect("a screen");
-    app.settle();
-    for button in ["ws-general-delete", "ws-settings-decision.primary"] {
-        app.harness()
-            .perform_named(button, &tilo_ui_base::a11y::Action::Activate)
-            .unwrap_or_else(|error| panic!("press {button}: {error}"));
-        app.settle();
-    }
+        .ask(WorkspaceSettingsEffect::DeleteWorkspace);
     let shown = front(&session);
     settle(&mut session);
     assert!(

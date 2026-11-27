@@ -71,6 +71,12 @@ pub struct MediaTransportProps {
     pub lyrics: Option<bool>,
     /// Whether the queue shows. Without it there is no queue control.
     pub queue: Option<bool>,
+    /// Whether the player has a song before this one: a player that has none offers no previous
+    /// control. Unsaid, it has one whenever the previous control is handled.
+    pub can_previous: Option<bool>,
+    /// Whether the player has a song after this one: a player that has none offers no next
+    /// control. Unsaid, it has one whenever the next control is handled.
+    pub can_next: Option<bool>,
     /// The play/pause control was pressed.
     #[component(event)]
     pub act_play_pause: Event,
@@ -166,8 +172,8 @@ impl MediaTransportProps {
     pub fn triggers(&self) -> TransportTriggers {
         TransportTriggers {
             play_pause: given(&self.act_play_pause),
-            previous: given(&self.act_previous),
-            next: given(&self.act_next),
+            previous: given(&self.act_previous).filter(|_| self.can_previous.unwrap_or(true)),
+            next: given(&self.act_next).filter(|_| self.can_next.unwrap_or(true)),
             shuffle: given(&self.act_shuffle),
             repeat: given(&self.act_repeat),
             like: given(&self.act_like),

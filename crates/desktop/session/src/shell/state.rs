@@ -308,6 +308,21 @@ fn named(text: &str) -> Result<Part, ApiError> {
     })
 }
 
+/// The display question stands while a display change waits, and the question about unsaved work
+/// while logging out or shutting down does; each goes with its answer (`desktop:display-confirm`,
+/// `desktop:power-hold`): no verb of the stack puts it up or takes it down.
+fn refuse_a_standing_question(part: Part) -> Result<(), ApiError> {
+    let answered_on = match part {
+        Part::DisplayConfirm => "desktop:display-confirm",
+        Part::PowerHold => "desktop:power-hold",
+        _ => return Ok(()),
+    };
+    Err(ApiError::Unavailable {
+        code: "answer-the-question".into(),
+        reason: format!("The question goes when it is answered, on \"{answered_on}\""),
+    })
+}
+
 /// The shell's resources, read from the shell and from the state the session keeps beside it.
 pub struct ShellService {
     handle: DesktopHandle,
@@ -501,6 +516,7 @@ impl ShellService {
     /// widgets that draw them, and say so to the same stack.
     fn open_surface(&self, part: &str, anchor: Option<&str>) -> Result<(), ApiError> {
         let part = named(part)?;
+        refuse_a_standing_question(part)?;
         if part == Part::WindowMenu {
             return Err(ApiError::Unavailable {
                 code: "use-window-menu".into(),
@@ -534,6 +550,7 @@ impl ShellService {
             return Ok(());
         }
         let part = named(part)?;
+        refuse_a_standing_question(part)?;
         if part == Part::WindowMenu {
             // The menu keeps its window and place beside the stack; both go together.
             self.close();
@@ -751,6 +768,17 @@ impl ShellService {
             crate::device_lists::ABOUT
         } else if self.surfaces.power_open() {
             crate::device_lists::POWER
+        } else if let Some(part) = self
+            .surfaces
+            .overlays
+            .entries()
+            .iter()
+            .map(|entry| entry.part)
+            .find(|part| part.drawn_by_the_shell())
+        {
+            // A sheet the shell draws over the windows (the shortcut guide, the display sheet)
+            // is the one it shows while it stands.
+            part.as_str()
         } else if self.peek.is_up() && self.surfaces.overlays.here() == Overlay::Rest {
             // The held-Super card stands over the windows while the shell is otherwise at
             // rest: a picture, which the part draws over the windows without taking keys.
@@ -770,21 +798,37 @@ impl ShellService {
         };
         let entries = self.surfaces.overlays.entries();
         // Where the surface the person asked for beside a caret stands: the room the stack settled
-        // clear of the line they type on. A surface at its own corner is drawn by the shell's own
-        // layout, so it says nothing here.
+        // clear of the line they type on. A sheet the shell draws stands once, in the room the
+        // stack settled on one display (the one in use), so only the part on that display draws
+        // it and takes its keys. A surface at its own corner is drawn by the shell's own layout,
+        // so it says nothing here.
+        let overlays = &self.surfaces.overlays;
+        let area = |room: ui::kurbo::Rect| Area {
+            x: room.x0,
+            y: room.y0,
+            w: room.width(),
+            h: room.height(),
+        };
+        // Where a surface stands: the room the stack settled for it, or for a sheet the shell
+        // draws, the display it stands on.
+        let stands = |entry: &tilo_session_core::desktop::overlays::Entry| {
+            entry.place.map(|placement| placement.room).or_else(|| {
+                entry
+                    .part
+                    .drawn_by_the_shell()
+                    .then(|| overlays.display_of(entry.part))
+                    .flatten()
+            })
+        };
         let place = entries
             .iter()
             .find(|entry| entry.part.as_str() == here)
             .and_then(|entry| match entry.anchor {
-                Place::Beside { .. } => entry.place,
+                Place::Beside { .. } => entry.place.map(|placement| placement.room),
+                _ if entry.part.drawn_by_the_shell() => stands(entry),
                 _ => None,
             })
-            .map(|placement| Area {
-                x: placement.room.x0,
-                y: placement.room.y0,
-                w: placement.room.width(),
-                h: placement.room.height(),
-            });
+            .map(area);
         StackReading {
             stack: entries
                 .into_iter()
@@ -796,12 +840,7 @@ impl ShellService {
                         width: entry.size.width,
                         height: entry.size.height,
                     },
-                    place: entry.place.map(|placement| Area {
-                        x: placement.room.x0,
-                        y: placement.room.y0,
-                        w: placement.room.width(),
-                        h: placement.room.height(),
-                    }),
+                    place: stands(&entry).map(area),
                 })
                 .collect(),
             here,

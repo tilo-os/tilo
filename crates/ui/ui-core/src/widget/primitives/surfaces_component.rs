@@ -26,7 +26,7 @@ fn column(views: Vec<Element>) -> Container {
 /// A question over the window: a dimmed page, a sheet with a title, the content and up to three
 /// answers; Escape or the scrim closes it, and Enter fires the main answer, or the safe one
 /// when it destroys something.
-#[derive(Component, Default)]
+#[derive(Component)]
 #[component(name = "ModalDialog", role = "Dialog", label = "title")]
 pub struct ModalProps {
     /// What the question is, as its title (name the action: "Delete 3 notes?").
@@ -47,8 +47,12 @@ pub struct ModalProps {
     /// The main answer destroys something: it is a destructive button, and Enter is the safe
     /// answer instead.
     pub destructive: bool,
-    /// The main answer cannot be taken yet, so it is disabled.
+    /// Whether the main answer can be taken now: a dialog says when it cannot yet (a field still
+    /// empty), and its main answer is disabled until then.
     pub primary_enabled: bool,
+    /// The widest the sheet is drawn, logical pixels: a question's width unless it says. A sheet
+    /// that lays out a table (the keys of the desktop side by side) asks for more.
+    pub width: Option<f64>,
     /// The view's content, inside the sheet.
     #[component(part(default))]
     pub body: Vec<Element>,
@@ -64,6 +68,28 @@ pub struct ModalProps {
     /// It was closed (Escape, the scrim, or Cancel): a dialog with this closes as it is.
     #[component(event)]
     pub dismiss: Event,
+}
+
+impl Default for ModalProps {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            icon: None,
+            description: None,
+            open: false,
+            primary: None,
+            secondary: None,
+            tertiary: None,
+            destructive: false,
+            primary_enabled: true,
+            width: None,
+            body: Vec::new(),
+            act_primary: Event::None,
+            act_secondary: Event::None,
+            act_tertiary: Event::None,
+            dismiss: Event::None,
+        }
+    }
 }
 
 pub struct DeclaredModal {
@@ -96,6 +122,9 @@ impl DeclaredModal {
         }
         if props.destructive {
             dialog = dialog.with_destructive(true);
+        }
+        if let Some(width) = props.width {
+            dialog = dialog.with_max_width(width);
         }
         if !props.dismiss.is_none() {
             let close = props.dismiss.clone();
@@ -254,6 +283,7 @@ impl Described for DeclaredModal {
             tertiary,
             destructive,
             primary_enabled,
+            width,
             body: _,
             act_primary,
             act_secondary,
@@ -275,6 +305,7 @@ impl Described for DeclaredModal {
         dialog.set_secondary_action(answer(secondary, &act_secondary));
         dialog.set_tertiary_action(answer(tertiary, &act_tertiary));
         dialog.set_destructive(destructive);
+        dialog.set_max_width(width.unwrap_or(crate::widget::modal_dialog::MODAL_MAX_WIDTH));
         dialog.set_primary_check(None);
         dialog.set_primary_enabled(primary_enabled);
         dialog.set_on_dismiss((!dismiss.is_none()).then(|| {
