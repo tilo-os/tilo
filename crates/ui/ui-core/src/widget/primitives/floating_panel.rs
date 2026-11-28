@@ -659,6 +659,7 @@ impl FloatingPanel {
                     .with_content_min_viewport_height()
                     // The bar stands over the page, so the page keeps the panel's full width.
                     .with_bar_over_content()
+                    .with_edge_fade()
                     .with_child(body),
             );
         }

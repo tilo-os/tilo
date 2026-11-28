@@ -55,3 +55,36 @@ fn a_bar_over_the_content_takes_no_gutter() {
         "the bar is still there, drawn over the content"
     );
 }
+
+/// A page whose edge fades says so where it goes on: the foot fades while there is more below it,
+/// and the fade ends at the edge the page has reached.
+#[test]
+fn a_page_that_fades_its_edges_names_the_one_it_goes_on_under() {
+    use tilo_ui_base::surface::ContentEdge;
+    let mut lines = Column::new().with_intrinsic_height();
+    for i in 0..20 {
+        lines = lines.push(Box::new(Text::new(&format!("line {i}"))));
+    }
+    let mut scroll = Scrollable::new_vertical()
+        .with_edge_fade()
+        .with_child(Box::new(lines));
+    let mut taffy = TaffyTree::<()>::new();
+    let mut nodes: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
+    let node = scroll.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
+
+    assert!(
+        pass(&mut scroll, &mut taffy, node, &nodes, 40.0),
+        "the page overflows"
+    );
+    assert_eq!(
+        scroll.faded_edges(),
+        vec![ContentEdge::Bottom],
+        "the foot is the only edge with more under it"
+    );
+    scroll.scroll_by(0.0, f32::MAX);
+    assert_eq!(
+        scroll.faded_edges(),
+        vec![ContentEdge::Top],
+        "at its foot the page says what is above it, and nothing below"
+    );
+}
