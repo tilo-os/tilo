@@ -97,7 +97,7 @@ const COLLABORATION_HISTORY: &str = "state/tilo/collaboration/history";
 pub(super) const INVOCATION_JOURNAL: &str = "invocations";
 /// Where the device's workspace service and key service keep their state, in the device's
 /// directory.
-const OWN: &str = "own";
+const OWN: &str = tilo_workspace_service::own_device::OWN;
 /// The variable a Wayland client takes its connection from: the window a session started from a
 /// session in a window is handed ([`Daemon::start_shell`]).
 #[cfg(target_os = "linux")]

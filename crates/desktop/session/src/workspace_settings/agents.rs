@@ -518,8 +518,9 @@ impl Agents {
         })
     }
 
-    /// Whether the tab would show something else now: the record moved, or it could not be opened
-    /// yet and is asked for again. `false` before the tab first opened it.
+    /// Whether the tab would show something else now: the record moved, the workspace's grants
+    /// changed under it, or it could not be opened yet and is asked for again. `false` before the
+    /// tab first opened it.
     #[cfg(target_os = "linux")]
     pub(crate) fn moved(&self, tree: &Layout, person: &str) -> bool {
         let Some(workspace) = tree.active_workspace() else {
@@ -534,15 +535,17 @@ impl Agents {
             return false;
         };
         let record = &open.record;
-        self.shown.borrow().as_ref()
-            != Some(&Seen {
-                revision: record.revision(),
-                answered: record.answered(),
-            })
+        open.policy != workspace.policy
+            || self.shown.borrow().as_ref()
+                != Some(&Seen {
+                    revision: record.revision(),
+                    answered: record.answered(),
+                })
     }
 
-    /// The list of `workspace` as `person`, followed here when it is not yet, and followed again
-    /// when the workspace's grants changed, so what the tab offers follows them.
+    /// The list of `workspace` as `person`, followed here when it is not yet. The device answers
+    /// it again when the workspace's grants change, so what the tab offers follows them without
+    /// the record being read again.
     fn record(
         &self,
         workspace: Option<&Workspace>,
@@ -550,16 +553,20 @@ impl Agents {
     ) -> Option<FollowedResource<Record>> {
         let workspace = workspace?;
         let workspace_id = workspace.id().to_string();
-        let held = self.open.borrow();
-        let current = held.as_ref().filter(|open| {
-            open.workspace == workspace_id
-                && open.person == *person
-                && open.policy == workspace.policy
-        });
-        if let Some(open) = current {
-            return Some(open.record.clone());
+        let current = {
+            let held = self.open.borrow();
+            held.as_ref()
+                .filter(|open| open.workspace == workspace_id && open.person == *person)
+                .map(|open| open.record.clone())
+        };
+        if let Some(record) = current {
+            // What the tab offers reads the workspace's grants as they stand now: the device
+            // answers the record's actions again when they change.
+            if let Some(open) = self.open.borrow_mut().as_mut() {
+                open.policy.clone_from(&workspace.policy);
+            }
+            return Some(record);
         }
-        drop(held);
         let record = FollowedResource::follow(
             &self.daemon,
             (

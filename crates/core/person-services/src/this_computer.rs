@@ -356,10 +356,11 @@ pub fn link_this_computer_at(
 }
 
 /// Where the workspace service keeping its state under `service_root` keeps `workspace`'s
-/// settings.
+/// settings: the store directory `workspace_stores::workspace_store_dir` names under the
+/// service's own root, where the service itself answers it.
 fn workspace_root_at(service_root: &Path, workspace: &str) -> std::path::PathBuf {
     tilo_workspace_service::workspaces::workspace_stores::workspace_store_dir(
-        &service_root.join("workspaces"),
+        service_root,
         workspace,
     )
 }

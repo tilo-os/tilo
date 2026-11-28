@@ -345,13 +345,15 @@ pub(crate) fn open_view(
 }
 
 /// Where the device's workspace service keeps its workspaces under this session's state: what
-/// the agents tab and the workspaces' records read of the models it runs. `None` for a session
-/// that keeps no state.
+/// the agents tab and the workspaces' records read of the models it runs. The service keeps them
+/// in the device's own place below the state directory, where its daemon keeps them. `None` for a
+/// session that keeps no state.
 pub(crate) fn service_root(options: &Options) -> Option<std::path::PathBuf> {
-    options
-        .state
-        .as_deref()
-        .map(|state| state.join("tilo").join("workspace-service"))
+    options.state.as_deref().map(|state| {
+        tilo_workspace_service::own_device::workspaces_dir(
+            &tilo_device_identity::login::device_place_in(state),
+        )
+    })
 }
 
 impl Default for Options {

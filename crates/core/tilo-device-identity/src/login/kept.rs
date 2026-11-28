@@ -16,13 +16,21 @@ pub const LOGIN_DAMAGED: &str = "This computer's Tilo certificate is damaged: lo
 /// Where a login is kept below a state directory.
 pub(crate) const KEPT_IN: &str = "tilo/device";
 
+/// Where this account keeps what its device keeps, below the state directory `state_dir`:
+/// `$XDG_STATE_HOME/tilo/device` as [`Place::here`] makes it. What the device's daemon keeps of
+/// its person's workspaces stands below it.
+#[must_use]
+pub fn device_place_in(state_dir: &Path) -> PathBuf {
+    state_dir.join(KEPT_IN)
+}
+
 /// This account's login directory, as [`Place::here`] keeps it, without making it: a program
 /// that only asks this computer's daemon something needs the daemon's socket, not a login of its
 /// own, which its sandbox may not even allow it to make.
 pub(crate) fn this_account_dir() -> Result<PathBuf> {
-    Ok(tilo_paths::state_dir()
-        .context("this account has no state directory (no HOME)")?
-        .join(KEPT_IN))
+    Ok(device_place_in(&tilo_paths::state_dir().context(
+        "this account has no state directory (no HOME)",
+    )?))
 }
 
 /// Where this account keeps its login and what the login keeps on this computer (its folders,

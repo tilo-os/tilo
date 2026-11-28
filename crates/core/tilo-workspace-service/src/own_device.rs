@@ -13,7 +13,7 @@ mod key_service;
 
 pub use key_service::KeyService;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use collab_types::signer::DeviceSigner;
@@ -86,10 +86,20 @@ pub async fn open(
     WorkspaceService::open(config, identity, endpoint, Some(groups)).await
 }
 
+/// Where a device keeps its own services, below its device's directory.
+pub const OWN: &str = "own";
 /// Where a device keeps its workspace service's store, below the device's directory.
 const SERVICE: &str = "service";
 /// Where a device's key service keeps its sealed group state, below the device's directory.
 const GROUPS: &str = "groups";
+
+/// Where the workspace service a device runs keeps the workspaces it hosts, below the device's
+/// place: the directory each workspace's stores stand below
+/// ([`crate::workspaces::workspace_stores::workspace_store_dir`]).
+#[must_use]
+pub fn workspaces_dir(place: &Path) -> PathBuf {
+    place.join(OWN).join(SERVICE).join("workspaces")
+}
 
 /// A device's workspace service and the key service beside it, as [`open_in`] opened them.
 pub struct Opened {

@@ -114,6 +114,21 @@ fn front_workspace(session: &Session) -> String {
     })
 }
 
+/// Step until the workspace in front is the one this device's daemon holds: a session starts on
+/// a workspace of its own until its daemon's list reaches it, and what is written into the other
+/// is nobody's.
+fn wait_for_the_daemons_workspace(session: &mut Session) {
+    crate::common::until(session, "the workspace its device holds", |session| {
+        session
+            .stored_record(
+                tilo_app::tilo_workspace_agent::OWNER,
+                &front_workspace(session),
+                &collab_types::workspace_document_id(tilo_app::tilo_workspace_agent::KIND),
+            )
+            .is_ok()
+    });
+}
+
 /// The shell's search, as it publishes it while it is open.
 fn search_open(session: &Session) -> Option<ResourceSpec> {
     fn find(resources: &[ResourceSpec], id: &str) -> Option<ResourceSpec> {
@@ -583,6 +598,8 @@ fn changes_answer(session: &Session, app: &str) -> (String, bool) {
 
 /// The answers the workspace's policy keeps for `agent`.
 fn answers_of(session: &Session, agent: &str) -> Vec<tilo_action_policy::Grant> {
+    // The person the sheet acts as is the session's own, read from its device's certificate.
+    let person = tilo_session::identity::own_person(&Options::default());
     session.handle().read(|tree| {
         let workspace = tree.active_workspace().expect("a workspace");
         workspace
@@ -591,7 +608,7 @@ fn answers_of(session: &Session, agent: &str) -> Vec<tilo_action_policy::Grant> 
             .iter()
             .filter(|grant| {
                 tilo_action_policy::agent_answers::is_answer(grant)
-                    && grant.grantee == tilo_action_policy::Grantee::agent(agent, PERSON)
+                    && grant.grantee == tilo_action_policy::Grantee::agent(agent, person.as_str())
             })
             .cloned()
             .collect()
@@ -626,18 +643,20 @@ fn settings_offer_a_model() {
 /// the workspace the session shows as the daemon follows this computer's choice.
 fn session_keeping_workspaces() -> (crate::common::Device, Session) {
     let device = crate::common::device_daemon(crate::common::device_home(), None);
-    let session = device.session_with(Options {
+    let mut session = device.session_with(Options {
         collab: false,
         state: Some(device.home.state().to_path_buf()),
         ..Options::default()
     });
+    session.step(Duration::from_millis(1)).unwrap();
+    wait_for_the_daemons_workspace(&mut session);
     (device, session)
 }
 
 /// A session of a device's daemon of the test's own, whose person's workspaces the daemon keeps:
 /// the records the Settings sheet writes are read and written through it.
 fn session_on_its_daemon() -> Session {
-    crate::common::on_its_daemon(
+    let mut session = crate::common::on_its_daemon(
         &[OutputConfig::new(
             "HEADLESS-1",
             crate::common::WIDTH,
@@ -647,7 +666,10 @@ fn session_on_its_daemon() -> Session {
             collab: false,
             ..Options::default()
         },
-    )
+    );
+    session.step(Duration::from_millis(1)).unwrap();
+    wait_for_the_daemons_workspace(&mut session);
+    session
 }
 
 /// The Agents tab shows an agent's answers, changes one, returns them to what its admission says,
@@ -686,7 +708,9 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
         row.status, "Added by you",
         "the row says who added it, in one line"
     );
-    assert_eq!(row.model, "Model: No model chosen in Settings");
+    // The workspace carries this computer's linked choice, so an agent with none of its own
+    // plans with the workspace's default.
+    assert_eq!(row.model, "Model: Sonnet from Anthropic");
     // This computer's choice reaches the workspace's models, which the review offers: the
     // device's daemon follows the settings it saved and links the choice into its workspace.
     ask(
@@ -782,6 +806,11 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
             answer: "ask".to_owned(),
         },
     );
+    // The answer is a grant the workspace keeps: the review shows it once the workspace landed
+    // it, and the tab redraws on the workspace's grants changing.
+    crate::common::until(&mut session, "the review shows the answer", |session| {
+        changes_answer(session, "so.tilo.notes") == ("ask".to_owned(), true)
+    });
     assert_eq!(
         changes_answer(&session, "so.tilo.notes"),
         ("ask".to_owned(), true),
@@ -827,6 +856,10 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
             scope: "app:so.tilo.notes".to_owned(),
         },
     );
+    crate::common::until(&mut session, "the workspace drops the answer", |session| {
+        changes_answer(session, "so.tilo.notes") == ("allow".to_owned(), false)
+            && answers_of(session, "helper").is_empty()
+    });
     assert_eq!(
         changes_answer(&session, "so.tilo.notes"),
         ("allow".to_owned(), false),
@@ -843,6 +876,9 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
             agent: "helper".to_owned(),
         },
     );
+    crate::common::until(&mut session, "the agent leaves the list", |session| {
+        agents_shown(session).agents.is_empty()
+    });
     let after = agents_shown(&session);
     assert!(after.review.is_none(), "retiring ends the review");
     assert!(after.agents.is_empty(), "the sheet lists no agent again");
@@ -1314,7 +1350,9 @@ fn workspace_settings_makes_the_workspaces_agents() {
         row.status, "Added by you",
         "the row says who added it, in one line"
     );
-    assert_eq!(row.model, "Model: No model chosen in Settings");
+    // The workspace carries this computer's linked choice, so an agent with none of its own
+    // plans with the workspace's default.
+    assert_eq!(row.model, "Model: Sonnet from Anthropic");
     // A member chooses the model it plans with, of the ones the workspace keeps once this
     // computer's choice reached it, and the row says which.
     ask(
@@ -1485,32 +1523,53 @@ fn workspace_settings_sets_what_an_agent_may_spend_a_day() {
 #[test]
 fn workspace_settings_reads_an_agents_admission_into_chats_record() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session_on_its_daemon();
+    let (device, mut session) = session_keeping_workspaces();
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &["ada"]);
     let workspace = front_workspace(&session);
     // The admissions as workspaces stored them before Chat kept agents of its own: grants naming
     // each agent, held by the workspace, given by the person who admitted it: one the person's
-    // here, one ada's.
-    let mut tree = session.handle().read(Clone::clone);
-    let front = tree.active_workspace_mut().expect("a workspace in front");
-    // The person at this session, as the workspace's own policy names them.
-    let person = front
-        .policy
-        .owner
-        .clone()
+    // here, one ada's. They are written where the workspace keeps them, as the People tab writes
+    // the people it admits, so every member's shell reads them.
+    let person = session
+        .handle()
+        .read(|tree| {
+            tree.active_workspace()
+                .and_then(|workspace| workspace.policy.owner.clone())
+        })
         .expect("the workspace has its person as owner");
+    let shell = crate::common::person_shell(&device);
     for (agent, admitted_by) in [("helper", person.as_str()), ("analyst", "ada")] {
-        front.policy.grants.push(tilo_action_policy::Grant::new(
-            format!("agent-member:{agent}:observer"),
-            tilo_action_policy::Grantee::agent(agent, admitted_by.to_owned()),
-            front.policy.node(),
-            tilo_action_types::KindSet::READ,
-            tilo_action_policy::Answer::Allow,
-            tilo_action_policy::Grantee::person(admitted_by.to_owned()),
-        ));
+        crate::common::admit(
+            &shell,
+            &workspace,
+            tilo_action_policy::Grant::new(
+                format!("agent-member:{agent}:observer"),
+                tilo_action_policy::Grantee::agent(agent, admitted_by.to_owned()),
+                tilo_action_policy::TreePath::workspace(workspace.as_str()),
+                tilo_action_types::KindSet::READ,
+                tilo_action_policy::Answer::Allow,
+                tilo_action_policy::Grantee::person(admitted_by.to_owned()),
+            ),
+        );
     }
-    session.handle().replace_tree(tree);
+    // The shell shows a workspace's governance as the workspace keeps it: the admissions reach
+    // this session's copy before the tab reads them.
+    crate::common::until(
+        &mut session,
+        "the workspace keeps the admissions",
+        |session| {
+            session.handle().read(|tree| {
+                tree.active_workspace().is_some_and(|workspace| {
+                    workspace
+                        .policy
+                        .agent_members_at(tilo_clock::unix_now())
+                        .len()
+                        == 2
+                })
+            })
+        },
+    );
     open_on(&mut session, "agents");
 
     let held = held_agents(&mut session, &workspace, |held| {

@@ -175,8 +175,8 @@ impl Emoji {
         }
     }
 
-    /// Whether the tab would show something else now: the record moved, or
-    /// what this says of it changed. `false` while the record is not open,
+    /// Whether the tab would show something else now: the record moved, the workspace's grants
+    /// changed under it, or what this says of it changed. `false` while the record is not open,
     /// which the tab does when it is first shown.
     pub(crate) fn moved(&self, tree: &Layout, person: &str) -> bool {
         let Some(workspace) = tree.active_workspace() else {
@@ -196,11 +196,12 @@ impl Emoji {
             version: self.version.get(),
             answered: open.record.answered(),
         };
-        self.shown.borrow().as_ref() != Some(&now)
+        open.policy != workspace.policy || self.shown.borrow().as_ref() != Some(&now)
     }
 
-    /// The emoji of `workspace` as `person`, followed here when they are not yet, and followed
-    /// again when the workspace's grants changed, so what the tab offers follows them.
+    /// The emoji of `workspace` as `person`, followed here when they are not yet. The device
+    /// answers the record's actions again when the workspace's grants change, so what the tab
+    /// offers follows them without the record being read again.
     fn record(
         &self,
         workspace: Option<&Workspace>,
@@ -209,16 +210,18 @@ impl Emoji {
         let workspace = workspace?;
         let workspace_id = workspace.id().to_string();
         let author = tilo_ui_base::permissions::MemberId::person(person);
-        let held = self.open.borrow();
-        let current = held.as_ref().filter(|open| {
-            open.workspace == workspace_id
-                && open.person == author
-                && open.policy == workspace.policy
-        });
-        if let Some(open) = current {
-            return Some(open.record.clone());
+        let current = {
+            let held = self.open.borrow();
+            held.as_ref()
+                .filter(|open| open.workspace == workspace_id && open.person == author)
+                .map(|open| open.record.clone())
+        };
+        if let Some(record) = current {
+            if let Some(open) = self.open.borrow_mut().as_mut() {
+                open.policy.clone_from(&workspace.policy);
+            }
+            return Some(record);
         }
-        drop(held);
         let id = collab_types::workspace_document_id(tilo_app::tilo_workspace_emoji::KIND);
         let record = FollowedResource::<Record>::follow(
             &self.daemon,

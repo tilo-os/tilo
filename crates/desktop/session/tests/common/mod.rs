@@ -1033,6 +1033,66 @@ impl Device {
     }
 }
 
+/// A link to this device's daemon as its person, beside the session's: what a test reads and runs
+/// as the person where the session itself is not the caller.
+///
+/// # Panics
+/// The person's services do not start, or the daemon makes no link.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub fn person_shell(device: &Device) -> tilo_session_client::daemon_documents::DaemonShell {
+    use tilo_session_client::daemon_documents::{DaemonShell, inherited_link};
+    let runtime = tilo_rt::app().handle().clone();
+    let link = device
+        .daemon
+        .link_person(tilo_test_env::hang_bound())
+        .expect("the daemon makes the person's link");
+    DaemonShell::new(
+        inherited_link(Some(link), &runtime).map(|(link, _)| link),
+        runtime,
+    )
+}
+
+/// Admit `grant` into `workspace`'s governance over `shell`, the person's own link: the change the
+/// People tab writes when a person gives someone a place in the workspace. The workspace keeps it,
+/// so every member's shell reads it.
+///
+/// # Panics
+/// The workspace refuses the change.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub fn admit(
+    shell: &tilo_session_client::daemon_documents::DaemonShell,
+    workspace: &str,
+    grant: tilo_action_policy::Grant,
+) {
+    let command =
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Grant { grant };
+    let arguments = Map::from_iter([(
+        "command".to_owned(),
+        serde_json::to_value(command).expect("the change writes"),
+    )]);
+    let request = InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId::new(),
+        target: RemoteActionTarget::workspace_governance(
+            workspace,
+            tilo_peer_state::workspace_view::MEMBERSHIP,
+        ),
+        argument: InvokeArgument::Json(arguments),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    shell
+        .dispatch_blocking(Some(workspace), &RemoteActionMessage::Invoke(request))
+        .expect("the workspace takes the admission");
+}
+
 /// The launcher, and the runtimes and publishers the apps it starts run on, named to this test
 /// process the first time a device is made: a device's daemon starts the person's shell and their
 /// apps' actions as tilolang processes, and finds all three in the variables a developer build
