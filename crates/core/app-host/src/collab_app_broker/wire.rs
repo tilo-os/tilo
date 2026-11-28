@@ -645,6 +645,7 @@ impl JoinedChannel {
         // A view the device opened for a caller of its dispatch acts as that caller, never as
         // the device's own person: what a press in it asks is theirs, within what they may do.
         let viewed = self.opened_for().filter(|_| current.agent_id.is_none());
+        let a_view = viewed.is_some();
         // A view a page opened carries the certificate its person's link verified: its calls are
         // that person's on that key, decided on their grants, never this connection's own
         // admission, which is the host's.
@@ -659,6 +660,16 @@ impl JoinedChannel {
         // invocation's: its provider is told which one, as it was delivered, never as the call
         // says.
         let serving = self.serving(&request.message);
+        // A page's shell lists the apps its person may open, from the session's catalogue as a
+        // device's shell does: only its launch record says it is that view, never a connection's
+        // word ([`crate::services::AuthenticatedApplicationLaunch`]).
+        let page_shell = a_view
+            && evidence.is_some()
+            && route.app_id == crate::shell::SHELL_APP
+            && matches!(
+                &request.message,
+                tilo_actions::remote::RemoteActionMessage::CatalogueRequest { .. }
+            );
         let state = Arc::clone(&self.state);
         let peer_id = self.peer_id;
         // The reminder waits for the person's press's attestation when the shell link still
@@ -676,6 +687,10 @@ impl JoinedChannel {
                 // A call this connection made inside an invocation delivered to it is followed
                 // and cancelled as the caller it was made as.
                 (Some(Ok(made_as)), None)
+            } else if page_shell {
+                // The page's person's catalogue, decided by this device as them: every other app
+                // is answered its own, or refused one it declares no access to.
+                (Some(Ok(person.clone())), None)
             } else if current.agent_id.is_none() {
                 match state
                     .app_request_caller(peer_id, &route.app_id, &person, &request.message, press)

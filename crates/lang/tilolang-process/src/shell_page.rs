@@ -56,6 +56,9 @@ const OVERLAYS: &str = "desktop:overlays";
 /// What the session publishes a place as (`shell:place:<key>`), its key being the window's.
 const PLACE: &str = "shell:place:";
 
+/// What the session publishes a window as (`desktop:tab:<key>`), its key being its place's.
+const TAB: &str = "desktop:tab:";
+
 /// How often the apps are read again while the page is open.
 const READ_AGAIN: Duration = Duration::from_millis(1000);
 
@@ -702,22 +705,26 @@ fn taken(invocation: &Invocation) -> Option<Taken> {
                 _ => None,
             })
     };
-    let place = |reference: &tilolang_tilo::runtime::ResourceRef| {
-        reference
-            .id_string()
-            .strip_prefix(PLACE)
+    // The key a place (`shell:place:<key>`) or a window (`desktop:tab:<key>`) names: both the
+    // place's key, as a device's shell names a window either way.
+    let key = |reference: &tilolang_tilo::runtime::ResourceRef| {
+        let id = reference.id_string();
+        id.strip_prefix(PLACE)
+            .or_else(|| id.strip_prefix(TAB))
             .map(ToOwned::to_owned)
     };
-    // The window a call acts on: the place it names, or the place it is bound to.
+    // The window a call acts on: the place or window it names, or the one it is bound to.
     let window = || {
         args.iter()
             .find_map(|(parameter, value)| match value {
-                tilolang_tilo::runtime::Value::Ref(reference) if parameter == "place" => {
-                    place(&reference.target)
+                tilolang_tilo::runtime::Value::Ref(reference)
+                    if parameter == "place" || parameter == "window" =>
+                {
+                    key(&reference.target)
                 }
                 _ => None,
             })
-            .or_else(|| target.as_ref().and_then(place))
+            .or_else(|| target.as_ref().and_then(key))
     };
     let number = |parameter: &str| {
         args.iter()
@@ -744,7 +751,9 @@ fn taken(invocation: &Invocation) -> Option<Taken> {
                     return Some(Taken::Size(window, width, height));
                 }
             }
-            "activate" => return window().map(Taken::Activate),
+            // A window the person brings forward: by its place (a canvas press) or by its tab (a
+            // dock tile, a launcher row), which name the one key on the shared layout.
+            "activate" | "focus" => return window().map(Taken::Activate),
             // What a canvas sees of a hugging place is this device's view, not a change of the
             // layout a page keeps: it is answered and dropped.
             "drawn" => return Some(Taken::Drawn),

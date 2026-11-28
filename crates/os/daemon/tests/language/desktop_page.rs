@@ -34,6 +34,7 @@ use crate::language::agent_fixture::act;
 use crate::language::host;
 
 const TASKS: &str = "so.tilo.tasks";
+const NOTES: &str = "so.tilo.notes";
 const SHELL: &str = "so.tilo.shell";
 /// The layout's provider and resource, whose actions place, read and close the windows of a
 /// workspace on this computer.
@@ -210,6 +211,26 @@ impl Page {
         .await
     }
 
+    /// The page as it answers the press on the dock's launcher entry: the launcher open.
+    async fn open_launcher(&self) -> String {
+        let whole = self
+            .until("the dock's launcher entry", |html| {
+                labelled(html, "Launcher").is_some()
+            })
+            .await;
+        let launcher = labelled(&whole, "Launcher")
+            .unwrap_or_else(|| panic!("the dock's launcher entry: {whole}"));
+        let opened = self.act(Some((launcher, PageAction::Activate))).await;
+        if opened.contains("data-w=\"Autocomplete\"") {
+            opened
+        } else {
+            self.until("the launcher opens over the desktop", |html| {
+                html.contains("data-w=\"Autocomplete\"")
+            })
+            .await
+        }
+    }
+
     fn close(&self) {
         self.daemon
             .pages()
@@ -247,6 +268,27 @@ fn labelled(html: &str, label: &str) -> Option<u32> {
 fn labelled_words(html: &str, words: &str) -> Option<u32> {
     let at = html.rfind(&format!(">{words}"))?;
     enclosing_id(html, at.saturating_add(1))
+}
+
+/// The number of the launcher's row for the app `id`, whose description is the app's id
+/// (`ui.Suggestion(label: name, subtitle: id)`): neither the dock's tile nor a window's frame.
+fn listed_app(html: &str, id: &str) -> Option<u32> {
+    let at = html.rfind(&format!("aria-description=\"{id}\""))?;
+    enclosing_id(html, at)
+}
+
+/// The apps a page's launcher lists, by their own ids: exactly the rows of the apps it may open.
+fn launcher_apps(html: &str) -> Vec<String> {
+    let mut apps: Vec<String> = html
+        .match_indices("aria-description=\"so.tilo.")
+        .filter_map(|(at, _)| {
+            let rest = html.get(at + "aria-description=\"".len()..)?;
+            rest.split('"').next().map(str::to_owned)
+        })
+        .collect();
+    apps.sort();
+    apps.dedup();
+    apps
 }
 
 /// The number of the nearest numbered element around the text at `at`: the words stand in the
@@ -458,6 +500,23 @@ impl Computer {
         })
     }
 
+    /// The tab in front on the computer's layout, which the layout's own activate writes.
+    async fn front(&self) -> Option<u64> {
+        let layout = self.layout().await?;
+        let desktop = tilo_desktop_model::shared_resource::read(&layout, None)?;
+        let tree = &desktop.tree;
+        let strip = tree.active_strip.get(&tree.active)?;
+        let group = tree.active_group.get(strip)?;
+        tree.workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.strips)
+            .find(|workspace_strip| workspace_strip.id.raw() == strip.raw())?
+            .window_groups
+            .iter()
+            .find(|window_group| window_group.id == *group)
+            .map(|window_group| window_group.active_tab)
+    }
+
     /// Where the window `tab` stands on the canvas, as the computer reads the layout: what a
     /// drag and a resize on the page committed.
     async fn arranged(&self, tab: u64) -> Option<tilo_desktop_model::CanvasPlace> {
@@ -601,15 +660,16 @@ fn a_window_open_on_a_computer_is_on_the_desktop_page_and_closes_from_there() {
             .await;
         let launcher = labelled(&whole, "Launcher").unwrap();
         let listed = page.act(Some((launcher, PageAction::Activate))).await;
-        let listed = if labelled(&listed, "Tasks").is_some() {
+        let listed = if listed_app(&listed, TASKS).is_some() {
             listed
         } else {
             page.until("the launcher lists Tasks", |html| {
-                labelled(html, "Tasks").is_some()
+                listed_app(html, TASKS).is_some()
             })
             .await
         };
-        let tasks_row = labelled(&listed, "Tasks").unwrap();
+        let tasks_row = listed_app(&listed, TASKS)
+            .unwrap_or_else(|| panic!("the launcher's row for Tasks, by its app id: {listed}"));
 
         // She opens Tasks from the launcher: it stands on the shared layout as a window, her
         // computer shows it, and so does the page.
@@ -1509,4 +1569,141 @@ async fn shell_document(
     let readings: serde_json::Value = serde_json::from_str(&readings).unwrap();
     let bytes = readings["records"][0]["document"].as_str()?;
     Some(hex::decode(bytes).unwrap())
+}
+
+/// A page's launcher lists exactly the apps its person may open, decided by the device as them:
+/// the owner reads the apps installed here, a second person denied one reads exactly the other.
+#[test]
+fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
+    host::run_with(&["shell", "tasks", "notes"], |host| async move {
+        let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+        let computer = Computer::of(&daemon, &workspace);
+        computer.open_first(host.person(), (TASKS, "Tasks")).await;
+
+        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let listed = page.open_launcher().await;
+        assert_eq!(
+            launcher_apps(&listed),
+            [NOTES, TASKS],
+            "the owner's launcher lists the apps they may open, and no more"
+        );
+
+        let notes_row = listed_app(&listed, NOTES)
+            .unwrap_or_else(|| panic!("the launcher's row for Notes, by its app id: {listed}"));
+        page.act(Some((notes_row, PageAction::Activate))).await;
+        computer.shows(&[TASKS, NOTES]).await;
+
+        // A second person, who may open Notes but not Tasks: their page lists exactly theirs.
+        let (_, bo, root) = host
+            .other_member(
+                "Bo's laptop",
+                &workspace,
+                tilo_peer_state::join::Role::Editor,
+            )
+            .await;
+        let workspaces = daemon.workspaces();
+        workspaces
+            .change(
+                &workspace,
+                (workspaces.device_cert(), rand::random()),
+                tilo_action_policy::Change::Grant(tilo_action_policy::Grant::new(
+                    "tasks-not-for-bo",
+                    tilo_action_policy::Grantee::person(hex::encode(bo.user_public_key)),
+                    tilo_action_policy::TreePath::workspace(&workspace).app(TASKS),
+                    tilo_action_types::KindSet::ALL,
+                    tilo_action_policy::Answer::Deny,
+                    tilo_action_policy::Grantee::person(host.person().to_owned()),
+                )),
+            )
+            .await
+            .expect("the workspace takes the owner's answer");
+        let (_, bo_browser) = host::certified(
+            &root,
+            root.verifying_key().to_bytes(),
+            "Bo's browser",
+            tilo_user_identity::DeviceCapabilities::member(),
+        );
+        let theirs = Page::of(&daemon, &workspace, &host::linked(&bo_browser, &workspace)).await;
+        assert_eq!(
+            launcher_apps(&theirs.open_launcher().await),
+            [NOTES],
+            "the second person's launcher lists what they may open: Notes, and not the Tasks \
+             they were denied"
+        );
+        assert_eq!(launcher_apps(&page.open_launcher().await), [NOTES, TASKS]);
+        theirs.close();
+        page.close();
+    });
+}
+
+/// One page's flow: a dock tile brings its window forward through `focus`, and a press on an
+/// element the page no longer carries answers the page whole, numbered afresh.
+#[test]
+fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
+    host::run_with(&["shell", "tasks", "notes"], |host| async move {
+        let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+        let computer = Computer::of(&daemon, &workspace);
+        computer.open_first(host.person(), (TASKS, "Tasks")).await;
+        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let shown = page
+            .until("the window is on the page", |html| {
+                button_in_window(html, "Tasks", "Close").is_some()
+            })
+            .await;
+        let close = button_in_window(&shown, "Tasks", "Close")
+            .unwrap_or_else(|| panic!("the window's Close button: {shown}"));
+
+        // Notes opens from the launcher, and stands in front of Tasks.
+        let listed = page.open_launcher().await;
+        let notes_row = listed_app(&listed, NOTES)
+            .unwrap_or_else(|| panic!("the launcher's row for Notes, by its app id: {listed}"));
+        page.act(Some((notes_row, PageAction::Activate))).await;
+        computer.shows(&[TASKS, NOTES]).await;
+        let (tasks, notes) = (
+            computer
+                .window_of(TASKS)
+                .await
+                .expect("Tasks stands on the layout"),
+            computer
+                .window_of(NOTES)
+                .await
+                .expect("Notes stands on the layout"),
+        );
+        assert_eq!(
+            computer.front().await,
+            Some(notes),
+            "the window the launcher opened stands in front"
+        );
+
+        // The dock's tile for Tasks brings it forward: the session's `focus`, carried out.
+        let whole = page
+            .until("the dock's tile for Tasks", |html| {
+                labelled(html, "Tasks").is_some()
+            })
+            .await;
+        let tile =
+            labelled(&whole, "Tasks").unwrap_or_else(|| panic!("the dock's Tasks tile: {whole}"));
+        page.act(Some((tile, PageAction::Activate))).await;
+        tilo_test_env::within("the computer follows the focus", async {
+            loop {
+                if computer.front().await == Some(tasks) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+
+        // Her press on the window's Close closes it, and the view loses the frame she pressed
+        // from: a second press names a widget the page no longer carries, answered the whole page.
+        page.act(Some((close, PageAction::Activate))).await;
+        computer.shows(&[NOTES]).await;
+        let fresh = page.act(Some((close, PageAction::Activate))).await;
+        assert_eq!(
+            fresh.matches("class=\"tilo-view\"").count(),
+            1,
+            "a press on an element the page no longer carries is answered the page whole: {fresh}"
+        );
+        page.close();
+    });
 }

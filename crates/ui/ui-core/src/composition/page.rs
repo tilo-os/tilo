@@ -589,6 +589,12 @@ impl Page {
         &self.shown
     }
 
+    /// Answer the whole page next time it is patched, numbered afresh: what a page asks for when a
+    /// press named something the frame it came from no longer shows.
+    pub fn fresh(&mut self) {
+        self.last = None;
+    }
+
     /// The whole page body for `composition`, which [`Self::patch`] later
     /// answers changes to.
     pub fn render(&mut self, composition: &Composition) -> String {

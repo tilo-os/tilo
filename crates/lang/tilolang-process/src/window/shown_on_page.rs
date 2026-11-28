@@ -133,8 +133,24 @@ impl ShownOnPage {
                     frame.perform_semantic_named(widget, target, &action)
                 }),
         };
-        if let Err(reason) = acted {
-            tracing::debug!(%reason, id, "a page's press was refused");
+        if let Err(reason) = &acted {
+            // A press whose element or widget name the frame no longer carries is the page's cue
+            // to draw again, never a silent drop: the log names it and the page is answered whole,
+            // so the person's next press names what stands now. A refusal is the view's.
+            let carried = reason.starts_with("no addressable widget named")
+                || reason.starts_with("the page numbers no element");
+            if carried {
+                tracing::warn!(
+                    %reason,
+                    id,
+                    ?target,
+                    path = self.page.path(id).unwrap_or_default(),
+                    "a page's press named something its frame no longer carries: answering the page afresh"
+                );
+                self.page.fresh();
+            } else {
+                tracing::debug!(%reason, id, "a page's press was refused");
+            }
         }
         // The page is answered once its instance ran the press, with what that changed.
         await_presses(frame);

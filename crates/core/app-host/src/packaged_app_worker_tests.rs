@@ -10,6 +10,8 @@ struct LaunchedHere {
     workspace: String,
     /// The caller the next connection's view is opened for, as the daemon opens a page's view.
     opened_for: Mutex<Option<tilo_actions::remote::Caller>>,
+    /// The certificate the page's link verified, as the daemon writes it for a page's view.
+    opened_with: Mutex<Option<tilo_user_identity::DeviceCert>>,
 }
 impl crate::services::LauncherServices for LaunchedHere {
     fn applications(&self) -> Vec<crate::services::LaunchableApplication> {
@@ -40,7 +42,7 @@ impl crate::services::LauncherServices for LaunchedHere {
                 launch_ticket: None,
                 windowless: false,
                 opened_for: self.opened_for.lock().unwrap().clone(),
-                opened_with: None,
+                opened_with: self.opened_with.lock().unwrap().clone(),
             },
         ))
     }
@@ -150,6 +152,7 @@ async fn an_app_the_shell_launched_is_the_worker_of_its_own_routes() {
                 app: env.route.app_id.clone(),
                 workspace: env.route.cluster_id.clone(),
                 opened_for: Mutex::new(None),
+                opened_with: Mutex::new(None),
             }));
             let rig = Rig::with_services(&env, services).await;
             let (app, _server, _client) = launched_app_connection(
@@ -273,6 +276,7 @@ async fn a_session_with_many_windows_and_records_keeps_every_worker() {
                 app: env.route.app_id.clone(),
                 workspace: env.route.cluster_id.clone(),
                 opened_for: Mutex::new(None),
+                opened_with: Mutex::new(None),
             }));
             let rig = Rig::with_services(&env, services).await;
             let person =
@@ -396,6 +400,7 @@ async fn a_window_publishes_every_record_it_holds_and_withdraws_one_it_drops() {
                 app: env.route.app_id.clone(),
                 workspace: env.route.cluster_id.clone(),
                 opened_for: Mutex::new(None),
+                opened_with: Mutex::new(None),
             }));
             let rig = Rig::with_services(&env, services).await;
             let (window, _server, _client) = launched_app_connection(
@@ -538,6 +543,7 @@ async fn a_journaled_session_admits_the_app_its_launcher_started() {
                 app: env.route.app_id.clone(),
                 workspace: env.route.cluster_id.clone(),
                 opened_for: Mutex::new(None),
+                opened_with: Mutex::new(None),
             }));
             let journal = tempfile::tempdir().unwrap();
             let config = crate::NativePeerBrokerConfig {
@@ -638,6 +644,7 @@ async fn a_journaled_session_admits_an_apps_declared_read_of_another_app() {
                     app: app.to_owned(),
                     workspace: env.route.cluster_id.clone(),
                     opened_for: Mutex::new(None),
+                    opened_with: Mutex::new(None),
                 }));
                 let journal = tempfile::tempdir().unwrap();
                 let config = crate::NativePeerBrokerConfig {
@@ -711,6 +718,7 @@ async fn a_press_in_a_view_opened_for_a_caller_acts_as_that_caller() {
                 app: env.route.app_id.clone(),
                 workspace: workspace.clone(),
                 opened_for: Mutex::new(None),
+                opened_with: Mutex::new(None),
             });
             let mut services = env.membership.services();
             services.launcher = Some(launcher.clone());
@@ -763,6 +771,130 @@ async fn a_press_in_a_view_opened_for_a_caller_acts_as_that_caller() {
             assert!(refused.contains("ConfirmationRequired"), "{refused}");
             no_delivery(&rig).await;
             drop((stranger_view, editor_view));
+            rig.stop().await;
+        })
+        .await;
+}
+
+/// What a connection's catalogue query is answered, as a page's shell asks it.
+async fn catalogue(
+    handle: &runtime_collab::RecordHandle,
+) -> Result<tilo_actions::remote::CataloguePage, tilo_actions::remote::ActionCallError> {
+    use tilo_actions::remote::{CatalogueQuery, RemoteActionMessage};
+    let asked = super::signed_worker::ask(
+        handle,
+        RemoteActionMessage::CatalogueRequest {
+            correlation: 1,
+            query: CatalogueQuery::default(),
+        },
+    )
+    .await
+    .expect("the connection answers a catalogue query");
+    match asked {
+        RemoteActionMessage::CatalogueResponse { result, .. } => result,
+        other => Err(tilo_actions::remote::ActionCallError::Unavailable {
+            reason: format!("a catalogue query is answered with {other:?}"),
+        }),
+    }
+}
+
+/// The refusal `view` answers its catalogue query with, as an app that declares no access is.
+async fn refused_catalogue(view: &runtime_collab::RecordHandle) -> String {
+    match catalogue(view).await {
+        Err(refused) => format!("{refused:?}"),
+        Ok(page) => format!("it was listed: {page:?}"),
+    }
+}
+
+/// The broker of a host whose launcher attests a launch of `app`, as the view `page` opened.
+async fn launches(
+    env: &Environment,
+    app: &str,
+    page: Option<(
+        &tilo_actions::remote::Caller,
+        &tilo_user_identity::DeviceCert,
+    )>,
+) -> Rig {
+    let launcher = Arc::new(LaunchedHere {
+        app: app.to_owned(),
+        workspace: env.route.cluster_id.clone(),
+        opened_for: Mutex::new(page.map(|(caller, _)| caller.clone())),
+        opened_with: Mutex::new(page.map(|(_, certificate)| certificate.clone())),
+    });
+    let mut services = env.membership.services();
+    services.launcher = Some(launcher);
+    Rig::with_services(env, services).await
+}
+
+/// A page's shell lists the apps its person may open: the view the device opened for a caller of
+/// its dispatch reads the session's catalogue as that caller. Every other connection is answered
+/// its own catalogue, which an app that declares no access to it is refused.
+#[tokio::test(flavor = "current_thread")]
+async fn a_pages_shell_reads_the_sessions_catalogue_and_no_other_connection_does() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use tilo_actions::remote::Caller;
+            let env = Environment::new(true);
+            let workspace = env.route.cluster_id.clone();
+            let caller =
+                Caller::authenticated(env.cert.user_public_key, env.cert.device_public_key)
+                    .in_workspace(workspace.clone());
+
+            // The shell's page, and the shell's own connection beside it.
+            let rig = launches(&env, crate::shell::SHELL_APP, Some((&caller, &env.cert))).await;
+            let own = rig
+                .app_caller(&env, 906, crate::shell::SHELL_APP, None)
+                .await;
+            assert_eq!(refused_catalogue(&own.handle).await, "NotPermitted");
+            let (view, _server, _client) = launched_app_connection(
+                &rig.state,
+                &rig.directories,
+                907,
+                crate::shell::SHELL_APP,
+                &workspace,
+            );
+            let key = CrdtRoute::record(crate::shell::SHELL_APP, workspace.clone(), "page-1")
+                .channel_key();
+            let view = opened(&view, &key).await.unwrap();
+            let listed = catalogue(&view)
+                .await
+                .expect("a page's shell reads the session's catalogue");
+            assert!(
+                listed
+                    .providers
+                    .iter()
+                    .all(|provider| provider.app_id != crate::shell::SHELL_APP),
+                "the shell's own providers are not the session's catalogue: {listed:?}"
+            );
+            drop((own, view));
+            rig.stop().await;
+
+            // A host whose page of another app opened, and a connection naming the shell.
+            let rig = launches(&env, &env.route.app_id, Some((&caller, &env.cert))).await;
+            let (other, _server, _client) = launched_app_connection(
+                &rig.state,
+                &rig.directories,
+                908,
+                &env.route.app_id,
+                &workspace,
+            );
+            let other = opened(&other, &env.route.channel_key()).await.unwrap();
+            assert_eq!(refused_catalogue(&other).await, "NotPermitted");
+            let (claimed, _server, _client) = launched_app_connection(
+                &rig.state,
+                &rig.directories,
+                909,
+                crate::shell::SHELL_APP,
+                &workspace,
+            );
+            let key = CrdtRoute::record(crate::shell::SHELL_APP, workspace.clone(), "page-1")
+                .channel_key();
+            let refused = opened(&claimed, &key).await;
+            assert!(
+                refused.is_err(),
+                "a connection naming the shell this host did not launch opens nothing: {:?}",
+                refused.map(|_| ())
+            );
             rig.stop().await;
         })
         .await;
