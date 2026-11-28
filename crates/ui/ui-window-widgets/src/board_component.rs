@@ -239,6 +239,7 @@ fn card_body(
             body,
             activate,
             hover: Event::None,
+            middle: Event::None,
         },
     ))
 }

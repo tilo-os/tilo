@@ -150,3 +150,79 @@ fn an_opening_card_names_its_action_to_assistive_technology() {
         "a reader can press the card by name: {bindings:?}"
     );
 }
+
+/// A middle press on a card runs the card's own second command before anything it holds takes
+/// the press, and reads where the pointer is even when nothing of the card's asks to hear it: a
+/// press carries no point of its own.
+#[test]
+fn a_middle_press_runs_the_cards_own_command_over_its_content() {
+    use tilo_ui_base::component::{Described as _, Event, Intent};
+    use tilo_ui_controls::testing::Dispatch;
+    use tilo_ui_controls::widget::Text;
+
+    /// The card laid out in a tree that stays alive while events are sent against it: a tree the
+    /// layout drops leaves its nodes behind, and the next event finds none of them.
+    fn laid(mut card: Card, width: f32, height: f32) -> (Card, TaffyTree<()>, NodeId) {
+        let mut taffy = TaffyTree::<()>::new();
+        let mut nodes = HashMap::new();
+        let node = card.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
+        taffy
+            .compute_layout(
+                node,
+                Size {
+                    width: taffy::AvailableSpace::Definite(width),
+                    height: taffy::AvailableSpace::Definite(height),
+                },
+            )
+            .expect("the card solves its layout");
+        card.apply_layout(&taffy, node, Point::ZERO);
+        (card, taffy, node)
+    }
+
+    let queue = tilo_ui_base::Intents::default();
+    let card = Card::from_props(
+        "window",
+        CardProps {
+            body: vec![Box::new(Text::new("body"))],
+            activate: Event::View(Intent::new(&queue, "window", "open")),
+            middle: Event::View(Intent::new(&queue, "window", "close")),
+            ..CardProps::default()
+        },
+    );
+    let (mut card, taffy, node) = laid(card, 300.0, 200.0);
+    let at = card.get_rect().center();
+    let dispatch = |card: &mut Card, event: &WindowEvent| {
+        Dispatch::new().layout(&taffy, node).send(card, event);
+    };
+    dispatch(
+        &mut card,
+        &WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: (at.x, at.y).into(),
+        },
+    );
+    dispatch(
+        &mut card,
+        &tilo_ui_base::synthetic_input::mouse_input(
+            winit::event::ElementState::Pressed,
+            winit::event::MouseButton::Middle,
+        ),
+    );
+    let fired: Vec<String> = queue.take().into_iter().map(|fired| fired.event).collect();
+    assert_eq!(
+        fired,
+        ["close"],
+        "the middle button is the card's own command, not its open"
+    );
+
+    dispatch(
+        &mut card,
+        &tilo_ui_base::synthetic_input::mouse_input(
+            winit::event::ElementState::Pressed,
+            winit::event::MouseButton::Left,
+        ),
+    );
+    dispatch(&mut card, &tilo_ui_base::synthetic_input::mouse_release());
+    let fired: Vec<String> = queue.take().into_iter().map(|fired| fired.event).collect();
+    assert_eq!(fired, ["open"], "a left press still activates the card");
+}

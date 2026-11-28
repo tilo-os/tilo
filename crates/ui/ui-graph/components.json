@@ -410,6 +410,10 @@
         {
           "name": "hover",
           "doc": "The pointer came over the card: it is the one under it now."
+        },
+        {
+          "name": "middle",
+          "doc": "The middle button was pressed on the card: run its own second command, as closing a window from its preview is."
         }
       ],
       "semantics": {

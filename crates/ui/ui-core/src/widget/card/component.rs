@@ -35,6 +35,10 @@ pub struct CardProps {
     /// The pointer came over the card: it is the one under it now.
     #[component(event)]
     pub hover: Event,
+    /// The middle button was pressed on the card: run its own second command, as closing a window
+    /// from its preview is.
+    #[component(event)]
+    pub middle: Event,
 }
 
 impl Described for Card {
@@ -65,6 +69,7 @@ impl Described for Card {
             body,
             activate,
             hover,
+            middle,
         } = props;
         let column = body.into_iter().fold(
             crate::widget::arrange::Stack::stack()
@@ -82,6 +87,7 @@ impl Described for Card {
             card.activation.set_event(activate);
         }
         card.hover = hover;
+        card.middle = middle;
         match title {
             Some(title) if !title.is_empty() => {
                 let header = SectionHeader::group(title);
@@ -105,9 +111,11 @@ impl Described for Card {
             body: _,
             activate,
             hover,
+            middle,
         } = props;
         self.accessible_name = accessible_name.filter(|name| !name.is_empty());
         self.hover = hover;
+        self.middle = middle;
         self.set_selected(selected);
         let title = title.filter(|title| !title.is_empty());
         let count = count.map(|count| usize::try_from(count.max(0)).unwrap_or(0));

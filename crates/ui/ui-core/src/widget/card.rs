@@ -326,6 +326,9 @@ pub struct Card {
     /// once each time it arrives.
     hover: tilo_ui_base::component::Event,
     hovering: bool,
+    /// What a press of the middle button on the card does (`middle`): the card's own second
+    /// command, as closing a window from its preview is.
+    middle: tilo_ui_base::component::Event,
     cursor: Point,
     dirty: bool,
     title: Option<String>,
@@ -345,6 +348,7 @@ impl Card {
             activation: Activation::new("card"),
             hover: tilo_ui_base::component::Event::None,
             hovering: false,
+            middle: tilo_ui_base::component::Event::None,
             cursor: Point::ZERO,
             dirty: true,
             title: None,
@@ -654,10 +658,14 @@ impl Widget for Card {
     ) {
         // The pointer coming over the card is the card's own, whether or not something in it takes
         // the same move: a view that shows what is under the pointer hears it once, on arrival.
+        // Where the pointer is, whether or not anything of the card's asks to hear it: a press
+        // carries no point, and the card reads which of its faces was pressed from this.
+        if let winit::event::WindowEvent::CursorMoved { position, .. } = event {
+            self.cursor = ctx.logical(position);
+        }
         if !self.hover.is_none() {
             match event {
-                winit::event::WindowEvent::CursorMoved { position, .. } => {
-                    self.cursor = ctx.logical(position);
+                winit::event::WindowEvent::CursorMoved { .. } => {
                     let over = self.parts.rect.contains(self.cursor);
                     if over && !self.hovering {
                         self.hovering = true;
@@ -669,6 +677,20 @@ impl Widget for Card {
                 winit::event::WindowEvent::CursorLeft { .. } => self.hovering = false,
                 _ => {}
             }
+        }
+        // A middle press is the card's own second command, never its content's: it runs before
+        // anything the card holds takes the press, as closing a window from its preview is.
+        if !self.middle.is_none()
+            && let winit::event::WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Middle,
+                ..
+            } = event
+            && self.parts.rect.contains(self.cursor)
+        {
+            self.middle.fire(None);
+            *ctx.handled = true;
+            return;
         }
         for (child, &node) in self.parts.children.iter_mut().zip(&self.parts.nodes) {
             let path = ctx.path;
