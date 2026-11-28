@@ -286,6 +286,8 @@ mod sheets_placement;
 mod shell;
 #[path = "shell_a11y.rs"]
 mod shell_a11y;
+#[path = "shell_cull.rs"]
+mod shell_cull;
 #[path = "shell_displays.rs"]
 mod shell_displays;
 #[path = "shell_navigation.rs"]
