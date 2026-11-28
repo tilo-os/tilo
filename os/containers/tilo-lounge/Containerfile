@@ -21,10 +21,12 @@ LABEL org.opencontainers.image.title="Tilo Lounge" \
 # context by tools/ci/publish/lounge-context.sh).
 # ca-certificates is the trust store tilo-net reads for Discord's API and the
 # fetch proxy; bubblewrap is the sandbox every app's process starts in, which
-# the launcher never does without.
+# the launcher never does without. mesa-libgbm, libdrm and expat are what the
+# daemon links for the render service it starts when no session serves one: a
+# server has no session, so the daemon is the one that would draw.
 RUN --mount=type=bind,source=verify-no-cisco-openh264.sh,target=/run/tilo-verify-no-cisco-openh264.sh,ro \
   rm -f /etc/yum.repos.d/fedora-cisco-openh264.repo \
-  && microdnf install -y --setopt=install_weak_deps=0 ca-certificates bubblewrap \
+  && microdnf install -y --setopt=install_weak_deps=0 ca-certificates bubblewrap mesa-libgbm libdrm expat \
   && microdnf clean all \
   && command -v bash rpm grep sort tr bwrap >/dev/null \
   && bash /run/tilo-verify-no-cisco-openh264.sh
