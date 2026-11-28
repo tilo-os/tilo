@@ -3,7 +3,6 @@
 
     tools/land.py                  rebase HEAD onto origin's main and push it there
     tools/land.py --attempts 20    allow more rounds while main keeps moving
-    tools/land.py --max-net 140    refuse to push when the change adds more than 140 lines net
 
 Everyone pushes straight to main, and the push hook lints what a push changes before its refs
 leave (tools/ci/pre_push_lint.py). When main moves while the lint runs, the remote refuses the
@@ -18,10 +17,6 @@ failed: fix it and land again), when the rebase meets a conflict (the rebase is 
 branch is left as it was), or when the push fails for anything but main having moved. An edit to
 a tracked file that is not committed is refused first, as the rebase would refuse it; untracked
 files stay where they are, and the hook lints the pushed commit's files without them.
-
-With --max-net, every round measures the change against main after its rebase (lines added
-less lines removed) and refuses to push past the limit: a rebase that regenerates files can grow
-a change after its author last counted it.
 """
 from __future__ import annotations
 
@@ -66,16 +61,6 @@ def rebase(root: Path, main: str) -> bool:
     return False
 
 
-def net_lines(root: Path, main: str) -> int:
-    """Lines the change adds less the lines it removes, against main."""
-    net = 0
-    for line in git(root, "diff", "--numstat", f"{main}...HEAD").stdout.splitlines():
-        added, removed, _ = line.split("\t", 2)
-        if added != "-":
-            net += int(added) - int(removed)
-    return net
-
-
 def push(root: Path, remote: str) -> tuple[int, str]:
     """Push HEAD to main, showing what Git and the hook say as they say it."""
     process = subprocess.Popen(["git", "-C", str(root), "push", remote, f"HEAD:{MAIN}"],
@@ -89,7 +74,7 @@ def push(root: Path, remote: str) -> tuple[int, str]:
     return process.wait(), "".join(said)
 
 
-def land(root: Path, remote: str, attempts: int, max_net: int | None = None) -> int:
+def land(root: Path, remote: str, attempts: int) -> int:
     if git(root, "status", "--porcelain", "--untracked-files=no").stdout.strip():
         say("tracked files here have changes that are not committed; commit or drop them "
             "first: the rebase needs them clean")
@@ -106,10 +91,6 @@ def land(root: Path, remote: str, attempts: int, max_net: int | None = None) -> 
         if git(root, "rev-parse", "HEAD").stdout.strip() == main:
             say("main already holds everything checked out here; nothing to land")
             return 0
-        if max_net is not None and (net := net_lines(root, main)) > max_net:
-            say(f"the change adds {net} lines net against main, past --max-net {max_net}; "
-                "not pushing")
-            return 1
         status, output = push(root, remote)
         if status == 0:
             head = git(root, "rev-parse", "HEAD").stdout.strip()
@@ -134,13 +115,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--remote", default="origin", help="the remote whose main to land on")
     parser.add_argument("--attempts", type=int, default=10,
                         help="how many rounds of rebase and push to make while main moves")
-    parser.add_argument("--max-net", type=int,
-                        help="refuse to push when the change adds more lines net than this")
     options = parser.parse_args(argv)
     if options.attempts < 1:
         parser.error("--attempts takes a positive number")
     root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").stdout.strip())
-    return land(root, options.remote, options.attempts, options.max_net)
+    return land(root, options.remote, options.attempts)
 
 
 if __name__ == "__main__":
