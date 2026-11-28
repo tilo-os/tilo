@@ -25,6 +25,13 @@ password=conformance-password
 webdav_image=docker.io/bytemark/webdav:latest
 nextcloud_image=docker.io/library/nextcloud:31-apache
 postgres_image=docker.io/library/postgres:17-alpine
+# A Samba share for the SMB provider's conformance run: one read-write share
+# for the account the suite signs in as.
+smb_image=docker.io/dperson/samba:latest
+smb_share=docs
+# The share's own directory on the host: the image's `/share` belongs to root
+# and would refuse the account's writes.
+smb_dir=${TMPDIR:-/tmp}/$prefix-smb-share
 # The seed's second person and both people's addresses.
 grace=grace
 ada_email=ada@example.test
@@ -32,6 +39,10 @@ grace_email=grace@example.test
 
 port_of() {
   "$engine" port "$1" 80/tcp | head -n1 | sed 's/.*://'
+}
+
+smb_port_of() {
+  "$engine" port "$1" 445/tcp | head -n1 | sed 's/.*://'
 }
 
 nextcloud_url() {
@@ -52,9 +63,15 @@ start() {
     -e NEXTCLOUD_ADMIN_USER="$user" -e NEXTCLOUD_ADMIN_PASSWORD="$password" \
     -e NEXTCLOUD_TRUSTED_DOMAINS="127.0.0.1 localhost" \
     "$nextcloud_image" >/dev/null
-  local webdav nextcloud
+  mkdir -p "$smb_dir"
+  chmod 777 "$smb_dir"
+  "$engine" run -d --rm --name "$prefix-smb" -p 127.0.0.1::445 \
+    -v "$smb_dir:/share:rw" \
+    "$smb_image" -u "$user;$password" -s "$smb_share;/share;yes;no;no;$user" >/dev/null
+  local webdav nextcloud smb
   webdav=$(port_of "$prefix-webdav")
   nextcloud=$(port_of "$prefix-nextcloud-db")
+  smb=$(smb_port_of "$prefix-smb")
   # Both refuse connections until they serve; Nextcloud installs itself on
   # first start before Apache listens. curl's own retry bounds the wait.
   curl -sS -o /dev/null --retry 60 --retry-connrefused --retry-delay 1 \
@@ -68,6 +85,10 @@ export TILO_TEST_WEBDAV_PASSWORD=$password
 export TILO_TEST_NEXTCLOUD_URL=http://127.0.0.1:$nextcloud/
 export TILO_TEST_NEXTCLOUD_USER=$user
 export TILO_TEST_NEXTCLOUD_PASSWORD=$password
+export TILO_TEST_SMB_SERVER=127.0.0.1:$smb
+export TILO_TEST_SMB_SHARE=$smb_share
+export TILO_TEST_SMB_USER=$user
+export TILO_TEST_SMB_PASSWORD=$password
 EOF
 }
 
@@ -163,7 +184,8 @@ EOF
 }
 
 stop() {
-  "$engine" rm -f "$prefix-webdav" "$prefix-nextcloud" "$prefix-nextcloud-db" >/dev/null 2>&1 || true
+  "$engine" rm -f "$prefix-webdav" "$prefix-nextcloud" "$prefix-nextcloud-db" "$prefix-smb" >/dev/null 2>&1 || true
+  rm -rf "$smb_dir"
 }
 
 case "${1:-}" in

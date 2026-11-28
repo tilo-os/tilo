@@ -1,0 +1,58 @@
+[package]
+name = "tilo-cloud-source-sftp"
+version = "0.1.0"
+edition = "2024"
+publish = true
+license.workspace = true
+readme = "../../../docs/crates/supporting-crate.md"
+repository.workspace = true
+homepage.workspace = true
+description = "SFTP accounts as a cloud-source provider: listings, ranged reads, resumable chunked uploads, renames and folders over SSH, with the server's host key pinned."
+
+[package.metadata.cargo-machete]
+# The self dev-dependency only turns on `fake-server` for this crate's own tests.
+ignored = ["cloud-source", "tilo-cloud-source-sftp"]
+
+[dependencies]
+cloud-source = { package = "tilo-cloud-source", version = "0.1.0", path = "../cloud-source" }
+serde.workspace = true
+serde_json.workspace = true
+url = { workspace = true, features = ["serde"] }
+uuid.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "io-util", "net", "sync", "time"] }
+# A maintained, pure-Rust SSH client and its SFTP subsystem. No C library, no
+# key-file path: a password or a private key the person pasted.
+russh = "0.65.1"
+russh-sftp = "=2.1.1"
+# Pinned: 2.2 and later ask for a newer wasm-bindgen-futures than the browser
+# runtime pins. This crate is native-only and takes the subsystem over a
+# russh channel, which is the same in every 2.x.
+# The fake server generates a host key.
+rand = { workspace = true, optional = true }
+# The fake server keeps its tree in a temporary directory.
+tempfile = { workspace = true, optional = true }
+
+[features]
+# `cloud_source_sftp::fake::FakeSftp`, an in-process SFTP server over a
+# temporary directory, for this crate's conformance run. Test support only.
+fake-server = ["dep:rand", "dep:tempfile"]
+
+[dev-dependencies]
+cloud-source = { package = "tilo-cloud-source", path = "../cloud-source", features = ["conformance"] }
+tilo-cloud-source-sftp = { path = ".", features = ["fake-server"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+rand.workspace = true
+russh = "0.65.1"
+zeroize.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The workspace-hack's native feature set does not build for wasm32.
+workspace-hack = { version = "0.1" }
+
+# The package is published as tilo-cloud-source-sftp; code names it by its library.
+[lib]
+name = "cloud_source_sftp"

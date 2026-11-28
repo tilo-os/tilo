@@ -212,6 +212,8 @@ impl Place {
             "https" | "http" => Self::origin(text),
             "imap" | "smtp" => Self::server_named(&scheme, rest, None),
             "ssh" => Self::server_named(&scheme, rest, Some(22)),
+            "smb" => Self::server_named(&scheme, rest, Some(445)),
+            "ftps" => Self::server_named(&scheme, rest, Some(21)),
             _ => Err(ItemError::InvalidPlace),
         }
     }
@@ -449,5 +451,29 @@ mod tests {
         ] {
             assert_eq!(canonical_origin(invalid), Err(InvalidOrigin));
         }
+    }
+
+    #[test]
+    fn a_servers_address_names_its_usual_port() {
+        assert_eq!(
+            Place::parse("smb://files.example").unwrap().as_str(),
+            "smb://files.example:445"
+        );
+        assert_eq!(
+            Place::parse("ftps://files.example").unwrap().as_str(),
+            "ftps://files.example:21"
+        );
+        assert_eq!(
+            Place::parse("ssh://files.example").unwrap().as_str(),
+            "ssh://files.example:22"
+        );
+        assert_eq!(
+            Place::parse("smb://files.example:1445").unwrap().as_str(),
+            "smb://files.example:1445"
+        );
+        assert_eq!(
+            Place::parse("smb://files.example/share"),
+            Err(ItemError::InvalidPlace)
+        );
     }
 }

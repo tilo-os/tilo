@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-#   tools/ci/cloud-conformance.sh servers SUITE   # real servers in containers (root: podman)
-#   tools/ci/cloud-conformance.sh live SUITE      # live accounts, from TILO_LIVE_* secrets
+#   tools/ci/cloud-conformance.sh servers SUITE...   # real servers in containers (root: podman)
+#   tools/ci/cloud-conformance.sh live SUITE        # live accounts, from TILO_LIVE_* secrets
 #
 # The suite skips a layer whose variables are absent, which is right on a
 # developer's machine and wrong in t's cloud-servers and cloud-live checks:
@@ -9,28 +9,29 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 servers|live SUITE" >&2
+  echo "usage: $0 servers|live SUITE..." >&2
   exit 2
 }
 
-[ "$#" -eq 2 ] || usage
+[ "$#" -ge 2 ] || usage
 layer=$1
-suite=$(realpath "$2")
+shift
 root=$(cd "$(dirname "$0")/../.." && pwd)
-crate=$root/crates/integrations/cloud-source-dav
 
 # Run every test of the suite whose name starts with FILTER, and fail unless
 # all of them ran and passed: a filter that matches nothing still exits 0.
 run_layer() {
-  local filter=$1 expected log actual
-  shift
+  local suite filter expected log actual
+  suite=$(realpath "$1")
+  filter=$2
+  shift 2
   expected=$("$suite" "$filter" --list | grep -c ': test$' || true)
   if [ "$expected" -eq 0 ]; then
     echo "cloud-conformance: $suite lists no $filter tests" >&2
     exit 1
   fi
   log=$(mktemp)
-  (cd "$crate" && "$suite" "$filter" --nocapture "$@") 2>&1 | tee "$log"
+  (cd "$root" && "$suite" "$filter" --nocapture "$@") 2>&1 | tee "$log"
   actual=$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed.*/\1/p' "$log" | tail -n 1)
   rm -f "$log"
   if [ "${actual:-}" != "$expected" ]; then
@@ -52,7 +53,7 @@ case "$layer" in
       > /etc/containers/containers.conf.d/50-micro-vm.conf
     command -v podman >/dev/null \
       || dnf install -y --setopt=install_weak_deps=False podman >/dev/null
-    servers=$crate/tests/servers.sh
+    servers=$root/crates/integrations/cloud-source-dav/tests/servers.sh
     trap 'bash "$servers" stop' EXIT
     eval "$(bash "$servers" start)"
     # The seed is the server a person setting one up would have: an address,
@@ -62,7 +63,12 @@ case "$layer" in
     eval "$(bash "$servers" seed)"
     # Without a server's variables the suite fails instead of skipping.
     export TILO_REQUIRE_CLOUD_SERVERS=1
-    run_layer container_
+    for suite in "$@"; do
+      case "$(basename "$suite")" in
+        *smb*) run_layer "$suite" real_samba ;;
+        *) run_layer "$suite" container_ ;;
+      esac
+    done
     ;;
   live)
     missing=
@@ -75,7 +81,7 @@ case "$layer" in
       exit 1
     fi
     # Each test works in a folder of its own on the shared accounts.
-    run_layer live_ --test-threads=1
+    run_layer "$1" live_ --test-threads=1
     ;;
   *)
     usage

@@ -54,6 +54,13 @@ pub mod cloud_types {
     pub const ICLOUD_DRIVE: &str = "icloud-drive";
     pub const NEXTCLOUD: &str = "nextcloud";
     pub const WEBDAV: &str = "webdav";
+    /// A server speaking SSH's file transfer subsystem, signed in with a
+    /// password or a private key and a host key a person confirms.
+    pub const SFTP: &str = "sftp";
+    /// A Samba or Windows share, signed in with a share's user or as a guest.
+    pub const SMB: &str = "smb";
+    /// An FTP server over explicit TLS.
+    pub const FTPS: &str = "ftps";
 
     /// The key of an account's resolved mount configuration in its
     /// non-secret `config`: the provider crate's own serde configuration.

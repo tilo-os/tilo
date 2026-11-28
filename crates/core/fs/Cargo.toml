@@ -64,6 +64,9 @@ filesystem = [
     "dep:cloud-source-onedrive",
     "dep:cloud-source-dropbox",
     "dep:cloud-source-icloud",
+    "dep:cloud-source-sftp",
+    "dep:cloud-source-smb",
+    "dep:cloud-source-ftps",
     "dep:zeroize",
     "dep:wire-frame",
     "dep:tilo-identity-client",
@@ -176,6 +179,9 @@ cloud-source-gdrive = { package = "tilo-cloud-source-gdrive", version = "0.1.0",
 cloud-source-onedrive = { package = "tilo-cloud-source-onedrive", version = "0.1.0", path = "../../integrations/cloud-source-onedrive", optional = true }
 cloud-source-dropbox = { package = "tilo-cloud-source-dropbox", version = "0.1.0", path = "../../integrations/cloud-source-dropbox", optional = true }
 cloud-source-icloud = { package = "tilo-cloud-source-icloud", version = "0.1.0", path = "../../integrations/cloud-source-icloud", optional = true }
+cloud-source-sftp = { package = "tilo-cloud-source-sftp", version = "0.1.0", path = "../../integrations/cloud-source-sftp", optional = true }
+cloud-source-smb = { package = "tilo-cloud-source-smb", version = "0.1.0", path = "../../integrations/cloud-source-smb", optional = true }
+cloud-source-ftps = { package = "tilo-cloud-source-ftps", version = "0.1.0", path = "../../integrations/cloud-source-ftps", optional = true }
 zeroize = { workspace = true, optional = true }
 tracing.workspace = true
 # The daemon's log, on its standard error.

@@ -104,6 +104,9 @@ fn kind_of(type_id: &str) -> Kind {
         cloud_types::ICLOUD_DRIVE,
         cloud_types::NEXTCLOUD,
         cloud_types::WEBDAV,
+        cloud_types::SFTP,
+        cloud_types::SMB,
+        cloud_types::FTPS,
     ]
     .contains(&type_id)
     {

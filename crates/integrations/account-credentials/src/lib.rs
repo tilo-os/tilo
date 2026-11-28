@@ -1,7 +1,8 @@
 //! Online account credentials: sign-in, sealing and refresh.
 //!
-//! Settings connects Google Drive, `OneDrive`, Dropbox, Nextcloud, `WebDAV`
-//! and `iCloud` Drive accounts; the storage daemon mounts them. Mail signs
+//! Settings connects Google Drive, `OneDrive`, Dropbox, Nextcloud, `WebDAV`,
+//! SFTP, SMB shares, FTPS and `iCloud` Drive accounts; the storage daemon
+//! mounts them. Mail signs
 //! in to Gmail and Outlook. Every `OAuth` sign-in uses Tilo's one client
 //! registration per provider ([`ClientTable`]), with
 //! the scopes of its use ([`OAuthUse`]: files or mail), and every grant is

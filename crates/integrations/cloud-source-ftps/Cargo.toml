@@ -1,0 +1,60 @@
+[package]
+name = "tilo-cloud-source-ftps"
+version = "0.1.0"
+edition = "2024"
+publish = true
+license.workspace = true
+readme = "../../../docs/crates/supporting-crate.md"
+repository.workspace = true
+homepage.workspace = true
+description = "FTPS accounts as a cloud-source provider: explicit-TLS listings, ranged reads, uploads, renames and folders on an FTP server, with plain FTP refused."
+
+[package.metadata.cargo-machete]
+# The self dev-dependency only turns on `test-support` for this crate's own tests.
+ignored = ["cloud-source", "tilo-cloud-source-ftps"]
+
+[dependencies]
+cloud-source = { package = "tilo-cloud-source", version = "0.1.0", path = "../cloud-source" }
+serde.workspace = true
+serde_json.workspace = true
+url = { workspace = true, features = ["serde"] }
+uuid.workspace = true
+# A maintained pure-Rust FTP/FTPS client. Rustls for TLS, so the tree keeps
+# one TLS stack and no OpenSSL.
+suppaftp = { version = "13.1.0", default-features = false, features = ["rustls-ring"] }
+rustls = { workspace = true }
+tilo-net.workspace = true
+tempfile.workspace = true
+
+[features]
+# `FtpsSource::trusting`: a test's own certificate authorities in place of
+# the system's. Test support only.
+test-support = []
+
+[dev-dependencies]
+cloud-source = { package = "tilo-cloud-source", path = "../cloud-source", features = ["conformance"] }
+tilo-cloud-source-ftps = { path = ".", features = ["test-support"] }
+# In-process FTP(S) server over a temporary directory; its storage backend is
+# the local filesystem.
+libunftp = { version = "0.25.1", default-features = false, features = ["ring"] }
+unftp-sbe-fs = "0.4.1"
+unftp-core = "0.1.1"
+rcgen.workspace = true
+rustls.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+zeroize.workspace = true
+async-trait = "0.1"
+tilo-net.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The workspace-hack's native feature set does not build for wasm32.
+workspace-hack = { version = "0.1" }
+
+# The package is published as tilo-cloud-source-ftps; code names it by its library.
+[lib]
+name = "cloud_source_ftps"

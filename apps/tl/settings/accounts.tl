@@ -20,6 +20,9 @@ view accounts_pane() {
     state cloud_server: Text = ""
     state cloud_username: Text = ""
     state cloud_password: Text = ""
+    state cloud_share: Text = ""
+    state cloud_guest: Bool = false
+    state cloud_key: Bool = false
     state cloud_read_only: Bool = false
     state sign_in: Text = ""
     state sign_in_open: Text = ""
@@ -183,30 +186,34 @@ view accounts_pane() {
                                         mode: "sync",
                                     )
                                 }
-                                ui.MenuItem(
-                                    "Import its files once",
-                                    checked: account.files_mode == "import",
-                                ) {
-                                    on choose: accounts
-                                        .set_files_mode(
-                                            accounts.accounts,
-                                            account: account.id,
-                                            mode: "import",
-                                        )
-                                        .then(
-                                            engine.choose(
-                                                source: import_source(account.provider),
+                                if account.provider != "sftp"
+                                    and account.provider != "smb"
+                                    and account.provider != "ftps" {
+                                    ui.MenuItem(
+                                        "Import its files once",
+                                        checked: account.files_mode == "import",
+                                    ) {
+                                        on choose: accounts
+                                            .set_files_mode(
+                                                accounts.accounts,
                                                 account: account.id,
-                                                keys: ["path:"],
-                                                only: true,
-                                            ),
-                                        )
-                                        .then(
-                                            engine.start(
-                                                source: import_source(account.provider),
-                                                account: account.id,
-                                            ),
-                                        )
+                                                mode: "import",
+                                            )
+                                            .then(
+                                                engine.choose(
+                                                    source: import_source(account.provider),
+                                                    account: account.id,
+                                                    keys: ["path:"],
+                                                    only: true,
+                                                ),
+                                            )
+                                            .then(
+                                                engine.start(
+                                                    source: import_source(account.provider),
+                                                    account: account.id,
+                                                ),
+                                            )
+                                    }
                                 }
                                 ui.MenuItem("Sync now") {
                                     on choose: accounts.sync_now(
@@ -580,6 +587,9 @@ view accounts_pane() {
                     "dropbox",
                     "icloud-drive",
                     "webdav",
+                    "sftp",
+                    "smb",
+                    "ftps",
                 ] {
                     ui.MenuItem(
                         if storage == "nextcloud" {
@@ -590,13 +600,22 @@ view accounts_pane() {
                             "OneDrive"
                         } else if storage == "dropbox" {
                             "Dropbox"
-                        } else if storage == "icloud-drive" { "iCloud Drive" } else { "WebDAV" },
+                        } else if storage == "icloud-drive" {
+                            "iCloud Drive"
+                        } else if storage == "sftp" {
+                            "SFTP server"
+                        } else if storage == "smb" {
+                            "Windows share (SMB)"
+                        } else if storage == "ftps" { "FTPS server" } else { "WebDAV" },
                     ) {
                         on choose: set(cloud_kind, storage)
                             .then(set(cloud_name, ""))
                             .then(set(cloud_server, ""))
                             .then(set(cloud_username, ""))
                             .then(set(cloud_password, ""))
+                            .then(set(cloud_share, ""))
+                            .then(set(cloud_guest, false))
+                            .then(set(cloud_key, false))
                             .then(set(sign_in, ""))
                             .then(set(sign_in_open, ""))
                             .then(set(sign_in_prompt, ""))
@@ -620,6 +639,12 @@ view accounts_pane() {
                 "Connect iCloud Drive"
             } else if cloud_kind == "caldav" {
                 "Connect a calendar server"
+            } else if cloud_kind == "sftp" {
+                "Connect an SFTP server"
+            } else if cloud_kind == "smb" {
+                "Connect a Windows share"
+            } else if cloud_kind == "ftps" {
+                "Connect an FTPS server"
             } else { "Connect a WebDAV server" },
         ) {
             ui.Text(
@@ -631,6 +656,12 @@ view accounts_pane() {
                     "Your Apple ID and its password. Apple sends a verification code to your devices; iCloud Drive's files mount in Files."
                 } else if cloud_kind == "nextcloud" {
                     "The server's address. Approve this workspace in the page Nextcloud opens; its files and calendars are kept."
+                } else if cloud_kind == "sftp" {
+                    "The server's address, your user name and your password or private key. Its files mount in Files."
+                } else if cloud_kind == "smb" {
+                    "The server's address, the share's name and its user name and password, or a guest share. Its files mount in Files."
+                } else if cloud_kind == "ftps" {
+                    "The server's address, its user name and its password. FTPS sends the password only over TLS; a plain ftp:// address is refused."
                 } else {
                     "Approve this workspace in the page the provider opens. Its files mount in Files."
                 },
@@ -638,13 +669,25 @@ view accounts_pane() {
                 secondary: true,
             )
             row(gap: .related, align: .center, wrap: true) {
-                if cloud_kind == "nextcloud" or cloud_kind == "webdav" {
+                if cloud_kind == "nextcloud"
+                    or cloud_kind == "webdav"
+                    or cloud_kind == "sftp"
+                    or cloud_kind == "smb"
+                    or cloud_kind == "ftps" {
                     ui.TextInput(bind: cloud_server, placeholder: "Server address", fill)
                 }
                 if cloud_kind == "caldav" {
                     ui.TextInput(bind: cloud_server, placeholder: "Server address", fill)
                 }
-                if cloud_kind == "icloud-drive" or cloud_kind == "webdav" or cloud_kind == "caldav" {
+                if cloud_kind == "smb" {
+                    ui.TextInput(bind: cloud_share, placeholder: "The share's name", fill)
+                }
+                if cloud_kind == "icloud-drive"
+                    or cloud_kind == "webdav"
+                    or cloud_kind == "caldav"
+                    or cloud_kind == "sftp"
+                    or cloud_kind == "smb" and not cloud_guest
+                    or cloud_kind == "ftps" {
                     ui.TextInput(
                         bind: cloud_username,
                         placeholder: if cloud_kind == "icloud-drive" {
@@ -654,17 +697,43 @@ view accounts_pane() {
                     )
                     ui.TextInput(
                         bind: cloud_password,
-                        placeholder: "Its password or app password",
+                        placeholder: if cloud_kind == "sftp" and cloud_key {
+                            "Your private key, pasted"
+                        } else if cloud_kind == "sftp" {
+                            "Its password or private key"
+                        } else { "Its password or app password" },
                         secret: true,
                         fill,
                     )
                 }
                 ui.TextInput(bind: cloud_name, placeholder: "The name shown for it", fill)
             }
+            if cloud_kind == "smb" {
+                row(gap: .related, align: .center) {
+                    ui.Toggle(bind: cloud_guest)
+                    ui.Text("A guest share: no password is used")
+                }
+            }
+            if cloud_kind == "sftp" {
+                row(gap: .related, align: .center) {
+                    ui.Toggle(bind: cloud_key)
+                    ui.Text("Sign in with a private key instead of a password")
+                }
+            }
             if cloud_kind == "nextcloud" or cloud_kind == "webdav" {
                 ui.Text("Such as https://cloud.example.org", role: .caption, secondary: true)
             } else if cloud_kind == "caldav" {
                 ui.Text("Such as dav.example.org", role: .caption, secondary: true)
+            } else if cloud_kind == "sftp" {
+                ui.Text("Such as ssh://files.example.org:22", role: .caption, secondary: true)
+            } else if cloud_kind == "smb" {
+                ui.Text(
+                    "Such as smb://files.example.org and share docs",
+                    role: .caption,
+                    secondary: true,
+                )
+            } else if cloud_kind == "ftps" {
+                ui.Text("Such as ftps://files.example.org:21", role: .caption, secondary: true)
             }
             if cloud_kind == "caldav" {
                 row(gap: .related, align: .center) {
@@ -719,6 +788,9 @@ view accounts_pane() {
                                     server: cloud_server,
                                     username: cloud_username,
                                     password: cloud_password,
+                                    share: cloud_share,
+                                    guest: cloud_guest,
+                                    key: cloud_key,
                                 )
                                 set(sign_in, step.id)
                                     .then(
@@ -762,7 +834,13 @@ view accounts_pane() {
             }
             if sign_in_prompt != "" {
                 row(gap: .related, align: .center, wrap: true) {
-                    ui.TextInput(bind: sign_in_code, placeholder: "The code you were sent", fill)
+                    ui.TextInput(
+                        bind: sign_in_code,
+                        placeholder: if cloud_kind == "sftp" {
+                            "Trust"
+                        } else { "The code you were sent" },
+                        fill,
+                    )
                     ui.Button("Finish signing in", role: .primary) {
                         on press: accounts
                             .submit_sign_in_code(

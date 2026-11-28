@@ -1,0 +1,39 @@
+[package]
+name = "tilo-cloud-source-smb"
+version = "0.1.0"
+edition = "2024"
+publish = true
+license.workspace = true
+readme = "../../../docs/crates/supporting-crate.md"
+repository.workspace = true
+homepage.workspace = true
+description = "SMB (Samba and Windows) shares as a cloud-source provider: listings, ranged reads, resumable chunked uploads, renames and folders, as a password account or a guest."
+
+
+[dependencies]
+cloud-source = { package = "tilo-cloud-source", version = "0.1.0", path = "../cloud-source" }
+serde.workspace = true
+serde_json.workspace = true
+url = { workspace = true, features = ["serde"] }
+uuid.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time"] }
+# A maintained, pure-Rust SMB2/3 client: no libsmbclient, no -sys crate, and
+# pipelined reads so large files are not read one request at a time.
+smb2 = "0.43.2"
+
+[dev-dependencies]
+cloud-source = { package = "tilo-cloud-source", path = "../cloud-source", features = ["conformance"] }
+zeroize.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The workspace-hack's native feature set does not build for wasm32.
+workspace-hack = { version = "0.1" }
+
+# The package is published as tilo-cloud-source-smb; code names it by its library.
+[lib]
+name = "cloud_source_smb"

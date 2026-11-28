@@ -434,19 +434,27 @@ pub enum AccountsAction {
     /// finishes itself and the accounts reading shows the account arrive.
     #[effect(kind = "undoable", returns = SignInStep)]
     BeginCloudSignIn {
-        #[param("The storage: `google-drive`, `onedrive`, `dropbox`, `icloud-drive` or `webdav`.")]
+        #[param(
+            "The storage: `google-drive`, `onedrive`, `dropbox`, `icloud-drive`, `webdav`, `sftp`, `smb` or `ftps`."
+        )]
         kind: String,
         #[param("The name the account is shown under.")]
         name: Option<String>,
-        #[param("A `WebDAV` server's address.")]
+        #[param("A server's address.")]
         server: Option<String>,
-        #[param("The sign-in name: a `WebDAV` server's, or the Apple ID.")]
+        #[param("The sign-in name: a server's, or the Apple ID.")]
         username: Option<String>,
         #[param(
             secret,
-            "Its password or app password, used once and never answered back."
+            "Its password, app password or private key, used once and never answered back."
         )]
         password: Option<String>,
+        #[param("An SMB share's name.")]
+        share: Option<String>,
+        #[param("An SMB share that takes guests.")]
+        guest: Option<bool>,
+        #[param("Sign in to SFTP with a private key instead of a password.")]
+        key: Option<bool>,
     },
     /// Finish signing in with a code
     ///
@@ -821,6 +829,13 @@ pub enum CloudKind {
     /// Any server speaking `WebDAV`, signed in with its own user name and
     /// password.
     Webdav,
+    /// A server speaking SSH's file transfer subsystem, signed in with a
+    /// password or a private key.
+    Sftp,
+    /// A Samba or Windows share, as its share's user or as a guest.
+    Smb,
+    /// A server speaking FTP over explicit TLS.
+    Ftps,
 }
 
 impl CloudKind {
@@ -834,6 +849,9 @@ impl CloudKind {
             Self::Dropbox => "dropbox",
             Self::IcloudDrive => "icloud-drive",
             Self::Webdav => "webdav",
+            Self::Sftp => "sftp",
+            Self::Smb => "smb",
+            Self::Ftps => "ftps",
         }
     }
 
@@ -846,6 +864,9 @@ impl CloudKind {
             Self::Dropbox => "Dropbox",
             Self::IcloudDrive => "iCloud Drive",
             Self::Webdav => "WebDAV",
+            Self::Sftp => "SFTP",
+            Self::Smb => "Windows share (SMB)",
+            Self::Ftps => "FTPS",
         }
     }
 
@@ -1028,6 +1049,12 @@ pub struct BeginCloudSignIn {
     /// Its password or app password, used once for this request and never
     /// kept here: sealed in the workspace's vault once the sign-in holds.
     pub password: String,
+    /// An SMB share's name; empty for every other kind.
+    pub share: String,
+    /// An SMB share that takes guests, which signs in with no password.
+    pub guest: bool,
+    /// SFTP signs in with a private key in `password` rather than a password.
+    pub key: bool,
 }
 
 impl std::fmt::Debug for BeginCloudSignIn {

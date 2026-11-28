@@ -35,6 +35,9 @@
 //! - **Unofficial APIs say so.** A provider built on an undocumented API
 //!   (`iCloud` Drive's web API) declares [`Support::BestEffort`], and the UI
 //!   labels it.
+//! - **A server a person runs is a provider too.** SFTP, SMB shares and FTPS
+//!   ([`path`]) have no file ids and no change feed: the path is the id, a
+//!   poll is the feed, and the size and modification time are the revision.
 
 #![allow(
     clippy::missing_errors_doc,
@@ -53,6 +56,7 @@ use zeroize::Zeroizing;
 pub mod conformance;
 pub mod http;
 pub mod materialize;
+pub mod path;
 pub mod tree;
 
 /// A provider's stable identity for an item.
@@ -318,7 +322,7 @@ impl fmt::Debug for Download {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UploadTarget {
     /// Replace an existing file's body. With `expect`, the write fails with
     /// [`Error::Conflict`] when the remote revision differs.
@@ -473,6 +477,11 @@ pub enum Error {
     Unauthorized,
     #[error("access denied")]
     Forbidden,
+    /// The server is not the one this account trusts: its host key changed
+    /// (SFTP). A person confirms a host key once; a different one is never
+    /// sent a password.
+    #[error("the server's host key is not the one this account trusts")]
+    ServerIdentityChanged,
     #[error("no such item")]
     NotFound,
     /// A [`Revision`] precondition failed: someone else changed the item.

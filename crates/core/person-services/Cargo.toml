@@ -72,6 +72,7 @@ agent-provider-config = { package = "tilo-agent-provider-config", path = "../../
 settings-store = { package = "tilo-settings-store", path = "../../desktop/settings" }
 tilo-account-probe = { path = "../../integrations/account-probe" }
 account-credentials = { path = "../../integrations/account-credentials", features = ["store"] }
+cloud-source-sftp = { package = "tilo-cloud-source-sftp", version = "0.1.0", path = "../../integrations/cloud-source-sftp" }
 # A website sign-in the person keeps is the session vocabulary Browser reads back.
 browser-continuity-core = { package = "tilo-browser-continuity-core", path = "../browser-continuity-core" }
 tilo-oauth = { path = "../../integrations/tilo-oauth" }

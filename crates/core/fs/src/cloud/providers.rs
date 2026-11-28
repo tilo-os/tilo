@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use accounts::cloud_types::{
-    DROPBOX, GOOGLE_DRIVE, ICLOUD_DRIVE, MOUNT_CONFIG_KEY, NEXTCLOUD, ONEDRIVE, WEBDAV,
+    DROPBOX, FTPS, GOOGLE_DRIVE, ICLOUD_DRIVE, MOUNT_CONFIG_KEY, NEXTCLOUD, ONEDRIVE, SFTP, SMB,
+    WEBDAV,
 };
 use cloud_source::{CloudSource, CredentialSource, Error, is_secure_endpoint};
 use serde::de::DeserializeOwned;
@@ -20,6 +21,9 @@ pub mod provider {
     pub const ONEDRIVE: &str = "onedrive";
     pub const DROPBOX: &str = "dropbox";
     pub const ICLOUD_DRIVE: &str = "icloud-drive";
+    pub const SFTP: &str = "sftp";
+    pub const SMB: &str = "smb";
+    pub const FTPS: &str = "ftps";
 }
 
 /// Contains no secret, so it may be logged and compared.
@@ -47,7 +51,7 @@ enum OneDriveSpec {
 pub fn is_file_account(account: &accounts::Account) -> bool {
     let text = |key: &str| account.config.get(key).and_then(serde_json::Value::as_str);
     match account.type_id.as_str() {
-        WEBDAV => text("server_url").is_some(),
+        WEBDAV | SFTP | FTPS => text("server_url").is_some(),
         NEXTCLOUD => {
             text("server_url").is_some()
                 && account
@@ -57,6 +61,7 @@ pub fn is_file_account(account: &accounts::Account) -> bool {
                     .unwrap_or(true)
         }
         GOOGLE_DRIVE | ONEDRIVE | DROPBOX | ICLOUD_DRIVE => true,
+        SMB => text("server_url").is_some() && text("share").is_some(),
         _ => false,
     }
 }
@@ -115,6 +120,18 @@ fn provider_config(account: &accounts::Account) -> Option<(&'static str, serde_j
             let config = stored(account, cloud_source_icloud::ICloudConfig::apple())?;
             secure([config.setup.as_str()])?;
             Some((provider::ICLOUD_DRIVE, json(&config)?))
+        }
+        SFTP => {
+            let (config, _) = cloud_source_sftp::config_for_account(SFTP, &account.config).ok()?;
+            Some((provider::SFTP, json(&config)?))
+        }
+        SMB => {
+            let (config, _) = cloud_source_smb::config_for_account(SMB, &account.config).ok()?;
+            Some((provider::SMB, json(&config)?))
+        }
+        FTPS => {
+            let (config, _) = cloud_source_ftps::config_for_account(FTPS, &account.config).ok()?;
+            Some((provider::FTPS, json(&config)?))
         }
         _ => None,
     }
@@ -185,6 +202,18 @@ pub fn open(
             config(spec)?,
             credentials,
         )?),
+        provider::SFTP => Arc::new(cloud_source_sftp::SftpSource::new(
+            config(spec)?,
+            credentials,
+        )?),
+        provider::SMB => Arc::new(cloud_source_smb::SmbSource::new(
+            config(spec)?,
+            credentials,
+        )?),
+        provider::FTPS => Arc::new(cloud_source_ftps::FtpsSource::new(
+            config(spec)?,
+            credentials,
+        )?),
         _ => return Err(Error::Unsupported("provider")),
     })
 }
@@ -214,6 +243,54 @@ mod tests {
                 assert_eq!(spec.provider, key);
                 assert!(is_file_account(&account(type_id, serde_json::json!({}))));
             }
+            for (type_id, key, config) in [
+                (
+                    SFTP,
+                    provider::SFTP,
+                    serde_json::json!({
+                        "server_url": "ssh://files.example:22",
+                        "username": "ada",
+                        "host_key": "SHA256:conformance",
+                    }),
+                ),
+                (
+                    SMB,
+                    provider::SMB,
+                    serde_json::json!({
+                        "server_url": "smb://files.example",
+                        "share": "docs",
+                        "username": "ada",
+                    }),
+                ),
+                (
+                    FTPS,
+                    provider::FTPS,
+                    serde_json::json!({
+                        "server_url": "ftps://files.example:21",
+                        "username": "ada",
+                    }),
+                ),
+            ] {
+                let account = account(type_id, config.clone());
+                let spec = spec_for(&account).expect(type_id);
+                assert_eq!(spec.provider, key);
+                assert!(is_file_account(&account));
+            }
+            // A share without its name, and plain FTP, mount nothing.
+            assert!(
+                spec_for(&account(
+                    SMB,
+                    serde_json::json!({"server_url": "smb://files.example"})
+                ))
+                .is_none()
+            );
+            assert!(
+                spec_for(&account(
+                    FTPS,
+                    serde_json::json!({"server_url": "ftp://files.example", "username": "ada"})
+                ))
+                .is_none()
+            );
         }
 
         phase a_resolved_configuration_is_used_as_stored;

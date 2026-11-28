@@ -96,6 +96,20 @@ enum Flow {
         name: String,
         apple_id: String,
     },
+    /// An SFTP server whose host key was read, waiting for the person to
+    /// confirm it.
+    Sftp { pending: Option<Box<PendingServer>> },
+}
+
+/// An SFTP sign-in whose server's key a person is confirming before any
+/// password is sent.
+struct PendingServer {
+    kind: CloudKind,
+    name: String,
+    username: String,
+    config: Value,
+    secret: Zeroizing<String>,
+    fingerprint: String,
 }
 
 /// Every sign-in begun and not yet forgotten, by its id.
@@ -167,7 +181,7 @@ pub(super) fn signing_in(root: &Path) -> Vec<SigningIn> {
             let (provider, server) = match &entry.flow {
                 Flow::Nextcloud { server, .. } => (Provider::Nextcloud, server.clone()),
                 Flow::OauthMail { provider, .. } => (*provider, String::new()),
-                Flow::Oauth { .. } | Flow::Icloud { .. } => return None,
+                Flow::Oauth { .. } | Flow::Icloud { .. } | Flow::Sftp { .. } => return None,
             };
             Some(SigningIn {
                 id: entry.id.clone(),
@@ -483,6 +497,9 @@ impl crate::PersonServices {
             CloudKind::Webdav => {
                 Box::pin(self.begin_webdav_cloud((person, workspace), call, asking)).await
             }
+            CloudKind::Sftp | CloudKind::Smb | CloudKind::Ftps => {
+                Box::pin(self.begin_server_cloud((person, workspace), call, asking)).await
+            }
         }?;
         self.person_settings_changed();
         Ok(step)
@@ -501,7 +518,11 @@ impl crate::PersonServices {
             CloudKind::GoogleDrive => OAuthCloud::GoogleDrive,
             CloudKind::OneDrive => OAuthCloud::OneDrive,
             CloudKind::Dropbox => OAuthCloud::Dropbox,
-            CloudKind::IcloudDrive | CloudKind::Webdav => {
+            CloudKind::IcloudDrive
+            | CloudKind::Webdav
+            | CloudKind::Sftp
+            | CloudKind::Smb
+            | CloudKind::Ftps => {
                 return Err("That storage does not sign in on its provider's page".into());
             }
         };
@@ -688,6 +709,156 @@ impl crate::PersonServices {
         })
     }
 
+    /// Connect a server a person typed the address of: an SFTP server, an
+    /// SMB share or an FTPS server. SFTP's host key is read first and held
+    /// for the person to confirm ([`SUBMIT_SIGN_IN_CODE`]); the others are
+    /// kept once the fields are complete.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm per server kind: each is a short run of field checks, and sharing them would obscure which kind refuses what"
+    )]
+    async fn begin_server_cloud(
+        &self,
+        (person, workspace): ([u8; 32], &str),
+        call: Option<&tilo_actions::remote::InvokeRequest>,
+        asking: &BeginCloudSignIn,
+    ) -> Result<SignInStep, String> {
+        let server = asking.server.trim().to_owned();
+        let username = asking.username.trim().to_owned();
+        let secret = Zeroizing::new(asking.password.clone());
+        if server.is_empty() {
+            return Err("Enter the server's address".to_owned());
+        }
+        let url = Url::parse(&server).map_err(|_| "That is no server address".to_owned())?;
+        let name = cloud_name(asking, asking.kind.label());
+        let asker = tilo_member_types::Acting::person(hex::encode(person));
+        let vault = self.vault_for(workspace, &asker);
+        let vault = call.map_or(vault, |call| vault.serving(call));
+        match asking.kind {
+            CloudKind::Smb => {
+                if url.scheme() != "smb" {
+                    return Err("A share's address begins with smb://".to_owned());
+                }
+                let share = asking
+                    .share
+                    .trim()
+                    .trim_matches(|c| c == '/' || c == '\\')
+                    .to_owned();
+                if share.is_empty() || share.contains('/') || share.contains('\\') {
+                    return Err("Enter the share's name, as in smb://server/share".to_owned());
+                }
+                if !asking.guest && (username.is_empty() || secret.is_empty()) {
+                    return Err(
+                        "Enter the share's user name and password, or choose a guest share"
+                            .to_owned(),
+                    );
+                }
+                let config = json!({
+                    "server_url": server,
+                    "share": share,
+                    "username": username,
+                    "guest": asking.guest,
+                    "use_files": true,
+                    "use_calendar": false,
+                    "use_mail": false,
+                });
+                let secret = (!asking.guest).then_some(secret);
+                keep_server_account(vault, asking.kind, &name, &username, config, secret).await?;
+                Ok(SignInStep {
+                    id: String::new(),
+                    open: String::new(),
+                    code: String::new(),
+                })
+            }
+            CloudKind::Ftps => {
+                if url.scheme() == "ftp" {
+                    return Err(
+                        "Plain FTP sends your password where anyone can read it. Begin the address with ftps://"
+                            .to_owned(),
+                    );
+                }
+                if url.scheme() != "ftps" {
+                    return Err("An FTPS server's address begins with ftps://".to_owned());
+                }
+                if username.is_empty() || secret.is_empty() {
+                    return Err("Enter the FTPS server's user name and password".to_owned());
+                }
+                let config = json!({
+                    "server_url": server,
+                    "username": username,
+                    "use_files": true,
+                    "use_calendar": false,
+                    "use_mail": false,
+                });
+                keep_server_account(vault, asking.kind, &name, &username, config, Some(secret))
+                    .await?;
+                Ok(SignInStep {
+                    id: String::new(),
+                    open: String::new(),
+                    code: String::new(),
+                })
+            }
+            CloudKind::Sftp => {
+                if url.scheme() != "ssh" {
+                    return Err("An SFTP server's address begins with ssh://".to_owned());
+                }
+                if username.is_empty() || secret.is_empty() {
+                    return Err(
+                        "Enter the SFTP server's user name and its password or private key"
+                            .to_owned(),
+                    );
+                }
+                let probed = url.clone();
+                let fingerprint =
+                    tokio::task::spawn_blocking(move || cloud_source_sftp::host_key_of(&probed))
+                        .await
+                        .map_err(|_| "The server's key was not read to the end".to_owned())?
+                        .map_err(|error| error.to_string())?;
+                let id = tilo_oauth::random_token().map_err(|error| error.to_string())?;
+                begun().insert(
+                    id.clone(),
+                    Begun {
+                        id: id.clone(),
+                        person,
+                        root: self.workspace_root(workspace),
+                        until_ms: now_ms().saturating_add(minutes_ms(SIGN_IN_MINUTES)),
+                        failed: None,
+                        flow: Flow::Sftp {
+                            pending: Some(Box::new(PendingServer {
+                                kind: asking.kind,
+                                name,
+                                username,
+                                config: json!({
+                                    "server_url": server,
+                                    "auth": if asking.key { "key" } else { "password" },
+                                    "use_files": true,
+                                    "use_calendar": false,
+                                    "use_mail": false,
+                                }),
+                                secret,
+                                fingerprint: fingerprint.clone(),
+                            })),
+                        },
+                    },
+                );
+                Ok(SignInStep {
+                    id,
+                    open: String::new(),
+                    code: format!(
+                        "The server's key is {fingerprint}. Check it against the one your server's administrator gave you, then type trust."
+                    ),
+                })
+            }
+            CloudKind::GoogleDrive
+            | CloudKind::OneDrive
+            | CloudKind::Dropbox
+            | CloudKind::IcloudDrive
+            | CloudKind::Webdav => {
+                Err("That storage does not sign in with its server's details".into())
+            }
+        }
+    }
+
     /// Finish the sign-in `sign_in` names with `code`
     /// ([`SUBMIT_SIGN_IN_CODE`]), keeping the account it signs in to.
     ///
@@ -741,6 +912,10 @@ impl crate::PersonServices {
                     Some(authorization) => Finish::Pasted(authorization, *cloud, name.clone()),
                     None => Finish::None,
                 },
+                Flow::Sftp { pending } => match pending.take() {
+                    Some(pending) => Finish::Sftp(pending),
+                    None => Finish::None,
+                },
                 Flow::Nextcloud { .. } | Flow::OauthMail { .. } => Finish::None,
             };
             drop(entries);
@@ -766,6 +941,9 @@ impl crate::PersonServices {
                 };
                 keep_oauth_account(vault, cloud, &name, &tokens, root).await?;
                 begun().remove(sign_in);
+            }
+            Finish::Sftp(pending) => {
+                finish_sftp_sign_in(vault, sign_in, pending, &code).await?;
             }
             Finish::None => {
                 return Err("That sign-in does not wait for a code".to_owned());
@@ -834,6 +1012,7 @@ impl crate::PersonServices {
 enum Finish {
     Icloud(ICloudChallenge, String, String),
     Pasted(Box<Authorization>, OAuthCloud, String),
+    Sftp(Box<PendingServer>),
     None,
 }
 
@@ -898,7 +1077,7 @@ fn keep_failed(id: &str, reason: &str, until_ms: u64) {
         match &mut entry.flow {
             Flow::Nextcloud { stop, .. } => *stop = None,
             Flow::Oauth { stop, .. } | Flow::OauthMail { stop, .. } => *stop = None,
-            Flow::Icloud { .. } => {}
+            Flow::Icloud { .. } | Flow::Sftp { .. } => {}
         }
     }
 }
@@ -950,6 +1129,9 @@ pub(super) async fn accounts_sign_in(
             server,
             username,
             password,
+            share,
+            guest,
+            key,
         } => {
             let asking = BeginCloudSignIn {
                 kind: super::read_as("kind", kind)?,
@@ -957,6 +1139,9 @@ pub(super) async fn accounts_sign_in(
                 server: server.unwrap_or_default(),
                 username: username.unwrap_or_default(),
                 password: password.unwrap_or_default(),
+                share: share.unwrap_or_default(),
+                guest: guest.unwrap_or_default(),
+                key: key.unwrap_or_default(),
             };
             super::answer(
                 &workspaces
@@ -1049,6 +1234,7 @@ async fn keep_oauth_account(
     let secret = oauth_secret(tokens).token.unwrap_or_default();
     keep_cloud_sign_in(
         vault,
+        cloud.type_id(),
         &id,
         cloud.sign_in_with(),
         &mut config,
@@ -1243,6 +1429,7 @@ async fn keep_icloud_account(
     let secret = icloud_secret(apple_id, session).token.unwrap_or_default();
     keep_cloud_sign_in(
         vault,
+        accounts::cloud_types::ICLOUD_DRIVE,
         &id,
         if apple_id.is_empty() {
             "iCloud"
@@ -1285,6 +1472,7 @@ async fn keep_webdav_account(
     accounts::cloud_types::set_files_mode(&mut config, accounts::cloud_types::FilesMode::Sync);
     keep_cloud_sign_in(
         vault,
+        accounts::cloud_types::WEBDAV,
         &id,
         username,
         &mut config,
@@ -1295,20 +1483,77 @@ async fn keep_webdav_account(
     vault.keep_account(&account).await
 }
 
+/// Finish an SFTP sign-in whose server's key the person confirmed by typing
+/// `trust`: the key is written into the account's settings, and the account
+/// and its sign-in are kept.
+async fn finish_sftp_sign_in(
+    vault: VaultAt<'_>,
+    sign_in: &str,
+    pending: Box<PendingServer>,
+    code: &str,
+) -> Result<(), String> {
+    if !code.eq_ignore_ascii_case("trust") {
+        return Err("Type trust to confirm the server's key, or cancel the sign-in".to_owned());
+    }
+    let mut config = pending.config;
+    if let Some(config) = config.as_object_mut() {
+        config.insert("host_key".to_owned(), json!(pending.fingerprint));
+    }
+    keep_server_account(
+        vault,
+        pending.kind,
+        &pending.name,
+        &pending.username,
+        config,
+        Some(pending.secret),
+    )
+    .await?;
+    begun().remove(sign_in);
+    Ok(())
+}
+
+/// Keep an account whose sign-in is its server's details: SFTP, an SMB share
+/// or an FTPS server. A guest share keeps no sign-in at all.
+async fn keep_server_account(
+    vault: VaultAt<'_>,
+    kind: CloudKind,
+    name: &str,
+    username: &str,
+    mut config: Value,
+    secret: Option<Zeroizing<String>>,
+) -> Result<(), String> {
+    let type_id = kind.type_id();
+    let id = cloud_id(type_id, name);
+    let mut account = accounts::Account::new(accounts::AccountId::from(id.clone()), type_id);
+    name.clone_into(&mut account.display_name);
+    if let Some(config) = config.as_object_mut() {
+        config.insert("id".to_owned(), json!(id));
+        config.insert("display_name".to_owned(), json!(name));
+        config.insert("provider".to_owned(), json!(type_id));
+        if !username.is_empty() {
+            config.insert("username".to_owned(), json!(username));
+        }
+    }
+    accounts::cloud_types::set_files_mode(&mut config, accounts::cloud_types::FilesMode::Sync);
+    if let Some(secret) = secret {
+        keep_cloud_sign_in(vault, type_id, &id, username, &mut config, secret).await?;
+    }
+    account.config = config;
+    vault.keep_account(&account).await
+}
+
 /// Keep `secret` as the own sign-in of the account `id` names, at the
 /// servers `config` names, and name it in `config`.
 async fn keep_cloud_sign_in(
     vault: VaultAt<'_>,
+    type_id: &str,
     id: &str,
     username: &str,
     config: &mut Value,
     secret: Zeroizing<String>,
 ) -> Result<String, String> {
     let places = {
-        let mut account = accounts::Account::new(
-            accounts::AccountId::from(id.to_owned()),
-            accounts::cloud_types::WEBDAV,
-        );
+        let mut account = accounts::Account::new(accounts::AccountId::from(id.to_owned()), type_id);
         account.config = config.clone();
         places_of(&account)?
     };

@@ -16,9 +16,12 @@ publish.workspace = true
 ### BEGIN HAKARI SECTION
 [dependencies]
 adblock = { version = "0.12", default-features = false, features = ["content-blocking", "embedded-domain-resolver", "full-regex-handling"] }
-aead-3b31131e45eafb45 = { package = "aead", version = "0.6", default-features = false, features = ["alloc", "rand_core"] }
+aead-3b31131e45eafb45 = { package = "aead", version = "0.6", default-features = false, features = ["alloc", "getrandom"] }
 aead-d8f496e17d97b5cb = { package = "aead", version = "0.5", default-features = false, features = ["alloc", "getrandom"] }
-aes-gcm = { version = "0.10" }
+aes = { version = "0.9", default-features = false, features = ["zeroize"] }
+aes-gcm-93f6ce9d446188ac = { package = "aes-gcm", version = "0.10" }
+aes-gcm-a6292c17cd707f01 = { package = "aes-gcm", version = "0.11", features = ["zeroize"] }
+ahash = { version = "0.8", default-features = false, features = ["compile-time-rng"] }
 aho-corasick = { version = "1" }
 anyhow = { version = "1" }
 arrayvec = { version = "0.7" }
@@ -114,11 +117,13 @@ if-addrs = { version = "0.15", default-features = false, features = ["link-local
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 imagesize = { version = "0.14" }
 indexmap = { version = "2", features = ["rayon", "serde"] }
+inout = { version = "0.2", default-features = false, features = ["block-padding"] }
+io-lifetimes = { version = "2" }
 ipnet = { version = "2", features = ["serde"] }
 itertools = { version = "0.13" }
 kurbo = { version = "0.13" }
 lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
-libc = { version = "0.2" }
+libc = { version = "0.2", features = ["extra_traits"] }
 libm = { version = "0.2" }
 litemap = { version = "0.8", default-features = false, features = ["serde"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
@@ -129,6 +134,7 @@ memchr = { version = "2" }
 miniz_oxide = { version = "0.8", features = ["simd"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 ml-kem = { version = "0.3", features = ["hazmat"] }
+moka = { version = "0.12", features = ["sync"] }
 naga = { version = "29", features = ["wgsl-in"] }
 nom = { version = "7" }
 num-bigint = { version = "0.4" }
@@ -171,7 +177,7 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 resvg = { version = "0.47" }
 ring = { version = "0.17" }
 rusqlite = { version = "0.41", default-features = false, features = ["bundled", "hooks"] }
-russh = { version = "0.65", default-features = false, features = ["flate2", "ring"] }
+russh = { version = "0.65", features = ["ring"] }
 rustix-d585fab2519d2d1 = { package = "rustix", version = "0.38", features = ["fs", "mm"] }
 rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", features = ["event", "fs", "mm", "mount", "net", "param", "pipe", "process", "stdio", "system", "termios", "thread", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
@@ -200,6 +206,8 @@ smoothutf8 = { version = "0.2", default-features = false, features = ["simdutf8"
 socket2 = { version = "0.6", default-features = false, features = ["all"] }
 spin = { version = "0.9", features = ["std"] }
 spki = { version = "0.8", default-features = false, features = ["pem", "std"] }
+ssh-encoding = { version = "0.3", default-features = false, features = ["bigint", "bytes", "ctutils", "digest", "pem"] }
+ssh-key = { version = "0.7.0-rc.11", features = ["ed25519", "encryption", "p256", "p384", "p521", "ppk", "rsa", "sha1"] }
 stable_deref_trait = { version = "1" }
 strict-num = { version = "0.1" }
 subtle = { version = "2", features = ["const-generics"] }
@@ -244,9 +252,12 @@ zune-jpeg = { version = "0.5" }
 
 [build-dependencies]
 adblock = { version = "0.12", default-features = false, features = ["content-blocking", "embedded-domain-resolver", "full-regex-handling"] }
-aead-3b31131e45eafb45 = { package = "aead", version = "0.6", default-features = false, features = ["alloc", "rand_core"] }
+aead-3b31131e45eafb45 = { package = "aead", version = "0.6", default-features = false, features = ["alloc", "getrandom"] }
 aead-d8f496e17d97b5cb = { package = "aead", version = "0.5", default-features = false, features = ["alloc", "getrandom"] }
-aes-gcm = { version = "0.10" }
+aes = { version = "0.9", default-features = false, features = ["zeroize"] }
+aes-gcm-93f6ce9d446188ac = { package = "aes-gcm", version = "0.10" }
+aes-gcm-a6292c17cd707f01 = { package = "aes-gcm", version = "0.11", features = ["zeroize"] }
+ahash = { version = "0.8", default-features = false, features = ["compile-time-rng"] }
 aho-corasick = { version = "1" }
 anyhow = { version = "1" }
 arrayvec = { version = "0.7" }
@@ -345,11 +356,13 @@ if-addrs = { version = "0.15", default-features = false, features = ["link-local
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 imagesize = { version = "0.14" }
 indexmap = { version = "2", features = ["rayon", "serde"] }
+inout = { version = "0.2", default-features = false, features = ["block-padding"] }
+io-lifetimes = { version = "2" }
 ipnet = { version = "2", features = ["serde"] }
 itertools = { version = "0.13" }
 kurbo = { version = "0.13" }
 lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
-libc = { version = "0.2" }
+libc = { version = "0.2", features = ["extra_traits"] }
 libm = { version = "0.2" }
 litemap = { version = "0.8", default-features = false, features = ["serde"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
@@ -360,6 +373,7 @@ memchr = { version = "2" }
 miniz_oxide = { version = "0.8", features = ["simd"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 ml-kem = { version = "0.3", features = ["hazmat"] }
+moka = { version = "0.12", features = ["sync"] }
 naga = { version = "29", features = ["wgsl-in"] }
 nom = { version = "7" }
 num-bigint = { version = "0.4" }
@@ -403,7 +417,7 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 resvg = { version = "0.47" }
 ring = { version = "0.17" }
 rusqlite = { version = "0.41", default-features = false, features = ["bundled", "hooks"] }
-russh = { version = "0.65", default-features = false, features = ["flate2", "ring"] }
+russh = { version = "0.65", features = ["ring"] }
 rustix-d585fab2519d2d1 = { package = "rustix", version = "0.38", features = ["fs", "mm"] }
 rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", features = ["event", "fs", "mm", "mount", "net", "param", "pipe", "process", "stdio", "system", "termios", "thread", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
@@ -432,6 +446,8 @@ smoothutf8 = { version = "0.2", default-features = false, features = ["simdutf8"
 socket2 = { version = "0.6", default-features = false, features = ["all"] }
 spin = { version = "0.9", features = ["std"] }
 spki = { version = "0.8", default-features = false, features = ["pem", "std"] }
+ssh-encoding = { version = "0.3", default-features = false, features = ["bigint", "bytes", "ctutils", "digest", "pem"] }
+ssh-key = { version = "0.7.0-rc.11", features = ["ed25519", "encryption", "p256", "p384", "p521", "ppk", "rsa", "sha1"] }
 stable_deref_trait = { version = "1" }
 strict-num = { version = "0.1" }
 subtle = { version = "2", features = ["const-generics"] }
@@ -489,7 +505,6 @@ hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "logging", "native-tokio", "ring", "tls12"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
 image = { version = "0.25", default-features = false, features = ["tiff"] }
-libc = { version = "0.2", default-features = false, features = ["extra_traits"] }
 linux-raw-sys-5ef9efb8ec2df382 = { package = "linux-raw-sys", version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 linux-raw-sys-9fbad63c4bcf4a8f = { package = "linux-raw-sys", version = "0.4", default-features = false, features = ["elf", "errno", "general", "ioctl", "no_std", "prctl", "system"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info"] }
@@ -524,7 +539,6 @@ hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "logging", "native-tokio", "ring", "tls12"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
 image = { version = "0.25", default-features = false, features = ["tiff"] }
-libc = { version = "0.2", default-features = false, features = ["extra_traits"] }
 linux-raw-sys-5ef9efb8ec2df382 = { package = "linux-raw-sys", version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 linux-raw-sys-9fbad63c4bcf4a8f = { package = "linux-raw-sys", version = "0.4", default-features = false, features = ["elf", "errno", "general", "ioctl", "no_std", "prctl", "system"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info"] }
@@ -558,7 +572,6 @@ hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "logging", "native-tokio", "ring", "tls12"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
 image = { version = "0.25", default-features = false, features = ["tiff"] }
-libc = { version = "0.2", default-features = false, features = ["extra_traits"] }
 linux-raw-sys-5ef9efb8ec2df382 = { package = "linux-raw-sys", version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 linux-raw-sys-9fbad63c4bcf4a8f = { package = "linux-raw-sys", version = "0.4", default-features = false, features = ["elf", "errno", "general", "ioctl", "no_std", "prctl", "system"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info"] }
@@ -593,7 +606,6 @@ hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "logging", "native-tokio", "ring", "tls12"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
 image = { version = "0.25", default-features = false, features = ["tiff"] }
-libc = { version = "0.2", default-features = false, features = ["extra_traits"] }
 linux-raw-sys-5ef9efb8ec2df382 = { package = "linux-raw-sys", version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 linux-raw-sys-9fbad63c4bcf4a8f = { package = "linux-raw-sys", version = "0.4", default-features = false, features = ["elf", "errno", "general", "ioctl", "no_std", "prctl", "system"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info"] }

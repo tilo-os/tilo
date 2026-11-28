@@ -20,7 +20,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::clients::ClientTable;
 use crate::icloud::{ICloudAuth, ICloudAuthError, ICloudSessionState, UnavailableICloud};
 use crate::providers::{
-    ICLOUD_DRIVE_TYPE, NEXTCLOUD_TYPE, OAuthCloud, OAuthIssuer, OAuthUse, WEBDAV_TYPE,
+    ICLOUD_DRIVE_TYPE, NEXTCLOUD_TYPE, OAuthCloud, OAuthIssuer, OAuthUse, password_type,
     valid_mailbox,
 };
 
@@ -304,8 +304,7 @@ pub fn copied_secret(account: &Account, secret: &Secret) -> Secret {
         }),
         None if secret.token.is_none() && !secret.password.is_empty() => {
             Some(Grant::CopiedPassword {
-                password: matches!(account.type_id.as_str(), WEBDAV_TYPE | NEXTCLOUD_TYPE)
-                    .then(|| secret.password.clone()),
+                password: password_type(account.type_id.as_str()).then(|| secret.password.clone()),
                 copy_origin: Some(origin),
             })
         }
@@ -464,7 +463,8 @@ pub fn icloud_apple_id(secret: &Secret) -> Option<String> {
 /// being a password another app uses directly.
 pub fn is_cloud_type(type_id: &str) -> bool {
     OAuthCloud::from_type_id(type_id).is_some()
-        || matches!(type_id, ICLOUD_DRIVE_TYPE | NEXTCLOUD_TYPE | WEBDAV_TYPE)
+        || matches!(type_id, ICLOUD_DRIVE_TYPE)
+        || password_type(type_id)
 }
 
 /// A grant read and, where it needed it, renewed ([`CredentialStore::renew_grant`]).
@@ -1115,7 +1115,7 @@ impl CredentialStore {
         if !account.enabled {
             return Err(CredentialError::Account("account is disabled".into()));
         }
-        if matches!(account.type_id.as_str(), WEBDAV_TYPE | NEXTCLOUD_TYPE) {
+        if password_type(account.type_id.as_str()) {
             // Its password is the workspace's vault entry's, which the accounts provider
             // releases where the account is: no grant signs it in.
             return Err(CredentialError::NeedsAuthentication);

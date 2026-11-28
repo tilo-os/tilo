@@ -1169,6 +1169,9 @@ fn is_file_account(account: &accounts::Account) -> bool {
             | accounts::cloud_types::ICLOUD_DRIVE
             | accounts::cloud_types::NEXTCLOUD
             | accounts::cloud_types::WEBDAV
+            | accounts::cloud_types::SFTP
+            | accounts::cloud_types::SMB
+            | accounts::cloud_types::FTPS
     )
 }
 

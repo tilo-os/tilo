@@ -184,10 +184,7 @@ async fn credential(
         )
         .await?;
     let password = account.type_id.as_str();
-    if matches!(
-        password,
-        accounts::cloud_types::WEBDAV | accounts::cloud_types::NEXTCLOUD
-    ) {
+    if account_credentials::providers::password_type(password) {
         let username = account
             .config
             .get("username")

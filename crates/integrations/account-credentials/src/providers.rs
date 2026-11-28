@@ -17,6 +17,20 @@ pub const DROPBOX_TYPE: &str = accounts::cloud_types::DROPBOX;
 pub const ICLOUD_DRIVE_TYPE: &str = accounts::cloud_types::ICLOUD_DRIVE;
 pub const NEXTCLOUD_TYPE: &str = accounts::cloud_types::NEXTCLOUD;
 pub const WEBDAV_TYPE: &str = accounts::cloud_types::WEBDAV;
+pub const SFTP_TYPE: &str = accounts::cloud_types::SFTP;
+pub const SMB_TYPE: &str = accounts::cloud_types::SMB;
+pub const FTPS_TYPE: &str = accounts::cloud_types::FTPS;
+
+/// Whether a cloud account signs in with a password the workspace's vault
+/// keeps, rather than a grant this crate renews: `WebDAV`, Nextcloud, SFTP,
+/// SMB and FTPS.
+#[must_use]
+pub fn password_type(type_id: &str) -> bool {
+    matches!(
+        type_id,
+        WEBDAV_TYPE | NEXTCLOUD_TYPE | SFTP_TYPE | SMB_TYPE | FTPS_TYPE
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OAuthIssuer {
