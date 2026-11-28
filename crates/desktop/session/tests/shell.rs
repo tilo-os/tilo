@@ -3367,8 +3367,154 @@ fn a_volume_key_shows_the_readout_over_the_shell() {
         osd["level"].as_f64().is_some_and(|level| level > 0.4),
         "the readout is the level the key set, above the 40% it started at: {osd}"
     );
+    assert_eq!(
+        osd["placement"],
+        serde_json::json!("bottom"),
+        "it rests at the foot of the screen: {osd}"
+    );
     until_settled(&mut session, |session| says(session, "Volume"));
     keep(&mut session, "shell-osd-volume");
+    // Its hold runs out: it stops standing, and keeps the words it leaves with, so the shell can
+    // fade the pill out on the spring that brought it.
+    until_settled(&mut session, |session| {
+        session
+            .read("session:osd")
+            .is_some_and(|osd| osd["visible"] == serde_json::json!(false))
+    });
+    let gone = session
+        .read("session:osd")
+        .expect("the readout is still published");
+    assert_eq!(
+        gone["kind"],
+        serde_json::json!("volume"),
+        "its words stay for the fade: {gone}"
+    );
+    assert!(
+        gone["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("Speaker")),
+        "and so does the device it named: {gone}"
+    );
+    // The pill stands over everything and takes no pointer: the bar's own control still presses.
+    press_at(&mut session, "Volume, 40%", WIDTH, HEIGHT);
+    until_settled(&mut session, |session| here(session) == "quick-settings");
+}
+
+/// How much two screens differ by, summed over every channel: a frame drawn part of the way
+/// differs by less than one drawn whole.
+fn difference(before: &tilo_compositor::Screenshot, after: &tilo_compositor::Screenshot) -> u64 {
+    assert_eq!(
+        (before.width, before.height),
+        (after.width, after.height),
+        "the two frames are of one screen"
+    );
+    before
+        .rgba
+        .chunks_exact(4)
+        .zip(after.rgba.chunks_exact(4))
+        .map(|(before, after)| {
+            before
+                .iter()
+                .zip(after)
+                .map(|(before, after)| u64::from(before.abs_diff(*after)))
+                .sum::<u64>()
+        })
+        .sum()
+}
+
+/// Choose the light look as a person does: the light theme, then the light mode.
+fn choose_light(session: &mut Session) {
+    let set = |session: &mut Session, field: &str, value: &serde_json::Value| {
+        let arguments = serde_json::Map::from_iter([("value".to_owned(), value.clone())]);
+        session
+            .invoke(
+                "settings/appearance",
+                &settings_store::workspace::verb(field),
+                &arguments,
+            )
+            .unwrap_or_else(|error| panic!("set {field}: {error:?}"));
+    };
+    set(session, "light_theme", &serde_json::json!("paper-light"));
+    set(session, "mode", &serde_json::json!("light"));
+    until(session, |session| {
+        session
+            .read("settings/appearance")
+            .is_some_and(|read| read["mode"] == serde_json::json!("light"))
+    });
+}
+
+/// The readout as a person sees it, caught on its way in and at rest: the frame into its arrival
+/// draws the pill less than the frame it rests at, so what is on screen is the motion and not only
+/// the reading behind it. Then the same in the light look, on a screen 320 wide, and in German.
+#[test]
+fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_in_german() {
+    const VOLUME_UP: u32 = 115;
+    let press_volume = |session: &mut Session| {
+        for pressed in [true, false] {
+            session
+                .compositor()
+                .input(InputEvent::Key {
+                    keycode: VOLUME_UP,
+                    pressed,
+                })
+                .expect("the key is taken");
+            session.step(Duration::from_millis(1)).expect("step");
+        }
+    };
+    let _home = tilo_test_env::TestHome::new().expect("a home of its own");
+    let mut session = device_session(WIDTH, HEIGHT);
+    until(&mut session, |session| says(session, &time(session).clock));
+    let before = keep(&mut session, "osd-before");
+    press_volume(&mut session);
+    // A frame into its arrival: the pill is drawn part of the way, not yet at rest.
+    session.step(Duration::from_millis(24)).expect("step");
+    let arriving = keep(&mut session, "osd-arriving");
+    session.step(Duration::from_millis(400)).expect("step");
+    let resting = keep(&mut session, "osd-resting-dark");
+    assert!(
+        difference(&before, &arriving) > 0,
+        "the frame into its arrival draws the pill"
+    );
+    assert!(
+        difference(&before, &arriving) < difference(&before, &resting),
+        "and draws it part of the way: {} against {}",
+        difference(&before, &arriving),
+        difference(&before, &resting)
+    );
+    // The light look.
+    choose_light(&mut session);
+    let before = keep(&mut session, "osd-before-light");
+    press_volume(&mut session);
+    session.step(Duration::from_millis(24)).expect("step");
+    let arriving = keep(&mut session, "osd-arriving-light");
+    session.step(Duration::from_millis(400)).expect("step");
+    let resting = keep(&mut session, "osd-resting-light");
+    assert!(
+        difference(&before, &arriving) > 0
+            && difference(&before, &arriving) < difference(&before, &resting),
+        "the pill arrives in the light look too"
+    );
+    drop(session);
+    // A screen 320 wide: the pill fits the display's foot.
+    let mut narrow = device_session(320, 640);
+    until(&mut narrow, |session| says(session, &time(session).clock));
+    press_volume(&mut narrow);
+    narrow.step(Duration::from_millis(400)).expect("step");
+    keep(&mut narrow, "osd-resting-320");
+    drop(narrow);
+    // German: the pill says the sound's own word in the person's language.
+    tilo_ui_base::i18n::I18nManager::set_locale("de-DE");
+    let mut german = device_session(WIDTH, HEIGHT);
+    until(&mut german, |session| says(session, &time(session).clock));
+    press_volume(&mut german);
+    german.step(Duration::from_millis(400)).expect("step");
+    keep(&mut german, "osd-resting-de");
+    assert!(
+        says(&german, "Lautstärke"),
+        "the readout speaks German: {:?}",
+        german.accessible_labels()
+    );
+    tilo_ui_base::i18n::I18nManager::set_locale("en-US");
 }
 
 /// A laptop's radios in memory, as the connectivity service reads them: the panel's tiles change

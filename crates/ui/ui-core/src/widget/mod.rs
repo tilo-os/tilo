@@ -226,6 +226,8 @@ pub mod undo_button;
 pub use undo_button::UndoButton;
 pub mod avatar;
 pub use {avatar::Avatar, avatar::AvatarProps};
+pub mod readout;
+pub use {readout::GlyphInk, readout::Readout, readout::ReadoutProps, readout::WIDEST_GLYPHS};
 pub mod icon;
 pub use {icon::IconProps, icon::IconSize, icon::IconWidget};
 pub mod charge;

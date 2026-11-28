@@ -17,10 +17,17 @@ use tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 use tilo_resource::Effect as _;
 use tilo_resource::NoEffect;
 use tilo_service::{Service, Started, offer, reading};
-use tilo_session_core::desktop::osd::{OSD_RESOURCE, Osd, OsdShow, osd_resource};
+use tilo_session_core::desktop::osd::{
+    OSD_RESOURCE, Osd, OsdShow, Placement, clear_of_caret, osd_resource,
+};
+use tilo_ui_base::kurbo::Rect;
 
 /// The resource the readout is published as.
 pub(crate) const RESOURCE: &str = "session:osd";
+
+/// A display the readout may stand on: its connector, and its rectangle in the shell's coordinates
+/// while it is on.
+pub(crate) type OutputPlace = (String, Option<(i32, i32, i32, i32)>);
 
 /// How long a readout stands after the last press that changed it.
 pub(crate) const HOLD: Duration = Duration::from_millis(1_500);
@@ -41,6 +48,7 @@ pub(crate) fn readout_of(osd: &Osd, display: Option<&str>) -> Readout {
     let mut readout = Readout {
         visible: true,
         kind,
+        placement: Placement::Bottom.name().to_owned(),
         display: display.map(str::to_owned),
         ..Readout::default()
     };
@@ -58,6 +66,7 @@ pub(crate) fn readout_of(osd: &Osd, display: Option<&str>) -> Readout {
         Osd::Hint(hint) => {
             readout.on = hint.on;
             readout.name.clone_from(&hint.name);
+            readout.chord.clone_from(&hint.chord);
         }
     }
     readout
@@ -86,18 +95,56 @@ impl Shown {
         let Some(readout) = &self.readout else {
             return Readout::default();
         };
-        let standing = self.hide_at.is_some_and(|hide_at| Instant::now() < hide_at);
-        if standing {
-            readout.clone()
-        } else {
-            Readout::default()
-        }
+        let mut readout = readout.clone();
+        readout.visible = self.standing();
+        readout
+    }
+
+    /// Whether the readout stands now, its hold still running.
+    fn standing(&self) -> bool {
+        self.hide_at.is_some_and(|hide_at| Instant::now() < hide_at)
+    }
+
+    /// Whether a readout is up or on its way out, so its place on the display is still worth
+    /// following.
+    pub(crate) fn is_standing(&self) -> bool {
+        self.readout.is_some()
     }
 
     /// When the readout stops standing, while one does.
     fn deadline(&self) -> Option<Instant> {
-        self.readout.as_ref().and(self.hide_at)
+        self.hide_at.filter(|hide_at| Instant::now() < *hide_at)
     }
+
+    /// Stand the readout clear of the caret the person types at: at the foot of the display it
+    /// answers on, or at its top when that foot is where the line they type on stands. `outputs`
+    /// are the displays, by connector, and their rectangles in the shell's coordinates.
+    pub(crate) fn follow_caret(&mut self, caret: Option<Rect>, outputs: &[OutputPlace]) {
+        let Some(readout) = self.readout.as_mut() else {
+            return;
+        };
+        let enabled = || {
+            outputs
+                .iter()
+                .filter_map(|(name, rect)| rect.map(|rect| (name.as_str(), rect)))
+        };
+        let output = enabled()
+            .find(|(name, _)| Some(*name) == readout.display.as_deref())
+            .or_else(|| {
+                let caret = caret?;
+                enabled().find(|(_, rect)| under(caret, *rect))
+            })
+            .map(|(_, rect)| rect);
+        let placement = output.map_or(Placement::Bottom, |rect| clear_of_caret(caret, rect));
+        placement.name().clone_into(&mut readout.placement);
+    }
+}
+
+/// Whether `caret`, in the shell's coordinates, stands on the output `(x, y, w, h)`.
+fn under(caret: Rect, (x, y, w, h): (i32, i32, i32, i32)) -> bool {
+    let (x, y, w, h) = (f64::from(x), f64::from(y), f64::from(w), f64::from(h));
+    let center = caret.center();
+    center.x >= x && center.x < x + w && center.y >= y && center.y < y + h
 }
 
 /// The readout as the session publishes it.
@@ -171,3 +218,7 @@ impl Service for Served {
         Some(deadline.saturating_duration_since(Instant::now()))
     }
 }
+
+#[cfg(test)]
+#[path = "osd_tests.rs"]
+mod tests;

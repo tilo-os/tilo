@@ -11,6 +11,7 @@ use vello::kurbo::{Affine, Arc, Cap, Circle, Join, Point, Rect, RoundedRect, Str
 use vello::peniko::{Brush, Color, Fill};
 
 use tilo_ui_base::paint::PaintCtx;
+use tilo_ui_base::text_render::{TextRenderer, TextStyle};
 
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -33,6 +34,56 @@ impl GaugeStyle {
     }
 }
 
+/// The ink one line of a [`GaugeReading`] is drawn in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GaugeInk {
+    /// The theme's primary ink: what the eye lands on.
+    #[default]
+    Primary,
+    /// The theme's secondary ink: the line that recedes.
+    Dim,
+}
+
+impl GaugeInk {
+    /// The colour `self` is drawn in under `theme`.
+    #[must_use]
+    pub fn colour(self, theme: &Theme) -> Color {
+        match self {
+            Self::Primary => theme.text_primary,
+            Self::Dim => theme.text_dim,
+        }
+    }
+}
+
+/// The inks a [`GaugeReading`] draws its two lines in: the label over the track, and the value at
+/// its end.
+///
+/// The default is a gauge standing on its own page: a label in the primary ink and a value dimmed
+/// at the track's end. A reading composed under something that already names it says so instead,
+/// as the hardware keys' readout does with its label dim and its value the line that leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GaugeInks {
+    pub label: GaugeInk,
+    pub value: GaugeInk,
+}
+
+impl GaugeInks {
+    /// A label that recedes beside a value that leads: the readout's reading, under its glyph.
+    pub const READOUT: Self = Self {
+        label: GaugeInk::Dim,
+        value: GaugeInk::Primary,
+    };
+}
+
+impl Default for GaugeInks {
+    fn default() -> Self {
+        Self {
+            label: GaugeInk::Primary,
+            value: GaugeInk::Dim,
+        }
+    }
+}
+
 /// What an immediate-mode gauge paints: how full it is, in which colour, and the text
 /// around it.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +93,41 @@ pub struct GaugeReading<'a> {
     pub color: Color,
     pub label: &'a str,
     pub value: &'a str,
+    /// The inks the label and the value take.
+    pub inks: GaugeInks,
+}
+
+impl Default for GaugeReading<'_> {
+    fn default() -> Self {
+        Self {
+            frac: 0.0,
+            color: Color::TRANSPARENT,
+            label: "",
+            value: "",
+            inks: GaugeInks::default(),
+        }
+    }
+}
+
+/// A line of a gauge, borrowed where it fits as it is and owned where it had to be elided.
+enum GaugeText<'a> {
+    Borrowed(&'a str),
+    Owned(String),
+}
+
+impl GaugeText<'_> {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Borrowed(text) => text,
+            Self::Owned(text) => text,
+        }
+    }
+}
+
+/// Where a gauge's two lines sit in its rect.
+struct GaugeLines<'a> {
+    label: Option<(GaugeText<'a>, Rect)>,
+    value: Option<(GaugeText<'a>, Rect)>,
 }
 
 /// Rounds a `0..=1` fraction to a whole percentage for the accessibility
@@ -94,6 +180,9 @@ enum Fillcolor {
     Threshold(GaugeThresholds),
     Fixed(Color),
     Neutral,
+    /// The theme's primary ink: a level shown as what it reads, never as a status (the hardware
+    /// keys' readout, which is loud or quiet rather than well or badly).
+    Ink,
 }
 
 /// How large a [`ProgressRing`] is.
@@ -633,9 +722,14 @@ impl Widget for ProgressRing {
 /// label and a right-aligned value readout.
 pub struct BarGauge {
     frac: f32,
+    /// Where the fill is drawn: it follows `frac` on the motion a reading settles on, so a
+    /// reading that steps eases there instead of jumping, and a reversal turns from where it is.
+    drawn: tilo_ui_base::motion::MotionValue<f64>,
     fill: Fillcolor,
     label: String,
     value: String,
+    /// The inks the label and the value take.
+    inks: GaugeInks,
     height: f32,
     style: GaugeStyle,
     rect: Rect,
@@ -646,16 +740,59 @@ pub struct BarGauge {
 impl BarGauge {
     /// `frac` is clamped to `0..1`.
     pub fn new(frac: f32) -> Self {
+        let at = frac.clamp(0.0, 1.0);
         Self {
             dirty: true,
-            frac: frac.clamp(0.0, 1.0),
+            frac: at,
+            drawn: tilo_ui_base::motion::MotionValue::new(f64::from(at)),
             fill: Fillcolor::Threshold(GaugeThresholds::default()),
             label: String::new(),
             value: String::new(),
+            inks: GaugeInks::default(),
             height: 32.0,
             style: GaugeStyle::default(),
             rect: Rect::ZERO,
         }
+    }
+
+    /// A new reading fills where it stands: the bar eases from the share it is drawn at to this
+    /// one, and a reading it reverses turns from there rather than cutting.
+    pub fn set(&mut self, frac: f32, label: impl Into<String>, value: impl Into<String>) {
+        let at = frac.clamp(0.0, 1.0);
+        if !at.total_cmp(&self.frac).is_eq() {
+            self.frac = at;
+            self.dirty = true;
+        }
+        let label = label.into();
+        if label != self.label {
+            self.label = label;
+            self.dirty = true;
+        }
+        let value = value.into();
+        if value != self.value {
+            self.value = value;
+            self.dirty = true;
+        }
+    }
+
+    /// The inks the label and the value take: see [`GaugeInks`].
+    pub fn set_inks(&mut self, inks: GaugeInks) {
+        if inks != self.inks {
+            self.inks = inks;
+            self.dirty = true;
+        }
+    }
+
+    #[must_use]
+    pub fn with_inks(mut self, inks: GaugeInks) -> Self {
+        self.inks = inks;
+        self
+    }
+
+    /// How full the fill is drawn at `now`.
+    #[must_use]
+    pub fn filled_at(&self, now: tilo_ui_base::time::Instant) -> f64 {
+        self.drawn.get(now)
     }
 
     #[must_use]
@@ -686,6 +823,14 @@ impl BarGauge {
         self
     }
 
+    /// A level as what it reads rather than a status: the fill takes the theme's primary ink, so
+    /// a loud volume never reads as a warning.
+    #[must_use]
+    pub fn with_ink(mut self) -> Self {
+        self.fill = Fillcolor::Ink;
+        self
+    }
+
     #[must_use]
     pub fn with_style(mut self, style: GaugeStyle) -> Self {
         self.style = style;
@@ -703,11 +848,16 @@ impl BarGauge {
             Fillcolor::Threshold(t) => t.color(theme, self.frac),
             Fillcolor::Fixed(c) => c,
             Fillcolor::Neutral => theme.tokens.colors.intent.value_fill,
+            Fillcolor::Ink => theme.text_primary,
         }
     }
 
     /// Paint `reading.label` top-left and `reading.value` top-right of `rect`, over a track
     /// along its bottom filled to `reading.frac`.
+    ///
+    /// The value keeps its own column at the end of the label's line: the label is elided a gap
+    /// short of it, so a long label ends in an ellipsis rather than running into the reading.
+    /// Each line takes its [`GaugeInks`].
     pub fn draw_at(ctx: &mut PaintCtx<'_>, rect: Rect, reading: &GaugeReading<'_>) {
         if rect.width() <= 0.0 {
             return;
@@ -723,32 +873,41 @@ impl BarGauge {
             color,
             label,
             value,
+            inks,
         } = *reading;
-        let tokens = &theme.tokens;
-        let text_style = theme.text(TextRole::Caption).numeric();
-        if !label.is_empty() {
+        let label_style = theme.text(TextRole::Label);
+        let value_style = theme.text(TextRole::Caption).numeric();
+        let lines = Self::lines_of(
+            rect,
+            theme,
+            text_renderer,
+            label,
+            value,
+            &label_style,
+            &value_style,
+        );
+        if let Some((shown, line)) = &lines.label {
             text_renderer.draw_style(
                 scene,
-                label,
-                tokens.colors.text_primary,
-                transform.pre_translate(Vec2::new(rect.x0, rect.y0)),
+                shown.as_str(),
+                inks.label.colour(theme),
+                transform.pre_translate(Vec2::new(line.x0, line.y0)),
                 None,
-                &theme.text(TextRole::Label),
+                &label_style,
             );
         }
-        if !value.is_empty() {
-            let (vw, _) = text_renderer.measure_style(value, None, &text_style);
+        if let Some((shown, line)) = &lines.value {
             text_renderer.draw_style(
                 scene,
-                value,
-                tokens.colors.text_dim,
-                transform.pre_translate(Vec2::new(rect.x1 - f64::from(vw), rect.y0)),
+                shown.as_str(),
+                inks.value.colour(theme),
+                transform.pre_translate(Vec2::new(line.x0, line.y0)),
                 None,
-                &text_style,
+                &value_style,
             );
         }
 
-        let track = Rect::new(rect.x0, rect.y1 - BAR_TRACK_H, rect.x1, rect.y1);
+        let track = Self::track_of(rect);
         let radius = BAR_TRACK_H / 2.0;
         scene.fill(
             Fill::NonZero,
@@ -774,6 +933,57 @@ impl BarGauge {
                 &RoundedRect::from_rect(fill, radius),
             );
         }
+    }
+
+    /// The track a gauge's bar fills: the last [`BAR_TRACK_H`] of `rect`.
+    fn track_of(rect: Rect) -> Rect {
+        Rect::new(rect.x0, rect.y1 - BAR_TRACK_H, rect.x1, rect.y1)
+    }
+
+    /// The label and the value where a gauge draws them in `rect`, elided and placed: the label
+    /// at the line's start, and the value right-aligned at its end with its own column.
+    fn lines_of<'a>(
+        rect: Rect,
+        theme: &Theme,
+        text: &mut TextRenderer,
+        label: &'a str,
+        value: &'a str,
+        label_style: &TextStyle,
+        value_style: &TextStyle,
+    ) -> GaugeLines<'a> {
+        let gap = f64::from(theme.tokens.spacing.s3);
+        let (vw, vh) = if value.is_empty() {
+            (0.0, 0.0)
+        } else {
+            let (w, h) = text.measure_style(value, None, value_style);
+            (f64::from(w), f64::from(h))
+        };
+        let value = (!value.is_empty()).then(|| {
+            let line = Rect::new(rect.x1 - vw, rect.y0, rect.x1, rect.y0 + vh);
+            (GaugeText::Borrowed(value), line)
+        });
+        let label = (!label.is_empty()).then(|| {
+            let room = if vw > 0.0 {
+                (rect.width() - vw - gap).max(0.0)
+            } else {
+                rect.width()
+            };
+            let (lw, lh) = text.measure_style(label, None, label_style);
+            let (shown, w) = if f64::from(lw) > room {
+                let shown = text.elide_to_width_style(
+                    label,
+                    tilo_ui_base::num::f32_of_f64(room),
+                    label_style,
+                );
+                let (w, _) = text.measure_style(&shown, None, label_style);
+                (GaugeText::Owned(shown), f64::from(w))
+            } else {
+                (GaugeText::Borrowed(label), f64::from(lw))
+            };
+            let line = Rect::new(rect.x0, rect.y0, rect.x0 + w, rect.y0 + f64::from(lh));
+            (shown, line)
+        });
+        GaugeLines { label, value }
     }
 
     /// A label-less span gauge: `track` is the full rounded track and the
@@ -820,6 +1030,36 @@ impl BarGauge {
     }
 }
 
+/// Where a [`BarGauge`] draws its label, its value and its track, for a test that reads its shape.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BarParts {
+    pub label: Rect,
+    pub value: Rect,
+    pub track: Rect,
+}
+
+#[cfg(test)]
+impl BarGauge {
+    /// The parts of the gauge as the last frame placed it.
+    pub(crate) fn parts(&self, theme: &Theme, text: &mut TextRenderer) -> BarParts {
+        let lines = Self::lines_of(
+            self.rect,
+            theme,
+            text,
+            &self.label,
+            &self.value,
+            &theme.text(TextRole::Label),
+            &theme.text(TextRole::Caption).numeric(),
+        );
+        BarParts {
+            label: lines.label.map_or(Rect::ZERO, |(_, line)| line),
+            value: lines.value.map_or(Rect::ZERO, |(_, line)| line),
+            track: Self::track_of(self.rect),
+        }
+    }
+}
+
 impl Widget for BarGauge {
     tilo_ui_base::described!();
 
@@ -853,11 +1093,27 @@ impl Widget for BarGauge {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
+        // A reading that stepped eases to where it is going, so a bar that lands a level a key
+        // pressed moves between them as a reading does rather than jumping.
+        if !self.drawn.target().total_cmp(&f64::from(self.frac)).is_eq() {
+            self.drawn.set(
+                f64::from(self.frac),
+                tilo_ui_base::motion::Follow::READING.timing(
+                    tilo_ui_base::motion::Direction::of(
+                        f64::from(self.frac) >= self.drawn.target(),
+                    ),
+                    theme.motion(),
+                    tilo_ui_base::tokens::MotionSource::Pointer,
+                ),
+                tilo_ui_base::motion::frame_now(),
+            );
+        }
         let reading = GaugeReading {
-            frac: self.frac,
+            frac: tilo_ui_base::num::f32_of_f64(self.drawn.get(tilo_ui_base::motion::frame_now())),
             color: self.resolve_color(theme),
             label: &self.label,
             value: &self.value,
+            inks: self.inks,
         };
         BarGauge::draw_at(
             &mut PaintCtx::new(scene, transform, text_renderer, theme),
@@ -867,8 +1123,15 @@ impl Widget for BarGauge {
     }
 
     fn needs_redraw(&self) -> bool {
+        // The bar keeps asking for frames while its fill is on its way to the value it shows.
         tilo_ui_base::widget::redraw_or_children(self.dirty, self)
+            || self.drawn.is_moving(tilo_ui_base::motion::frame_now())
     }
+
+    fn needs_animation_frame(&self) -> bool {
+        self.drawn.is_moving(tilo_ui_base::motion::frame_now())
+    }
+
     fn mark_drawn(&mut self) {
         self.dirty = false;
         tilo_ui_base::widget::Widget::mark_children_drawn(self);
@@ -1035,6 +1298,136 @@ mod tests {
             assert_eq!(node.role, tilo_ui_base::a11y::Role::ProgressBar);
             assert_eq!(node.name.as_deref(), Some("CPU"));
             assert_eq!(node.value.as_deref(), Some("42%"));
+        }
+
+        phase a_bars_level_eases_to_the_next_and_turns_from_where_it_is;
+        {
+            fn draw_bar(bar: &mut BarGauge, theme: &Theme) {
+                let mut scene = Scene::new();
+                let mut text = TextRenderer::new();
+                bar.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+                    &mut scene,
+                    Affine::IDENTITY,
+                    &mut text,
+                    theme,
+                    tilo_ui_base::draw::DrawEnv::default(),
+                ));
+            }
+            let theme = Theme::dark();
+            let mut text = TextRenderer::new();
+            let mut bar = BarGauge::new(0.2);
+            tilo_ui_base::widget::layout::lay_out_detached(
+                &mut bar,
+                Rect::new(0.0, 0.0, 300.0, 40.0),
+                &theme,
+                &mut text,
+            )
+            .expect("the bar lays out");
+            let t0 = tilo_ui_base::time::Instant::now();
+            {
+                let _at = tilo_ui_base::motion::pin_frame_at(t0);
+                draw_bar(&mut bar, &theme);
+                assert!(
+                    (bar.filled_at(t0) - 0.2).abs() < 1e-6,
+                    "a bar starts where it is set"
+                );
+            }
+            let pressed = t0
+                .checked_add(tilo_ui_base::time::Duration::from_millis(10))
+                .expect("in range");
+            {
+                let _at = tilo_ui_base::motion::pin_frame_at(pressed);
+                bar.set(0.8, "Volume", "80%");
+                draw_bar(&mut bar, &theme);
+                assert!(bar.needs_animation_frame(), "it moves on a spring");
+            }
+            let early = t0
+                .checked_add(tilo_ui_base::time::Duration::from_millis(40))
+                .expect("in range");
+            let drawn = {
+                let _at = tilo_ui_base::motion::pin_frame_at(early);
+                draw_bar(&mut bar, &theme);
+                let filled = bar.filled_at(early);
+                assert!(filled > 0.2 && filled < 0.8, "it is on its way: {filled}");
+                assert!(bar.needs_redraw(), "a moving fill repaints");
+                filled
+            };
+            let settled = t0
+                .checked_add(tilo_ui_base::time::Duration::from_millis(800))
+                .expect("in range");
+            {
+                let _at = tilo_ui_base::motion::pin_frame_at(settled);
+                draw_bar(&mut bar, &theme);
+                assert!(
+                    (bar.filled_at(settled) - 0.8).abs() < 1e-3,
+                    "it arrives: {}",
+                    bar.filled_at(settled)
+                );
+                assert!(!bar.needs_animation_frame(), "and asks for no more frames");
+            }
+            let before = t0
+                .checked_add(tilo_ui_base::time::Duration::from_millis(810))
+                .expect("in range");
+            {
+                let _at = tilo_ui_base::motion::pin_frame_at(before);
+                bar.set(0.1, "Volume", "10%");
+                draw_bar(&mut bar, &theme);
+                assert!(
+                    bar.filled_at(before) > drawn.max(0.8) - 0.05,
+                    "a reversal turns from where it was drawn: {}",
+                    bar.filled_at(before)
+                );
+            }
+        }
+
+        phase the_gauge_inks_name_the_ink_each_line_takes;
+        {
+            let theme = Theme::dark();
+            assert_eq!(
+                GaugeInk::Primary.colour(&theme),
+                theme.tokens.colors.text_primary
+            );
+            assert_eq!(GaugeInk::Dim.colour(&theme), theme.tokens.colors.text_dim);
+            let standing = GaugeInks::default();
+            assert_eq!(standing.label, GaugeInk::Primary, "today's label");
+            assert_eq!(standing.value, GaugeInk::Dim, "today's value");
+            let readout = GaugeInks::READOUT;
+            assert_eq!(readout.label, GaugeInk::Dim, "the readout's label recedes");
+            assert_eq!(readout.value, GaugeInk::Primary, "its value leads");
+            // A readout's bar is the level it reads, not a status: full volume is not a warning.
+            for level in [0.1_f32, 0.7, 0.95] {
+                assert_eq!(
+                    BarGauge::new(level).with_ink().resolve_color(&theme),
+                    theme.tokens.colors.text_primary,
+                    "an ink-filled bar reads in the primary ink at {level}"
+                );
+            }
+        }
+
+        phase a_long_label_stops_clear_of_the_value;
+        {
+            let theme = Theme::dark();
+            let mut text = TextRenderer::new();
+            let mut bar = BarGauge::new(0.5).with_label(
+                "Studio monitoring headphones over there on the shelf beside the desk",
+                "65%",
+            );
+            tilo_ui_base::widget::layout::lay_out_detached(
+                &mut bar,
+                Rect::new(0.0, 0.0, 180.0, 40.0),
+                &theme,
+                &mut text,
+            )
+            .expect("the bar lays out");
+            let parts = bar.parts(&theme, &mut text);
+            assert!(parts.label.width() > 0.0, "the label keeps its line");
+            assert!(
+                parts.label.x1 <= parts.value.x0,
+                "the label stops clear of the value: {:?} {:?}",
+                parts.label,
+                parts.value
+            );
+            assert_eq!(parts.value.x1, bar.rect.x1, "the value ends at the track's end");
         }
 
         phase a_stepped_value_eases_to_the_next;

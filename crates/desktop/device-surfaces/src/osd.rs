@@ -23,6 +23,11 @@ pub struct Readout {
     pub name: Option<String>,
     /// The glyph the level is about (`speaker`, `headphones`, `display`, `keyboard`).
     pub glyph: Option<String>,
+    /// The chord that asked for it, where a shortcut did.
+    pub chord: Option<String>,
+    /// Where the readout stands on its display: `bottom`, where a glance finds it, or `top` when
+    /// the person is typing along the bottom edge and the pill would cover the line.
+    pub placement: String,
     /// The display whose key changed it, by connector.
     pub display: Option<String>,
 }

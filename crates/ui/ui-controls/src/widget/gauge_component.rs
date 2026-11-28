@@ -147,14 +147,16 @@ impl Described for BarGauge {
             danger,
             compact,
         } = props;
-        self.frac = (value as f32).clamp(0.0, 1.0);
+        self.set(
+            value as f32,
+            label.unwrap_or_default(),
+            readout.unwrap_or_default(),
+        );
         self.fill = if neutral {
             Fillcolor::Neutral
         } else {
             Fillcolor::Threshold(GaugeThresholds::given(warning, danger))
         };
-        self.label = label.unwrap_or_default();
-        self.value = readout.unwrap_or_default();
         self.style.compact_labels = compact;
         self.dirty = true;
         true

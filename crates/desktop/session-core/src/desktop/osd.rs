@@ -142,6 +142,17 @@ pub enum Placement {
     Top,
 }
 
+impl Placement {
+    /// The placement as a reading names it: `bottom` or `top`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Bottom => "bottom",
+            Self::Top => "top",
+        }
+    }
+}
+
 /// The height of the surface a host shows a readout on: the taller pill and its shadow's room, in
 /// whole logical pixels.
 #[must_use]

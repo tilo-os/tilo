@@ -92,9 +92,9 @@ pub mod emoji_glyph;
 pub use {badge::Badge, badge::BadgeContent, badge::BadgeFace, badge::BadgeProps};
 pub mod gauge;
 pub use {
-    gauge::BarGauge, gauge::BarGaugeProps, gauge::GaugeReading, gauge::GaugeStyle,
-    gauge::GaugeThresholds, gauge::ProgressRing, gauge::ProgressRingFace, gauge::ProgressRingProps,
-    gauge::ProgressRingSize, gauge::RingReading,
+    gauge::BarGauge, gauge::BarGaugeProps, gauge::GaugeInk, gauge::GaugeInks, gauge::GaugeReading,
+    gauge::GaugeStyle, gauge::GaugeThresholds, gauge::ProgressRing, gauge::ProgressRingFace,
+    gauge::ProgressRingProps, gauge::ProgressRingSize, gauge::RingReading,
 };
 /// What makes a composite one pressable target: its press, its bound action and the controls it
 /// publishes, for a widget above the toolkit as for the toolkit's own rows and cards.
