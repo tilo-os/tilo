@@ -167,6 +167,17 @@ pub enum ImagerEffect {
     #[effect(job)]
     #[effect(label = "imager-drop-title")]
     ChooseImage,
+    /// Bring a folder of this computer along on the installer, chosen with the system's chooser.
+    #[effect(kind = "outside")]
+    #[effect(job)]
+    BringFolder,
+    /// Set the folders of this computer the installer brings along; none brings nothing.
+    #[effect(kind = "outside")]
+    #[effect(job)]
+    SetBroughtFolders {
+        #[param("Absolute paths of folders on this computer, each brought under its own name")]
+        folders: Vec<tilo_resource::AbsolutePath>,
+    },
     /// Cancel the installer download; what was verified is kept for resume.
     #[effect(kind = "outside", on = InstallerDownload)]
     CancelDownload,
@@ -721,6 +732,62 @@ mod tests {
                 app.effect(&ImagerEffect::CancelDownload).is_err(),
                 "no download runs"
             );
+        }
+
+        phase folders_to_bring_are_chosen_with_the_system_chooser_or_set_by_name;
+        {
+            let home = tempfile::tempdir().unwrap();
+            let folder = |name: &str| {
+                let path = home.path().join(name);
+                std::fs::create_dir_all(&path).unwrap();
+                std::fs::write(path.join("kept.txt"), [7_u8; 1000]).unwrap();
+                path
+            };
+            let (documents, pictures) = (folder("Documents"), folder("Pictures"));
+            let other_pictures = folder("elsewhere/Pictures");
+            let absolute = |paths: &[&std::path::PathBuf]| -> Vec<tilo_resource::AbsolutePath> {
+                paths
+                    .iter()
+                    .map(|path| tilo_resource::AbsolutePath::new((*path).clone()).unwrap())
+                    .collect()
+            };
+            let brought = |app: &mut TestHost| {
+                app.with_widget(|wizard: &mut ImagerApp| wizard.brought_folders_for_test())
+                    .expect("the hosted wizard")
+            };
+            let (services, recorder) = ui::process::ProcessServices::recording();
+            let _host = ui::process::enter(&services);
+            let mut app = crate::app::sample_host();
+
+            // The system's chooser picks one, which joins the folders to bring.
+            recorder.respond_to_pick(ui::portal::PortalOutcome::Opened(documents.clone()));
+            app.effect(&ImagerEffect::BringFolder).unwrap();
+            app.settle();
+            let asked = recorder.pick_requests();
+            assert_eq!(asked[0].title(), "Choose a folder to bring along");
+            assert_eq!(brought(&mut app), [documents.clone()]);
+            // Cancelled, it changes nothing.
+            recorder.respond_to_pick(ui::portal::PortalOutcome::Cancelled);
+            app.effect(&ImagerEffect::BringFolder).unwrap();
+            app.settle();
+            assert_eq!(brought(&mut app), [documents.clone()]);
+
+            // An agent or a script names them; two of one name are refused and the choice kept.
+            app.effect(&ImagerEffect::SetBroughtFolders {
+                folders: absolute(&[&documents, &pictures]),
+            })
+            .unwrap();
+            app.settle();
+            assert_eq!(brought(&mut app), [documents.clone(), pictures.clone()]);
+            let _ = app.effect(&ImagerEffect::SetBroughtFolders {
+                folders: absolute(&[&pictures, &other_pictures]),
+            });
+            app.settle();
+            assert_eq!(brought(&mut app), [documents, pictures]);
+            app.effect(&ImagerEffect::SetBroughtFolders { folders: Vec::new() })
+                .unwrap();
+            app.settle();
+            assert!(brought(&mut app).is_empty());
         }
 
         phase a_drive_rows_write_chooses_that_drive_and_still_needs_its_name;

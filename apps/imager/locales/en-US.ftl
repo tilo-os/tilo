@@ -1350,6 +1350,16 @@ imager-write-setup-ssh-key = Owner SSH public key
 imager-write-setup-device-label = Device name
 imager-write-setup-enroll = Enroll as a new device
 imager-write-setup-enroll-note = The new device becomes one of yours. Your account key stays on this computer.
+imager-bring-section = Bring from this computer
+imager-bring-add = Add a folder…
+imager-bring-none = Folders you add come along on the installer. The new computer offers to bring them over when it first starts, with no network needed.
+imager-bring-remove = Remove
+imager-bring-folder = { $path } · { $size }
+imager-bring-title = Choose a folder to bring along
+imager-bring-choose = Bring along
+imager-bring-chooser-closed = The folder chooser closed without an answer.
+imager-bring-needs-installer = Folders come along only on an installer drive: choose a Tilo release to write.
+imager-bring-no-person = This computer names no home folder for the folders to come from.
 
 ## Where a release runs, and the filesystem it installs
 imager-release-target-arm64 = Generic ARM64
@@ -1437,6 +1447,8 @@ imager-write-plan-export-config = Export headless configuration
 imager-write-plan-set-ssh-key = Set the owner's SSH key
 imager-write-plan-set-wifi-psk = Set Wi-Fi password
 imager-write-plan-status = Show write status
+imager-write-plan-bring-folder = Bring a folder along
+imager-write-plan-set-brought-folders = Set the folders to bring along
 imager-write-plan-write = Erase drive and write image
 
 ## History: what changed in the imager's document

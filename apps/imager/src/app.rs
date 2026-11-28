@@ -74,6 +74,8 @@ pub struct ImagerApp {
     /// The host session's Wi-Fi passphrase: it never enters the document.
     wifi_psk: String,
     ssh_public_key: LocalState<String>,
+    /// The folders of this computer the installer brings along, with the room each takes on it.
+    brought_folders: Vec<(PathBuf, u64)>,
     targets: Vec<TargetDrive>,
     releases: Vec<TiloRelease>,
     selected: Option<usize>,
@@ -141,6 +143,7 @@ impl ImagerApp {
             profile: InstallProfile::default(),
             wifi_psk: String::new(),
             ssh_public_key: LocalState::new(String::new()),
+            brought_folders: Vec::new(),
             progress: Progress::default(),
             ejected: false,
             status: String::new(),
@@ -222,6 +225,89 @@ impl ImagerApp {
 
     fn offers_write_setup(&self) -> bool {
         self.source.is_some()
+    }
+
+    /// Whether the drive being written can bring folders along: an installer drive, which the
+    /// new computer's first start reads them from.
+    fn brings_folders(&self) -> bool {
+        self.action == Action::Flash
+            && self
+                .source
+                .as_ref()
+                .is_some_and(|source| self.source_is_official(source))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn brought_folders_for_test(&self) -> Vec<PathBuf> {
+        self.brought_folders
+            .iter()
+            .map(|(folder, _)| folder.clone())
+            .collect()
+    }
+
+    /// Bring `folders` along, each sized: refused, keeping what was chosen, when one of them may
+    /// not be brought.
+    fn set_brought_folders(&mut self, folders: Vec<(PathBuf, u64)>) -> EffectAnswer {
+        let paths: Vec<PathBuf> = folders.iter().map(|(folder, _)| folder.clone()).collect();
+        crate::handoff::check_brought_folders(&paths)?;
+        self.brought_folders = folders;
+        self.dirty = true;
+        Ok(Effected::done())
+    }
+
+    /// Stage the chosen folders to be brought along into the handoff `stage`, making one when
+    /// nothing else was handed off: the stage, or why the folders cannot come along.
+    fn stage_brought_folders(
+        &self,
+        stage: Option<PathBuf>,
+        installer: bool,
+    ) -> Result<Option<PathBuf>, String> {
+        if self.brought_folders.is_empty() {
+            return Ok(stage);
+        }
+        let refuse = |stage: Option<PathBuf>, why: String| {
+            if let Some(stage) = stage {
+                let _ = std::fs::remove_dir_all(stage);
+            }
+            Err(why)
+        };
+        if !installer || self.action != Action::Flash {
+            return refuse(
+                stage,
+                crate::setup::strings::t("imager-bring-needs-installer"),
+            );
+        }
+        let Some(person) = crate::handoff::this_person() else {
+            return refuse(stage, crate::setup::strings::t("imager-bring-no-person"));
+        };
+        let root = match stage {
+            Some(root) => root,
+            None => crate::handoff::prepare_handoff_root()?,
+        };
+        let folders = self.brought_folders_paths();
+        match crate::handoff::stage_brought_folders(
+            &root,
+            crate::handoff::this_system(),
+            &person,
+            &folders,
+        ) {
+            Ok(()) => Ok(Some(root)),
+            Err(why) => refuse(Some(root), why),
+        }
+    }
+
+    fn brought_folders_paths(&self) -> Vec<PathBuf> {
+        self.brought_folders
+            .iter()
+            .map(|(folder, _)| folder.clone())
+            .collect()
+    }
+
+    fn folder_request() -> PickRequest {
+        PickRequest::directory(
+            &crate::setup::strings::t("imager-bring-title"),
+            &crate::setup::strings::t("imager-bring-choose"),
+        )
     }
 
     #[cfg(test)]
@@ -359,6 +445,13 @@ impl ImagerApp {
                 self.selected = Some(0);
                 self.step = Step::Confirm;
                 self.wifi_psk = "correct horse battery".into();
+                self.brought_folders = vec![
+                    (PathBuf::from("/home/ada/Documents"), 2_400_000_000),
+                    (
+                        PathBuf::from("/home/ada/Pictures/Holidays 2025"),
+                        18_300_000_000,
+                    ),
+                ];
             }
             "progress" => {
                 self.selected = Some(0);
@@ -411,13 +504,19 @@ impl ImagerApp {
         if source.size == 0 {
             return None;
         }
-        // An official image also carries the install profile block at the drive's tail.
+        // An official image also carries the install profile block at the drive's tail, and an
+        // installer drive the folders it brings along.
         let profile = if self.source_is_official(source) {
             crate::backend::media_model::PROFILE_BLOCK_SIZE as u64
         } else {
             0
         };
-        source.size.checked_add(profile)
+        let brought = if self.brings_folders() {
+            crate::handoff::brought_room(self.brought_folders.iter().map(|(_, size)| size).sum())
+        } else {
+            0
+        };
+        source.size.checked_add(profile)?.checked_add(brought)
     }
     fn capacity_message(&self, drive: &TargetDrive) -> String {
         use crate::setup::strings::{t, t_args};
@@ -1064,6 +1163,12 @@ impl ImagerApp {
                 }),
             )));
         }
+        if self.brings_folders() {
+            body = body.push(layout::form_block(crate::write_setup::brought_form(
+                &self.brought_folders,
+                &self.port.presses(),
+            )));
+        }
         let (warning, consequence) = self.confirm_warning();
         let consequence = if self.writer().is_available() || self.shot_confirmation_ready {
             consequence
@@ -1629,6 +1734,7 @@ impl ImagerApp {
             )?
             .map(|stage| stage.root)
         };
+        let handoff_stage = self.stage_brought_folders(handoff_stage, src.installable)?;
         let src_size = src.size;
         let req = self.write_request(src, tgt.clone(), handoff_stage.clone())?;
         let (start, rx, control) = spawn_job(req, confirmation, self.writer());
@@ -2108,6 +2214,38 @@ impl ImagerApp {
 
                 self.dirty = true;
                 Ok(Effected::done())
+            }
+            ImagerEffect::BringFolder => {
+                self.dirty = true;
+                let chosen = Self::folder_request().send();
+                Ok(cx.thread(
+                    move |_| match chosen.recv() {
+                        Ok(ui::portal::PortalOutcome::Opened(folder)) => {
+                            crate::handoff::brought_sizes(&[folder]).map(Some)
+                        }
+                        Ok(ui::portal::PortalOutcome::Cancelled) => Ok(None),
+                        Ok(ui::portal::PortalOutcome::Failed(reason)) => Err(reason),
+                        Err(_) => Err(crate::setup::strings::t("imager-bring-chooser-closed")),
+                    },
+                    |app: &mut Self, sized, _| {
+                        let Some(sized) = sized? else {
+                            return Ok(Effected::done());
+                        };
+                        let mut folders = app.brought_folders.clone();
+                        folders.extend(sized);
+                        app.set_brought_folders(folders)
+                    },
+                ))
+            }
+            ImagerEffect::SetBroughtFolders { folders } => {
+                let folders: Vec<PathBuf> = folders
+                    .iter()
+                    .map(|folder| folder.as_path().to_path_buf())
+                    .collect();
+                Ok(cx.thread(
+                    move |_| crate::handoff::brought_sizes(&folders),
+                    |app: &mut Self, sized, _| app.set_brought_folders(sized?),
+                ))
             }
             ImagerEffect::SetSshKey { value } => {
                 crate::handoff::validate_bringup_ssh_key(&value)?;

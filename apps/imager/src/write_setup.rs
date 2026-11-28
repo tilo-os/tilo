@@ -1,7 +1,9 @@
 //! The setup collected on the Confirm step and written with the image.
 
+use std::path::PathBuf;
 use tilo_ui_base::local_state::LocalState;
-use ui::widget::{Field, Form, FormSection, TextInput, TextInputKind, Toggle};
+
+use ui::widget::{Button, Field, Form, FormSection, Text, TextInput, TextInputKind, Toggle};
 
 use crate::hosting::{Presses, Store};
 use crate::model::InstallProfile;
@@ -151,6 +153,52 @@ pub(crate) fn form(
                 .with_help(crate::resource::CATALOG.t(ENROLL_NOTE)),
             ),
     )
+}
+
+/// The folders of this computer the installer brings along: each by its name, where it is and
+/// how much it takes, with its removal, and an "Add a folder" that opens the system's chooser.
+pub(crate) fn brought_form(folders: &[(PathBuf, u64)], presses: &Presses<ImagerEffect>) -> Form {
+    let catalog = &crate::resource::CATALOG;
+    let add = Button::new("imager.bring.add", &catalog.t("imager-bring-add"))
+        .on_click(presses.on(ImagerEffect::BringFolder));
+    let mut section = FormSection::with_action(catalog.t("imager-bring-section"), Box::new(add));
+    if folders.is_empty() {
+        section = section.field(Field::unlabeled(Box::new(
+            Text::new(&catalog.t("imager-bring-none")).dimmed(),
+        )));
+    }
+    for (index, (folder, size)) in folders.iter().enumerate() {
+        let name = folder
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let kept: Vec<tilo_resource::AbsolutePath> = folders
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+            .filter_map(|(_, (folder, _))| tilo_resource::AbsolutePath::new(folder.clone()).ok())
+            .collect();
+        let remove = Button::new(
+            &format!("imager.bring.remove.{index}"),
+            &catalog.t("imager-bring-remove"),
+        )
+        .on_click(presses.on(ImagerEffect::SetBroughtFolders { folders: kept }));
+        section = section.field(
+            Field::custom(name, Box::new(remove)).with_help(catalog.t_args(
+                "imager-bring-folder",
+                &[
+                    (
+                        "path",
+                        tilo_ui_base::i18n::ArgValue::from(folder.display().to_string()),
+                    ),
+                    (
+                        "size",
+                        tilo_ui_base::i18n::ArgValue::from(crate::model::fmt_size(*size)),
+                    ),
+                ],
+            )),
+        );
+    }
+    Form::new().section(section)
 }
 
 #[cfg(test)]

@@ -1067,6 +1067,16 @@ imager-write-setup-ssh-key = Öffentlicher SSH-Schlüssel der Eigentümerin
 imager-write-setup-device-label = Gerätename
 imager-write-setup-enroll = Als neues Gerät aufnehmen
 imager-write-setup-enroll-note = Das neue Gerät wird eines deiner Geräte. Dein Kontoschlüssel bleibt auf diesem Computer.
+imager-bring-section = Von diesem Computer mitnehmen
+imager-bring-add = Ordner hinzufügen…
+imager-bring-none = Ordner, die du hinzufügst, kommen mit auf den Installer. Der neue Computer bietet beim ersten Start an, sie zu übernehmen, auch ohne Netzwerk.
+imager-bring-remove = Entfernen
+imager-bring-folder = { $path } · { $size }
+imager-bring-title = Ordner zum Mitnehmen wählen
+imager-bring-choose = Mitnehmen
+imager-bring-chooser-closed = Die Ordnerauswahl wurde ohne Antwort geschlossen.
+imager-bring-needs-installer = Ordner kommen nur auf einem Installer-Laufwerk mit: wähle eine Tilo-Version zum Schreiben.
+imager-bring-no-person = Dieser Computer nennt keinen Benutzerordner, aus dem die Ordner kommen.
 
 ## Where a release runs, and the filesystem it installs
 imager-release-target-arm64 = Generisch ARM64
@@ -1154,6 +1164,8 @@ imager-write-plan-export-config = Konfiguration für den Betrieb ohne Bildschirm
 imager-write-plan-set-ssh-key = SSH-Schlüssel des Besitzers festlegen
 imager-write-plan-set-wifi-psk = WLAN-Passwort festlegen
 imager-write-plan-status = Schreibstatus anzeigen
+imager-write-plan-bring-folder = Einen Ordner mitnehmen
+imager-write-plan-set-brought-folders = Die mitzunehmenden Ordner festlegen
 imager-write-plan-write = Laufwerk löschen und Abbild schreiben
 
 ## History: what changed in the imager's document

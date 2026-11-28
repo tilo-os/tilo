@@ -182,25 +182,10 @@ pub fn stage_brought_folders(
     if !home_file_name_is_safe(person) {
         return Err(format!("{person:?} is not a plain account name"));
     }
-    let mut names = std::collections::BTreeSet::new();
+    check_brought_folders(folders)?;
     let mut listed = String::new();
     for folder in folders {
-        let name = folder
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.is_empty() && !name.starts_with('.'))
-            .ok_or_else(|| format!("{} has no plain folder name", folder.display()))?;
-        if !folder.is_dir() {
-            return Err(format!("{} is not a folder", folder.display()));
-        }
-        if !names.insert(name.to_owned()) {
-            return Err(format!("Two folders are called {name}: bring one of them"));
-        }
-        let path = folder
-            .to_str()
-            .filter(|path| !path.contains('\n'))
-            .ok_or_else(|| format!("{} has no plain path", folder.display()))?;
-        listed.push_str(path);
+        listed.push_str(&folder.to_string_lossy());
         listed.push('\n');
     }
     let dir = root.join(BROUGHT_STAGE);
@@ -214,6 +199,101 @@ pub fn stage_brought_folders(
     }
     Ok(())
 }
+
+/// Refuse `folders` unless each is a folder with a plain name and path, and no two share a name:
+/// each lands in the new account's home under its own name.
+///
+/// # Errors
+/// Says which folder is refused, and why.
+pub fn check_brought_folders(folders: &[PathBuf]) -> Result<(), String> {
+    let mut names = std::collections::BTreeSet::new();
+    for folder in folders {
+        let name = folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty() && !name.starts_with('.'))
+            .ok_or_else(|| format!("{} has no plain folder name", folder.display()))?;
+        if !folder.is_dir() {
+            return Err(format!("{} is not a folder", folder.display()));
+        }
+        if !names.insert(name.to_owned()) {
+            return Err(format!("Two folders are called {name}: bring one of them"));
+        }
+        if folder.to_str().is_none_or(|path| path.contains('\n')) {
+            return Err(format!("{} has no plain path", folder.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Each of `folders` with how much of the installer drive it takes once streamed: its files and
+/// folders as the stream holds them, links left out. Refused as [`check_brought_folders`] refuses.
+///
+/// # Errors
+/// As [`check_brought_folders`], and a folder that does not read.
+pub fn brought_sizes(folders: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>, String> {
+    fn walk(dir: &Path) -> io::Result<u64> {
+        let mut size = TAR_BLOCK;
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if meta.is_dir() {
+                size += walk(&entry.path())?;
+            } else if meta.is_file() {
+                size += TAR_BLOCK + meta.len().div_ceil(TAR_BLOCK) * TAR_BLOCK;
+            }
+        }
+        Ok(size)
+    }
+    check_brought_folders(folders)?;
+    folders
+        .iter()
+        .map(|folder| {
+            walk(folder)
+                .map(|size| (folder.clone(), size))
+                .map_err(|error| format!("{} does not read: {error}", folder.display()))
+        })
+        .collect()
+}
+
+/// What a drive needs beside the image for brought folders of `size` in all: the stream, the gap
+/// that puts it on a boundary and the room of its note.
+#[must_use]
+pub fn brought_room(size: u64) -> u64 {
+    if size == 0 {
+        return 0;
+    }
+    // Beside the folders, the stream holds the file naming their system, the folders above
+    // them and its end.
+    size + BROUGHT_ALIGN + BROUGHT_NOTE_ROOM + 8 * TAR_BLOCK
+}
+
+/// The system this computer runs, as the new computer's migration names the one folders come from.
+#[must_use]
+pub fn this_system() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Windows"
+    } else if cfg!(target_os = "macos") {
+        "macOS"
+    } else {
+        "Linux"
+    }
+}
+
+/// The account name of the person this Imager runs for: the name of their home folder, which
+/// brought folders sit under as they did here.
+#[must_use]
+pub fn this_person() -> Option<String> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .find_map(|home| home.file_name()?.to_str().map(str::to_owned))
+        .filter(|name| home_file_name_is_safe(name))
+}
+
+/// One block of the tar stream: every header, and the unit a file's content is padded to.
+const TAR_BLOCK: u64 = 512;
 
 /// What a stage brings along, as [`stage_brought_folders`] staged it.
 struct Brought {
@@ -486,7 +566,7 @@ fn bringup_ssh_key_line(text: &str) -> Result<String, String> {
     Ok(format!("{kind} {blob}\n"))
 }
 
-fn prepare_handoff_root() -> Result<PathBuf, String> {
+pub(crate) fn prepare_handoff_root() -> Result<PathBuf, String> {
     let dir = tempfile::Builder::new()
         .prefix("tilo-imager-handoff-")
         .tempdir()
@@ -968,7 +1048,7 @@ mod brought_tests {
         fs::write(documents.join("notes.txt"), b"notes").unwrap();
         std::os::unix::fs::symlink("/etc/passwd", documents.join("passwd")).unwrap();
         let stage = tempfile::tempdir().unwrap();
-        stage_brought_folders(stage.path(), "Windows", "ada", &[documents]).unwrap();
+        stage_brought_folders(stage.path(), "Windows", "ada", &[documents.clone()]).unwrap();
         let drive = tempfile::tempdir().unwrap();
         let image_len = 3 << 20;
         let device_len = 64 << 20;
@@ -988,6 +1068,16 @@ mod brought_tests {
         let bytes = fs::read(&device).unwrap();
         let stream = &bytes[usize::try_from(at).unwrap()..usize::try_from(at + length).unwrap()];
         assert_eq!(hex::encode(Sha256::digest(stream)), digest);
+        // The room the Imager asks of a drive for them, before it writes, holds what was written.
+        let sized: u64 = brought_sizes(&[documents])
+            .unwrap()
+            .iter()
+            .map(|(_, size)| size)
+            .sum();
+        assert!(
+            brought_room(sized) >= length + BROUGHT_NOTE_ROOM,
+            "{sized} asked for a stream of {length}"
+        );
         let mut archive = tar::Archive::new(stream);
         let mut found = std::collections::BTreeMap::new();
         for entry in archive.entries().unwrap() {
