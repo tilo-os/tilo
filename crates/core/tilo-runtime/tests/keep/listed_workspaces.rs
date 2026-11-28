@@ -61,12 +61,7 @@ async fn start_at(
             ..ServerConfig::default()
         },
         state.to_path_buf(),
-        tilo_runtime::device::keep::server::ServerIdentity {
-            user_public_key: alice.user_pk,
-            device_signing_key: host.sk.clone(),
-            device_cert: host.cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        crate::keep::common::server_identity(alice, host),
     )
     .await
     .unwrap()

@@ -21,12 +21,12 @@ use automerge::{ROOT, transaction::Transactable as _};
 use tilo_actions::remote::ActionCallError;
 use tilo_peer_state::members::MembershipOpCommand;
 use tilo_peer_state::workspace::GovernanceRow;
-use tilo_runtime::device::keep::server::{KeptServer, ServerIdentity};
+use tilo_runtime::device::keep::server::KeptServer;
 use tilo_server_protocol::WorkSetting;
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::config::ServerConfig;
 use tilo_server_protocol::web::{PageHost, PageHostAddress};
-use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_user_identity::DeviceCapabilities;
 use tilo_workspace_service::own_device::{Device, Opened, open_in};
 use tilo_workspace_service::workspaces::OwnWorkspaceOffer;
 use tilo_workspace_service::workspaces::Workspaces;
@@ -120,12 +120,7 @@ async fn site_server(site: &str) -> (Site, TestDevice) {
             ..ServerConfig::loopback()
         },
         state.path().to_path_buf(),
-        ServerIdentity {
-            user_public_key: root.user_pk,
-            device_signing_key: device.sk.clone(),
-            device_cert: device.cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        crate::keep::common::server_identity(&root, &device),
     )
     .await
     .unwrap_or_else(|error| panic!("{site}'s server starts: {error}"));

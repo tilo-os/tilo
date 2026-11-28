@@ -33,7 +33,7 @@ use tilo_runtime::device::keep::server::{KeptServer, Server, ServerIdentity};
 use tilo_server_protocol::WorkSetting;
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::config::ServerConfig;
-use tilo_server_protocol::policy::TrustPolicy;
+use tilo_workspace_service::app_serving::AppActionServer;
 use tilo_workspace_service::service::{ServiceConfig, ServiceIdentity, WorkspaceService};
 use tilo_workspace_service::workspaces::fixtures::TestHost;
 use tilo_workspace_service::workspaces::{IssueInvitationRequest, IssuedInvitation, Workspaces};
@@ -169,48 +169,30 @@ pub struct TestServer {
     tmp: TempDir,
 }
 
+/// A host a keep test starts: whose it is, the device it starts as, the workspaces it keeps and
+/// their members, and the app server it serves apps through when a test hosts apps.
+pub struct ServerOptions<'a> {
+    pub user: &'a TestUser,
+    pub device: &'a TestDevice,
+    pub workspaces: &'a [WorkspaceId],
+    pub members: &'a [&'a TestDevice],
+    pub app_server: Option<Arc<dyn AppActionServer>>,
+}
+
 pub async fn spawn_server(
     user: &TestUser,
     server_dev: TestDevice,
     workspaces: &[WorkspaceId],
     members: &[&TestDevice],
 ) -> TestServer {
-    let tmp = tempfile::tempdir().unwrap();
-    let state_root = tmp.path().to_path_buf();
-    let server = Box::pin(spawn_server_on(
-        &state_root,
+    let options = ServerOptions {
         user,
-        server_dev,
+        device: &server_dev,
         workspaces,
         members,
-    ))
-    .await;
-    TestServer {
-        server,
-        state_root,
-        tmp,
-    }
-}
-
-/// Start a server bound to `workspaces` (all pinned) with `members`,
-/// persisting to a caller-owned `state_root`. Unlike [`spawn_server`]
-/// the caller keeps the directory alive, so it can drop the returned
-/// `Relay` and call this again on the same `state_root` to model a
-/// host that restarts — the on-disk pending queues + iroh secret
-/// survive the restart. The server device cert is minted fresh on
-/// each call (only its *user* identity must be stable), mirroring a
-/// host that re-enrols a device key on reinstall.
-pub async fn spawn_server_on(
-    state_root: &std::path::Path,
-    user: &TestUser,
-    server_dev: TestDevice,
-    workspaces: &[WorkspaceId],
-    members: &[&TestDevice],
-) -> KeptServer {
-    Box::pin(spawn_server_with(
-        state_root, user, server_dev, workspaces, members, None,
-    ))
-    .await
+        app_server: None,
+    };
+    Box::pin(spawn_host(options)).await
 }
 
 /// [`spawn_server`] for a host that serves apps through `server` and asks to
@@ -220,19 +202,46 @@ pub async fn spawn_server_serving_apps(
     server_dev: TestDevice,
     workspaces: &[WorkspaceId],
     members: &[&TestDevice],
-    server: std::sync::Arc<dyn tilo_workspace_service::app_serving::AppActionServer>,
+    server: Arc<dyn AppActionServer>,
 ) -> TestServer {
-    let tmp = tempfile::tempdir().unwrap();
-    let state_root = tmp.path().to_path_buf();
-    let server = Box::pin(spawn_server_with(
-        &state_root,
+    let options = ServerOptions {
         user,
-        server_dev,
+        device: &server_dev,
         workspaces,
         members,
-        Some(server),
-    ))
-    .await;
+        app_server: Some(server),
+    };
+    Box::pin(spawn_host(options)).await
+}
+
+/// Start a server bound to `options`'s workspaces (all pinned) with their members, persisting to
+/// a caller-owned `state_root`. Unlike [`spawn_server`] the caller keeps the directory alive, so
+/// it can stop the server and call this again on the same root to model a host that restarts:
+/// the changes on disk and the iroh secret survive the restart. The server device cert is minted
+/// fresh on each call (only its *user* identity must be stable), mirroring a host that re-enrols
+/// a device key on reinstall.
+pub async fn spawn_server_on(
+    state_root: &std::path::Path,
+    user: &TestUser,
+    server_dev: TestDevice,
+    workspaces: &[WorkspaceId],
+    members: &[&TestDevice],
+) -> KeptServer {
+    let options = ServerOptions {
+        user,
+        device: &server_dev,
+        workspaces,
+        members,
+        app_server: None,
+    };
+    Box::pin(start_host(state_root.to_path_buf(), options)).await
+}
+
+/// [`spawn_server`], over a state root of its own that lives as long as its [`TestServer`].
+async fn spawn_host(options: ServerOptions<'_>) -> TestServer {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = tmp.path().to_path_buf();
+    let server = start_host(state_root.clone(), options).await;
     TestServer {
         server,
         state_root,
@@ -240,14 +249,8 @@ pub async fn spawn_server_serving_apps(
     }
 }
 
-async fn spawn_server_with(
-    state_root: &std::path::Path,
-    user: &TestUser,
-    server_dev: TestDevice,
-    workspaces: &[WorkspaceId],
-    members: &[&TestDevice],
-    server: Option<std::sync::Arc<dyn tilo_workspace_service::app_serving::AppActionServer>>,
-) -> KeptServer {
+/// Start the host `options` describes over `state_root`, keeping its workspaces.
+async fn start_host(state_root: PathBuf, options: ServerOptions<'_>) -> KeptServer {
     if std::env::var_os("TILO_SERVER_CORRELATED_DIAGNOSTICS").is_some() {
         let _ = tracing_subscriber::fmt()
             .with_ansi(false)
@@ -257,18 +260,13 @@ async fn spawn_server_with(
             .try_init();
     }
     let mut cfg = ServerConfig::loopback();
-    let identity = ServerIdentity {
-        user_public_key: user.user_pk,
-        device_signing_key: server_dev.sk.clone(),
-        device_cert: server_dev.cert.clone(),
-        revocations: RevocationList::new(),
-    };
-    cfg.app_serving = server.is_some();
-    let server = start_server_serving(cfg, state_root.to_path_buf(), identity, server)
+    cfg.app_serving = options.app_server.is_some();
+    let identity = server_identity(options.user, options.device);
+    let server = start_server_serving(cfg, state_root, identity, options.app_server)
         .await
         .unwrap();
-    for id in workspaces {
-        hold_workspace(&server, *id, members).await;
+    for id in options.workspaces {
+        hold_workspace(&server, *id, options.members).await;
     }
     server
 }
@@ -301,11 +299,11 @@ pub fn start_server(
 /// # Errors
 ///
 /// As [`KeptServer::start`].
-pub fn start_server_serving(
+fn start_server_serving(
     cfg: ServerConfig,
     state_root: std::path::PathBuf,
     identity: ServerIdentity,
-    server: Option<std::sync::Arc<dyn tilo_workspace_service::app_serving::AppActionServer>>,
+    server: Option<Arc<dyn AppActionServer>>,
 ) -> std::pin::Pin<
     Box<
         dyn std::future::Future<
@@ -322,6 +320,18 @@ pub fn start_server_serving(
         )
         .await
     })
+}
+
+/// `device`'s identity as a host of `user`'s: the key it signs what it serves with and the
+/// certificate it shows, with no revocations (a test that starts from a revocation log passes
+/// its own).
+pub fn server_identity(user: &TestUser, device: &TestDevice) -> ServerIdentity {
+    ServerIdentity {
+        user_public_key: user.user_pk,
+        device_signing_key: device.sk.clone(),
+        device_cert: device.cert.clone(),
+        revocations: RevocationList::new(),
+    }
 }
 
 /// The devices `workspace`'s signed member list has, as `server` holds it now: none when it
@@ -363,58 +373,6 @@ pub async fn hold_workspace(server: &Server, workspace: WorkspaceId, members: &[
             .enter(&workspace, (&member.cert, &member.sk))
             .await
             .expect("a device of the person lists itself in the workspace");
-    }
-}
-
-/// [`spawn_server`] on a server whose handshake admits `others`' people too,
-/// as a hosted one's operator allow-list does: its workspaces are still made
-/// by its own person, and others join them as members.
-pub async fn spawn_server_admitting(
-    user: &TestUser,
-    server_dev: &TestDevice,
-    others: &[&TestUser],
-    workspaces: &[WorkspaceId],
-    members: &[&TestDevice],
-) -> TestServer {
-    Box::pin(spawn_server_admitting_with(
-        user, server_dev, others, workspaces, members, None,
-    ))
-    .await
-}
-
-/// [`spawn_server_admitting`] for a server that serves apps through `server`.
-pub async fn spawn_server_admitting_with(
-    user: &TestUser,
-    server_dev: &TestDevice,
-    others: &[&TestUser],
-    workspaces: &[WorkspaceId],
-    members: &[&TestDevice],
-    server: Option<std::sync::Arc<dyn tilo_workspace_service::app_serving::AppActionServer>>,
-) -> TestServer {
-    let tmp = tempfile::tempdir().unwrap();
-    let state_root = tmp.path().to_path_buf();
-    let mut users = vec![hex::encode(user.user_pk)];
-    users.extend(others.iter().map(|other| hex::encode(other.user_pk)));
-    let cfg = ServerConfig {
-        trust_policy: TrustPolicy::AllowList { users },
-        ..Default::default()
-    };
-    let identity = ServerIdentity {
-        user_public_key: user.user_pk,
-        device_signing_key: server_dev.sk.clone(),
-        device_cert: server_dev.cert.clone(),
-        revocations: RevocationList::new(),
-    };
-    let server = start_server_serving(cfg, state_root.clone(), identity, server)
-        .await
-        .unwrap();
-    for id in workspaces {
-        hold_workspace(&server, *id, members).await;
-    }
-    TestServer {
-        server,
-        state_root,
-        tmp,
     }
 }
 

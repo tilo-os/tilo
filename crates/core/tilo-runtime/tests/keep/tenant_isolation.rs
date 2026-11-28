@@ -32,7 +32,7 @@ use tilo_actions::{ActionAddress, InvocationId};
 use tilo_peer_state::join::Role;
 use tilo_runtime::device::keep::server::{KeptServer, Server};
 use tilo_server_protocol::config::ServerConfig;
-use tilo_user_identity::{AgentScope, DeviceCapabilities, RevocationList};
+use tilo_user_identity::{AgentScope, DeviceCapabilities};
 use tilo_workspace_service::workspaces::{
     CREATE_WORKSPACE, ENTER_WORKSPACE, HOST_ACTIONS_PROVIDER, HOST_WORKSPACES_RESOURCE,
     IssueInvitationRequest, IssuedInvitation, LIST_WORKSPACES, WorkspaceSummary, Workspaces,
@@ -256,12 +256,7 @@ impl TwoTenants {
         let server = crate::keep::common::start_server(
             ServerConfig::loopback(),
             state.path().to_path_buf(),
-            tilo_runtime::device::keep::server::ServerIdentity {
-                user_public_key: provider.user_pk,
-                device_signing_key: host.sk.clone(),
-                device_cert: host.cert.clone(),
-                revocations: RevocationList::new(),
-            },
+            crate::keep::common::server_identity(&provider, &host),
         )
         .await
         .unwrap();

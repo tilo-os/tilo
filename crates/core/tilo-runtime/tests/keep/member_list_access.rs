@@ -14,7 +14,7 @@ use std::time::Duration;
 use tilo_peer_state::direct::Kept;
 use tilo_peer_state::join::Role;
 use tilo_server_protocol::config::ServerConfig;
-use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_user_identity::DeviceCapabilities;
 
 use crate::keep::common::{
     KEYS, Linked, RECORDS_APP as APP, TestUser, copy_says, hold_workspace, invitation, opened,
@@ -65,17 +65,10 @@ async fn member_list_access_removes_a_live_person_without_widening_other_workspa
     let bob_key = bob_device.device_pubkey();
     let charlie_key = charlie_device.device_pubkey();
     let state = tempfile::tempdir().unwrap();
-    let server_cert = server_dev.cert.clone();
-    let server_key = server_dev.sk.clone();
     let server = crate::keep::common::start_server(
         ServerConfig::loopback(),
         state.path().to_path_buf(),
-        tilo_runtime::device::keep::server::ServerIdentity {
-            user_public_key: provider.user_pk,
-            device_signing_key: server_key.clone(),
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        crate::keep::common::server_identity(&provider, &server_dev),
     )
     .await
     .unwrap();
@@ -240,12 +233,7 @@ async fn member_list_access_removes_a_live_person_without_widening_other_workspa
     let restarted = crate::keep::common::start_server(
         ServerConfig::loopback(),
         state.path().to_path_buf(),
-        tilo_runtime::device::keep::server::ServerIdentity {
-            user_public_key: provider.user_pk,
-            device_signing_key: server_key,
-            device_cert: server_cert,
-            revocations: RevocationList::new(),
-        },
+        crate::keep::common::server_identity(&provider, &server_dev),
     )
     .await
     .unwrap();

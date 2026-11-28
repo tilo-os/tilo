@@ -6,11 +6,10 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use tilo_runtime::device::keep::server::ServerIdentity;
 use tilo_server_protocol::config::ServerConfig;
-use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_user_identity::DeviceCapabilities;
 
-use crate::keep::common::{TestDevice, TestUser, start_server};
+use crate::keep::common::{TestDevice, TestUser, server_identity, start_server};
 
 /// How long a server that is no longer running may keep its address.
 const RELEASED: Duration = Duration::from_secs(2);
@@ -51,12 +50,7 @@ async fn a_server() -> (
             ..ServerConfig::default()
         },
         state.path().to_path_buf(),
-        ServerIdentity {
-            user_public_key: user.user_pk,
-            device_signing_key: host.sk.clone(),
-            device_cert: host.cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        server_identity(&user, &host),
     )
     .await
     .expect("the server starts");

@@ -8,13 +8,12 @@
     clippy::too_many_lines,
     reason = "each test spells out one end-to-end scenario"
 )]
-use crate::keep::common::{Linked, TestUser, hold_workspace};
+use crate::keep::common::{Linked, TestUser, hold_workspace, server_identity};
 use automerge::{ROOT, transaction::Transactable as _};
 use std::net::Ipv4Addr;
 use tilo_runtime::device::keep::server::KeptServer;
-use tilo_runtime::device::keep::server::ServerIdentity;
 use tilo_server_protocol::config::ServerConfig;
-use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_user_identity::DeviceCapabilities;
 
 /// The app and record a member writes through its link in these tests.
 const APP: &str = "test.app";
@@ -39,12 +38,7 @@ async fn certified_devices_use_only_the_injected_packet_relay() {
         packet_relay: Some((Ipv4Addr::LOCALHOST, 0).into()),
         ..Default::default()
     };
-    let identity = ServerIdentity {
-        user_public_key: user.user_pk,
-        device_signing_key: host.sk.clone(),
-        device_cert: host.cert.clone(),
-        revocations: RevocationList::new(),
-    };
+    let identity = server_identity(&user, &host);
     let server = KeptServer::start(config, tmp.path().to_owned(), identity)
         .await
         .unwrap();

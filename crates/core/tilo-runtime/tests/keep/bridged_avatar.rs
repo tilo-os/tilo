@@ -11,7 +11,7 @@ use neighbour_wire::NeighbourMsg;
 use tilo_peer_state::peer_handle;
 use tilo_runtime::device::keep::server::Server;
 use tilo_server_protocol::config::ServerConfig;
-use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_user_identity::DeviceCapabilities;
 use tilo_workspace_service::workspaces::WorkspaceSummary;
 use tilo_workspace_service::workspaces::fixtures::{
     declare_naming_kind, names_content, write_store,
@@ -48,12 +48,7 @@ async fn a_member_fetches_a_bridged_avatar_from_the_workspace_host() {
     let server = start_server(
         ServerConfig::loopback(),
         state.path().to_path_buf(),
-        tilo_runtime::device::keep::server::ServerIdentity {
-            user_public_key: alice.user_pk,
-            device_signing_key: host.sk.clone(),
-            device_cert: host.cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        crate::keep::common::server_identity(&alice, &host),
     )
     .await
     .unwrap();

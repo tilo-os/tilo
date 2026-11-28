@@ -12,10 +12,11 @@ use tilo_peer_state::join::Role;
 use tilo_runtime::device::keep::server::KeptServer;
 use tilo_server_protocol::config::ServerConfig;
 use tilo_server_protocol::policy::TrustPolicy;
-use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_user_identity::DeviceCapabilities;
 
 use crate::keep::common::{
     Linked, TestDevice, TestUser, hold_workspace, invitation, member_devices, redeem,
+    server_identity,
 };
 use tilo_server_protocol::WorkspaceId;
 
@@ -48,12 +49,7 @@ async fn home_host() -> HomeHost {
             ..ServerConfig::default()
         },
         state.path().to_path_buf(),
-        tilo_runtime::device::keep::server::ServerIdentity {
-            user_public_key: owner.user_pk,
-            device_signing_key: server_dev.sk.clone(),
-            device_cert: server_dev.cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        server_identity(&owner, &server_dev),
     )
     .await
     .unwrap();

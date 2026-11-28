@@ -14,24 +14,14 @@ use std::time::Duration;
 
 use automerge::{ROOT, ReadDoc as _, transaction::Transactable as _};
 use tilo_peer_state::{CopyRole, Missing, Shortfall};
-use tilo_runtime::device::keep::server::ServerIdentity;
 use tilo_runtime::device::keep::server::{KeptServer, Server};
 use tilo_server_protocol::config::ServerConfig;
-use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_user_identity::DeviceCapabilities;
 
-use crate::keep::common::{TestDevice, TestUser, start_server};
+use crate::keep::common::{TestDevice, TestUser, server_identity, start_server};
 
 /// The app a record of a kept picture is written in.
 const PHOTOS: &str = "so.tilo.photos";
-
-fn identity(user: &TestUser, device: &TestDevice) -> ServerIdentity {
-    ServerIdentity {
-        user_public_key: user.user_pk,
-        device_signing_key: device.sk.clone(),
-        device_cert: device.cert.clone(),
-        revocations: RevocationList::new(),
-    }
-}
 
 /// A server of `user`'s on `device`, keeping its state under `state`.
 async fn server(
@@ -55,7 +45,7 @@ async fn server(
             ..ServerConfig::default()
         },
         state.to_path_buf(),
-        identity(user, device),
+        server_identity(user, device),
     )
     .await
     .expect("the server starts")
