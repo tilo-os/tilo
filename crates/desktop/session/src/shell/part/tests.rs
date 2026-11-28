@@ -1555,6 +1555,157 @@ fn a_press_off_the_launcher_puts_it_away() {
     );
 }
 
+/// The launcher draws the rows the open search publishes under their kinds: a person reads the
+/// row and presses it, so the search's answer is on the launcher and not only its kinds. It holds
+/// in every style the shell shows, the launcher being the shell's one view over all of them.
+#[test]
+fn the_launcher_draws_the_rows_the_open_search_publishes() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let packages = compiled();
+    for style in ["so.tilo.shell:strips", "so.tilo.shell:frames"] {
+        let (mut part, link) = part_of(
+            &packages,
+            super::tests_support::Staged::from(reading()).showing("launcher"),
+            (1280, 800),
+        );
+        // A shell never shown another style shows the strips: the style is asked for where it
+        // differs.
+        if style != "so.tilo.shell:strips" {
+            part.run_action("show_style", vec![serde_json::json!(style)])
+                .unwrap_or_else(|why| panic!("the shell shows {style}: {why}"));
+        }
+        for _ in 0..6 {
+            part.prepare_frame();
+            part.draw();
+        }
+        click(&mut part, LAUNCHER_SEARCH);
+        type_into(&mut part, "no");
+        // The session answers the search the field asked for: the row it found, under its kind.
+        link.publish_reading(
+            "session:search",
+            "so.tilo.device#Search",
+            serde_json::json!({
+                "query": "no",
+                "open": true,
+                "scope": "workspace",
+                "searching": false,
+                "expecting": false,
+                "kinds": ["Apps"],
+                "chosen": [],
+                "selected": "",
+                "groups": [{
+                    "kind": "Apps",
+                    "icon": "layout-grid",
+                    "rows": [{
+                        "index": 0,
+                        "key": "apps:so.tilo.notes",
+                        "title": "Notes",
+                        "subtitle": "so.tilo.notes",
+                        "facts": [],
+                    }],
+                }],
+            }),
+        );
+        for _ in 0..8 {
+            part.prepare_frame();
+            part.draw();
+        }
+        let labels = part.accessible_labels();
+        let roles: Vec<(String, String)> = part
+            .widgets
+            .host_mut()
+            .a11y_nodes()
+            .into_iter()
+            .filter_map(|(_, node)| {
+                let role = format!("{:?}", node.role());
+                node.label().map(|label| (role, label.to_owned()))
+            })
+            .collect();
+        let refusals = part.refusals().to_vec();
+        let report = part.take_layout_report();
+        assert!(
+            part.control_bounds("Notes").is_some(),
+            "{style}: the launcher draws the search's row: {labels:?}\nroles {roles:?}\nrefusals {refusals:?}\nreport {report:?}",
+        );
+    }
+}
+
+/// The launcher reopened on a search that already answered draws its rows again: a person who
+/// leaves the launcher for what a row opened, or switches style, finds the same answer waiting.
+#[test]
+fn the_launcher_reopened_on_an_answered_search_draws_its_rows() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let packages = compiled();
+    let search = serde_json::json!({
+        "query": "no",
+        "open": true,
+        "kinds": ["Apps"],
+        "groups": [{
+            "kind": "Apps",
+            "icon": "layout-grid",
+            "rows": [{
+                "index": 0,
+                "key": "applications:so.tilo.notes",
+                "title": "Notes",
+                "subtitle": "so.tilo.notes",
+            }],
+        }],
+    });
+    for (shown, after) in [
+        ("so.tilo.shell:strips", "so.tilo.shell:frames"),
+        ("so.tilo.shell:frames", "so.tilo.shell:strips"),
+    ] {
+        let (mut part, link) = part_of(
+            &packages,
+            super::tests_support::Staged::from(reading()).showing("launcher"),
+            (1280, 800),
+        );
+        if shown != "so.tilo.shell:strips" {
+            part.run_action("show_style", vec![serde_json::json!(shown)])
+                .unwrap_or_else(|why| panic!("the shell shows {shown}: {why}"));
+        }
+        for _ in 0..6 {
+            part.prepare_frame();
+            part.draw();
+        }
+        click(&mut part, LAUNCHER_SEARCH);
+        type_into(&mut part, "no");
+        link.publish_reading("session:search", "so.tilo.device#Search", search.clone());
+        for _ in 0..8 {
+            part.prepare_frame();
+            part.draw();
+        }
+        assert!(
+            part.control_bounds("Notes").is_some(),
+            "{shown}: the search's row stands first: {:?}",
+            part.accessible_labels()
+        );
+        // The person leaves the launcher, as choosing what it opened does, switches style and
+        // comes back: the search's answer is still what the launcher holds.
+        super::tests_support::publish_overlays(&link, "none", false);
+        for _ in 0..8 {
+            part.prepare_frame();
+            part.draw();
+        }
+        part.run_action("show_style", vec![serde_json::json!(after)])
+            .unwrap_or_else(|why| panic!("the shell shows {after}: {why}"));
+        for _ in 0..8 {
+            part.prepare_frame();
+            part.draw();
+        }
+        super::tests_support::publish_overlays(&link, "launcher", false);
+        for _ in 0..8 {
+            part.prepare_frame();
+            part.draw();
+        }
+        let labels = part.accessible_labels();
+        assert!(
+            part.control_bounds("Notes").is_some(),
+            "{shown} then {after}: the launcher reopened on the answered search draws the row: {labels:?}",
+        );
+    }
+}
+
 #[test]
 fn every_letter_typed_into_the_launcher_reaches_its_search() {
     // Once something is typed, the launcher's footer and body change; the panel keeps its
