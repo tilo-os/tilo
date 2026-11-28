@@ -76,7 +76,7 @@ mod cases {
     #[derive(Clone, Default)]
     struct Engine {
         asked: Rc<RefCell<Vec<(String, String)>>>,
-        /// What each started job named as the action that runs when it ends.
+        /// What each job this device started was handed, in the order they started.
         jobs: Rc<RefCell<Vec<JobHandlers>>>,
         /// The words the next open is refused with, once.
         refuse_open: Rc<RefCell<Option<String>>>,
@@ -92,6 +92,8 @@ mod cases {
         live: Rc<RefCell<Vec<String>>>,
         /// What the screen a read reports holds.
         screen: Rc<RefCell<String>>,
+        /// The record of each job this device ran, once it ended, by its path.
+        records: Rc<RefCell<std::collections::BTreeMap<String, Json>>>,
     }
 
     impl Engine {
@@ -220,8 +222,8 @@ mod cases {
             }
         }
 
-        fn job(&self, _job: &str) -> Result<Option<Json>, String> {
-            Ok(None)
+        fn job(&self, job: &str) -> Result<Option<Json>, String> {
+            Ok(self.records.borrow().get(job).cloned())
         }
 
         fn cancel(&self, _job: &str) -> bool {
@@ -274,6 +276,8 @@ mod cases {
         dispatch: Dispatch,
         /// The workspace's policy for the app.
         authority: TestAuthority,
+        /// The runs that wait for a job they started to end, with the job's path.
+        waiting: RefCell<Vec<(String, tilolang_runtime::ids::RunId)>>,
     }
 
     impl Term {
@@ -313,6 +317,7 @@ mod cases {
                 windows: Rc::default(),
                 dispatch,
                 authority,
+                waiting: RefCell::default(),
             }
         }
 
@@ -374,6 +379,11 @@ mod cases {
                 .map_err(|why| why.to_string())?;
             match outcome {
                 InvokeOutcome::Done(_) => Ok(outcome),
+                // A run waits on its shell's job, and answers once the job ends.
+                InvokeOutcome::WaitsJob { ref run, ref job } => {
+                    self.waiting.borrow_mut().push((job.clone(), run.clone()));
+                    Ok(outcome)
+                }
                 other => Err(format!("{other:?}")),
             }
         }
@@ -474,28 +484,33 @@ mod cases {
                 .expect("the terminal's window opens")
         }
 
-        /// The run the job `job` started ended, saying `run` as the engine reports it: the action
-        /// the start named runs, as `who` started it.
-        fn run_ended(&self, who: &Actor, job: &str, run: &str) {
-            let kept = self
-                .engine
-                .jobs
-                .borrow()
-                .last()
-                .expect("a run was started")
-                .done
-                .clone()
-                .expect("the run names what runs when it ends");
+        /// The job `job` a run started ended, saying `run` as the engine reports it: the run that
+        /// waits on it goes on, as whoever started it, and answers what the command did.
+        fn run_ended(&self, job: &str, run: &str) {
             let said = json!({
                 "state": "done",
                 "run": serde_json::from_str::<Json>(run).unwrap(),
             })
             .to_string();
             let record = tilolang_engine::record_of(job, &said).unwrap();
-            let call = self.rt.job_call(&kept, &record).unwrap();
-            self.rt
-                .invoke_action(who, call)
+            self.engine
+                .records
+                .borrow_mut()
+                .insert(job.to_owned(), record);
+            let waiting = self
+                .waiting
+                .borrow()
+                .iter()
+                .find(|(of, _)| of == job)
+                .map_or_else(|| panic!("no run waits on `{job}`"), |(_, run)| run.clone());
+            let ended = self
+                .rt
+                .job_ended(&waiting)
                 .unwrap_or_else(|why| panic!("the run's end was refused: {why}"));
+            assert!(
+                matches!(ended, tilolang_runtime::RunOutcome::Done(_)),
+                "the run answers once its job ended: {ended:?}"
+            );
         }
 
         /// Another window's session, as the system opens one: a document of its own.
@@ -837,14 +852,14 @@ mod cases {
                 .clone();
             assert!(matches!(
                 window.fire(&menu, "choose").unwrap(),
-                InvokeOutcome::Done(_)
+                InvokeOutcome::WaitsJob { .. }
             ));
             assert_eq!(t.engine.count("run"), ran + 1, "the command ran again");
             assert_eq!(t.dispatch.len(), 0, "nobody was asked");
             let again = node_with(window.tree(), "ui.Button", "label", "Run this test again").key.clone();
             assert!(matches!(
                 window.fire(&again, "press").unwrap(),
-                InvokeOutcome::Done(_)
+                InvokeOutcome::WaitsJob { .. }
             ));
             // The device is asked how its tool runs that one test, and runs what it answers.
             let asked = t.engine.asked_of("rerun_test");
@@ -875,7 +890,6 @@ mod cases {
             assert_eq!(asked["agent"], true, "{asked}");
             // What its job says when it ends is kept as the agent's run.
             t.run_ended(
-                &one,
                 "run-1",
                 &reported("cargo build", "/work", 0, 2000, "Compiling tilo", &json!([])),
             );
@@ -1739,7 +1753,6 @@ mod cases {
                 &[("s", t.s()), ("command", Value::text("cargo build"))],
             );
             t.run_ended(
-                &one,
                 "run-1",
                 &reported("cargo build", "/work", 0, 2000, "Compiling tilo", &json!([])),
             );
@@ -1782,7 +1795,7 @@ mod cases {
                 "run",
                 &[("s", t.s()), ("command", Value::text("cargo test"))],
             );
-            t.run_ended(&one, "run-1", &failing_test_run(900));
+            t.run_ended("run-1", &failing_test_run(900));
             t.call(
                 "record_target",
                 &[
@@ -1812,7 +1825,7 @@ mod cases {
             let again = node_with(theirs.tree(), "ui.Button", "label", "Run this test again").key.clone();
             assert!(matches!(
                 theirs.fire(&again, "press").unwrap(),
-                InvokeOutcome::Done(_)
+                InvokeOutcome::WaitsJob { .. }
             ));
             let asked = t.engine.asked_of("rerun_test");
             assert_eq!(asked["test"], "parse::reads_a_long_line", "{asked}");
