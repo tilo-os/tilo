@@ -85,3 +85,61 @@ fn the_scenes_damage_parts_are_recorded_only_when_asked() {
     driver.track_scene_parts(false);
     assert!(driver.scene_parts().is_none());
 }
+
+/// The middle button runs a card's own second command, and a press left down is still down until
+/// it is let go: the driver's own pointers say both, so a walk closes a card by its middle press
+/// and draws a drag before it releases it.
+#[test]
+fn the_pointers_press_the_middle_button_and_keep_a_press_down() {
+    use tilo_ui_base::component::Described as _;
+    use tilo_ui_base::component::{Event, Fired, Intent};
+
+    let middle = tilo_ui_base::Intents::<Fired>::default();
+    let activate = tilo_ui_base::Intents::<Fired>::default();
+    let card = crate::widget::Card::from_props(
+        "window",
+        crate::widget::CardProps {
+            body: vec![Box::new(Text::new("body"))],
+            activate: Event::View(Intent::new(&activate, "window", "open")),
+            middle: Event::View(Intent::new(&middle, "window", "close")),
+            ..Default::default()
+        },
+    );
+    let mut driver = Driver::new_with_theme(
+        crate::State::new(),
+        Box::new(card),
+        (200, 120),
+        Theme::dark(),
+    );
+    driver.relayout();
+    driver.middle_click_at(100.0, 60.0);
+    assert_eq!(
+        middle
+            .take()
+            .iter()
+            .map(|fired| fired.event.as_str())
+            .collect::<Vec<_>>(),
+        ["close"],
+        "the middle button is the card's own second command"
+    );
+    assert!(
+        activate.take().is_empty(),
+        "a middle press is not the card's open"
+    );
+
+    driver.press_and_hold_at(100.0, 60.0);
+    assert!(
+        activate.take().is_empty(),
+        "a press still held is no click yet"
+    );
+    driver.release_here();
+    assert_eq!(
+        activate
+            .take()
+            .iter()
+            .map(|fired| fired.event.as_str())
+            .collect::<Vec<_>>(),
+        ["open"],
+        "letting go on the card is its click"
+    );
+}

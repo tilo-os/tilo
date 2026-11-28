@@ -1496,6 +1496,25 @@ impl Driver {
         self.press_at(Point::new(x, y), winit::event::MouseButton::Right);
     }
 
+    /// [`Self::click_at`] with the middle button: a card's own secondary command, as closing a
+    /// window from its preview is.
+    pub fn middle_click_at(&mut self, x: f64, y: f64) {
+        self.press_at(Point::new(x, y), winit::event::MouseButton::Middle);
+    }
+
+    /// Press the left button at `(x, y)` and leave it down: a drag still held, for a frame drawn
+    /// before it is let go.
+    pub fn press_and_hold_at(&mut self, x: f64, y: f64) {
+        let (x, y) = self.device(x, y);
+        self.send(&tilo_ui_base::synthetic_input::cursor_moved(x, y));
+        self.send(&tilo_ui_base::synthetic_input::mouse_press());
+    }
+
+    /// Let the left button up where the pointer stands.
+    pub fn release_here(&mut self) {
+        self.send(&tilo_ui_base::synthetic_input::mouse_release());
+    }
+
     /// Two left clicks at `(x, y)` that count as one double-click however long the frames between
     /// the presses take.
     pub fn double_click_at(&mut self, x: f64, y: f64) {
