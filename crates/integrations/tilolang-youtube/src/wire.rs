@@ -8,8 +8,8 @@ use std::io::{self, Read, Write};
 use serde::{Deserialize, Serialize};
 
 use crate::service::{
-    Branding, ChannelPage, CommentsPage, PlaylistPage, SearchFilter, SearchPage, SegmentPage,
-    ServiceError, TrendingPage, Votes,
+    Branding, CaptionsPage, ChannelPage, CommentsPage, NextPage, PlaylistPage, SearchFilter,
+    SearchPage, SegmentPage, ServiceError, TrendingPage, Votes,
 };
 
 /// The largest frame either side accepts: a channel's page with its videos fits many times over.
@@ -63,6 +63,17 @@ pub enum Ask {
         request: u64,
         key: String,
     },
+    Captions {
+        request: u64,
+        key: String,
+        /// The language whose WebVTT is asked for; left out when the tracks alone are asked.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        language: String,
+    },
+    Next {
+        request: u64,
+        key: String,
+    },
 }
 
 /// The id a question is asked under.
@@ -77,7 +88,9 @@ pub const fn request_of(ask: &Ask) -> u64 {
         | Ask::Comments { request, .. }
         | Ask::Segments { request, .. }
         | Ask::Branding { request, .. }
-        | Ask::Votes { request, .. } => *request,
+        | Ask::Votes { request, .. }
+        | Ask::Captions { request, .. }
+        | Ask::Next { request, .. } => *request,
     }
 }
 
@@ -126,6 +139,14 @@ pub enum FromConnector {
         request: u64,
         page: Votes,
     },
+    Captions {
+        request: u64,
+        page: CaptionsPage,
+    },
+    Next {
+        request: u64,
+        page: NextPage,
+    },
 }
 
 /// What an answer answers, for a fault that says the connector answered another question.
@@ -141,6 +162,8 @@ pub const fn kind_of(answer: &FromConnector) -> &'static str {
         FromConnector::Segments { .. } => "a video's segments",
         FromConnector::Branding { .. } => "a video's community title",
         FromConnector::Votes { .. } => "a video's votes",
+        FromConnector::Captions { .. } => "a video's captions",
+        FromConnector::Next { .. } => "what plays after a video",
         FromConnector::Failed { .. } => "a failure",
     }
 }
@@ -159,6 +182,8 @@ impl FromConnector {
             | Self::Segments { request, .. }
             | Self::Branding { request, .. }
             | Self::Votes { request, .. }
+            | Self::Captions { request, .. }
+            | Self::Next { request, .. }
             | Self::Failed { request, .. } => *request,
         }
     }

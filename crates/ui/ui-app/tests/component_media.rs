@@ -361,4 +361,54 @@ tilo_test_env::scenario! {
             [fired("watch", "select_captions", Some(text("")))]
         );
     }
+
+    phase a_caption_menu_shows_while_its_tracks_load_and_says_why;
+    {
+        // A player whose view says nothing of captions offers no menu: a video that does not
+        // offer them shows nothing to choose.
+        let queue = tilo_ui_base::Intents::default();
+        let mut node = Node::new("VideoPlayer", "watch", &queue);
+        let props = tilo_ui_video::VideoPlayerProps::from_source(&mut node).expect("reads");
+        let mut video = tilo_ui_video::DeclaredVideo::from_props("watch", props);
+        assert!(video.player().setting("captions").is_none());
+
+        // A view whose video is still loading its tracks keeps the menu, Off alone, and says why
+        // beside its name.
+        let mut node = Node::new("VideoPlayer", "watch", &queue)
+            .prop("caption_notice", text("loading…"))
+            .on("select_captions");
+        let props = tilo_ui_video::VideoPlayerProps::from_source(&mut node).expect("reads");
+        let mut video = tilo_ui_video::DeclaredVideo::from_props("watch", props);
+        let setting = video.player().setting("captions").expect("the menu");
+        assert_eq!(
+            setting.name,
+            tilo_ui_base::i18n::widget_format(
+                "media-captions-named",
+                &[("why", "loading…".into())]
+            ),
+            "the name says why the tracks are not there yet"
+        );
+        assert!(
+            matches!(
+                &setting.control,
+                tilo_ui_video::PlayerSettingControl::Choice { options, selected }
+                    if options.len() == 1 && *selected == 0
+            ),
+            "Off alone while none is offered"
+        );
+
+        // Tracks that stand say nothing beside the name.
+        let mut node = Node::new("VideoPlayer", "watch", &queue)
+            .prop(
+                "caption_tracks",
+                Value::Map(vec![(text("en"), text("English"))]),
+            )
+            .prop("caption_notice", text(""));
+        let props = tilo_ui_video::VideoPlayerProps::from_source(&mut node).expect("reads");
+        let mut video = tilo_ui_video::DeclaredVideo::from_props("watch", props);
+        assert_eq!(
+            video.player().setting("captions").expect("the menu").name,
+            tilo_ui_base::i18n::widget_format("media-captions", &[])
+        );
+    }
 }

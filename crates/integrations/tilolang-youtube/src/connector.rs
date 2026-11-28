@@ -146,5 +146,23 @@ fn asked(service: &dyn Service, ask: &Ask) -> Result<FromConnector, String> {
                 page,
             })
         }
+        Ask::Captions {
+            request,
+            key,
+            language,
+        } => {
+            let page = service.captions(key, language).map_err(failed)?;
+            Ok(FromConnector::Captions {
+                request: *request,
+                page,
+            })
+        }
+        Ask::Next { request, key } => {
+            let page = service.next(key).map_err(failed)?;
+            Ok(FromConnector::Next {
+                request: *request,
+                page,
+            })
+        }
     }
 }

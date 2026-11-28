@@ -10583,6 +10583,13 @@
           }
         },
         {
+          "name": "caption_notice",
+          "doc": "Why the caption menu says so beside its name (`Captions, loading…`): the tracks are still loading, the video does not offer the chosen one, or its words could not be read. Empty while the tracks stand, and shown with no tracks at all so a video that offers none says so rather than hiding the choice.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "markers",
           "doc": "Spans of the video the view marks on its seek bar: `start|end|colour|label` for each, one after another, separated by `;` — shares `0..=1`, a colour `#rrggbb`, and a label assistive technology announces.",
           "type": {

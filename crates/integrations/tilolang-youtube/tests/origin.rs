@@ -21,9 +21,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tilolang_tilo::origin::{Origin, OriginCx};
 use tilolang_youtube::{
-    Branding, ChannelItem, ChannelPage, CommentsPage, PlaylistItem, PlaylistPage, Scripted,
-    SearchFilter, SearchPage, SegmentPage, Service, ServiceError, TrendingPage, VideoItem, Votes,
-    YouTubeOrigin,
+    Branding, CaptionTrack, CaptionsPage, ChannelItem, ChannelPage, CommentsPage, NextPage,
+    PlaylistItem, PlaylistPage, Scripted, SearchFilter, SearchPage, SegmentPage, Service,
+    ServiceError, TrendingPage, VideoItem, Votes, YouTubeOrigin,
 };
 
 const TUBE: &str = "so.tilo.tube";
@@ -151,6 +151,8 @@ fn script() -> Scripted {
             "v-phone".to_owned(),
             "https://media.example/v-phone.mp4".to_owned(),
         )]),
+        captions: std::collections::BTreeMap::new(),
+        next: std::collections::BTreeMap::new(),
     }
 }
 
@@ -490,6 +492,12 @@ fn a_failed_answer_writes_nothing() {
         fn votes(&self, _: &str) -> Result<Votes, ServiceError> {
             Err(ServiceError("unreachable".to_owned()))
         }
+        fn captions(&self, _: &str, _: &str) -> Result<CaptionsPage, ServiceError> {
+            Err(ServiceError("unreachable".to_owned()))
+        }
+        fn next(&self, _: &str) -> Result<NextPage, ServiceError> {
+            Err(ServiceError("unreachable".to_owned()))
+        }
     }
     let host = workspace();
     let woken = Arc::new(AtomicBool::new(false));
@@ -505,4 +513,237 @@ fn a_failed_answer_writes_nothing() {
     poll(&origin, &host);
     assert!(keys(&host, "channel").is_empty());
     assert!(keys(&host, "video").is_empty());
+}
+
+/// The video keyed `key` the client holds.
+fn video_at(host: &tilolang_tilo::host::Host, key: &str) -> tilolang_tilo::runtime::ResourceRef {
+    let root = host.root_of(TUBE).unwrap();
+    let tilolang_tilo::runtime::Value::List(videos) = host.runtime().read(&root, "videos").unwrap()
+    else {
+        panic!("the client holds its videos");
+    };
+    videos
+        .into_iter()
+        .filter_map(|item| match item {
+            tilolang_tilo::runtime::Value::Ref(r) => Some((*r.target).clone()),
+            _ => None,
+        })
+        .find(|at| {
+            host.runtime().read(at, "key").unwrap() == tilolang_tilo::runtime::Value::text(key)
+        })
+        .unwrap_or_else(|| panic!("the video keyed {key}"))
+}
+
+/// The caption track of `video` in `language`, as the key the client holds it by, or none.
+fn caption_in(host: &tilolang_tilo::host::Host, video: &str, language: &str) -> Option<String> {
+    let root = host.root_of(TUBE).unwrap();
+    let tilolang_tilo::runtime::Value::List(captions) =
+        host.runtime().read(&root, "captions").unwrap()
+    else {
+        return None;
+    };
+    captions
+        .into_iter()
+        .filter_map(|item| match item {
+            tilolang_tilo::runtime::Value::Ref(r) => Some((*r.target).clone()),
+            _ => None,
+        })
+        .find(|at| {
+            host.runtime().read(at, "video_key").unwrap()
+                == tilolang_tilo::runtime::Value::text(video)
+                && host.runtime().read(at, "language").unwrap()
+                    == tilolang_tilo::runtime::Value::text(language)
+        })
+        .map(|at| match host.runtime().read(&at, "key").unwrap() {
+            tilolang_tilo::runtime::Value::Text(key) => key,
+            _ => String::new(),
+        })
+}
+
+/// The track keyed `key`, as the client holds it.
+fn caption_at(host: &tilolang_tilo::host::Host, key: &str) -> tilolang_tilo::runtime::ResourceRef {
+    let root = host.root_of(TUBE).unwrap();
+    let tilolang_tilo::runtime::Value::List(captions) =
+        host.runtime().read(&root, "captions").unwrap()
+    else {
+        panic!("the client holds its captions");
+    };
+    captions
+        .into_iter()
+        .filter_map(|item| match item {
+            tilolang_tilo::runtime::Value::Ref(r) => Some((*r.target).clone()),
+            _ => None,
+        })
+        .find(|at| {
+            host.runtime().read(at, "key").unwrap() == tilolang_tilo::runtime::Value::text(key)
+        })
+        .unwrap_or_else(|| panic!("the caption track keyed {key}"))
+}
+
+/// The tracks a sample answer carries: English by the maker, German generated from the speech.
+fn tracks() -> Vec<CaptionTrack> {
+    vec![
+        CaptionTrack {
+            language: "en".to_owned(),
+            label: "English".to_owned(),
+            automatic: false,
+        },
+        CaptionTrack {
+            language: "de".to_owned(),
+            label: "Deutsch".to_owned(),
+            automatic: true,
+        },
+    ]
+}
+
+/// A video's caption tracks are written where the client keeps them, and the words of the track
+/// the app asked for are written onto that track alone.
+#[test]
+fn a_video_s_caption_tracks_and_the_asked_track_s_words_are_written() {
+    let host = workspace();
+    let mut script = script();
+    for (language, vtt) in [
+        ("", ""),
+        ("en", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n"),
+    ] {
+        script.captions.insert(
+            ("v-phone".to_owned(), language.to_owned()),
+            CaptionsPage {
+                video: "v-phone".to_owned(),
+                tracks: tracks(),
+                vtt: vtt.to_owned(),
+                trouble: String::new(),
+            },
+        );
+    }
+    let origin = tilolang_youtube::origin(Arc::new(script), Arc::new(AtomicBool::new(false)));
+    origin
+        .borrow_mut()
+        .deliver("youtube.channel", &serde_json::json!("UCmkbhd"));
+    poll(&origin, &host);
+    assert!(
+        origin.borrow().serves("youtube.captions"),
+        "the origin carries out the client's captions question"
+    );
+    origin
+        .borrow_mut()
+        .deliver("youtube.captions", &serde_json::json!("v-phone"));
+    poll(&origin, &host);
+
+    let english = caption_in(&host, "v-phone", "en").expect("the English track");
+    let german = caption_in(&host, "v-phone", "de").expect("the German track");
+    let track =
+        |key: &str, field: &str| host.runtime().read(&caption_at(&host, key), field).unwrap();
+    assert_eq!(
+        track(&english, "label"),
+        tilolang_tilo::runtime::Value::text("English")
+    );
+    assert_eq!(
+        track(&german, "label"),
+        tilolang_tilo::runtime::Value::text("Deutsch")
+    );
+    assert_eq!(
+        track(&german, "automatic"),
+        tilolang_tilo::runtime::Value::Bool(true),
+        "the German track is the one YouTube generated"
+    );
+    assert_eq!(
+        track(&english, "vtt"),
+        tilolang_tilo::runtime::Value::text(""),
+        "the tracks alone carry no words"
+    );
+    assert_eq!(
+        host.runtime()
+            .read(&video_at(&host, "v-phone"), "captions_state")
+            .unwrap(),
+        tilolang_tilo::runtime::Value::text("offered"),
+        "the video says its tracks were offered"
+    );
+
+    origin
+        .borrow_mut()
+        .deliver("youtube.captions", &serde_json::json!(["v-phone", "en"]));
+    poll(&origin, &host);
+    assert_eq!(
+        track(&english, "vtt"),
+        tilolang_tilo::runtime::Value::text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n"),
+        "the asked track carries its words"
+    );
+    assert_eq!(
+        track(&german, "vtt"),
+        tilolang_tilo::runtime::Value::text(""),
+        "a track nobody asked for keeps what it held"
+    );
+}
+
+/// A video's caption tracks that could not be read say so on the video, so its page never reads
+/// as a video that offers none.
+#[test]
+fn a_video_whose_captions_could_not_be_read_says_so() {
+    let host = workspace();
+    // The script has no captions for this video: the question fails.
+    let origin = tilolang_youtube::origin(Arc::new(script()), Arc::new(AtomicBool::new(false)));
+    origin
+        .borrow_mut()
+        .deliver("youtube.channel", &serde_json::json!("UCmkbhd"));
+    poll(&origin, &host);
+    origin
+        .borrow_mut()
+        .deliver("youtube.captions", &serde_json::json!("v-phone"));
+    poll(&origin, &host);
+    assert_eq!(
+        host.runtime()
+            .read(&video_at(&host, "v-phone"), "captions_state")
+            .unwrap(),
+        tilolang_tilo::runtime::Value::text("failed")
+    );
+}
+
+/// What YouTube plays after a video is written as the client's videos, and their keys in
+/// YouTube's order on the video they follow.
+#[test]
+fn what_plays_after_a_video_is_written_as_its_next_list() {
+    let host = workspace();
+    let mut script = script();
+    script.next.insert(
+        "v-phone".to_owned(),
+        NextPage {
+            video: "v-phone".to_owned(),
+            videos: vec![
+                video("v-cable", "The cable that outlives the phone", "UCmkbhd"),
+                video("v-case", "A case you can drop", "UCmkbhd"),
+            ],
+        },
+    );
+    let origin = tilolang_youtube::origin(Arc::new(script), Arc::new(AtomicBool::new(false)));
+    origin
+        .borrow_mut()
+        .deliver("youtube.channel", &serde_json::json!("UCmkbhd"));
+    poll(&origin, &host);
+    assert!(
+        origin.borrow().serves("youtube.next"),
+        "the origin carries out the client's next question"
+    );
+    origin
+        .borrow_mut()
+        .deliver("youtube.next", &serde_json::json!("v-phone"));
+    poll(&origin, &host);
+
+    assert_eq!(
+        host.runtime()
+            .read(&video_at(&host, "v-phone"), "plays_next")
+            .unwrap(),
+        tilolang_tilo::runtime::Value::List(vec![
+            tilolang_tilo::runtime::Value::text("v-cable"),
+            tilolang_tilo::runtime::Value::text("v-case"),
+        ]),
+        "the keys stand in YouTube's order"
+    );
+    let mut videos = keys(&host, "video");
+    videos.sort();
+    assert_eq!(
+        videos,
+        ["v-cable", "v-case", "v-phone", "v-watch"],
+        "the videos themselves are where a page finds them"
+    );
 }

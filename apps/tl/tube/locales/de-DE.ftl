@@ -402,6 +402,8 @@ d-w7mpbzm4 = Videoseite
     .w-reply = Antworten
     .w-send = Senden
     .w-comments-are-turned-off-in-settings = Kommentare sind in den Einstellungen ausgeschaltet.
+    .w-up-next = Als Nächstes
+    .w-autoplay = Automatisch abspielen
 
 d-eijjevst = Wiedergabelistenseite
     .w-videos = { $video_count } Videos
@@ -1029,3 +1031,52 @@ d-on4wjrrs = Artbeschreibung
 
 d-la4er4iw = Qualität von
     .w-auto = Automatisch
+
+d-e3ar2z27 = Untertitelstatus
+    .doc = Wie es um seine Untertitelspuren steht: „offered“, sobald der Dienst sie beantwortet hat, „failed“, wenn er sie nicht lesen konnte, leer, bis gefragt wird.
+
+d-eklc5g23 = Als Nächstes folgt
+    .doc = Die Schlüssel der Videos, die YouTube danach abspielt, in seiner Reihenfolge.
+
+d-vhbbmxcu = Untertitelspur
+    .doc = Eine Untertitelspur, die ein Video anbietet: die Sprache, in der sie ist, der Name, den das Menü des Players zeigt, und die Wörter, die der Player über das Bild zeichnet.
+    .noun = { $count ->
+        [one] Untertitelspur
+       *[other] Untertitelspuren
+    }
+
+d-lli4zfdg = Schlüssel
+
+d-huzxncoq = Videoschlüssel
+    .doc = Das Video, zu dem sie gehört, wie der Dienst es nennt.
+
+d-ax7ixxsq = Sprache
+    .doc = Ihr Sprachcode (`en`, `de`), an dem der Player sie auswählt.
+
+d-3zarzppp = Name
+    .doc = Ihr Name, wie YouTube ihn in dieser Sprache sagt (`English`).
+
+d-3la44iwn = Automatisch
+    .doc = Ob YouTube sie aus der Sprache erzeugt hat, statt dass der Kanal sie geschrieben hat.
+
+d-2bpq6owr = Wörter
+    .doc = Ihre Wörter als WebVTT-Dokument, leer, bis der Dienst sie beantwortet hat.
+
+d-nxswwii3 = Problem
+    .doc = Warum ihre Wörter nicht gelesen werden konnten; leer, solange sie stehen.
+
+d-qkdjepd5 = Untertitel
+    .doc = Die Untertitelspuren, die der Dienst beantwortet hat, je Video und Sprache.
+
+d-243nzqmu = Untertitel wählen
+    .doc = Lässt den Player die Spur in `language` zeigen: die Wörter, die der Dienst beantwortet hat, stehen an der Spur, und der Player zeichnet sie.
+
+d-243nzqmu-language = Sprache
+
+d-ntndf56i = Untertitelspuren von
+    .w-auto-generated = { $label } (automatisch erzeugt)
+
+d-2anhbknb = Untertitel benannt
+    .w-could-not-be-loaded = konnten nicht geladen werden
+    .w-loading = werden geladen…
+    .w-not-offered-by-this-video = von diesem Video nicht angeboten

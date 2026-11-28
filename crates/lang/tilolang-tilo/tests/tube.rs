@@ -750,7 +750,8 @@ use tilolang_tilo::instance::{Config, Instance, Mode, Platform};
 use tilolang_tilo::origin::{OriginCx, RoutingSink, SharedOrigin};
 use tilolang_tilo::runtime::NameHost;
 use tilolang_youtube::{
-    Branding, CommentItem, CommentsPage, Scripted, SegmentItem, SegmentPage, Votes, scripted,
+    Branding, CaptionTrack, CaptionsPage, CommentItem, CommentsPage, NextPage, Scripted,
+    SegmentItem, SegmentPage, VideoItem, Votes, scripted,
 };
 
 /// Hand the app's effects over to the device that carries them out, as a window's frames do: an
@@ -1362,5 +1363,216 @@ fn the_preferred_quality_is_what_the_stream_is_asked_at() {
         }),
         "the stream is asked at the quality the person chose: {:?}",
         asked(&client.sink)
+    );
+}
+
+/// The caption tracks the service answered are the player's menu, the track the person chooses
+/// asks for its own words, and the player draws them once they are written.
+#[test]
+fn a_video_s_captions_are_its_menu_and_the_player_draws_the_chosen_track() {
+    const VTT: &str =
+        "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nA magnet is not a thing you hold.\n";
+    let mut script = Scripted::default();
+    let tracks = vec![
+        CaptionTrack {
+            language: "en".to_owned(),
+            label: "English".to_owned(),
+            automatic: false,
+        },
+        CaptionTrack {
+            language: "de".to_owned(),
+            label: "Deutsch".to_owned(),
+            automatic: true,
+        },
+    ];
+    script.captions.insert(
+        ("v-magnet".to_owned(), String::new()),
+        CaptionsPage {
+            video: "v-magnet".to_owned(),
+            tracks: tracks.clone(),
+            vtt: String::new(),
+            trouble: String::new(),
+        },
+    );
+    script.captions.insert(
+        ("v-magnet".to_owned(), "en".to_owned()),
+        CaptionsPage {
+            video: "v-magnet".to_owned(),
+            tracks,
+            vtt: VTT.to_owned(),
+            trouble: String::new(),
+        },
+    );
+    let client = connected(script, "a video playing");
+    let magnet = client.video("v-magnet");
+    let mut page = client.ada.host.open_resource(&magnet, None).unwrap();
+    opened(&client.ada, &magnet);
+    client.answered();
+
+    let player = started(&mut page, &client.ada);
+    let Some(Value::Map(offered)) = player.props.get("caption_tracks") else {
+        panic!("the player offers a track menu: {:?}", player.props);
+    };
+    assert_eq!(
+        offered.as_slice(),
+        [
+            (Value::text("en"), Value::text("English")),
+            (Value::text("de"), Value::text("Deutsch (auto-generated)")),
+        ],
+        "the tracks YouTube offers, the generated one saying so"
+    );
+    assert_eq!(
+        player.props.get("caption_notice"),
+        Some(&Value::text("")),
+        "nothing is said beside Captions while its tracks stand"
+    );
+
+    // The person chooses English: its words are asked for and drawn over the picture.
+    page.fire_with(&player.key, "select_captions", Some(&Value::text("en")))
+        .unwrap();
+    client.ada.commit();
+    client.answered();
+    let player = drawn(&mut page, "ui.VideoPlayer");
+    assert_eq!(
+        player.props.get("caption_language"),
+        Some(&Value::text("en")),
+    );
+    assert_eq!(
+        player.props.get("captions"),
+        Some(&Value::text(VTT)),
+        "the words of the track the person chose"
+    );
+    assert_eq!(
+        player.props.get("caption_notice"),
+        Some(&Value::text("")),
+        "and nothing to explain"
+    );
+}
+
+/// A caption menu says why the chosen track is not there: the video does not offer it, its words
+/// could not be read, or its words are still on their way.
+#[test]
+fn a_caption_menu_says_why_a_track_is_not_offered_or_could_not_be_read() {
+    fn answer(vtt: &str, trouble: &str) -> CaptionsPage {
+        CaptionsPage {
+            video: "v-magnet".to_owned(),
+            tracks: vec![CaptionTrack {
+                language: "en".to_owned(),
+                label: "English".to_owned(),
+                automatic: false,
+            }],
+            vtt: vtt.to_owned(),
+            trouble: trouble.to_owned(),
+        }
+    }
+
+    let mut script = Scripted::default();
+    // The video offers English alone; French, the language kept from another video, is asked for
+    // and answered with the same list, and English's words could not be read.
+    script
+        .captions
+        .insert(("v-magnet".to_owned(), "fr".to_owned()), answer("", ""));
+    script.captions.insert(
+        ("v-magnet".to_owned(), "en".to_owned()),
+        answer("", "the caption track was empty"),
+    );
+    let client = connected(script, "a video playing");
+    let magnet = client.video("v-magnet");
+    let mut page = client.ada.host.open_resource(&magnet, None).unwrap();
+    opened(&client.ada, &magnet);
+    client.answered();
+
+    // A language the video does not offer says so.
+    let player = started(&mut page, &client.ada);
+    page.fire_with(&player.key, "select_captions", Some(&Value::text("fr")))
+        .unwrap();
+    client.ada.commit();
+    client.answered();
+    let player = drawn(&mut page, "ui.VideoPlayer");
+    assert_eq!(
+        player.props.get("caption_notice"),
+        Some(&Value::text("not offered by this video")),
+        "a track the video leaves out says so"
+    );
+
+    // One the service answered, whose words it could not read, says that instead.
+    page.fire_with(&player.key, "select_captions", Some(&Value::text("en")))
+        .unwrap();
+    client.ada.commit();
+    client.answered();
+    let player = drawn(&mut page, "ui.VideoPlayer");
+    assert_eq!(
+        player.props.get("caption_notice"),
+        Some(&Value::text("could not be loaded")),
+        "a track whose words could not be read says so"
+    );
+}
+
+/// What YouTube plays after a video is its up next list, in YouTube's order, each card opening
+/// the video it names.
+#[test]
+fn the_video_page_lists_what_youtube_plays_next() {
+    let mut script = Scripted::default();
+    script.next.insert(
+        "v-magnet".to_owned(),
+        NextPage {
+            video: "v-magnet".to_owned(),
+            videos: vec![
+                VideoItem {
+                    key: "v-wires".to_owned(),
+                    title: "Why undersea cables do not break".to_owned(),
+                    channel_key: "UCveritasium".to_owned(),
+                    channel_name: "Veritasium".to_owned(),
+                    published: "2026-10-22T12:00:00Z".to_owned(),
+                    duration: 1594,
+                    ..VideoItem::default()
+                },
+                VideoItem {
+                    key: "v-phone".to_owned(),
+                    title: "The phone that finally lasts a week".to_owned(),
+                    channel_key: "UCmkbhd".to_owned(),
+                    channel_name: "MKBHD".to_owned(),
+                    published: "2026-10-28T14:00:00Z".to_owned(),
+                    duration: 921,
+                    ..VideoItem::default()
+                },
+            ],
+        },
+    );
+    let client = connected(script, "a video playing");
+    let magnet = client.video("v-magnet");
+    let mut page = client.ada.host.open_resource(&magnet, None).unwrap();
+    opened(&client.ada, &magnet);
+    client.answered();
+
+    let sections = named(&mut page, "ui.Section", "title");
+    assert!(
+        sections.iter().any(|title| title == "Up next"),
+        "the page names what comes after: {sections:?}"
+    );
+    let titles = named(&mut page, "ui.MediaCard", "title");
+    assert_eq!(
+        titles,
+        [
+            "Why undersea cables do not break",
+            "The phone that finally lasts a week"
+        ],
+        "YouTube's order, as its answer listed them"
+    );
+
+    // The first card stands for the video it names, so a press opens it.
+    let wires = client.video("v-wires");
+    let card = shown_nodes(&mut page)
+        .into_iter()
+        .find(|node| {
+            node.kind == "ui.MediaCard"
+                && node.props.get("title") == Some(&Value::text("Why undersea cables do not break"))
+        })
+        .expect("the first next card");
+    assert!(
+        matches!(card.props.get("item"), Some(Value::Ref(reference))
+            if reference.target.id_string() == wires.id_string()),
+        "the card names the video it opens: {:?}",
+        card.props.get("item")
     );
 }

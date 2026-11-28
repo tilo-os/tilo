@@ -23,9 +23,10 @@ use rustypipe::model::richtext::ToPlaintext;
 use rustypipe::model::{ChannelItem, PlaylistItem, VideoItem, YouTubeItem};
 
 use crate::service::{
-    Branding, ChannelItem as SaidChannel, ChannelPage, CommentItem as SaidComment, CommentsPage,
-    PlaylistItem as SaidPlaylist, PlaylistPage, SearchFilter, SearchPage, SegmentItem, SegmentPage,
-    ServiceError, TrendingPage, VideoItem as SaidVideo, Votes,
+    Branding, CaptionTrack, CaptionsPage, ChannelItem as SaidChannel, ChannelPage,
+    CommentItem as SaidComment, CommentsPage, NextPage, PlaylistItem as SaidPlaylist, PlaylistPage,
+    SearchFilter, SearchPage, SegmentItem, SegmentPage, ServiceError, TrendingPage,
+    VideoItem as SaidVideo, Votes,
 };
 
 /// The one rustypipe client of the process, with the runtime its queries wait on.
@@ -449,6 +450,98 @@ fn said_comment(
         hearted: comment.hearted,
         replies: i64::from(comment.reply_count),
     }
+}
+
+/// A video's caption tracks, and the WebVTT of the track in `language` when one is asked for:
+/// what a player offers in its caption menu and draws over the picture.
+pub fn captions(
+    client: &LiveClient,
+    key: &str,
+    language: &str,
+) -> Result<CaptionsPage, ServiceError> {
+    let q = client.query();
+    let player = client.block(tilo_innertube::player(&q, key))?;
+    let tracks: Vec<CaptionTrack> = player
+        .subtitles
+        .iter()
+        .map(|track| CaptionTrack {
+            language: track.lang.clone(),
+            label: track.lang_name.clone(),
+            automatic: track.auto_generated,
+        })
+        .collect();
+    // The track's own address is YouTube's; a track the video does not offer has no words to
+    // fetch, which the app says as the video not offering it. A track whose words could not be
+    // read leaves the list standing and says why: one track's words are not the video's answer.
+    let (vtt, trouble) = if language.is_empty() {
+        (String::new(), String::new())
+    } else {
+        match player.subtitles.iter().find(|track| track.lang == language) {
+            Some(track) => match vtt_at(&track.url) {
+                Ok(vtt) => (vtt, String::new()),
+                Err(error) => (String::new(), error.0),
+            },
+            None => (String::new(), String::new()),
+        }
+    };
+    Ok(CaptionsPage {
+        video: key.to_owned(),
+        tracks,
+        vtt,
+        trouble,
+    })
+}
+
+/// The WebVTT of the caption track at `url`: YouTube's timed text, asked for the WebVTT form.
+fn vtt_at(url: &str) -> Result<String, ServiceError> {
+    let text = get_text(&format!("{url}&fmt=vtt"))?;
+    if text.trim().is_empty() {
+        return Err(ServiceError("the caption track was empty".to_owned()));
+    }
+    Ok(text)
+}
+
+/// What YouTube plays after a video: its recommendations, in its own order.
+pub fn next(client: &LiveClient, key: &str) -> Result<NextPage, ServiceError> {
+    let q = client.query();
+    let details = client.block(tilo_innertube::video_details(&q, key))?;
+    Ok(NextPage {
+        video: key.to_owned(),
+        videos: details
+            .recommended
+            .items
+            .into_iter()
+            .map(|v| said_video(v, client))
+            .collect(),
+    })
+}
+
+/// What `url` answers as text: a caption track, which is no JSON.
+fn get_text(url: &str) -> Result<String, ServiceError> {
+    /// One client for the process, as the community services' is: its connection pool and TLS
+    /// setup are the slow part, and a video's page asks several services at once.
+    static CLIENT: OnceLock<Option<tilo_net::http::BlockingClient>> = OnceLock::new();
+    let client = CLIENT.get_or_init(|| {
+        let built = tilo_net::http::blocking_client()
+            .timeout(std::time::Duration::from_secs(8))
+            .build()
+            .map_err(|error| tracing::warn!(%error, "no client for YouTube's caption tracks"));
+        built.ok()
+    });
+    let Some(client) = client.as_ref() else {
+        return Err(ServiceError(
+            "no client for YouTube's caption tracks".to_owned(),
+        ));
+    };
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|error| ServiceError(format!("{url}: {error}")))?
+        .error_for_status()
+        .map_err(|error| ServiceError(format!("{url}: {error}")))?;
+    response
+        .text()
+        .map_err(|error| ServiceError(format!("{url}: {error}")))
 }
 
 /// `SponsorBlock`'s skip segments for a video.

@@ -153,6 +153,39 @@ pub struct SegmentPage {
     pub segments: Vec<SegmentItem>,
 }
 
+/// A caption track a video offers: the language it is in, the name its menu shows, and whether
+/// YouTube generated it from the speech rather than the maker writing it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptionTrack {
+    /// The language code the track is in (`en`, `de`).
+    pub language: String,
+    /// What the track is called in the menu (`English`).
+    pub label: String,
+    /// Whether YouTube generated it from the speech.
+    pub automatic: bool,
+}
+
+/// The caption tracks a video offers, and the words of the one whose language was asked for, as
+/// the WebVTT document it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptionsPage {
+    pub video: String,
+    pub tracks: Vec<CaptionTrack>,
+    /// The asked track's WebVTT, empty when no language was asked for or the video offers none
+    /// in it: what a player draws over the picture while it plays.
+    pub vtt: String,
+    /// Why the asked track's words could not be read; empty when they were, and when none was
+    /// asked for.
+    pub trouble: String,
+}
+
+/// What YouTube plays after a video: its recommendations, in its own order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextPage {
+    pub video: String,
+    pub videos: Vec<VideoItem>,
+}
+
 /// What `DeArrow`'s community calls a video, when it names it better than its maker did.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Branding {
@@ -213,6 +246,13 @@ pub trait Service: Send + Sync {
 
     /// What Return YouTube Dislike estimates people did with a video.
     fn votes(&self, key: &str) -> Result<Votes, ServiceError>;
+
+    /// A video's caption tracks, and the WebVTT of the track in `language` when one is asked for
+    /// (an empty language asks for the tracks alone).
+    fn captions(&self, key: &str, language: &str) -> Result<CaptionsPage, ServiceError>;
+
+    /// The videos YouTube plays after a video.
+    fn next(&self, key: &str) -> Result<NextPage, ServiceError>;
 }
 
 /// The service over YouTube's own client (`tilo-innertube`, which stands on rustypipe).
@@ -280,6 +320,16 @@ impl Service for Live {
         let client = crate::live::client()?;
         crate::live::votes(&client, key)
     }
+
+    fn captions(&self, key: &str, language: &str) -> Result<CaptionsPage, ServiceError> {
+        let client = crate::live::client()?;
+        crate::live::captions(&client, key, language)
+    }
+
+    fn next(&self, key: &str) -> Result<NextPage, ServiceError> {
+        let client = crate::live::client()?;
+        crate::live::next(&client, key)
+    }
 }
 
 /// A service that answers from a script, for a test or a development session: the same answers
@@ -303,6 +353,10 @@ pub struct Scripted {
     pub branding: std::collections::BTreeMap<String, Branding>,
     /// The community votes, by video key.
     pub votes: std::collections::BTreeMap<String, Votes>,
+    /// The captions, by video key and the language asked for (empty for the tracks alone).
+    pub captions: std::collections::BTreeMap<(String, String), CaptionsPage>,
+    /// What plays after a video, by video key.
+    pub next: std::collections::BTreeMap<String, NextPage>,
 }
 
 impl Service for Scripted {
@@ -364,6 +418,22 @@ impl Service for Scripted {
             .get(key)
             .cloned()
             .ok_or_else(|| ServiceError(format!("no scripted votes for {key:?}")))
+    }
+
+    fn captions(&self, key: &str, language: &str) -> Result<CaptionsPage, ServiceError> {
+        self.captions
+            .get(&(key.to_owned(), language.to_owned()))
+            .cloned()
+            .ok_or_else(|| {
+                ServiceError(format!("no scripted captions for {key:?} in {language:?}"))
+            })
+    }
+
+    fn next(&self, key: &str) -> Result<NextPage, ServiceError> {
+        self.next
+            .get(key)
+            .cloned()
+            .ok_or_else(|| ServiceError(format!("no scripted next list for {key:?}")))
     }
 }
 

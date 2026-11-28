@@ -126,6 +126,14 @@ impl Service for Held {
     fn votes(&self, _: &str) -> Result<Votes, ServiceError> {
         Err(ServiceError("no votes were asked for".to_owned()))
     }
+
+    fn captions(&self, _: &str, _: &str) -> Result<tilolang_youtube::CaptionsPage, ServiceError> {
+        Err(ServiceError("no captions were asked for".to_owned()))
+    }
+
+    fn next(&self, _: &str) -> Result<tilolang_youtube::NextPage, ServiceError> {
+        Err(ServiceError("no next list was asked for".to_owned()))
+    }
 }
 
 /// Ada's workspace with the tilolang Tube, as the app's window opens it.

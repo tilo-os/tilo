@@ -65,6 +65,11 @@ pub struct VideoPlayerProps {
     /// The words of the chosen track, as the WebVTT document it is: drawn over the picture as
     /// the playhead reaches each cue.
     pub captions: Option<String>,
+    /// Why the caption menu says so beside its name (`Captions, loading…`): the tracks are still
+    /// loading, the video does not offer the chosen one, or its words could not be read. Empty
+    /// while the tracks stand, and shown with no tracks at all so a video that offers none says
+    /// so rather than hiding the choice.
+    pub caption_notice: Option<String>,
     /// Spans of the video the view marks on its seek bar: `start|end|colour|label` for each, one
     /// after another, separated by `;` — shares `0..=1`, a colour `#rrggbb`, and a label
     /// assistive technology announces.
@@ -228,6 +233,7 @@ impl DeclaredVideo {
             caption_tracks,
             caption_language,
             captions,
+            caption_notice,
             markers,
             repeat,
             audio_track,
@@ -359,6 +365,7 @@ impl DeclaredVideo {
             playing_quality.as_deref(),
             &caption_tracks,
             caption_language.as_deref(),
+            caption_notice.as_deref(),
         );
         video
     }
@@ -372,6 +379,7 @@ impl DeclaredVideo {
         playing_quality: Option<&str>,
         caption_tracks: &BTreeMap<String, String>,
         caption_language: Option<&str>,
+        caption_notice: Option<&str>,
     ) {
         let selected_rate = PLAYBACK_RATES
             .iter()
@@ -407,7 +415,7 @@ impl DeclaredVideo {
             self.quality_labels = qualities.to_vec();
         }
 
-        if caption_tracks.is_empty() {
+        if caption_tracks.is_empty() && caption_notice.is_none() {
             self.player.remove_setting("captions");
             self.caption_keys.clear();
         } else {
@@ -420,10 +428,20 @@ impl DeclaredVideo {
             let selected = caption_language
                 .and_then(|chosen| keys.iter().position(|key| key == chosen))
                 .unwrap_or(0);
+            // A view whose player offers captions says why they are not there below the name:
+            // that they load, are not offered, or could not be read. An empty reason is the
+            // plain name, which a video that offers none still shows with Off.
+            let name = match caption_notice {
+                Some(why) if !why.is_empty() => tilo_ui_base::i18n::widget_format(
+                    "media-captions-named",
+                    &[("why", why.into())],
+                ),
+                _ => tilo_ui_base::i18n::widget_format("media-captions", &[]),
+            };
             self.player.set_setting(PlayerSetting::choice(
                 "captions",
                 tilo_ui_base::icons::Icon::Captions,
-                tilo_ui_base::i18n::widget_format("media-captions", &[]),
+                name,
                 0,
                 options,
                 selected,
@@ -896,6 +914,7 @@ impl Described for DeclaredVideo {
             caption_tracks,
             caption_language,
             captions,
+            caption_notice,
             markers,
             repeat,
             audio_track,
@@ -991,6 +1010,7 @@ impl Described for DeclaredVideo {
             playing_quality.as_deref(),
             &caption_tracks,
             caption_language.as_deref(),
+            caption_notice.as_deref(),
         );
         true
     }

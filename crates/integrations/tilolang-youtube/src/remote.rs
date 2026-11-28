@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tilo_socket::Stream;
 
 use crate::service::{
-    Branding, ChannelPage, CommentsPage, PlaylistPage, SearchFilter, SearchPage, SegmentPage,
-    Service, ServiceError, TrendingPage, Votes,
+    Branding, CaptionsPage, ChannelPage, CommentsPage, NextPage, PlaylistPage, SearchFilter,
+    SearchPage, SegmentPage, Service, ServiceError, TrendingPage, Votes,
 };
 use crate::wire::{self, Ask, FromConnector};
 
@@ -191,6 +191,33 @@ impl Service for RemoteService {
             },
             |answer| match answer {
                 FromConnector::Votes { page, .. } => Some(page),
+                _ => None,
+            },
+        )
+    }
+
+    fn captions(&self, key: &str, language: &str) -> Result<CaptionsPage, ServiceError> {
+        self.answered(
+            &Ask::Captions {
+                request: self.next.fetch_add(1, Ordering::Relaxed),
+                key: key.to_owned(),
+                language: language.to_owned(),
+            },
+            |answer| match answer {
+                FromConnector::Captions { page, .. } => Some(page),
+                _ => None,
+            },
+        )
+    }
+
+    fn next(&self, key: &str) -> Result<NextPage, ServiceError> {
+        self.answered(
+            &Ask::Next {
+                request: self.next.fetch_add(1, Ordering::Relaxed),
+                key: key.to_owned(),
+            },
+            |answer| match answer {
+                FromConnector::Next { page, .. } => Some(page),
                 _ => None,
             },
         )

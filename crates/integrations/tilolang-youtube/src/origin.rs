@@ -25,8 +25,9 @@ use tilolang_tilo::runtime::origin::OriginWrite;
 use tilolang_tilo::runtime::{Delivery, ResourceRef, Value};
 
 use crate::service::{
-    Branding, ChannelItem, ChannelPage, CommentsPage, PlaylistItem, PlaylistPage, SearchFilter,
-    SearchPage, SegmentPage, Service, ServiceError, TrendingPage, VideoItem, Votes,
+    Branding, CaptionsPage, ChannelItem, ChannelPage, CommentsPage, NextPage, PlaylistItem,
+    PlaylistPage, SearchFilter, SearchPage, SegmentPage, Service, ServiceError, TrendingPage,
+    VideoItem, Votes,
 };
 
 /// What the origin reads of each youtube kind it keeps in step, from the package's metadata.
@@ -45,6 +46,9 @@ struct Types {
     /// The `SponsorBlock` segments, and the root's collection of them.
     segment: Option<OriginType>,
     segments_field: Option<String>,
+    /// The caption tracks, and the root's collection of them.
+    caption: Option<OriginType>,
+    captions_field: Option<String>,
     root: ResourceRef,
     /// The root's own record, whose fields the app reads back: how its fetch stands, and why it
     /// is not in step (`trouble`, `online`), when the app declares them.
@@ -63,6 +67,8 @@ enum Pending {
     Segments { key: String },
     Branding { key: String },
     Votes { key: String },
+    Captions { key: String, language: String },
+    Next { key: String },
 }
 
 /// What a request came back with.
@@ -78,6 +84,8 @@ enum Answered {
     Segments(SegmentPage),
     Branding(Branding),
     Votes(Votes),
+    Captions(CaptionsPage),
+    Next(NextPage),
 }
 
 struct Waiting {
@@ -190,6 +198,9 @@ impl YouTubeOrigin {
             comments_field: collection_of("Comment"),
             segment: kind("youtube.segment"),
             segments_field: collection_of("Segment"),
+            // Captions are written only where the client offers them.
+            caption: kind("youtube.caption"),
+            captions_field: collection_of("Caption"),
             // The root as the store made it: its id is the workspace's one resource of its
             // type, not the type's own id.
             root: host.root_of(app).ok()?,
@@ -229,6 +240,11 @@ impl YouTubeOrigin {
             Pending::Segments { key } => Pending::Segments { key: key.clone() },
             Pending::Branding { key } => Pending::Branding { key: key.clone() },
             Pending::Votes { key } => Pending::Votes { key: key.clone() },
+            Pending::Captions { key, language } => Pending::Captions {
+                key: key.clone(),
+                language: language.clone(),
+            },
+            Pending::Next { key } => Pending::Next { key: key.clone() },
         }
     }
 
@@ -289,6 +305,10 @@ fn answer(service: &dyn Service, pending: &Pending) -> Result<Answered, ServiceE
         Pending::Segments { key } => service.segments(key).map(Answered::Segments),
         Pending::Branding { key } => service.branding(key).map(Answered::Branding),
         Pending::Votes { key } => service.votes(key).map(Answered::Votes),
+        Pending::Captions { key, language } => {
+            service.captions(key, language).map(Answered::Captions)
+        }
+        Pending::Next { key } => service.next(key).map(Answered::Next),
         Pending::Subscriptions { keys } => {
             let mut pages = Vec::new();
             for key in keys {
@@ -390,6 +410,8 @@ impl Origin for YouTubeOrigin {
                 | "youtube.segments"
                 | "youtube.branding"
                 | "youtube.votes"
+                | "youtube.captions"
+                | "youtube.next"
         )
     }
 
@@ -437,6 +459,13 @@ impl Origin for YouTubeOrigin {
             "youtube.segments" => Pending::Segments { key: text() },
             "youtube.branding" => Pending::Branding { key: text() },
             "youtube.votes" => Pending::Votes { key: text() },
+            "youtube.captions" => {
+                // A client that asks for the chosen track's words hands its video and the
+                // language; one that asks for the tracks alone hands the video.
+                let (key, language) = captions_ask(payload);
+                Pending::Captions { key, language }
+            }
+            "youtube.next" => Pending::Next { key: text() },
             "youtube.subscriptions" => Pending::Subscriptions {
                 // The channels the person followed when they asked for the feed: their keys, in
                 // the order the feed lists them.
@@ -511,6 +540,36 @@ fn search_ask(payload: &serde_json::Value) -> (String, SearchFilter) {
             length: part(2),
             published: part(3),
         },
+    )
+}
+
+/// A captions effect's payload: the video, and the language whose words are asked for. A client
+/// that asks for the tracks alone hands the video.
+fn captions_ask(payload: &serde_json::Value) -> (String, String) {
+    if let Some(key) = payload.as_str() {
+        return (key.to_owned(), String::new());
+    }
+    if let Some(parts) = payload.as_array() {
+        let part = |at: usize| {
+            parts
+                .get(at)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        return (part(0), part(1));
+    }
+    (
+        payload
+            .get("video")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        payload
+            .get("language")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
     )
 }
 
@@ -661,7 +720,10 @@ impl YouTubeOrigin {
     ) -> Result<bool, RuntimeError> {
         let mut writes = Vec::new();
         match answered {
-            Err(error) => Self::state_writes(t, pending, "failed", &error.0, &mut writes),
+            Err(error) => {
+                Self::state_writes(t, pending, "failed", &error.0, &mut writes);
+                writes.extend(failed_writes(host, t, pending));
+            }
             Ok(Answered::Search(page)) => {
                 writes.extend(search_writes(host, t, page));
                 Self::state_writes(t, pending, "done", "", &mut writes);
@@ -682,6 +744,10 @@ impl YouTubeOrigin {
             Ok(Answered::Segments(page)) => writes.extend(segments_writes(host, t, page)),
             Ok(Answered::Branding(branding)) => writes.extend(branding_writes(host, t, branding)),
             Ok(Answered::Votes(votes)) => writes.extend(votes_writes(host, t, votes)),
+            Ok(Answered::Captions(page)) => {
+                writes.extend(captions_writes(host, t, page, captions_language(pending)));
+            }
+            Ok(Answered::Next(page)) => writes.extend(next_writes(host, t, page)),
         }
         if writes.is_empty() {
             return Ok(false);
@@ -711,7 +777,9 @@ impl YouTubeOrigin {
             | Pending::Comments { .. }
             | Pending::Segments { .. }
             | Pending::Branding { .. }
-            | Pending::Votes { .. } => return,
+            | Pending::Votes { .. }
+            | Pending::Captions { .. }
+            | Pending::Next { .. } => return,
         };
         let mut fields = Vec::new();
         put(&t.root_ty, &mut fields, what, Self::text(state));
@@ -899,11 +967,142 @@ fn trending_writes(host: &Host, t: &Types, page: &TrendingPage) -> Vec<OriginWri
     upsert_writes(host, &t.video, &t.root, &t.videos_field, "key", &trending)
 }
 
-fn stream_writes(host: &Host, t: &Types, key: &str, url: &str) -> Vec<OriginWrite> {
-    let Some(at) = items_in(host, &t.root, &t.videos_field)
+/// The video keyed `key` the client holds.
+fn video_at(host: &Host, t: &Types, key: &str) -> Option<ResourceRef> {
+    items_in(host, &t.root, &t.videos_field)
         .into_iter()
         .find(|item| read_text(host, item, &t.video, "key") == key)
-    else {
+}
+
+/// A captions effect's language: the track whose words were asked for, empty for the tracks
+/// alone.
+fn captions_language(pending: &Pending) -> &str {
+    match pending {
+        Pending::Captions { language, .. } => language,
+        _ => "",
+    }
+}
+
+/// What a question's failure leaves for the page that asked: a video whose caption tracks could
+/// not be read says so, rather than reading as a video that offers none.
+fn failed_writes(host: &Host, t: &Types, pending: &Pending) -> Vec<OriginWrite> {
+    let Pending::Captions { key, .. } = pending else {
+        return Vec::new();
+    };
+    let Some(at) = video_at(host, t, key) else {
+        return Vec::new();
+    };
+    let mut fields = Vec::new();
+    put(
+        &t.video,
+        &mut fields,
+        "captions_state",
+        YouTubeOrigin::text("failed"),
+    );
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    vec![OriginWrite::Set { target: at, fields }]
+}
+
+/// A video's caption tracks: each written where the client keeps them, keyed by the video and the
+/// language, and the ones the video no longer offers taken out. The asked track's words are
+/// written onto it when the answer carried them, with why they could not be read when it did not.
+fn captions_writes(
+    host: &Host,
+    t: &Types,
+    page: &CaptionsPage,
+    language: &str,
+) -> Vec<OriginWrite> {
+    let mut writes = Vec::new();
+    if let (Some(ty), Some(field)) = (&t.caption, &t.captions_field) {
+        let items: Vec<(String, Vec<(String, Value)>)> = page
+            .tracks
+            .iter()
+            .map(|track| {
+                let key = format!("{}:{}", page.video, track.language);
+                let mut fields = declared(
+                    ty,
+                    vec![
+                        ("key", YouTubeOrigin::text(&key)),
+                        ("video_key", YouTubeOrigin::text(&page.video)),
+                        ("language", YouTubeOrigin::text(&track.language)),
+                        ("label", YouTubeOrigin::text(&track.label)),
+                        ("automatic", Value::Bool(track.automatic)),
+                    ],
+                );
+                // An answer's words are the asked track's alone: another track keeps what the
+                // client holds, and one the ask found no words for says why.
+                if track.language == *language {
+                    if page.vtt.is_empty() {
+                        put(ty, &mut fields, "vtt", YouTubeOrigin::text(""));
+                    } else {
+                        put(ty, &mut fields, "vtt", YouTubeOrigin::text(&page.vtt));
+                    }
+                    put(
+                        ty,
+                        &mut fields,
+                        "trouble",
+                        YouTubeOrigin::text(&page.trouble),
+                    );
+                }
+                (key, fields)
+            })
+            .collect();
+        let kept: BTreeSet<&str> = items.iter().map(|(key, _)| key.as_str()).collect();
+        writes.extend(gone_writes(host, t, ty, field, &page.video, |key| {
+            kept.contains(key)
+        }));
+        writes.extend(upsert_writes(host, ty, &t.root, field, "key", &items));
+    }
+    // The video says its tracks were offered, so a page knows a video whose list is empty offers
+    // none rather than still waiting for it.
+    if let Some(at) = video_at(host, t, &page.video) {
+        let mut fields = Vec::new();
+        put(
+            &t.video,
+            &mut fields,
+            "captions_state",
+            YouTubeOrigin::text("offered"),
+        );
+        if !fields.is_empty() {
+            writes.push(OriginWrite::Set { target: at, fields });
+        }
+    }
+    writes
+}
+
+/// What YouTube plays after a video: its recommendations, written as the client's videos, and
+/// their keys in YouTube's order on the video they follow.
+fn next_writes(host: &Host, t: &Types, page: &NextPage) -> Vec<OriginWrite> {
+    let videos: Vec<(String, Vec<(String, Value)>)> = page
+        .videos
+        .iter()
+        .map(|v| (v.key.clone(), video_fields(&t.video, v, "")))
+        .collect();
+    let mut writes = upsert_writes(host, &t.video, &t.root, &t.videos_field, "key", &videos);
+    if let Some(at) = video_at(host, t, &page.video) {
+        let mut fields = Vec::new();
+        put(
+            &t.video,
+            &mut fields,
+            "plays_next",
+            Value::List(
+                page.videos
+                    .iter()
+                    .map(|v| YouTubeOrigin::text(&v.key))
+                    .collect(),
+            ),
+        );
+        if !fields.is_empty() {
+            writes.push(OriginWrite::Set { target: at, fields });
+        }
+    }
+    writes
+}
+
+fn stream_writes(host: &Host, t: &Types, key: &str, url: &str) -> Vec<OriginWrite> {
+    let Some(at) = video_at(host, t, key) else {
         // A video the app does not hold was not asked for its stream: there is nothing to write.
         return Vec::new();
     };
@@ -931,6 +1130,8 @@ fn core(pending: &Pending) -> bool {
             | Pending::Subscriptions { .. }
             | Pending::Trending
             | Pending::Stream { .. }
+            | Pending::Captions { .. }
+            | Pending::Next { .. }
     )
 }
 

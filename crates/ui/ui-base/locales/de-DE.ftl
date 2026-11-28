@@ -1292,6 +1292,7 @@ media-playback-speed = Wiedergabegeschwindigkeit
 media-quality = Qualität
 media-captions = Untertitel
 media-captions-off = Aus
+media-captions-named = Untertitel, { $why }
 floating-window-title = Schwebendes Fenster
 now-playing-seek = Wiedergabeposition
 now-playing-seek-help = Mit Pfeil links und rechts um fünf Sekunden springen

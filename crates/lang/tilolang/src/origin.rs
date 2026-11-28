@@ -164,8 +164,16 @@ pub const CAPABILITIES: &[(&str, &str)] = &[
     ),
     (
         "youtube.captions",
-        "Asks YouTube for a caption track's words: (the video's key, the track's language). The \
-         words are written into the video's `captions`, which the player draws.",
+        "Asks YouTube for the caption tracks a video offers: (the video's key, and the language \
+         whose words are asked for, or nothing for the tracks alone). The tracks are written \
+         where the client reads them, keyed by the video and the language; the asked track's \
+         words are written onto it as the WebVTT a player draws.",
+    ),
+    (
+        "youtube.next",
+        "Asks YouTube what it plays after a video: (the video's key). Its recommendations are \
+         written as the client's videos, and their keys in YouTube's order onto the video they \
+         follow.",
     ),
     (
         "music.search",
@@ -1001,6 +1009,47 @@ pub const KINDS: &[OriginKind] = &[
                 "The address its bytes play from, empty until the service is asked.",
             ),
             field("live", "Bool", "Whether it is a live stream."),
+            field(
+                "captions_state",
+                "Text",
+                "How its caption tracks stand: `offered` once the service answered them, \
+                 `failed` when it could not read them, empty until asked.",
+            ),
+            field(
+                "plays_next",
+                "List<Text>",
+                "The keys of the videos YouTube plays after it, in its own order.",
+            ),
+        ],
+    },
+    OriginKind {
+        name: "youtube.caption",
+        doc: "One caption track a video offers, and the words a player draws from it.",
+        derived: false,
+        fields: &[
+            field(
+                "key",
+                "Text",
+                "Where the track stands: its video and its language.",
+            ),
+            field("video_key", "Text", "The id of the video it is a track of."),
+            field("language", "Text", "Its language code (`en`, `de`)."),
+            field("label", "Text", "Its name, as YouTube says it."),
+            field(
+                "automatic",
+                "Bool",
+                "Whether YouTube generated it from the speech.",
+            ),
+            field(
+                "vtt",
+                "Text",
+                "Its words as a WebVTT document, empty until the service answered them.",
+            ),
+            field(
+                "trouble",
+                "Text",
+                "Why its words could not be read, empty while they stand.",
+            ),
         ],
     },
     OriginKind {

@@ -1323,6 +1323,7 @@ media-playback-speed = Playback speed
 media-quality = Quality
 media-captions = Captions
 media-captions-off = Off
+media-captions-named = Captions, { $why }
 floating-window-title = Floating window
 now-playing-seek = Playback position
 now-playing-seek-help = Use Left and Right Arrow to move five seconds

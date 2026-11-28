@@ -34,9 +34,9 @@ pub use origin::YouTubeOrigin;
 #[cfg(any(unix, windows))]
 pub use remote::RemoteService;
 pub use service::{
-    Branding, ChannelItem, ChannelPage, CommentItem, CommentsPage, Live, PlaylistItem,
-    PlaylistPage, Scripted, SearchFilter, SearchPage, SegmentItem, SegmentPage, Service,
-    ServiceError, TrendingPage, VideoItem, Votes, scripted,
+    Branding, CaptionTrack, CaptionsPage, ChannelItem, ChannelPage, CommentItem, CommentsPage,
+    Live, NextPage, PlaylistItem, PlaylistPage, Scripted, SearchFilter, SearchPage, SegmentItem,
+    SegmentPage, Service, ServiceError, TrendingPage, VideoItem, Votes, scripted,
 };
 
 /// The origin kept in step with YouTube over the connector at the far end of `stream`, waking

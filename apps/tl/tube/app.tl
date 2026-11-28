@@ -68,6 +68,11 @@ type Video (origin: youtube.video) {
     trending: Bool = false
     /// The search that found it, empty for a video a feed or a page brought in.
     found_for: Text = ""
+    /// How its caption tracks stand: `offered` once the service answered with them, `failed`
+    /// when it could not read them, empty until it is asked.
+    captions_state: Text = ""
+    /// The keys of the videos YouTube plays after it, in its own order.
+    plays_next: List<Text>
 
     search {
         filter liked "Liked" (icon: .thumbs_up)
@@ -150,6 +155,30 @@ type Segment (origin: youtube.segment) {
     search {
         sort start oldest
         hide key
+    }
+}
+
+/// One caption track a video offers: the language it is in, the name the player's menu shows, and
+/// the words the player draws over the picture while it plays.
+type Caption (origin: youtube.caption) {
+    key: Text merge register
+    /// The video it is a track of, as the service names it.
+    video_key: Text merge register
+    /// Its language code (`en`, `de`), which the player picks it by.
+    language: Text
+    /// Its name, as YouTube says it in that language (`English`).
+    label: Text
+    /// Whether YouTube generated it from the speech rather than the maker writing it.
+    automatic: Bool
+    /// Its words as a WebVTT document, empty until the service answered them.
+    vtt: Text = ""
+    /// Why its words could not be read; empty while they stand.
+    trouble: Text = ""
+
+    search {
+        sort label a_z
+        hide vtt
+        hide trouble
     }
 }
 
@@ -337,6 +366,8 @@ type YouTube (origin: youtube.client, label: "YouTube", noun: "channel") {
     comments: Collection<Comment>
     /// The SponsorBlock segments the service answered with, by where each stands.
     segments: Collection<Segment>
+    /// The caption tracks the service answered with, by the video and the language each.
+    captions: Collection<Caption>
     /// The comments the person liked, by the comment's key: their own, kept with the workspace.
     liked_comments: Set<Text>
     /// The replies members wrote to comments: the workspace's own, since YouTube lets no app post
@@ -519,6 +550,56 @@ fn comments_of(yt: YouTube, key: Text) -> List<Comment> {
 /// The replies members wrote to `comment`, oldest first.
 fn replies_to(yt: YouTube, comment: Text) -> List<Reply> {
     yt.replies.filter(r -> r.comment == comment).sort_by(.said)
+}
+
+/// The caption tracks the video offers, by language, as the player's menu lists them: one YouTube
+/// generated from the speech says so.
+fn caption_tracks_of(yt: YouTube, v: Video) -> Map<Text> {
+    let tracks: Map<Text> = Map<Text>()
+    for c in yt.captions.filter(c -> c.video_key == v.key) {
+        // A track YouTube generated says so beside its name, in the reader's language.
+        let label = if c.automatic { std.say("{c.label} (auto-generated)") } else { c.label }
+        tracks.put(c.language, label)
+    }
+    tracks
+}
+
+/// The words of the track in `language`, when the service answered them: what the player draws
+/// over the picture.
+fn captions_of(yt: YouTube, v: Video, language: Text) -> Text {
+    yt.captions.find(c -> c.video_key == v.key and c.language == language)?.vtt ?? ""
+}
+
+/// What the player's caption menu says beside its name, and why: the chosen track's words are
+/// still loading, the video does not offer it, or neither its tracks nor its words could be read.
+fn captions_named(yt: YouTube, v: Video, language: Text) -> Text {
+    if language == "" {
+        return ""
+    }
+    if v.captions_state == "failed" {
+        return "could not be loaded"
+    }
+    let tracks = yt.captions.filter(c -> c.video_key == v.key)
+    if let c = tracks.find(c -> c.language == language) {
+        if c.trouble != "" {
+            return "could not be loaded"
+        }
+        if c.vtt == "" {
+            return "loading…"
+        }
+        return ""
+    }
+    // The tracks are in and the video offers no such track: the person's chosen language is one
+    // this video leaves out.
+    if v.captions_state == "offered" and not tracks.is_empty() {
+        "not offered by this video"
+    } else { "" }
+}
+
+/// The videos YouTube plays after `v`, in its order: the ones the client holds, by the keys the
+/// service listed.
+fn plays_next(yt: YouTube, v: Video) -> List<Video> {
+    v.plays_next.flat_map(key -> yt.videos.filter(x -> x.key == key))
 }
 
 /// How the segments of `category` are handled, as the person chose: a kind they left alone is
@@ -985,6 +1066,17 @@ opened action read_on_open(v: Video) {
     if not yt.segments.any(s -> s.video_key == v.key) { outside("youtube.segments", v.key) }
     if v.dearrow_title == "" { outside("youtube.branding", v.key) }
     if v.dislikes == 0 { outside("youtube.votes", v.key) }
+    // The tracks its caption menu offers, and what YouTube plays after it.
+    outside("youtube.captions", v.key)
+    if v.plays_next.is_empty() { outside("youtube.next", v.key) }
+}
+
+/// Has the player show the track in `language`: the words the service answered are written on the
+/// track, and the player draws them. Turning captions off asks for nothing.
+action choose_captions(v: Video, language: Text) {
+    if language != "" {
+        outside("youtube.captions", (v.key, language))
+    }
 }
 
 /// Asks the service for the video's comments again, for what people said since the page opened.
@@ -2102,6 +2194,9 @@ view video_page(v: Video) {
                         position: playing.at,
                         duration: v.duration.to_float(),
                         rate: speed,
+                        caption_tracks: caption_tracks_of(yt, v),
+                        caption_notice: captions_named(yt, v, caption_language),
+                        captions: captions_of(yt, v, caption_language),
                         caption_language: caption_language,
                         markers: segment_marks(yt, v, mine),
                         qualities: ["auto", "1080p", "720p", "480p"],
@@ -2131,7 +2226,10 @@ view video_page(v: Video) {
                         // The speed the person chose is kept with their preferences, so the
                         // next video and their other devices play at it too.
                         on set_rate(chosen: Float): set(rate, chosen).then(set_speed(yt, chosen))
+                        // The track is the window's choice; one the service has not written yet
+                        // asks for its words, so the player draws them when they come.
                         on select_captions(language: Text): set(caption_language, language)
+                            .then(choose_captions(v, language))
                         on select_quality(quality: Text): play_at_quality(v, quality)
                         on fail(reason: Text, at: Float): set(failed, reason)
                             .then(set(stopped_at, at))
@@ -2218,6 +2316,26 @@ view video_page(v: Video) {
             }
             ui.Section("Description") {
                 text(v.description, role: .reading)
+            }
+            // What YouTube plays after this one, in its own order, and the switch that plays the
+            // next one on its own when this ends.
+            if not plays_next(yt, v).is_empty() {
+                ui.Section("Up next") {
+                    ui.Toggle(shown: prefs_for(yt, invoker)?.autoplay ?? false, label: "Autoplay") {
+                        on check(on): set_autoplay(yt, on)
+                    }
+                    ui.MediaGrid(size: .small) {
+                        for next in plays_next(yt, v).take(6) {
+                            ui.MediaCard(
+                                next,
+                                title: shown_title(yt, next, invoker),
+                                picture: shown_picture(yt, next, invoker),
+                                meta: [next.channel_name, views_text(next.views)],
+                                aspect: .wide,
+                            )
+                        }
+                    }
+                }
             }
             if shows_comments {
                 comments_section(yt, v, reply_to, reply_text)
