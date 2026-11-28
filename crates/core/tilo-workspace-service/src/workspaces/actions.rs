@@ -5104,6 +5104,7 @@ mod surface_tests {
                     { "name": "kind", "type": "text", "title": "Whether it is a `file` or a `folder`." },
                     { "name": "size", "type": { "option": "int" }, "title": "How many bytes its content is; none for a folder." },
                     { "name": "changed", "type": "time", "title": "When the workspace last changed it." },
+                    { "name": "id", "type": "text", "title": "Its key in the tree, which brings it back out of the trash." },
                 ],
             },
         ]);

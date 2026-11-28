@@ -1383,12 +1383,20 @@ action trash_entries(f: Files, paths: List<Text>) uses files, time (
     read_listing(f, s.here)
 }
 
-/// Restores the trashed entry `name` to where it came from.
+/// Restores the trashed entry `name` to where it came from: an entry of the workspace's trash, by
+/// its key or its name, goes back into the workspace's tree, and one of this device's to its disk.
 action restore_entry(f: Files, name: Text) uses files, time (
     icon: .arrow_up_from_line,
     label: "Restore",
 ) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if workspace_trash().any(e -> e.path == name or e.name == name) {
+        let why = change_tree(f, "restore", TreeAsk(entries: [name]))
+        if why != "" {
+            s.notice = "Couldn’t restore it: {why}"
+        }
+        return
+    }
     match File.restore(name) {
         .ok(_) => { read_listing(f, s.here) }
         .err(why) => {
@@ -1770,6 +1778,15 @@ fn workspace_folder(path: Text) -> workspace.Folder {
     resource("files/folder~{path}", of: workspace.Folder)
 }
 
+/// What the workspace's trash holds, as the workspace publishes it from its tree: each entry by
+/// the key that brings it back, with where it stood. Empty where this device keeps no tree.
+fn workspace_trash() -> List<Entry> {
+    let trash = resource("files/trash", of: workspace.Folder)
+    trash.entries.map(
+        e -> Entry(name: e.name, path: e.id, folder: e.kind == "folder", original: e.path),
+    )
+}
+
 /// What the folder of the workspace's tree at `path` holds, as this window's entries.
 fn workspace_entries(path: Text) -> List<Entry> {
     let folder = workspace_folder(path)
@@ -1865,9 +1882,16 @@ view files(f: Files) {
         // A folder of the workspace's tree is read from the workspace's own reading, so the
         // window shows the workspace's folder as it stands now, whoever last changed it.
         let tree = workspace_place(s.here)
+        // The trash holds what the workspace's tree put away, then what this device did.
         let visible: List<Entry> = if tree {
             shown(workspace_entries(s.here), s, found)
-        } else if let l = listing { shown(l.entries, s, found) } else { [] }
+        } else if let l = listing {
+            shown(
+                if s.here == "trash" { workspace_trash() + l.entries } else { l.entries },
+                s,
+                found,
+            )
+        } else { [] }
         // The previews of the pictures in the folder shown fill in while the window shows it.
         if previews_waiting(s) {
             every 1s: preview_step(f)
@@ -1976,7 +2000,7 @@ view files(f: Files) {
                             entry_list(f, s, visible, naming, name)
                         }
                     } else if let l = listing {
-                        if l.error != "" {
+                        if l.error != "" and visible.is_empty() {
                             ui.EmptyState(
                                 "Couldn’t open “{name_of(s.here)}”",
                                 icon: .folder,
@@ -1986,7 +2010,7 @@ view files(f: Files) {
                             ) {
                                 on act: refresh(f)
                             }
-                        } else if not l.read {
+                        } else if not l.read and visible.is_empty() {
                             ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
                         } else if visible.is_empty() {
                             ui.EmptyState(
@@ -2664,10 +2688,16 @@ view entry_list(
                     ui.MenuSeparator()
                     if s.here == "trash" {
                         ui.MenuItem("Restore", icon: .arrow_up_from_line) {
-                            on choose: restore_entry(f, e.name)
+                            on choose: restore_entry(
+                                f,
+                                if workspace_place(e.path) { e.path } else { e.name },
+                            )
                         }
-                        ui.MenuItem("Delete permanently", icon: .trash, destructive: true) {
-                            on choose: delete_permanently(f, e.path)
+                        // The workspace keeps what its tree put away until it is restored.
+                        if not workspace_place(e.path) {
+                            ui.MenuItem("Delete permanently", icon: .trash, destructive: true) {
+                                on choose: delete_permanently(f, e.path)
+                            }
                         }
                     } else {
                         if e.folder {

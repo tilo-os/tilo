@@ -197,6 +197,10 @@ pub fn folder_of_reading(resource: &str) -> Option<&str> {
     resource.strip_prefix(FOLDER_READING_PREFIX)
 }
 
+/// What a workspace's trash is published as for a view to follow: what [`LIST`] answers of it
+/// with `trash`, each entry's `path` where it stood, read again when the tree changes.
+pub const TRASH_READING: &str = "files/trash";
+
 /// The read of Files that answers the changes of a workspace's own folder, newest last: what
 /// each did to which path, who did it and for whom, and the change [`UNDO`] takes back by its
 /// `step`. Whoever wrote it (a person, an agent through a mounted folder, a call by a path) is

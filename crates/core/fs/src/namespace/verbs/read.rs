@@ -41,6 +41,8 @@ pub struct Trashed {
     pub was: String,
     /// Whether it is a folder.
     pub folder: bool,
+    /// When it last changed, in milliseconds since 1970.
+    pub changed: u64,
 }
 
 /// One page of what a folder, or the trash, holds.
@@ -152,6 +154,7 @@ impl Namespace {
                 Some(Trashed {
                     was: join(within.trim_matches('/'), &name),
                     folder: self.node_is_dir(&id).unwrap_or(false),
+                    changed: self.entry(&id).map_or(0, |entry| entry.mtime),
                     name,
                     id,
                 })

@@ -1,5 +1,6 @@
 //! A folder of a workspace's tree, as this device publishes it to the views that follow it:
-//! `files/folder~<path>`, and `files/folder~` for the workspace's own folder.
+//! `files/folder~<path>`, `files/folder~` for the workspace's own folder, and `files/trash` for
+//! what its trash holds.
 //!
 //! The reading is what Files' own `list` answers — the folder, what it holds, and where the next
 //! page starts — read where this device keeps the tree
@@ -151,9 +152,23 @@ fn only_their_items(
     listing
 }
 
+/// The folder the reading `resource` names, and what it asks the tree's `list`: a folder by its
+/// path, or the trash.
+fn asked(resource: &str) -> Option<(String, Map<String, Value>)> {
+    if resource == tree::TRASH_READING {
+        return Some((
+            String::new(),
+            Map::from_iter([("trash".to_owned(), true.into())]),
+        ));
+    }
+    let path = tree::folder_of_reading(resource)?.to_owned();
+    let arguments = Map::from_iter([("folder".to_owned(), Value::String(path.clone()))]);
+    Some((path, arguments))
+}
+
 /// What the folder `resource` names holds, as the workspace's tree has it now.
 fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Value, String> {
-    let path = tree::folder_of_reading(resource)
+    let (_, arguments) = asked(resource)
         .ok_or_else(|| format!("`{resource}` is no folder of a workspace's tree"))?;
     let workspace = caller.workspace.as_str();
     if !may_read(folders, caller, workspace) {
@@ -163,19 +178,29 @@ fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Val
     let puts = folders
         .puts()
         .ok_or("The workspace's folder is not served on this computer.")?;
-    let arguments = Map::from_iter([("folder".to_owned(), Value::String(path.to_owned()))]);
     let listing = puts.read(id, tree::LIST, &arguments)?;
-    let listing = only_their_items(folders, caller, workspace, listing);
-    Ok(with_changed_as_times(listing))
+    // A trashed entry is checked by where it stood, as a folder's entry is by where it is.
+    Ok(only_their_items(
+        folders,
+        caller,
+        workspace,
+        as_shown(listing),
+    ))
 }
 
-/// `listing` with each entry's `changed` read as a time: the tree names it in milliseconds since
-/// the epoch, and a view reads a `Time` as the instant it is, in RFC 3339 text.
-fn with_changed_as_times(mut listing: Value) -> Value {
+/// `listing` as a view reads it: each entry's `changed` as a time (the tree names it in
+/// milliseconds since the epoch, and a view reads a `Time` as the instant it is, in RFC 3339
+/// text), and a trashed entry's `path` where it stood.
+fn as_shown(mut listing: Value) -> Value {
     let Some(entries) = listing.get_mut("entries").and_then(Value::as_array_mut) else {
         return listing;
     };
     for entry in entries {
+        if let Some(map) = entry.as_object_mut()
+            && let Some(was) = map.remove("was")
+        {
+            map.insert("path".to_owned(), was);
+        }
         let Some(ms) = entry.get("changed").and_then(Value::as_i64) else {
             continue;
         };
@@ -238,15 +263,12 @@ impl PublishedResources for Readings {
         resource: &str,
     ) -> oneshot::Receiver<Result<Reading, String>> {
         let (answer, answered) = oneshot::channel();
-        if tree::folder_of_reading(resource).is_none() {
+        let Some((folder, _)) = asked(resource) else {
             let _ = answer.send(Ok((0, None)));
             return answered;
-        }
+        };
         let folders = Arc::clone(&self.folders);
         let caller = caller.clone();
-        let folder = tree::folder_of_reading(resource)
-            .unwrap_or_default()
-            .to_owned();
         let resource = resource.to_owned();
         let revision = self.edits.load(Ordering::Relaxed);
         // The tree is read on a thread of its own, as the broker's listing reads it: its read
@@ -264,17 +286,14 @@ impl PublishedResources for Readings {
         resource: &str,
         sink: mpsc::UnboundedSender<runtime_collab::wire::Event>,
     ) -> Result<ResourceWatch, String> {
-        if tree::folder_of_reading(resource).is_none() {
+        let Some((folder, _)) = asked(resource) else {
             return Err(format!("this device publishes no `{resource}` resource"));
-        }
+        };
         let workspace = caller.workspace.clone();
         let id = self.next_watch.fetch_add(1, Ordering::Relaxed);
         let folders = Arc::clone(&self.folders);
         let edits = Arc::clone(&self.edits);
         let caller = caller.clone();
-        let folder = tree::folder_of_reading(resource)
-            .unwrap_or_default()
-            .to_owned();
         let resource: Arc<str> = Arc::from(resource);
         let task = tilo_rt::app().handle().spawn(async move {
             // Follow the workspace's writes before reading it, so a change between the two is

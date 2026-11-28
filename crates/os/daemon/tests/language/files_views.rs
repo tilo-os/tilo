@@ -507,8 +507,8 @@ async fn tree_keeps(
 }
 
 /// In the workspace's own folder, Files' presses change the workspace's tree: a folder is made,
-/// renamed, has another dragged into it, is copied and pasted, and goes to the trash, and the
-/// tree keeps each change.
+/// renamed, has another dragged into it, is copied and pasted, goes to the trash, shows in the
+/// window's Trash and is restored from it, and the tree keeps each change.
 #[test]
 fn files_presses_change_the_workspaces_own_folder() {
     host::run_with(&["files"], |host| async move {
@@ -566,6 +566,18 @@ fn files_presses_change_the_workspaces_own_folder() {
         runs(&session, &workspace, "files#trash_entries", trashed).await;
         tree_keeps(&host, &session, &workspace, |tree| {
             !folder_at(tree, "", "Plans (2)") && folder_at(tree, "Plans", "Notes")
+        })
+        .await;
+
+        // The window's Trash shows what the tree put away, and Restore puts it back.
+        at_place(&session, &workspace, "trash", |lines| {
+            lines.contains("Plans (2)")
+        })
+        .await;
+        let restored = json!({"name": "Plans (2)"});
+        runs(&session, &workspace, "files#restore_entry", restored).await;
+        tree_keeps(&host, &session, &workspace, |tree| {
+            folder_at(tree, "Plans (2)", "Notes")
         })
         .await;
     });

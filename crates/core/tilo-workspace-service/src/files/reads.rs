@@ -100,6 +100,8 @@ fn listing(tree: &mut Namespace, arguments: &Map<String, Value>) -> Result<Value
                         "name": entry.name,
                         "was": entry.was,
                         "kind": kind(entry.folder),
+                        "changed": entry.changed,
+
                     })
                 })
                 .collect();

@@ -4304,6 +4304,10 @@ fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
             Arc::clone(&files_folders),
         )
         .serving(
+            &[fs_protocol::tree::TRASH_READING],
+            Arc::clone(&files_folders),
+        )
+        .serving(
             &[tilo_workspace_records::accounts::RESOURCE],
             Arc::clone(&accounts),
         )
