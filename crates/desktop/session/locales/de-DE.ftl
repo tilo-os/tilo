@@ -827,6 +827,7 @@ so-tilo-session-displays-open-sheet = Die Anzeigeeinstellungen öffnen
 so-tilo-session-displays-set-brightness = Die Helligkeit setzen
 so-tilo-session-displays-set-display-brightness = Die Helligkeit einer Anzeige setzen
 so-tilo-session-displays-set-mode = Diese Anordnung verwenden
+so-tilo-session-keyboard-invoke-action = Eine der Aktionen ausführen, die das Feld vorne neben dem Tippen anbietet
 so-tilo-session-keyboard-keep = Ein Wort so behalten, wie es getippt wurde
 so-tilo-session-keyboard-learn = Ein Wort nach einem anderen lernen
 so-tilo-session-keyboard-paste = Einfügen

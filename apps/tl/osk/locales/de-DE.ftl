@@ -476,12 +476,18 @@ d-3gb6smu3-k = K
 
 d-3gb6smu3-typing = Tippen
 
+d-dccfizih = Gewählt
+    .doc = Die eigene Aktion des Feldes, wie der Streifen sie anbietet.
+
+d-dccfizih-k = K
+d-dccfizih-typing = Tippen
+d-dccfizih-id = Kennung
+
 d-lis76ngb = Taste
     .w-shift = Umschalt
     .w-caps-lock-on = Feststelltaste, an
     .w-shift-on-for-the-next-letter = Umschalt, für den nächsten Buchstaben
     .w-backspace = Rücktaste
-    .w-return = Eingabe
     .w-no-space = kein Leerzeichen
     .w-space = Leertaste
     .w-space-2 = Leertaste

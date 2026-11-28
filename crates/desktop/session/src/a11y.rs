@@ -164,6 +164,64 @@ impl WindowExports {
     pub(crate) fn connection_of(&self, instance: u64) -> Option<u64> {
         self.windows.get(&instance).map(|window| window.connection)
     }
+
+    /// The name of the action the focused field runs as its default: the child its node gives the
+    /// submit its Enter runs ([`tilo_ui_base::accesskit_bridge::SUBMIT_TARGET`]).
+    pub(crate) fn focused_default_action(&self, instance: u64) -> Option<String> {
+        let window = self.windows.get(&instance)?;
+        let node = |id| {
+            window
+                .tree
+                .nodes
+                .iter()
+                .find(|(found, _)| *found == id)
+                .map(|(_, node)| node)
+        };
+        node(window.tree.focus)?
+            .children()
+            .iter()
+            .filter_map(|id| node(*id))
+            .find(|child| child.author_id() == Some(tilo_ui_base::accesskit_bridge::SUBMIT_TARGET))
+            .and_then(|child| child.label().map(str::to_owned))
+    }
+
+    /// The actions the window `instance` offers the person typing in it, in reading order: its
+    /// app's published actions and the words the person reads
+    /// ([`tilo_ui_base::accesskit_bridge::offered_action_label`]).
+    pub(crate) fn offered_actions(&self, instance: u64) -> Vec<(u64, String)> {
+        let Some(window) = self.windows.get(&instance) else {
+            return Vec::new();
+        };
+        let tree = &window.tree;
+        let Some(root) = tree.tree.as_ref().map(|info| info.root) else {
+            return Vec::new();
+        };
+        let index: std::collections::HashMap<ui::accesskit::NodeId, usize> = tree
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(at, (id, _))| (*id, at))
+            .collect();
+        let mut offered = Vec::new();
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            if offered.len() == crate::keyboard::MAX_OFFERINGS {
+                break;
+            }
+            let Some(at) = index.get(&id) else {
+                continue;
+            };
+            let Some((_, node)) = tree.nodes.get(*at) else {
+                continue;
+            };
+            // Children read in the order the window lists them; the stack holds them last first.
+            pending.extend(node.children().iter().rev().copied());
+            if let Some(label) = tilo_ui_base::accesskit_bridge::offered_action_label(node) {
+                offered.push((id.0, label.to_owned()));
+            }
+        }
+        offered
+    }
 }
 
 /// One surface's road from the adapter's thread to the loop: the place the adapter publishes, the
@@ -635,6 +693,61 @@ mod tests {
                 "the one below it does not"
             );
         }
+    }
+
+    /// The actions a window offers the person typing in it are the controls its app published, in
+    /// the order it lists them — never what it draws of its own, and never the field's own submit,
+    /// which is its Return: the focused field's default action is that submit, by its name.
+    #[test]
+    fn the_offered_actions_are_the_apps_published_controls_in_reading_order() {
+        let node = |role: Role, label: &str| {
+            let mut node = Node::new(role);
+            node.set_label(label);
+            node
+        };
+        let mut published = node(Role::Group, "Page");
+        published.set_children(vec![NodeId(2), NodeId(3)]);
+        let (mut bold, mut italic) = (node(Role::Button, " Bold "), node(Role::Button, "Italic"));
+        bold.add_action(Action::Click);
+        italic.add_action(Action::Click);
+        let mut painted = node(Role::Button, "Done");
+        painted.add_action(Action::Click);
+        painted.set_bounds(ui::accesskit::Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 20.0,
+            y1: 20.0,
+        });
+        let mut submit = node(Role::Button, "Search");
+        submit.set_author_id(tilo_ui_base::accesskit_bridge::SUBMIT_TARGET.to_owned());
+        submit.add_action(Action::Click);
+        let mut field = node(Role::TextInput, "");
+        field.set_children(vec![NodeId(8)]);
+        let mut root = node(Role::Window, "Notes");
+        root.set_children(vec![NodeId(1), NodeId(4), NodeId(7)]);
+        let tree = TreeUpdate {
+            nodes: vec![
+                (NodeId(0), root),
+                (NodeId(1), published),
+                (NodeId(2), bold),
+                (NodeId(3), italic),
+                (NodeId(4), painted),
+                (NodeId(7), field),
+                (NodeId(8), submit),
+            ],
+            tree: Some(TreeInfo::new(NodeId(0))),
+            tree_id: TreeId::ROOT,
+            focus: NodeId(7),
+        };
+        let mut exports = WindowExports::default();
+        exports.set(4, 9, "Notes".to_owned(), tree);
+        assert_eq!(
+            exports.offered_actions(4),
+            vec![(2, "Bold".to_owned()), (3, "Italic".to_owned())],
+            "the app's published actions, read in order, and nothing it draws or submits"
+        );
+        assert_eq!(exports.focused_default_action(4).as_deref(), Some("Search"));
+        assert!(exports.offered_actions(5).is_empty());
     }
 
     /// Every callback the adapter makes from its own thread leaves its request for the loop and

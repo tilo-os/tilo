@@ -779,6 +779,21 @@ fn build_tree_update_with_resources_impl<S: BuildHasher, const BOUND: bool>(
     )
 }
 
+/// The label of `node` when it is one of the controls [`append_resource_nodes`] makes for a
+/// published action: drawn nowhere, labelled, answering a press. The keyboard names a field's
+/// offered actions by this rule, the one that writes them; a field's own submit
+/// ([`SUBMIT_TARGET`]) is its Return, not an offering beside it.
+#[must_use]
+pub fn offered_action_label(node: &AkNode) -> Option<&str> {
+    let label = node.label()?.trim();
+    (node.role() == AkRole::Button
+        && node.bounds().is_none()
+        && node.supports_action(AkAction::Click)
+        && node.author_id() != Some(SUBMIT_TARGET)
+        && !label.is_empty())
+    .then_some(label)
+}
+
 fn append_resource_nodes(
     resources: &[tilo_actions::ResourceSpec],
     nodes: &mut Vec<(AkNodeId, AkNode)>,

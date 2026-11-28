@@ -14,9 +14,10 @@ op "swipe"
 op "accents"
 
 // The keyboard is a view of the session's keyboard (`session.keyboard`): the field in front, what
-// it asks of typing, and the person's keyboard settings. What it types it asks the session to
-// type, and what typing teaches it it keeps in the person's settings through the same resource,
-// so it holds no copy of the field and nothing of its own but the word being composed.
+// it asks of typing, the actions its app offers beside it, and the person's keyboard settings. What
+// it types it asks the session to type, and what typing teaches it it keeps in the person's
+// settings through the same resource, so it holds no copy of the field and nothing of its own but
+// the word being composed.
 // ---------------------------------------------------------------- what is being typed
 /// What the person is typing now, as the keyboard holds it while it stands: the word being
 /// composed, the word before it, what the bar offers, and the keys' own state (Shift, the page of
@@ -356,8 +357,8 @@ fn pad_key(k: session.Keyboard, t: Typing, key: Text, r: Int, c: Int) -> ui.PadK
         )
     } else if what == "!return" {
         ui.PadKey.key(
-            label: std.say("Return"),
-            name: std.say("Return"),
+            label: k.enter ?? std.say("Return"),
+            name: k.enter ?? std.say("Return"),
             icon: "corner-down-left",
             tone: .primary,
             width: width,
@@ -1054,6 +1055,14 @@ action tool(k: session.Keyboard, typing: Typing, name: Text) -> Typing {
     t
 }
 
+/// The field's own action, as the strip offers it: a press on the control its app exported.
+action chose(k: session.Keyboard, typing: Typing, id: Int) -> Typing {
+    let t = here(k, typing)
+    let next = commit(k, t, "", false)
+    session.invoke_action(k, id: id)
+    next
+}
+
 /// What a latching modifier says it is doing.
 fn latch_name(name: Text, state: Int) -> Text {
     if state == 2 {
@@ -1180,36 +1189,63 @@ view keyboard(k: session.Keyboard) {
                         }
                     }
                 } else {
-                    ui.Toolbar {
-                        ui.ToolbarButton("Paste", icon: .clipboard) {
-                            on press: {
-                                let next = tool(k, typing, "paste")
-                                set(typing, next)
+                    if not k.secret and not k.actions.is_empty() {
+                        // The field's own actions, in its app's order; a press runs one there.
+                        ui.Toolbar {
+                            for offered in k.actions {
+                                ui.ToolbarButton(offered.label) {
+                                    on press: {
+                                        let next = chose(k, typing, offered.control)
+                                        set(typing, next)
+                                    }
+                                }
+                            }
+                            ui.ToolbarSpacer()
+                            ui.ToolbarButton("Put the keys away", icon: .minimize) {
+                                on press: {
+                                    let next = tool(k, typing, "park")
+                                    set(typing, next)
+                                }
+                            }
+                            ui.ToolbarButton("Hide keyboard", icon: .chevron_down) {
+                                on press: {
+                                    let next = tool(k, typing, "hide")
+                                    set(typing, next)
+                                }
                             }
                         }
-                        ui.ToolbarButton("Move caret left", icon: .chevron_left) {
-                            on press: {
-                                let next = tool(k, typing, "left")
-                                set(typing, next)
+                    } else {
+                        ui.Toolbar {
+                            ui.ToolbarButton("Paste", icon: .clipboard) {
+                                on press: {
+                                    let next = tool(k, typing, "paste")
+                                    set(typing, next)
+                                }
                             }
-                        }
-                        ui.ToolbarButton("Move caret right", icon: .chevron_right) {
-                            on press: {
-                                let next = tool(k, typing, "right")
-                                set(typing, next)
+                            ui.ToolbarButton("Move caret left", icon: .chevron_left) {
+                                on press: {
+                                    let next = tool(k, typing, "left")
+                                    set(typing, next)
+                                }
                             }
-                        }
-                        ui.ToolbarSpacer()
-                        ui.ToolbarButton("Put the keys away", icon: .minimize) {
-                            on press: {
-                                let next = tool(k, typing, "park")
-                                set(typing, next)
+                            ui.ToolbarButton("Move caret right", icon: .chevron_right) {
+                                on press: {
+                                    let next = tool(k, typing, "right")
+                                    set(typing, next)
+                                }
                             }
-                        }
-                        ui.ToolbarButton("Hide keyboard", icon: .chevron_down) {
-                            on press: {
-                                let next = tool(k, typing, "hide")
-                                set(typing, next)
+                            ui.ToolbarSpacer()
+                            ui.ToolbarButton("Put the keys away", icon: .minimize) {
+                                on press: {
+                                    let next = tool(k, typing, "park")
+                                    set(typing, next)
+                                }
+                            }
+                            ui.ToolbarButton("Hide keyboard", icon: .chevron_down) {
+                                on press: {
+                                    let next = tool(k, typing, "hide")
+                                    set(typing, next)
+                                }
                             }
                         }
                     }

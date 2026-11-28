@@ -92,9 +92,8 @@ fn singletons() -> Vec<(ResourceSpec, Option<Declared>)> {
         // types"), so a shell view and the canvas chat's agent call them as an app's.
         (crate::style_packages::resource(), None),
         // The keyboard as it stands over the focused field: whether it shows and where it
-        // stands, and what the field asks of typing (its purpose, hints and whether its content
-        // is secret). Its app reads it as `session.keyboard` and asks it what to type through
-        // its actions, so a view of it never holds a copy of the field.
+        // stands, what the field asks of typing and the actions its app publishes for it. Its app
+        // reads it as `session.keyboard` and asks it what to type through its actions.
         (crate::keyboard::keyboard_resource(), None),
         // Setup, while the person goes through it: the page its app's view draws, and the
         // actions that move it on, the same ones a script or an agent here drives setup with.
@@ -363,6 +362,18 @@ fn keyboard_type_fields(types: &mut TypeSet) -> Vec<TypeField> {
         tag: None,
     });
     let text_list = || FieldType::List(Box::new(FieldType::Text));
+    let offering = types.named("so.tilo.session::Offering", "Offering", |_| NamedType {
+        name: String::new(),
+        doc: "One action a field offers the person typing in it, as the app publishing the field \
+              tells it: which control of its window runs it, and what the person reads it as."
+            .to_owned(),
+        fields: vec![
+            field("control", FieldType::Int),
+            field("label", FieldType::Text),
+        ],
+        cases: Vec::new(),
+        tag: None,
+    });
     vec![
         field("visible", FieldType::Bool),
         field("field", FieldType::Int),
@@ -381,6 +392,8 @@ fn keyboard_type_fields(types: &mut TypeSet) -> Vec<TypeField> {
         field("touch", FieldType::List(Box::new(offset))),
         field("kept", text_list()),
         field("personal", text_list()),
+        field("actions", FieldType::List(Box::new(offering))),
+        field("enter", FieldType::Option(Box::new(FieldType::Text))),
     ]
 }
 

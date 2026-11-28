@@ -9,7 +9,7 @@
 //! all is [`crate::a11y_settings::keyboard_runs`].
 //!
 //! The reading also says what the field in front asks of typing (its purpose, its hints and
-//! whether it is secret) and carries the person's keyboard settings (`settings/apps/so.tilo.osk`:
+//! whether it is secret), its app's actions for it and its settings (`settings/apps/so.tilo.osk`:
 //! the layouts, the key size, suggestions, corrections and what typing taught). The resource's
 //! actions type into the field: committed text, the word being composed, and named keys. The
 //! session carries them out on its pass, where the compositor is, through the compositor's input
@@ -133,7 +133,25 @@ pub struct Shown {
     /// The person's own words in the language the keyboard reads words in: offered first, and
     /// never corrected.
     pub personal: Vec<String>,
+    /// What the focused field offers beside typing: its app's actions for it, as its accessibility
+    /// tree exports them. Empty for a secret field, and one whose app offers none.
+    pub actions: Vec<Offering>,
+    /// The name of the focused field's own default action, when its app publishes one.
+    pub enter: Option<String>,
 }
+
+/// One action a field offers the person typing in it: the control of its window that runs it,
+/// and what the person reads it as.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offering {
+    /// The control of the window's accessibility tree a press runs.
+    pub control: u64,
+    /// Its words, in the person's language, as the strip shows them.
+    pub label: String,
+}
+
+/// The most actions a strip offers: it stays a strip above the keys, not a second toolbar.
+pub const MAX_OFFERINGS: usize = 6;
 
 /// Where the on-screen keyboard's app stands, as the session's loop keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -169,6 +187,8 @@ pub enum Ask {
     },
     /// Type what the clipboard holds into the field the person types into, as it is.
     Paste,
+    /// Run one of the actions the field offers, as the strip above the keys pressed it.
+    InvokeAction { id: u64 },
     /// Ask the person's keyboard settings for `action` with `arguments`: what typing taught, or
     /// the layout the keyboard's own switch key moved to.
     Settings(&'static str, serde_json::Map<String, Value>),
@@ -315,6 +335,24 @@ impl Service for KeyboardService {
                 });
             }
             KeyboardAction::Paste => self.state.ask(Ask::Paste),
+            KeyboardAction::InvokeAction { id } => {
+                // Only an action the field offers now: the keyboard never runs one it made up, and
+                // one the field stopped offering (the person left it) is refused rather than run
+                // against whatever stands there instead.
+                if !self
+                    .state
+                    .shown()
+                    .actions
+                    .iter()
+                    .any(|offered| offered.control == id)
+                {
+                    return Err(ApiError::Refused {
+                        code: "not_offered".to_owned(),
+                        reason: format!("the field in front offers no action {id}"),
+                    });
+                }
+                self.state.ask(Ask::InvokeAction { id });
+            }
             KeyboardAction::Learn { before, word } => self.state.ask(Ask::Settings(
                 "learn",
                 arguments_of([("before", before.into()), ("word", word.into())]),
@@ -428,6 +466,14 @@ pub(crate) enum KeyboardAction {
     #[effect(kind = "outside")]
     #[effect(own_device)]
     Paste,
+    /// Run one of the actions the field in front offers beside typing
+    #[effect(kind = "outside")]
+    #[effect(own_device)]
+    InvokeAction {
+        /// Which of the field's offered actions to run
+        #[param("Which of the field's offered actions to run")]
+        id: u64,
+    },
     /// Learn a word after another
     #[effect(kind = "outside")]
     Learn {
@@ -551,6 +597,7 @@ impl crate::Session {
             return;
         };
         let field = self.compositor.focused_field();
+        let (actions, enter) = self.field_offerings(field.secret, entry.wants_typing);
         let (settings, personal) = self.keyboard_words();
         let shown = Shown {
             visible: wanted,
@@ -561,6 +608,8 @@ impl crate::Session {
             secret: field.secret,
             settings,
             personal,
+            actions,
+            enter,
         };
         let moved = keyboard.show(shown.clone());
         if !self.part_views.running(PART) && !self.start_keyboard(&shown) {
@@ -751,6 +800,40 @@ impl crate::Session {
                     }
                     _ => tracing::debug!("the clipboard holds no text to paste"),
                 },
+                // The field's action runs as an assistive technology's press on the control the
+                // app exported: on its own loop, with its permissions, history and undo.
+                Ask::InvokeAction { id } => {
+                    let focused = self
+                        .shared
+                        .desktop
+                        .with_policy(|policy| policy.focused_tab());
+                    match focused {
+                        Some(instance)
+                            if self
+                                .shared
+                                .windows
+                                .borrow()
+                                .offered_actions(instance)
+                                .iter()
+                                .any(|(offered, _)| *offered == id) =>
+                        {
+                            self.shared.windows.borrow_mut().push_action(
+                                instance,
+                                ui::accesskit::ActionRequest {
+                                    action: ui::accesskit::Action::Click,
+                                    target_tree: ui::accesskit::TreeId::ROOT,
+                                    target_node: ui::accesskit::NodeId(id),
+                                    data: None,
+                                },
+                            );
+                        }
+                        _ => tracing::debug!(
+                            id,
+                            "the field that offered this action is gone: nothing was run"
+                        ),
+                    }
+                }
+
                 // What typing taught, kept in the person's settings through their own actions.
                 Ask::Settings(action, arguments) => {
                     if let Err(error) = self.invoke(SETTINGS, action, &arguments) {
@@ -759,6 +842,31 @@ impl crate::Session {
                 }
             }
         }
+    }
+
+    /// What the field in front offers beside typing: the actions the focused window's app
+    /// publishes for it, and the name of the submit its Return runs, as its accessibility tree
+    /// exports them. A secret field offers neither, and a keyboard standing with no field in front
+    /// offers nothing of any.
+    fn field_offerings(&self, secret: bool, wants_typing: bool) -> (Vec<Offering>, Option<String>) {
+        if secret || !wants_typing {
+            return (Vec::new(), None);
+        }
+        let Some(instance) = self
+            .shared
+            .desktop
+            .with_policy(|policy| policy.focused_tab())
+        else {
+            return (Vec::new(), None);
+        };
+        let windows = self.shared.windows.borrow();
+        let actions = windows
+            .offered_actions(instance)
+            .into_iter()
+            .take(MAX_OFFERINGS)
+            .map(|(control, label)| Offering { control, label })
+            .collect();
+        (actions, windows.focused_default_action(instance))
     }
 
     /// Press the key `name` in the field the person types into, with Ctrl and Alt held when
@@ -1074,6 +1182,101 @@ mod tests {
                     .is_err(),
                 "the input resource has no keyboard action"
             );
+        }
+
+        phase the_strip_offers_the_fields_actions_and_runs_only_those;
+        // The field's own actions reach the keyboard as its reading carries them, and a press runs
+        // one of them: an action the field does not offer is refused, and only the keyboard the
+        // session runs may ask at all.
+        {
+            let keyboard = Keyboard::default();
+            let mut service = KeyboardService::new(keyboard.clone());
+            keyboard.show(Shown {
+                visible: true,
+                field: 9,
+                enter: Some("Send".into()),
+                actions: vec![
+                    Offering {
+                        control: 2,
+                        label: "Bold".into(),
+                    },
+                    Offering {
+                        control: 3,
+                        label: "Italic".into(),
+                    },
+                ],
+                ..Shown::default()
+            });
+            assert!(service.poll(), "the reading moved");
+            let read = service
+                .read(KEYBOARD)
+                .expect("the session publishes its keyboard");
+            assert_eq!(read["actions"][0]["label"], Value::String("Bold".into()));
+            assert_eq!(read["actions"][1]["control"], Value::from(3));
+            assert_eq!(read["enter"], Value::String("Send".into()));
+
+            let asked = arguments(serde_json::json!({ "id": 3 }));
+            match service.invoke_for("org.example.Spy", "ws", KEYBOARD, "invoke-action", &asked) {
+                Err(ApiError::Unavailable { code, .. }) => {
+                    assert_eq!(
+                        code, "permission_denied",
+                        "an app that is not the keyboard is refused, as a press it makes is"
+                    );
+                }
+                other => panic!("an app that is not the keyboard runs nothing, not {other:?}"),
+            }
+            service
+                .invoke(KEYBOARD, "invoke-action", &asked)
+                .expect("the keyboard runs the field's action");
+            assert_eq!(keyboard.take_asks(), [Ask::InvokeAction { id: 3 }]);
+
+            let unoffered = arguments(serde_json::json!({ "id": 999 }));
+            match service.invoke(KEYBOARD, "invoke-action", &unoffered) {
+                Err(ApiError::Refused { code, .. }) => assert_eq!(code, "not_offered"),
+                other => panic!("an action the field does not offer is refused, not {other:?}"),
+            }
+            assert!(keyboard.take_asks().is_empty(), "nothing was asked");
+        }
+
+        phase a_strip_action_the_field_no_longer_offers_is_refused;
+        // The reading's actions follow the field: one the person left retires with it, and a press
+        // on the strip button that is gone by then is refused, never run against another field.
+        {
+            let keyboard = Keyboard::default();
+            let mut service = KeyboardService::new(keyboard.clone());
+            keyboard.show(Shown {
+                visible: true,
+                field: 9,
+                actions: vec![Offering {
+                    control: 2,
+                    label: "Bold".into(),
+                }],
+                ..Shown::default()
+            });
+            assert!(service.poll(), "the reading moved");
+            keyboard.show(Shown {
+                visible: true,
+                field: 10,
+                ..Shown::default()
+            });
+            assert!(service.poll(), "the field beyond offers nothing");
+            let read = service
+                .read(KEYBOARD)
+                .expect("the session publishes its keyboard");
+            assert_eq!(
+                read["actions"],
+                Value::Array(Vec::new()),
+                "the actions retired with their field"
+            );
+            match service.invoke(
+                KEYBOARD,
+                "invoke-action",
+                &arguments(serde_json::json!({ "id": 2 })),
+            ) {
+                Err(ApiError::Refused { code, .. }) => assert_eq!(code, "not_offered"),
+                other => panic!("the retired action is refused, not {other:?}"),
+            }
+            assert!(keyboard.take_asks().is_empty(), "nothing was asked");
         }
     }
 }

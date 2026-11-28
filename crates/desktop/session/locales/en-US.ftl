@@ -815,6 +815,7 @@ so-tilo-session-displays-open-sheet = Open the display sheet
 so-tilo-session-displays-set-brightness = Set the brightness
 so-tilo-session-displays-set-display-brightness = Set one display's brightness
 so-tilo-session-displays-set-mode = Use this mode
+so-tilo-session-keyboard-invoke-action = Run one of the actions the field in front offers beside typing
 so-tilo-session-keyboard-keep = Keep a word as typed
 so-tilo-session-keyboard-learn = Learn a word after another
 so-tilo-session-keyboard-paste = Paste

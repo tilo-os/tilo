@@ -838,6 +838,9 @@ fn purpose_name(purpose: zwp_text_input_v3::ContentPurpose) -> &'static str {
         P::Password => "password",
         P::Number => "number",
         P::Pin | P::Digits => "pin",
+        P::Phone => "telephone",
+        P::Url => "url",
+        P::Email => "email",
         _ => "text",
     }
 }
@@ -1088,25 +1091,22 @@ fn drawn_names(session: &Session) -> Vec<String> {
         .collect()
 }
 
-/// A text field's keyboard offers the emoji picker; a secret field's has no emoji key at all,
-/// since the picker's recents are shared and a password may leave no trace of itself.
+/// A foreign field's purpose picks its layout and never names its Return key.
 #[test]
-fn a_secret_field_has_no_emoji_key_and_a_text_field_does() {
+fn a_foreign_fields_purpose_picks_its_layout_not_its_return_key() {
     use zwp_text_input_v3::{ContentHint, ContentPurpose};
     let _settled = tilo_ui_base::motion::testing::settled();
-    let (_home, text, _client) = typing_for(ContentHint::empty(), ContentPurpose::Normal);
-    let names = drawn_names(&text);
+    let (_home, session, _client) = typing_for(ContentHint::empty(), ContentPurpose::Email);
+    let names = drawn_names(&session);
+    for key in ["@", ".com", "Return"] {
+        assert!(
+            names.iter().any(|n| n == key),
+            "the mail layout carries {key:?}: {names:?}"
+        );
+    }
     assert!(
-        names.iter().any(|name| name == "Emoji"),
-        "a field of words offers the emoji picker: {names:?}"
-    );
-    drop(text);
-
-    let (_home, secret, _client) = typing_for(ContentHint::SensitiveData, ContentPurpose::Password);
-    let names = drawn_names(&secret);
-    assert!(
-        !names.iter().any(|name| name == "Emoji"),
-        "a secret field offers no emoji key: {names:?}"
+        !names.iter().any(|name| name == "Send"),
+        "the keyboard names no Return key of its own: {names:?}"
     );
 }
 
