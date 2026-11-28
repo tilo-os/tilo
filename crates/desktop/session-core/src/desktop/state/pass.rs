@@ -139,6 +139,13 @@ impl DesktopPass {
         moved || shared.revision != before || shared.search_revision != search_revision
     }
 
+    /// Apply the verbs queued on the handle since the last pass, and nothing else: no search, no
+    /// activity, no notifications. What a host that must have a place the shell holds before this
+    /// turn's frame runs, where [`Self::step`] would run a whole pass of its own.
+    pub fn apply_queued(&self, tiles: &mut dyn TileSource) {
+        self.apply(tiles);
+    }
+
     /// Give every window a display, and the display the person is on the strip it shows: a window
     /// that opened with none, or whose display went, stands on the focused one.
     fn home_windows(&self) {

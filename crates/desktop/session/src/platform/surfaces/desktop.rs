@@ -224,6 +224,12 @@ impl ShellDesktop {
         desktop.policy.step();
     }
 
+    /// Apply the verbs the desktop queued since its last pass, and nothing else: the place a shell
+    /// held for a launch in the turn it served the person's press stands before this turn's frame.
+    pub fn apply_queued(&self) {
+        self.desktop.borrow_mut().policy.apply_queued();
+    }
+
     /// The apps whose windows keep what they show to themselves, as the
     /// session last learnt them: nothing the desktop names for the
     /// compositor to draw shows one of their windows.

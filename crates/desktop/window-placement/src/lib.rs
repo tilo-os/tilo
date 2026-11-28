@@ -711,6 +711,13 @@ impl DesktopPolicy {
         stepped || answered
     }
 
+    /// Apply the verbs queued on the desktop since its last pass, and nothing else
+    /// ([`DesktopPass::step`] runs the same first): the place the shell holds for a launch in the
+    /// turn it served the person's press stands before this turn's frame.
+    pub fn apply_queued(&mut self) {
+        self.pass.apply_queued(&mut self.tiles);
+    }
+
     /// The desktop's pass, to give it the history, the activity requests and the notifications it
     /// serves.
     pub fn pass_mut(&mut self) -> &mut DesktopPass {

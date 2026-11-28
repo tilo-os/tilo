@@ -309,6 +309,13 @@ impl Session {
         steps.step("switcher");
         self.follow_shell()?;
         steps.step("shell");
+        // What the shell held for a launch as it served the person's press starts now, on this
+        // pass: the desktop's pass applies the place it held, and the window begins in this
+        // turn's frame instead of after another pass of the loop.
+        self.shared.desktop.apply_queued();
+        if let Some(launch) = &self.shared.launch {
+            launch.start_asked_now();
+        }
         self.follow_part_views()?;
         steps.step("part views");
         // The toolkit's clock, which a capture pins the frame's instant on.
