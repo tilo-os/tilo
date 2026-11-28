@@ -1,0 +1,5 @@
+reason = "The signed app release after Chat's window drew through a render service on a desktop with no Tilo session (6fde1b679ea) measured Settings at 1,357,824 bytes on x86_64, 47,104 over its budget, so nothing could be published. It gained provider sign-in for Copilot, Hugging Face, Google and OpenRouter (728c7ddc60c), dictation's language by name (93f77f14988), the screen reader's missing-engine notice (29165ed7e12) and the shared layout's placement (08489734ee6). The amount is the excess plus the budget's headroom, rounded up to 64 KiB, measured by t run r2828f1a54f"
+run = "r2828f1a54f"
+
+[apps."so.tilo.settings"]
+x86_64 = 65536
