@@ -761,8 +761,9 @@ def run_situation(session: Session, plan: Plan, situation: Situation, size: str,
     try:
         launch(session, plan)
         # The window's process drew before its instance answers actions: a step that arrived
-        # earlier would reach a store that does not know the app's records yet.
-        session.answering(plan.app_id)
+        # earlier would reach a store that does not know the app's records yet. The wait is the
+        # walks' own (their launch waits this long for the app's first frame).
+        session.answering(plan.app_id, deadline=120)
         fit_window(session, plan, viewport)
         drive(session, plan, situation)
         shots = capture(session, plan, situation, size, app_dir, viewport)
