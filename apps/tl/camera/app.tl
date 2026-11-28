@@ -733,6 +733,15 @@ action use_code(c: Camera, code: DecodedCode) {
     p.found_h = code.h
 }
 
+/// Asks this device for its cameras and starts the moving picture when it has one. The viewfinder
+/// asks for it after its frame stands, so opening the app or pushing a place over it never waits
+/// on a device.
+action look_on_open(c: Camera) uses time {
+    let p = prefs_of(c)
+    list_cameras(c)
+    if not p.cameras.is_empty() { start_look(c) }
+}
+
 /// The shutter: takes a photo now, starts the self-timer, or records. Space presses it, as a
 /// camera's shutter button is pressed.
 action shutter(c: Camera) uses time (key: "Space") {
@@ -938,14 +947,6 @@ action shutter_due(c: Camera) uses time {
     }
     p.shutter_at = .none
     capture(c)
-}
-
-/// Opening the camera starts its moving picture when this device has one to show; what it sees is
-/// read when a person looks for a code, so opening never waits on a frame.
-opened action look_on_open(c: Camera) uses time {
-    let p = prefs_of(c)
-    list_cameras(c)
-    if not p.cameras.is_empty() { start_look(c) }
 }
 
 /// Takes a chosen image as the code to read, without importing it.
@@ -1155,6 +1156,10 @@ fn refused_the_camera(p: CapturePreferences) -> Bool {
 
 // ---------------------------------------------------------------- views
 view viewfinder(c: Camera) {
+    // The window asks this device for its cameras, and starts the moving picture when it has one,
+    // after the frame stands: an opening the detail level causes (a place pushed over the
+    // viewfinder) never waits on a device.
+    after 0s: look_on_open(c)
     let p = prefs_read(c)
     let counting = p.shutter_at != .none
     let recording = p.recording != ""
