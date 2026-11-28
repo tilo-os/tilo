@@ -294,6 +294,35 @@ impl Tickets {
 }
 
 impl super::Apps {
+    /// Prepare the process an instance of `app` will run in for a launch on its way
+    /// ([`crate::device::processes::Processes::prepare`]). A process that cannot start is the
+    /// hand-over's to report: the launch is ordered all the same.
+    fn prepare_host(&self, app: &str, workspace: &str) {
+        if !crate::device::package_runs::runs_in_process(app) {
+            return;
+        }
+        let processes = match self.processes() {
+            Ok(processes) => processes,
+            Err(error) => {
+                tracing::warn!(app, %error, "a launch's process: this device serves none");
+                return;
+            }
+        };
+        // The order answers now: the process starts beside it, so a decision is never held up by
+        // a process starting.
+        let (app, workspace) = (app.to_owned(), workspace.to_owned());
+        let prepared = std::thread::Builder::new()
+            .name("launch-process-prepare".into())
+            .spawn(move || {
+                if let Err(error) = processes.prepare(&workspace, &app) {
+                    tracing::warn!(%app, %workspace, %error, "a launch's process was not prepared");
+                }
+            });
+        if let Err(error) = prepared {
+            tracing::warn!(%error, "a launch's process was not prepared");
+        }
+    }
+
     /// Decide `ask`, the person's launch: refused before any process exists unless the app is
     /// installed, the workspace is served here and the launch's kind may start; recorded
     /// otherwise, and its ticket answered.
@@ -337,8 +366,16 @@ impl super::Apps {
     /// Why the launch is refused.
     pub(crate) fn order_for_shell(&self, ask: &LaunchAsk) -> Result<LaunchOrder, String> {
         let ticket = self.decide(ask)?;
-        self.order(ticket, ask)
-            .inspect_err(|_| self.tickets.forget(ticket))
+        let order = self
+            .order(ticket, ask)
+            .inspect_err(|_| self.tickets.forget(ticket))?;
+        // The process the window's instance will run in starts as the launch is ordered: its
+        // sandbox and its workspace are entered while the shell holds the place for the window
+        // and the window process starts, so the instance handed over afterwards finds it ready.
+        if matches!(ask.kind, LaunchKind::Package) && !ask.windowless {
+            self.prepare_host(&ask.app, &ask.workspace);
+        }
+        Ok(order)
     }
 
     /// Decide `ask`, a launch the daemon makes for another caller (an app's, an agent's), and

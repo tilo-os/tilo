@@ -1319,6 +1319,41 @@ impl Processes {
         Ok(dir)
     }
 
+    /// Start the process an instance of `app` in `workspace` will run in, and hand it no instance
+    /// yet: its sandbox and its workspace are entered while the shell holds the place for the
+    /// launch's window, so the instance finds the process ready ([`Self::hand_over_now`] sends to
+    /// the one already running). A process this started that is never handed an instance ends as
+    /// an idle one does.
+    ///
+    /// # Errors
+    /// `app` is no package this device verified for `workspace`, or its process did not start.
+    pub(crate) fn prepare(self: &Arc<Self>, workspace: &str, app: &str) -> Result<(), String> {
+        let revoked = self.revoked(workspace);
+        let verified = (self.verifies)(workspace, app, &revoked)?;
+        let key = HostKey {
+            workspace: workspace.to_owned(),
+            app: app.to_owned(),
+            alone: None,
+            runtime: verified.runtime,
+            app_runtime: verified.app_runtime,
+        };
+        let mut processes = self.running();
+        if processes.contains_key(&key) {
+            return Ok(());
+        }
+        let mut process = self
+            .start(&key, None)
+            .map_err(|error| format!("{app}'s process did not start: {error}"))?;
+        // A process no instance claims by the idle wait ends then: a launch that never binds its
+        // window leaves no process behind, and the instance handed over takes the wait away.
+        process.idle_since = Some(std::time::Instant::now());
+        processes.insert(key, process);
+        drop(processes);
+        self.follow_reinstalls();
+        self.idle_later();
+        Ok(())
+    }
+
     /// Start the process `key`, with its socket at the launch kind's descriptor (a `page` window
     /// with its patch connection and page link besides), and follow it on a thread of its own
     /// until it ends.
