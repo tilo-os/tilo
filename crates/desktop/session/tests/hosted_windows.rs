@@ -1225,7 +1225,7 @@ fn a_direction_a_hosted_windows_focus_has_nothing_left_for_is_the_shells() {
             version: FLOATING_SURFACE_PROTOCOL_VERSION,
         },
         FloatingSurfaceClientMessage::FocusLeft {
-            direction: ui::floating_surface::FocusDirection::Down,
+            direction: ui::shell_tabs::FocusDirection::Down,
             instance: None,
         },
     ] {

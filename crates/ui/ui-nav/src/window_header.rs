@@ -3,7 +3,8 @@
 //! ([`WindowHeader`]).
 
 use super::NavShell;
-use tilo_ui::widget::{HistoryControl, WindowHeader};
+use tilo_ui::history_api::HistoryControl;
+use tilo_ui::widget::WindowHeader;
 
 impl WindowHeader for NavShell {
     fn set_window_presents_search(&mut self, presents: bool) -> bool {

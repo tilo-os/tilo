@@ -79,9 +79,9 @@ pub mod window_header;
 pub mod window_toolbar_row;
 pub use {
     window_header::ColumnFrame, window_header::HISTORY_CONTROL_ID, window_header::HeaderStatus,
-    window_header::HistoryControl, window_header::HistoryOpener, window_header::STATUS_ACTION_ID,
-    window_header::StatusAction, window_header::WindowBar, window_header::WindowBarPart,
-    window_header::WindowHeader, window_header::WindowHistory, window_header::WindowStatus,
+    window_header::HistoryOpener, window_header::STATUS_ACTION_ID, window_header::StatusAction,
+    window_header::WindowBar, window_header::WindowBarPart, window_header::WindowHeader,
+    window_header::WindowHistory, window_header::WindowStatus,
     window_header::merged_row_holds_search, window_header::merged_row_width,
     window_header::merged_row_width_in,
 };
@@ -504,6 +504,8 @@ pub use {
     list_row::SwipeAction, list_row::SwipeActionProps, list_row::badge_column_width,
     list_row::mark_text_inset,
 };
+pub mod location_label;
+pub mod picker_face;
 pub mod toggle_group;
 pub use {
     toggle_group::Segment, toggle_group::SegmentProps, toggle_group::SegmentedFace,
@@ -549,12 +551,13 @@ pub use {
 };
 pub mod find_controls;
 pub use {find_controls::FindControls, find_controls::FindControlsProps};
+pub mod in_place;
+pub use {in_place::InPlace, in_place::Queryable, in_place::with_queryable};
 pub mod window_search;
 pub use {
-    window_search::InPlace, window_search::QueryView, window_search::Queryable,
-    window_search::SearchDriver, window_search::SearchHandoff, window_search::SearchReach,
-    window_search::SearchableWindow, window_search::WindowSearch,
-    window_search::WindowSearchRequest, window_search::with_queryable,
+    window_search::QueryView, window_search::SearchDriver, window_search::SearchHandoff,
+    window_search::SearchReach, window_search::SearchableWindow, window_search::WindowSearch,
+    window_search::WindowSearchRequest,
 };
 pub mod banner;
 pub use {

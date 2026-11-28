@@ -1747,7 +1747,7 @@ impl HistoryHost {
                     row.push(Box::new(
                         tilo_ui::history_api::history_control_face(
                             "history-open",
-                            tilo_ui::widget::window_header::HistoryControl::of(self.open),
+                            tilo_ui::history_api::HistoryControl::of(self.open),
                         )
                         .on_open(move || {
                             clicked.set(true);
@@ -2020,7 +2020,7 @@ impl HistoryHost {
             Some(
                 tilo_ui::history_api::history_control_face(
                     "history-open",
-                    tilo_ui::widget::window_header::HistoryControl::Open,
+                    tilo_ui::history_api::HistoryControl::Open,
                 )
                 .on_open(move || {
                     clicked.set(true);
@@ -2191,16 +2191,16 @@ pub type HistoryChrome = Box<HistoryHost>;
 
 /// The window's History control `history` offers its window's bar: none while there is no History to
 /// open.
-pub fn window_control(history: &HistoryHost) -> Option<tilo_ui::widget::HistoryControl> {
+pub fn window_control(history: &HistoryHost) -> Option<tilo_ui::history_api::HistoryControl> {
     history
         .offers_control()
-        .then(|| tilo_ui::widget::HistoryControl::of(history.is_open()))
+        .then(|| tilo_ui::history_api::HistoryControl::of(history.is_open()))
 }
 
 /// Run the window's History `control` on `history`, as the History shortcut does.
 pub fn press_window_control(
     history: &mut HistoryHost,
-    control: tilo_ui::widget::HistoryControl,
+    control: tilo_ui::history_api::HistoryControl,
 ) -> Result<(), String> {
     let intent = tilo_ui::history_api::history_control_binding(control)
         .invoke(())
@@ -2214,7 +2214,7 @@ pub fn press_window_control(
 pub fn offered_control(
     root: &dyn tilo_ui_base::widget::Widget,
     history: Option<&HistoryHost>,
-) -> Option<tilo_ui::widget::HistoryControl> {
+) -> Option<tilo_ui::history_api::HistoryControl> {
     tilo_ui_base::widget::capability::capability::<dyn tilo_ui::widget::WindowHistory>(root)
         .and_then(tilo_ui::widget::WindowHistory::window_history_control)
         .or_else(|| history.and_then(window_control))
@@ -2224,7 +2224,7 @@ pub fn offered_control(
 pub fn press_offered(
     root: &mut dyn tilo_ui_base::widget::Widget,
     history: Option<&mut HistoryHost>,
-    control: tilo_ui::widget::HistoryControl,
+    control: tilo_ui::history_api::HistoryControl,
 ) -> Result<(), String> {
     match tilo_ui_base::widget::capability::capability_mut::<dyn tilo_ui::widget::WindowHistory>(
         root,

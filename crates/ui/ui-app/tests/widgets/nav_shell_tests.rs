@@ -9,6 +9,7 @@ use std::sync::*;
 use std::time::*;
 use tilo_ui_app::app::driver::Driver;
 use tilo_ui_app::headless::*;
+use tilo_ui_app::history_api::HistoryControl;
 use tilo_ui_app::kurbo::*;
 use tilo_ui_app::retained_present::*;
 use tilo_ui_app::state::State;

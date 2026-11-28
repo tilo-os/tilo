@@ -489,7 +489,7 @@ pub struct AppWindow {
     heard: Vec<ui::component_lifecycle::Heard>,
     /// Whether the window shows the history of what it shows, as the app last said
     /// ([`ToUi::History`]): the window bar's History control stands open while it does.
-    history: ui::widget::HistoryControl,
+    history: ui::history_api::HistoryControl,
     /// The system's call pictures this window shows, decoded where it draws
     /// ([`ToUi::CallPictures`]): each kept at the address its tile reads
     /// ([`ui::live_pictures`]).
@@ -638,7 +638,7 @@ impl AppWindow {
             search_total: None,
             save: ui::SaveStatusSurface::new(),
             heard: Vec::new(),
-            history: ui::widget::HistoryControl::Closed,
+            history: ui::history_api::HistoryControl::Closed,
             call_pictures: CallPictures::detached(),
             call_shown: std::collections::BTreeSet::new(),
             call_generation: 0,
@@ -1486,7 +1486,7 @@ impl AppWindow {
     /// Whether the window shows the history of what it shows ([`ToUi::History`]). Its shell is
     /// built again: the history's page goes back to what the window shows.
     fn shows_history(&mut self, shown: bool) -> bool {
-        self.history = ui::widget::HistoryControl::of(shown);
+        self.history = ui::history_api::HistoryControl::of(shown);
         true
     }
 
@@ -3899,13 +3899,13 @@ impl ui::widget::AwaitsContent for AppWindow {
 impl ui::widget::WindowHistory for AppWindow {
     fn set_window_presents_history(&mut self, _tab_presents: bool) {}
 
-    fn window_history_control(&self) -> Option<ui::widget::HistoryControl> {
+    fn window_history_control(&self) -> Option<ui::history_api::HistoryControl> {
         self.root.is_some().then_some(self.history)
     }
 
     fn invoke_window_history_control(
         &mut self,
-        control: ui::widget::HistoryControl,
+        control: ui::history_api::HistoryControl,
     ) -> Result<(), String> {
         self.tell(ToApp::History {
             open: !control.is_open(),

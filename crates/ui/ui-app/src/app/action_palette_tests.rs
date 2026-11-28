@@ -401,7 +401,8 @@ fn native_directional_keys_reach_the_focused_control_before_host_navigation() {
 
 #[test]
 fn a_direction_the_windows_controls_have_nothing_left_for_asks_the_shell_to_move_on() {
-    use crate::floating_surface::{FloatingSurfaceClientMessage, FocusDirection};
+    use crate::floating_surface::FloatingSurfaceClientMessage;
+    use crate::shell_tabs::FocusDirection;
     use crate::shell_tabs::TabRequest;
     use crate::widget::{Column, TextInput};
 
@@ -439,10 +440,12 @@ fn a_direction_the_windows_controls_have_nothing_left_for_asks_the_shell_to_move
         "the window asks the shell to move the focus on"
     );
     assert_eq!(
-        TabRequest::FocusLeft {
-            direction: FocusDirection::Down
-        }
-        .message(Some(7)),
+        tab_request_message(
+            TabRequest::FocusLeft {
+                direction: FocusDirection::Down
+            },
+            Some(7)
+        ),
         FloatingSurfaceClientMessage::FocusLeft {
             direction: FocusDirection::Down,
             instance: Some(7),

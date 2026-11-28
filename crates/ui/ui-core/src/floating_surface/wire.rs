@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use tilo_ui_base::a11y::PointedControl;
 
+use crate::shell_tabs::FocusDirection;
+
 pub use tilo_actions::send_to::{Recipient, RecipientKind, recipients_matching};
 
 /// One part of a paint payload too large for one message
@@ -23,17 +25,6 @@ pub struct PaintPart {
     /// (`tilo_ui_webview::paint::MAX_SHARE_PAYLOAD`) is said by its first part alone, so the shell
     /// knows the page is too large and does not wait for it.
     pub of: u64,
-}
-
-/// The way a key pushed past a window's own focus order: an arrow or a controller's D-pad
-/// direction no control of the window lay, which the shell moves the desktop's focus on by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FocusDirection {
-    Up,
-    Down,
-    Left,
-    Right,
 }
 
 pub const FLOATING_SURFACE_APP_ID_PREFIX: &str = "so.tilo.shell-float.";

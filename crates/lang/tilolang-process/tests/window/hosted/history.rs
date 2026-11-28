@@ -64,7 +64,7 @@ fn a_notes_history_shows_who_changed_it_and_when_and_reads_anew_as_time_passes()
         );
         assert_eq!(
             app.harness().window_history_control(),
-            Some(ui::widget::HistoryControl::Closed),
+            Some(ui::history_api::HistoryControl::Closed),
             "the window offers its bar's History"
         );
         assert!(press_history(&mut app), "the window's History stands open");

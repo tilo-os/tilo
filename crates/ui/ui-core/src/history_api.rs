@@ -7,7 +7,6 @@ use tilo_actions::{
     ActionBinding, ActionParam, ActionSpec, EncodedAction, OperationKind, ParamType, ResourceSpec,
 };
 
-use crate::widget::window_header::HistoryControl;
 use tilo_ui_base::i18n::I18nManager;
 use tilo_ui_base::widget::HistoryEntryId;
 use tilo_ui_controls::widget::Button;
@@ -25,6 +24,25 @@ pub enum HistoryCommand {
     },
     /// Close History.
     Hide,
+}
+
+/// Whether a window's History is open, as the History control in its bar shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryControl {
+    Closed,
+    Open,
+}
+
+impl HistoryControl {
+    #[must_use]
+    pub fn of(open: bool) -> Self {
+        if open { Self::Open } else { Self::Closed }
+    }
+
+    #[must_use]
+    pub fn is_open(self) -> bool {
+        self == Self::Open
+    }
 }
 
 /// The look of the window's History control: the History glyph as a Plain icon button, announced and

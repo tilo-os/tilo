@@ -737,16 +737,16 @@ impl From<SearchCount> for tilo_ui_controls::widget::FilterCount {
     }
 }
 
-impl From<crate::widget::HistoryControl> for HistoryOffer {
-    fn from(control: crate::widget::HistoryControl) -> Self {
+impl From<crate::history_api::HistoryControl> for HistoryOffer {
+    fn from(control: crate::history_api::HistoryControl) -> Self {
         match control {
-            crate::widget::HistoryControl::Closed => Self::Closed,
-            crate::widget::HistoryControl::Open => Self::Open,
+            crate::history_api::HistoryControl::Closed => Self::Closed,
+            crate::history_api::HistoryControl::Open => Self::Open,
         }
     }
 }
 
-impl From<HistoryOffer> for crate::widget::HistoryControl {
+impl From<HistoryOffer> for crate::history_api::HistoryControl {
     fn from(offer: HistoryOffer) -> Self {
         match offer {
             HistoryOffer::Closed => Self::Closed,

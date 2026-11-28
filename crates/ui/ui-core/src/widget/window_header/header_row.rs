@@ -27,7 +27,7 @@ use tilo_ui_base::num::f64_of_usize;
 use vello::Scene;
 use vello::kurbo::{Affine, Rect, Vec2};
 
-use crate::widget::window_header::HistoryControl;
+use crate::history_api::HistoryControl;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;

@@ -75,12 +75,12 @@ impl tilo_ui::widget::WindowHistory for OwnHistoryProbe {
     fn set_window_presents_history(&mut self, tab_presents: bool) {
         self.0.set(Some(tab_presents));
     }
-    fn window_history_control(&self) -> Option<tilo_ui::widget::HistoryControl> {
-        Some(tilo_ui::widget::HistoryControl::Closed)
+    fn window_history_control(&self) -> Option<tilo_ui::history_api::HistoryControl> {
+        Some(tilo_ui::history_api::HistoryControl::Closed)
     }
     fn invoke_window_history_control(
         &mut self,
-        _control: tilo_ui::widget::HistoryControl,
+        _control: tilo_ui::history_api::HistoryControl,
     ) -> Result<(), String> {
         Ok(())
     }

@@ -1191,7 +1191,7 @@ impl FloatingPlacement {
                 return;
             }
             let from = clamp_rect(rect, display, 64.0);
-            let to = snap_to_edges(from, display, 16.0);
+            let to = crate::widget::primitives::snap_to_edges(from, display, 16.0);
             self.attachment = Attachment::Shell { rect: to };
             if from != to {
                 let axis = to.center() - from.center();
@@ -1234,27 +1234,6 @@ fn clamp_rect(rect: Rect, bounds: Rect, reachable: f64) -> Rect {
         dy = bounds.y1 - reachable - rect.y0;
     }
     rect + Vec2::new(dx, dy)
-}
-
-/// `rect` moved onto an edge of `bounds` it is within 32 px of, `gap` in
-/// from it: the settle every floating thing uses, cards and windows alike.
-#[must_use]
-pub fn snap_to_edges(rect: Rect, bounds: Rect, gap: f64) -> Rect {
-    let mut out = rect;
-    let threshold = 32.0;
-    if (rect.x0 - bounds.x0).abs() < threshold {
-        out = out + Vec2::new(bounds.x0 + gap - rect.x0, 0.0);
-    }
-    if (bounds.x1 - rect.x1).abs() < threshold {
-        out = out + Vec2::new(bounds.x1 - gap - out.x1, 0.0);
-    }
-    if (rect.y0 - bounds.y0).abs() < threshold {
-        out = out + Vec2::new(0.0, bounds.y0 + gap - rect.y0);
-    }
-    if (bounds.y1 - rect.y1).abs() < threshold {
-        out = out + Vec2::new(0.0, bounds.y1 - gap - out.y1);
-    }
-    out
 }
 
 /// Optional capture and detachable-surface capability.

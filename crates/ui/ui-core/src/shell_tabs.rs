@@ -6,6 +6,17 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
+/// The way a key pushed past a window's own focus order: an arrow or a controller's D-pad
+/// direction no control of the window lay, which the shell moves the desktop's focus on by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
 /// What an app may ask of the shell's tab model about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabRequest {
@@ -21,7 +32,7 @@ pub enum TabRequest {
     /// A direction this window's controls had nothing left for: the shell moves the desktop's
     /// focus on from it.
     FocusLeft {
-        direction: crate::floating_surface::FocusDirection,
+        direction: FocusDirection,
     },
     PlaceNextWindowBeside {
         background: bool,
@@ -29,37 +40,6 @@ pub enum TabRequest {
     OpenFloated {
         anchor: String,
     },
-}
-
-impl TabRequest {
-    /// The `shell-ui` message that carries this request for the app the shell launched as
-    /// record `instance`.
-    #[must_use]
-    pub fn message(
-        self,
-        instance: Option<u64>,
-    ) -> crate::floating_surface::FloatingSurfaceClientMessage {
-        use crate::floating_surface::FloatingSurfaceClientMessage as Message;
-        match self {
-            Self::OpenBeside { target, background } => Message::OpenTabBeside {
-                target,
-                background,
-                instance,
-            },
-            Self::CloseThis => Message::CloseTab { instance },
-            Self::ReopenClosed => Message::ReopenClosedTab,
-            Self::CycleTab { forward } => Message::CycleTab { forward, instance },
-            Self::FocusLeft { direction } => Message::FocusLeft {
-                direction,
-                instance,
-            },
-            Self::PlaceNextWindowBeside { background } => Message::PlaceNextWindowBeside {
-                background,
-                instance,
-            },
-            Self::OpenFloated { anchor } => Message::OpenFloated { anchor, instance },
-        }
-    }
 }
 
 /// Upper bound on undelivered requests. A held key repeating faster than frames are drawn
@@ -108,7 +88,7 @@ pub fn open_floated(anchor: String) {
 
 /// A direction this window's own controls had nothing left for: the shell moves the desktop's
 /// focus on from this window, to the controls beside it and the windows beside theirs.
-pub fn focus_left(direction: crate::floating_surface::FocusDirection) {
+pub fn focus_left(direction: FocusDirection) {
     push(TabRequest::FocusLeft { direction });
 }
 

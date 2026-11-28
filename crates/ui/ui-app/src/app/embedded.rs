@@ -408,13 +408,13 @@ impl crate::widget::WindowHistory for EmbeddedApp {
         self.app.set_window_presents_history(tab_presents);
     }
 
-    fn window_history_control(&self) -> Option<crate::widget::HistoryControl> {
+    fn window_history_control(&self) -> Option<crate::history_api::HistoryControl> {
         self.app.window_history_control()
     }
 
     fn invoke_window_history_control(
         &mut self,
-        control: crate::widget::HistoryControl,
+        control: crate::history_api::HistoryControl,
     ) -> Result<(), String> {
         self.runs();
         self.app.invoke_window_history_control(control)?;

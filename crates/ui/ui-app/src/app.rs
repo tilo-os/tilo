@@ -3471,7 +3471,7 @@ pub(crate) mod control_fixture_tests {
             ))
             .push(Box::new(crate::history_api::history_control_button(
                 "coverage-history",
-                crate::widget::window_header::HistoryControl::Closed,
+                crate::history_api::HistoryControl::Closed,
             )))
             .push(Box::new(
                 crate::widget::Button::new("coverage-missing-app", "Missing app action")

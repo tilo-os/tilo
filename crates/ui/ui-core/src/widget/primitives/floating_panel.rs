@@ -517,11 +517,7 @@ impl FloatingPanel {
     fn settled(&self, at: Point) -> Point {
         let size = self.rect.size();
         let room = self.room;
-        let dropped = crate::floating_surface::snap_to_edges(
-            Rect::from_origin_size(at, size),
-            room,
-            EDGE_GAP,
-        );
+        let dropped = snap_to_edges(Rect::from_origin_size(at, size), room, EDGE_GAP);
         let keep = |origin: f64, length: f64, low: f64, high: f64| {
             if high - length >= low {
                 origin.clamp(low, high - length)
@@ -1382,6 +1378,27 @@ impl Widget for FloatingPanel {
     fn name(&self) -> &'static str {
         "FloatingPanel"
     }
+}
+
+/// `rect` moved onto an edge of `bounds` it is within 32 px of, `gap` in
+/// from it: the settle every floating thing uses, cards and windows alike.
+#[must_use]
+pub fn snap_to_edges(rect: Rect, bounds: Rect, gap: f64) -> Rect {
+    let mut out = rect;
+    let threshold = 32.0;
+    if (rect.x0 - bounds.x0).abs() < threshold {
+        out = out + vello::kurbo::Vec2::new(bounds.x0 + gap - rect.x0, 0.0);
+    }
+    if (bounds.x1 - rect.x1).abs() < threshold {
+        out = out + vello::kurbo::Vec2::new(bounds.x1 - gap - out.x1, 0.0);
+    }
+    if (rect.y0 - bounds.y0).abs() < threshold {
+        out = out + vello::kurbo::Vec2::new(0.0, bounds.y0 + gap - rect.y0);
+    }
+    if (bounds.y1 - rect.y1).abs() < threshold {
+        out = out + vello::kurbo::Vec2::new(0.0, bounds.y1 - gap - out.y1);
+    }
+    out
 }
 
 #[cfg(test)]

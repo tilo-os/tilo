@@ -269,7 +269,7 @@ impl ui_core::widget::WindowHistory for ResourceRoot {
 
     /// The app's own view offers the window's History: a view whose app runs elsewhere (a
     /// tilolang host's instance) shows the system's history of what the window shows.
-    fn window_history_control(&self) -> Option<ui_core::widget::HistoryControl> {
+    fn window_history_control(&self) -> Option<ui_core::history_api::HistoryControl> {
         let view = app_view_in(self.content.as_ref())?;
         tilo_ui_base::widget::capability::capability::<dyn ui_core::widget::WindowHistory>(view)?
             .window_history_control()
@@ -277,7 +277,7 @@ impl ui_core::widget::WindowHistory for ResourceRoot {
 
     fn invoke_window_history_control(
         &mut self,
-        control: ui_core::widget::HistoryControl,
+        control: ui_core::history_api::HistoryControl,
     ) -> Result<(), String> {
         with_app_view_mut(&mut self.content, |view| {
             tilo_ui_base::widget::capability::capability_mut::<dyn ui_core::widget::WindowHistory>(

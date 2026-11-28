@@ -1843,7 +1843,7 @@ mod component_adapter {
             });
         }
 
-        fn window_history_control(&self) -> Option<tilo_ui::widget::HistoryControl> {
+        fn window_history_control(&self) -> Option<tilo_ui::history_api::HistoryControl> {
             self.in_root(|root| {
                 tilo_ui_base::widget::capability::capability::<dyn tilo_ui::widget::WindowHistory>(
                     root,
@@ -1855,7 +1855,7 @@ mod component_adapter {
 
         fn invoke_window_history_control(
             &mut self,
-            control: tilo_ui::widget::HistoryControl,
+            control: tilo_ui::history_api::HistoryControl,
         ) -> Result<(), String> {
             self.in_root_mut(|root| {
                 tilo_ui_base::widget::capability::capability_mut::<dyn tilo_ui::widget::WindowHistory>(root)

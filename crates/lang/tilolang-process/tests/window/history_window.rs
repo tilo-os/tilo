@@ -57,7 +57,7 @@ pub(crate) fn press_history(app: &mut impl Driven) -> bool {
     app.settle();
     app.harness()
         .window_history_control()
-        .is_some_and(ui::widget::HistoryControl::is_open)
+        .is_some_and(ui::history_api::HistoryControl::is_open)
 }
 
 /// How long the window sleeps before something it shows is due to change, if it waits for one.

@@ -13,7 +13,7 @@ use vello::kurbo::{Point, Rect};
 use crate::floating_surface::{
     FloatingSurfaceClientMessage, FloatingSurfaceHostMessage, FloatingSurfaceServiceClient,
 };
-use crate::widget::HistoryControl;
+use crate::history_api::HistoryControl;
 use crate::widget::find_bar::{FindMatch, FindOptions, Findable};
 use crate::window_toolbar::{HistoryOffer, SearchOffer, ToolbarEvent, WindowOffer};
 use tilo_ui_base::theme::Theme;

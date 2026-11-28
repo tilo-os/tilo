@@ -1,11 +1,11 @@
 //! A segmented control whose labels do not fit folds into a picker: the chosen segment's label and
 //! a chevron, on the same face the window bar's location and views menu use
-//! ([`super::super::window_toolbar_row::paint_picker`]), and a menu of every segment, the chosen
+//! ([`super::super::picker_face::paint_picker`]), and a menu of every segment, the chosen
 //! one checked. No segment label is ever cut short.
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};
 
-use super::super::window_toolbar_row::{LocationLift, PickerText, paint_picker};
+use super::super::picker_face::{LocationLift, PickerText, paint_picker};
 use super::{
     NONE_CHOSEN, Orientation, Segment, SegmentedFace, SegmentedStyle, StripMetrics, ToggleGroup,
 };

@@ -1,6 +1,6 @@
 use crate::color_compat::ColorCompat;
+use crate::history_api::HistoryControl;
 use crate::time::{Duration, Instant};
-use crate::widget::window_header::HistoryControl;
 use std::collections::{HashMap, HashSet};
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use tilo_ui_base::i18n::widget_text;

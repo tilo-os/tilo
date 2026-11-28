@@ -27,7 +27,7 @@ use tilo_ui_base::widget::Widget;
 use super::find_bar::FindAbilities;
 use super::find_bar::FindMode;
 use super::find_bar::FindOptions;
-use super::window_search::InPlace;
+use super::in_place::InPlace;
 use tilo_ui_controls::widget::Button;
 use tilo_ui_controls::widget::ButtonRole;
 use tilo_ui_controls::widget::Container;

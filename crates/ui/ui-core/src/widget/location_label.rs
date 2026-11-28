@@ -8,17 +8,17 @@ use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 
-pub(super) struct LocationLabel {
-    pub(super) line: String,
-    pub(super) width: f64,
-    pub(super) height: f64,
-    pub(super) edited: Option<(String, f64)>,
+pub struct LocationLabel {
+    pub line: String,
+    pub width: f64,
+    pub height: f64,
+    pub edited: Option<(String, f64)>,
 }
 
 impl LocationLabel {
     /// `shown` in `spare`: the edited word keeps its place and the label
     /// elides before it; a bar too narrow for both shows the label alone.
-    pub(super) fn measure(
+    pub fn measure(
         tr: &mut TextRenderer,
         theme: &Theme,
         shown: &str,
@@ -58,7 +58,7 @@ impl LocationLabel {
         clippy::arithmetic_side_effects,
         reason = "Affine transform composition over f64 screen coordinates"
     )]
-    pub(super) fn paint(
+    pub fn paint(
         &self,
         scene: &mut Scene,
         transform: Affine,
@@ -84,7 +84,7 @@ impl LocationLabel {
         }
     }
 
-    pub(super) fn bar_label(
+    pub fn bar_label(
         &self,
         widget: &'static str,
         x: f64,
@@ -102,11 +102,11 @@ impl LocationLabel {
     }
 }
 
-pub(super) fn edited_word() -> String {
+pub fn edited_word() -> String {
     tilo_ui_base::i18n::I18nManager::lookup_plain("window-toolbar-edited")
 }
 
-pub(crate) fn trailing_word(location: &crate::window_toolbar::ToolbarLocation) -> Option<String> {
+pub fn trailing_word(location: &crate::window_toolbar::ToolbarLocation) -> Option<String> {
     if location.view_only {
         Some(tilo_ui_base::i18n::I18nManager::lookup_plain(
             "window-toolbar-view-only",

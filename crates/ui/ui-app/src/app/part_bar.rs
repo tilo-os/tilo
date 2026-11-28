@@ -19,7 +19,7 @@ use super::super::App;
 use crate::part_row::{PartRow, PartRowHost, RowInput, RowPlace, WindowAction};
 use crate::widget::search_request::SearchRequest;
 use crate::window_toolbar::{SearchOpening, ToolbarEvent};
-use crate::{widget::HistoryControl, widget::InPlace};
+use crate::{history_api::HistoryControl, widget::InPlace};
 use tilo_ui_base::widget::Widget;
 
 /// What the row needs of the window it stands in: how the window stands, and

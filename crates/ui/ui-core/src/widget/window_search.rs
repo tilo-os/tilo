@@ -17,6 +17,7 @@ use tilo_ui_base::platform::PlatformConventions;
 use tilo_ui_base::{motion::Disclose, motion::Presence};
 
 use crate::widget::find_bar::{FindAbilities, FindOptions, FindSession, Findable, with_findable};
+use crate::widget::in_place::{InPlace, Queryable, with_queryable};
 use crate::window_toolbar::SearchOpening;
 use options::{Choice, OptionsPanel};
 use tilo_ui_base::text_render::TextRenderer;
@@ -28,64 +29,11 @@ use tilo_ui_controls::{
     widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
     widget::SearchField,
 };
-use tilo_ui_controls::{
-    widget::search_field::FilterCount, widget::search_field::apply_filter,
-    widget::search_field::with_filterable,
-};
+use tilo_ui_controls::{widget::search_field::FilterCount, widget::search_field::apply_filter};
 
 const CONTROL_PX: f64 = super::window_controls::CONTROL_PX;
 fn field_min(theme: &Theme) -> f64 {
     6.0 * ControlSize::Small.height(theme)
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum InPlace {
-    #[default]
-    Nothing,
-    Document,
-    List,
-    Query,
-}
-
-pub trait Queryable {
-    fn query_opened(&mut self) {}
-
-    fn set_query_text(&mut self, text: &str);
-
-    fn enter_results(&mut self) {}
-
-    fn query_closed(&mut self);
-
-    fn query_count(&self) -> Option<FilterCount> {
-        None
-    }
-}
-
-pub fn with_queryable(widget: &mut dyn Widget, visit: &mut dyn FnMut(&mut dyn Queryable)) -> bool {
-    if let Some(target) =
-        tilo_ui_base::widget::capability::capability_mut::<dyn Queryable>(&mut *widget)
-    {
-        visit(target);
-        return true;
-    }
-    widget
-        .children_mut()
-        .into_iter()
-        .any(|child| with_queryable(child, visit))
-}
-
-impl InPlace {
-    pub fn of(root: &mut dyn Widget) -> Self {
-        if with_queryable(root, &mut |_| ()) {
-            Self::Query
-        } else if with_findable(root, &mut |_| ()).is_some() {
-            Self::Document
-        } else if with_filterable(root, &mut |_| ()) {
-            Self::List
-        } else {
-            Self::Nothing
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

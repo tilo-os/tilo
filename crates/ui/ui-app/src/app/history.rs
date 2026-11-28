@@ -1084,7 +1084,7 @@ impl App {
     /// ([`crate::widget::WindowHistory`]: a window showing the system's
     /// history of what it shows), else its History API's. History is Tilo's
     /// model's: without it the window offers none.
-    pub(crate) fn window_history_control(&self) -> Option<crate::widget::HistoryControl> {
+    pub(crate) fn window_history_control(&self) -> Option<crate::history_api::HistoryControl> {
         #[cfg(feature = "model")]
         let control = crate::history_mode::host::offered_control(
             self.root_widget.as_ref(),
@@ -1103,7 +1103,7 @@ impl App {
     /// The History refused the control; without Tilo's model there is no History to run it.
     pub(crate) fn invoke_window_history_control(
         &mut self,
-        control: crate::widget::HistoryControl,
+        control: crate::history_api::HistoryControl,
     ) -> Result<(), String> {
         #[cfg(feature = "model")]
         let pressed = self.press_offered_history(control);
@@ -1115,7 +1115,7 @@ impl App {
     #[cfg(feature = "model")]
     fn press_offered_history(
         &mut self,
-        control: crate::widget::HistoryControl,
+        control: crate::history_api::HistoryControl,
     ) -> Result<(), String> {
         crate::history_mode::host::press_offered(
             self.root_widget.as_mut(),

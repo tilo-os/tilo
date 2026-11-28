@@ -1224,14 +1224,14 @@ impl ui::component_lifecycle::WindowTitle for HostedWindow {
 impl ui::widget::WindowHistory for HostedWindow {
     fn set_window_presents_history(&mut self, _tab_presents: bool) {}
 
-    fn window_history_control(&self) -> Option<ui::widget::HistoryControl> {
+    fn window_history_control(&self) -> Option<ui::history_api::HistoryControl> {
         self.view()
             .and_then(ui::widget::WindowHistory::window_history_control)
     }
 
     fn invoke_window_history_control(
         &mut self,
-        control: ui::widget::HistoryControl,
+        control: ui::history_api::HistoryControl,
     ) -> Result<(), String> {
         let connected = self.connected.as_mut().ok_or("History is unavailable")?;
         ui::widget::WindowHistory::invoke_window_history_control(&mut connected.view, control)?;

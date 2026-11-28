@@ -30,11 +30,11 @@ impl TileHost {
     }
 
     #[must_use]
-    pub fn history_control(&self) -> Option<tilo_ui::widget::HistoryControl> {
+    pub fn history_control(&self) -> Option<tilo_ui::history_api::HistoryControl> {
         if let Some(history) = &self.history {
             return history
                 .offers_control()
-                .then(|| tilo_ui::widget::HistoryControl::of(history.is_open()));
+                .then(|| tilo_ui::history_api::HistoryControl::of(history.is_open()));
         }
         self.app_history()
             .and_then(tilo_ui::widget::WindowHistory::window_history_control)
@@ -42,7 +42,7 @@ impl TileHost {
 
     pub fn invoke_history_control(
         &mut self,
-        control: tilo_ui::widget::HistoryControl,
+        control: tilo_ui::history_api::HistoryControl,
     ) -> Result<(), String> {
         if let Some(history) = self.history.as_deref_mut() {
             crate::history_mode::host::press_window_control(history, control)?;

@@ -35,11 +35,7 @@ use tilo_ui_base::widget::capability::capability_mut;
 
 pub mod header_row;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HistoryControl {
-    Closed,
-    Open,
-}
+use crate::history_api::HistoryControl;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowStatus {
@@ -92,18 +88,6 @@ impl std::fmt::Debug for StatusAction {
             .field("label", &self.label)
             .field("address", self.binding.address())
             .finish()
-    }
-}
-
-impl HistoryControl {
-    #[must_use]
-    pub fn of(open: bool) -> Self {
-        if open { Self::Open } else { Self::Closed }
-    }
-
-    #[must_use]
-    pub fn is_open(self) -> bool {
-        self == Self::Open
     }
 }
 

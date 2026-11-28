@@ -1321,7 +1321,7 @@ impl Answers<'_> {
                 let front = self.desktop.with_policy(|policy| policy.focused_tab());
                 if own.is_some() && own == front {
                     use crate::shell::part::FocusStep;
-                    use ui::floating_surface::FocusDirection;
+                    use ui::shell_tabs::FocusDirection;
                     self.focus_left.push(match direction {
                         FocusDirection::Up => FocusStep::Up,
                         FocusDirection::Down => FocusStep::Down,

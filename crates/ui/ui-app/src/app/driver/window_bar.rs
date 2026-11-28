@@ -276,7 +276,7 @@ impl Driver {
     /// The History control the window's bar lists beside the app's parts: none while the app has
     /// no History to open.
     #[must_use]
-    pub fn window_history_control(&self) -> Option<crate::widget::HistoryControl> {
+    pub fn window_history_control(&self) -> Option<crate::history_api::HistoryControl> {
         self.app.window_history_control()
     }
 

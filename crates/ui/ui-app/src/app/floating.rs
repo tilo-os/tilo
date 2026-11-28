@@ -1655,7 +1655,27 @@ fn tab_request_message(
     request: crate::shell_tabs::TabRequest,
     instance: Option<u64>,
 ) -> crate::floating_surface::FloatingSurfaceClientMessage {
-    request.message(instance)
+    use crate::floating_surface::FloatingSurfaceClientMessage as Message;
+    use crate::shell_tabs::TabRequest;
+    match request {
+        TabRequest::OpenBeside { target, background } => Message::OpenTabBeside {
+            target,
+            background,
+            instance,
+        },
+        TabRequest::CloseThis => Message::CloseTab { instance },
+        TabRequest::ReopenClosed => Message::ReopenClosedTab,
+        TabRequest::CycleTab { forward } => Message::CycleTab { forward, instance },
+        TabRequest::FocusLeft { direction } => Message::FocusLeft {
+            direction,
+            instance,
+        },
+        TabRequest::PlaceNextWindowBeside { background } => Message::PlaceNextWindowBeside {
+            background,
+            instance,
+        },
+        TabRequest::OpenFloated { anchor } => Message::OpenFloated { anchor, instance },
+    }
 }
 
 /// The app that publishes what `subject` names, as the window's published

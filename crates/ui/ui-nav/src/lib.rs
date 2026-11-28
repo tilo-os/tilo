@@ -78,10 +78,11 @@ use vello::kurbo::{Affine, Point, Rect, Vec2};
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
+use tilo_ui::history_api::HistoryControl;
 use tilo_ui::time::Instant;
 use tilo_ui::widget::flap::{FlapState, SplitLayout};
+use tilo_ui::widget::window_header::WindowHeader;
 use tilo_ui::widget::window_header::header_row::HeaderRowMetrics;
-use tilo_ui::widget::window_header::{HistoryControl, WindowHeader};
 use tilo_ui::{widget::DescribedList, widget::NavList};
 use tilo_ui_base::LocalState;
 use tilo_ui_base::icons::Icon;

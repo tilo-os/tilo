@@ -39,7 +39,7 @@ impl HistoryHost {
         // Closed, the History control stands in the app's header row; open,
         // the live app is inert, so the control moves into this bar.
         let control = (self.open_button && !self.open && !self.invalid_owner)
-            .then_some(tilo_ui::widget::window_header::HistoryControl::Closed);
+            .then_some(tilo_ui::history_api::HistoryControl::Closed);
         let offered = live.as_deref_mut().is_some_and(|live| {
             tilo_ui::widget::window_header::offer_history_control(live, control)
         });

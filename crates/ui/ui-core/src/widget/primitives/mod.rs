@@ -35,7 +35,7 @@ pub use surfaces_component::{
     ModalProps, PopoverButtonProps, PopoverProps,
 };
 
-pub use floating_panel::{FloatingPanel, FloatingPanelFace, FloatingPanelLayout};
+pub use floating_panel::{FloatingPanel, FloatingPanelFace, FloatingPanelLayout, snap_to_edges};
 pub use key_hint::{KeyHint, KeyHintProps, KeyHints, KeyHintsFace, KeyHintsProps};
 pub use status_cluster::{
     LinkKind, LinkStatus, StatusCluster, StatusClusterFace, StatusClusterLayout, StatusPart,

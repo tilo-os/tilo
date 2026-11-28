@@ -285,7 +285,7 @@ impl crate::app::App {
             && crate::window_toolbar::is_hosted()
             && let Some(direction) = pressed_named(event).and_then(Direction::from_key)
         {
-            use crate::floating_surface::FocusDirection;
+            use crate::shell_tabs::FocusDirection;
             crate::shell_tabs::focus_left(match direction {
                 Direction::Up => FocusDirection::Up,
                 Direction::Down => FocusDirection::Down,

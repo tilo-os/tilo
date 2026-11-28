@@ -1060,7 +1060,7 @@ impl StripMetrics {
             label,
             picker_pad: f64::from(theme.tokens.spacing.s2),
             picker_gap: f64::from(theme.tokens.spacing.s1),
-            picker_icon: super::window_toolbar_row::LOCATION_ICON_PX,
+            picker_icon: super::picker_face::LOCATION_ICON_PX,
         }
     }
 
@@ -1231,7 +1231,7 @@ pub struct SegmentedFace<'a> {
     control_size: ControlSize,
     thumb: Option<Rect>,
     stacked: bool,
-    fold: Option<super::window_toolbar_row::LocationLift>,
+    fold: Option<super::picker_face::LocationLift>,
 }
 
 struct StackedMetrics {
