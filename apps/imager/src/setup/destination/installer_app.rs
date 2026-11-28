@@ -1253,7 +1253,10 @@ impl InstallerApp {
     fn install_options(&self) -> InstallOptions {
         let layout = self.layout();
         let disk = self.selected_disk_ref();
-        let (root, boot, efi) = if self.install_method == InstallMethod::Alongside {
+        // A staged installer's own ESP and root look like a system to install beside; the
+        // install goes into the space staging left free, never next to the staging partitions.
+        let staged = disk.is_some_and(Disk::hosts_staged_installer);
+        let (root, boot, efi) = if self.install_method == InstallMethod::Alongside && !staged {
             disk.map_or((None, None, None), |disk| {
                 (
                     disk.alongside_root(),

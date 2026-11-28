@@ -1031,6 +1031,14 @@ tilo_test_env::scenario! {
         assert!(app.install_plan);
         let options = app.install_options();
         assert!(options.install_plan);
+        // The plan installs into the space staging left free, handing the backend the
+        // staging record; the staged ESP is not an existing system's to share or erase.
+        assert!(options.guided_free_size_bytes > 0, "the plan installs into the staged space");
+        assert!(options.alongside_efi.is_empty(), "the staged ESP is not shared");
+        assert_eq!(
+            options.internal_handoff,
+            crate::backend::destination::internal_handoff::HANDOFF_PATH
+        );
         assert_eq!(
             options.network_static,
             "65.108.204.148/26,2a01:4f9:1a:a083::2/64"

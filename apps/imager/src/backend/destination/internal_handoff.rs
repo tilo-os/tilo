@@ -53,13 +53,17 @@ pub mod tests {
     use super::*;
 
     pub const GIB_SECTORS: u64 = 1024 * 1024 * 1024 / 512;
-    /// Matches `crates/os/install-helpers/tests/staging_handoff.rs`: target 64 GiB after a 100 GiB
-    /// Windows region, then a 1 GiB staging ESP and a 40 GiB root.
+    /// Target 64 GiB after a 100 GiB Windows region, then the staging ESP at the size the Imager
+    /// stages it (2 GiB, an installable ESP's size, which the installer must not take for an
+    /// existing system's) and a 40 GiB root.
     pub const TARGET: (u64, u64) = (
         100 * GIB_SECTORS + 2048,
         100 * GIB_SECTORS + 2048 + 64 * GIB_SECTORS - 1,
     );
-    pub const STAGING_ESP: (u64, u64) = (TARGET.1 + 1, TARGET.1 + GIB_SECTORS);
+    pub const STAGING_ESP: (u64, u64) = (
+        TARGET.1 + 1,
+        TARGET.1 + staging_handoff_model::sizes::ESP_BYTES / 512,
+    );
     pub const STAGING_ROOT: (u64, u64) = (STAGING_ESP.1 + 1, STAGING_ESP.1 + 40 * GIB_SECTORS);
 
     pub fn document() -> serde_json::Value {
@@ -94,8 +98,14 @@ pub mod tests {
                     kind: &str,
                     (first, last): (u64, u64),
                     mounts: serde_json::Value| {
+            // An ESP is FAT, as lsblk reports a real one.
+            let fstype = if kind == crate::backend::destination::disks::EFI_SYSTEM_GUID {
+                "vfat"
+            } else {
+                ""
+            };
             serde_json::json!({"name": name, "type": "part", "start": first, "size": (last - first + 1) * 512,
-                               "partuuid": uuid, "parttype": kind, "fstype": "", "mountpoints": mounts})
+                               "partuuid": uuid, "parttype": kind, "fstype": fstype, "mountpoints": mounts})
         };
         serde_json::json!({"blockdevices": [{
         "name": "/dev/nvme0n1", "size": 256u64 * 1024 * 1024 * 1024, "model": "NVMe", "type": "disk",

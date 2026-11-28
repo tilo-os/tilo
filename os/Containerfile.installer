@@ -91,6 +91,10 @@ RUN test -x /usr/libexec/tilo/tilo-installer \
     # the live side (both conditioned on tilo.install), and reclaim the staging
     # partitions once on the installed system (conditioned on its record).
     && systemctl enable tilo-staging-handoff.service tilo-installer-grow-root.service tilo-staging-reclaim.timer \
+    # bootc's fallback grow stretches the root partition to the end of the disk in a VM. A
+    # staged installer's root ends where the space it installs into begins, so the grow would
+    # make the staging record no longer match and the installer refuse the install.
+    && systemctl mask bootc-generic-growpart.service \
     && if [ "$TILO_INSTALLER_DEV_SSH" = 1 ]; then \
          systemctl unmask sshd.service && systemctl enable sshd.service; \
        else \
