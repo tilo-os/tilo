@@ -992,6 +992,11 @@ tilo_test_env::scenario! {
     }
 }
 
+/// How many parts `layout` holds, counted one by one.
+fn whole_count(layout: &DurableLayout) -> usize {
+    layout.parts().count()
+}
+
 /// The bytes `change`'s runs make of `before`'s parts.
 fn rebuilt(before: &DurableLayout, change: &LayoutChange) -> Vec<u8> {
     let parts: Vec<&std::sync::Arc<[u8]>> = before.parts().collect();
@@ -1022,36 +1027,45 @@ fn a_layouts_change_is_the_documents_a_write_changed() {
             .publish_document("test.app", record, doc.save(), &key, now)
             .unwrap();
     };
-    for n in 0..40 {
-        publish(&mut peer, &format!("r{n:02}"));
+    // Documents enough to fill several of the chunks a layout shares between copies.
+    for n in 0..200 {
+        publish(&mut peer, &format!("r{n:03}"));
     }
     let before = peer.durable_stretches().unwrap();
-    // Two documents, one between those held and one after them all.
-    publish(&mut peer, "r07a");
-    publish(&mut peer, "r99");
+    // Documents among those held, in two chunks, and then one after them all.
+    publish(&mut peer, "r007a");
+    publish(&mut peer, "r150a");
     let after = peer.durable_stretches().unwrap();
+    publish(&mut peer, "r999");
+    let later = peer.durable_stretches().unwrap();
     let whole = |layout: &DurableLayout| -> Vec<u8> {
         layout
             .parts()
             .flat_map(|part| part.iter().copied())
             .collect()
     };
-    for (from, to) in [(&before, &after), (&after, &before)] {
+    for (from, to) in [
+        (&before, &after),
+        (&after, &later),
+        (&later, &before),
+        (&before, &later),
+    ] {
         let change = to.since(from);
         assert_eq!(
             rebuilt(from, &change),
             whole(to),
             "the runs make the later bytes"
         );
+        assert_eq!(to.count(), whole_count(to), "a layout counts its parts");
         let own = change
             .runs
             .iter()
             .filter(|run| matches!(run, PartRun::Part(_)))
             .count();
-        // The head, the tail, and the document and sealed parts of the two documents.
+        // The head, the tail, and the document and sealed parts of the documents written.
         assert!(
-            own <= 12 && own * 4 < from.count(),
-            "a change names the parts of what it changed, not of the 40 documents it kept: {own}"
+            own <= 16,
+            "a change names the parts of what it changed, not of the 200 documents it kept: {own}"
         );
     }
     assert!(

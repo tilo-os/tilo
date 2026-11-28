@@ -91,6 +91,12 @@ impl<K, V> Ordered<K, V> {
         self.iter().map(|(_, value)| value)
     }
 
+    /// The entries in key order, in the chunks copies share: a chunk is one allocation for as
+    /// long as no copy changes it.
+    pub(crate) fn chunks(&self) -> &[Chunk<K, V>] {
+        &self.chunks
+    }
+
     /// Whether `a` and `b` are copies of one map neither changed since.
     pub(crate) fn ptr_eq(a: &Self, b: &Self) -> bool {
         Arc::ptr_eq(&a.chunks, &b.chunks)

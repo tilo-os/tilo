@@ -237,27 +237,74 @@ fn changes(mut bytes: &[u8]) -> Vec<Vec<Step>> {
     changes
 }
 
-/// `list` as `change` leaves it.
-fn apply(list: Vec<PeerPart>, change: Vec<Step>) -> Result<Vec<PeerPart>, String> {
-    let mut held: Vec<Option<PeerPart>> = list.into_iter().map(Some).collect();
-    let mut after = Vec::with_capacity(held.len());
+/// `list` as `change` leaves it. A change whose runs keep the list's order, as every change
+/// logged does, is taken in place: the parts it replaces are spliced out where they lie, so it
+/// costs the parts it names, not the list's length.
+fn apply(list: &mut Vec<PeerPart>, change: Vec<Step>) -> Result<(), String> {
+    let mut runs = Vec::with_capacity(change.len());
+    let mut ordered = true;
+    let mut next = 0usize;
     for step in change {
-        match step {
-            Step::Part(part) => after.push(part),
+        runs.push(match step {
+            Step::Part(part) => Run::Part(part),
             Step::Same { from, len } => {
                 let from = usize::try_from(from).map_err(|error| error.to_string())?;
                 let len = usize::try_from(len).map_err(|error| error.to_string())?;
-                let run = held
-                    .get_mut(from..from.saturating_add(len))
-                    .filter(|run| run.len() == len)
+                let end = from
+                    .checked_add(len)
+                    .filter(|end| *end <= list.len())
                     .ok_or("a logged change names parts its list does not hold")?;
-                for part in run {
-                    after.push(part.take().ok_or("a logged change names a part twice")?);
+                ordered &= from >= next;
+                next = end;
+                Run::Same { from, len }
+            }
+        });
+    }
+    if ordered {
+        in_order(list, runs);
+        return Ok(());
+    }
+    let mut held: Vec<Option<PeerPart>> = std::mem::take(list).into_iter().map(Some).collect();
+    for run in runs {
+        match run {
+            Run::Part(part) => list.push(part),
+            Run::Same { from, len } => {
+                for part in held.iter_mut().skip(from).take(len) {
+                    list.push(part.take().ok_or("a logged change names a part twice")?);
                 }
             }
         }
     }
-    Ok(after)
+    Ok(())
+}
+
+/// A step of a change, its run's bounds checked against the list it changes.
+enum Run {
+    Same { from: usize, len: usize },
+    Part(PeerPart),
+}
+
+/// `list` as `runs`, whose kept runs lie in the list's order, leave it: each stretch between two
+/// kept runs is replaced by the parts the change names there.
+fn in_order(list: &mut Vec<PeerPart>, runs: Vec<Run>) {
+    // `list[at..]` is the old list from `old` on, and `added` the parts named since the last
+    // kept run: they replace the old parts up to the next.
+    let (mut at, mut old) = (0usize, 0usize);
+    let mut added = Vec::new();
+    for run in runs {
+        match run {
+            Run::Part(part) => added.push(part),
+            Run::Same { from, len } => {
+                let count = added.len();
+                let gone = from.saturating_sub(old);
+                list.splice(at..at.saturating_add(gone), std::mem::take(&mut added));
+                at = at.saturating_add(count).saturating_add(len);
+                old = from.saturating_add(len);
+            }
+        }
+    }
+    list.truncate(at);
+    list.append(&mut added);
 }
 
 /// The count of the parts that opened the workspace, in the file at `path`, and the file,
@@ -432,7 +479,7 @@ impl PeerParts {
             let bytes = std::fs::read(dir.join(segment.to_string()))
                 .map_err(|error| format!("{}: {error}", dir.display()))?;
             for change in changes(&bytes) {
-                *parts = apply(std::mem::take(parts), change)
+                apply(parts, change)
                     .map_err(|error| format!("{}: segment {segment}: {error}", dir.display()))?;
                 any = true;
             }
@@ -548,7 +595,7 @@ impl PeerParts {
             self.files.write_parts(&mut held, &added)?;
             self.files.append(&framed)?
         };
-        *list = apply(std::mem::take(list), change)?;
+        apply(list, change)?;
         // The large parts the state holds: those it held but the ones it let go, and its own.
         for part in &gone {
             if self
@@ -905,5 +952,42 @@ impl PartFiles {
                 Err(error) => tracing::debug!(%error, "workspace state part not removed"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PeerPart, Step, apply};
+
+    fn parts(names: &str) -> Vec<PeerPart> {
+        names
+            .bytes()
+            .map(|name| PeerPart::Inline(vec![name]))
+            .collect()
+    }
+
+    /// A change is its runs of the list and its own parts in order, whether it keeps the list's
+    /// order (taken in place) or not, and one naming parts the list does not hold is refused.
+    #[test]
+    fn a_change_leaves_its_runs_and_parts_in_order() {
+        let same = |from, len| Step::Same { from, len };
+        let part = |name: u8| Step::Part(PeerPart::Inline(vec![name]));
+        let applied = |change: Vec<Step>| {
+            let mut list = parts("abcde");
+            apply(&mut list, change).map(|()| list)
+        };
+        assert_eq!(
+            applied(vec![same(0, 1), part(b'x'), same(2, 2), part(b'y')]),
+            Ok(parts("axcdy"))
+        );
+        assert_eq!(
+            applied(vec![part(b'x'), part(b'y'), same(1, 1), same(4, 1)]),
+            Ok(parts("xybe"))
+        );
+        assert_eq!(applied(vec![same(0, 5)]), Ok(parts("abcde")));
+        assert_eq!(applied(vec![part(b'x')]), Ok(parts("x")));
+        assert_eq!(applied(vec![same(3, 2), same(0, 1)]), Ok(parts("dea")));
+        assert!(applied(vec![same(4, 2)]).is_err());
+        assert!(applied(vec![same(1, 2), same(0, 2)]).is_err());
     }
 }

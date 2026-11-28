@@ -572,7 +572,10 @@ impl StatePeer {
     /// # Errors
     /// As [`Self::durable_parts`].
     pub fn durable_stretches(&self) -> Result<DurableLayout, String> {
-        self.durable_layout().map(DurableLayout)
+        self.durable_layout().map(|parts| DurableLayout {
+            parts,
+            counts: std::sync::Arc::default(),
+        })
     }
 
     /// [`Self::durable`] as its stretches before the documents, each
@@ -1234,7 +1237,21 @@ impl DurableParts {
 /// documents, each document's, after them, and each document's sealed history. Copies share what
 /// neither changed, so telling what changed between two of them costs what changed.
 #[derive(Clone, Default)]
-pub struct DurableLayout(DurableParts);
+pub struct DurableLayout {
+    parts: DurableParts,
+    /// How many document and sealed parts each chunk of the documents holds, by the chunk's
+    /// allocation: told once, and handed on to a later layout for the chunks it shares.
+    counts: std::sync::Arc<std::sync::OnceLock<Vec<ChunkCount>>>,
+}
+
+/// A chunk of a layout's documents, by its allocation, and how many document and sealed parts it
+/// holds.
+#[derive(Clone, Copy)]
+struct ChunkCount {
+    chunk: usize,
+    documents: usize,
+    sealed: usize,
+}
 
 /// A run of a [`DurableLayout`]'s parts, against an earlier layout's: `len` of that layout's
 /// parts from `from` on, or a part of its own.
@@ -1316,52 +1333,97 @@ fn sealed_parts(parts: Option<&DocumentParts>) -> &[std::sync::Arc<[u8]>] {
 impl DurableLayout {
     /// The parts, in the order of the bytes.
     pub fn parts(&self) -> impl Iterator<Item = &std::sync::Arc<[u8]>> + '_ {
-        self.0.parts()
+        self.parts.parts()
+    }
+
+    /// How many parts each chunk of the documents holds, those of the chunks `before` shares
+    /// with it as `before` told them.
+    fn counts(&self, before: Option<&Self>) -> &[ChunkCount] {
+        self.counts.get_or_init(|| {
+            let known: std::collections::HashMap<usize, ChunkCount> = before
+                .and_then(|before| before.counts.get())
+                .map(|counts| counts.iter().map(|count| (count.chunk, *count)).collect())
+                .unwrap_or_default();
+            self.parts
+                .documents
+                .chunks()
+                .iter()
+                .map(|chunk| {
+                    let at = std::sync::Arc::as_ptr(chunk) as usize;
+                    known.get(&at).copied().unwrap_or_else(|| {
+                        let (documents, sealed) =
+                            chunk.iter().fold((0usize, 0usize), |(d, s), (_, parts)| {
+                                let (document, sealed) = part_count(parts);
+                                (d.saturating_add(document), s.saturating_add(sealed))
+                            });
+                        ChunkCount {
+                            chunk: at,
+                            documents,
+                            sealed,
+                        }
+                    })
+                })
+                .collect()
+        })
     }
 
     /// How many parts there are.
     #[must_use]
     pub fn count(&self) -> usize {
         let documents: usize = self
-            .0
-            .documents
-            .values()
-            .map(|parts| {
-                let (document, sealed) = part_count(parts);
-                document.saturating_add(sealed)
-            })
+            .counts(None)
+            .iter()
+            .map(|count| count.documents.saturating_add(count.sealed))
             .sum();
-        self.0
+        self.parts
             .head
             .len()
-            .saturating_add(self.0.tail.len())
+            .saturating_add(self.parts.tail.len())
             .saturating_add(documents)
     }
 
     /// This layout's parts as runs of `before`'s and parts of their own. The documents neither
     /// changed are skipped whole: what this costs is the documents that changed, and a count of
-    /// the parts of the others.
+    /// the chunks of the others.
     #[must_use]
     pub fn since(&self, before: &Self) -> LayoutChange {
-        let (old, new) = (&before.0, &self.0);
+        let (old, new) = (&before.parts, &self.parts);
         let mut change = LayoutChange::default();
         change.replaced(0, &old.head, &new.head);
         let changed =
             crate::ordered::Ordered::changes(&old.documents, &new.documents, DocumentParts::same);
         // Where each changed document's parts lie in the earlier layout, or would: among its
-        // documents, and among their sealed histories.
+        // documents, and among their sealed histories. Whole chunks before it are counted as
+        // told; only a chunk one falls in is read.
         let mut at = Vec::with_capacity(changed.len());
         let (mut document_at, mut sealed_at) = (old.head.len(), 0usize);
         let mut keys = changed.iter().map(|change| change.key).peekable();
-        for (key, parts) in old.documents.iter() {
-            while keys.next_if(|next| *next <= key).is_some() {
-                at.push((document_at, sealed_at));
+        let chunks = old.documents.chunks();
+        for (index, (chunk, count)) in chunks.iter().zip(before.counts(None)).enumerate() {
+            // A key at or past the next chunk's first falls in a later one.
+            let next = chunks
+                .get(index.saturating_add(1))
+                .and_then(|next| next.first());
+            if keys
+                .peek()
+                .is_some_and(|key| next.is_none_or(|(first, _)| *key < first))
+            {
+                for (key, parts) in chunk.iter() {
+                    while keys.next_if(|next| *next <= key).is_some() {
+                        at.push((document_at, sealed_at));
+                    }
+                    let (document, sealed) = part_count(parts);
+                    document_at = document_at.saturating_add(document);
+                    sealed_at = sealed_at.saturating_add(sealed);
+                }
+            } else {
+                document_at = document_at.saturating_add(count.documents);
+                sealed_at = sealed_at.saturating_add(count.sealed);
             }
-            let (document, sealed) = part_count(parts);
-            document_at = document_at.saturating_add(document);
-            sealed_at = sealed_at.saturating_add(sealed);
         }
         at.extend(keys.map(|_| (document_at, sealed_at)));
+        // The later layout's counts are told from these, for the change after it.
+        let _ = self.counts(Some(before));
         let (documents_end, sealed_count) = (document_at, sealed_at);
         let none: &[std::sync::Arc<[u8]>] = &[];
         let mut cursor = old.head.len();
