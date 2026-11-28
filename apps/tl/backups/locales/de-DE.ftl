@@ -278,9 +278,6 @@ d-ylkcsrzf = Zeitplanauftrag
         [one] Zeitplanauftrag
        *[other] Zeitplanaufträge
     }
-        [one] schedule ask
-       *[other] schedule asks
-    }
 
 d-gbbg7sps = Quelle
 
