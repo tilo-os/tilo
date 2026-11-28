@@ -289,7 +289,7 @@ fn grant_words(grant: workspace.AccessEntry) -> Text {
     if grant.granted_by == "" {
         "{grant.allows} · {grant.expiry}"
     } else {
-        "{grant.allows} · {grant.expiry} · given by {grant.granted_by}"
+        "{grant.allows}, {grant.expiry}, given by {grant.granted_by}"
     }
 }
 

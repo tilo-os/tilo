@@ -202,7 +202,7 @@ fn the_pane_lists_the_workspaces_grants_and_never_confuses_absent_with_unread() 
         "Home",
         "Photos",
         "Apps",
-        "Read and write /photos · Always · given by Ada",
+        "Read and write /photos, Always, given by Ada",
     ] {
         assert!(said.contains(expected), "`{expected}` is shown: {said}");
     }
