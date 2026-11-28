@@ -431,6 +431,10 @@ impl Widget for Container {
         dyn tilo_ui_base::presence::capability::PublishesPresence
     );
 
+    fn holds_parts(&self) -> bool {
+        true
+    }
+
     fn build_layout(
         &mut self,
         taffy: &mut TaffyTree<()>,

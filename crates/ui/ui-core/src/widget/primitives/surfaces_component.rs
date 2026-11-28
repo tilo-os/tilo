@@ -549,6 +549,10 @@ impl DeclaredPanel {
 }
 
 impl Widget for DeclaredPanel {
+    fn holds_parts(&self) -> bool {
+        true
+    }
+
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

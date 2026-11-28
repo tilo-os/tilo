@@ -867,6 +867,10 @@ impl<L: Layout> crate::widget::RowContentBox for Arranged<L> {
 impl<L: Layout + 'static> Widget for Arranged<L> {
     tilo_ui_base::provides!(dyn crate::widget::RowContentBox);
 
+    fn holds_parts(&self) -> bool {
+        true
+    }
+
     fn build_layout(
         &mut self,
         tree: &mut TaffyTree<()>,

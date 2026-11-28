@@ -395,6 +395,16 @@ pub trait Widget {
     fn paints_ground(&self) -> bool {
         true
     }
+    /// Whether it lays out the parts a view gives it, rather than drawing a face at the size it is
+    /// given. A row gives its room to such a root and to a primitive container alike, so a
+    /// component stands in a row exactly as the primitive its root is would: true for the layout
+    /// containers (`Arranged`, `Container`) and the surfaces whose body is one of them (`Card`,
+    /// `Section`, `DeclaredPanel`, `ChromeBody`); false for a control or a face, which keeps its
+    /// own size (a button, a magnified dock tile).
+    #[doc(hidden)]
+    fn holds_parts(&self) -> bool {
+        false
+    }
     /// Drawn live content whose input and bound dispatch a framework surface suspends: it stays visible
     /// and keeps its state, but takes no events and opens no records.
     #[doc(hidden)]

@@ -1337,6 +1337,10 @@ impl Section {
 }
 
 impl Widget for Section {
+    fn holds_parts(&self) -> bool {
+        true
+    }
+
     fn update(
         &mut self,
         state: &tilo_ui_base::widget::AppModel,
