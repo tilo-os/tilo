@@ -71,9 +71,6 @@ pub struct NotHere {
 const FIRST_RETRY: Duration = Duration::from_millis(250);
 /// The longest a workspace not taken in waits for the next attempt.
 const LAST_RETRY: Duration = Duration::from_secs(60);
-/// How long a pass waits for the writes that came with the one that woke it, so that a record a
-/// device takes in as many writes is read once; at most twenty such waits.
-const SETTLE: Duration = Duration::from_millis(250);
 #[cfg(test)]
 pub(crate) static PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How long a join waits for this device's follower of the person's list to hold what it joined
@@ -506,6 +503,8 @@ impl Workspaces {
         runtime.spawn(async move {
             let mut failures = 0_u32;
             loop {
+                // What landed while the last pass ran is read by this one, not one pass each.
+                while writes.try_recv().is_ok() {}
                 let unsettled = {
                     let Some(inner) = workspaces.upgrade() else {
                         return;
@@ -562,13 +561,6 @@ impl Workspaces {
                     };
                     if changed {
                         failures = 0;
-                        // The writes that came with the one that woke this are read by its pass.
-                        for _ in 0..20 {
-                            if tokio::time::timeout(SETTLE, writes.recv()).await.is_err() {
-                                break;
-                            }
-                        }
-                        while writes.try_recv().is_ok() {}
                         break;
                     }
                 }

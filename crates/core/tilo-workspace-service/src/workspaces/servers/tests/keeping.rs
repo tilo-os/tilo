@@ -13,7 +13,7 @@ use ed25519_dalek::SigningKey;
 use tilo_resource::Id;
 use tilo_user_identity::DeviceCapabilities;
 
-use super::super::keeping::keep_listed;
+use super::super::keeping::{PASSES, keep_listed};
 use super::super::{Servers, apply, device_id, read};
 use crate::workspaces::fixtures::{
     TestHost, device_cert, hosting_device, invitation_by, list_workspace, lists, test_host,
@@ -286,24 +286,32 @@ async fn a_device_that_is_no_server_enters_what_the_list_shows_on_it() {
         "the workspace stays"
     );
 
-    let passes = super::super::keeping::PASSES.load(Ordering::Relaxed);
-    let person = crate::workspaces::person_workspace::workspace_id(workspaces);
-    let route = ("so.tilo.identity", "probe");
-    for n in 0..16_u64 {
+    let passes = PASSES.load(Ordering::Relaxed);
+    let person = &crate::workspaces::person_workspace::workspace_id(workspaces);
+    let write = |n: u64| async move {
+        let record = format!("probe-{n}");
         let edit = |doc: &mut automerge::AutoCommit| {
             automerge::transaction::Transactable::put(doc, automerge::ROOT, "n", n)
                 .map(drop)
                 .map_err(|error| error.to_string())
         };
-        crate::workspaces::fixtures::write_record(workspaces, &person, route, edit)
+        let route = ("so.tilo.identity", record.as_str());
+        crate::workspaces::fixtures::write_record(workspaces, person, route, edit)
             .await
             .expect("the list takes the write");
-    }
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-    let read = super::super::keeping::PASSES.load(Ordering::Relaxed) - passes;
+    };
+    write(0).await;
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     assert!(
-        (1..=2).contains(&read),
-        "sixteen writes to one record cost at most two passes, not one for each: {read}"
+        PASSES.load(Ordering::Relaxed) > passes,
+        "one write is read at once"
+    );
+    futures::future::join_all((1..17).map(&write)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let read = PASSES.load(Ordering::Relaxed) - passes;
+    assert!(
+        (1..=6).contains(&read),
+        "sixteen writes cost one pass per pass they span, not one for each: {read}"
     );
 }
 
