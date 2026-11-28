@@ -3,8 +3,9 @@
 //! The version of an app a device runs is the one its workspace records, and an update is the
 //! workspace's change. So the daemon that keeps workspaces for its person keeps each of them
 //! current: it moves every app a workspace runs to the newest release the workspace's
-//! repositories offer this device, on start, every hour after, and at once when an app here fails
-//! at start every time or the runtime its release runs on is offered by no repository any more.
+//! repositories offer this device, every hour from when the device starts (the start itself asks
+//! no store), and at once when an app here fails at start every time or the runtime its release
+//! runs on is offered by no repository any more.
 //! This is the one updater of a device's apps, for every workspace it keeps alike.
 //!
 //! The move is the person's own standing choice, made through the workspace's install action as
@@ -33,9 +34,14 @@ const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// Whether the release a workspace runs of an app does not run on this device.
 pub(crate) type Stuck = dyn Fn(&str, &AppRelease) -> bool + Send + Sync;
 
-/// Move the apps of every workspace this device keeps to the store's newest releases, from now
-/// on: at once, every [`CHECK_EVERY`], and whenever `failures` stops an app here or `cache` finds
-/// a release it cannot run.
+/// Move the apps of every workspace this device keeps to the store's newest releases: every
+/// [`CHECK_EVERY`], and whenever `failures` stops an app here or `cache` finds a release it
+/// cannot run.
+///
+/// The first check is the schedule's, never the device's start: a session that has just come up
+/// asks the store nothing, since a registry a device cannot reach then would answer every start
+/// with a lookup and a wait. What the person holds at start is in that first check, which lists
+/// every workspace afresh.
 pub(crate) fn follow_store(
     workspaces: Arc<ServiceWorkspaces>,
     cache: Arc<super::packages::PackageCache>,
@@ -44,10 +50,18 @@ pub(crate) fn follow_store(
     tilo_rt::app().spawn(async move {
         let mut stopped = failures.watch();
         let mut cannot_run = cache.watch_cannot_run();
-        let mut holds = workspaces.copies().holds_changed();
         let stuck: Arc<Stuck> = Arc::new(move |workspace, release| {
             failures.stopped(workspace, &release.app) || cache.cannot_run(&release.package)
         });
+        tokio::select! {
+            () = tilo_rt::sleep(CHECK_EVERY) => {}
+            moved = stopped.changed() => if moved.is_err() { return; },
+            moved = cannot_run.changed() => if moved.is_err() { return; },
+        }
+        // From the first check on, a workspace's apps changing is a reason to check too: the
+        // check that just ran listed what the person had at start, so what changed since is
+        // what wakes the next one.
+        let mut holds = workspaces.copies().holds_changed();
         loop {
             for summary in workspaces.copies().list().await {
                 follow_store_in(&workspaces, &summary.workspace, &stuck).await;
