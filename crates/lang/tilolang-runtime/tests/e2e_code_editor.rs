@@ -938,7 +938,7 @@ mod cases {
                 "save",
                 vec![Value::resource(&editor.root), Value::resource(&readme)],
             );
-            assert_eq!(editor.text(&readme, "saved"), "# changed\n");
+            assert_eq!(editor.text(&readme, "written"), "# changed\n");
             assert_eq!(editor.number(&readme, "stamp"), 42);
             let saved = editor.engine.asks("save");
             assert!(
@@ -958,7 +958,7 @@ mod cases {
             );
             assert!(editor.flag(&readme, "stale"), "the file changed on disk");
             assert_eq!(
-                editor.text(&readme, "saved"),
+                editor.text(&readme, "written"),
                 "# changed\n",
                 "nothing was written"
             );
@@ -968,7 +968,7 @@ mod cases {
                 vec![Value::resource(&editor.root), Value::resource(&readme)],
             );
             assert!(!editor.flag(&readme, "stale"));
-            assert_eq!(editor.text(&readme, "saved"), "# second\n");
+            assert_eq!(editor.text(&readme, "written"), "# second\n");
         }
 
         phase a_command_runs_and_its_output_names_the_places;

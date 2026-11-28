@@ -122,8 +122,8 @@ pub const HOST_ENUMS: &[HostEnum] = &[
 /// what a job's `done:` and `progress:` actions are handed.
 pub const JOB_STATE_TYPE: &str = "host-job-state";
 pub const JOB_TYPE: &str = "host-job";
-/// The id of the host's `Saved` value type: what `file.save`'s `then:` action is handed.
-pub const SAVED_TYPE: &str = "host-saved";
+/// The id of the host's `SaveOutcome` value type: what `file.save`'s `then:` action is handed.
+pub const SAVE_OUTCOME_TYPE: &str = "host-save-outcome";
 /// The id of the host's `Chosen` value type: what `file.choose`'s and `file.choose_folder`'s
 /// `then:` action is handed.
 pub const CHOSEN_TYPE: &str = "host-chosen";
@@ -160,8 +160,8 @@ pub const VALUE_TYPES: &[ValueType] = &[
         ],
     },
     ValueType {
-        name: "Saved",
-        id: SAVED_TYPE,
+        name: "SaveOutcome",
+        id: SAVE_OUTCOME_TYPE,
         doc: "What a save came to, as `file.save`'s `then:` action is handed it: where it was written, or that the person closed the chooser, or why it was refused.",
         fields: &[
             (

@@ -1984,7 +1984,7 @@ impl Checker<'_> {
 
     /// `file.choose(a, accept: [...])`: the action `a` run with the file the person picks.
     /// `file.save(a, name: "...")`: the action run, and what it made put in a file the person
-    /// picks; `then:` names the action run with what the save came to, as `host.Saved`. All
+    /// picks; `then:` names the action run with what the save came to, as `host.SaveOutcome`. All
     /// stand on a control, as `open` does.
     fn builtin_file(&mut self, name: &ast::Ident, args: &[ast::Arg], span: Span) -> Ex {
         if self.st.ctx != Ctx::View {
@@ -2057,7 +2057,7 @@ impl Checker<'_> {
                     }
                 }
                 Some("then") if !choosing => {
-                    then = Some(self.outcome_handler(&a.value, "Saved"));
+                    then = Some(self.outcome_handler(&a.value, "SaveOutcome"));
                 }
                 Some("then") => {
                     then = Some(self.outcome_handler(&a.value, "Chosen"));
@@ -3678,13 +3678,13 @@ impl Checker<'_> {
         Ex::new(crate::ir::Ek::Seq(stmts, Box::new(act)), Ty::Action)
     }
 
-    /// `then: saved -> exported(p, saved)`: what `file.save` runs once the person has answered.
-    /// One of this app's actions, handed what the save came to as `host.Saved`, with the other
+    /// `then: outcome -> exported(p, outcome)`: what `file.save` runs once the person has answered.
+    /// One of this app's actions, handed what the save came to as `host.SaveOutcome`, with the other
     /// arguments resources and values the view has now.
     fn outcome_handler(&mut self, e: &ast::Expr, outcome: &str) -> Ex {
         let shape = format!(
             "`then:` names one of this app's actions and hands it what the chooser came to as \
-             `host.{outcome}`: `then: saved -> exported(p, saved)`; it runs once the person has \
+             `host.{outcome}`: `then: outcome -> exported(p, outcome)`; it runs once the person has \
              answered the chooser"
         );
         let shape = shape.as_str();

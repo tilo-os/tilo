@@ -47,7 +47,7 @@ scenario "a shortcut being written" -> Workbench {
 }
 
 scenario "a saved shortcut" -> Workbench {
-    let s = workbench.saved.insert(Saved(id: "tidy", name: "Tidy notes"))
+    let s = workbench.shortcuts.insert(Shortcut(id: "tidy", name: "Tidy notes"))
     s.program.inputs.insert(
         Input(name: "folder", ty: .text, description: "Which folder", value: "~/notes"),
     )

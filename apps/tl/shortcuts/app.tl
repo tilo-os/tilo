@@ -362,7 +362,7 @@ type Suggested (untitled: "Suggested shortcut", readers: author) {
 }
 
 /// One shortcut saved in the workspace, as the app last read the library.
-type Saved (title: name, untitled: "Shortcut", label: "Saved shortcut", noun: "shortcut") {
+type Shortcut (title: name, untitled: "Shortcut", label: "Saved shortcut", noun: "shortcut") {
     id: Text = ""
     name: Text = ""
     /// The saved shortcut: its steps, its grant and its triggers.
@@ -393,7 +393,7 @@ type Draft (title: name, untitled: "New shortcut") {
 /// and what the agent offered.
 type Workbench (untitled: "Shortcuts") {
     drafts: Collection<Draft>
-    saved: Collection<Saved> (label: "Saved shortcuts")
+    shortcuts: Collection<Shortcut> (label: "Saved shortcuts")
     suggested: Collection<Suggested>
     /// What the last save, run or delete came to, and what went wrong, until the next one.
     notice: Text = ""
@@ -1403,11 +1403,10 @@ fn input_from(value: json.Value) -> Input {
     )
 }
 
-/// Reads the program a shortcut is made of into `p`.
-/// Reads one saved shortcut's entry in the library into `saved`.
-action load_saved(saved: Saved, value: json.Value) {
-    saved.paused = at_flag(value, "paused")
-    load_program(saved.program, value)
+/// Reads one saved shortcut's entry in the library into `shortcut`.
+action load_saved(shortcut: Shortcut, value: json.Value) {
+    shortcut.paused = at_flag(value, "paused")
+    load_program(shortcut.program, value)
 }
 
 /// Load `item`'s steps, inputs and output into `p`, and its triggers when `armed` says: a
@@ -1772,7 +1771,7 @@ fn program_json(p: Program) -> Text {
 }
 
 /// A saved shortcut in the engine's words: its name, id and program, as importing one reads it.
-fn saved_json(s: Saved) -> Text {
+fn saved_json(s: Shortcut) -> Text {
     brace_open()
         + "\"id\":"
         + js(s.id)
@@ -2699,8 +2698,8 @@ action apply_offer(step: Step, offered: actions.Offered) {
 // The library: saving, running and the runs it keeps
 // ---------------------------------------------------------------------------
 action refresh(w: Workbench) (icon: .refresh, label: "Reload shortcuts") {
-    for saved in w.saved {
-        w.saved.remove(saved)
+    for saved in w.shortcuts {
+        w.shortcuts.remove(saved)
     }
     let arguments = brace_open() + brace_close()
     if let value = parsed(arguments) {
@@ -2708,8 +2707,8 @@ action refresh(w: Workbench) (icon: .refresh, label: "Reload shortcuts") {
         if answer.status == .ended {
             if let out = answer.output {
                 for one in entries_of(out) {
-                    let saved = w.saved.insert(
-                        Saved(id: at_text(one, "id"), name: at_text(one, "name")),
+                    let saved = w.shortcuts.insert(
+                        Shortcut(id: at_text(one, "id"), name: at_text(one, "name")),
                     )
                     load_saved(saved, one)
                 }
@@ -2733,13 +2732,13 @@ action save(w: Workbench, d: Draft) (icon: .check, label: "Save shortcut") {
         return
     }
     let shortcut = shortcut_json(d, d.program.grant)
-    let verb = if w.saved.any(one -> one.id == d.shortcut_id) { "update" } else { "create" }
+    let verb = if w.shortcuts.any(one -> one.id == d.shortcut_id) { "update" } else { "create" }
     let arguments = brace_open() + "\"shortcut\":" + shortcut + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#" + verb, arguments: value)
         if answer.status == .ended {
             d.replaces_saved = true
-            w.notice = "Saved “{d.name}”"
+            w.notice = "Shortcut “{d.name}”"
             w.failure = ""
             refresh(w)
         } else {
@@ -2749,7 +2748,7 @@ action save(w: Workbench, d: Draft) (icon: .check, label: "Save shortcut") {
 }
 
 /// Run a saved shortcut with what its inputs hold.
-action run(w: Workbench, s: Saved) (icon: .play, label: "Run") {
+action run(w: Workbench, s: Shortcut) (icon: .play, label: "Run") {
     let given = s.program.inputs.map(one -> js(one.name) + ":" + input_value(one)).join(",")
     let arguments = brace_open() + given + brace_close()
     if let value = parsed(arguments) {
@@ -2771,12 +2770,12 @@ action run(w: Workbench, s: Saved) (icon: .play, label: "Run") {
     }
 }
 
-action delete_saved(w: Workbench, s: Saved) (icon: .trash, label: "Delete") {
+action delete_saved(w: Workbench, s: Shortcut) (icon: .trash, label: "Delete") {
     let arguments = brace_open() + "\"id\":" + js(s.id) + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#delete", arguments: value)
         if answer.status == .ended {
-            w.saved.remove(s)
+            w.shortcuts.remove(s)
             w.notice = "Deleted “{s.name}”"
             w.failure = ""
             refresh(w)
@@ -2786,7 +2785,7 @@ action delete_saved(w: Workbench, s: Saved) (icon: .trash, label: "Delete") {
     }
 }
 
-action pause_saved(w: Workbench, s: Saved) (icon: .pause, label: "Pause") {
+action pause_saved(w: Workbench, s: Shortcut) (icon: .pause, label: "Pause") {
     let arguments = brace_open() + "\"id\":" + js(s.id) + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#pause", arguments: value)
@@ -2799,7 +2798,7 @@ action pause_saved(w: Workbench, s: Saved) (icon: .pause, label: "Pause") {
     }
 }
 
-action resume_saved(w: Workbench, s: Saved) (icon: .play, label: "Resume") {
+action resume_saved(w: Workbench, s: Shortcut) (icon: .play, label: "Resume") {
     let arguments = brace_open() + "\"id\":" + js(s.id) + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#resume", arguments: value)
@@ -2812,7 +2811,7 @@ action resume_saved(w: Workbench, s: Saved) (icon: .play, label: "Resume") {
     }
 }
 
-action stop_saved(w: Workbench, s: Saved) (icon: .square, label: "Stop the run") {
+action stop_saved(w: Workbench, s: Shortcut) (icon: .square, label: "Stop the run") {
     let arguments = brace_open() + "\"id\":" + js(s.id) + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#stop", arguments: value)
@@ -2945,7 +2944,7 @@ action describe(w: Workbench, description: Text) (icon: .wand_sparkles, label: "
 }
 
 /// Ask the agent what the shortcut should do differently.
-action refine(w: Workbench, s: Saved, comment: Text) (icon: .wand_sparkles, label: "Refine it") {
+action refine(w: Workbench, s: Shortcut, comment: Text) (icon: .wand_sparkles, label: "Refine it") {
     let asked = comment.trim()
     if asked == "" {
         w.failure = "Say what the shortcut should do differently"
@@ -3292,7 +3291,7 @@ fn run_words(call: invocations.Invocation) -> Text {
 }
 
 /// The newest run of a saved shortcut this app started.
-fn last_run(s: Saved) -> Option<invocations.Invocation> {
+fn last_run(s: Shortcut) -> Option<invocations.Invocation> {
     if s.last_call == "" {
         return .none
     }
@@ -3441,11 +3440,11 @@ action dismiss_notice(w: Workbench) (icon: .x, label: "Dismiss") {
 // ---------------------------------------------------------------------------
 // The window
 // ---------------------------------------------------------------------------
-fn nav_key(showing: Text, open_draft: Option<Draft>, saved: Option<Saved>) -> Text {
+fn nav_key(showing: Text, open_draft: Option<Draft>, chosen: Option<Shortcut>) -> Text {
     if open_draft != .none {
         if let d = open_draft { "draft:{d.id()}" } else { "overview" }
     } else if showing == "saved" {
-        if let s = saved { "saved:{s.id}" } else { "overview" }
+        if let s = chosen { "saved:{s.id}" } else { "overview" }
     } else { "overview" }
 }
 
@@ -3517,7 +3516,7 @@ default view window for Workbench
 view window(w: Workbench) {
     state showing: Text = "overview"
     state draft: Option<Draft> = .none
-    state saved: Option<Saved> = .none
+    state chosen: Option<Shortcut> = .none
     let open_draft: Option<Draft> = if let chosen = draft {
         .some(chosen)
     } else if w.opened != "" {
@@ -3528,11 +3527,11 @@ view window(w: Workbench) {
         title: if let d = open_draft {
             draft_label(d.name)
         } else if showing == "saved" {
-            if let s = saved { s.name } else { "Shortcuts" }
+            if let s = chosen { s.name } else { "Shortcuts" }
         } else { "Overview" },
         sidebar_title: "Shortcuts",
         overview_title: "Overview",
-        overview_count: w.saved.len(),
+        overview_count: w.shortcuts.len(),
     ) {
         actions: {
             // New shortcut stands once: the window's own primary action draws it in the bar,
@@ -3542,7 +3541,7 @@ view window(w: Workbench) {
             }
         }
         sidebar: {
-            ui.NavList(selected: nav_key(showing, open_draft, saved)) {
+            ui.NavList(selected: nav_key(showing, open_draft, chosen)) {
                 ui.NavItem("overview", "Overview", icon: .layout_dashboard) {
                     on select: set(showing, "overview").then(set(draft, .none)).then(close_draft(w))
                 }
@@ -3555,12 +3554,12 @@ view window(w: Workbench) {
                         }
                     }
                 }
-                if not w.saved.is_empty() {
+                if not w.shortcuts.is_empty() {
                     ui.NavSection("Saved shortcuts") {
-                        for s in w.saved {
+                        for s in w.shortcuts {
                             ui.NavItem("saved:{s.id}", s.name, icon: .play) {
                                 on select: set(showing, "saved")
-                                    .then(set(saved, .some(s)))
+                                    .then(set(chosen, .some(s)))
                                     .then(close_draft(w))
                             }
                         }
@@ -3592,7 +3591,7 @@ view window(w: Workbench) {
                         if let d = open_draft {
                             editor(w, d)
                         } else if showing == "saved" {
-                            if let s = saved {
+                            if let s = chosen {
                                 saved_page(w, s)
                             } else {
                                 ui.EmptyState("Nothing open", inline: true)
@@ -3661,7 +3660,7 @@ view overview(w: Workbench) {
             }
         }
     }
-    if w.saved.is_empty() and w.drafts.is_empty() {
+    if w.shortcuts.is_empty() and w.drafts.is_empty() {
         ui.EmptyState(
             "No shortcuts yet",
             message: "Describe one and the agent drafts it, or press New shortcut and add a step.",
@@ -4227,7 +4226,7 @@ view picker(w: Workbench, d: Draft) {
     }
 }
 
-view saved_page(w: Workbench, s: Saved) {
+view saved_page(w: Workbench, s: Shortcut) {
     ui.ObjectHeader(
         title: s.name,
         caption: if s.paused { "Paused" } else { "Saved shortcut" },

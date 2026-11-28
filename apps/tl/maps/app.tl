@@ -94,12 +94,12 @@ type Place (title: name, untitled: "Place") {
     /// Its website, where the map service knows it.
     website: Text = ""
     /// Whether the person kept it in their places.
-    saved: Bool (label: "Kept in your places") = false
+    kept: Bool (label: "Kept in your places") = false
     /// Whether the last search found it, rather than the person having kept it.
     found: Bool = false
 
     search {
-        filter saved "Saved places"
+        filter kept "Saved places"
         filter category
         sort name a_z
     }
@@ -318,7 +318,7 @@ device root estimate: Estimate
 // The map's data, kept as the person works with it.
 action forget_found(a: Atlas) (icon: .x, label: "Forget the places a search found") {
     for place in a.places.filter(p -> p.found) {
-        if place.saved {
+        if place.kept {
             place.found = false
         } else { a.places.remove(place) }
     }
@@ -342,7 +342,7 @@ action take_in(a: Atlas, places: List<Place>) (icon: .map_pin, label: "Take in p
             known.category = found.category
             known.latitude = found.latitude
             known.longitude = found.longitude
-            if not known.saved {
+            if not known.kept {
                 known.found = found.found
             }
         } else { a.places.insert(found) }
@@ -1242,7 +1242,7 @@ action search(a: Atlas, query: Text) uses web, time (
     a.query = words
     a.status = "Searching for {words}…"
     for place in a.places.filter(p -> p.found) {
-        if place.saved {
+        if place.kept {
             place.found = false
         } else { a.places.remove(place) }
     }
@@ -1275,7 +1275,7 @@ action search(a: Atlas, query: Text) uses web, time (
 /// Takes the last search's results away.
 action clear_search(a: Atlas) (icon: .x) {
     for place in a.places.filter(p -> p.found) {
-        if place.saved {
+        if place.kept {
             place.found = false
         } else { a.places.remove(place) }
     }
@@ -1295,12 +1295,12 @@ action clear_recents(a: Atlas) (
 }
 
 /// Keeps a place in the person's places, or takes it out.
-action save_place(p: Place, saved: Bool (label: "Kept in your places") = not p.saved) (
+action save_place(p: Place, kept: Bool (label: "Kept in your places") = not p.kept) (
     icon: .star,
     label: "Save place",
-    on: p.saved,
+    on: p.kept,
 ) {
-    p.saved = saved
+    p.kept = kept
 }
 
 /// Renames a saved place; the name a search brought is the place's until the person gives it
@@ -1653,7 +1653,7 @@ action fit_map(a: Atlas) (icon: .maximize, label: "Fit the map") {
     if let route = shown_route(a) {
         points = route.geometry
     } else {
-        for place in a.places.filter(p -> p.saved or p.found) {
+        for place in a.places.filter(p -> p.kept or p.found) {
             points = points + [place.latitude, place.longitude]
         }
     }
@@ -2165,7 +2165,7 @@ action open_link(a: Atlas, link: Text) -> host.Resource uses web, time (
         if words != "" {
             a.query = words
             for place in a.places.filter(p -> p.found) {
-                if place.saved {
+                if place.kept {
                     place.found = false
                 } else { a.places.remove(place) }
             }
@@ -2337,7 +2337,7 @@ view map_pane(a: Atlas, chosen: State<Text>, seen: State<List<Float>>, imagery: 
         on rest(at: List<Float>): set(seen, at)
         on fault(at: List<Int>): set(imagery, at)
         markers: {
-            for place in a.places.filter(p -> p.saved or p.found) {
+            for place in a.places.filter(p -> p.kept or p.found) {
                 ui.MapMarker(
                     name: place.name,
                     latitude: place.latitude,
@@ -2485,7 +2485,7 @@ view places_side(a: Atlas, chosen: State<Text>, seen: List<Float>, directions: B
                     }
                 }
             } else if place == "saved" {
-                if a.places.filter(p -> p.saved).is_empty() {
+                if a.places.filter(p -> p.kept).is_empty() {
                     ui.EmptyState(
                         "No saved places yet",
                         message: "Save a place to find it here.",
@@ -2494,7 +2494,7 @@ view places_side(a: Atlas, chosen: State<Text>, seen: List<Float>, directions: B
                 } else {
                     // The kept places stand as the results do, each a row a press opens.
                     stack(gap: .tight) {
-                        for kept in a.places.filter(p -> p.saved) {
+                        for kept in a.places.filter(p -> p.kept) {
                             place_row(kept, chosen, seen)
                         }
                     }
@@ -2540,10 +2540,10 @@ view place_row(place: Place, chosen: State<Text>, seen: List<Float>) {
 view place_acts(place: Place) {
     row(gap: .tight) {
         ui.Button(
-            if place.saved { "Remove from saved places" } else { "Save place" },
+            if place.kept { "Remove from saved places" } else { "Save place" },
             icon: .star,
             icon_only: true,
-            toggled: place.saved,
+            toggled: place.kept,
             role: .plain,
         ) {
             on press: save_place(place)
@@ -2551,7 +2551,7 @@ view place_acts(place: Place) {
         ui.Button("Directions to this place", icon: .route, icon_only: true, role: .plain) {
             on press: directions(atlas, from_words: "", to_words: place.name)
         }
-        if place.saved {
+        if place.kept {
             ui.Button("Rename this place", icon: .pencil, icon_only: true, role: .plain) {
                 on press: rename_place(place)
             }
@@ -2579,16 +2579,16 @@ view place_card(place: Place, chosen: State<Text>) {
         }
         row(gap: .tight) {
             ui.Button(
-                if place.saved { "Remove from saved places" } else { "Save place" },
+                if place.kept { "Remove from saved places" } else { "Save place" },
                 icon: .star,
-                toggled: place.saved,
+                toggled: place.kept,
             ) {
                 on press: save_place(place)
             }
             ui.Button("Directions", icon: .route, role: .primary) {
                 on press: directions(atlas, from_words: "", to_words: place.name)
             }
-            if place.saved {
+            if place.kept {
                 ui.Button("Rename", icon: .pencil) {
                     on press: rename_place(place)
                 }
@@ -3099,9 +3099,9 @@ view place(p: Place) {
         }
         row(gap: .tight) {
             ui.Button(
-                if p.saved { "Remove from saved places" } else { "Save place" },
+                if p.kept { "Remove from saved places" } else { "Save place" },
                 icon: .star,
-                toggled: p.saved,
+                toggled: p.kept,
                 keys: ["s"],
             ) {
                 on press: save_place(p)
@@ -3112,7 +3112,7 @@ view place(p: Place) {
             ui.Button("Open on the map", icon: .map) {
                 on press: open_place(atlas, p.key)
             }
-            if p.saved {
+            if p.kept {
                 ui.Button("Rename", icon: .pencil) {
                     on press: rename_place(p)
                 }

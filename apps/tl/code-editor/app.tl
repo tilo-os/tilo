@@ -68,7 +68,7 @@ type Entry (untitled: "untitled") {
     stamp_len: Int = 0
     /// The text as it stands on the device, so a reader sees what changed here and what is
     /// written already.
-    saved: Text (label: "Text on the device")
+    written: Text (label: "Text on the device")
     /// The file changed on the device since it was read here: saving over it asks first.
     stale: Bool = false
     /// What the last check of this file found.
@@ -618,7 +618,7 @@ primary action new_file(
             parent: folder,
             language: language_of(named),
             text: text,
-            saved: text,
+            written: text,
         ),
     )
     made
@@ -632,7 +632,7 @@ action new_folder(p: Project, name: Text = "", folder: Option<Entry> = .none) ->
     require free_in(p, folder, untitled_name(name), .none) "An entry of that name is in the folder already"
     let named = untitled_name(name)
     let made = p.files.insert(
-        Entry(kind: .folder, name: named, parent: folder, language: "", text: "", saved: ""),
+        Entry(kind: .folder, name: named, parent: folder, language: "", text: "", written: ""),
     )
     made
 }
@@ -1170,7 +1170,7 @@ action read_into(p: Project, parent: Option<Entry>, answer: Text) {
                             parent: parent,
                             language: if found.folder { "" } else { language_of(found.name) },
                             text: "",
-                            saved: "",
+                            written: "",
                             disk: found.path,
                         ),
                     )
@@ -1198,7 +1198,7 @@ action read_text(p: Project, entry: Entry) {
         .ok(answer) => match json.decode<Loaded>(answer) {
             .ok(loaded) => {
                 entry.text = loaded.text
-                entry.saved = loaded.text
+                entry.written = loaded.text
                 entry.stamp = loaded.mtime
                 entry.stamp_len = loaded.len
                 entry.stale = false
@@ -1281,7 +1281,7 @@ action open_file(p: Project, file: File) uses files (
                     name: file.name,
                     language: language_of(file.name),
                     text: text,
-                    saved: text,
+                    written: text,
                 ),
             )
             made
@@ -1313,7 +1313,7 @@ action write(p: Project, entry: Entry, force: Bool) -> Bool {
     match engine.call("save", json.encode(ask)) {
         .ok(answer) => match json.decode<Stamped>(answer) {
             .ok(stamped) => {
-                entry.saved = entry.text
+                entry.written = entry.text
                 entry.stamp = stamped.mtime
                 entry.stamp_len = stamped.len
                 entry.stale = false
@@ -1353,7 +1353,7 @@ action reload(p: Project, entry: Entry) uses files (icon: .rotate_ccw, label: "R
 /// Writes every file that changed here to the device.
 action save_all(p: Project) uses files (icon: .hard_drive, label: "Save all", key: "Ctrl+Alt+S") {
     for e in p.files {
-        if e.kind == .file and e.disk != "" and e.text != e.saved and not e.stale {
+        if e.kind == .file and e.disk != "" and e.text != e.written and not e.stale {
             write(p, e, false)
         }
     }
@@ -1707,7 +1707,7 @@ action open_hit(p: Project, path: Text, line: Int = 0) uses files (
                             name: file_name(path),
                             language: language_of(path),
                             text: loaded.text,
-                            saved: loaded.text,
+                            written: loaded.text,
                             disk: path,
                             stamp: loaded.mtime,
                             stamp_len: loaded.len,
@@ -2141,7 +2141,7 @@ action add_child(e: Entry) {
                 parent: .some(e),
                 language: "Plain Text",
                 text: "",
-                saved: "",
+                written: "",
             ),
         )
     }
@@ -2292,7 +2292,7 @@ template view file_code(p: Project, e: Entry) {
 /// The file's own line: its name, whether it changed here, what it is written in, and what can
 /// be done with it.
 template view file_head(p: Project, e: Entry, panel: State<Text>, goto: State<Text>) {
-    let dirty = e.text != e.saved
+    let dirty = e.text != e.written
     row(gap: .related, align: .center, fill: 0.0, wrap: true) {
         ui.EditableLabel(bind: e.name)
         if dirty {
@@ -2540,7 +2540,7 @@ template view status_line(p: Project, e: Entry) {
         if e.language != "" {
             text(e.language, role: .caption, secondary: true)
         }
-        if e.text != e.saved {
+        if e.text != e.written {
             text("Unsaved changes", role: .caption, secondary: true)
         }
         let problems = file_problems(p, e)

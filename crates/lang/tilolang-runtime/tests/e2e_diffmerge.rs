@@ -475,10 +475,10 @@ mod cases {
                 "the merged result as it stands"
             );
             assert_eq!(s.text(&d, "saved_name"), "merged.toml");
-            assert_eq!(s.text(&d, "saved"), "a\nOURS\nc\n");
+            assert_eq!(s.text(&d, "written"), "a\nOURS\nc\n");
             let at = s.at(&s.hunks(&d)[0]);
             s.call("take_theirs", vec![Value::resource(&d), at]);
-            assert_ne!(s.text(&d, "saved"), s.text(&d, "merged"), "the window knows it changed");
+            assert_ne!(s.text(&d, "written"), s.text(&d, "merged"), "the window knows it changed");
             let asked = match s.call("save_bytes", vec![Value::resource(&d)]) {
                 InvokeOutcome::Done(Value::File(file)) => (*file).clone(),
                 other => panic!("save_bytes answers a file: {other:?}"),

@@ -866,10 +866,10 @@ d-lflueef3-name = Name
 
 d-lflueef3-value = Wert
 
-d-5p25qal3 = Gespeicherten laden
+d-6grqjiiy = Gespeicherten laden
     .doc = Liest das Programm, aus dem ein Kurzbefehl besteht, in `p`.
 
-d-5p25qal3-value = Wert
+d-6grqjiiy-value = Wert
 
 d-t24ydrbn = Programm laden
     .doc = Lädt die Schritte, Eingaben und das Ergebnis von `item` in `p` und seine Auslöser, wenn `armed` es sagt: Ein von außen gelesener Kurzbefehl wird ohne seine Auslöser geladen, sodass nichts startet, bevor eine Person ihn speichert.

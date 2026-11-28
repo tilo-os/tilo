@@ -643,14 +643,14 @@ tilo_test_env::scenario! {
 }
 
 tilo_test_env::scenario! {
-    /// `file.save(a, name: ..., then: saved -> exported(p, saved))`: a save answers the app that
-    /// asked it what it came to, as `host.Saved`: where it was written, that the chooser was
+    /// `file.save(a, name: ..., then: outcome -> exported(p, outcome))`: a save answers the app that
+    /// asked it what it came to, as `host.SaveOutcome`: where it was written, that the chooser was
     /// closed, or why it was refused.
     fn a_save_answers_what_it_came_to;
 
     phase an_action_handed_the_save_is_accepted;
     {
-        let src = "type P {\n    at: Text\n    refused: Text\n}\naction export(p: P) -> File (label: \"Export\") {\n    File.of_text(\"x.md\", \"x\")\n}\naction exported(p: P, saved: host.Saved) {\n    p.at = saved.at\n    p.refused = saved.refused\n}\nview v(p: P) {\n    ui.Button(\"Export\") {\n        on press: file.save(export(p), name: \"x.md\", then: saved -> exported(p, saved))\n    }\n}\n";
+        let src = "type P {\n    at: Text\n    refused: Text\n}\naction export(p: P) -> File (label: \"Export\") {\n    File.of_text(\"x.md\", \"x\")\n}\naction exported(p: P, outcome: host.SaveOutcome) {\n    p.at = saved.at\n    p.refused = saved.refused\n}\nview v(p: P) {\n    ui.Button(\"Export\") {\n        on press: file.save(export(p), name: \"x.md\", then: outcome -> exported(p, outcome))\n    }\n}\n";
         assert_eq!(codes(src), Vec::<String>::new());
     }
 

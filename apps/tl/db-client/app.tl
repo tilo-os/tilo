@@ -1114,15 +1114,15 @@ action export_csv(d: Database) -> Option<File> (icon: .download, label: "Export 
 
 /// The CSV's save is over: the window says where it went and how many rows, that the person
 /// closed the chooser, or why it was refused.
-action exported_csv(d: Database, saved: host.Saved (label: "Save result")) {
+action exported_csv(d: Database, outcome: host.SaveOutcome (label: "Save result")) {
     let s = ensure_session(d)
     let rows = s.result_rows.len()
-    if saved.refused != "" {
-        s.status = "The CSV could not be written: {saved.refused}"
-    } else if saved.cancelled {
+    if outcome.refused != "" {
+        s.status = "The CSV could not be written: {outcome.refused}"
+    } else if outcome.cancelled {
         s.status = "The save dialog closed before a place was chosen."
-    } else if saved.at != "" {
-        s.status = exported_words(rows, "to {saved.at}")
+    } else if outcome.at != "" {
+        s.status = exported_words(rows, "to {outcome.at}")
     } else {
         s.status = exported_words(rows, "")
     }
@@ -1543,7 +1543,7 @@ view result_menu(d: Database, s: Session) {
             on choose: file.save(
                 export_csv(d),
                 name: "query-results.csv",
-                then: saved -> exported_csv(d, saved),
+                then: outcome -> exported_csv(d, outcome),
             )
         }
         ui.MenuItem("Save the query…", icon: .save, disabled: d.sql.trim() == "") {

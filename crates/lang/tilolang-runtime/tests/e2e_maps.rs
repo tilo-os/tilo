@@ -290,7 +290,7 @@ mod cases {
         fn saved(&self) -> Vec<ResourceRef> {
             self.places()
                 .into_iter()
-                .filter(|place| self.flag(place, "saved"))
+                .filter(|place| self.flag(place, "kept"))
                 .collect()
         }
 
@@ -368,7 +368,7 @@ mod cases {
         let all: Vec<String> = m
             .places()
             .iter()
-            .map(|p| format!("{} found={} saved={}", m.text(p, "name"), m.flag(p, "found"), m.flag(p, "saved")))
+            .map(|p| format!("{} found={} saved={}", m.text(p, "name"), m.flag(p, "found"), m.flag(p, "kept")))
             .collect();
         assert_eq!(found.len(), 2, "both places the geocoder answered are on the map: {all:?} status={:?}", m.text(&m.root, "status"));
         assert_eq!(m.text(&found[0], "name"), "Marienplatz");
@@ -396,7 +396,7 @@ mod cases {
         let m = Maps::new();
         // Places another app or an agent found: data it has never stored in this map.
         let handed = r#"[{"name":"LX Factory","key":"pt-3","category":"shop",
-            "latitude":38.7033,"longitude":-9.1789,"saved":true}]"#;
+            "latitude":38.7033,"longitude":-9.1789,"kept":true}]"#;
         m.call(
             "accept_places",
             vec![Value::resource(&m.root), Value::text(handed)],
@@ -408,7 +408,7 @@ mod cases {
             "a place handed over stands in the results"
         );
         assert!(
-            m.flag(&places[0], "saved"),
+            m.flag(&places[0], "kept"),
             "a place handed over as kept is kept"
         );
         // The window opens on the results, with no search typed: what was handed over shows

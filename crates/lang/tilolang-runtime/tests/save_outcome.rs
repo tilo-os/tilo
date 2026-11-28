@@ -1,4 +1,4 @@
-//! `file.save(a, name: n, then: saved -> exported(p, saved))`: a save answers the app that asked
+//! `file.save(a, name: n, then: outcome -> exported(p, outcome))`: a save answers the app that asked
 //! it what it came to — where the file was written, that the person closed the chooser, or why it
 //! was refused — through the device's one save path.
 
@@ -24,7 +24,7 @@ action export(s: Saves) -> File (label: "Export") {
     File.of_text("notes.md", "# notes")
 }
 
-action exported(s: Saves, saved: host.Saved) {
+action exported(s: Saves, outcome: host.SaveOutcome) {
     s.at = saved.at
     s.cancelled = saved.cancelled
     s.refused = saved.refused

@@ -323,20 +323,20 @@ action export_key(p: Publisher) -> File (icon: .download, label: "Export key…"
 
 /// The key file's save is over: the window says where it went, that the person closed the
 /// chooser, or why it was refused.
-action exported(p: Publisher, saved: host.Saved (label: "Save result")) {
-    if saved.refused != "" {
+action exported(p: Publisher, outcome: host.SaveOutcome (label: "Save result")) {
+    if outcome.refused != "" {
         p.notice_kind = "error"
         p.notice_title = std.say("The key could not be saved")
-        p.notice_detail = saved.refused
-    } else if saved.cancelled {
+        p.notice_detail = outcome.refused
+    } else if outcome.cancelled {
         p.notice_kind = "info"
         p.notice_title = std.say("Export cancelled")
         p.notice_detail = ""
-    } else if saved.at != "" {
+    } else if outcome.at != "" {
         p.notice_kind = "success"
         p.notice_title = std.say("Exported your publisher key")
         p.notice_detail = std.say(
-            "Kept at {saved.at}. It is the only copy outside this device: keep it safe.",
+            "Kept at {outcome.at}. It is the only copy outside this device: keep it safe.",
         )
     } else {
         p.notice_kind = "success"
@@ -517,7 +517,7 @@ view key_section(p: Publisher) {
                     on press: file.save(
                         export_key(p),
                         name: "publisher-key.json",
-                        then: saved -> exported(p, saved),
+                        then: outcome -> exported(p, outcome),
                     )
                 }
                 ui.Button("Check application", icon: .refresh_ccw) {

@@ -119,7 +119,7 @@ type Session (title: name, untitled: "Untitled comparison") {
     /// Where the merged result was last written, and what it was then.
     saved_path: Text = ""
     saved_name: Text = ""
-    saved: Text (label: "Saved result") = ""
+    written: Text (label: "Saved result") = ""
     /// What the window last said: a result, or what went wrong.
     notice: Text = ""
     notice_kind: Text = "info"
@@ -551,7 +551,7 @@ action refresh_merge(s: Session) -> Bool {
                 s.composed = made.merged
                 s.changes = made.changes
                 s.conflicts = made.conflicts
-                s.saved = ""
+                s.written = ""
                 s.notice = ""
                 s.notice_kind = "info"
                 true
@@ -796,7 +796,7 @@ action save_merged(s: Session, path: Text) (
             .ok(saved) => {
                 s.saved_path = path
                 s.saved_name = saved.name
-                s.saved = s.merged
+                s.written = s.merged
                 s.notice = "Saved to {saved.name}"
                 s.notice_kind = "success"
             }
@@ -1967,7 +1967,7 @@ view merged_section(s: Session) {
                     on press: save_merged(s, s.saved_path)
                 }
             }
-            if s.saved != "" and s.saved == s.merged {
+            if s.written != "" and s.written == s.merged {
             } else {
                 ui.Badge("Unsaved", tone: .warning)
             }

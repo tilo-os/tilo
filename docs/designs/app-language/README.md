@@ -336,8 +336,8 @@ instead of nothing. `file.save(a, name: "…", then: saved -> …)` reports the 
 `host.Saved`: where it was written, that it was put away, or why it was refused.
 
 `file.save(a, name: "...")` runs `a` and puts what it made — text, or a file — where the person
-says. `then: saved -> exported(p, saved)` names the action run once they have answered, handed a
-`host.Saved`: `at` is where the file was written, as the person reads the place, and is empty where
+says. `then: outcome -> exported(p, outcome)` names the action run once they have answered, handed a
+`host.SaveOutcome`: `at` is where the file was written, as the person reads the place, and is empty where
 the host keeps it without one (a page's download); `cancelled` says the person closed the chooser
 and nothing was written; and `refused` says why the save was refused. A save with no `then:` runs
 as it always did, and a refusal is then the call's own failure.

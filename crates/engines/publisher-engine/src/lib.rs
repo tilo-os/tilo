@@ -55,32 +55,41 @@ pub fn register() {
 /// The key and the registry applications of one device.
 #[derive(Clone)]
 pub struct Publisher {
-    store: SecretStore,
+    /// The store it answers with, when it was made over one; the process's own at each ask
+    /// otherwise, so a tilolang app's engine reaches the vault its line serves.
+    store: Option<SecretStore>,
 }
 
 impl Publisher {
     /// The publisher key this machine's secret store holds.
     #[must_use]
     pub fn machine() -> Self {
-        Self {
-            store: SecretStore::for_app(APP),
-        }
+        Self { store: None }
     }
 
     /// A publisher over `store`: the device's, or a test's own.
     #[must_use]
     pub fn with_store(store: SecretStore) -> Self {
-        Self { store }
+        Self { store: Some(store) }
+    }
+
+    /// The store this process answers with: this machine's own when it was made over none, read
+    /// as the app asks.
+    fn store(&self) -> SecretStore {
+        self.store
+            .clone()
+            .unwrap_or_else(|| SecretStore::for_app(APP))
     }
 }
 
 impl Provider for Publisher {
     fn call(&self, op: &str, input: &str) -> Result<String, String> {
+        let store = self.store();
         match op {
-            "key-state" => Ok(key_state(&self.store)),
-            "create" => create(&self.store),
-            "key-file" => key_file(&self.store),
-            "sign" => sign(&self.store, input),
+            "key-state" => Ok(key_state(&store)),
+            "create" => create(&store),
+            "key-file" => key_file(&store),
+            "sign" => sign(&store, input),
             other => Err(format!("`{other}` is no op this device runs for {APP}")),
         }
     }
@@ -96,7 +105,8 @@ impl Provider for Publisher {
     }
 
     fn start(&self, job: &str, op: &str, input: &str, moved: JobSink) -> Result<(), String> {
-        jobs::start(&self.store, job, op, input, moved)
+        let store = self.store();
+        jobs::start(&store, job, op, input, moved)
     }
 
     fn cancel(&self, job: &str) -> bool {
