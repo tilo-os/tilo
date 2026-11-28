@@ -45,17 +45,6 @@ fn json_encodings_are_pinned() {
 
     // Metrics snapshot, written pretty-printed.
     let snapshot = MetricsSnapshot {
-        conns_accepted: 1,
-        conns_authed: 2,
-        auth_rejected: 3,
-        deltas_received: 4,
-        bytes_queued: 5,
-        deltas_fanned_out: 6,
-        subscribes: 7,
-        replayed_retained: 8,
-        replayed_pending: 9,
-        subscriber_dropped: 10,
-        subscriber_dropped_backpressure: 11,
         bytes_sent: 12,
         bytes_sent_live: 13,
         documents_read: 17,
@@ -69,17 +58,6 @@ fn json_encodings_are_pinned() {
         )]),
     };
     let encoded = r#"{
-  "conns_accepted": 1,
-  "conns_authed": 2,
-  "auth_rejected": 3,
-  "deltas_received": 4,
-  "bytes_queued": 5,
-  "deltas_fanned_out": 6,
-  "subscribes": 7,
-  "replayed_retained": 8,
-  "replayed_pending": 9,
-  "subscriber_dropped": 10,
-  "subscriber_dropped_backpressure": 11,
   "bytes_sent": 12,
   "bytes_sent_live": 13,
   "documents_read": 17,
@@ -98,30 +76,16 @@ fn json_encodings_are_pinned() {
         serde_json::from_str::<MetricsSnapshot>(encoded).unwrap(),
         snapshot
     );
-    // A snapshot a server wrote before the egress counters still reads, with
-    // no egress.
+    // A snapshot from a daemon that counted none of today's egress fields
+    // still reads, with nothing counted.
     let before_egress = r#"{
-  "conns_accepted": 1,
-  "conns_authed": 2,
-  "auth_rejected": 3,
-  "deltas_received": 4,
-  "bytes_queued": 5,
-  "deltas_fanned_out": 6,
-  "subscribes": 7,
-  "replayed_retained": 8,
-  "replayed_pending": 9,
-  "subscriber_dropped": 10,
-  "subscriber_dropped_backpressure": 11
+  "bytes_sent": 0,
+  "bytes_sent_live": 0,
+  "documents_read": 0
 }"#;
     assert_eq!(
         serde_json::from_str::<MetricsSnapshot>(before_egress).unwrap(),
-        MetricsSnapshot {
-            bytes_sent: 0,
-            bytes_sent_live: 0,
-            documents_read: 0,
-            workspaces: BTreeMap::new(),
-            ..snapshot
-        }
+        MetricsSnapshot::default()
     );
 
     // An invitation a workspace keeps, asked for by the secret its link carries.

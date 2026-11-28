@@ -29,30 +29,6 @@ use tilo_server_protocol::WorkspaceId;
 /// Coarse global metrics for the daemon.
 #[derive(Default, Debug)]
 pub struct Metrics {
-    /// Connections accepted since start (pre-auth).
-    conns_accepted: AtomicU64,
-    /// Connections that completed the auth handshake successfully.
-    conns_authed: AtomicU64,
-    /// Connections rejected by auth (bad cert, wrong user, revoked).
-    auth_rejected: AtomicU64,
-    /// Total deltas seen (across all workspaces).
-    deltas_received: AtomicU64,
-    /// Logical framed-envelope bytes newly written to retained/pending storage.
-    /// Counts shared retention once and excludes metadata, snapshots, audit,
-    /// duplicate retained retries, and physical filesystem allocation.
-    bytes_queued: AtomicU64,
-    /// Total deltas fanned out to live peers.
-    deltas_fanned_out: AtomicU64,
-    /// `Subscribe` envelopes handled (each one replays and answers `Ready`).
-    subscribes: AtomicU64,
-    /// Retained baseline envelopes (checkpoints and tails) written as replay.
-    replayed_retained: AtomicU64,
-    /// Per-device pending envelopes written as replay.
-    replayed_pending: AtomicU64,
-    /// Peer sessions that ended with an error (any reason).
-    subscriber_dropped: AtomicU64,
-    /// Peer sessions ended because their outbound queue overflowed.
-    subscriber_dropped_backpressure: AtomicU64,
     bytes_sent: AtomicU64,
     /// Bytes of live fan-out frames written to peer sessions.
     bytes_sent_live: AtomicU64,
@@ -176,19 +152,6 @@ impl Metrics {
     /// Read a snapshot of every counter (for `admin status`).
     pub fn snapshot(&self) -> MetricsSnapshot {
         MetricsSnapshot {
-            conns_accepted: self.conns_accepted.load(Ordering::Relaxed),
-            conns_authed: self.conns_authed.load(Ordering::Relaxed),
-            auth_rejected: self.auth_rejected.load(Ordering::Relaxed),
-            deltas_received: self.deltas_received.load(Ordering::Relaxed),
-            bytes_queued: self.bytes_queued.load(Ordering::Relaxed),
-            deltas_fanned_out: self.deltas_fanned_out.load(Ordering::Relaxed),
-            subscribes: self.subscribes.load(Ordering::Relaxed),
-            replayed_retained: self.replayed_retained.load(Ordering::Relaxed),
-            replayed_pending: self.replayed_pending.load(Ordering::Relaxed),
-            subscriber_dropped: self.subscriber_dropped.load(Ordering::Relaxed),
-            subscriber_dropped_backpressure: self
-                .subscriber_dropped_backpressure
-                .load(Ordering::Relaxed),
             bytes_sent: self.bytes_sent.load(Ordering::Relaxed),
             bytes_sent_live: self.bytes_sent_live.load(Ordering::Relaxed),
             documents_read: self.documents_read.load(Ordering::Relaxed),

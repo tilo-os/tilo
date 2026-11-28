@@ -59,9 +59,6 @@ pub struct Sample {
     /// UDP payload bytes the relay's iroh endpoint sent: the frames above
     /// plus QUIC's headers, encryption, acknowledgements and keep-alives.
     pub transport_bytes_sent: u64,
-    pub deltas_received: u64,
-    pub deltas_fanned_out: u64,
-    pub subscriber_dropped: u64,
 }
 
 /// The parent's handle on the server process.
@@ -288,9 +285,6 @@ fn sample(server: &Server) -> Sample {
             .get()
             .saturating_add(socket.send_ipv6.get())
             .saturating_add(socket.send_relay.get()),
-        deltas_received: metrics.deltas_received,
-        deltas_fanned_out: metrics.deltas_fanned_out,
-        subscriber_dropped: metrics.subscriber_dropped,
     }
 }
 

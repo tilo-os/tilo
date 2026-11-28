@@ -7,27 +7,6 @@ use crate::WorkspaceId;
 /// Immutable copy of every server counter for status reports.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MetricsSnapshot {
-    /// Connections accepted since start (pre-auth).
-    pub conns_accepted: u64,
-    /// Connections that completed the auth handshake successfully.
-    pub conns_authed: u64,
-    /// Connections rejected by auth (bad cert, wrong user, revoked).
-    pub auth_rejected: u64,
-    /// Total deltas seen (across all workspaces).
-    pub deltas_received: u64,
-    /// Total delta bytes queued to disk for offline peers.
-    pub bytes_queued: u64,
-    /// Total deltas fanned out to live peers.
-    pub deltas_fanned_out: u64,
-    /// Workspace subscriptions accepted.
-    pub subscribes: u64,
-    pub replayed_retained: u64,
-    /// Pending (offline-queued) envelopes replayed to reconnecting peers.
-    pub replayed_pending: u64,
-    /// Live subscribers dropped for any reason.
-    pub subscriber_dropped: u64,
-    /// Live subscribers dropped because they could not keep up.
-    pub subscriber_dropped_backpressure: u64,
     /// Egress: bytes written to authenticated peer sessions, framed, before
     /// QUIC. Counts everything a session is sent: live fan-out, replay,
     /// replies, positions and private-action deliveries. Zero in snapshots
