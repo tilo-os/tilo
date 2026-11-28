@@ -3825,7 +3825,12 @@ export CARGO_INCREMENTAL=0
 export CARGO_PROFILE_RELEASE_LTO=thin
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_BUILD_JOBS=$(bash -c 'source tools/apps/release-lib.sh; cargo_jobs')
-export SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$T_COMMIT")
+# A fixed date, not the commit's: t keys every compile by SOURCE_DATE_EPOCH, so a date that moved
+# with each commit recompiled all 1,947 of the engine's units on every run (111 from the cache,
+# 40 minutes on x86_64). Nothing the compile makes reads the date but the C++ toolchain's
+# __DATE__, which only has to be the same from build to build; the seal steps below date the
+# package by its commit.
+export SOURCE_DATE_EPOCH=315532800
 python3 -I tools/ci/python.py tools/apps/browser_runtime_release.py compile \
   --arch {arch} --source "$T_COMMIT" --out /target/engine-release/{arch}/compiled'''
 git = true
