@@ -212,6 +212,7 @@ device-sealVault = Seal a Secret Service vault
 device-set = Change a setting
 device-set-default-start = Have Tilo start by default on a server
 device-setUpUnlock = Enrol this computer's disk unlock
+device-setProfile = Give my person a name or picture
 device-sign = Sign as this device
 device-stage-update = Stage an update on a server
 device-status = Ask a server how it is

@@ -212,6 +212,7 @@ device-sealVault = Einen Secret-Service-Tresor versiegeln
 device-set = Eine Einstellung ändern
 device-set-default-start = Tilo auf einem Server standardmäßig starten lassen
 device-setUpUnlock = Das Entsperren der Festplatte dieses Computers einrichten
+device-setProfile = Meiner Person einen Namen oder ein Bild geben
 device-sign = Als dieses Gerät signieren
 device-stage-update = Ein Update auf einem Server bereitstellen
 device-status = Einen Server fragen, wie es ihm geht
