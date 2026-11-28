@@ -232,7 +232,25 @@ d-ziy3kioi = Schlagwort umbenennen
 
 d-fdsmfdne = Schlagwort entfernen
 
+d-hbywndad = Kürzel
+    .w-text = Text
+    .w-shell = Shell
+    .w-rust = Rust
+    .w-sql = SQL
+    .w-git = Git
+    .w-python = Python
+    .w-js = JS
+    .w-json = JSON
+    .w-yaml = YAML
+    .w-md = MD
+    .w-html = HTML
+    .w-css = CSS
+    .w-toml = TOML
+    .w-docker = Docker
+
 d-2jh6hotv = Textbausteinzeile
+    .w-1-variable = 1 Variable
+    .w-variables = { $variables } Variablen
 
 d-xqxtrmmb = Textbausteinseite
     .w-remove-star = Markierung entfernen

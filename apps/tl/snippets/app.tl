@@ -488,14 +488,15 @@ fn filling(fill: Option<Fill>) -> Option<Snippet> {
 // ---------------------------------------------------------------- the window
 view snippet_row(snippet: Snippet) {
     let variables = placeholders(snippet.body).len()
-    row(
-        snippet.title,
-        badge: badge(snippet.language),
+    ui.ListRow(
+        title: snippet.title,
         secondary: secondary(snippet),
+        badge: badge(snippet.language),
         mark: if snippet.favorite { .star },
         meta: if variables > 0 {
             if variables == 1 { "1 variable" } else { "{variables} variables" }
         },
+        item: snippet,
     )
 }
 
@@ -751,10 +752,13 @@ view snippets_window(lib: Library) {
                     on act: new_snippet(lib)
                 }
             } else if let snippet = open_now {
-                // One view in the column: where it is filed, above its page.
-                stack(gap: .group) {
-                    filed_under(snippet, place, opened)
-                    snippet_page(snippet)
+                // One view in the column, scrolling: where it is filed, above its page, which
+                // a narrow window carries past the edge rather than squeezing.
+                ui.Scroll {
+                    stack(gap: .group) {
+                        filed_under(snippet, place, opened)
+                        snippet_page(snippet)
+                    }
                 }
             } else {
                 ui.EmptyState("Choose a snippet", icon: .square_pen)
@@ -824,7 +828,7 @@ scenario "a small library" -> Library {
     )
     sql.uses += 3
     sql.tags.add("postgres")
-    lib.snippets.insert(
+    let meeting = lib.snippets.insert(
         Snippet(
             title: "Meeting note",
             body: "# $\{topic\}\n\n**Date:** $\{date\}  \n**Attendees:** $\{attendees\}\n\n## Decisions\n- \n\n## Action items\n- [ ] $\{owner\}: ",
@@ -834,5 +838,7 @@ scenario "a small library" -> Library {
             favorite: true,
         ),
     )
+    // The sheet its variables open in, as a person filling it in meets it.
+    begin_fill(lib, meeting)
     lib
 }
