@@ -926,7 +926,6 @@ inputs = [
   "dist/apple/Tests/ShellCoreTests/Fixtures/SealedPush.json",
 ]
 readers = [
-  "crates/core/tilo-runtime/src/device/app_listing_tests.rs",
   "crates/core/tilo-runtime/src/device/environment_directory_tests.rs",
   "crates/core/tilo-runtime/src/device/keep/operations/tests.rs",
   "crates/core/tilo-runtime/src/device/services_tests.rs",
@@ -1126,6 +1125,7 @@ readers = [
   "crates/lang/tilolang-tilo/tests/slides_agent_words.rs",
   "crates/lang/tilolang-tilo/tests/slides_search.rs",
   "crates/lang/tilolang-tilo/tests/totp_search.rs",
+  "crates/lang/tilolang-tilo/tests/chat_window.rs",
 ]
 
 [[cargo]]
