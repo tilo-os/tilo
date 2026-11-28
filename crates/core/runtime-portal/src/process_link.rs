@@ -63,6 +63,12 @@ pub const VISITOR_WINDOW_FLAG: &str = "--visitor";
 /// Where a tilolang process keeps the storage of its workspace and author.
 pub const STORAGE_ENV: &str = "TILO_TILOLANG_PROCESS_STORAGE";
 
+/// The descriptor a tilolang process takes its storage on, as a directory fd: the host hands it
+/// open, never by path, so a process started as an account that cannot read the daemon's paths
+/// still writes where its workspace's and author's storage is (`--bind-fd` mounts it inside the
+/// sandbox at [`STORAGE_ENV`]'s path).
+pub const STORAGE_FD: i32 = 38;
+
 /// Where a process reads the machine code the device's daemon compiled for its modules, mounted
 /// read-only by the launcher. Unset where the device has compiled none, and modules then run on
 /// the interpreter.
@@ -632,10 +638,12 @@ connections! {
     }
 }
 
-/// The most descriptors one message on the link carries: every connection an instance arrives
-/// with ([`InstanceFds::CONNECTIONS`]), the widest message. A window request's two, a patch's and a
-/// build's one, and a task's connections ([`TaskFds::CONNECTIONS`]) are fewer.
-pub const MAX_FDS: usize = max(InstanceFds::CONNECTIONS, TaskFds::CONNECTIONS);
+/// The most descriptors one packet carries: every connection an instance arrives with
+/// ([`InstanceFds::CONNECTIONS`]), the widest process-link message, plus what the device's app
+/// host's release carries beside it — a launch's services, the connections it names, and a
+/// capture's writable directories, one for each. A window request's two, a patch's and a build's
+/// one, and a task's connections ([`TaskFds::CONNECTIONS`]) are fewer.
+pub const MAX_FDS: usize = max(InstanceFds::CONNECTIONS, TaskFds::CONNECTIONS) + 16;
 
 const fn max(left: usize, right: usize) -> usize {
     if left > right { left } else { right }

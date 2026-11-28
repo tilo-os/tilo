@@ -126,12 +126,13 @@ fn spawn(
             None => command.env_remove(name),
         };
     }
-    // A held connection runs with no person's session to start it, so where this daemon runs as
-    // the device's own account the app host starts it, as an account of its own: never this one.
+    // A held connection runs with no person's session to start it, and a capture runs the app's
+    // code with no window: where this daemon runs as the device's own account, the app host
+    // starts both, as an account of its own: never this one.
     let host = apps
         .app_host
         .as_deref()
-        .filter(|_| shows == super::Shows::Connection);
+        .filter(|_| matches!(shows, super::Shows::Connection | super::Shows::Capture));
     if host.is_none()
         && let Some(grants) = &grants
     {
@@ -183,11 +184,33 @@ fn spawn(
     }
     let joined = joined_links(&mut command, workspace, runs)?;
     // A launch the app host starts reaches none of this daemon's sockets: the daemon hands it
-    // each connection, and the launch names them to take them.
-    let handing = host.map(|_| Handing::for_launch(app, workspace, sockets, true));
+    // each connection, and the launch names them to take them. A capture's own collaboration
+    // connection is its joined instance's, never the app's.
+    let handing = host
+        .map(|_| Handing::for_launch(app, workspace, sockets, shows == super::Shows::Connection));
     for name in handing.iter().flat_map(Handing::names) {
         command.arg("--handed-service").arg(name);
     }
+    // A capture writes into directories of the caller's, which a launch started as another
+    // account cannot reach by path: the daemon opens each, and the launch names them in the
+    // order their descriptors come with its release.
+    let captures = match (host, runs.writes.as_ref()) {
+        (Some(_), Some(writes)) => {
+            let mut opened = Vec::with_capacity(writes.dirs.len());
+            for dir in &writes.dirs {
+                command.arg("--capture-write").arg(dir);
+                opened.push(
+                    std::fs::File::open(dir)
+                        .map_err(|error| {
+                            format!("the capture's directory {}: {error}", dir.display())
+                        })?
+                        .into(),
+                );
+            }
+            opened
+        }
+        _ => Vec::new(),
+    };
     // A capture names what it captures, exactly as a person's own run of the app does; the `--`
     // tail is the app's own and comes after every flag the launcher reads.
     if !runs.args.is_empty() {
@@ -198,27 +221,44 @@ fn spawn(
         app,
         (command, &launcher, grants.as_deref()),
         handing,
-        (origin_reader, joined),
+        Released {
+            captures,
+            origin: origin_reader,
+            joined,
+        },
         None,
     )
 }
 
+/// What a launch is released with beyond the connections the daemon made as its services, in the
+/// order the launcher takes them: a capture's writable directories, the connection to the app's
+/// origin connector, and a capture's joined instance's connections.
+struct Released {
+    captures: Vec<std::os::fd::OwnedFd>,
+    origin: Option<std::os::fd::OwnedFd>,
+    joined: Vec<std::os::fd::OwnedFd>,
+}
+
 /// Start `command`, the launcher's command for `app`, held at its launch hold until the launch is
 /// recorded: by the app host at `host`, released with what `handing` makes for it, or as this
-/// daemon's own child, where it runs as its person. `links` go with its release; `heard` hears
-/// what it says on its error output, which then goes nowhere else.
+/// daemon's own child, where it runs as its person. `released` goes with its release; `heard`
+/// hears what it says on its error output, which then goes nowhere else.
 fn start(
     host: Option<&Path>,
     app: &InstalledApp,
     (mut command, launcher, grants): (Command, &Path, Option<&Path>),
     handing: Option<Handing>,
-    links: (Option<std::os::fd::OwnedFd>, Vec<std::os::fd::OwnedFd>),
+    released: Released,
     heard: Option<std::io::PipeWriter>,
 ) -> Result<Launch, String> {
     if let (Some(host), Some(handing)) = (host, handing) {
-        return hosted(host, app, (&command, grants), handing, links, heard);
+        return hosted(host, app, (&command, grants), handing, released, heard);
     }
-    let (origin_reader, joined) = links;
+    let Released {
+        captures,
+        origin: origin_reader,
+        joined,
+    } = released;
     // The launcher waits here until the caller has recorded its pid, so it
     // can never connect before the broker could attest it.
     let registration = launcher::launch_hold::install(&mut command)
@@ -235,6 +275,7 @@ fn start(
         child: super::Running::Here(child),
         registration: Some(registration),
         origin_reader,
+        captures,
         joined,
         _link: None,
         window_link: None,
@@ -331,6 +372,7 @@ pub(super) fn window(
         child: super::Running::Here(child),
         registration: Some(registration),
         origin_reader: None,
+        captures: Vec::new(),
         joined: Vec::new(),
         _link: Some(ours),
         window_link: Some(theirs),
@@ -544,7 +586,7 @@ fn hosted(
     app: &InstalledApp,
     (command, grants): (&Command, Option<&Path>),
     handing: Handing,
-    (origin_reader, joined): (Option<std::os::fd::OwnedFd>, Vec<std::os::fd::OwnedFd>),
+    released: Released,
     heard: Option<std::io::PipeWriter>,
 ) -> Result<Launch, String> {
     use std::os::unix::ffi::OsStrExt as _;
@@ -589,8 +631,9 @@ fn hosted(
             handing,
         },
         registration: None,
-        origin_reader,
-        joined,
+        origin_reader: released.origin,
+        captures: released.captures,
+        joined: released.joined,
         _link: None,
         window_link: None,
     })
@@ -657,7 +700,11 @@ pub(super) fn connector(
         app,
         (command, &launcher, grants.as_deref()),
         handing,
-        (Some(socket), Vec::new()),
+        Released {
+            captures: Vec::new(),
+            origin: Some(socket),
+            joined: Vec::new(),
+        },
         Some(said),
     )?;
     Ok((launch, heard))

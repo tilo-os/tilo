@@ -159,6 +159,12 @@ enum Cmd {
         /// none of these by path.
         #[arg(long = "handed-service", hide = true)]
         handed_services: Vec<String>,
+        /// A directory a capture writes into, as the device that started it opened it: one
+        /// directory descriptor is released with the launch per `--capture-write`, in the same
+        /// order, because a launch started as another account cannot reach the path
+        /// (`LaunchOptions::capture_writes`).
+        #[arg(long = "capture-write", hide = true)]
+        capture_writes: Vec<PathBuf>,
         /// The app store the daemon that decided this launch resolved the app in: the launch
         /// verifies the app against it, never against the store its own environment names
         /// (`LaunchOptions::apps_store`).
@@ -328,9 +334,6 @@ enum Cmd {
         /// host's binary runs on.
         #[arg(long)]
         app_runtime: String,
-        /// The storage of the process's workspace and author.
-        #[arg(long)]
-        storage: PathBuf,
         /// Run the window a device shows on a web page in the same sandbox, on the patch
         /// connection and page link handed over as descriptors 3 and 4.
         #[arg(long)]
@@ -647,9 +650,8 @@ fn dispatch_command(command: Cmd) -> ExitCode {
         Cmd::TilolangProcess {
             runtime,
             app_runtime,
-            storage,
             page,
-        } => tilolang_process(runtime, app_runtime, storage, page),
+        } => tilolang_process(runtime, app_runtime, page),
         Cmd::Host => app_host(),
     }
 }
@@ -690,15 +692,13 @@ fn tilolang_window(
     }
 }
 
-/// Run the tilolang host the session started, on the link it handed over.
-fn tilolang_process(
-    runtime: String,
-    app_runtime: String,
-    storage: PathBuf,
-    page: bool,
-) -> ExitCode {
+/// Run the tilolang host the session or the device's app host started, on the link it handed
+/// over, with the storage and page connections it handed over beside it.
+fn tilolang_process(runtime: String, app_runtime: String, page: bool) -> ExitCode {
     use launcher::run::tilolang_process::{ProcessLaunch, launch_tilolang_process};
-    // A launch a session holds hands its link with the release; one a daemon orders, as its own.
+    // A launch a session holds hands its link with the release; one a daemon orders as its own,
+    // on its standard input. Where the device's app host starts it, the release carries its link
+    // and then its storage, and a page window's two connections after them.
     #[cfg(target_os = "linux")]
     let socket =
         launcher::launch_hold::take_window_link().or_else(runtime_portal::process_link::take);
@@ -708,7 +708,43 @@ fn tilolang_process(
         eprintln!("tilo-launcher: the tilolang host was handed no link");
         return ExitCode::FAILURE;
     };
-    let page = match page.then(|| Ok::<_, std::io::Error>((take_fd(3)?, take_fd(4)?))) {
+    // Its storage follows its link where the app host released it; a launch kept by a session or
+    // the daemon itself inherits it by number.
+    #[cfg(target_os = "linux")]
+    let storage = launcher::launch_hold::take_window_link().map_or_else(
+        || take_directory(runtime_portal::process_link::STORAGE_FD),
+        Ok,
+    );
+    #[cfg(not(target_os = "linux"))]
+    let storage: std::io::Result<std::os::fd::OwnedFd> = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "a tilolang host runs on Linux only",
+    ));
+    let storage = match storage {
+        Ok(storage) => storage,
+        Err(error) => {
+            eprintln!("tilo-launcher: the tilolang host's storage: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // A page window's two connections come after the storage where the app host released them,
+    // and by number where the launch inherited them.
+    #[cfg(target_os = "linux")]
+    let page = page.then(|| {
+        let released = || {
+            (
+                launcher::launch_hold::take_window_link(),
+                launcher::launch_hold::take_window_link(),
+            )
+        };
+        match released() {
+            (Some(patch), Some(page)) => Ok((patch, page)),
+            _ => Ok::<_, std::io::Error>((take_fd(3)?, take_fd(4)?)),
+        }
+    });
+    #[cfg(not(target_os = "linux"))]
+    let page: Option<std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)>> = None;
+    let page = match page {
         None => None,
         Some(Ok(page)) => Some(page),
         Some(Err(error)) => {
@@ -719,11 +755,11 @@ fn tilolang_process(
     let launch = ProcessLaunch {
         runtime,
         app_runtime,
-        storage,
     };
     match launch_tilolang_process(
         &launch,
         socket,
+        storage,
         page.as_ref(),
         &launcher::run::LaunchOptions::default(),
     ) {
@@ -733,6 +769,24 @@ fn tilolang_process(
             ExitCode::FAILURE
         }
     }
+}
+
+/// The directory the device handed over at descriptor `fd`, taken by this process and closed to
+/// anything it starts.
+fn take_directory(fd: std::os::fd::RawFd) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd as _;
+    // SAFETY: fcntl on a descriptor number only reads or sets its flags; a closed one fails.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the descriptor is open, and nothing else in this process owns it: the device handed
+    // it to this process alone, at this number.
+    let taken = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+    let directory = std::fs::File::from(taken);
+    if !directory.metadata()?.is_dir() {
+        return Err(std::io::Error::other("it is no directory"));
+    }
+    Ok(std::os::fd::OwnedFd::from(directory))
 }
 
 /// The socket the device handed over at descriptor `fd`, taken by this process and closed to
@@ -777,6 +831,7 @@ fn run_cli_args(command: Cmd) -> Option<RunCliArgs> {
         tilolang_origin_reader,
         tilolang_joined,
         handed_services,
+        capture_writes,
         apps_data_dir,
         apps_system_dir,
         rest,
@@ -809,6 +864,7 @@ fn run_cli_args(command: Cmd) -> Option<RunCliArgs> {
         tilolang_origin_reader,
         tilolang_joined,
         handed_services,
+        capture_writes,
         apps_data_dir,
         apps_system_dir,
         rest,
@@ -1023,6 +1079,7 @@ struct RunCliArgs {
     tilolang_origin_reader: bool,
     tilolang_joined: Option<String>,
     handed_services: Vec<String>,
+    capture_writes: Vec<PathBuf>,
     apps_data_dir: Option<PathBuf>,
     apps_system_dir: Option<PathBuf>,
     rest: Vec<String>,
@@ -1089,6 +1146,7 @@ fn run_gui_command(args: RunCliArgs) -> ExitCode {
         tilolang_origin_reader: args.tilolang_origin_reader,
         tilolang_joined: args.tilolang_joined,
         handed_services: args.handed_services,
+        capture_writes: args.capture_writes,
         apps_store: args.apps_data_dir.map(|user| launcher::run::AppsStore {
             user,
             system: args.apps_system_dir,
@@ -1567,6 +1625,7 @@ fn run_installed(
         tilolang_origin_reader: false,
         tilolang_joined: None,
         handed_services: Vec::new(),
+        capture_writes: Vec::new(),
         apps_store: None,
         granted: Vec::new(),
     };

@@ -273,6 +273,8 @@ impl Launched {
                     );
                     stop.stop();
                 }
+                #[cfg(target_os = "linux")]
+                super::Pinned::Pidfd(_) => {}
                 super::Pinned::Started(_) => pids.push(*pid),
             }
         }

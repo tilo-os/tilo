@@ -2159,6 +2159,11 @@ reason = "drives a booted, signed-in dev VM or tilo-vm slot and installs a real 
 check = "os-acceptance-{arch}"
 
 [[unrequired]]
+suite = "os/tests/booted_app_host.sh"
+reason = "runs inside a booted, signed-in dev VM: what the device's app host runs as whom"
+check = "os-acceptance-{arch}"
+
+[[unrequired]]
 suite = "os/tests/build-windows-dxvk-load.sh"
 reason = "build helper: links both architectures' PE fixtures against the MinGW import libraries, which dnf installs; the windows-dxvk-load check compiles them on main's newest head when t has room and at every stable head"
 check = "windows-dxvk-load"

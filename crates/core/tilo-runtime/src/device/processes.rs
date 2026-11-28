@@ -390,6 +390,11 @@ pub struct Processes {
     /// device, under the person's data directory. `None` when it cannot be made, and each
     /// module then runs on the interpreter in the process that gets it.
     compiler: OnceLock<Option<Arc<tilo_wasm_aot::Cache>>>,
+    /// The device's app host (`runtime_portal::app_host`), where a daemon that runs as the
+    /// device's own account has each process started as `tilo-app`, once this daemon is the
+    /// device's ([`crate::apps::Apps::from_env`]).
+    #[cfg(target_os = "linux")]
+    app_host: OnceLock<PathBuf>,
 }
 
 impl Processes {
@@ -440,7 +445,16 @@ impl Processes {
             engines: Mutex::default(),
             own_lines: OnceLock::new(),
             compiler: OnceLock::new(),
+            #[cfg(target_os = "linux")]
+            app_host: OnceLock::new(),
         })
+    }
+
+    /// Have the device's app host listening at `socket` start every process from now on: a
+    /// daemon that runs as the device's own account runs none of an app's code itself.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn hosting_connections_at(&self, socket: PathBuf) {
+        let _ = self.app_host.set(socket);
     }
 
     /// The device's compiled modules, on the one compiler, made the first time a module is
@@ -1383,7 +1397,18 @@ impl Processes {
         let wait: Wait = Box::new(|| Ok(std::os::unix::process::ExitStatusExt::from_raw(0)));
         #[cfg(windows)]
         let wait: Wait = Box::new(|| Ok(std::os::windows::process::ExitStatusExt::from_raw(0)));
-        self.admit(&key, &socket, pid, generation, wait, None)
+        // The session started it: nothing of its output is this daemon's to keep, and it holds
+        // no launch of the app host's to release.
+        let started = Started {
+            pid,
+            stderr: None,
+            wait,
+            #[cfg(target_os = "linux")]
+            pin: None,
+            #[cfg(target_os = "linux")]
+            release: None,
+        };
+        self.admit(&key, &socket, generation, started, None)
             .map_err(|error| format!("the process cannot be followed: {error}"))?;
         processes.insert(
             key.clone(),
@@ -1417,21 +1442,43 @@ impl Processes {
         self: &Arc<Self>,
         key: &HostKey,
         socket: &Arc<Descriptor>,
-        pid: u32,
         generation: u64,
-        wait: Wait,
+        mut started: Started,
         said: Said,
     ) -> std::io::Result<()> {
+        let pid = started.pid;
         self.tell_jobs_under(key, socket);
+        // A connection from this process is the app it runs, not the account that started it. A
+        // process the app host started is recorded by its pidfd, before it is let go on: the
+        // daemon cannot read the start time of another account's process.
         if key.alone != Some(Alone::Engines)
             && let Some(attests) = self.attests.get()
         {
-            let _ = if key.alone.is_none() {
-                attests.record_own_tilolang(pid, &key.app, &key.workspace)
+            let own = key.alone.is_none();
+            #[cfg(target_os = "linux")]
+            match started.pin() {
+                Some(pin) => {
+                    attests.record_started_at_pidfd(pid, pin, &key.app, &key.workspace, own);
+                }
+                None => {
+                    if own {
+                        let _ = attests.record_own_tilolang(pid, &key.app, &key.workspace);
+                    } else {
+                        let _ = attests.record_started(pid, &key.app, &key.workspace);
+                    }
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            if own {
+                let _ = attests.record_own_tilolang(pid, &key.app, &key.workspace);
             } else {
-                attests.record_started(pid, &key.app, &key.workspace)
-            };
+                let _ = attests.record_started(pid, &key.app, &key.workspace);
+            }
         }
+        // Recorded: a launch the app host holds goes on with the connections the daemon made for
+        // it. One that cannot be released ends here, before anything is handed to it.
+        #[cfg(target_os = "linux")]
+        started.release()?;
         // The app's own process, and only it, is handed its daemon line, over the link alone
         // ([`OwnLines`]): recorded first, so the line answers it from its first call.
         if key.alone.is_none()
@@ -1446,7 +1493,9 @@ impl Processes {
         let (processes, followed, key) = (Arc::clone(self), Arc::clone(socket), key.clone());
         std::thread::Builder::new()
             .name("tilolang-process".into())
-            .spawn(move || processes.follow(&key, generation, pid, &followed, wait, said))?;
+            .spawn(move || {
+                processes.follow(&key, generation, pid, &followed, started.wait, said);
+            })?;
         Ok(())
     }
 
@@ -1460,20 +1509,26 @@ impl Processes {
     ) -> std::io::Result<Host> {
         let storage = self.storage(key)?;
         let revoked = self.revoked(&key.workspace);
-        let (ours, started) = spawn_host(&self.launcher, key, &storage, page, &revoked)?;
+        #[cfg(target_os = "linux")]
+        let started_host = self.app_host.get().map(PathBuf::as_path);
+        #[cfg(not(target_os = "linux"))]
+        let started_host: Option<&Path> = None;
+        let (ours, mut started) =
+            spawn_host(&self.launcher, started_host, key, &storage, page, &revoked)?;
         let tag = format!("{} {}", key.workspace, key.app);
-        let said = started.stderr.map(|stderr| {
+        let said = started.stderr.take().map(|stderr| {
             std::thread::Builder::new()
                 .name("tilolang-process-err".into())
                 .spawn(move || last_lines(stderr, &tag))
         });
         let generation = self.generations.fetch_add(1, Ordering::Relaxed);
         let socket = Arc::new(ours);
-        self.admit(key, &socket, started.pid, generation, started.wait, said)?;
+        let pid = started.pid;
+        self.admit(key, &socket, generation, started, said)?;
         tracing::info!(
             workspace = %key.workspace,
             app = %key.app,
-            pid = started.pid,
+            %pid,
             "tilolang process started"
         );
         Ok(Host {
@@ -1671,6 +1726,33 @@ struct Started {
     /// Read here: what it said last is why it ended when it could not say so itself.
     stderr: Option<Box<dyn std::io::Read + Send>>,
     wait: Wait,
+    /// The pidfd that pins a process the app host started, as an account of its own whose
+    /// `/proc` this daemon cannot read (`ProtectProc=invisible`).
+    #[cfg(target_os = "linux")]
+    pin: Option<Arc<std::os::fd::OwnedFd>>,
+    /// What lets a launch the app host holds go on, once this daemon recorded it, with the
+    /// connections the daemon made for it.
+    #[cfg(target_os = "linux")]
+    release: Option<Box<dyn FnOnce() -> std::io::Result<()> + Send>>,
+}
+
+impl Started {
+    /// The pidfd that pins it, where the app host started it: the daemon cannot read the start
+    /// time of a process of another account.
+    #[cfg(target_os = "linux")]
+    fn pin(&self) -> Option<Arc<std::os::fd::OwnedFd>> {
+        self.pin.clone()
+    }
+
+    /// Let a launch the app host holds go on, once it is recorded. Nothing to do for a process
+    /// this daemon started itself.
+    #[cfg(target_os = "linux")]
+    fn release(&mut self) -> std::io::Result<()> {
+        match self.release.take() {
+            Some(release) => release(),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Start the tilolang host `key`, keeping `storage`, on its process link: the one place a host is started, and the only one that names the platform. On Linux the launcher
@@ -1683,6 +1765,7 @@ struct Started {
 #[cfg(target_os = "linux")]
 fn spawn_host(
     launcher: &Launcher,
+    host: Option<&Path>,
     key: &HostKey,
     storage: &Path,
     page: Option<(Descriptor, Descriptor)>,
@@ -1695,21 +1778,29 @@ fn spawn_host(
         .arg("--runtime")
         .arg(&key.runtime)
         .arg("--app-runtime")
-        .arg(&key.app_runtime)
-        .arg("--storage")
-        .arg(storage);
-    if let Some((patch, page)) = &page {
+        .arg(&key.app_runtime);
+    if page.is_some() {
         command.arg("--page");
-        launcher::inherit::hand_down(
-            &mut command,
-            vec![(patch.as_raw_fd(), 3), (page.as_raw_fd(), 4)],
-            false,
-        );
     }
+    // Its storage is a directory this daemon opened, never a path: a host that runs as an
+    // account of its own could not reach one.
+    let storage = std::fs::File::open(storage)?;
+    if let Some(host) = host {
+        return hosted(host, (command, &storage), page);
+    }
+    let mut placed = vec![(
+        storage.as_raw_fd(),
+        runtime_portal::process_link::STORAGE_FD,
+    )];
+    if let Some((patch, page)) = &page {
+        placed.extend([(patch.as_raw_fd(), 3), (page.as_raw_fd(), 4)]);
+    }
+    launcher::inherit::hand_down(&mut command, placed, false);
     command.stderr(std::process::Stdio::piped());
     let spawned = runtime_portal::process_link::spawn(command);
     drop(page);
     let (link, mut child) = spawned?;
+    drop(storage);
     let stderr = child
         .stderr
         .take()
@@ -1720,8 +1811,82 @@ fn spawn_host(
             pid: child.id(),
             stderr,
             wait: Box::new(move || child.wait()),
+            pin: None,
+            release: None,
         },
     ))
+}
+
+/// [`spawn_host`] where the daemon is the device's: the app host at `host` starts the launcher as
+/// `tilo-app`, and the daemon makes the process's link and page connections and its storage's
+/// directory fd, to release to it once it recorded the process. It never inherits a descriptor of
+/// the daemon's, and the daemon never reads its `/proc`: its pidfd pins it.
+#[cfg(target_os = "linux")]
+fn hosted(
+    host: &Path,
+    (command, storage): (std::process::Command, &std::fs::File),
+    page: Option<(Descriptor, Descriptor)>,
+) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
+    use std::os::fd::AsFd as _;
+    let mut order =
+        runtime_portal::app_host::Order::new(Path::new(command.get_program()), command.get_args());
+    // What the launcher reads of this daemon's own environment: what it names of Tilo's, and the
+    // person's region the sandbox passes on. Its runtime directory is the host's.
+    let inherited = launcher::sandbox::INHERITED_ENV;
+    order.env = std::env::vars_os()
+        .filter(|(name, _)| {
+            name.to_str().is_some_and(|name| {
+                name.starts_with("TILO_") || name == "RUST_LOG" || inherited.contains(&name)
+            })
+        })
+        .map(|(name, value)| {
+            use std::os::unix::ffi::OsStrExt as _;
+            (name.as_bytes().to_vec(), Some(value.as_bytes().to_vec()))
+        })
+        .collect();
+    let (ours, theirs) = runtime_portal::process_link::pair()?;
+    let mut links: Vec<Descriptor> = vec![theirs, storage.try_clone()?.into()];
+    if let Some((patch, page)) = page {
+        links.extend([patch, page]);
+    }
+    let (heard, mut said) = std::io::pipe()?;
+    let hosted = std::sync::Arc::new(runtime_portal::app_host::order(
+        host,
+        order,
+        move |bytes| {
+            use std::io::Write as _;
+            // The pipe's reader is started with the process: what it says before that is at most the
+            // launcher's own, and a pipe holds far more than that.
+            let _ = said.write_all(bytes);
+        },
+    )?);
+    let pin = hosted.process();
+    let waiting = std::sync::Arc::clone(&hosted);
+    let releasing = std::sync::Arc::clone(&hosted);
+    Ok((
+        ours,
+        Started {
+            pid: hosted.pid(),
+            stderr: Some(Box::new(heard)),
+            wait: Box::new(move || {
+                waiting.wait().map(exit_status).ok_or_else(|| {
+                    std::io::Error::other("the app host went without saying how the process ended")
+                })
+            }),
+            pin: Some(pin),
+            release: Some(Box::new(move || {
+                let links: Vec<_> = links.iter().map(|fd| fd.as_fd()).collect();
+                releasing.release(runtime_portal::app_host::Handed::default(), links)
+            })),
+        },
+    ))
+}
+
+/// The wait status `raw` names, as a process's end.
+#[cfg(target_os = "linux")]
+fn exit_status(raw: i32) -> std::process::ExitStatus {
+    use std::os::unix::process::ExitStatusExt as _;
+    std::process::ExitStatus::from_raw(raw)
 }
 
 /// [`spawn_host`] on Android: none, since an app runs in the Tilo app's own process.
@@ -1732,6 +1897,7 @@ fn spawn_host(
 )]
 fn spawn_host(
     (): &Launcher,
+    _host: Option<&Path>,
     _key: &HostKey,
     _storage: &Path,
     _page: Option<(Descriptor, Descriptor)>,
@@ -1751,6 +1917,7 @@ fn spawn_host(
 #[cfg(target_os = "macos")]
 fn spawn_host(
     launcher: &Launcher,
+    _host: Option<&Path>,
     key: &HostKey,
     storage: &Path,
     page: Option<(Descriptor, Descriptor)>,
@@ -1817,6 +1984,7 @@ fn spawn_host(
 #[cfg(windows)]
 fn spawn_host(
     launcher: &Launcher,
+    _host: Option<&Path>,
     key: &HostKey,
     storage: &Path,
     page: Option<(Descriptor, Descriptor)>,
@@ -2011,6 +2179,9 @@ mod tests {
         /// The variable that makes this test binary the process the test launcher starts, and the
         /// pipe it says what it was handed on.
         const LAUNCHED_ENV: &str = "TILO_TEST_TILOLANG_PROCESS_SAYS";
+        /// Set when this test binary is started by the device's app host, which releases its link
+        /// and storage with its hold.
+        const HOSTED_ENV: &str = "TILO_TEST_TILOLANG_HOSTED";
         const LAUNCHED_TEST: &str =
             "device::processes::tests::launched::the_process_the_tests_launcher_starts";
         const WORKSPACE: &str = "7a110d00-0000-4000-8000-0000000000a1";
@@ -2026,20 +2197,46 @@ mod tests {
             content: bool,
             /// Whether the daemon handed it its line over the link before the instance.
             daemon_line: bool,
+            /// Where the storage it was handed as a directory descriptor stands.
+            storage: String,
         }
 
         /// Run as the process the test launcher starts: read the first message on the link the
         /// daemon handed it, and say what it held on the pipe its test reads.
         #[test]
         fn the_process_the_tests_launcher_starts() {
-            use std::os::fd::AsFd as _;
+            use std::os::fd::{AsFd as _, AsRawFd as _};
             let Some(says) = std::env::var_os(LAUNCHED_ENV) else {
                 return;
             };
-            let stdin_link = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
+            // Started by the device's app host, its link and its storage come from what the host
+            // released it with, as the launcher takes them; started by the daemon, they are the
+            // numbers it inherits.
+            let (link, storage) = if std::env::var_os(HOSTED_ENV).is_some() {
+                runtime_portal::launch_hold::wait_on_stdin().unwrap();
+                let link = runtime_portal::launch_hold::take_window_link()
+                    .expect("the release hands its link");
+                let storage = runtime_portal::launch_hold::take_window_link()
+                    .expect("the release hands its storage");
+                let held = std::fs::read_link(format!("/proc/self/fd/{}", storage.as_raw_fd()))
+                    .unwrap_or_default()
+                    .display()
+                    .to_string();
+                (link, held)
+            } else {
+                let link = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
+                let held = std::fs::read_link(format!(
+                    "/proc/self/fd/{}",
+                    runtime_portal::process_link::STORAGE_FD
+                ))
+                .unwrap_or_default()
+                .display()
+                .to_string();
+                (link, held)
+            };
             let mut daemon_line = false;
             let (request, fds) = loop {
-                match ToProcess::receive(&stdin_link).unwrap() {
+                match ToProcess::receive(&link).unwrap() {
                     Some(ToProcess::Daemon { line: carried }) => {
                         assert!(!daemon_line, "the line is handed once");
                         daemon_line = true;
@@ -2057,8 +2254,17 @@ mod tests {
                 window: fds.window.is_some(),
                 content: fds.content.is_some(),
                 daemon_line,
+                storage,
             };
             std::fs::write(says, serde_json::to_vec(&handed).unwrap()).unwrap();
+            // It runs on, as a host does, until the device says nothing more comes: the test stops
+            // it the way the device closes an idle process.
+            loop {
+                match ToProcess::receive(&link).unwrap() {
+                    Some(ToProcess::Finish) | None => break,
+                    Some(_) => {}
+                }
+            }
         }
 
         /// A device whose launcher starts this test binary as each process, which says on a pipe what
@@ -2070,20 +2276,46 @@ mod tests {
             /// Each daemon line the device made: the app and workspace it was made for, and the
             /// daemon's end of it.
             lines: Arc<Mutex<Vec<(String, String, OwnedFd)>>>,
+            /// The device's app host's hosts, one a launch, where its daemon is the device's.
+            hosts: Arc<Mutex<Vec<std::process::Child>>>,
+            /// The pid of the host that started each launch, and the launch's own: what the
+            /// launcher said when it started.
+            pids: PathBuf,
+            /// The daemon's launch records, where each process the app host started is written.
+            launched: Arc<crate::apps::Launched>,
         }
 
         impl Device {
             fn new() -> Self {
+                Self::under(false)
+            }
+
+            /// A device whose daemon is the device's own: the app host starts each process as an
+            /// account of its own, and the daemon records it by the pidfd the host passes back.
+            fn hosted() -> Self {
+                Self::under(true)
+            }
+
+            fn under(hosting: bool) -> Self {
                 let dir = tempfile::tempdir().unwrap();
                 let says = dir.path().join("says");
+                let pids = dir.path().join("pids");
                 let pipe = std::ffi::CString::new(says.as_os_str().as_encoded_bytes()).unwrap();
                 // SAFETY: a NUL-terminated path this test owns.
                 assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
                 let launcher = tilo_test_env::stand_in(
                     dir.path().join("tilo-launcher"),
                     &format!(
-                        "export TILO_TEST_LAUNCHER_ARGS=\"$*\" {LAUNCHED_ENV}='{says}'\nexec '{exe}' --exact {LAUNCHED_TEST} --nocapture --quiet\n",
+                        "export TILO_TEST_LAUNCHER_ARGS=\"$*\" {LAUNCHED_ENV}='{says}'{hosted}\n\
+                         printf '%s\\n%s\\n' \"$PPID\" \"$$\" > '{pids}'\n\
+                         exec '{exe}' --exact {LAUNCHED_TEST} --nocapture --quiet\n",
                         says = says.display(),
+                        hosted = if hosting {
+                            format!(" {HOSTED_ENV}=1")
+                        } else {
+                            String::new()
+                        },
+                        pids = pids.display(),
                         exe = std::env::current_exe().unwrap().display(),
                     ),
                 )
@@ -2102,6 +2334,15 @@ mod tests {
                         })
                     }),
                 );
+                let records: Arc<crate::apps::Launched> = Arc::default();
+                let processes = processes.attesting(Arc::clone(&records));
+                let hosts = if hosting {
+                    let socket = dir.path().join("app-host.sock");
+                    processes.hosting_connections_at(socket.clone());
+                    app_host_at(&socket)
+                } else {
+                    Arc::new(Mutex::new(Vec::new()))
+                };
                 let lines = Arc::new(Mutex::new(Vec::new()));
                 processes.serve_own_lines({
                     let lines = Arc::clone(&lines);
@@ -2119,6 +2360,9 @@ mod tests {
                     processes,
                     _launcher: launcher,
                     lines,
+                    hosts,
+                    pids,
+                    launched: records,
                 }
             }
 
@@ -2171,6 +2415,42 @@ mod tests {
 
         fn connection() -> (OwnedFd, OwnedFd) {
             runtime_portal::process_link::pair().unwrap()
+        }
+
+        /// The app host, as systemd runs it for each connection to `socket`: `tilo-launcher host`,
+        /// the connection its standard input, as an account of its own. The hosts it started so
+        /// far.
+        fn app_host_at(socket: &Path) -> Arc<Mutex<Vec<std::process::Child>>> {
+            use tilo_test_env::SpawnUnderEnvLock as _;
+            let listener = rustix::net::socket_with(
+                rustix::net::AddressFamily::UNIX,
+                rustix::net::SocketType::SEQPACKET,
+                rustix::net::SocketFlags::CLOEXEC,
+                None,
+            )
+            .unwrap();
+            rustix::net::bind(
+                &listener,
+                &rustix::net::SocketAddrUnix::new(socket).unwrap(),
+            )
+            .unwrap();
+            rustix::net::listen(&listener, 4).unwrap();
+            let host = tilo_test_env::sibling_binary("launcher", "tilo-launcher");
+            let hosts = Arc::new(Mutex::new(Vec::new()));
+            let started = Arc::clone(&hosts);
+            std::thread::spawn(move || {
+                while let Ok(link) =
+                    rustix::net::accept_with(&listener, rustix::net::SocketFlags::CLOEXEC)
+                {
+                    let child = std::process::Command::new(&host)
+                        .arg("host")
+                        .stdin(std::process::Stdio::from(link))
+                        .spawn_locked()
+                        .expect("the app host starts");
+                    started.lock().unwrap().push(child);
+                }
+            });
+            hosts
         }
 
         /// The apps these tests hand over reach no outside service.
@@ -2241,10 +2521,21 @@ mod tests {
                 "the daemon's process runs the window's instance"
             );
             let handed = device.handed();
+            let storage = device
+                .dir
+                .path()
+                .join("data/tilo/tilolang-processes")
+                .join(WORKSPACE)
+                .join(NOTES);
+            assert_eq!(
+                handed.storage,
+                storage.display().to_string(),
+                "the launcher starts a tilolang process with the storage of the workspace and app, as a directory descriptor: {}",
+                handed.args
+            );
             assert!(
-                handed.args.starts_with("tilolang-process ")
-                    && handed.args.contains(&format!("{WORKSPACE}/{NOTES}")),
-                "the launcher starts a tilolang process with the storage of the workspace and app: {}",
+                !handed.args.contains("--storage"),
+                "its storage is no path on its command line: {}",
                 handed.args
             );
             assert_eq!(
@@ -2290,6 +2581,92 @@ mod tests {
             )
             .unwrap();
             assert_eq!(said, "own\n", "the process holds the other end of the line");
+        }
+
+        /// On a device whose daemon is the device's own, a tilolang process is started by the
+        /// app host as an account of its own: the host starts it, it holds the link and the
+        /// storage's directory descriptor the daemon made for it, the daemon records it by the
+        /// pidfd the host passed back, and stops it as it closes an idle process.
+        #[test]
+        fn a_tilolang_process_the_device_starts_runs_at_the_app_host() {
+            let device = Device::hosted();
+            let daemon = device.shell();
+            let (instance, fds, _peers) = handed(NOTES, WORKSPACE);
+            assert!(
+                daemon.hand_over(instance, fds).unwrap(),
+                "the daemon starts the process of the workspace and app"
+            );
+            let handed = device.handed();
+            let storage = device
+                .dir
+                .path()
+                .join("data/tilo/tilolang-processes")
+                .join(WORKSPACE)
+                .join(NOTES);
+            assert_eq!(
+                handed.storage,
+                storage.display().to_string(),
+                "it holds the storage the daemon opened, never a path"
+            );
+            assert!(
+                !handed.args.contains("--storage"),
+                "its storage is no path on its command line: {}",
+                handed.args
+            );
+            // The host started it, never the daemon: the launcher says who its parent is.
+            let pids = std::fs::read_to_string(&device.pids).expect("the launcher says who ran it");
+            let mut said = pids.lines();
+            let host: u32 = said.next().unwrap().parse().unwrap();
+            let pid: u32 = said.next().unwrap().parse().unwrap();
+            assert_eq!(
+                device
+                    .hosts
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(std::process::Child::id)
+                    .collect::<Vec<_>>(),
+                [host],
+                "the app host started it"
+            );
+            assert_ne!(pid, host);
+            assert_eq!(
+                device.launched.process_of(pid),
+                Some(crate::apps::ProcessOf::Started {
+                    app: NOTES.to_owned(),
+                    workspace: WORKSPACE.to_owned(),
+                    own: true,
+                }),
+                "the daemon recorded it by the pidfd the host passed back"
+            );
+            // The daemon stops it as it closes an idle process: it says nothing more comes, and
+            // the host ends with what it ran.
+            let key = key(WORKSPACE, NOTES);
+            let generation = device
+                .processes
+                .running()
+                .get(&key)
+                .expect("it runs")
+                .generation;
+            device.processes.ended(&key, generation, 7);
+            device.processes.close_idle(Instant::now() + IDLE);
+            // Closed before it is told, so its record goes when its follow sees the end.
+            let until = Instant::now() + std::time::Duration::from_secs(30);
+            while device.launched.process_of(pid).is_some() {
+                assert!(Instant::now() < until, "the stopped process is forgotten");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(
+                device.processes.running().is_empty(),
+                "the stopped process is forgotten"
+            );
+            for mut host in device.hosts.lock().unwrap().drain(..) {
+                let status = host.wait().unwrap();
+                assert!(
+                    status.success(),
+                    "the host ends with the process it ran: {status}"
+                );
+            }
         }
 
         /// The desktop's media controls follow what the daemon's processes play over the shell's
@@ -2737,10 +3114,22 @@ mod tests {
     #[test]
     fn a_task_host_reads_until_finished() {
         use std::os::fd::AsFd as _;
-        let Some(handed) = std::env::var_os(TASK_HANDED_ENV) else {
+        let Some(handed) = std::env::var_os(TASK_HANDED_ENV).map(PathBuf::from) else {
             return;
         };
         let link = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
+        // Its storage comes as a directory descriptor at a number it inherits, not as a path.
+        let storage = std::fs::read_link(format!(
+            "/proc/self/fd/{}",
+            runtime_portal::process_link::STORAGE_FD
+        ));
+        std::fs::write(
+            handed.with_extension("storage"),
+            storage
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+        )
+        .ok();
         let mut came = Vec::new();
         loop {
             match ToProcess::receive(&link).unwrap() {
@@ -2855,10 +3244,14 @@ mod tests {
                 "tilolang/0.1.0+tilolang",
                 "--app-runtime",
                 "tilo-runtime/2026.10.1",
-                "--storage",
-                &storage.display().to_string(),
             ],
             "the launcher's tilolang process, granted its own storage and nothing an app kept"
+        );
+        assert_eq!(
+            std::fs::read_to_string(handed.with_extension("storage"))
+                .expect("the storage was handed"),
+            storage.display().to_string(),
+            "its storage comes as a directory descriptor, never a path"
         );
         assert_eq!(
             std::fs::read_to_string(&handed).expect("the link was read"),
@@ -2974,11 +3367,6 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let asked = std::fs::read_to_string(&asked).expect("the launcher was asked");
-        let storage = home
-            .path()
-            .join("tilo/tilolang-processes")
-            .join(WORKSPACE)
-            .join(PAGE_STORAGE);
         assert_eq!(
             asked.lines().collect::<Vec<_>>(),
             [
@@ -2987,8 +3375,6 @@ mod tests {
                 "tilolang/0.1.0+tilolang",
                 "--app-runtime",
                 "tilo-runtime/2026.10.1+so.tilo.notes",
-                "--storage",
-                &storage.display().to_string(),
                 "--page",
             ],
             "the launcher's tilolang process on the app's runtimes, granted nothing more"

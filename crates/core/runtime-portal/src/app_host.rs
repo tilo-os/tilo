@@ -92,7 +92,7 @@ enum ToHost {
     /// Start this.
     Order(Order),
     /// The launch is recorded: let it go on, with the connections the daemon made for it, and
-    /// the connection its launch names, if any, in that order.
+    /// the connections its launch names, if any, in that order.
     Release {
         #[serde(with = "crate::packet::optional_fd")]
         native: Option<Descriptor>,
@@ -102,8 +102,10 @@ enum ToHost {
         identity: Option<Descriptor>,
         #[serde(with = "crate::packet::optional_fd")]
         blobs: Option<Descriptor>,
-        #[serde(with = "crate::packet::optional_fd")]
-        link: Option<Descriptor>,
+        /// What the launch takes after the services: its own connections, as many as the launch
+        /// names, in the order it takes them.
+        #[serde(with = "crate::packet::fds")]
+        links: Vec<Descriptor>,
     },
 }
 
@@ -223,7 +225,7 @@ pub fn serve(link: &Descriptor) -> io::Result<()> {
         collab,
         identity,
         blobs,
-        link: launch_link,
+        links,
     }) = ToHost::receive(link)?
     else {
         drop(hold);
@@ -236,9 +238,14 @@ pub fn serve(link: &Descriptor) -> io::Result<()> {
         .send(link);
         return Ok(());
     };
-    let handed = [native, collab, identity, blobs, launch_link];
-    let links: Vec<BorrowedFd<'_>> = handed.iter().flatten().map(|fd| fd.as_fd()).collect();
-    hold.release_with_links(&links)?;
+    let handed = [native, collab, identity, blobs];
+    let released: Vec<BorrowedFd<'_>> = handed
+        .iter()
+        .flatten()
+        .map(|fd| fd.as_fd())
+        .chain(links.iter().map(|fd| fd.as_fd()))
+        .collect();
+    hold.release_with_links(&released)?;
     let stderr = child.stderr.take();
     let status = follow(link, &process, stderr)?;
     // Reaped once the pidfd said it ended, so this does not wait.
@@ -477,12 +484,12 @@ impl Hosted {
         Stop(Arc::clone(&self.link))
     }
 
-    /// Let the launcher go on, handing it the connections the daemon made for it, then `link` as
-    /// its launch hold would.
+    /// Let the launcher go on, handing it the connections the daemon made for it, then `links` in
+    /// the order the launch takes them, as its launch hold would.
     ///
     /// # Errors
     /// The host is gone.
-    pub fn release(&self, handed: Handed, link: Option<BorrowedFd<'_>>) -> io::Result<()> {
+    pub fn release(&self, handed: Handed, links: Vec<BorrowedFd<'_>>) -> io::Result<()> {
         let Handed {
             native,
             collab,
@@ -494,7 +501,10 @@ impl Hosted {
             collab,
             identity,
             blobs,
-            link: link.map(|fd| fd.try_clone_to_owned()).transpose()?,
+            links: links
+                .into_iter()
+                .map(|fd| fd.try_clone_to_owned())
+                .collect::<io::Result<Vec<_>>>()?,
         }
         .send(&self.link)
     }

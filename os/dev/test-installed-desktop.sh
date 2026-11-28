@@ -373,6 +373,9 @@ at "the session's context"
 # ssh login: no test control socket, no synthetic input.
 at "the device admin's actions"
 "$vm" test installed-admin-actions.sh
+# Nothing an app runs is the device daemon's account: a launch with no person's session runs at
+# the app host as tilo-app, and so does the tilolang process Notes' window starts.
+"$vm" test booted-app-host.sh "$TILO_PASS"
 
 # Typing in a note is a keyboard's job: the sentence reaches Notes as key
 # presses, and the document reads back exactly what was typed, saved.

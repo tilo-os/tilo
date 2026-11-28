@@ -109,7 +109,7 @@ fn a_hosted_launch_is_held_released_heard_and_stopped() {
         !dir.join("args").exists(),
         "it waits at its launch hold until the daemon recorded it"
     );
-    hosted.release(Handed::default(), None).unwrap();
+    hosted.release(Handed::default(), Vec::new()).unwrap();
     let args: Vec<String> = wait_for(&dir.join("args"))
         .lines()
         .map(str::to_owned)
@@ -171,7 +171,7 @@ fn a_hosted_launch_says_how_it_ended() {
     let program = launcher(&dir, "echo no-runtime-here >&2\nexit 3");
     let (heard, said) = hearing();
     let hosted = super::order(&socket, Order::new(&program, ["run"]), said).unwrap();
-    hosted.release(Handed::default(), None).unwrap();
+    hosted.release(Handed::default(), Vec::new()).unwrap();
     let status = hosted.wait().expect("its status");
     assert_eq!(std::process::ExitStatus::from_raw(status).code(), Some(3));
     assert!(heard.lock().unwrap().contains("no-runtime-here"));
@@ -254,7 +254,7 @@ fn a_hosted_launch_is_handed_the_daemons_connections_in_order() {
     };
     let link = made("link");
     hosted
-        .release(handed, Some(std::os::fd::AsFd::as_fd(&link)))
+        .release(handed, vec![std::os::fd::AsFd::as_fd(&link)])
         .unwrap();
     assert_eq!(wait_for(&out), "native identity blobs link");
     let status = hosted.wait().expect("it ends by itself");
@@ -357,7 +357,7 @@ fn a_hosted_launch_runs_as_the_hosts_account_and_reaches_nothing_of_the_daemons(
     });
     let (_, heard) = hearing();
     let hosted = super::order(&socket, Order::new(&program, ["run"]), heard).unwrap();
-    hosted.release(Handed::default(), None).unwrap();
+    hosted.release(Handed::default(), Vec::new()).unwrap();
     let who = wait_for(&said.join("who"));
     let mut lines = who.lines();
     let uid: u32 = lines.next().unwrap().parse().unwrap();

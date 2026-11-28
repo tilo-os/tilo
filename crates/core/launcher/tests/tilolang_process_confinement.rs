@@ -75,15 +75,21 @@ fn a_tilolang_process_writes_its_storage_and_is_refused_what_it_was_not_granted(
     let launch = ProcessLaunch {
         runtime: format!("tilolang/{TILOLANG}"),
         app_runtime: format!("tilo-runtime/{TILO}"),
-        storage: storage.clone(),
     };
+    let storage_fd = std::fs::File::open(&storage).expect("the storage's directory fd");
     let opts = LaunchOptions {
         bwrap_bin: Some(bwrap()),
         sandbox_shim_bin: Some(shim),
         ..isolated_options(&data)
     };
-    let host =
-        std::thread::spawn(move || launch_tilolang_process(&launch, theirs.into(), None, &opts));
+    let host = std::thread::spawn(move || {
+        let started =
+            launch_tilolang_process(&launch, theirs.into(), storage_fd.into(), None, &opts);
+        if let Err(error) = &started {
+            eprintln!("the host did not start: {error}");
+        }
+        started
+    });
 
     let mut answers = std::io::BufReader::new(ours.try_clone().expect("the link's other half"));
     let mut asks = ours;

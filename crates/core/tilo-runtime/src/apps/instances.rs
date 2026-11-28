@@ -81,6 +81,10 @@ pub(crate) struct Instances {
     launched: Arc<super::Launched>,
     /// The tilolang processes, once one was asked for.
     processes: OnceLock<Arc<Processes>>,
+    /// The device's app host, where a daemon running as the device's own account has each
+    /// process it keeps started as an account of its own, once this daemon is the device's.
+    #[cfg(target_os = "linux")]
+    app_host: OnceLock<PathBuf>,
     /// The files people choose for hosted apps, kept in this device's records.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     chosen: Arc<tilo_dialogs::chosen::ChosenTable>,
@@ -381,6 +385,8 @@ impl Instances {
             launcher,
             launched: started,
             processes: OnceLock::new(),
+            #[cfg(target_os = "linux")]
+            app_host: OnceLock::new(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             chosen: Arc::new(tilo_dialogs::chosen::ChosenTable::new()),
             person: OnceLock::new(),
@@ -488,6 +494,16 @@ impl Instances {
         }
     }
 
+    /// Have the device's app host listening at `socket` start the tilolang processes from now on,
+    /// as `tilo-app`: a daemon that runs as the device's own account runs none of an app's code.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn hosting_connections_at(&self, socket: PathBuf) {
+        if let Some(processes) = self.processes.get() {
+            processes.hosting_connections_at(socket.clone());
+        }
+        let _ = self.app_host.set(socket);
+    }
+
     /// A line to this daemon answered as the launch `pid` of `app` in `workspace`, as each app's
     /// own tilolang process is handed one.
     #[cfg(unix)]
@@ -527,6 +543,10 @@ impl Instances {
                 }
                 if let Some(lines) = self.own_lines.get() {
                     processes.serve_own_lines(Arc::clone(lines));
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(host) = self.app_host.get() {
+                    processes.hosting_connections_at(host.clone());
                 }
                 processes
             })

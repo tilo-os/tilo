@@ -432,6 +432,46 @@ pub mod optional_fd {
     }
 }
 
+/// A field that is a list of descriptors the packet carries, in order:
+/// `#[serde(with = "packet::fds")]`, where a message's trailing descriptors are a list whose
+/// length its value does not otherwise name.
+pub mod fds {
+    use super::{Descriptor, Deserialize, Deserializer, Serialize, Serializer};
+
+    struct Carried<'a>(&'a Descriptor);
+
+    impl Serialize for Carried<'_> {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            super::fd::serialize(self.0, serializer)
+        }
+    }
+
+    struct Taken(Descriptor);
+
+    impl<'de> Deserialize<'de> for Taken {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            super::fd::deserialize(deserializer).map(Self)
+        }
+    }
+
+    /// # Errors
+    /// As [`super::fd::serialize`].
+    pub fn serialize<S: Serializer>(fds: &[Descriptor], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(fds.iter().map(Carried))
+    }
+
+    /// # Errors
+    /// As [`super::fd::deserialize`].
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Descriptor>, D::Error> {
+        Ok(Vec::<Taken>::deserialize(deserializer)?
+            .into_iter()
+            .map(|taken| taken.0)
+            .collect())
+    }
+}
+
 /// A connected pair of packet sockets (on macOS, of stream sockets that carry packets).
 ///
 /// # Errors
@@ -479,6 +519,10 @@ mod tests {
             second: Descriptor,
         },
         Long(u64),
+        Many {
+            #[serde(with = "fds")]
+            connections: Vec<Descriptor>,
+        },
     }
 
     impl Packet for Message {
@@ -523,6 +567,42 @@ mod tests {
             assert!(matches!(Message::receive(&b).unwrap(), Some(Message::Maybe { first: None, .. })));
             drop(a);
             assert!(Message::receive(&b).unwrap().is_none(), "a closed socket ends");
+        }
+
+        phase a_list_of_descriptors_arrives_in_order;
+        // A message whose trailing descriptors are a list carries as many as it has, in order:
+        // the release of a launch states no count, so the packet does.
+        {
+            let (a, b) = pair().unwrap();
+            let mut carried = Vec::new();
+            for byte in [b"1", b"2", b"3"] {
+                let (mut end, fd) = connection();
+                // The byte stays queued for its reader after this end closes.
+                end.write_all(byte).unwrap();
+                drop(end);
+                carried.push(fd);
+            }
+            Message::Many { connections: carried }.send(&a).unwrap();
+            let Some(Message::Many { connections }) = Message::receive(&b).unwrap() else {
+                panic!("the list arrives as a list");
+            };
+            assert_eq!(connections.len(), 3, "every descriptor the packet carried");
+            for (fd, expected) in connections.into_iter().zip([b"1", b"2", b"3"]) {
+                let mut byte = [0_u8; 1];
+                std::os::unix::net::UnixStream::from(fd)
+                    .read_exact(&mut byte)
+                    .unwrap();
+                assert_eq!(&byte, expected, "in the order the list names them");
+            }
+            Message::Many {
+                connections: Vec::new(),
+            }
+            .send(&a)
+            .unwrap();
+            assert!(matches!(
+                Message::receive(&b).unwrap(),
+                Some(Message::Many { connections }) if connections.is_empty()
+            ));
         }
 
         phase a_packet_without_its_descriptors_or_with_more_is_refused;

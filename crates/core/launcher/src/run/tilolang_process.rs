@@ -9,7 +9,7 @@ use super::{
     LaunchError, LaunchOptions, compile_app_baseline, find_linked_runtimes, stage_seccomp_blob,
 };
 use std::os::fd::{AsRawFd as _, OwnedFd, RawFd};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use crate::manifest::TILOLANG_BIN as BIN;
@@ -34,19 +34,18 @@ pub struct ProcessLaunch {
     pub runtime: String,
     /// The Tilo runtime the process's binary runs on, `tilo-runtime/<version>`.
     pub app_runtime: String,
-    /// The storage of the process's workspace and author.
-    pub storage: PathBuf,
 }
 
 /// The bubblewrap arguments of a process on the verified tilolang runtime bundle `runtime_root` of
 /// `version`, running on the verified Tilo runtime `app_runtime` (its root and version), holding
-/// `storage`, with the launcher's own binary at `shim` for Landlock. A `page` window runs on its
-/// patch connection and its page link instead of a process link.
+/// `storage` — the directory fd it takes its storage open on, which sandbox setup mounts at
+/// [`STORAGE_MOUNT`] — with the launcher's own binary at `shim` for Landlock. A `page` window runs
+/// on its patch connection and its page link instead of a process link.
 #[must_use]
 pub fn bwrap_argv(
     (runtime_root, version): (&Path, &str),
     app_runtime: (&Path, &str),
-    storage: &Path,
+    storage: RawFd,
     shim: &Path,
     page: bool,
 ) -> Vec<String> {
@@ -101,8 +100,8 @@ pub fn bwrap_argv(
         argv.extend(["--ro-bind-try", zone, zone].map(str::to_owned));
     }
     argv.extend([
-        "--bind".to_owned(),
-        storage.display().to_string(),
+        "--bind-fd".to_owned(),
+        storage.to_string(),
         STORAGE_MOUNT.to_owned(),
     ]);
     // The machine code the device's daemon compiled for the modules this host runs, read-only.
@@ -207,11 +206,13 @@ pub fn verified_instance(
     })
 }
 
-/// Start the tilolang host `launch` on `socket` and wait for it to end; or, handed a `page`
-/// window's patch connection and page link, that window, while this process keeps `socket`.
+/// Start the tilolang host `launch` on `socket`, keeping `storage`, and wait for it to end; or,
+/// handed a `page` window's patch connection and page link, that window, while this process keeps
+/// `socket`.
 pub fn launch_tilolang_process(
     launch: &ProcessLaunch,
     socket: OwnedFd,
+    storage: OwnedFd,
     page: Option<&(OwnedFd, OwnedFd)>,
     opts: &LaunchOptions,
 ) -> Result<std::process::ExitStatus, LaunchError> {
@@ -223,8 +224,10 @@ pub fn launch_tilolang_process(
             format!("the runtime {} has no {BIN}", launch.runtime),
         )));
     }
-    let storage = std::fs::canonicalize(&launch.storage)?;
-    if !storage.is_dir() {
+    let mode = rustix::fs::fstat(&storage)
+        .map_err(std::io::Error::from)?
+        .st_mode;
+    if !rustix::fs::FileType::from_raw_mode(mode).is_dir() {
         return Err(LaunchError::Io(std::io::Error::new(
             std::io::ErrorKind::NotADirectory,
             "the host's storage is no directory",
@@ -248,7 +251,7 @@ pub fn launch_tilolang_process(
     argv.extend(bwrap_argv(
         (&runtime_root, &version),
         (&app_root, &app_version),
-        &storage,
+        runtime_portal::process_link::STORAGE_FD,
         &shim,
         page.is_some(),
     ));
@@ -258,20 +261,25 @@ pub fn launch_tilolang_process(
         .env_clear()
         .stdin(std::process::Stdio::null());
     // A page window holds its two connections; the link it was started on stays with this
-    // process, which ends with the window.
+    // process, which ends with the window. The storage rides as a directory fd, never a path: a
+    // host that runs as an account of its own could not reach one.
     let (link, page) = match page {
         Some((patch, page)) => (patch.as_raw_fd(), Some(page.as_raw_fd())),
         None => (socket.as_raw_fd(), None),
     };
     let mut placed = vec![
         (link, runtime_portal::process_link::CHILD_FD),
+        (
+            storage.as_raw_fd(),
+            runtime_portal::process_link::STORAGE_FD,
+        ),
         (clone3.as_raw_fd(), CLONE3_COMPAT_FD),
         (baseline.as_raw_fd(), BASELINE_FD),
     ];
     placed.extend(page.map(|page| (page, runtime_portal::process_link::PAGE_FD)));
     crate::inherit::hand_down(&mut command, placed, false);
     let status = command.status()?;
-    drop((socket, clone3, baseline));
+    drop((socket, storage, clone3, baseline));
     Ok(status)
 }
 
@@ -333,7 +341,7 @@ mod tests {
                     Path::new("/usr/lib/tilo/runtimes/tilo/2026.10.1"),
                     "2026.10.1",
                 ),
-                Path::new("/home/ada/.local/share/tilo/tilolang-processes/workspace/author"),
+                runtime_portal::process_link::STORAGE_FD,
                 Path::new("/usr/libexec/tilo-launcher"),
                 false,
             );
@@ -342,15 +350,18 @@ mod tests {
                 "no network, no ipc"
             );
             assert!(argv.contains(&"--clearenv".to_owned()));
-            let binds = pair(&argv, "--bind");
+            // Its storage goes over as the directory fd the daemon opened, never as a path the
+            // host could not reach.
+            let storage = pair(&argv, "--bind-fd");
             assert_eq!(
-                binds,
+                storage,
                 [(
-                    "/home/ada/.local/share/tilo/tilolang-processes/workspace/author".to_owned(),
+                    runtime_portal::process_link::STORAGE_FD.to_string(),
                     STORAGE_MOUNT.to_owned()
                 )],
                 "its storage is the one thing it writes"
             );
+            assert!(pair(&argv, "--bind").is_empty(), "{argv:?}");
             let mounted: Vec<String> = pair(&argv, "--ro-bind")
                 .into_iter()
                 .map(|(_, to)| to)
@@ -427,7 +438,7 @@ mod tests {
                     Path::new("/usr/lib/tilo/runtimes/tilo/2026.10.1"),
                     "2026.10.1",
                 ),
-                Path::new("/home/ada/.local/share/tilo/tilolang-processes/workspace/.pages"),
+                runtime_portal::process_link::STORAGE_FD,
                 Path::new("/usr/libexec/tilo-launcher"),
                 true,
             );
@@ -450,9 +461,9 @@ mod tests {
                 ["36", "37"]
             );
             assert_eq!(
-                pair(&window, "--bind"),
+                pair(&window, "--bind-fd"),
                 [(
-                    "/home/ada/.local/share/tilo/tilolang-processes/workspace/.pages".to_owned(),
+                    runtime_portal::process_link::STORAGE_FD.to_string(),
                     STORAGE_MOUNT.to_owned()
                 )]
             );

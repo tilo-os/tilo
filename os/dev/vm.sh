@@ -540,6 +540,7 @@ GUEST_TESTS=(
   "os/tests/h264-boot-check.py h264-boot-check.py"
   "os/tests/input-hotplug-check.sh input-hotplug-check.sh"
   "os/tests/installed-admin-actions.sh installed-admin-actions.sh"
+  "os/tests/booted_app_host.sh booted-app-host.sh"
   "os/tests/native_atspi_smoke.sh native-atspi-smoke.sh"
   "os/tests/projection-boot-check.sh projection-boot-check.sh"
   "os/tests/live-update-check.sh live-update-check.sh"

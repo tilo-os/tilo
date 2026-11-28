@@ -278,6 +278,11 @@ pub struct LaunchOptions {
     /// device's app host starts runs as an account of its own, with no route to the daemon's
     /// sockets, so the launch connects none of these by path.
     pub handed_services: Vec<String>,
+    /// The directories a capture writes into, in the order their descriptors come with its
+    /// release, ahead of every other link: the device that started the launch opened each, and
+    /// the sandbox binds each from its fd, since a launch started as another account cannot
+    /// reach the path.
+    pub capture_writes: Vec<PathBuf>,
     /// What the person gave this app a choice on, bound into its sandbox at the reference each was
     /// answered with: exactly these, read and written as each choice allows, and nothing else.
     pub granted: Vec<GrantedPath>,
@@ -341,6 +346,7 @@ impl Default for LaunchOptions {
             tilolang_origin_reader: false,
             tilolang_joined: None,
             handed_services: Vec::new(),
+            capture_writes: Vec::new(),
             granted: Vec::new(),
             apps_store: None,
         }
@@ -1701,6 +1707,86 @@ fn pop_entry(argv: &mut Vec<String>) -> Result<String, LaunchError> {
     argv.pop().ok_or(LaunchError::ArgvInvariant)
 }
 
+/// The directories a capture writes into, taken from its release: one descriptor per directory
+/// its command names, in that order, held until the sandbox it is bound in has started.
+#[cfg(target_os = "linux")]
+fn take_capture_writes(
+    opts: &LaunchOptions,
+) -> Result<Vec<(std::os::fd::OwnedFd, PathBuf)>, LaunchError> {
+    let mut taken = Vec::with_capacity(opts.capture_writes.len());
+    for dir in &opts.capture_writes {
+        let Some(fd) = crate::launch_hold::take_window_link() else {
+            return Err(LaunchError::InvalidServiceLaunch(format!(
+                "the capture writes into {}, but its release handed no descriptor for it",
+                dir.display()
+            )));
+        };
+        // Received close-on-exec: `bwrap` names it by number, so it must survive the exec into
+        // `bwrap`, which closes it again before the app runs.
+        rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::empty()).map_err(std::io::Error::from)?;
+        taken.push((fd, dir.clone()));
+    }
+    Ok(taken)
+}
+
+/// Bind each directory a capture writes into from the descriptor its device opened it on.
+#[cfg(target_os = "linux")]
+fn splice_capture_writes(
+    argv: &mut Vec<String>,
+    captures: &[(std::os::fd::OwnedFd, PathBuf)],
+) -> Result<(), LaunchError> {
+    use std::os::fd::AsRawFd as _;
+    if captures.is_empty() {
+        return Ok(());
+    }
+    let entry = pop_entry(argv)?;
+    for (fd, dir) in captures {
+        argv.push("--bind-fd".to_string());
+        argv.push(fd.as_raw_fd().to_string());
+        argv.push(dir.display().to_string());
+    }
+    argv.push(entry);
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod capture_write_tests {
+    use super::*;
+
+    /// A capture's directories are bound from the descriptors the device opened them on, before
+    /// the entrypoint token, so `bwrap` still reads its last argument as the program.
+    #[test]
+    fn a_captures_directories_are_bound_from_their_descriptors() {
+        use std::os::fd::{AsRawFd as _, OwnedFd};
+        let (first, _first_end) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (second, _second_end) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (first_at, second_at) = (first.as_raw_fd(), second.as_raw_fd());
+        let captures = [
+            (OwnedFd::from(first), PathBuf::from("/home/ada/shots")),
+            (OwnedFd::from(second), PathBuf::from("/home/ada/reports")),
+        ];
+        let mut argv = vec!["--unshare-all".to_owned(), "/app/bin/take".to_owned()];
+        splice_capture_writes(&mut argv, &captures).unwrap();
+        assert_eq!(
+            argv,
+            [
+                "--unshare-all".to_owned(),
+                "--bind-fd".to_owned(),
+                first_at.to_string(),
+                "/home/ada/shots".to_owned(),
+                "--bind-fd".to_owned(),
+                second_at.to_string(),
+                "/home/ada/reports".to_owned(),
+                "/app/bin/take".to_owned(),
+            ]
+        );
+        // Nothing named, nothing bound: the entrypoint stays the last argument.
+        let mut plain = vec!["--unshare-all".to_owned(), "/app/bin/take".to_owned()];
+        splice_capture_writes(&mut plain, &[]).unwrap();
+        assert_eq!(plain, ["--unshare-all", "/app/bin/take"]);
+    }
+}
+
 /// Splice in the `TILO_CLI_COMMAND` setenv before the trailing entrypoint token so bwrap still parses
 /// it as a flag.
 fn splice_cli_setenv(
@@ -3013,6 +3099,11 @@ pub(crate) fn launch_with_context(
 
     // The user's capability decision.
     let mut capabilities = resolve_capabilities(manifest, opts);
+    // A capture's writable directories ride the launch's hold as directory fds, right after the
+    // services the daemon made for it and ahead of its origin and joined connections: the device
+    // that started it opened each, since the path is one this launch's account may not reach.
+    #[cfg(target_os = "linux")]
+    let captures;
 
     // Host preflight precedes connected service ownership.
     let seccomp_fds = stage_seccomp(
@@ -3083,6 +3174,10 @@ pub(crate) fn launch_with_context(
         // A connector holds none of the app's data: it gets no collaboration connection (the
         // instances in the app's tilolang process have the app's own).
         let handed = crate::services::Handed::take(&opts.handed_services)?;
+        #[cfg(target_os = "linux")]
+        {
+            captures = take_capture_writes(opts)?;
+        }
         let mut services = manifest.sandbox.services.clone();
         if opts.tilolang_connector.is_some() {
             services.remove(crate::services::COLLAB_SERVICE);
@@ -3253,6 +3348,8 @@ pub(crate) fn launch_with_context(
         dbus_plan.as_ref(),
         &capabilities,
     )?;
+    #[cfg(target_os = "linux")]
+    splice_capture_writes(&mut argv, &captures)?;
     let latency_sensitive = is_native_game_launch(manifest, opts);
     splice_cli_setenv(&mut argv, extra_setenv)?;
     if binds
@@ -3549,6 +3646,7 @@ mod apps_store_tests {
         let meta = root.join("pkgs").join(format!("{HEX}.pkg"));
         std::fs::create_dir_all(&payload).unwrap();
         std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(meta.join("manifest.toml"), "").unwrap();
         std::fs::write(
             package_store::layout::Layout::new(root).registry(),
             format!(

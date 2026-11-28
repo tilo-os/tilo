@@ -276,9 +276,11 @@ impl Apps {
         // A daemon of the device's own account never runs an app as that account: the app host
         // starts what no person's session starts for it.
         #[cfg(target_os = "linux")]
-        if apps.executor == executor::Executor::Seat {
-            apps.app_host = Some(PathBuf::from(runtime_portal::app_host::SOCKET));
-        }
+        let apps = if apps.executor == executor::Executor::Seat {
+            apps.hosting_connections_at(PathBuf::from(runtime_portal::app_host::SOCKET))
+        } else {
+            apps
+        };
         #[cfg(any(target_os = "macos", windows))]
         if let Some(catalog) = apps.catalog.as_ref() {
             carried::install_carried_runtimes(catalog);
@@ -377,10 +379,12 @@ impl Apps {
         matches!(self.executor, executor::Executor::Local)
     }
 
-    /// Have the app host listening at `socket` start every held connection, as the computer's own
-    /// daemon on Tilo OS does.
-    #[cfg(all(test, target_os = "linux"))]
+    /// Have the app host listening at `socket` start every launch and process this daemon starts
+    /// with no person's session (a held connection, a capture, a tilolang process), as
+    /// `tilo-app`: a daemon that runs as the device's own account runs none of an app's code.
+    #[cfg(target_os = "linux")]
     pub(crate) fn hosting_connections_at(mut self, socket: PathBuf) -> Self {
+        self.instances.hosting_connections_at(socket.clone());
         self.app_host = Some(socket);
         self
     }
@@ -2114,6 +2118,11 @@ pub struct Launch {
     /// the device made none for. A hosted window has none: its host reaches the connector.
     #[cfg(target_os = "linux")]
     origin_reader: Option<std::os::fd::OwnedFd>,
+    /// A capture's writable directories, opened by the daemon and released with it before
+    /// anything else: a launch started as another account binds each from its fd, since it
+    /// cannot reach the path. Empty for any other launch.
+    #[cfg(target_os = "linux")]
+    captures: Vec<std::os::fd::OwnedFd>,
     /// A capture's instance's collaboration and identity connections, released after the origin
     /// connection; empty for any other launch.
     #[cfg(target_os = "linux")]
@@ -2176,15 +2185,13 @@ impl Launch {
         #[cfg(target_os = "linux")]
         if let Some(hold) = self.registration.take() {
             // A process running the app's instance here is handed the connection to its origin's
-            // connector with the release; a capture's joined instance's connections follow, in the
-            // order the launcher takes them.
-            let links: Vec<std::os::fd::OwnedFd> = self
-                .window_link
-                .take()
-                .into_iter()
-                .chain(self.origin_reader.take())
-                .chain(std::mem::take(&mut self.joined))
-                .collect();
+            // connector with the release; a capture's writable directories come first, then the
+            // window link and a capture's joined instance's connections, in the order the
+            // launcher takes them.
+            let mut links: Vec<std::os::fd::OwnedFd> = std::mem::take(&mut self.captures);
+            links.extend(self.window_link.take());
+            links.extend(self.origin_reader.take());
+            links.extend(std::mem::take(&mut self.joined));
             let links: Vec<_> = links.iter().map(std::os::fd::AsFd::as_fd).collect();
             return hold.release_with_links(&links);
         }
@@ -2196,18 +2203,14 @@ impl Launch {
         } = &mut self.child
             && !*released
         {
-            // A held connection is handed no connection of a window's or a capture's.
-            if !self.joined.is_empty() {
-                return Err(std::io::Error::other(
-                    "the app host hands a launch no joined instance's connections",
-                ));
-            }
             *released = true;
-            let origin = self.origin_reader.take();
-            return hosted.release(
-                handing.take(),
-                origin.as_ref().map(std::os::fd::AsFd::as_fd),
-            );
+            // A capture's directories come first, then the connections a capture's instance
+            // holds: a held connection is handed neither.
+            let mut links: Vec<std::os::fd::OwnedFd> = std::mem::take(&mut self.captures);
+            links.extend(self.origin_reader.take());
+            links.extend(std::mem::take(&mut self.joined));
+            let links: Vec<_> = links.iter().map(std::os::fd::AsFd::as_fd).collect();
+            return hosted.release(handing.take(), links);
         }
         Ok(())
     }
@@ -2425,7 +2428,8 @@ impl Default for Launched {
 
 /// A process the daemon started for a tilolang app, and the workspace it runs in.
 struct StartedRecord {
-    start_time: u64,
+    /// Which process the record is, while it runs.
+    process: Pinned,
     app: String,
     workspace: String,
     /// The tilolang process that runs the app's own instances alone.
@@ -2457,8 +2461,12 @@ struct LaunchRecord {
 enum Pinned {
     /// The process's start time, as the kernel says it: one this daemon can read.
     Started(u64),
-    /// A pidfd of the process, which the app host started as an account of its own: its start
-    /// time is not this daemon's to read, and the pidfd says whether it still runs. Stopped through
+    /// A pidfd of a process the app host started as an account of its own: its start time is not
+    /// this daemon's to read (`ProtectProc=invisible` keeps its `/proc` to its own account), and
+    /// the pidfd says whether it still runs.
+    #[cfg(target_os = "linux")]
+    Pidfd(Arc<std::os::fd::OwnedFd>),
+    /// A pidfd of a launch, which the app host started as an account of its own. Stopped through
     /// its host.
     #[cfg(target_os = "linux")]
     Hosted {
@@ -2473,7 +2481,9 @@ impl Pinned {
         match self {
             Self::Started(start) => process_start_time(pid) == Some(*start),
             #[cfg(target_os = "linux")]
-            Self::Hosted { process, .. } => runtime_portal::app_host::runs(process),
+            Self::Pidfd(process) | Self::Hosted { process, .. } => {
+                runtime_portal::app_host::runs(process)
+            }
         }
     }
 
@@ -2482,7 +2492,7 @@ impl Pinned {
         match self {
             Self::Started(start) => Some(*start),
             #[cfg(target_os = "linux")]
-            Self::Hosted { .. } => None,
+            Self::Pidfd(_) | Self::Hosted { .. } => None,
         }
     }
 }
@@ -2766,13 +2776,13 @@ impl Launched {
             return Err(format!("process {pid} is already an app's here"));
         }
         let record = StartedRecord {
-            start_time: started,
+            process: Pinned::Started(started),
             app: app.to_owned(),
             workspace: workspace.to_owned(),
             own: false,
         };
         let mut started_here = self.1.lock_recover();
-        started_here.retain(|pid, record| process_start_time(*pid) == Some(record.start_time));
+        started_here.retain(|pid, record| record.process.is(*pid));
         started_here.insert(pid, record);
         drop(started_here);
         Ok(())
@@ -2782,16 +2792,34 @@ impl Launched {
         let Some(start_time) = process_start_time(pid) else {
             return false;
         };
+        self.insert_start(pid, Pinned::Started(start_time), app, workspace, own);
+        true
+    }
+
+    /// [`Self::record_started`] by the pidfd of a process the app host started, as an account of
+    /// its own: its `/proc` is not this daemon's to read, so the pidfd is what says it still runs.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn record_started_at_pidfd(
+        &self,
+        pid: u32,
+        process: Arc<std::os::fd::OwnedFd>,
+        app: &str,
+        workspace: &str,
+        own: bool,
+    ) {
+        self.insert_start(pid, Pinned::Pidfd(process), app, workspace, own);
+    }
+
+    fn insert_start(&self, pid: u32, process: Pinned, app: &str, workspace: &str, own: bool) {
         self.1.lock_recover().insert(
             pid,
             StartedRecord {
-                start_time,
+                process,
                 app: app.to_owned(),
                 workspace: workspace.to_owned(),
                 own,
             },
         );
-        true
     }
 
     /// What process `pid` is, while it is still that process: one this runtime launched in the
@@ -2843,11 +2871,11 @@ impl Launched {
         None
     }
 
-    /// What `pid` exactly is, recorded here, while its start time still matches the record.
+    /// What `pid` exactly is, recorded here, while its process still runs.
     fn recorded(&self, pid: u32) -> Option<ProcessOf> {
         let started = self.1.lock_recover().get(&pid).map(|record| {
             (
-                record.start_time,
+                record.process.is(pid),
                 ProcessOf::Started {
                     app: record.app.clone(),
                     workspace: record.workspace.clone(),
@@ -2855,8 +2883,8 @@ impl Launched {
                 },
             )
         });
-        if let Some((start_time, process)) = started {
-            return (process_start_time(pid) == Some(start_time)).then_some(process);
+        if let Some((still, process)) = started {
+            return still.then_some(process);
         }
         self.0.lock_recover().get(&pid).and_then(|record| {
             record.process.is(pid).then(|| ProcessOf::Launched {

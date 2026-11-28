@@ -20,8 +20,8 @@
 #            os/tests/session-context-check.sh, os/tests/input-hotplug-check.sh,
 #            os/tests/installed-admin-actions.sh, os/tests/installed_atspi_apps.sh,
 #            os/tests/native_atspi_smoke.sh, os/tests/recovery-boot-check.sh,
-#            os/tests/booted_app_store.sh, os/tests/booted_app_update.sh and
-#            os/tests/booted_flatpak_lifecycle.sh
+#            os/tests/booted_app_store.sh, os/tests/booted_app_update.sh,
+#            os/tests/booted_flatpak_lifecycle.sh and os/tests/booted_app_host.sh
 #   splash   the boot splash on a panel larger than the firmware's mode (os/dev/check-boot-splash.py)
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
