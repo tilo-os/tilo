@@ -1084,6 +1084,17 @@ impl Person {
         }
     }
 
+    /// A computer of the person's called `label` that nobody let in yet: it enters by a ticket
+    /// it is handed, at its own start ([`Device::env`]) or by its person's login.
+    pub fn computer(&self, label: &str) -> Device {
+        Device::at(
+            &self.name,
+            label,
+            Arc::new(device_home()),
+            unsigned_cert(self.public),
+        )
+    }
+
     /// The configuration home of the device that made the person.
     pub fn config_home(&self) -> PathBuf {
         self.founder.path().join("config")
@@ -1648,6 +1659,28 @@ fn copy_machine(from: &Path, to: &Path) {
     }
 }
 
+/// The answer on the card a device add asks: the action's own name, as the card draws the button
+/// that confirms it.
+const ADD_DEVICE: &str = "Add a device";
+
+/// A step waiting for the card a device add draws, and what its session shows when the card never
+/// comes.
+struct Adding<'a> {
+    label: &'a str,
+    said: &'a dyn Fn() -> String,
+}
+
+impl std::fmt::Display for Adding<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}'s card with {ADD_DEVICE:?} to answer it\n\n{}",
+            self.label,
+            (self.said)()
+        )
+    }
+}
+
 /// One device of one person on this machine: its daemon, and the session that daemon started.
 pub struct Device {
     /// The person whose device this is.
@@ -1862,6 +1895,121 @@ impl Device {
     /// certificate the root signed for it.
     pub fn identity(&self) -> IdentityPaths {
         IdentityPaths::under(self.home.path().join("identity"))
+    }
+
+    /// `tilo` on this device, as its person types it in a terminal there: a program of theirs,
+    /// which reads none of the daemon's own server line or credential.
+    pub fn tilo(&self, args: &[&str]) -> Command {
+        let mut tilo = Command::new(tilo_test_env::sibling_binary("tilo-cli", "tilo"));
+        self.device_env(&mut tilo, &self.logs_dir());
+        tilo.args(args)
+            .env_remove("TILO_SERVER_CONFIG")
+            .env_remove("CREDENTIALS_DIRECTORY")
+            .stdin(Stdio::null());
+        tilo
+    }
+
+    /// `tilo device add --no-wait --server` here, with `extra` beside it (`--json`, say), as its
+    /// person types it: the ticket it prints. The call is asked, so the command says where it
+    /// waits, their session draws the card, and they press the answer that stands there — at the
+    /// place it is drawn until a tilolang control publishes the action it runs
+    /// (`ui::window_targets::WindowTarget::identity`), when the press becomes that action's.
+    pub fn add_device(&self, extra: &[&str], within: Duration) -> String {
+        let mut args = vec!["device", "add", "--no-wait", "--server"];
+        args.extend_from_slice(extra);
+        let mut add = self
+            .tilo(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn_locked()
+            .expect("tilo runs on the person's computer");
+        // What its session shows when the card never comes: every control it lists, and where its
+        // link to the daemon stands.
+        let said = || {
+            let listed = self.ask(&json!({ "op": "list_targets" }));
+            let names: Vec<String> = listed["targets"]
+                .as_array()
+                .map(|targets| {
+                    targets
+                        .iter()
+                        .map(|control| {
+                            format!(
+                                "{} [{}]",
+                                control["name"].as_str().unwrap_or_default(),
+                                control["identity"].as_str().unwrap_or_default()
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            format!(
+                "its session lists {names:?}\nits link to the daemon: {}\n\n{}",
+                self.ask(&json!({ "op": "daemon_link" })),
+                self.warnings()
+            )
+        };
+        // The answer is the button the card draws, never the line of words above it that says the
+        // same.
+        let (x, y, w, h) = tilo_test_env::wait_for_within(
+            Adding {
+                label: &self.label,
+                said: &said,
+            },
+            within,
+            || {
+                self.ask(&json!({"op": "list_targets", "names": [ADD_DEVICE]}))["targets"]
+                    .as_array()?
+                    .iter()
+                    .find_map(|control| {
+                        let place = (
+                            control["rect"][0].as_f64()?,
+                            control["rect"][1].as_f64()?,
+                            control["rect"][2].as_f64()?,
+                            control["rect"][3].as_f64()?,
+                        );
+                        (place.3 >= 24.0).then_some(place)
+                    })
+            },
+        );
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        let _ = self.ask(&json!({"op": "pointer_move", "x": x, "y": y}));
+        let pressed = self.ask(&json!({"op": "click_at", "x": x, "y": y}));
+        assert!(
+            pressed.get("err").is_none(),
+            "{} presses the card's answer at {x},{y}: {pressed}",
+            self.label
+        );
+        let until = Instant::now() + within;
+        while add.try_wait().expect("tilo answers").is_none() {
+            assert!(
+                Instant::now() < until,
+                "{}'s `tilo device add` answers its ticket within {within:?}",
+                self.label
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let output = add.wait_with_output().expect("tilo ends");
+        let printed = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            output.status.success(),
+            "`tilo device add` issues the ticket once the person answers the card: {printed}\n{}",
+            self.warnings()
+        );
+        // Where it said it waited while the person decided: its own workspace's record.
+        let Some((_, record)) = printed.split_once("it waits in ") else {
+            panic!(
+                "{}'s `tilo device add` says where it waits for the person's yes (`it waits in \
+                 <workspace>/<record>`): {printed}",
+                self.label
+            );
+        };
+        let record = record.trim().trim_end_matches('.');
+        assert!(
+            record.starts_with(&format!("{}/", self.daemon_workspace())),
+            "{}: the record it waits in is the person's own workspace: {record}",
+            self.label
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
     /// Where this device's session and its apps log.

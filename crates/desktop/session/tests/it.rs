@@ -223,6 +223,8 @@ mod people_between_devices;
 mod people_cards;
 #[path = "people_kept.rs"]
 mod people_kept;
+#[path = "person_gains_a_server.rs"]
+mod person_gains_a_server;
 #[path = "person_workspace.rs"]
 mod person_workspace;
 #[path = "placed_apps.rs"]
