@@ -37,7 +37,7 @@ use super::{
 use crate::service_authority::ServiceOperation;
 use crate::workspaces::authority::WorkspaceOp;
 use crate::workspaces::blocked::Blocked;
-use crate::workspaces::collaboration::InvitedAt;
+use crate::workspaces::collaboration::{InvitedAt, Issuing};
 use crate::workspaces::providers::Answered;
 use crate::workspaces::{IssueInvitationRequest, WorkspaceSummary, Workspaces};
 use tilo_peer_state::join::TransportHint;
@@ -1707,9 +1707,8 @@ impl Workspaces {
                 .issue_from(
                     &summary.workspace,
                     &self.inner.host.cert,
-                    terms,
-                    false,
-                    None,
+                    (terms, false),
+                    Issuing::Alone,
                     at,
                 )
                 .await

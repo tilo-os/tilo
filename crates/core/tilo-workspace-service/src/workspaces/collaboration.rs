@@ -16,6 +16,7 @@ use tilo_peer_state::join_log::{Administered, Listed, Signer};
 pub use tilo_peer_state::join_log::{JoinError as CollaborationError, Redeeming};
 use tilo_server_protocol::workspaces::{
     CancelInvitationRequest, IssueInvitationRequest, IssuedInvitation, PendingInvitation,
+    PreAdmission,
 };
 use tilo_user_identity::DeviceCert;
 
@@ -231,6 +232,17 @@ fn random<const N: usize>() -> Result<[u8; N], CollaborationError> {
     Ok(bytes)
 }
 
+/// What an invitation is issued with, besides its terms.
+pub(super) enum Issuing {
+    /// Nothing more.
+    Alone,
+    /// The wait-list entry it answers: the entry records it, so what it mails carries this link,
+    /// and it leaves the list once someone joins with it.
+    WaitListed([u8; 32]),
+    /// The owner's pre-admission, recorded with it: anyone holding its token may redeem it.
+    PreAdmitted(PreAdmission),
+}
+
 /// Where an invitation says its workspace answers the one who redeems it.
 pub(super) enum InvitedAt {
     /// This device, at its address.
@@ -269,28 +281,24 @@ impl Workspaces {
         self.issue_from(
             workspace,
             administrator,
-            request,
-            makes_administrator,
-            None,
+            (request, makes_administrator),
+            Issuing::Alone,
             InvitedAt::Here(self.invitation_addr().await),
         )
         .await
     }
 
-    /// [`Self::issue_as`] of an invitation issued for the wait-list entry `wait_list_entry`, where
-    /// one is named: the entry records the invitation, so what it mails carries this link, and it
-    /// leaves the list once someone joins with it.
+    /// [`Self::issue_as`] of an invitation issued `with` more ([`Issuing`]).
     pub(super) async fn issue_from(
         &self,
         workspace: &str,
         administrator: &DeviceCert,
-        mut request: IssueInvitationRequest,
-        makes_administrator: bool,
-        wait_list_entry: Option<[u8; 32]>,
+        (mut request, makes_administrator): (IssueInvitationRequest, bool),
+        with: Issuing,
         at: InvitedAt,
     ) -> Result<IssuedInvitation, CollaborationError> {
         let now = tilo_clock::unix_now_ns();
-        let issued = {
+        let (issued, pre_admitted) = {
             let hosted = self.workspace(workspace).await?;
             let mut hosted = hosted.lock().await;
             self.authorize(
@@ -303,15 +311,24 @@ impl Workspaces {
             // (an API key, the command line) invites under the name the
             // workspace already shows for them, so the person it reaches
             // sees who asked them in, not "someone".
-            if request.inviter_name.is_none() {
+            // A wait-list or pre-admitted invitation names its issuer only when asked to.
+            if request.inviter_name.is_none() && matches!(with, Issuing::Alone) {
                 request.inviter_name = self.member_name(&hosted, administrator);
             }
-            if let Some(entry) = wait_list_entry
-                && !hosted.wait_list.has(entry, now)
-            {
-                return Err(CollaborationError::new(
-                    "that address is no longer on the wait list",
-                ));
+            match &with {
+                Issuing::WaitListed(entry) if !hosted.wait_list.has(*entry, now) => {
+                    return Err(CollaborationError::new(
+                        "that address is no longer on the wait list",
+                    ));
+                }
+                Issuing::PreAdmitted(grant)
+                    if grant.owner_user_public_key != hosted.peer().owner() =>
+                {
+                    return Err(CollaborationError::new(
+                        "only the workspace's owner pre-admits people",
+                    ));
+                }
+                _ => {}
             }
             let transport = match at {
                 InvitedAt::Here(address) => self.invitation_hint(&hosted, &address)?,
@@ -324,15 +341,30 @@ impl Workspaces {
                 vec![transport],
                 now,
             )?;
-            if let Some(entry) = wait_list_entry {
-                hosted
-                    .wait_list
-                    .invited(entry, issued.invite_id, now)
-                    .map_err(CollaborationError::new)?;
+            let pre_admitted = matches!(with, Issuing::PreAdmitted(_));
+            match with {
+                Issuing::Alone => {}
+                Issuing::WaitListed(entry) => {
+                    hosted
+                        .wait_list
+                        .invited(entry, issued.invite_id, now)
+                        .map_err(CollaborationError::new)?;
+                }
+                Issuing::PreAdmitted(grant) => {
+                    hosted.admissions.record(
+                        issued.invite_id,
+                        grant,
+                        now,
+                        self.inner.host.max_pre_admissions,
+                    )?;
+                }
             }
-            issued
+            drop(hosted);
+            (issued, pre_admitted)
         };
-        self.written(workspace, false).await?;
+        // The invitation and its grant are written with whatever else the workspace staged
+        // meanwhile: a crowd's pre-admissions took the workspace for two whole writes each.
+        self.written(workspace, pre_admitted).await?;
         Ok(issued)
     }
 

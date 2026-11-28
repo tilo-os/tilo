@@ -27,7 +27,7 @@ use tilo_user_identity::DeviceCert;
 
 use super::admitting::Admitting;
 use super::authority::WorkspaceOp;
-use super::collaboration::{SignedAsk, Signing, carried};
+use super::collaboration::{InvitedAt, Issuing, SignedAsk, Signing, carried};
 use super::hosts::holders_of;
 use super::{
     CancelInvitationRequest, CollaborationError, HostedWorkspace, IssueInvitationRequest,
@@ -647,52 +647,25 @@ impl Workspaces {
             recipient_user_public_key,
             inviter_name,
         } = request;
-        let now = tilo_clock::unix_now_ns();
         grant.verify()?;
-        let identity = grant.workspace.clone();
-        let address = self.invitation_addr().await;
-        let issued = {
-            let workspace = self.workspace(&identity).await?;
-            let mut workspace = workspace.lock().await;
-            self.authorize(
-                device,
-                Some(&workspace),
-                WorkspaceOp::Admit(grant.role),
-                now,
-            )?;
-            if grant.owner_user_public_key != workspace.peer().owner() {
-                return Err(CollaborationError::new(
-                    "only the workspace's owner pre-admits people",
-                ));
-            }
-            let issued = self.stage_issue(
-                &mut workspace,
-                device,
-                IssueInvitationRequest {
-                    request_id,
-                    role: grant.role,
-                    recipient_user_public_key,
-                    invitee_name: None,
-                    expires_at_ns: grant.expires_at_ns,
-                    inviter_name,
-                },
-                false,
-                &address,
-                now,
-            )?;
-            workspace.admissions.record(
-                issued.invite_id,
-                grant,
-                now,
-                self.inner.host.max_pre_admissions,
-            )?;
-            issued
+        let workspace = grant.workspace.clone();
+        let request = IssueInvitationRequest {
+            request_id,
+            role: grant.role,
+            recipient_user_public_key,
+            invitee_name: None,
+            expires_at_ns: grant.expires_at_ns,
+            inviter_name,
         };
-        // The invitation and its grant are written with whatever else the
-        // workspace staged meanwhile: a crowd's pre-admissions took the workspace for
-        // two whole writes each, one after another.
-        self.written(&identity, true).await?;
-        Ok(issued)
+        let at = InvitedAt::Here(self.invitation_addr().await);
+        self.issue_from(
+            &workspace,
+            device,
+            (request, false),
+            Issuing::PreAdmitted(grant),
+            at,
+        )
+        .await
     }
 
     async fn page_create(
@@ -804,37 +777,10 @@ impl Workspaces {
         administrator: bool,
         wait_list_entry: Option<[u8; 32]>,
     ) -> Result<IssuedInvitation, CollaborationError> {
-        let Some(entry) = wait_list_entry else {
-            return self
-                .issue_as(workspace, device, request, administrator)
-                .await;
-        };
-        let now = tilo_clock::unix_now_ns();
-        let address = self.invitation_addr().await;
-        let issued = {
-            let hosted = self.workspace(workspace).await?;
-            let mut hosted = hosted.lock().await;
-            self.authorize(
-                device,
-                Some(&hosted),
-                WorkspaceOp::admit(request.role, administrator),
-                now,
-            )?;
-            if !hosted.wait_list.has(entry, now) {
-                return Err(CollaborationError::new(
-                    "that address is no longer on the wait list",
-                ));
-            }
-            let issued =
-                self.stage_issue(&mut hosted, device, request, administrator, &address, now)?;
-            hosted
-                .wait_list
-                .invited(entry, issued.invite_id, now)
-                .map_err(CollaborationError::new)?;
-            issued
-        };
-        self.written(workspace, false).await?;
-        Ok(issued)
+        let with = wait_list_entry.map_or(Issuing::Alone, Issuing::WaitListed);
+        let at = InvitedAt::Here(self.invitation_addr().await);
+        self.issue_from(workspace, device, (request, administrator), with, at)
+            .await
     }
 
     async fn page_workspace(
