@@ -403,6 +403,26 @@ mod tests {
         drop(first);
         let again = reopened(&accounts, &session).expect("the account opens again");
         assert_eq!(again.url, "https://app.slack.com/");
+        // The account's cookie lasts only the browser session, and still the engine, stopped and
+        // started again on the profile, reads it back: an account window stays signed in across
+        // a Browser restart.
+        let engine = again
+            .held
+            .downcast_ref::<Held>()
+            .and_then(|held| held.0.as_ref())
+            .map(|(engine, _)| engine.clone())
+            .expect("the window holds the account's engine");
+        let (bell, rung) = mpsc::channel();
+        session_engine::Engine::attach_waker(
+            &engine,
+            Arc::new(move || bell.send(()).unwrap_or_default()),
+        );
+        session_engine::Engine::verify(&engine, session.clone()).unwrap();
+        assert!(
+            answer(&engine, 2, &rung).is_some_and(|reply| whole(&reply, &session, (1, 0))),
+            "the session-only cookie is still there after the engine started again"
+        );
+        drop(engine);
         drop(again);
 
         let mut ran_out = slack("made-up-slack-cookie");
