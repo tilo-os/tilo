@@ -1747,27 +1747,35 @@ impl Workspaces {
                 (std::slice::from_ref(write), None),
             )
             .await?;
-        if !still_live(hosted) {
-            return Err("the resource writer is no longer authorized".into());
+        let kept = if still_live(hosted) {
+            match Self::resource_write_messages(
+                hosted.workspace_id(),
+                device.device(),
+                app,
+                write,
+                &envelope,
+            ) {
+                Ok(messages) => {
+                    self.keep_resource_write(
+                        hosted,
+                        device,
+                        app,
+                        (std::slice::from_ref(write), true),
+                        &messages,
+                        true,
+                        true,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            Err("the resource writer is no longer authorized".to_owned())
+        };
+        if kept.is_err() {
+            self.unnumber_envelopes((hosted.workspace_id(), app, document, author), &envelope);
         }
-        let messages = Self::resource_write_messages(
-            hosted.workspace_id(),
-            device.device(),
-            app,
-            write,
-            &envelope,
-        )?;
-        self.keep_resource_write(
-            hosted,
-            device,
-            app,
-            (std::slice::from_ref(write), true),
-            &messages,
-            true,
-            true,
-        )
-        .await
-        .map_err(Unkept::Refused)
+        kept.map_err(Unkept::Refused)
     }
 
     async fn admit_resource_write(
@@ -1781,7 +1789,6 @@ impl Workspaces {
             Option<&collab_types::WorkspaceCommit>,
         ),
     ) -> Result<Vec<collab_types::SignedOp>, Unkept> {
-        use neighbour_wire::NeighbourMsg;
         let write = writes.first().ok_or("a resource write writes no change")?;
         let document = &write.doc;
         let author = device.device();
@@ -1790,12 +1797,39 @@ impl Workspaces {
         let mut envelopes = hosted
             .draft_resource_document(candidate, device, app, writes, action)
             .await?;
-        self.number_envelopes(
-            candidate,
-            (hosted.workspace_id(), app, document, author),
-            &*device.signer,
-            &mut envelopes,
-        )?;
+        let line = (hosted.workspace_id(), app, document.as_str(), author);
+        self.number_envelopes(candidate, line, &*device.signer, &mut envelopes)?;
+        let numbered = envelopes.clone();
+        let admitted = self
+            .admit_numbered(
+                hosted,
+                candidate,
+                (app, author, now),
+                (writes, action),
+                envelopes,
+            )
+            .await;
+        if admitted.is_err() {
+            self.unnumber_envelopes(line, &numbered);
+        }
+        admitted
+    }
+
+    /// [`Self::admit_resource_write`] of `writes`, drafted and numbered as `envelopes`.
+    async fn admit_numbered(
+        &self,
+        hosted: &HostedWorkspace,
+        candidate: &mut tilo_peer_state::StatePeer,
+        (app, author, now): (&str, [u8; 32], web_time::SystemTime),
+        (writes, action): (
+            &[tilo_resource_store::Written],
+            Option<&collab_types::WorkspaceCommit>,
+        ),
+        envelopes: Vec<collab_types::SignedOp>,
+    ) -> Result<Vec<collab_types::SignedOp>, Unkept> {
+        use neighbour_wire::NeighbourMsg;
+        let write = writes.first().ok_or("a resource write writes no change")?;
+        let document = &write.doc;
         let named = (collab_types::is_store_document(document)
             && write.readers != collab_types::EVERY_MEMBER)
             .then_some(write.readers.as_str());
@@ -2899,16 +2933,24 @@ impl Workspaces {
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
         let mut requests = Vec::with_capacity(batches.len());
         for batch in &batches {
-            requests.push(
-                self.admit_resource_write(
+            let admitted = self
+                .admit_resource_write(
                     &hosted,
                     &mut candidate,
                     &device,
                     &app,
                     (batch, action.as_ref()),
                 )
-                .await?,
-            );
+                .await;
+            match admitted {
+                Ok(envelopes) => requests.push(envelopes),
+                // The action is kept whole or not at all: what its other documents drafted is
+                // dropped with it, and their numbers handed back.
+                Err(unkept) => {
+                    self.unnumber_unkept(&hosted, device.device(), &app, (&batches, &requests));
+                    return Err(unkept);
+                }
+            }
         }
 
         // A member copy keeps the write here whether or not the device serving it is reached: it
@@ -2995,19 +3037,30 @@ impl Workspaces {
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
         let mut messages = Vec::with_capacity(requests.len());
         for (batch, envelopes) in batches.iter().zip(requests) {
-            let write = batch.first().ok_or("a resource write writes no change")?;
-            messages.push(Self::resource_write_messages(
-                hosted.workspace_id(),
-                author,
-                app,
-                write,
-                envelopes,
-            )?);
+            let framed = batch
+                .first()
+                .ok_or_else(|| "a resource write writes no change".to_owned())
+                .and_then(|write| {
+                    Self::resource_write_messages(
+                        hosted.workspace_id(),
+                        author,
+                        app,
+                        write,
+                        envelopes,
+                    )
+                });
+            match framed {
+                Ok(framed) => messages.push(framed),
+                Err(error) => {
+                    self.unnumber_unkept(hosted, author, app, (&batches, requests));
+                    return Err(error);
+                }
+            }
         }
         hosted.resources.batch();
         let mut kept: Vec<neighbour_wire::NeighbourMsg> = Vec::new();
         let mut taken = Ok(());
-        for (batch, messages) in batches.iter().zip(&messages) {
+        for (at, (batch, messages)) in batches.iter().zip(&messages).enumerate() {
             taken = self
                 .take_resource_write(
                     hosted,
@@ -3023,6 +3076,17 @@ impl Workspaces {
                 )
                 .await;
             if taken.is_err() {
+                // The documents kept before the refused one keep their numbers: from it on,
+                // nothing was kept.
+                self.unnumber_unkept(
+                    hosted,
+                    author,
+                    app,
+                    (
+                        batches.get(at..).unwrap_or_default(),
+                        requests.get(at..).unwrap_or_default(),
+                    ),
+                );
                 break;
             }
             kept.extend(messages.iter().cloned());
@@ -3044,6 +3108,28 @@ impl Workspaces {
             tracing::warn!(workspace = %hosted.workspace(), %error, "hosted workspace did not compact a sealed record");
         }
         Ok(collab_types::store::wire::Reply::Written)
+    }
+
+    /// Hand back the numbers of `requests`, the drafted writes of `batches` (one document's
+    /// writes each) that `author` drops before keeping them ([`Self::unnumber_envelopes`]).
+    fn unnumber_unkept(
+        &self,
+        hosted: &HostedWorkspace,
+        author: [u8; 32],
+        app: &str,
+        (batches, requests): (
+            &[&[tilo_resource_store::Written]],
+            &[Vec<collab_types::SignedOp>],
+        ),
+    ) {
+        for (batch, envelopes) in batches.iter().zip(requests) {
+            if let Some(write) = batch.first() {
+                self.unnumber_envelopes(
+                    (hosted.workspace_id(), app, &write.doc, author),
+                    envelopes,
+                );
+            }
+        }
     }
 }
 

@@ -862,6 +862,25 @@ impl Store {
         start
     }
 
+    /// Hand back the `count` numbers of `lineage` from `start` that [`Self::reserve_sequence`]
+    /// gave a write the device dropped before any of it left: a record takes a writer's writes
+    /// only one after another, so a number no write was kept under would hold back every later
+    /// write of the line for good. Numbers taken since stay taken, and so do these.
+    pub fn release_sequence(
+        &self,
+        workspace: WorkspaceId,
+        lineage: Lineage,
+        start: u64,
+        count: u64,
+    ) {
+        let mut sequences = self.sequences.lock_recover();
+        if let Some(next) = sequences.get_mut(&(workspace, lineage))
+            && *next == start.saturating_add(count)
+        {
+            *next = start;
+        }
+    }
+
     /// Keep `frame` for `workspace`, unless the store holds that frame of
     /// its lineage already. A checkpoint retires the frames it supersedes:
     /// its author's writes up to its own sequence number, and the other

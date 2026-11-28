@@ -2532,6 +2532,25 @@ impl Workspaces {
         Ok(())
     }
 
+    /// Hand back the numbers [`Self::number_envelopes`] gave `envelopes`, this device's write of
+    /// `record`, which it drops before any of it is kept (it was refused, or is made again once
+    /// the keys it waits for are here): the record's next write takes them again.
+    pub(crate) fn unnumber_envelopes(
+        &self,
+        (workspace, app, document, author): (WorkspaceId, &str, &str, [u8; 32]),
+        envelopes: &[collab_types::SignedOp],
+    ) {
+        let Some(first) = envelopes.first() else {
+            return;
+        };
+        self.inner.store.release_sequence(
+            workspace,
+            tilo_peer_state::store::Lineage::of(app, document, author),
+            first.seq,
+            u64::try_from(envelopes.len()).unwrap_or(u64::MAX),
+        );
+    }
+
     /// Each write to a record a workspace held here took in: a member's write to
     /// a workspace hosted here, and every write the device serving a
     /// member copy here sends it, and this device's own writes into a member

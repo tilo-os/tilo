@@ -9,21 +9,28 @@ use std::time::Duration;
 use collab_types::store::Resource;
 use collab_types::store::wire::{Command, Reply};
 
-use crate::workspaces::fixtures::{TestGroupKeys, declare_app, hosting_device, test_host_holding};
+use crate::workspaces::fixtures::{
+    TestGroupKeys, declare_app, given, hosting_device, test_host_holding,
+};
 
 const APP: &str = "test.keyed";
 const NOTE: &str = "tl.test.keyed.Note";
+const PAGE: &str = "tl.test.keyed.Page";
 
-/// The app's surface: one kind of note, written by its one verb.
+/// The app's surface: notes and pages, each kept in documents of their own and written by the
+/// app's one verb.
 fn surface() -> Vec<u8> {
-    collab_types::surface::canonical(&serde_json::json!({
-        "resources": [{
-            "kind": NOTE,
-            "label": "Note",
+    let kind = |kind: &str, label: &str| {
+        serde_json::json!({
+            "kind": kind,
+            "label": label,
             "version": 1,
             "fields": [{"path": "title", "type": "text"}],
             "verbs": [{"id": "write", "kind": "undoable"}],
-        }],
+        })
+    };
+    collab_types::surface::canonical(&serde_json::json!({
+        "resources": [kind(NOTE, "Note"), kind(PAGE, "Page")],
     }))
     .into_bytes()
 }
@@ -175,5 +182,115 @@ async fn a_documents_write_waiting_for_its_keys_leaves_the_workspace_to_others()
         .expect("the write goes on once its keys are here")
         .unwrap();
     assert!(written.is_ok(), "the document is written: {written:?}");
+    server.shutdown().await;
+}
+
+/// The `kind` record `id`, read by every member and titled `title`, as the app's one verb
+/// writes it.
+fn titled((kind, id): (&str, &str), title: &str) -> Command {
+    Command::Put {
+        kind: kind.to_owned(),
+        id: id.to_owned(),
+        resource: Resource {
+            readers: collab_types::EVERY_MEMBER.to_owned(),
+            parent: None,
+            order: None,
+            fields: BTreeMap::from([(
+                "title".to_owned(),
+                collab_types::store::Cell::One(title.into()),
+            )]),
+        },
+        stamp: tilo_resource_store::Stamp {
+            verb: "write".to_owned(),
+            ..tilo_resource_store::Stamp::default()
+        },
+    }
+}
+
+/// An action that writes a note and a page, each sealed to a group of its own, while this device
+/// holds the keys of neither, is made again for each group's keys in turn: the note is drafted
+/// anew each time. The workspace takes a device's writes to a record only one after another, so
+/// the tries that were dropped hold back none of the note's later writes.
+#[tokio::test]
+async fn an_action_made_again_for_its_keys_holds_back_none_of_its_records_later_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let keys = Arc::new(TestGroupKeys::default());
+    let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+    let workspaces = server.workspaces().clone();
+    workspaces.set_member_device(Arc::new(crate::workspaces::MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    declare_app(&server, APP, &surface());
+    let workspace = workspaces.create("Notes").await.unwrap().workspace;
+    // Someone is kept from reading the workspace: each record is sealed to a group of its own,
+    // which only those who read it hold.
+    let someone_reads_nothing = tilo_action_policy::Grant::new(
+        "someone-reads-nothing",
+        tilo_action_policy::Grantee::person(hex::encode([7; 32])),
+        tilo_action_policy::TreePath::workspace(&workspace),
+        tilo_action_types::KindSet::READ,
+        tilo_action_policy::Answer::Deny,
+        tilo_action_policy::Grantee::person(hex::encode(cert.user_public_key)),
+    );
+    given(&workspaces, &workspace, &cert, [someone_reads_nothing]).await;
+    let write = |command: Command| {
+        let (workspaces, workspace) = (workspaces.clone(), workspace.clone());
+        async move {
+            tokio::time::timeout(
+                AT_ONCE,
+                workspaces.own_resource_command(&workspace, APP, command, Vec::new()),
+            )
+            .await
+            .expect("the write is answered")
+        }
+    };
+
+    let (note, page) = ((NOTE, "note"), (PAGE, "page"));
+    for record in [note, page] {
+        let written = write(titled(record, "One")).await;
+        assert!(matches!(written, Ok(Reply::Written)), "{written:?}");
+    }
+    // The device holds no group's keys now, as one whose key service started again.
+    keys.hold_openings();
+    keys.let_openings_go();
+    let action = write(Command::Batch(vec![
+        titled(note, "Two"),
+        titled(page, "Two"),
+    ]))
+    .await;
+    assert!(
+        matches!(action, Ok(Reply::Written)),
+        "the action is written once both groups' keys are here: {action:?}"
+    );
+    let next = write(titled(note, "Three")).await;
+    assert!(
+        matches!(next, Ok(Reply::Written)),
+        "the note's next write lands: {next:?}"
+    );
+
+    for ((kind, id), title) in [(note, "Three"), (page, "Two")] {
+        let read = workspaces
+            .own_resource_command(
+                &workspace,
+                APP,
+                Command::Get {
+                    kind: kind.to_owned(),
+                    id: id.to_owned(),
+                },
+                Vec::new(),
+            )
+            .await
+            .unwrap();
+        let Reply::Resource(Some(read)) = read else {
+            panic!("the {id} reads back: {read:?}");
+        };
+        assert_eq!(
+            read.fields.get("title"),
+            Some(&collab_types::store::Cell::One(title.into())),
+            "the {id} reads as its last write left it"
+        );
+    }
     server.shutdown().await;
 }

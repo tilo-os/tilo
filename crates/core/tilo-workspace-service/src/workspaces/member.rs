@@ -1881,9 +1881,21 @@ impl Workspaces {
                 .pop()
                 .ok_or_else(|| WriteRefusal::Refused("a write that carries no frame".into()))?;
         }
-        let member = self.is_member(workspace).await?;
+        // Until the write is handed on, it is dropped on the way out, and its number with it:
+        // the caller makes it again once the workspace is here.
+        let line = (workspace_id, app, document, device.device());
+        let unnumbered = |refusal: WriteRefusal| {
+            self.unnumber_envelopes(line, std::slice::from_ref(&envelope));
+            refusal
+        };
+        let member = self
+            .is_member(workspace)
+            .await
+            .map_err(|error| unnumbered(WriteRefusal::from(error)))?;
         if !member && !self.hosts_here(workspace_id).await {
-            return Err(WriteRefusal::Waiting(MissingPrerequisite::Workspace));
+            return Err(unnumbered(WriteRefusal::Waiting(
+                MissingPrerequisite::Workspace,
+            )));
         }
         let message = NeighbourMsg::AppDocument {
             peer: neighbour_wire::peer_handle(&device.device()),
@@ -1900,11 +1912,12 @@ impl Workspaces {
                 .map_err(WriteRefusal::from);
         }
         if neighbour_wire::retention(&message, false).is_none() {
-            return Err(WriteRefusal::Refused(
+            return Err(unnumbered(WriteRefusal::Refused(
                 "the write carries no retention route".into(),
-            ));
+            )));
         }
-        let body = postcard::to_stdvec(&message).map_err(|error| error.to_string())?;
+        let body = postcard::to_stdvec(&message)
+            .map_err(|error| unnumbered(WriteRefusal::Refused(error.to_string())))?;
         self.commit_member_document(workspace, HostCommit { body })
             .await?;
         Ok(())
