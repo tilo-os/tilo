@@ -707,9 +707,12 @@ inputs = [
   # The base's catalogue and finish fixtures, which the widgets' tests read.
   "crates/ui/ui-base/locales/",
   "crates/ui/ui-base/tests/fixtures/finishes/",
+  # The component catalogue scans the controls' sources beside the toolkit's.
+  "crates/ui/ui-controls/src/",
 ]
 readers = [
   "crates/ui/ui-core/src/activity_wire.rs",
+  "crates/ui/ui-core/src/component/coverage_tests.rs",
   "crates/ui/ui-core/src/theme_bundle/tests.rs",
   "crates/ui/ui-core/src/i18n/tests.rs",
   "crates/ui/ui-core/src/widget/color_picker.rs",
