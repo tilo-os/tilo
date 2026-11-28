@@ -357,6 +357,24 @@ fn shown_resource(resource: &str) -> String {
         .map_or_else(|| resource.to_owned(), |rest| rest.replacen(':', "/", 1))
 }
 
+/// The resources an invocation answered with, each by the path `tilo_read` takes it at
+/// (`<app>/<id>`): its value when that is a reference to one, or the references a list of them
+/// holds.
+pub(super) fn answered_resources(value: &Value) -> Vec<String> {
+    let path = |reference: &Value| {
+        let (app, id) = (
+            reference.get("app")?.as_str()?,
+            reference.get("id")?.as_str()?,
+        );
+        Some(format!("{app}/{id}"))
+    };
+    match value.pointer("/update/output/value") {
+        Some(Value::Array(items)) => items.iter().filter_map(path).take(8).collect(),
+        Some(single) => path(single).into_iter().collect(),
+        None => Vec::new(),
+    }
+}
+
 /// What an invocation's final update says, as an agent reads it.
 pub(super) fn outcome(value: &Value) -> Reply {
     let state = value

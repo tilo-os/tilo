@@ -943,6 +943,28 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                         render::action_page(&path, &descriptor, None)
                     );
                 }
+                // What the action answered with is read as it stands now, as a read of it by the
+                // caller is: one call answers the resource and its value.
+                let mut reads = serde_json::Map::new();
+                for read_path in answer::answered_resources(&value) {
+                    let args = ReadArgs {
+                        path: read_path.clone(),
+                        cursor: None,
+                        max_chars: None,
+                        parts: false,
+                        after: None,
+                    };
+                    let read = match Box::pin(self.agent_read(args, structured)).await {
+                        Ok(read) => read,
+                        Err(failure) => Reply::failed(failure.message),
+                    };
+                    let _ = write!(reply.text, "\n{read_path}:\n{}", read.text);
+                    reads.insert(
+                        read_path,
+                        read.structured
+                            .unwrap_or_else(|| json!({"error": read.text})),
+                    );
+                }
                 self.invocations_moved();
                 let shown = self
                     .invoked_link(asked.as_deref(), &value, (&provider, &app_id), &descriptor)
@@ -952,6 +974,9 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     let mut typed = answer_of(&value);
                     link::put(&mut typed, shown);
                     if let Some(fields) = typed.as_object_mut() {
+                        if !reads.is_empty() {
+                            fields.insert("read".into(), Value::Object(reads));
+                        }
                         // The path this call ran, as a caller writes one.
                         fields.insert(
                             "path".into(),
