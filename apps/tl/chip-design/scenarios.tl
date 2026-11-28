@@ -153,10 +153,29 @@ scenario "the operator graph" -> Operator {
 }
 
 /// A structural design with the person connecting from the RMS output.
-scenario "connecting two operators" {
+scenario "connecting two operators" -> Operator {
     let p = root Project
-    p.output_node = "weighted"
+    let rms = p.operators.insert(
+        Operator(node: "rms", kind: .rms_norm, shape: [4, 8], normalization_width: 8, x: 0, y: 0),
+    )
+    rms.inputs.insert(Port(key: "value", data_type: "f32[4, 8]"))
+    rms.outputs.insert(Port(key: "result", data_type: "f32[4, 8]"))
+    let weighted = p.operators.insert(
+        Operator(
+            node: "weighted",
+            kind: .apply_norm_weight,
+            shape: [4, 8],
+            normalization_width: 8,
+            x: 280,
+            y: 0,
+        ),
+    )
+    weighted.inputs.insert(Port(key: "value", data_type: "f32[4, 8]"))
+    weighted.inputs.insert(Port(key: "weights", data_type: "f32[8]"))
+    weighted.outputs.insert(Port(key: "result", data_type: "f32[4, 8]"))
+    p.output_node = "rms"
     p.output_port = "result"
+    rms
 }
 
 /// An imported analytical storage report, as a person reads it.

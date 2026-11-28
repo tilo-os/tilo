@@ -1270,6 +1270,28 @@ mod cases {
             assert!(holds(window.tree(), "Verifications"));
         }
 
+        phase the_connecting_scenario_opens_on_the_graph_with_two_operators;
+        {
+            let c = Chip::new();
+            let scenario = c
+                .app
+                .meta()
+                .scenarios
+                .iter()
+                .find(|scenario| scenario.name == "connecting two operators")
+                .expect("the scenario")
+                .action
+                .clone();
+            let Ok(InvokeOutcome::Done(Value::Ref(shown))) =
+                c.rt.invoke_action(&me(), (scenario.as_str(), Vec::new()))
+            else {
+                panic!("the scenario stages and returns what its window shows");
+            };
+            assert_eq!(c.operator_nodes(), ["rms", "weighted"]);
+            let window = c.shown(&shown.target);
+            assert!(holds(window.tree(), "Connecting from the Result output of"));
+        }
+
         phase a_published_surface_is_the_one_the_app_declares;
         {
             let c = Chip::new();
