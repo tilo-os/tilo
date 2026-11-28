@@ -286,18 +286,11 @@ action recolor_account(a: Account, color: Int) (
     a.color = color
 }
 
-/// One account as a script or an agent reads it: the service it is for, who it signs in as, and
-/// the vault item that holds its key. No key and no code is part of it.
-type AccountEntry (title: issuer) {
-    issuer: Text
-    label: Text
-    item: Text
-}
-
-/// The accounts the workspace keeps, in the order the window lists them: what a script, an agent
-/// or another app asks for. The keys stay in the vault, and no code is part of the answer.
-action accounts(v: Vault) -> List<AccountEntry> (icon: .list, label: "List accounts") {
-    v.accounts.map(a -> AccountEntry(issuer: a.issuer, label: a.label, item: a.item))
+/// The vault item that holds each account's key, in the order the window lists the accounts: what
+/// a script, an agent or another app reads them by. The keys stay in the vault, and no code is
+/// part of the answer.
+action accounts(v: Vault) -> List<Text> (icon: .list, label: "List accounts") {
+    v.accounts.map(a -> a.item)
 }
 
 /// Changes the key an account makes its codes from, and the algorithm they are made with: what a
@@ -1048,7 +1041,7 @@ view account_form(
             )
             ui.Section("Read a code") {
                 row(gap: .related, align: .center) {
-                    ui.TextInput(bind: link, placeholder: "Setup link", entry: true, fill: 1.0) {
+                    ui.TextInput(bind: link, placeholder: "Setup link", entry: true, min: 12rem) {
                         on submit(uri): set(link, uri)
                     }
                     ui.Button(

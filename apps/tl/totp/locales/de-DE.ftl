@@ -122,18 +122,13 @@ d-pon234hn = Gültig
 
 d-a6bx5sr3-filter-ok = Gültig
 
-d-d6cmwqlh = Kontoeintrag
-    .doc = Ein Konto, wie ein Skript oder ein Agent es liest: der Dienst, für den es ist, womit es sich anmeldet, und der Tresoreintrag, der seinen Schlüssel hält.
-    .noun = { $count ->
+        [one] Kontoliste
+       *[other] Kontolisten
+    }
+
         [one] Kontoeintrag
        *[other] Kontoeinträge
     }
-
-d-zhf4j5mk = Dienst
-
-d-7uzo7hvl = Bezeichnung
-
-d-ue7yimiu = Eintrag
 
 d-zxlss5cc = Konten auflisten
     .doc = Die Konten, die der Arbeitsbereich hält, in der Reihenfolge des Fensters: wonach ein Skript, ein Agent oder eine andere App fragt.

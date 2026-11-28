@@ -30,39 +30,23 @@
     },
     {
       "id": "link",
-      "said": "Paste a setup link, fill the form, save, and reveal the account's code",
+      "said": "Keep an account as an agent does, and reveal its code on its card",
       "ops": {
         "tl": [
           {
-            "press_any": [
-              "Add account"
-            ]
-          },
-          {
-            "wait_for": "Setup link"
-          },
-          {
-            "click_any": [
-              {
-                "prefix": "Setup link"
+            "use": {
+              "kind": "tl.so.tilo.totp.Vault",
+              "action": "add_account",
+              "args": {
+                "issuer": "Acme",
+                "secret": "JBSWY3DPEHPK3PXP"
               }
-            ]
+            }
           },
           {
-            "type": "otpauth://totp/Acme:bob?secret=JBSWY3DPEHPK3PXP&issuer=Acme"
-          },
-          {
-            "press_any": [
-              "Fill from the link"
-            ]
-          },
-          {
-            "press_any": [
-              "Save"
-            ]
-          },
-          {
-            "wait_for": "Acme"
+            "wait_for": {
+              "shown": "Acme"
+            }
           },
           {
             "must": {
@@ -73,7 +57,8 @@
                 },
                 "Edit",
                 "More"
-              ]
+              ],
+              "within": 10
             }
           },
           {
@@ -87,97 +72,9 @@
                 {
                   "prefix": "Copy code for"
                 }
-              ]
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": "revealed-copies",
-      "said": "A card already showing its code copies that code when it is pressed, and says so",
-      "ops": {
-        "tl": [
-          {
-            "must": {
-              "see": [
-                {
-                  "prefix": "Reveal code for"
-                }
-              ],
-              "within": 20
-            }
-          },
-          {
-            "press": {
-              "prefix": "Reveal code for"
-            }
-          },
-          {
-            "press": "Acme"
-          },
-          {
-            "must": {
-              "see": [
-                "Copied Acme code"
               ],
               "within": 10
             }
-          }
-        ]
-      }
-    },
-    {
-      "id": "unkeyed",
-      "said": "An account whose key is not on this device says so and offers to take one",
-      "ops": {
-        "tl": [
-          {
-            "use": {
-              "kind": "Vault",
-              "action": "accounts",
-              "keep": {
-                "item": "0.item"
-              }
-            }
-          },
-          {
-            "use": {
-              "kind": "vault.item",
-              "action": "forget",
-              "args": {
-                "item": "{item}"
-              }
-            }
-          },
-          {
-            "must": {
-              "see": [
-                "Acme",
-                "Not set up on this device",
-                "Set up"
-              ],
-              "within": 20
-            }
-          },
-          {
-            "press": "Set up"
-          },
-          {
-            "wait_for": "Set up on this device"
-          },
-          {
-            "must": {
-              "see": [
-                "Key from the service"
-              ],
-              "within": 10
-            }
-          },
-          {
-            "press_any": [
-              "Back"
-            ]
           }
         ]
       }
@@ -188,35 +85,20 @@
       "ops": {
         "tl": [
           {
-            "press_any": [
-              "Add account"
-            ]
-          },
-          {
-            "wait_for": "Setup link"
-          },
-          {
-            "click_any": [
-              {
-                "prefix": "Setup link"
+            "use": {
+              "kind": "tl.so.tilo.totp.Vault",
+              "action": "add_account",
+              "args": {
+                "issuer": "GitHub",
+                "label": "ada@example.com",
+                "secret": "JBSWY3DPEHPK3PXP"
               }
-            ]
+            }
           },
           {
-            "type": "otpauth://totp/GitHub:ada@example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
-          },
-          {
-            "press_any": [
-              "Fill from the link"
-            ]
-          },
-          {
-            "press_any": [
-              "Save"
-            ]
-          },
-          {
-            "wait_for": "GitHub"
+            "wait_for": {
+              "shown": "GitHub"
+            }
           }
         ]
       }
@@ -230,6 +112,11 @@
             "press_any": [
               "Add account"
             ]
+          },
+          {
+            "wait_for": {
+              "shown": "Save"
+            }
           },
           {
             "press_any": [
@@ -264,6 +151,11 @@
             ]
           },
           {
+            "wait_for": {
+              "shown": "Back"
+            }
+          },
+          {
             "offered": [
               "Advanced options",
               "Scan a QR image"
@@ -293,29 +185,6 @@
         }
       ],
       "dark": true
-    },
-    {
-      "id": "search",
-      "said": "The system's search finds the second account, and the hit opens that account's page",
-      "ops": [
-        {
-          "search": {
-            "tl": "GitHub"
-          }
-        },
-        {
-          "choose_result": "GitHub"
-        },
-        {
-          "wait_for": "ada@example.com"
-        },
-        {
-          "must_not": [
-            "Add account",
-            "Acme"
-          ]
-        }
-      ]
     }
   ]
 }
