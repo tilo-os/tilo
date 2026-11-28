@@ -10,9 +10,11 @@
 //! they are signed in to those sites in Tilo, and Slack and Discord open signed in, each in a
 //! window of its own.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::{Result, anyhow};
+use browser_continuity::imported_folders::NodeKind;
 use browser_continuity::imports::{ImportBatch, ImportBundle};
 use browser_continuity::sessions::{Cookie, Service};
 use serde_json::{Value, json};
@@ -404,14 +406,54 @@ fn pieces(bundle: &ImportBundle) -> Result<Vec<ImportBundle>> {
     Ok(pieces)
 }
 
+/// The folder each page `bundle` keeps a bookmark of was filed in, as a path in the person's
+/// library (`Work/Reading`). The browser's own top folders (its bar, its other bookmarks) are
+/// left out, so what stood in them stands at the top. A page filed twice keeps its first folder.
+fn folders_of(bundle: &ImportBundle) -> BTreeMap<String, String> {
+    let Some(tree) = &bundle.imported_tree else {
+        return BTreeMap::new();
+    };
+    let by_id: HashMap<&str, _> = tree
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let mut folders = BTreeMap::new();
+    for node in &tree.nodes {
+        let NodeKind::Bookmark { url } = &node.kind else {
+            continue;
+        };
+        let mut path = Vec::new();
+        let mut parent = node.parent.as_deref().and_then(|id| by_id.get(id));
+        // A kept tree is checked whole as it is read, so it ends at a top folder; the walk is
+        // bounded by its size all the same.
+        while let Some(folder) = parent.filter(|_| path.len() < tree.nodes.len()) {
+            let Some(above) = folder.parent.as_deref() else {
+                break;
+            };
+            path.push(folder.title.as_str());
+            parent = by_id.get(above);
+        }
+        path.reverse();
+        folders.entry(url.clone()).or_insert_with(|| path.join("/"));
+    }
+    folders
+}
+
 /// `piece`'s bookmarks (`part` `bookmarks`) or visits as Browser's own import reads them:
-/// `{"bookmarks": [{"url", "title"}]}`, `{"visits": [{"url", "title", "last", "count"}]}`.
-fn for_browser(piece: &ImportBundle, part: &str) -> String {
+/// `{"bookmarks": [{"url", "title", "folder"}]}`, `{"visits": [{"url", "title", "last",
+/// "count"}]}`. A bookmark stands in the folder `folders` names for its page.
+fn for_browser(piece: &ImportBundle, part: &str, folders: &BTreeMap<String, String>) -> String {
     let chunks = piece.chunks.iter();
     let value = if part == "bookmarks" {
         let rows: Vec<Value> = chunks
             .flat_map(|chunk| &chunk.bookmarks)
-            .map(|row| json!({"url": row.url, "title": row.title}))
+            .map(
+                |row| match folders.get(&row.url).filter(|f| !f.is_empty()) {
+                    Some(folder) => json!({"url": row.url, "title": row.title, "folder": folder}),
+                    None => json!({"url": row.url, "title": row.title}),
+                },
+            )
             .collect();
         json!({ "bookmarks": rows })
     } else {
@@ -453,8 +495,9 @@ pub fn land(home: &Path, config: &Path, review: &Review, lander: &mut Lander<'_>
             && let Some(bundle) = &held.bookmarks
         {
             lander.open("browser");
+            let folders = folders_of(bundle);
             for (index, piece) in pieces(bundle)?.iter().enumerate() {
-                let encoded = for_browser(piece, "bookmarks");
+                let encoded = for_browser(piece, "bookmarks", &folders);
                 let named = format!(
                     "{key}/bookmarks/{index}/{}",
                     blake3::hash(encoded.as_bytes()).to_hex()
@@ -470,7 +513,7 @@ pub fn land(home: &Path, config: &Path, review: &Review, lander: &mut Lander<'_>
         {
             lander.open("browser");
             for (index, piece) in pieces(bundle)?.iter().enumerate() {
-                let encoded = for_browser(piece, "history");
+                let encoded = for_browser(piece, "history", &BTreeMap::new());
                 let named = format!(
                     "{key}/history/{index}/{}",
                     blake3::hash(encoded.as_bytes()).to_hex()
@@ -600,6 +643,67 @@ mod tests {
     use super::super::tests::test_env::{Recorded, Told, land_as};
     use super::super::writer::Invocation;
     use super::*;
+
+    /// Chrome's bookmarks go to Browser in the folders they were filed in: one on the bar at
+    /// the top of the library, one two folders down under their path.
+    #[test]
+    fn bookmarks_keep_the_folders_they_were_filed_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let config = home.join(".config");
+        let profile = config.join("google-chrome/Default");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join("Bookmarks"),
+            r#"{"roots":{"bookmark_bar":{"id":"1","type":"folder","name":"Bookmarks bar","children":[
+                {"id":"2","type":"url","url":"https://example.org/top","name":"Top"},
+                {"id":"3","type":"folder","name":"Work","children":[
+                    {"id":"4","type":"folder","name":"Reading","children":[
+                        {"id":"5","type":"url","url":"https://example.org/deep","name":"Deep"}]}]}]}}}"#,
+        )
+        .unwrap();
+        let place = Place::at(&dir.path().join("state"));
+        let mut review = review(&home, &config);
+        let key = review
+            .items
+            .iter()
+            .find(|item| item.kind == "bookmarks")
+            .expect("the profile's bookmarks are listed")
+            .key
+            .clone();
+        review.choose(&[key], true, true).unwrap();
+        place.keep_review(&review).unwrap();
+        let invocation = Invocation {
+            id: "run-1".into(),
+            title: summary(&review),
+        };
+        let mut workspace = Recorded::default();
+        land_as(
+            &place,
+            "browsers",
+            &invocation,
+            &mut workspace,
+            &mut Told::default(),
+            |lander| land(&home, &config, &review, lander),
+        )
+        .unwrap();
+        let imported = workspace.of(IMPORT_BOOKMARKS);
+        assert_eq!(imported.len(), 1, "{:?}", workspace.actions);
+        let bundle: Value = serde_json::from_str(imported[0]["bundle"].as_str().unwrap()).unwrap();
+        let folder_of = |url: &str| {
+            bundle["bookmarks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["url"] == url)
+                .map_or_else(
+                    || panic!("{url} is imported: {bundle}"),
+                    |row| row["folder"].clone(),
+                )
+        };
+        assert_eq!(folder_of("https://example.org/top"), Value::Null);
+        assert_eq!(folder_of("https://example.org/deep"), "Work/Reading");
+    }
 
     /// A Firefox profile signed in to Slack and GitHub, reviewed and its sign-ins chosen, lands
     /// as the person's own requests to keep them: Slack's cookies as Slack's account, and every
