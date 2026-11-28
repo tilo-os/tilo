@@ -16,9 +16,9 @@ pub struct TextInputProps {
     /// The text it edits.
     #[component(bind(merge = "splice"))]
     pub value: Bound<String>,
-    /// Text it shows when it binds nothing: read and copied, never edited (a message body, a
-    /// log). A field given one is read-only; what it reports of its selection is still
-    /// [`Self::select`].
+    /// Text it shows when it binds nothing: read and copied, never edited (a live value, a
+    /// result). A field given one is read-only, and shows it on one line; give `lines` for text
+    /// that wraps.
     pub text: Option<String>,
     /// Whether it is read and copied but never edited, even when it binds a field: a value shown
     /// for reading.
@@ -229,7 +229,6 @@ impl Described for TextInput {
         if let Some(text) = text {
             input = input
                 .with_plain_chrome()
-                .multiline(true)
                 .with_text_role(TextRole::Body)
                 .with_initial_value(&text);
         }

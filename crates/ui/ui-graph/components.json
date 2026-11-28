@@ -8270,7 +8270,7 @@
       "props": [
         {
           "name": "text",
-          "doc": "Text it shows when it binds nothing: read and copied, never edited (a message body, a log). A field given one is read-only; what it reports of its selection is still [`Self::select`].",
+          "doc": "Text it shows when it binds nothing: read and copied, never edited (a live value, a result). A field given one is read-only, and shows it on one line; give `lines` for text that wraps.",
           "type": {
             "option": "text"
           }

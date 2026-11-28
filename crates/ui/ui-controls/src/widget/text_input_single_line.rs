@@ -369,6 +369,12 @@ impl TextInput {
         let text_origin =
             transform * Affine::translate((self.single_origin.x - self.scroll_x, text_y));
         if self.host_shows_text {
+        } else if self.read_only && !self.is_focused {
+            // A value shown for reading is one line, elided rather than cut through a word.
+            let style = TextStyle::new(text_size).with_family(self.role_family());
+            let limit = self.text_width(theme);
+            let shown = text_renderer.elide_to_width_style(display, limit as f32, &style);
+            text_renderer.draw_style(scene, &shown, text_color, text_origin, None, &style);
         } else if !self.masked() {
             if let Some(layout) = &self.single_layout {
                 text_renderer.draw_rich(scene, layout, text_origin, text_color);
