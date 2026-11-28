@@ -295,7 +295,7 @@ impl Host for DaemonHost {
 
     fn open(&self, _: &Caller, workspace: &str) -> Result<Box<dyn Workspace>> {
         let daemon = self.daemon()?;
-        let session = daemon.agent_session_in(AGENT, workspace)?;
+        let session = daemon.agent_session_in((AGENT, AGENT), workspace, (None, None))?;
         let own = Arc::downgrade(&daemon);
         let workspace = workspace.to_owned();
         Ok(Box::new(Mcp::open(
@@ -306,10 +306,11 @@ impl Host for DaemonHost {
                     .ok_or_else(|| anyhow!("this device's daemon is stopping"))?;
                 // The steps only the person may take are the migration's agent's too, under the
                 // key its person certified it: the workspace puts each to them first.
-                Ok(
-                    Box::new(InProcess(daemon.agent_session_in(AGENT, &workspace)?))
-                        as Box<dyn Rpc>,
-                )
+                Ok(Box::new(InProcess(daemon.agent_session_in(
+                    (AGENT, AGENT),
+                    &workspace,
+                    (None, None),
+                )?)) as Box<dyn Rpc>)
             }),
         )?))
     }

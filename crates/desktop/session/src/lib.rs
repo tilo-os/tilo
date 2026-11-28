@@ -68,6 +68,8 @@ mod search_agent;
 mod search_ask;
 mod session_actions;
 mod session_providers;
+#[cfg(target_os = "linux")]
+mod session_services;
 #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
 pub mod shell_session;
 // The person's settings, which Settings' window drives through the broker as another provider's
@@ -95,9 +97,11 @@ mod activity_models;
 #[cfg(target_os = "linux")]
 mod activity_service;
 #[cfg(target_os = "linux")]
-mod agent_keys;
+mod agent_admission;
 #[cfg(target_os = "linux")]
 mod agent_sessions;
+#[cfg(target_os = "linux")]
+pub mod agent_socket;
 #[cfg(target_os = "linux")]
 mod agents;
 #[cfg(target_os = "linux")]
@@ -311,10 +315,6 @@ mod lock_service;
 mod look;
 #[cfg(target_os = "linux")]
 mod machine_steps;
-#[cfg(target_os = "linux")]
-mod mcp_admission;
-#[cfg(target_os = "linux")]
-pub mod mcp_server;
 pub mod mentions;
 mod migrations;
 #[cfg(target_os = "linux")]

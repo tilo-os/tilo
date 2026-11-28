@@ -81,7 +81,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         forms: Option<&dyn super::Forms>,
         host: &ReadHost<'_>,
     ) -> Result<Reading, Unresolved> {
-        if let Some((app, record)) = record_path(ask.path) {
+        if let Some((app, record)) = read_record(ask.path) {
             return Ok(Reading::Record {
                 app: app.to_owned(),
                 record: record.to_owned(),
@@ -338,7 +338,7 @@ fn read_arguments(
 /// The app and record a read's path `record:<app>:<record>` names. App ids hold no colon; a record
 /// id may (`uuid:…`), and an empty one is the app's own record.
 #[must_use]
-pub fn record_path(path: &str) -> Option<(&str, &str)> {
+pub fn read_record(path: &str) -> Option<(&str, &str)> {
     path.strip_prefix("record:")?
         .split_once(':')
         .filter(|(app, _)| !app.is_empty())

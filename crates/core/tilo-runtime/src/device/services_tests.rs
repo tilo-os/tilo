@@ -2121,7 +2121,11 @@ fn a_migrations_calls_are_its_agents_under_a_key_its_person_certified() {
     let workspace = daemon.workspace().unwrap();
     let device = daemon.workspaces.device_cert();
     let session = daemon
-        .agent_session_in(super::super::migrate::AGENT, &workspace)
+        .agent_session_in(
+            (super::super::migrate::AGENT, super::super::migrate::AGENT),
+            &workspace,
+            (None, None),
+        )
         .unwrap();
     let agent = device_agent_id(&device.user_public_key, super::super::migrate::AGENT);
     // The session is the person's admission, and every call it makes is signed by the agent's key.
@@ -2175,7 +2179,11 @@ fn a_migration_adds_no_mail_account_its_person_did_not_approve() {
     let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
     let workspace = daemon.workspace().unwrap();
     let session = daemon
-        .agent_session_in(super::super::migrate::AGENT, &workspace)
+        .agent_session_in(
+            (super::super::migrate::AGENT, super::super::migrate::AGENT),
+            &workspace,
+            (None, None),
+        )
         .unwrap();
     let ask =
         |id: u64, method: &str, params: serde_json::Value| {

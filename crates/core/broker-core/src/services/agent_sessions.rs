@@ -92,6 +92,26 @@ pub trait AgentSessions: Send + Sync {
     /// Keep `grant`, the person's "allow" for every later step like the one
     /// `session` asked about, for as long as the session lasts.
     fn keep_answer(&self, session: &str, grant: tilo_action_policy::Grant);
+    /// `session` took `step`: what its workspace says it is doing beside its face, and the record
+    /// it changed where it changed one. A host that shows no session does nothing.
+    fn acting(&self, session: &str, step: &AgentStep) {
+        let _ = (session, step);
+    }
+}
+
+/// One step an agent session took, as its workspace says it beside its face.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentStep {
+    /// The action's name in the catalogue ("Replace text at a place"); the action's id where the
+    /// catalogue names none.
+    pub action: String,
+    /// The kind of step the action declares.
+    pub step: Option<tilo_actions::StepKind>,
+    /// The app it acts in, when its provider says which one.
+    pub app: Option<String>,
+    /// The record it changed, as the app that keeps it and the record: what taking its work back
+    /// undoes. `None` where its action changes no record of an app.
+    pub changed: Option<(String, String)>,
 }
 
 /// An agent session while it goes.

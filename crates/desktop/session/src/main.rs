@@ -3,7 +3,7 @@
 //! [--host-desktop] [--agent-key FILE]
 //! [--test-control PATH] [--admin-control PATH] [--seed-apps] [-- command args...]`.
 //! It listens on a fresh `wayland-N` socket, serves X11 clients one display per
-//! workspace (unless `--no-x11`), prints the socket and the MCP server it serves,
+//! workspace (unless `--no-x11`), prints the socket and the agent socket it takes,
 //! and starts `command` with `WAYLAND_DISPLAY` set to it; with a command, the
 //! session lasts as long as it does. A session serves its desktop services on the
 //! session bus its environment names, or on the one `--session-bus` names instead.
@@ -874,7 +874,7 @@ fn start(
             "the desktop starts a login"
         }
     );
-    let mcp_server = options.mcp_server.clone();
+    let agent_socket = options.agent_socket.clone();
     let test_control = options.test_control.clone();
     let admin_control = options.admin_control.clone();
     tilo_startup_metrics::mark("session-open-start");
@@ -916,7 +916,7 @@ fn start(
         session_bus.as_deref(),
         reach.export_displays,
         &Sockets {
-            agent: mcp_server.as_deref(),
+            agent: agent_socket.as_deref(),
             test_control: test_control.as_deref(),
             admin: admin_control.as_deref(),
         },
@@ -1198,11 +1198,10 @@ fn device_options(
         // The apps this session starts reach its services over the socket the launcher hands them,
         // in this session's runtime directory.
         app_socket: AppSocket::Launcher,
-        // A program of this login asks the person's MCP server to work in a workspace as their
-        // agent, admitted by the person on the sheet or by the agent key they started the session
-        // with. Every session serves one in its own runtime directory, a nested one too: the agents
-        // are the person's, not the machine's.
-        mcp_server: tilo_session::mcp_server::path(),
+        // An agent program of this login reaches the device's daemon over MCP at the login's agent
+        // socket, once the person says yes to it on the sheet. Every session takes one in its own
+        // runtime directory, a nested one too: the agents are the person's, not the machine's.
+        agent_socket: tilo_session::agent_socket::path(),
         // The person's own programs reach this desktop through Tilo's API in the login's private
         // directory: a nested session's is its own.
         api_socket: tilo_paths::login::session_dir(std::env::var_os("XDG_RUNTIME_DIR"))

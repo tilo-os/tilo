@@ -8,8 +8,10 @@ use crate::policy_clock::{OwnerPolicyClock, PolicyOrigin};
 use crate::services::{WorkspaceAuthority, WorkspaceMemberships};
 use ed25519_dalek::{Signer as _, SigningKey};
 use tilo_action_types::KindSet;
+use tilo_actions::ActionDescriptor;
 use tilo_broker_core::workspace_commits::{EffectFuture, WorkspaceCommits};
 use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
+use tilo_workspace_service::workspaces::providers::Providers;
 
 use tilo_peer_state::fixture::primary_cert;
 #[path = "agent_session_tests.rs"]
@@ -24,6 +26,8 @@ struct Native {
     spent_grants: Mutex<Vec<tilo_action_policy::GrantId>>,
     /// The agent sessions going, each with what its person allowed it.
     sessions: Mutex<Vec<(String, crate::services::GoingSession)>>,
+    /// The steps each agent session took, as the host was told of them.
+    steps: Mutex<Vec<(String, crate::services::AgentStep)>>,
     /// The agents the workspace's record of its agents names.
     listed: Mutex<Vec<crate::services::ListedAgent>>,
 }
@@ -197,6 +201,13 @@ impl crate::services::AgentSessions for Native {
             going.answers.push(grant);
         }
     }
+
+    fn acting(&self, session: &str, step: &crate::services::AgentStep) {
+        self.steps
+            .lock()
+            .unwrap()
+            .push((session.to_owned(), step.clone()));
+    }
 }
 struct Fixture {
     /// The fixture's home and device key, kept for as long as the fixture lives.
@@ -225,7 +236,11 @@ impl Fixture {
         launcher: Option<Arc<dyn crate::services::LauncherServices>>,
         providers: tilo_workspace_service::workspaces::providers::Providers,
     ) -> Self {
-        Self::built(launcher, providers, false)
+        Self::built(launcher, providers, false, None)
+    }
+    /// The fixture with `service` as the workspace's governance.
+    fn with_governance(service: Arc<dyn crate::services::WorkspaceGovernanceServices>) -> Self {
+        Self::built(None, Providers::default(), false, Some(service))
     }
     /// The fixture, its signed device `foreign` to this host or one of its own.
     #[allow(
@@ -236,6 +251,7 @@ impl Fixture {
         launcher: Option<Arc<dyn crate::services::LauncherServices>>,
         providers: tilo_workspace_service::workspaces::providers::Providers,
         foreign: bool,
+        governance: Option<Arc<dyn crate::services::WorkspaceGovernanceServices>>,
     ) -> Self {
         let home = crate::test_support::ProvisionedHome::new();
         let owner = tilo_peer_state::owner::open_file(&home.root().join("native.json")).unwrap();
@@ -256,6 +272,7 @@ impl Fixture {
             cached_projection: Mutex::new(None),
             spent_grants: Mutex::new(Vec::new()),
             sessions: Mutex::new(Vec::new()),
+            steps: Mutex::new(Vec::new()),
             listed: Mutex::new(Vec::new()),
         });
         let command = WorkspaceMembershipCommand::Grant {
@@ -302,6 +319,7 @@ impl Fixture {
                 workspace_grants: Some(native.clone()),
                 agents: Some(native.clone()),
                 agent_sessions: Some(native.clone()),
+                workspace_governance: governance,
                 workspace_memberships: Some(native.clone()),
                 providers: Some(providers),
                 ..Default::default()
@@ -924,6 +942,212 @@ async fn a_rule_on_an_apps_node_holds_for_its_record_whoever_applies_it() {
                 Some(&tilo_actions::Actor::from(tilo_actions::MemberId::person(
                     person
                 ))),
+            );
+            drop(f);
+        })
+        .await;
+}
+
+/// An agent session's admitted step is said where the session is shown: what it does, in which
+/// app, and the record it changed. Nobody else's step is, and a session the host does not serve
+/// says nothing because it takes nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn an_agent_sessions_step_says_what_it_does_and_which_record_it_changed() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let directory = Arc::new(ContactDirectory::default());
+            let f =
+                Fixture::with_services(None, ContactDirectory::providers(Arc::clone(&directory)));
+            f.list_scribe();
+            f.native
+                .sessions
+                .lock()
+                .unwrap()
+                .push((SESSION.into(), crate::services::GoingSession::default()));
+            let person = hex::encode(f.native.certificate.user_public_key);
+            let workspace = workspace_id().to_string();
+            put_grant(
+                &f,
+                Grant::new(
+                    "scribe-workspace",
+                    Grantee::agent("scribe", person.clone()),
+                    TreePath::workspace(workspace.clone()),
+                    KindSet::ALL,
+                    Answer::Allow,
+                    Grantee::person(person.clone()),
+                ),
+            );
+            let agent = Caller::local_person(person.clone())
+                .delegated_to("scribe")
+                .in_workspace(workspace.clone())
+                .in_agent_session(SESSION)
+                .in_new_execution();
+            let wrote = write_contacts(&f.state, &agent, 1);
+            assert!(taken(&wrote), "the session's write goes: {wrote:?}");
+            assert_eq!(
+                *f.native.steps.lock().unwrap(),
+                [(
+                    SESSION.to_owned(),
+                    crate::services::AgentStep {
+                        action: "Add a contact".to_owned(),
+                        step: None,
+                        app: Some(tilo_app_id::apps::CONTACTS.to_owned()),
+                        changed: Some((tilo_app_id::apps::CONTACTS.to_owned(), String::new())),
+                    },
+                )],
+                "its step is said once, on the record it changed"
+            );
+
+            // The person's own write is their own step, said of no session.
+            let own = Caller::local_person(person.clone())
+                .in_workspace(workspace.clone())
+                .in_new_execution();
+            let wrote = write_contacts(&f.state, &own, 2);
+            assert!(taken(&wrote), "the person's write goes: {wrote:?}");
+            assert_eq!(
+                f.native.steps.lock().unwrap().len(),
+                1,
+                "no session's step is said of the person's own write"
+            );
+
+            // A session this host does not serve takes nothing, so says nothing.
+            let ended = Caller::local_person(person)
+                .delegated_to("scribe")
+                .in_workspace(workspace)
+                .in_agent_session("so.tilo.session/agent-session/over")
+                .in_new_execution();
+            assert!(
+                write_contacts(&f.state, &ended, 3).is_err(),
+                "it takes nothing"
+            );
+            assert_eq!(
+                f.native.steps.lock().unwrap().len(),
+                1,
+                "a session that took no step says nothing"
+            );
+            drop(f);
+        })
+        .await;
+}
+
+/// The workspace's grants as the host's own governance service answers them: a grant's change.
+struct Grants;
+
+impl crate::services::WorkspaceGovernanceServices for Grants {
+    fn app_id(&self) -> &'static str {
+        tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
+    }
+    fn handles(&self, action: &str) -> bool {
+        action == "grant"
+    }
+    fn descriptors(&self, workspace: &tilo_desktop_model::Workspace) -> Vec<ActionDescriptor> {
+        vec![ActionDescriptor {
+            did: None,
+            state: tilo_actions::ActionState::default(),
+            semantic_identity: None,
+            address: tilo_actions::ActionAddress::new(
+                tilo_actions::remote::workspace_governance_resource(&workspace.id().to_string()),
+                "grant",
+            ),
+            resource_kind: tilo_actions::remote::WORKSPACE_GOVERNANCE_KIND.into(),
+            resource_label: "Workspace".into(),
+            action_label: "Change a grant".into(),
+            keywords: Vec::new(),
+            icon: None,
+            description: None,
+            locus: tilo_actions::ExecutionLocus::default(),
+            kind: tilo_actions::OperationKind::Effect,
+            contract: tilo_actions::ActionContract {
+                kind: tilo_actions::ActionKind::Undoable,
+                step: Some(tilo_actions::StepKind::Edit),
+                ..tilo_actions::ActionContract::default()
+            },
+            input: tilo_actions::InputSpec::None,
+            params: Vec::new(),
+            view: None,
+        }]
+    }
+    fn invoke(&self, _: &crate::services::WorkspaceGovernanceRequest<'_>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A workspace-level step is an agent session's as an app's step is: said beside its face with the
+/// action's name, the kind it declares and the app it acts in.
+#[tokio::test(flavor = "current_thread")]
+async fn an_agent_sessions_grant_change_says_what_it_does() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::with_governance(Arc::new(Grants));
+            f.list_scribe();
+            f.native
+                .sessions
+                .lock()
+                .unwrap()
+                .push((SESSION.into(), crate::services::GoingSession::default()));
+            let person = hex::encode(f.native.certificate.user_public_key);
+            let workspace = workspace_id().to_string();
+            put_grant(
+                &f,
+                Grant::new(
+                    "scribe-workspace",
+                    Grantee::agent("scribe", person.clone()),
+                    TreePath::workspace(workspace.clone()),
+                    KindSet::ALL,
+                    Answer::Allow,
+                    Grantee::person(person.clone()),
+                ),
+            );
+            let agent = Caller::local_person(person)
+                .delegated_to("scribe")
+                .in_workspace(workspace.clone())
+                .in_agent_session(SESSION)
+                .in_new_execution();
+            let changed = f
+                .state
+                .action_invoke(
+                    &agent,
+                    None,
+                    None,
+                    &InvokeRequest {
+                        asks: false,
+                        invocation: tilo_actions::InvocationId(uuid::Uuid::from_u128(1)),
+                        target: tilo_actions::remote::RemoteActionTarget {
+                            provider: tilo_actions::remote::workspace_provider(&workspace),
+                            address: tilo_actions::ActionAddress::new(
+                                tilo_actions::remote::workspace_governance_resource(&workspace),
+                                "grant",
+                            ),
+                        },
+                        argument: tilo_actions::remote::InvokeArgument::None,
+                        context: None,
+                        confirmation: None,
+                        revision: None,
+                        on_behalf_of: None,
+                        appearance: None,
+                        wait_ms: None,
+                        signed: None,
+                    },
+                )
+                .wait_timeout(tilo_test_env::hang_bound())
+                .ok()
+                .flatten()
+                .expect("admission answers at once");
+            assert!(taken(&changed), "the grant change goes: {changed:?}");
+            assert_eq!(
+                *f.native.steps.lock().unwrap(),
+                [(
+                    SESSION.to_owned(),
+                    crate::services::AgentStep {
+                        action: "Change a grant".to_owned(),
+                        step: Some(tilo_actions::StepKind::Edit),
+                        app: Some(tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER.to_owned()),
+                        changed: None,
+                    },
+                )],
+                "its step is said once, of the workspace's own action"
             );
             drop(f);
         })

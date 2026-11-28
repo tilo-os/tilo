@@ -47,16 +47,16 @@ type Sessions = HashMap<Key, (Arc<Current>, Arc<Api>)>;
 pub(crate) struct TaskProgramHost {
     /// What a session's host asks the session's own services before it starts: the records the
     /// packages the session runs itself keep.
-    services: Arc<crate::mcp_server::SessionServices>,
+    services: Arc<crate::session_services::SessionServices>,
     /// The state this desktop serves, once it serves one: what the person's own line calls
     /// through, decided where it lands exactly as their own click is.
-    state: std::sync::OnceLock<Arc<crate::mcp_server::Dispatch>>,
+    state: std::sync::OnceLock<Arc<crate::session_services::Dispatch>>,
     sessions: std::sync::Mutex<Sessions>,
 }
 
 impl TaskProgramHost {
     /// The sessions' programs, whose hosts read the session's own records through `services`.
-    pub(crate) fn new(services: Arc<crate::mcp_server::SessionServices>) -> Self {
+    pub(crate) fn new(services: Arc<crate::session_services::SessionServices>) -> Self {
         Self {
             services,
             state: std::sync::OnceLock::new(),
@@ -65,16 +65,18 @@ impl TaskProgramHost {
     }
 
     /// The state the person's own line's calls are decided by, once the app wire serves one.
-    pub(crate) fn keep_state(&self, state: Arc<crate::mcp_server::Dispatch>) {
+    pub(crate) fn keep_state(&self, state: Arc<crate::session_services::Dispatch>) {
         let _ = self.state.set(state);
     }
 
     /// The person's own api: a step of theirs through the session's `for_person` api, so what the
     /// line does is theirs, and `stop` ends it.
     fn person_api(&self, stop: Arc<std::sync::atomic::AtomicBool>) -> Provider {
-        let api =
-            crate::mcp_server::Host::new(self.state.get().cloned(), Arc::clone(&self.services))
-                .with_session_actions(self.services.actions());
+        let api = crate::session_services::Host::new(
+            self.state.get().cloned(),
+            Arc::clone(&self.services),
+        )
+        .with_session_actions(self.services.actions());
         Arc::new(Stopped { api, stop })
     }
 
@@ -168,7 +170,7 @@ impl TaskProgramHost {
 /// The person's api, while a line of theirs runs: a call it makes after the person stopped the
 /// line is refused, so a stopped line makes no further change.
 struct Stopped {
-    api: crate::mcp_server::Host,
+    api: crate::session_services::Host,
     stop: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -311,7 +313,7 @@ pub(crate) struct Current {
     provider: std::sync::Mutex<Provider>,
     /// The session's own services: the records of the packages it runs itself (every tilolang
     /// app it serves) are read and changed there, on the loop's pass.
-    services: Arc<crate::mcp_server::SessionServices>,
+    services: Arc<crate::session_services::SessionServices>,
 }
 
 impl Current {
@@ -326,7 +328,7 @@ impl Current {
 
     fn records(&self) -> TurnRecords {
         TurnRecords {
-            kept: crate::mcp_server::ServiceRecords {
+            kept: crate::session_services::ServiceRecords {
                 state: None,
                 session: Arc::clone(&self.services),
             },
@@ -342,8 +344,8 @@ impl Current {
 /// own api. Without the first, a turn's program could not read Tasks: the session keeps those
 /// records and the workspace has no copy of them.
 struct TurnRecords {
-    kept: crate::mcp_server::ServiceRecords,
-    services: Arc<crate::mcp_server::SessionServices>,
+    kept: crate::session_services::ServiceRecords,
+    services: Arc<crate::session_services::SessionServices>,
     provider: Provider,
 }
 

@@ -19,7 +19,7 @@ A session binds its Wayland socket, its service sockets and its files under `$XD
 |---|---|---|
 | `wayland-display` | the compositor, when it binds its socket (`Compositor::listen`) | everything that starts a program beside the session: `tilolang dev`, `scripts/agent-loop/session.py`, `real_apps.ScriptedSession` |
 | `workspace-id` | the session, on every workspace switch | `tilolang dev`, which names it to the session's file chooser with the app; `scripts/agent-loop/session.py`, which waits for it |
-| `agent.sock` | the session's MCP server, for a session that owns the machine or was started with `--agent-key` | `tilo-runtime --connect` |
+| `agent.sock` | the session's agent socket, for a session that reaches its device's daemon: each program the person says yes to is served MCP by the daemon | `tilo-runtime --connect` |
 | `test-control.sock` | a development build, or `--test-control PATH` | `tilo-control`, every harness here |
 | `admin-control.sock` | a session that owns the machine, for the device's owner | `tilo-control --socket …` (semantic ops only) |
 | `headless-owner-control.sock` | a headless session started with `--headless-owner-control` | the same, for an owner's scripts |
@@ -74,7 +74,7 @@ mkdir -p "$XDG_RUNTIME_DIR"
 target/debug/tilo-session --backend headless &
 ```
 
-The session's own flags, as `tilo-session --help`'s header documents them: `--backend drm|headless|nested`, `--size WxH`, `--output [NAME=]WxH[@X][,][+X,Y]` (repeatable, for a multi-output layout), `--scale S` or `--panel-mm WxH`, `--connector NAME`, `--session-bus ADDRESS`, `--system-bus ADDRESS`, `--no-x11`, `--test-control PATH`, `--admin-control PATH`, `--headless-owner-control`, `--agent-key FILE`, `--seed-apps`, and `-- COMMAND…` to run a program under it (the session then lives as long as that command).
+The session's own flags, as `tilo-session --help`'s header documents them: `--backend drm|headless|nested`, `--size WxH`, `--output [NAME=]WxH[@X][,][+X,Y]` (repeatable, for a multi-output layout), `--scale S` or `--panel-mm WxH`, `--connector NAME`, `--session-bus ADDRESS`, `--system-bus ADDRESS`, `--no-x11`, `--test-control PATH`, `--admin-control PATH`, `--headless-owner-control`, `--seed-apps`, and `-- COMMAND…` to run a program under it (the session then lives as long as that command).
 
 `--test-control` and `--seed-apps` are honoured by development builds only; a release build serves the control socket only when built with `--features dev-overrides`, which the dev image's session carries. Every harness here is a development build, and says so when it is not.
 
@@ -146,18 +146,7 @@ qc windows                                   # open windows: workspace/strip, gr
 qc state-dump --pretty                       # the live layout + chrome as JSON, without history
 qc state-dump --history                      # … with effect receipts and audit trails
 qc watch on                                  # stream frames, for a headless session drawing nothing
-qc questions                                 # the sheets waiting for the person, and the invoke that answers each
 qc raw '{"op":"list_targets"}'               # escape hatch for unwrapped commands
-```
-
-A sheet — another device asking to be unlocked at boot, an app asking for a
-file — is a question a service asks, not an action the catalogue lists. The
-development socket lists what waits and names the resource its answer and its
-decline are actions of, so a check answers one as the person would:
-
-```bash
-qc questions --json                          # [{handle, resource, kind, app, label, details}, …]
-tilo do "question:$handle#answer"
 ```
 
 Default socket: `$TILO_TEST_CONTROL`, else `$XDG_RUNTIME_DIR/tilo-session/test-control.sock` (an error, not a `/tmp` fallback, when `XDG_RUNTIME_DIR` is unset). Override with `--socket /path`. Errors surface as a non-zero exit and a structured `code: message` on stderr.

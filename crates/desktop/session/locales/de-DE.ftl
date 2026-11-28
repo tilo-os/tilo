@@ -115,19 +115,11 @@ shell-window-not-allowed = Dieser Arbeitsbereich lässt { $app } hier nicht öff
 
 ## sagt, warum das Fenster nicht hier ist, statt dass der Platz verschwindet.
 
-## Die „Immer erlauben“-Antworten, die dieser Rechner für die Agenten an seiner
 
-## Tür aufbewahrt hat und nicht lesen konnte: jeder Agent, dessen Antwort es
 
-## war, wird erneut gefragt.
-agent-bindings-app-name = Agenten
 send-to-agent-unnamed = Agent
 send-to-resource = Senden an
 send-to-refused-title = Nicht an { $to } gesendet
-agent-bindings-lost-title = { $agent } wird erneut gefragt
-agent-bindings-lost-body = Dieser Rechner konnte nicht lesen, dass du { $agent } hier arbeiten lässt, deshalb fragt er dich erneut, wenn sich { $agent } das nächste Mal verbindet. Sonst wurde nichts entfernt.
-agent-bindings-unreadable-title = Deine Antworten zu Agenten ließen sich nicht lesen
-agent-bindings-unreadable-body = Dieser Rechner konnte nicht lesen, welchen Agenten du hier das Arbeiten erlaubt hast, deshalb fragt er dich erneut, wenn sich der nächste Agent verbindet. Sonst wurde nichts entfernt.
 
 ## Die Registratur der Programme, die die Person heruntergeladen hat, lässt sich
 
@@ -1423,29 +1415,8 @@ portal-allowed-title = Dauerhaft erlaubt
 portal-allowed-detail = { $app } darf { $what } jetzt ohne Nachfrage nutzen. Nimm es zurück, damit Tilo beim nächsten Mal wieder fragt.
 portal-revoke = Zurücknehmen
 
-## Der Agenten-Zugang: ein Programm dieser Anmeldung (ein KI-Agent in einem
 
-## Terminal) bittet darum, in einem Arbeitsbereich als Agenten-Mitglied zu
 
-## arbeiten.
-mcp-server-client = { $client } ({ $program })
-mcp-server-client-in-app = { $who } in { $app }
-mcp-server-admission = In „{ $workspace }“ als Agent { $agent } arbeiten
-mcp-server-admission-detail = Wähle, was er hier tun darf. Der Arbeitsbereich behält deine Wahl, und du kannst sie jederzeit in seinen Einstellungen ändern.
-mcp-server-admission-known = { $agent } arbeitet bereits in diesem Arbeitsbereich. Wenn du ihn erneut zulässt, bleiben die Antworten erhalten, die du ihm gegeben hast.
-mcp-server-admission-now = Was er jetzt tun darf
-mcp-server-admission-custom = Seine Berechtigungen sind in den Einstellungen des Arbeitsbereichs einzeln gesetzt
-mcp-server-preset-observer = Beobachter: liest, was hier ist; ändert nichts
-mcp-server-preset-contributor = Mitwirkender: liest und ändert, und Änderungen lassen sich rückgängig machen; nach außen fragt er zuerst
-mcp-server-preset-operator = Betreiber: liest, ändert und reicht nach außen; was bestätigt werden muss, fragt weiterhin
-mcp-server-no-workspace = Hier gibt es keinen Arbeitsbereich zum Arbeiten.
-mcp-server-client-in-environment = { $who } in der Umgebung „{ $environment }“
-mcp-server-workspace-refused = Von hier aus kannst du keinen Agenten in diesem Arbeitsbereich arbeiten lassen.
-mcp-server-environment-workspace = Ein Programm in einer Umgebung arbeitet nur im Arbeitsbereich dieser Umgebung.
-mcp-server-workspace-gone = Der Arbeitsbereich, in dem dieses Programm arbeiten wollte, existiert nicht mehr.
-mcp-server-withdrawn = Die Anfrage wurde zurückgezogen, bevor jemand sie beantwortet hat.
-mcp-server-declined = Du hast dieses Programm nicht als Agenten hier arbeiten lassen.
-mcp-server-not-started = Die Arbeit dieses Agenten hier konnte nicht beginnen
 
 ## Tilos API am Socket der Anmeldung: ein Programm dieser Anmeldung möchte als
 ## die Person handeln, und nur ihr Ja zu genau diesem Programm erlaubt es.
@@ -1523,3 +1494,22 @@ portal-files-title = Dateien für { $app } wählen
 portal-files-writable-folder = { $app } kann den Inhalt des gewählten Ordners ändern.
 portal-usb-writable = { $device } (beschreibbar)
 bluetooth-prompt-code = Code
+
+## Der Agenten-Socket: die Programme einer abgeschlossenen Umgebung arbeiten in
+## deren Arbeitsbereich.
+agent-environment-no-workspace = Hier gibt es keinen Arbeitsbereich zum Arbeiten.
+api-program-in-environment = { $program } in der Umgebung „{ $environment }“
+agent-environment-workspace-refused = Von hier aus kannst du keinen Agenten in diesem Arbeitsbereich arbeiten lassen.
+agent-environment-workspace = Ein Programm in einer Umgebung arbeitet nur im Arbeitsbereich dieser Umgebung.
+agent-environment-workspace-gone = Der Arbeitsbereich, in dem dieses Programm arbeiten wollte, existiert nicht mehr.
+
+## Ein Programm dieser Anmeldung bittet darum, in einem Arbeitsbereich als Agent
+## zu arbeiten.
+agent-admission = In „{ $workspace }“ als Agent { $agent } arbeiten
+agent-admission-detail = Wähle, was er hier tun darf. Der Arbeitsbereich behält deine Wahl, und du kannst sie jederzeit in seinen Einstellungen ändern.
+agent-admission-known = { $agent } arbeitet bereits in diesem Arbeitsbereich. Wenn du ihn erneut zulässt, bleiben die Antworten erhalten, die du ihm gegeben hast.
+agent-admission-now = Was er jetzt tun darf
+agent-admission-custom = Seine Berechtigungen sind in den Einstellungen des Arbeitsbereichs einzeln gesetzt
+agent-preset-observer = Beobachter: liest, was hier ist; ändert nichts
+agent-preset-contributor = Mitwirkender: liest und ändert, und Änderungen lassen sich rückgängig machen; nach außen fragt er zuerst
+agent-preset-operator = Betreiber: liest, ändert und reicht nach außen; was bestätigt werden muss, fragt weiterhin

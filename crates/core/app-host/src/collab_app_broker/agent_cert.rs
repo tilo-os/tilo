@@ -66,6 +66,42 @@ impl AppBrokerState {
             .ok_or_else(|| "the turn the agent answers is over".to_owned())
     }
 
+    /// `caller`, working in an agent session, took the step `action` names in `app` on `provider`:
+    /// the session's shell says what it is doing beside its face, and the app whose record it changed
+    /// where the call names that app's records. Any other caller says nothing.
+    pub(super) fn took_step(
+        &self,
+        caller: Option<&tilo_actions::remote::Caller>,
+        app: &str,
+        (action, step): (&str, Option<tilo_actions::StepKind>),
+        provider: &str,
+    ) {
+        let Some(caller) = caller.filter(|caller| caller.acting().is_agent()) else {
+            return;
+        };
+        let Some(session) = caller
+            .acting()
+            .agent_session
+            .as_ref()
+            .filter(|session| tilo_broker_core::services::is_agent_session(session.as_str()))
+        else {
+            return;
+        };
+        let Some(sessions) = self.services.agent_sessions.as_deref() else {
+            return;
+        };
+        sessions.acting(
+            session.as_str(),
+            &tilo_broker_core::services::AgentStep {
+                action: action.to_owned(),
+                step,
+                app: Some(app.to_owned()),
+                changed: tilo_actions::remote::names_app(provider)
+                    .then(|| (provider.to_owned(), String::new())),
+            },
+        );
+    }
+
     /// That an agent working for its person on this device asks for `request` under the key
     /// its person certified for it, held to the bound its record keeps, checked as a host checks
     /// one ([`tilo_server_protocol::invocation::verify_agent_invocation`]) against the

@@ -81,7 +81,8 @@ pub struct Vouch {
     #[serde(default)]
     pub to: HandedTo,
     /// The program that made the connection, as the kernel named it to the shell: what an API
-    /// connection ([`HandedTo::Api`]) is the person's on, once the person said yes to that program.
+    /// connection ([`HandedTo::Api`]) is the person's on, and an agent's ([`HandedTo::Agent`]) is
+    /// the person's agent for, once the person said yes to that program.
     #[serde(default)]
     pub program: Option<VouchedProgram>,
 }
@@ -92,6 +93,20 @@ pub struct Vouch {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VouchedProgram {
     pub exe: std::path::PathBuf,
+    /// The workspace an agent's connection works in, by id: the one the client asked for, the
+    /// confined environment's the program runs in, or the one in front of the person. `None` for
+    /// an API connection, which acts as the person wherever they call. The daemon admits the agent
+    /// only where the person may let one in.
+    #[serde(default)]
+    pub workspace: Option<String>,
+    /// What an agent's client calls itself (its `clientInfo.name`, or the session its harness
+    /// names): the label the person sees it by, never what it is. The program is [`Self::exe`].
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The agent session the shell keeps for the connection, which its presence, Stop and the
+    /// steps the person allowed it for are kept under.
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 /// The service of the daemon's a [`Vouch`]'s connection was made for: each the shell serves at a
@@ -124,6 +139,12 @@ pub enum HandedTo {
     /// device's endpoint, handing each envelope to the device it is for. It is the shell's own,
     /// so it carries no [`VouchedApp`].
     Speakers,
+    /// MCP for an agent program of the person's: a connection it made at the agent socket in the
+    /// login's private directory, or at a confined environment's, which the shell took as
+    /// [`Self::Api`] takes its own, and the person said yes to the program that made it
+    /// ([`Vouch::program`]). The daemon serves it as the person's agent for that program, in the
+    /// workspace the shell named.
+    Agent,
 }
 
 /// The launch a [`Vouch`] admits its connection as: the daemon decided and recorded the launch

@@ -637,7 +637,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     }
 
     async fn agent_read(&self, args: ReadArgs, structured: bool) -> Result<Reply, Failure> {
-        if let Some((app, record)) = tilo_actions::tree::record_path(&args.path) {
+        if let Some((app, record)) = tilo_actions::tree::read_record(&args.path) {
             // Boxed: the wait it holds is no part of every agent call's future.
             return Box::pin(self.agent_record((app, record), args.parts, args.after)).await;
         }

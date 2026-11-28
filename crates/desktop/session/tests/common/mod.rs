@@ -1157,7 +1157,7 @@ pub fn seeded_session(root: &Path) -> Session {
             state: Some(root.join("state")),
             asks: Some(person_asked()),
             app_socket: AppSocket::At(root.join("app_wire.sock")),
-            mcp_server: Some(root.join("agent.sock")),
+            agent_socket: Some(root.join("agent.sock")),
             api_socket: Some(root.join("api.sock")),
             ..Options::default()
         },
@@ -1349,7 +1349,7 @@ pub fn install_apps_in(store: &Path, scratch: &Path) {
 
 /// What a headless session the person drives from a program of theirs is started with: the shell
 /// as the whole screen on a device that holds its workspaces ([`device_state`]), and at `root` its
-/// app wire, the MCP server agents are admitted at, and Tilo's API for the person's own programs
+/// app wire, the agent socket, and Tilo's API for the person's own programs
 /// ([`Api`]).
 pub fn api_options(root: &Path) -> Options {
     Options {
@@ -1359,7 +1359,7 @@ pub fn api_options(root: &Path) -> Options {
         state: Some(device_state()),
         asks: Some(person_asked()),
         app_socket: AppSocket::At(root.join("app_wire.sock")),
-        mcp_server: Some(root.join("agent.sock")),
+        agent_socket: Some(root.join("agent.sock")),
         api_socket: Some(root.join("api.sock")),
         ..Options::default()
     }
@@ -1750,7 +1750,7 @@ impl Api {
     }
 }
 
-/// An agent's end of the session's MCP server, on a thread of its own so the session runs while it
+/// An agent's end of the login's agent socket, on a thread of its own so the session runs while it
 /// waits: it sends each request it is handed and hands back the answer to it.
 pub struct Agent {
     asks: Sender<Value>,
@@ -1761,27 +1761,36 @@ pub struct Agent {
 impl Agent {
     /// Connect to the server at `socket` as an agent of the person's, asking to be admitted.
     pub fn connect(socket: &Path) -> Self {
+        Self::presenting(socket, None)
+    }
+
+    /// [`Self::connect`], presenting the agent key `key` in its `initialize` as `tilo mcp` does
+    /// for the key `TILO_AGENT_KEY` names.
+    pub fn presenting(socket: &Path, key: Option<&str>) -> Self {
         let socket = socket.to_path_buf();
         let (asks, asked) = std::sync::mpsc::channel::<Value>();
         let (answer, answers) = std::sync::mpsc::channel::<Value>();
         std::thread::spawn(move || {
-            let stream = UnixStream::connect(&socket).expect("the MCP server's socket");
+            let stream = UnixStream::connect(&socket).expect("the agent socket");
             let mut writer = stream.try_clone().expect("a second handle on the server");
             let mut reader = BufReader::new(stream);
             for request in asked {
-                writer
-                    .write_all(format!("{request}\n").as_bytes())
-                    .expect("the server reads");
-                let Some(id) = request.get("id").cloned() else {
+                // A connection the server ended was told why, naming no request (as one whose key
+                // its person revoked is): that is the answer to what is asked after it.
+                let written = writer.write_all(format!("{request}\n").as_bytes());
+                let id = request.get("id").cloned();
+                if written.is_ok() && id.is_none() {
                     continue;
-                };
+                }
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 {
                         return;
                     }
                     let reply: Value = serde_json::from_str(&line).expect("a JSON reply");
-                    if reply.get("id") == Some(&id) {
+                    let ending =
+                        reply.get("id") == Some(&Value::Null) && reply.get("error").is_some();
+                    if ending || reply.get("id") == id.as_ref() {
                         answer.send(reply).expect("the test waits");
                         break;
                     }
@@ -1793,25 +1802,29 @@ impl Agent {
             answers,
             next: 1,
         };
-        agent
-            .asks
-            .send(json!({
-                "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "an agent", "version": "test"}
-                }
-            }))
-            .unwrap();
+        let introduced = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "an agent", "version": "test"}
+            }
+        });
+        let asking = tilo_mcp::session_api::Asking {
+            key: key.map(str::to_owned),
+            ..tilo_mcp::session_api::Asking::default()
+        };
+        let introduced = asking
+            .written_into(introduced.to_string().as_bytes())
+            .map_or(introduced, |line| serde_json::from_slice(&line).unwrap());
+        agent.asks.send(introduced).unwrap();
         agent
     }
 
-    /// An agent at the server at `socket`, admitted by the person once its question is asked
-    /// of them ([`person_answers`]), for as long as this login lasts.
+    /// An agent at the agent socket `socket`: this test's own program, which the person says yes
+    /// to on a session that takes Tilo's API ([`this_program_allowed`]), served by the daemon.
     pub fn admitted(session: &mut Session, socket: &Path) -> Self {
         let mut agent = Self::connect(socket);
-        person_answers(session, allowed_for(0));
         agent.opened(session);
         agent
     }
@@ -1839,6 +1852,11 @@ impl Agent {
             initialized.pointer("/result/serverInfo").is_some(),
             "the agent is admitted: {initialized}"
         );
+        self.initialized(session)
+    }
+
+    /// Once its `initialize` was answered, it says it is initialized and lists its tools.
+    pub fn initialized(&mut self, session: &mut Session) -> Vec<String> {
         self.asks
             .send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
             .unwrap();

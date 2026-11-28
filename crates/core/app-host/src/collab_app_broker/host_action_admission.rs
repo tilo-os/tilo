@@ -8,7 +8,7 @@ use super::{
     AppBrokerState, BrokerActor, InvocationCaller, InvocationKey, InvocationOwner,
     person_id_for_root,
 };
-use tilo_actions::remote::{ActionCallError, Caller, InvokeRequest};
+use tilo_actions::remote::{ActionCallError, Caller, InvokeRequest, provider_workspace};
 use tilo_actions::{ActionDescriptor, InvocationId, InvocationUpdate};
 use tilo_member_types::MemberId;
 
@@ -41,7 +41,24 @@ impl AppBrokerState {
         origin: Option<&InvocationCaller>,
         admission: HostActionAdmission<'_>,
     ) -> Result<AdmittedHostAction, ActionCallError> {
-        self.admit_host_action_with_start(caller, origin, admission, None)
+        let provider = admission.request.target.provider.as_str();
+        // A workspace's own action — its services' verbs, and its apps' open and close — is an
+        // agent session's step as an app's action is: said beside its face with the action's name,
+        // the kind it declares and the app it acts in. What a host starts for another action (an
+        // app's launch, a shortcut's run) is admitted with its start and is that action's own
+        // effect, no step of its own.
+        let step = provider_workspace(provider).is_some().then(|| {
+            (
+                admission.app_id.to_owned(),
+                admission.descriptor.action_label.clone(),
+                admission.descriptor.contract.step,
+            )
+        });
+        let admitted = self.admit_host_action_with_start(caller, origin, admission, None)?;
+        if let Some((app, action, kind)) = step {
+            self.took_step(Some(caller), &app, (&action, kind), provider);
+        }
+        Ok(admitted)
     }
 
     /// Include host-owned execution semantics absent from the wire request,

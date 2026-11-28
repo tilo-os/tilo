@@ -556,22 +556,6 @@ pub(crate) fn workspace_not_founded_notice(name: &str, reason: &str) -> Notice {
     )
 }
 
-/// The notice that the "Always allow" answers kept for the agents at this API do not read back;
-/// `agent` is the one it was given to, where the kept file still says.
-pub(crate) fn agent_bindings_notice(agent: Option<&str>) -> Notice {
-    let (title, body) = match agent {
-        Some(agent) => (
-            t_args("agent-bindings-lost-title", &[("agent", agent.into())]),
-            t_args("agent-bindings-lost-body", &[("agent", agent.into())]),
-        ),
-        None => (
-            t("agent-bindings-unreadable-title"),
-            t("agent-bindings-unreadable-body"),
-        ),
-    };
-    Notice::new(t("agent-bindings-app-name"), 1, title, body)
-}
-
 /// The notice that the registry of the programs the person downloaded does not read back: none of
 /// their apps is listed until it does.
 pub(crate) fn downloaded_apps_notice() -> Notice {

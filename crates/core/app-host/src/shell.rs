@@ -409,8 +409,9 @@ pub struct ShellServices {
     /// person's apps: `None` where the device runs none.
     pub identity: Option<std::sync::Arc<dyn Fn(tilo_socket::Stream) + Send + Sync>>,
     /// Tilo's API for the person's own programs on this computer, serving a connection the shell
-    /// took at their API socket ([`runtime_collab::wire::shell::HandedTo::Api`]): `None` where
-    /// the device serves no API, and the connection is refused.
+    /// took at their API socket ([`runtime_collab::wire::shell::HandedTo::Api`]), or MCP for an
+    /// agent program of theirs at their agent socket ([`runtime_collab::wire::shell::HandedTo::Agent`]):
+    /// `None` where the device serves neither, and the connection is refused.
     pub api: Option<ShellApi>,
     /// What carries a link of the shell's live session (`tilo_live::link`), handed over as a
     /// connection the shell made for it ([`runtime_collab::wire::shell::HandedTo::Live`]): the
@@ -489,13 +490,15 @@ pub trait ShellSpeaking: Send + Sync {
 /// channel and its rule's generation.
 pub type JoinAnswer = Pin<Box<dyn Future<Output = Result<Option<(String, u64)>, String>> + Send>>;
 
-/// Tilo's API as the device serves it to the programs of the shell's person: it serves the
-/// connection of a program the shell of the seat named handed over, or refuses it, saying why,
-/// for a shell whose person it does not act for.
+/// Tilo's API as the device serves it to the programs of the shell's person, over HTTP or, for
+/// an agent program, over MCP, as the connection was handed to: it serves the connection of a
+/// program the shell of the seat named handed over, or refuses it, saying why, for a shell whose
+/// person it does not act for.
 pub type ShellApi = Arc<
     dyn Fn(
             &ShellCaller,
             u64,
+            runtime_collab::wire::shell::HandedTo,
             &runtime_collab::wire::shell::VouchedProgram,
             tilo_socket::Stream,
         ) -> Result<(), String>

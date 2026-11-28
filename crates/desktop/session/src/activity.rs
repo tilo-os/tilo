@@ -272,7 +272,7 @@ struct Inner {
     people_moved: Cell<u64>,
     /// The session's action API, once its apps run here.
     #[cfg(target_os = "linux")]
-    api: RefCell<Option<Arc<crate::mcp_server::Host>>>,
+    api: RefCell<Option<Arc<crate::session_services::Host>>>,
     /// The records' content this device's daemon keeps, read back by its address.
     #[cfg(target_os = "linux")]
     content: RefCell<Option<Arc<crate::record_content::RecordContent>>>,
@@ -565,7 +565,7 @@ impl Activity {
 
     /// Undo an agent's run in the records it changed, as the person at the screen.
     #[cfg(target_os = "linux")]
-    pub(crate) fn attach_api(&self, api: Arc<crate::mcp_server::Host>) {
+    pub(crate) fn attach_api(&self, api: Arc<crate::session_services::Host>) {
         *self.0.api.borrow_mut() = Some(api);
     }
 
@@ -2307,7 +2307,7 @@ mod run_undo {
         /// thread.
         pub(crate) fn start(
             &self,
-            api: Arc<crate::mcp_server::Host>,
+            api: Arc<crate::session_services::Host>,
             person: String,
             undo: TaskRunUndo,
             done: impl FnOnce() + Send + 'static,

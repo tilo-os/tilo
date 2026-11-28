@@ -123,8 +123,7 @@ directory, session bus and state, and never reach your session bus, the system
 bus, systemd or logind; `cargo desktop --check` proves that on any machine,
 without a display. Close the window or press Ctrl-C to stop either.
 `cargo headless` prints how to drive it once it answers (`tilo-control` on its
-control socket, and an MCP agent with the session's agent key, which the MCP server
-admits without a click); `--ready FILE` writes the same as JSON for a script.
+control socket); `--ready FILE` writes the same as JSON for a script.
 
 `cargo daemon` starts a device daemon for the checkout — the action model, this
 device and your workspaces, with no desktop or shell — beside the daemon your

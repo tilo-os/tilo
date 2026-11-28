@@ -177,8 +177,6 @@ mod logging;
 mod machine_isolation;
 #[path = "machine_plan.rs"]
 mod machine_plan;
-#[path = "mcp_server_workspace.rs"]
-mod mcp_server_workspace;
 #[path = "no_locale_leaks.rs"]
 mod no_locale_leaks;
 // The session that holds nothing of its own: it turns on with the commit that deletes the

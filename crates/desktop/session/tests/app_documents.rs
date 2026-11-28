@@ -159,7 +159,7 @@ fn session(
                 state: Some(root.join("state")),
                 asks: Some(tilo_service::asks::channel()),
                 app_socket: AppSocket::At(root.join("app_wire.sock")),
-                mcp_server: Some(root.join("agent.sock")),
+                agent_socket: Some(root.join("agent.sock")),
                 launches,
                 ..Options::default()
             })

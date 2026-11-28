@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use tilo_api::daemon::{DaemonPlace, naming};
+use tilo_api::daemon::DaemonPlace;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
 /// How long a connection waits for a daemon to listen.
@@ -70,11 +70,28 @@ pub(crate) fn relay(stream: UnixStream, place: &DaemonPlace) -> Result<ExitCode>
     runtime.block_on(relaying(stream, place))
 }
 
+/// What each daemon reached hears in the initialize passed on: what the agent's harness calls this
+/// session (this process is the agent's own child, so it is the one that knows) and the agent key
+/// it was given (`TILO_AGENT_KEY`), which the daemon admits as that key's agent.
+fn asking() -> std::io::Result<tilo_mcp::session_api::Asking> {
+    Ok(tilo_mcp::session_api::Asking {
+        key: tilo_mcp::session_api::agent_key()?,
+        session_name: tilo_mcp::session_api::session_name(),
+        ..Default::default()
+    })
+}
+
+/// `line` with `asking` written in when it is the client's `initialize`; any other line as it is.
+fn asked(asking: &tilo_mcp::session_api::Asking, line: String) -> String {
+    asking
+        .written_into(line.as_bytes())
+        .and_then(|asked| String::from_utf8(asked).ok())
+        .unwrap_or(line)
+}
+
 async fn relaying(first: UnixStream, place: &DaemonPlace) -> Result<ExitCode> {
     let (lines_in, mut input) = tokio::sync::mpsc::channel::<String>(64);
-    // What the agent's harness calls this session: this process is the agent's own child, so it
-    // is the one that knows, and each daemon reached says it in the initialize it passes on.
-    let session_name = tilo_mcp::session_api::session_name();
+    let asking = asking()?;
     tokio::spawn(async move {
         let mut stdin = BufReader::new(tokio::io::stdin()).lines();
         while let Ok(Some(line)) = stdin.next_line().await {
@@ -130,7 +147,7 @@ async fn relaying(first: UnixStream, place: &DaemonPlace) -> Result<ExitCode> {
         let ended = loop {
             tokio::select! {
                 line = input.recv(), if input_open => if let Some(line) = line {
-                    let line = naming(line, session_name.as_deref());
+                    let line = asked(&asking, line);
                     if write.write_all(format!("{line}\n").as_bytes()).await.is_err() {
                         break true;
                     }

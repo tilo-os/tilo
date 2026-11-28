@@ -492,6 +492,15 @@ impl AppBrokerState {
             }
             Err(error) => return Pending::ready(Err(error)),
         };
+        self.took_step(
+            Some(caller),
+            deciding_app(registered, serving.as_ref()),
+            (
+                &admitted.descriptor.action_label,
+                admitted.descriptor.contract.step,
+            ),
+            &request.target.provider,
+        );
         let asking = request.approval().is_none().then(|| {
             registered.answers.asks_first(
                 caller,

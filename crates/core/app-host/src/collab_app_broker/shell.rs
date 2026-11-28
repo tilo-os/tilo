@@ -236,12 +236,13 @@ fn carry_live(
     Ok(ShellReply::Vouched)
 }
 
-/// Serve `connection`, a program's connection at the person's API socket, as Tilo's API to that
-/// program. Being local is not being the person's: a connection is served only as the program
+/// Serve `connection`, a program's connection at the person's API or agent socket, as Tilo's API
+/// to that program, over what it was handed `to`. Being local is not being the person's: a connection is served only as the program
 /// the person said yes to, which the shell names.
 fn serve_api(
     shell: &Shell,
     connection: runtime_portal::descriptors::Owned,
+    to: runtime_collab::wire::shell::HandedTo,
     program: Option<runtime_collab::wire::shell::VouchedProgram>,
 ) -> Result<ShellReply, String> {
     let program = program.ok_or(
@@ -256,7 +257,13 @@ fn serve_api(
     let seat = shell
         .seat
         .ok_or("a shell made for no seat hands over no program's API connection")?;
-    api(&shell.caller, seat, &program, handed_stream(connection)?)?;
+    api(
+        &shell.caller,
+        seat,
+        to,
+        &program,
+        handed_stream(connection)?,
+    )?;
     Ok(ShellReply::Vouched)
 }
 
@@ -312,11 +319,14 @@ fn vouch_for(
         tokio::spawn(speakers(stream));
         return Ok(ShellReply::Vouched);
     }
-    if to == runtime_collab::wire::shell::HandedTo::Api {
+    if matches!(
+        to,
+        runtime_collab::wire::shell::HandedTo::Api | runtime_collab::wire::shell::HandedTo::Agent
+    ) {
         if app.is_some() {
             return Err("a program's API connection is vouched for by no launch".to_owned());
         }
-        return serve_api(shell, connection, program);
+        return serve_api(shell, connection, to, program);
     }
     if to == runtime_collab::wire::shell::HandedTo::Identity {
         if app.is_some() {

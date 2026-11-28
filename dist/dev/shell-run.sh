@@ -46,8 +46,7 @@
 #   --window     show the session in a window on this Wayland desktop, drawn on its GPU
 #   --agent-key FILE  start the session with this agent key (`tilo-session --agent-key FILE`, made
 #                 there when FILE is empty or absent): an MCP client presenting it
-#                 (`TILO_AGENT_KEY=FILE`, or the key in its `initialize`) is admitted as the
-#                 person's agent without the sheet, as an external agent such as Claude Code is
+#                 (`TILO_AGENT_KEY=FILE`) is admitted as the person's agent without the sheet
 #
 # Drive it from another terminal with the commands it prints:
 #   TILO_TEST_CONTROL=... target/debug/tilo-control snapshot /tmp/shot.png

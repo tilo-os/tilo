@@ -713,14 +713,14 @@ async fn a_files_question_opens_in_the_workspaces_folder() {
 /// A client the workspace does not know is asked what it may do here, each choice saying what it
 /// allows in one line; one the workspace already keeps an agent for is asked to work again for a
 /// time, with the answers it holds said plainly beside it. What the answer means is the session's
-/// (`crates/desktop/session/src/mcp_server.rs`), which reads the same details back.
+/// (`crates/desktop/session/src/app_socket.rs`), which reads the same choices back.
 #[test]
 fn the_card_admitting_an_agent_offers_presets_or_the_answers_it_already_holds() {
     use tilo_action_policy::agent_answers::Preset;
     let ask = |details: serde_json::Value| {
         let question = tilo_service::Question {
-            handle: "mcp-server:1".into(),
-            kind: crate::mcp_server::KIND.into(),
+            handle: "agent-program:1".into(),
+            kind: crate::app_socket::PROGRAM_KIND.into(),
             app_id: None,
             label: "Claude Code".into(),
             details,
@@ -732,9 +732,10 @@ fn the_card_admitting_an_agent_offers_presets_or_the_answers_it_already_holds() 
     };
     let lines: Vec<String> = Preset::ALL
         .into_iter()
-        .map(crate::mcp_admission::preset_line)
+        .map(crate::agent_admission::preset_line)
         .collect();
     let fresh = ask(serde_json::json!({
+        "program": "/usr/bin/claude",
         "workspace": "Studio",
         "agent": "Claude Code",
         "presets": lines,
@@ -750,20 +751,21 @@ fn the_card_admitting_an_agent_offers_presets_or_the_answers_it_already_holds() 
     );
 
     let known = ask(serde_json::json!({
+        "program": "/usr/bin/claude",
         "workspace": "Studio",
         "agent": "Claude Code",
         "now": lines[0],
     }));
+    let program = ask(serde_json::json!({"program": "/usr/bin/claude"}));
     assert_eq!(
-        known.choices.len(),
-        3,
-        "an agent the workspace knows works here again for a time: {:?}",
-        known.choices
+        known.choices, program.choices,
+        "an agent the workspace knows works here again for a time, no longer than any program's \
+         yes, which lasts its login session at most"
     );
     let now = known
         .facts
         .iter()
-        .find(|fact| fact.label == crate::i18n::t("mcp-server-admission-now"))
+        .find(|fact| fact.label == crate::i18n::t("agent-admission-now"))
         .expect("what it may do now is said");
     assert_eq!(now.value, lines[0], "and says exactly what it holds");
 }

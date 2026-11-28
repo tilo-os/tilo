@@ -106,14 +106,16 @@ impl tilo_app_host::shell::ShellAgentSessions for AgentSessions {
                 if let Some(session) = held.get(&key) {
                     Arc::clone(session)
                 } else {
-                    let session = Arc::new(daemon.agent_session_in(&agent, &workspace).map_err(
-                        |error| {
-                            format!(
-                                "this device could not run {agent}'s session in \
+                    let session = Arc::new(
+                        daemon
+                            .agent_session_in((&agent, &agent), &workspace, (None, None))
+                            .map_err(|error| {
+                                format!(
+                                    "this device could not run {agent}'s session in \
                                      {workspace}: {error}"
-                            )
-                        },
-                    )?);
+                                )
+                            })?,
+                    );
                     held.insert(key, Arc::clone(&session));
                     session
                 }
@@ -182,8 +184,15 @@ pub(crate) fn services(
         api: Some(Arc::new(
             move |shell: &ShellCaller,
                   seat,
+                  to: runtime_collab::wire::shell::HandedTo,
                   program: &runtime_collab::wire::shell::VouchedProgram,
-                  stream| api.api(shell, seat, program, stream),
+                  stream| {
+                if to == runtime_collab::wire::shell::HandedTo::Agent {
+                    api.agent(shell, seat, program, stream)
+                } else {
+                    api.api(shell, seat, program, stream)
+                }
+            },
         )),
     }
 }
@@ -195,7 +204,21 @@ pub(crate) struct Dispatching {
     person: OnceLock<PersonDispatch>,
     /// The person whose programs the API is served to, and the daemon that serves it.
     api: OnceLock<([u8; 32], std::sync::Weak<super::services::Daemon>)>,
+    /// What serves an agent program's MCP connection as the person's agent for that program.
+    agents: OnceLock<AgentPrograms>,
 }
+
+/// What serves `stream`, an MCP connection of the agent program `program` names that the shell
+/// of a seat handed over, as the person's agent for it.
+pub(crate) type AgentPrograms = Arc<
+    dyn Fn(
+            u64,
+            &runtime_collab::wire::shell::VouchedProgram,
+            tilo_socket::Stream,
+        ) -> Result<(), String>
+        + Send
+        + Sync,
+>;
 
 impl Dispatching {
     /// The person's calls reach `person` from now on.
@@ -211,6 +234,36 @@ impl Dispatching {
         daemon: std::sync::Weak<super::services::Daemon>,
     ) {
         let _ = self.api.set((person, daemon));
+    }
+
+    /// The MCP connections the person's shell takes for their agent programs are served by
+    /// `agents` from now on.
+    pub(crate) fn serve_agents(&self, agents: AgentPrograms) {
+        let _ = self.agents.set(agents);
+    }
+
+    /// Serve `stream`, an MCP connection `program` made at the agent socket of `shell`'s person,
+    /// as their agent for that program: only the shell of the person the API is served to hands
+    /// one over, for a program the person said yes to at `seat`, which its calls come from.
+    fn agent(
+        &self,
+        shell: &ShellCaller,
+        seat: u64,
+        program: &runtime_collab::wire::shell::VouchedProgram,
+        stream: tilo_socket::Stream,
+    ) -> Result<(), String> {
+        let (person, _) = self
+            .api
+            .get()
+            .ok_or("this device serves no agent of its person's yet")?;
+        if shell.person != *person {
+            return Err("this device serves its own person's agents only".to_owned());
+        }
+        let agents = self
+            .agents
+            .get()
+            .ok_or("this device serves no agent of its person's yet")?;
+        agents(seat, program, stream)
     }
 
     /// Serve `stream`, a connection `program` made at the API socket of `shell`'s person, on the

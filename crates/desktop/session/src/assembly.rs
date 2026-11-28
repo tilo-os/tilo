@@ -308,9 +308,6 @@ pub(crate) struct Shared {
     /// on a worker of its own.
     #[cfg(target_os = "linux")]
     pub(crate) directory_store: Rc<crate::directory::Store>,
-    /// The workspace the host started this session to join.
-    #[cfg(target_os = "linux")]
-    pub(crate) boot_join: RefCell<crate::boot_join::BootJoin>,
     /// The workspace's Browser this session holds, when a host started it for one: the workspace
     /// it joins, the record whose window it opens, and what it reports of it
     /// ([`crate::hosted_browser::HostedBrowser`]).
@@ -521,14 +518,17 @@ pub(crate) struct Shared {
     /// downloaded to their apps, and whether to uninstall one.
     #[cfg(target_os = "linux")]
     pub(crate) app_sheets: crate::app_sheets::AppSheets,
-    /// The MCP server, when this session serves one: what a program of this
-    /// login asks on, and the person's answers about it.
+    /// The workspace the host started this session to join.
     #[cfg(target_os = "linux")]
-    pub(crate) mcp_server: RefCell<Option<crate::mcp_server::Loop>>,
+    pub(crate) boot_join: RefCell<crate::boot_join::BootJoin>,
+    /// The agent socket, when this session takes one: where an agent program of this login
+    /// reaches the device's daemon over MCP.
+    #[cfg(target_os = "linux")]
+    pub(crate) agent_socket: Option<crate::agent_socket::AgentSocket>,
     /// What a connection of any API asks of the session's published side: answered
     /// on the loop's pass, the only place that may touch them.
     #[cfg(target_os = "linux")]
-    pub(crate) session_services: std::sync::Arc<crate::mcp_server::SessionServices>,
+    pub(crate) session_services: std::sync::Arc<crate::session_services::SessionServices>,
 }
 
 /// Where a session stands in its life: before its first frame reaches the display, running, or

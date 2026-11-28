@@ -1,6 +1,9 @@
-//! The control protocol a program speaks for the session's pointer, keys and frames is served to a
-//! program inside an app this session started, and to nothing else: an agent the person admitted is
-//! no exception, so no tool acts through pixels or synthetic input.
+//! The login's agent socket, on a session that is the shell of its device's daemon. An agent
+//! program the person said yes to is handed to the daemon and served there over MCP; one nobody
+//! said yes to is refused in words and answered nothing. The control protocol a program speaks
+//! for the session's pointer, keys and frames is served there to a program inside an app this
+//! session started, and to nothing else: an agent the person let in is no exception, so no tool
+//! acts through pixels or synthetic input.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -14,192 +17,333 @@
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use serde_json::{Value, json};
-use tilo_session::{AppSocket, Options, Session};
+use serde_json::{Map, Value, json};
+use tilo_session::Session;
+use tilo_test_env::SpawnUnderEnvLock as _;
 
-use crate::common::publisher;
-use crate::common::{control, private_home};
+use crate::common::{
+    Agent, HEIGHT, WIDTH, control, kept_in_workspace, on_its_daemon_with, on_screen_at,
+    person_asked, person_asked_now, private_home, seeded_apps_of, seeded_session, until, wait_for,
+};
 
-/// A headless session with the MCP server open, and the questions it asks the person.
-fn session(
-    root: &std::path::Path,
-    socket: &std::path::Path,
-) -> (Session, tilo_service::AskReceiver) {
-    let (asks, questions) = crate::common::person_asked();
-    let session = crate::common::headless(Options {
-        asks: Some((asks, questions.clone())),
-        collab: false,
-        app_socket: AppSocket::At(root.join("app_wire.sock")),
-        mcp_server: Some(socket.to_path_buf()),
-        ..Options::default()
-    });
-    (session, questions)
-}
-
-/// An agent's own program at the session's socket: it introduces itself, reads its answer, and stays connected
-/// — its presence is what an agent's state is served for.
-struct Program {
-    served: mpsc::Receiver<Value>,
-    leave: mpsc::Sender<()>,
-    ended: std::thread::JoinHandle<()>,
-}
-
-impl Program {
-    /// Connect to `socket` and ask to work here.
-    fn connect(socket: &std::path::Path) -> Self {
-        let socket = socket.to_path_buf();
-        let (served, answered) = mpsc::channel();
-        let (leave, staying) = mpsc::channel();
-        let ended = std::thread::spawn(move || {
-            let stream = UnixStream::connect(&socket).expect("the MCP server's socket");
-            stream
-                .set_read_timeout(Some(tilo_test_env::hang_bound()))
-                .expect("the program waits for the person");
-            let mut writer = stream.try_clone().expect("a second handle on the socket");
-            let mut reader = BufReader::new(stream);
-            let introduced = json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "Claude Code", "version": "2.1"}
-                }
-            });
-            writer
-                .write_all(format!("{introduced}\n").as_bytes())
-                .expect("the socket reads");
-            let mut line = String::new();
-            reader.read_line(&mut line).expect("an answer");
-            let answer: Value = serde_json::from_str(&line).expect("a JSON-RPC answer");
-            let _ = served.send(answer);
-            let _ = staying.recv_timeout(tilo_test_env::hang_bound());
-        });
-        Self {
-            served: answered,
-            leave,
-            ended,
-        }
-    }
-
-    /// End the program's connection, as closing its editor does.
-    fn end(self) {
-        let _ = self.leave.send(());
-        let _ = self.ended.join();
-    }
-}
-
-/// Press `effect` on the sheet publishing it, as the person would.
-#[track_caller]
-fn press(session: &mut Session, effect: &str, args: Value) {
-    let Value::Object(args) = args else {
-        panic!("not an object: {args}");
-    };
-    let sheet = publisher(session, effect).expect("the sheet publishes that");
-    session.invoke(&sheet, effect, &args).expect("press");
-    session.step(Duration::from_millis(1)).expect("step");
-}
-
-/// Let the session run until `done` holds.
-#[track_caller]
-fn pump(session: &mut Session, mut done: impl FnMut(&Session) -> bool) {
-    crate::common::wait_for(session, "what the test asked for", |session| {
-        done(session).then_some(())
-    });
-}
-
-/// Ask to work here and allow it for this session: the program is served as the agent the person
-/// admitted.
-fn admit(session: &mut Session, questions: &tilo_service::AskReceiver, program: &Program) -> Value {
-    pump(session, |_| questions.pending().len() == 1);
-    crate::common::person_answers(session, crate::common::allowed_for(1));
-    crate::common::wait_for(session, "the program at the socket to be served", |_| {
-        program.served.try_recv().ok()
-    })
-}
+/// Where [`agent_program`] connects, when this test's program is started as it.
+const PROGRAM_AT: &str = "TILO_TEST_AGENT_PROGRAM_AT";
 
 /// A program that speaks the control protocol is served nothing here, whether or not the person
-/// admitted it: an agent reads and acts through the actions a resource publishes, never through the
+/// let it in: an agent reads and acts through the actions a resource publishes, never through the
 /// session's pointer, keys or a picture of its screen.
 #[test]
 fn a_control_connection_is_refused_even_from_an_admitted_agent() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
     let socket = root.path().join("agent.sock");
-    let (mut session, questions) = session(root.path(), &socket);
+    let mut session = seeded_session(root.path());
 
-    refused_control(&mut session, &socket, "before the person admitted anything");
+    refused_control(&mut session, &socket, "before the person let anything in");
 
-    // The program asks to work here; the person allows it for this session.
-    let program = Program::connect(&socket);
-    let served = admit(&mut session, &questions, &program);
-    assert!(
-        served.pointer("/result/serverInfo").is_some(),
-        "the program is served as the agent it was admitted as: {served}"
-    );
+    // This test's own program, which the person says yes to, is served by the daemon.
+    let _agent = Agent::admitted(&mut session, &socket);
 
-    refused_control(&mut session, &socket, "with the agent admitted");
-    program.end();
+    refused_control(&mut session, &socket, "with the agent let in");
 }
 
-/// A client the person admits is their agent member for that client: the workspace lists it, so a
-/// person's search finds it like any member, and its next connection is the same agent.
+/// An agent program of the person's login that nobody said yes to acts as no one: being local
+/// grants nothing. It is put to the person by the program it is, on the same sheet as a program at
+/// Tilo's API, and when no yes comes it is refused in words before anything it sends is served.
+#[test]
+fn an_agent_program_nobody_confirmed_is_refused_and_acts_as_no_one() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let socket = root.path().join("agent.sock");
+    let program = root.path().join("unconfirmed-agent");
+    std::fs::copy(std::env::current_exe().expect("this test"), &program)
+        .expect("a copy of this test's program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+        .expect("the copy runs");
+    let program = std::fs::canonicalize(&program).expect("the copy's path");
+    let mut session = seeded_session(root.path());
+
+    let mut connecting = std::process::Command::new(&program)
+        .args([
+            "--exact",
+            "agent_control::agent_program",
+            "--nocapture",
+            "--test-threads",
+            "1",
+            "-q",
+        ])
+        .env(PROGRAM_AT, &socket)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn_locked()
+        .expect("the program starts");
+    // Whatever the person is asked about it, they do not say yes.
+    until(&mut session, "the program to be answered", |_| {
+        for question in crate::common::person_asked_now() {
+            assert_eq!(question.kind, "session.api-program", "{question:?}");
+            assert_eq!(
+                question.details["program"],
+                json!(program.display().to_string()),
+                "the person is asked about the program that connected: {question:?}"
+            );
+            crate::common::person_declines(&question.handle);
+        }
+        connecting.try_wait().expect("the program runs").is_some()
+    });
+    let ran = connecting.wait_with_output().expect("the program's output");
+    let said = String::from_utf8_lossy(&ran.stdout)
+        .lines()
+        .find(|line| line.starts_with("answered "))
+        .map_or_else(
+            || {
+                panic!(
+                    "the program says what it was answered: {}",
+                    String::from_utf8_lossy(&ran.stderr)
+                )
+            },
+            str::to_owned,
+        );
+    let answer: Value =
+        serde_json::from_str(said.trim_start_matches("answered ")).expect("a JSON-RPC answer");
+    assert!(
+        answer.get("result").is_none(),
+        "nothing is served to a program nobody said yes to: {answer}"
+    );
+    assert_eq!(
+        answer.pointer("/error/message").and_then(Value::as_str),
+        Some("You didn’t let this program act as you."),
+        "it is refused in words: {answer}"
+    );
+}
+
+/// A client the person lets in is their agent member for that program: the workspace lists it,
+/// so the person's Agents tab shows it by the label the client gave itself, and a second
+/// connection of the same program is the same agent.
 #[test]
 fn an_admitted_client_is_an_agent_member_people_find() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
     let socket = root.path().join("agent.sock");
-    let (mut session, questions) = session(root.path(), &socket);
-    let program = Program::connect(&socket);
-    let served = admit(&mut session, &questions, &program);
+    let mut session = seeded_session(root.path());
+
+    let first = Client::connect(&socket, "Claude Code");
+    let served = first.answer(&mut session);
     assert!(served.pointer("/result/serverInfo").is_some(), "{served}");
-    session
-        .invoke(
-            "desktop:chrome",
-            "workspace-settings",
-            &serde_json::Map::new(),
-        )
-        .expect("open workspace settings");
-    session.step(Duration::from_millis(1)).expect("step");
-    press(&mut session, "show-tab", json!({"tab": "agents"}));
-    // The workspace lists it as the person's agent, as its Agents tab shows the record.
-    let listed = crate::common::wait_for(&mut session, "the agent to be listed", |session| {
-        session
-            .workspace_settings()?
-            .settings()
-            .agents
-            .agents
-            .into_iter()
-            .find(|agent| agent.name == "Claude Code")
+
+    let listed = agents_tab(&mut session, |session| {
+        let listed = session
+            .workspace_settings()
+            .map(|settings| settings.settings().agents.agents)
+            .unwrap_or_default();
+        listed.into_iter().find(|agent| agent.name == "Claude Code")
     });
-    assert_eq!(listed.key, "claude-code");
+    assert!(!listed.key.is_empty(), "the workspace names it: {listed:?}");
+    assert_ne!(
+        listed.key, "claude-code",
+        "the agent is the program, and its key is made from the program's path"
+    );
     assert_eq!(
         listed.status, "Added by you",
-        "kept by the person who admitted it"
+        "kept by the person who let it in"
     );
-    program.end();
+    let key = listed.key;
+
+    // Another connection of the same program is the same agent, under the same key.
+    let second = Client::connect(&socket, "Claude Code");
+    let served = second.answer(&mut session);
+    assert!(served.pointer("/result/serverInfo").is_some(), "{served}");
+    let listed = agents_tab(&mut session, |session| {
+        let listed: Vec<_> = session
+            .workspace_settings()
+            .map(|settings| settings.settings().agents.agents)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|agent| agent.name == "Claude Code")
+            .collect();
+        (listed.len() == 1).then_some(listed)
+    });
+    assert_eq!(
+        listed[0].key, key,
+        "two connections of one program are one agent"
+    );
+
+    second.end();
+    first.end();
+}
+
+/// The agent key the person started the session with lets the agent presenting it in as the key's
+/// own agent, with no question put to them, acting with what an agent is granted and nothing more.
+/// Once they take the key back, its open connection is refused at its next call, and a new
+/// connection with it at once, in words.
+#[test]
+fn an_agent_key_lets_its_agent_in_unasked_until_the_person_takes_it_back() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let socket = root.path().join("agent.sock");
+    let key_file = root.path().join("agent.key");
+    let mut daemon = None;
+    // No one says yes to anything here: a question the session asked would stay unanswered.
+    let mut session = on_its_daemon_with(
+        &[tilo_compositor::OutputConfig::new(
+            "HEADLESS-1",
+            WIDTH,
+            HEIGHT,
+        )],
+        |device| {
+            let sockets = device.daemon.native_socket().parent().expect("its sockets");
+            daemon = Some(tilo_api::daemon::DaemonPlace::at(
+                sockets,
+                device.profile.path(),
+            ));
+            tilo_session::Options {
+                services: seeded_apps_of(device),
+                state: Some(root.path().join("state")),
+                asks: Some(person_asked()),
+                agent_socket: Some(socket.clone()),
+                agent_key: Some(key_file.clone()),
+                ..tilo_session::Options::default()
+            }
+        },
+    );
+    kept_in_workspace(&mut session);
+    let daemon = daemon.expect("the device's daemon");
+    let key = std::fs::read_to_string(&key_file).expect("the session made the key");
+    let key = key.trim().to_owned();
+    assert!(
+        key.starts_with(tilo_mcp::session_api::AGENT_KEY_PREFIX),
+        "{key}"
+    );
+
+    // Until the person's root certified it, the key is refused saying so; then it is let in.
+    let mut agent = wait_for(&mut session, "the key's agent let in", |session| {
+        let agent = Agent::presenting(&socket, Some(&key));
+        let answer = agent.answer(session);
+        if answer.pointer("/result/serverInfo").is_some() {
+            return Some(agent);
+        }
+        let said = answer.to_string();
+        assert!(
+            said.contains("not one of this person's") || said.contains("not certified"),
+            "{answer}"
+        );
+        None
+    });
+    assert!(
+        person_asked_now().is_empty(),
+        "nobody is asked about a key's agent: {:?}",
+        person_asked_now()
+    );
+    agent.initialized(&mut session);
+    let call = |session: &mut Session, agent: &mut Agent, tool: &str, arguments: Value| {
+        agent.ask(
+            session,
+            "tools/call",
+            &json!({"name": tool, "arguments": arguments}),
+        )
+    };
+    // It reads the workspace's notes, as an agent of the person's may.
+    let listed = call(
+        &mut session,
+        &mut agent,
+        "tilo_ls",
+        json!({"path": "notes"}),
+    );
+    assert_eq!(
+        listed.pointer("/result/isError"),
+        Some(&json!(false)),
+        "{listed}"
+    );
+    assert!(listed.to_string().contains("Q3 plan"), "{listed}");
+    // Taking a device of the person's back is theirs alone: its grant does not reach it.
+    let outside = call(
+        &mut session,
+        &mut agent,
+        "tilo_do",
+        json!({"path": "devices#revoke", "args": {"device": hex::encode([7u8; 32])}}),
+    );
+    assert_eq!(
+        outside.pointer("/result/isError"),
+        Some(&json!(true)),
+        "{outside}"
+    );
+    assert!(outside.to_string().contains("not_permitted"), "{outside}");
+
+    let public =
+        ed25519_dalek::SigningKey::from_bytes(&tilo_mcp::session_api::agent_key_seed(&key))
+            .verifying_key()
+            .to_bytes();
+    // The person takes the key back, as they take back any key of theirs: asked from a program
+    // of their login (this test), it waits for their yes on the card their session shows.
+    let (revoked, settled) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = revoked.send(daemon.act_followed(
+            tilo_device_identity::login::REVOKE,
+            json!({"device": hex::encode(public)}),
+        ));
+    });
+    // The question reaches them whatever workspace is in front: the bell says it waits, and its
+    // card answers it.
+    let bell = "Notifications, 1 question waiting";
+    wait_for(
+        &mut session,
+        "the bell saying a question waits",
+        |session| on_screen_at(session, bell, WIDTH, HEIGHT).map(|_| ()),
+    );
+    crate::common::press(&mut session, bell);
+    wait_for(
+        &mut session,
+        "the card asking about the key's revoke",
+        |session| on_screen_at(session, "Revoke a device", WIDTH, HEIGHT).map(|_| ()),
+    );
+    crate::common::press(&mut session, "Revoke a device");
+    wait_for(&mut session, "the key taken back", |_| {
+        settled.try_recv().ok()
+    })
+    .expect("the person revokes the key");
+    let refused = call(
+        &mut session,
+        &mut agent,
+        "tilo_ls",
+        json!({"path": "notes"}),
+    );
+    assert!(
+        refused.pointer("/result/isError") == Some(&json!(true)) || refused.get("error").is_some(),
+        "its next call is refused: {refused}"
+    );
+    assert!(refused.to_string().contains("revoked"), "{refused}");
+    let again = Agent::presenting(&socket, Some(&key));
+    let answer = again.answer(&mut session);
+    assert!(answer.get("result").is_none(), "{answer}");
+    assert!(
+        answer
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .is_some_and(|said| said.contains("revoked")),
+        "a new connection with it is refused, saying why: {answer}"
+    );
 }
 
 /// A box that sends a message lists the workspace's agents and the people here: the client the
-/// person admitted is an agent they can message, and the person at this session is a recipient of
-/// their own workspace.
+/// person let in is an agent they can message, once, and the person at this session is a
+/// recipient of their own workspace.
 #[test]
 fn a_send_lists_the_workspaces_agents_and_people() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
     let socket = root.path().join("agent.sock");
-    let (mut session, questions) = session(root.path(), &socket);
-    let program = Program::connect(&socket);
-    let served = admit(&mut session, &questions, &program);
+    let mut session = seeded_session(root.path());
+    let program = Client::connect(&socket, "Claude Code");
+    let served = program.answer(&mut session);
     assert!(served.pointer("/result/serverInfo").is_some(), "{served}");
 
     // The admission reaches the workspace's members after the program is served: the send lists
     // the agent once it is one.
-    let recipients = crate::common::wait_for(
+    let recipients = wait_for(
         &mut session,
         "the admitted client among the send's recipients",
         |session| {
@@ -211,13 +355,235 @@ fn a_send_lists_the_workspaces_agents_and_people() {
                 .then_some(recipients)
         },
     );
-    let mut seen: Vec<(serde_json::Value, serde_json::Value)> = Vec::new();
+    let mut seen: Vec<(Value, Value)> = Vec::new();
     for recipient in &recipients {
         let key = (recipient["kind"].clone(), recipient["id"].clone());
         assert!(!seen.contains(&key), "one row each: {recipients:?}");
         seen.push(key);
     }
     program.end();
+}
+
+/// An admitted connection is an agent session the shell lists on its card, by the client's label
+/// and the workspace it works in, and the card's Stop ends it: the client reads its connection
+/// close and the card goes.
+#[test]
+fn the_agents_card_lists_a_session_and_stopping_it_ends_it() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let socket = root.path().join("agent.sock");
+    let mut session = seeded_session(root.path());
+
+    let client = Client::connect(&socket, "Claude Code");
+    let served = client.answer(&mut session);
+    assert!(served.pointer("/result/serverInfo").is_some(), "{served}");
+
+    let card = wait_for(&mut session, "the agent session's card", |session| {
+        let sessions = session
+            .read("session:agents")?
+            .get("sessions")?
+            .as_array()?
+            .clone();
+        sessions
+            .into_iter()
+            .find(|agent| agent["name"] == "Claude Code")
+    });
+    let key = card["key"].as_str().expect("the session's id").to_owned();
+    assert!(!key.is_empty(), "the card names the session: {card}");
+    let doing = card["doing"]
+        .as_str()
+        .expect("the workspace it works in")
+        .to_owned();
+    assert!(!doing.is_empty(), "the card says its workspace: {card}");
+    assert_eq!(
+        card["state"].as_str(),
+        Some("running"),
+        "it is running: {card}"
+    );
+
+    // The card's Stop, as `session:agents` publishes it: the session ends, the client's
+    // connection closes, and the card leaves the list.
+    let mut stop = Map::new();
+    stop.insert("agent".to_owned(), json!(key.clone()));
+    session
+        .invoke("session:agents", "stop-agent", &stop)
+        .expect("the person's Stop");
+    client.ended(&mut session);
+    wait_for(&mut session, "the card to go", |session| {
+        let sessions = session
+            .read("session:agents")
+            .and_then(|agents| agents.get("sessions").and_then(Value::as_array).cloned())
+            .unwrap_or_default();
+        (!sessions
+            .into_iter()
+            .any(|agent| agent["key"].as_str() == Some(key.as_str())))
+        .then_some(())
+    });
+    client.end();
+}
+
+/// An agent program of this login: it introduces itself at the agent socket and says what came
+/// back. Started from a copy of this test's program by
+/// [`an_agent_program_nobody_confirmed_is_refused_and_acts_as_no_one`]; run on its own it asks
+/// nothing.
+#[test]
+fn agent_program() {
+    let Some(socket) = std::env::var_os(PROGRAM_AT) else {
+        return;
+    };
+    let stream = UnixStream::connect(socket).expect("the agent socket");
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_bound()))
+        .expect("the program waits for the person");
+    let introduced = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "an agent", "version": "test"}
+        }
+    });
+    (&stream)
+        .write_all(format!("{introduced}\n").as_bytes())
+        .expect("the socket reads");
+    let mut line = String::new();
+    BufReader::new(&stream)
+        .read_line(&mut line)
+        .expect("an answer");
+    println!("answered {}", line.trim());
+}
+
+/// A client of the person's at the agent socket: it introduces itself as `name`, reads its answer,
+/// and then reads until the connection closes, so a test can see the session end it.
+struct Client {
+    answers: mpsc::Receiver<Value>,
+    closed: mpsc::Receiver<()>,
+    leave: mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Client {
+    /// Connect to `socket` and introduce itself as `name`.
+    fn connect(socket: &Path, name: &str) -> Self {
+        let socket = socket.to_path_buf();
+        let name = name.to_owned();
+        let (tell, answers) = mpsc::channel();
+        let (gone, closed) = mpsc::channel();
+        let (leave, staying) = mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let stream = UnixStream::connect(&socket).expect("the agent socket");
+            stream
+                .set_read_timeout(Some(tilo_test_env::hang_bound()))
+                .expect("the client waits for the person");
+            let introduced = json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": name, "version": "2.1"}
+                }
+            });
+            (&stream)
+                .write_all(format!("{introduced}\n").as_bytes())
+                .expect("the socket reads");
+            let mut reader = BufReader::new(stream.try_clone().expect("a second handle"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("an answer");
+            let answer: Value = serde_json::from_str(&line).expect("a JSON-RPC answer");
+            let _ = tell.send(answer);
+            // It stays reading, as an editor does, so the session's Stop is seen as the end of
+            // its connection.
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => {
+                        let _ = gone.send(());
+                        return;
+                    }
+                    Ok(_) => {}
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        if staying.try_recv().is_ok() {
+                            return;
+                        }
+                    }
+                    Err(_) => {
+                        let _ = gone.send(());
+                        return;
+                    }
+                }
+            }
+        });
+        Self {
+            answers,
+            closed,
+            leave,
+            thread,
+        }
+    }
+
+    /// The answer to its introduction, running the session until it is in.
+    #[track_caller]
+    fn answer(&self, session: &mut Session) -> Value {
+        wait_for(session, "the server's answer", |_| {
+            self.answers.try_recv().ok()
+        })
+    }
+
+    /// Wait until the session ended its connection.
+    #[track_caller]
+    fn ended(&self, session: &mut Session) {
+        wait_for(session, "the client's connection to end", |_| {
+            self.closed.try_recv().ok()
+        });
+    }
+
+    /// End the client's connection, as closing its editor does.
+    fn end(self) {
+        let _ = self.leave.send(());
+        let _ = self.thread.join();
+    }
+}
+
+/// The Agents tab of the workspace in front, opened as a person opens it, and what it lists once
+/// `done` is true: the tab reads the workspace's record through the device's daemon, so the wait
+/// belongs to the session's own passes.
+#[track_caller]
+fn agents_tab<T>(session: &mut Session, mut done: impl FnMut(&Session) -> Option<T>) -> T {
+    session
+        .invoke(
+            "desktop:chrome",
+            "workspace-settings",
+            &serde_json::Map::new(),
+        )
+        .expect("open workspace settings");
+    session.step(Duration::from_millis(1)).expect("step");
+    press(session, "show-tab", json!({"tab": "agents"}));
+    wait_for(session, "the workspace's agents", |session| done(session))
+}
+
+/// Press `effect` on the sheet publishing it, as the person would.
+#[track_caller]
+fn press(session: &mut Session, effect: &str, args: Value) {
+    let Value::Object(args) = args else {
+        panic!("not an object: {args}");
+    };
+    let sheet = wait_for(
+        session,
+        format!("the sheet publishing {effect}"),
+        |session| crate::common::publisher(session, effect),
+    );
+    session.invoke(&sheet, effect, &args).expect("press");
+    session.step(Duration::from_millis(1)).expect("step");
 }
 
 /// Ask for a state on the control protocol and read the refusal: it names the protocol as served to
@@ -249,66 +615,4 @@ fn refused_control(session: &mut Session, socket: &std::path::Path, when: &str) 
             "it is told what the protocol is served to: {refused}"
         );
     }
-}
-
-/// What the shell says to the person now: the titles and bodies of its notices.
-fn said(session: &Session) -> Vec<(String, String)> {
-    session
-        .notifications()
-        .log()
-        .active()
-        .iter()
-        .map(|notice| (notice.title.clone(), notice.body.clone()))
-        .collect()
-}
-
-/// An answer this build cannot read costs the agent that answer — it is asked about again — and the
-/// person is told once, naming it, instead of the agent silently losing what it was allowed.
-#[test]
-fn an_answer_this_build_cannot_read_is_asked_again_and_told_once() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let root = private_home();
-    // What an older build kept: the client and the agent it asked, in a row this one does not read
-    // (no program of theirs named).
-    std::fs::write(
-        root.path().join("mcp-server-bindings.json"),
-        br#"{"bindings": [{"agent": "claude-code", "client": "Claude Code"}]}"#,
-    )
-    .expect("the answers kept");
-    let socket = root.path().join("agent.sock");
-    let mut session = crate::common::headless(Options {
-        asks: Some(crate::common::person_asked()),
-        collab: false,
-        state: Some(root.path().to_path_buf()),
-        app_socket: AppSocket::At(root.path().join("app_wire.sock")),
-        mcp_server: Some(socket),
-        ..Options::default()
-    });
-
-    pump(&mut session, |session| {
-        said(session)
-            .iter()
-            .any(|(title, _)| title == "claude-code is asked again")
-    });
-    let about = |session: &Session| {
-        said(session)
-            .into_iter()
-            .filter(|(title, _)| title == "claude-code is asked again")
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        about(&session),
-        [(
-            "claude-code is asked again".to_owned(),
-            "This computer could not read that you let claude-code work here, so it \
-             asks you again the next time claude-code connects. Nothing else was \
-             removed."
-                .to_owned()
-        )]
-    );
-    // Told once, though the session's loop looks at the API every pass.
-    for _ in 0..50 {
-        session.step(Duration::from_millis(2)).expect("step");
-    }
-    assert_eq!(about(&session).len(), 1, "said once");
 }

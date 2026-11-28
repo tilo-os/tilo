@@ -84,10 +84,8 @@ Options:
   --install-tapp FILE, --community SITE, --model-provider SPEC
                       passed to dist/dev/nested-session.sh (see its --help)
   --check             smoke test: start it, list its actions through
-                      tilo-control, take a snapshot, let an MCP agent in with
-                      the agent key and have it list the apps and open one,
-                      stop it; fails if any of that fails or anything reached
-                      the host's buses
+                      tilo-control, take a snapshot, stop it; fails if any of
+                      that fails or anything reached the host's buses
 
 Environment: TILO_HEADLESS_SIZE=WxH sizes the output (default 1280x800).
 Logs: STATE/logs/session.log.

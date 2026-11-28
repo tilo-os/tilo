@@ -278,7 +278,11 @@ pub(crate) fn start_app_wire(
                 .agents
                 .clone()
                 .zip(services.agent_sessions.clone())
-                .map(|(roster, sessions)| crate::seat_services::SeatAgents { roster, sessions }),
+                .map(|(roster, sessions)| crate::seat_services::SeatAgents {
+                    roster,
+                    sessions,
+                    wake: options.wake.handle(),
+                }),
         }),
     );
     // The session's own actions, as the daemon's endpoint and its agents ask them of the

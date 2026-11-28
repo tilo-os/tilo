@@ -57,6 +57,14 @@ pub(crate) const PROVIDER: &str = "session.asks";
 /// The action that answers a question, on the question's handle.
 pub(crate) const ANSWER: &str = "answer";
 
+/// How many times a question whose asked record the dispatch does not offer yet is put again.
+/// A device whose provider list is still settling answers no such action for a moment; that is
+/// not the person declining, so the question is put once more before its program is told no.
+const RAISE_TRIES: u8 = 20;
+
+/// How long between those tries.
+const RAISE_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// What the dispatch is reached through, as the session calls it: the device's one dispatch, and
 /// who the session calls it as.
 #[derive(Clone)]
@@ -83,6 +91,9 @@ struct Inner {
     raised: Mutex<BTreeMap<String, Raised>>,
     /// What asks nothing, by its question's handle: told in a notice.
     shown: Mutex<BTreeMap<String, (Question, Shown)>>,
+    /// The questions whose asked record the dispatch answered no action for yet, by handle, and
+    /// how many times they were put.
+    tries: Mutex<BTreeMap<String, u8>>,
     /// The allowances the person gave beyond this session, not yet told.
     granted: Mutex<Vec<Grant>>,
     dispatch: OnceLock<Dispatch>,
@@ -307,7 +318,13 @@ impl ProgramAsks {
             }
             let admitted = dispatch.actions.invoke(&dispatch.caller, request).await;
             match &admitted {
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => {
+                    asks.inner.tries.lock_recover().remove(&handle);
+                }
+                Some(Err(ActionCallError::UnknownAction)) => {
+                    asks.raise_again(&handle, invocation);
+                    return;
+                }
                 Some(Err(error)) => {
                     tracing::warn!(%error, "a program's question could not be put to the person");
                     asks.ended(&handle, invocation);
@@ -320,6 +337,45 @@ impl ProgramAsks {
                 }
             }
             asks.follow_call(&dispatch, &handle, invocation).await;
+        });
+    }
+
+    /// Put the question `handle` raised in `invocation` once more after a moment: the dispatch
+    /// did not offer the asked record yet, which is no answer the person gave. Once it has been
+    /// put as many times as it may, its program is told no.
+    fn raise_again(&self, handle: &str, invocation: InvocationId) {
+        let tries = {
+            let mut tries = self.inner.tries.lock_recover();
+            let count = tries.entry(handle.to_owned()).or_insert(0);
+            *count = count.saturating_add(1);
+            let count = *count;
+            drop(tries);
+            count
+        };
+        if tries > RAISE_TRIES {
+            self.inner.tries.lock_recover().remove(handle);
+            tracing::warn!(
+                kind = handle,
+                "a program's question could not be put to the person"
+            );
+            self.ended(handle, invocation);
+            return;
+        }
+        let asks = self.clone();
+        let handle = handle.to_owned();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(RAISE_AGAIN).await;
+            let stands = asks
+                .inner
+                .raised
+                .lock_recover()
+                .get(&handle)
+                .is_some_and(|was| was.invocation == invocation);
+            if !stands {
+                return;
+            }
+            asks.inner.raised.lock_recover().remove(&handle);
+            asks.follow();
         });
     }
 

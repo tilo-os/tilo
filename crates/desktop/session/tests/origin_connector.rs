@@ -233,7 +233,7 @@ fn session(root: &Path) -> (Session, DaemonShell) {
                 // serves it: what an app's connection, the session's services' own calls as an
                 // app among them, is attested on and handed to the daemon.
                 app_socket: AppSocket::Launcher,
-                mcp_server: Some(root.join("agent.sock")),
+                agent_socket: Some(root.join("agent.sock")),
                 test_control: Some(root.join("test-control.sock")),
                 apps: Some(Rc::clone(&apps) as Rc<dyn AppActions>),
                 launch: Some(apps),

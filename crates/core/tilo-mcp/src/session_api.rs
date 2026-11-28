@@ -25,7 +25,7 @@ fn session_name_in(var: &dyn Fn(&str) -> Option<String>) -> Option<String> {
 
 /// The variable naming the file that holds the agent key this client presents: the key a person
 /// started their session with for an agent (`tilo-session --agent-key FILE`), which the session's
-/// server admits without asking them, as the agent the key's grant names.
+/// daemon admits without asking them, as the agent the key's grant names.
 pub const AGENT_KEY_ENV: &str = "TILO_AGENT_KEY";
 
 /// The agent key in the file [`AGENT_KEY_ENV`] names, when it names one.
@@ -57,11 +57,22 @@ pub fn agent_key() -> io::Result<Option<String>> {
     })
 }
 
+/// What an agent key the session makes begins with, so it is recognised wherever it leaks.
+pub const AGENT_KEY_PREFIX: &str = "tilo_ak_";
+
+/// The secret of the grant key the agent key `key` stands for (an ed25519 seed): whoever holds
+/// the key holds the grant its person's root certified for it, and nothing else derives it.
+#[must_use]
+pub fn agent_key_seed(key: &str) -> [u8; 32] {
+    blake3::derive_key("tilo agent key grant v1", key.trim().as_bytes())
+}
+
 /// The most characters an agent key is.
 const MAX_KEY: usize = 128;
 
 /// `text` as an agent key: one word of printable ASCII, at most [`MAX_KEY`] long.
-fn key_text(text: &str) -> Option<String> {
+#[must_use]
+pub fn key_text(text: &str) -> Option<String> {
     let key = text.trim();
     (!key.is_empty() && key.len() <= MAX_KEY && key.bytes().all(|byte| byte.is_ascii_graphic()))
         .then(|| key.to_owned())
@@ -136,24 +147,6 @@ pub const LANGUAGE: &str = "/params/capabilities/experimental/so.tilo/language";
 /// The provider the session's own resources (its shell, layout, windows and notices) are
 /// published under on its servers: what the catalogue lists them under and an invocation names.
 pub const SESSION_PROVIDER: &str = "so.tilo.session";
-
-/// What the person decided about one connection.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Consent {
-    /// Serve it as agent `agent`, confined to `workspace`, acting for `person`:
-    /// the person who admitted it, whose own records it reads and whose
-    /// authority bounds what it does (the lesser of theirs and the agent's).
-    /// `name` is what the person's shell calls it: what everything it writes
-    /// is shown by.
-    Admit {
-        workspace: String,
-        agent: String,
-        person: String,
-        name: String,
-    },
-    /// Refuse it, telling the client why.
-    Refuse(String),
-}
 
 /// Why the server would not ask the person at all.
 #[derive(Debug)]
@@ -359,126 +352,11 @@ pub fn is_control_request(line: &[u8]) -> bool {
     })
 }
 
-/// Serve one accepted session-server connection, as a test's host does: the agent the person
-/// admits acts through `provider` with no key of its own.
-#[cfg(all(unix, test))]
-fn serve<H>(
-    stream: Stream,
-    provider: H,
-    ask: impl FnOnce(&Hello, &dyn Fn() -> bool) -> Consent,
-) -> io::Result<()>
-where
-    H: tilo_actions::remote::ActionProvider + Send + Sync + 'static,
-{
-    let admitted = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let asked = std::sync::Arc::clone(&admitted);
-    serve_with(
-        stream,
-        None,
-        move || {
-            let Some((workspace, agent, person)) =
-                tilo_lock::MutexRecover::lock_recover(&*admitted).take()
-            else {
-                return Err("nobody was admitted".to_owned());
-            };
-            let caller =
-                tilo_actions::remote::Caller::local_agent(agent, person).in_workspace(workspace);
-            Ok((provider, caller))
-        },
-        Beside::default(),
-        move |hello, connected| {
-            let consent = ask(hello, connected);
-            if let Consent::Admit {
-                workspace,
-                agent,
-                person,
-                ..
-            } = &consent
-            {
-                *tilo_lock::MutexRecover::lock_recover(&*asked) =
-                    Some((workspace.clone(), agent.clone(), person.clone()));
-            }
-            consent
-        },
-    )
-}
-
-/// What a server's connection is served with beside its host: where its task's
-/// programs run.
-#[derive(Default)]
-pub struct Beside {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub tasks: Option<std::sync::Arc<dyn crate::TaskHosts>>,
-}
-
-/// Serve one accepted connection whose first line, `first`, was already read
-/// ([`read_first_line`]), once the person admitted it, as the agent `server` makes for it: the
-/// provider its calls go through and the caller they go as, the agent's own. What `beside` holds
-/// is served beside it.
-///
-/// # Errors
-/// Returns transport errors; a refusal is `Ok`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn serve_with<H>(
-    mut stream: Stream,
-    first: Option<Vec<u8>>,
-    server: impl FnOnce() -> Result<(H, tilo_actions::remote::Caller), String>,
-    beside: Beside,
-    ask: impl FnOnce(&Hello, &dyn Fn() -> bool) -> Consent,
-) -> io::Result<()>
-where
-    H: tilo_actions::remote::ActionProvider + Send + Sync + 'static,
-{
-    let Beside { tasks } = beside;
-    let Some(hello) = opening_hello(&mut stream, first)? else {
-        return Ok(());
-    };
-    let id = hello.request.get("id").cloned().unwrap_or_default();
-    let probe = {
-        let stream = stream.try_clone()?;
-        move || client_connected(&stream)
-    };
-    let name = match ask(&hello, &probe) {
-        Consent::Admit { name, .. } => name,
-        Consent::Refuse(message) => {
-            write_line(&mut stream, &error_reply(&id, &message));
-            finish_refusal(&mut stream);
-            return Ok(());
-        }
-    };
-    // What the admitted client acts through and as, made once it is admitted: the agent the
-    // person admitted, with its own key.
-    let server = server().and_then(|(provider, caller)| {
-        crate::McpServer::for_delegated(provider, caller).map_err(|error| error.to_string())
-    });
-    let server = match server {
-        Ok(server) => server,
-        Err(message) => {
-            write_line(&mut stream, &error_reply(&id, &message));
-            finish_refusal(&mut stream);
-            return Ok(());
-        }
-    };
-    // The connection is one task: its own group, whose programs a tilolang host of the task's own
-    // takes (docs/designs/app-language/agents.md), each as the agent. The group goes by the
-    // session the client named, when it did: that is the name history shows and undo groups by;
-    // else by the name the person's shell gave the connection.
-    let group = format!("server-{}", uuid::Uuid::new_v4().simple());
-    let shown = hello.session_name.clone().unwrap_or(name);
-    let server = server
-        .agent_named(&shown)
-        .with_agent_session(group)
-        .in_language(hello.language.clone());
-    let server = server.with_task_hosts(tasks);
-    serve_server(stream, hello.request, server)
-}
-
 /// Serve one accepted connection as the server `admit` builds once the client said who it is
 /// (its `initialize`, `hello`): the host decides who the connection is, asking whom it asks
 /// while `connected` says the client is still there, and builds the server it acts through, or
-/// refuses it with the reason the client is told. Where [`serve_with`] admits a client as the
-/// agent of a person on this device, a host that builds its callers itself (a workspace's
-/// server, for a program in the workspace's machine) admits it through this.
+/// refuses it with the reason the client is told: a host that builds its callers itself (a
+/// workspace's server, for a program in the workspace's machine) admits it through this.
 ///
 /// # Errors
 /// Returns transport errors; a refusal is `Ok`.
@@ -584,29 +462,6 @@ where
     );
     let _ = stream.shutdown(std::net::Shutdown::Both);
     ended
-}
-
-/// The agent id a client is proposed as, by its name ([`Hello::client_name`]), folded into the
-/// canonical form agent ids are written in (`Claude Code` → `claude-code`).
-#[must_use]
-pub fn proposed_agent_id(client: &str) -> String {
-    let mut id = String::new();
-    for character in client.chars().flat_map(char::to_lowercase) {
-        if character.is_alphanumeric() {
-            id.push(character);
-        } else if !id.is_empty() && !id.ends_with('-') {
-            id.push('-');
-        }
-        if id.len() >= 64 {
-            break;
-        }
-    }
-    let id = id.trim_matches('-');
-    if id.is_empty() {
-        "agent".to_owned()
-    } else {
-        id.to_owned()
-    }
 }
 
 /// What the relay writes into a client's `initialize`, under
@@ -747,16 +602,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_client_is_proposed_as_a_canonical_agent_id() {
-        assert_eq!(proposed_agent_id("Claude Code"), "claude-code");
-        assert_eq!(proposed_agent_id("  Claude   Code 2.1 "), "claude-code-2-1");
-        assert_eq!(proposed_agent_id("!!!"), "agent");
-        assert_eq!(proposed_agent_id("MCP client"), "mcp-client");
-    }
-
-    /// The session's name is what its harness calls it: `T_SESSION_NAME` when one is set (the way
-    /// a session is named). None set names nothing: the agent is then shown by its product.
-    #[test]
     fn a_sessions_name_comes_from_its_harness() {
         let named = |vars: &'static [(&'static str, &'static str)]| {
             session_name_in(&move |name| {
@@ -856,265 +701,4 @@ mod tests {
             assert_eq!(anonymous.client_name, "MCP client");
         }
     }
-
-    /// Every caller the server's host was asked to answer for.
-    #[derive(Clone, Default)]
-    struct Recording(std::sync::Arc<std::sync::Mutex<Vec<tilo_actions::remote::Caller>>>);
-
-    impl tilo_actions::remote::ActionProvider for Recording {
-        fn query(
-            &self,
-            caller: &tilo_actions::remote::Caller,
-            query: tilo_actions::remote::CatalogueQuery,
-        ) -> tilo_actions::remote::Pending<
-            Result<tilo_actions::remote::CataloguePage, tilo_actions::remote::ActionCallError>,
-        > {
-            self.0.lock().unwrap().push(caller.clone());
-            tilo_actions::remote::Pending::ready(Ok(
-                tilo_actions::remote::CataloguePage::from_rows("1".into(), Vec::new(), &query),
-            ))
-        }
-        fn invoke(
-            &self,
-            caller: &tilo_actions::remote::Caller,
-            _request: tilo_actions::remote::InvokeRequest,
-        ) -> tilo_actions::remote::Pending<
-            Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
-        > {
-            self.0.lock().unwrap().push(caller.clone());
-            tilo_actions::remote::Pending::ready(Err(
-                tilo_actions::remote::ActionCallError::NotPermitted,
-            ))
-        }
-        fn observe(
-            &self,
-            _caller: &tilo_actions::remote::Caller,
-            _id: &tilo_actions::InvocationId,
-        ) -> Option<tilo_actions::remote::InvocationState> {
-            None
-        }
-        fn cancel(
-            &self,
-            _caller: &tilo_actions::remote::Caller,
-            _id: &tilo_actions::InvocationId,
-        ) -> tilo_actions::remote::Pending<Result<(), tilo_actions::remote::ActionCallError>>
-        {
-            tilo_actions::remote::Pending::ready(Ok(()))
-        }
-    }
-
-    const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Claude Code","version":"2"}}}"#;
-    const LIST_APPS: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tilo_ls","arguments":{}}}"#;
-
-    /// Run the server on one end of a socket pair, deciding with `consent`,
-    /// with `client` written to the other end first.
-    fn server(
-        client: &str,
-        consent: Consent,
-    ) -> (
-        std::os::unix::net::UnixStream,
-        std::thread::JoinHandle<io::Result<()>>,
-        Recording,
-        std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    ) {
-        use std::io::Write;
-        let (mut near, far) = std::os::unix::net::UnixStream::pair().unwrap();
-        near.write_all(client.as_bytes()).unwrap();
-        let provider = Recording::default();
-        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let served = {
-            let provider = provider.clone();
-            let asked = std::sync::Arc::clone(&asked);
-            std::thread::spawn(move || {
-                serve(far, provider, |hello, _connected| {
-                    assert_eq!(hello.client_name, "Claude Code");
-                    asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    consent
-                })
-            })
-        };
-        (near, served, provider, asked)
-    }
-
-    fn lines(stream: std::os::unix::net::UnixStream) -> Vec<serde_json::Value> {
-        use std::io::BufRead;
-        std::io::BufReader::new(stream)
-            .lines()
-            .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
-            .collect()
-    }
-
-    tilo_test_env::scenario! {
-        fn the_server_serves_only_an_initialized_client_the_person_admitted;
-
-        phase a_refused_client_reads_a_json_rpc_error_and_nothing_it_queued_runs;
-        {
-            let (near, served, provider, asked) = server(
-                &format!("{INITIALIZE}\n{LIST_APPS}\n"),
-                Consent::Refuse("the person said no".into()),
-            );
-            served.join().unwrap().unwrap();
-            let replies = lines(near);
-            assert_eq!(replies.len(), 1, "{replies:?}");
-            assert_eq!(replies[0]["id"], 1);
-            assert_eq!(replies[0]["error"]["message"], "the person said no");
-            assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
-            assert!(
-                provider.0.lock().unwrap().is_empty(),
-                "a refused client reached the host"
-            );
-        }
-
-        phase a_tool_call_before_initialize_is_refused_without_asking_anyone;
-        {
-            let (near, served, provider, asked) = server(
-                &format!("{LIST_APPS}\n{INITIALIZE}\n"),
-                Consent::Admit {
-                    workspace: "workspace".into(),
-                    agent: "claude-code".into(),
-                    person: "ada".into(),
-                    name: "Claude Code".into(),
-                },
-            );
-            served.join().unwrap().unwrap();
-            let replies = lines(near);
-            assert_eq!(replies.len(), 1, "{replies:?}");
-            assert_eq!(replies[0]["id"], 2);
-            assert!(replies[0]["error"].is_object());
-            assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
-            assert!(provider.0.lock().unwrap().is_empty());
-        }
-
-        phase a_discovery_probe_is_answered_unsupported_and_the_client_goes_on_to_initialize;
-        // Claude Code (and any client of MCP's 2026-07-28 revision) probes with
-        // `server/discover` before `initialize`, and falls back to `initialize`
-        // on the same connection when told the method is not found. Refusing
-        // and closing on the probe left such a client unable to connect at all.
-        {
-            const DISCOVER_PROBE: &str = r#"{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#;
-            let (near, served, provider, asked) = server(
-                &format!("{DISCOVER_PROBE}\n{INITIALIZE}\n{LIST_APPS}\n"),
-                Consent::Admit {
-                    workspace: "workspace".into(),
-                    agent: "claude-code".into(),
-                    person: "ada".into(),
-                    name: "Claude Code".into(),
-                },
-            );
-            near.shutdown(std::net::Shutdown::Write).unwrap();
-            let replies = lines(near);
-            served.join().unwrap().unwrap();
-            assert_eq!(replies.len(), 3, "{replies:?}");
-            assert_eq!(replies[0]["id"], "server-discover-probe-1");
-            assert_eq!(replies[0]["error"]["code"], -32601, "{}", replies[0]);
-            assert!(
-                replies[1]["result"]["serverInfo"].is_object(),
-                "{}",
-                replies[1]
-            );
-            assert_eq!(replies[2]["id"], 2);
-            assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
-            assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
-            assert!(!provider.0.lock().unwrap().is_empty());
-        }
-
-        phase probes_alone_never_admit_and_cannot_keep_the_server_reading;
-        {
-            // Few enough probes to fit in a socket unread, so writing them never
-            // waits on a server that is answering them, and a client that answers
-            // none of it is what the budget is for: the server reads them out,
-            // answers each, and stops rather than going on to wait for the
-            // fallback that never comes.
-            let probes = 8;
-            let flood = format!("{PROBE}\n").repeat(probes);
-            let (near, served, provider, asked) = server(
-                &flood,
-                Consent::Admit {
-                    workspace: "workspace".into(),
-                    agent: "claude-code".into(),
-                    person: "ada".into(),
-                    name: "Claude Code".into(),
-                },
-            );
-            let reader = std::thread::spawn(move || {
-                use std::io::BufRead;
-                let replies: Vec<serde_json::Value> =
-                    std::io::BufReader::new(near.try_clone().unwrap())
-                        .lines()
-                        .map_while(Result::ok)
-                        .take(probes)
-                        .map_while(|line| serde_json::from_str::<serde_json::Value>(&line).ok())
-                        .collect();
-                let _ = near.shutdown(std::net::Shutdown::Both);
-                replies
-            });
-            let replies = reader.join().unwrap();
-            // The server goes on to wait for the `initialize` a client falls back
-            // to, which this one never sends.
-            assert!(served.join().unwrap().is_err());
-            assert!(!replies.is_empty(), "each probe was answered");
-            for reply in &replies {
-                assert_eq!(reply["error"]["code"], -32601);
-            }
-            assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
-            assert!(provider.0.lock().unwrap().is_empty());
-        }
-
-        phase an_admitted_client_is_served_as_its_agent_in_its_workspace;
-        {
-            let (near, served, provider, asked) = server(
-                &format!("{INITIALIZE}\n{LIST_APPS}\n"),
-                Consent::Admit {
-                    workspace: "workspace".into(),
-                    agent: "claude-code".into(),
-                    person: "ada".into(),
-                    name: "Claude Code".into(),
-                },
-            );
-            near.shutdown(std::net::Shutdown::Write).unwrap();
-            let replies = lines(near);
-            served.join().unwrap().unwrap();
-            assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
-            assert_eq!(replies.len(), 2, "{replies:?}");
-            assert!(
-                replies[0]["result"]["serverInfo"].is_object(),
-                "{}",
-                replies[0]
-            );
-            assert_eq!(replies[1]["id"], 2);
-            assert_eq!(replies[1]["result"]["isError"], false, "{}", replies[1]);
-            let callers = provider.0.lock().unwrap();
-            assert!(!callers.is_empty());
-            for caller in callers.iter() {
-                assert_eq!(
-                    caller.acting().member_id(),
-                    Some(&tilo_member_types::MemberId::agent("claude-code", "ada"))
-                );
-                assert_eq!(caller.workspace(), Some("workspace"));
-                assert!(caller.execution_id().is_some());
-            }
-        }
-
-        phase the_person_is_told_when_a_waiting_client_leaves;
-        {
-            use std::io::Write;
-            let (mut near, far) = std::os::unix::net::UnixStream::pair().unwrap();
-            near.write_all(format!("{INITIALIZE}\n").as_bytes())
-                .unwrap();
-            let (asking, asked) = std::sync::mpsc::channel();
-            let served = std::thread::spawn(move || {
-                serve(far, Recording::default(), move |_hello, connected| {
-                    assert!(connected(), "the client is still there");
-                    asking.send(()).unwrap();
-                    tilo_test_env::wait_until("the waiting client to leave", || !connected());
-                    Consent::Refuse("gone".into())
-                })
-            });
-            tilo_test_env::recv("the person to be asked", &asked);
-            drop(near);
-            served.join().unwrap().unwrap();
-        }
-    }
-
-    const PROBE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"server/discover"}"#;
 }

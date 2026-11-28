@@ -1020,7 +1020,7 @@ impl Session {
         published.add(Rc::clone(&chrome_surface));
         // The service the MCP server's connections ask this session's own services on: made before
         // the app wire starts, which serves the programs.
-        let session_services = std::sync::Arc::new(crate::mcp_server::SessionServices::new(
+        let session_services = std::sync::Arc::new(crate::session_services::SessionServices::new(
             options.wake.handle(),
             &options.person,
         ));
@@ -1033,16 +1033,6 @@ impl Session {
         // whether or not this session launches apps itself.
         if let Ok(processes) = &device_processes {
             session_services.keep_processes(processes.clone());
-        }
-        // The keys of the agents the person admits here are the daemon's: it makes, certifies
-        // and signs with them.
-        if daemon_link.is_ok() {
-            session_services.keep_agent_keys(std::sync::Arc::new(crate::agent_keys::AtDaemon(
-                tilo_session_client::daemon_documents::DaemonShell::new(
-                    daemon_link.clone(),
-                    tilo_rt::app().handle().clone(),
-                ),
-            )));
         }
         // Until the daemon answers which workspace the person starts in, an ask of the workspace
         // the shell started with waits, and goes to the one it answered. A session with no
@@ -1420,7 +1410,7 @@ impl Session {
         // socket opens, because a program inside an app this session started is served at it too.
         // The activity undoes an agent's run in the records it changed through the same API.
         let host = std::sync::Arc::new(
-            crate::mcp_server::Host::new(
+            crate::session_services::Host::new(
                 app_wire
                     .as_ref()
                     .and_then(|app_wire| app_wire.dispatch.clone()),
@@ -1428,7 +1418,7 @@ impl Session {
             )
             .with_session_actions(Some(std::sync::Arc::clone(&session_actions))),
         );
-        let undo_api: std::sync::Arc<crate::mcp_server::Host> = host.clone();
+        let undo_api: std::sync::Arc<crate::session_services::Host> = host.clone();
         activity.attach_api(undo_api);
         if let Some(launch) = &options.launch {
             let apps = Rc::clone(launch);
@@ -1438,9 +1428,9 @@ impl Session {
         let control = crate::test_control::Control::open(&options, std::sync::Arc::clone(&host));
         tilo_startup_metrics::mark("control-socket-open");
         // The person's own programs on this computer are each let act as them by the person's yes
-        // to that program, asked on the same sheet the MCP server asks on.
+        // to that program, at the API socket and the agent socket alike.
         let api_programs = crate::app_socket::Programs::new(
-            questions.clone(),
+            questions,
             options
                 .desktop
                 .as_ref()
@@ -1449,25 +1439,23 @@ impl Session {
                     consents.grants().clone()
                 }),
         );
-        let server = crate::mcp_server::mount_named(
-            &options,
-            questions,
-            std::sync::Arc::clone(&session_services),
-            control.shared(),
-            std::sync::Arc::clone(&agent_sessions),
-        );
         // Beside the harness's control socket: whether the loop still turns,
         // and where every thread stands when it does not. A session without
         // one serves no such socket, and no other session does either.
-        let liveness = options.test_control.as_deref().and_then(|control| {
-            compositor.serve_liveness(control, crate::mcp_server::bind_private)
-        });
+        let liveness = options
+            .test_control
+            .as_deref()
+            .and_then(|control| compositor.serve_liveness(control, crate::sockets::bind_private));
         // Tilo's API for the person's own programs on this computer, as them: the daemon serves
         // it, and this session takes their connections at the socket they reach it at.
         if let Some(path) = options.api_socket.as_deref() {
             match &daemon_link {
                 Ok(shell) => {
-                    match crate::app_socket::serve_api(path, shell.clone(), api_programs) {
+                    match crate::app_socket::serve_api(
+                        path,
+                        shell.clone(),
+                        std::sync::Arc::clone(&api_programs),
+                    ) {
                         Ok(()) => tracing::info!(
                             path = %path.display(),
                             "taking this computer's programs to the device's API"
@@ -1485,13 +1473,32 @@ impl Session {
                 ),
             }
         }
-        let mcp_server = server.map(|server| {
-            server.serve(
-                app_wire
-                    .as_ref()
-                    .and_then(|app_wire| app_wire.dispatch.clone()),
+        // An agent program of this login reaches the device's daemon over MCP the same way, as
+        // the person's agent for that program.
+        let agent_socket = match (options.agent_socket.as_deref(), &daemon_link) {
+            (Some(path), Ok(shell)) => crate::agent_socket::serve(
+                path,
+                crate::agent_socket::Taking {
+                    shell: shell.clone(),
+                    programs: api_programs,
+                    launches: std::sync::Arc::clone(&options.launches),
+                    control: control.shared(),
+                    sessions: std::sync::Arc::clone(&agent_sessions),
+                    person: options.person.clone(),
+                    wake: options.wake.handle(),
+                    agent_key: options.agent_key.clone(),
+                },
             )
-        });
+            .inspect_err(|error| {
+                tracing::warn!(%error, path = %path.display(), "no agent socket for this computer's programs");
+            })
+            .ok(),
+            (Some(_), Err(reason)) => {
+                tracing::warn!(%reason, "no agent socket: the session reaches no daemon");
+                None
+            }
+            (None, _) => None,
+        };
         let automation = crate::automation::Automation::new(
             handle.clone(),
             options.person.clone(),
@@ -2027,7 +2034,6 @@ impl Session {
             delete_workspace_ask: RefCell::default(),
             deletions: RefCell::default(),
             directory_store,
-            boot_join: RefCell::new(boot_join),
             hosted_browser: RefCell::new(options.hosted_browser.take()),
             lock,
             keyboard,
@@ -2061,7 +2067,8 @@ impl Session {
             mentions,
             program_notices,
             asker,
-            mcp_server: RefCell::new(mcp_server),
+            boot_join: RefCell::new(boot_join),
+            agent_socket,
             session_services,
             sync,
             view,
@@ -2423,9 +2430,6 @@ impl Session {
     pub(crate) fn watch_sockets(&mut self) -> Result<(), Error> {
         if let Some(tabs) = &mut self.tabs {
             tabs.wake_on(&mut self.compositor)?;
-        }
-        if let Some(server) = self.shared.mcp_server.get_mut() {
-            server.wake_on(&mut self.compositor)?;
         }
         Ok(())
     }
@@ -2948,8 +2952,8 @@ impl Session {
         let empty = serde_json::Map::new();
         let address = ActionAddress::new(resource, action);
         let turn = tilo_action_policy::turn::Turn::new(conversation, message);
-        let beside = crate::mcp_server::service_steps::turn_beside(Some(&turn));
-        let arguments = crate::mcp_server::service_steps::with_turn_beside(
+        let beside = crate::session_services::service_steps::turn_beside(Some(&turn));
+        let arguments = crate::session_services::service_steps::with_turn_beside(
             &address,
             arguments.as_object().unwrap_or(&empty),
             &beside,
@@ -3326,7 +3330,7 @@ impl Session {
             .collect();
         // A call at the session's own provider for one of these is answered with where the action
         // stands, rather than as an action that does not exist
-        // ([`crate::mcp_server::SessionServices`]).
+        // ([`crate::session_services::SessionServices`]).
         self.shared.session_services.keep_served(&served_resources);
         let mut resources = self.shared.published.resources();
         resources.retain(|resource| !served.contains(resource.id.as_str()));

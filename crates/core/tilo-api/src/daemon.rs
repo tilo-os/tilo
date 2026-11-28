@@ -469,24 +469,6 @@ impl DaemonPlace {
     }
 }
 
-/// `line` with the session this connection is written in, when it is the client's `initialize`
-/// and the agent's harness named the session: what the workspace shows the agent by, in place of
-/// the product's name. Any other line, and a session with no name, go as they are.
-#[must_use]
-pub fn naming(line: String, session_name: Option<&str>) -> String {
-    let Some(name) = session_name else {
-        return line;
-    };
-    let asking = tilo_mcp::session_api::Asking {
-        session_name: Some(name.to_owned()),
-        ..Default::default()
-    };
-    asking
-        .written_into(line.as_bytes())
-        .and_then(|rewritten| String::from_utf8(rewritten).ok())
-        .unwrap_or(line)
-}
-
 /// Where the `tilo-runtime` program beside `tilo` is: the daemon `tilo` starts. Beside the
 /// running program (`~/.local/bin`, `/usr/bin`, a build's target directory), else in
 /// Tilo.app on macOS.

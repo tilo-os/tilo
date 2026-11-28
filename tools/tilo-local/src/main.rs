@@ -12,7 +12,6 @@
 mod check;
 mod daemon;
 mod json;
-mod mcp;
 mod session;
 mod web;
 

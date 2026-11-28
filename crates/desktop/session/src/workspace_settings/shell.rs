@@ -627,68 +627,38 @@ impl Feeding<'_> {
             .map(|(id, _)| tilo_member_types::MemberId::agent(id, self.person))
     }
 
-    /// The person's agent for the MCP client `client` in the workspace `workspace_id` names: the
-    /// one the workspace's record lists, else a new one, with the name the record keeps for it. A
-    /// client the person approved is one agent member, whichever connection it comes in on. Where
-    /// `preset` names what the person chose on the card admitting it, the workspace keeps those
-    /// answers for the agent from its first call on.
-    ///
-    /// # Errors
-    /// The workspace is not open here, or Chat's grants refuse the record.
-    pub(crate) fn mcp_agent(
-        &self,
-        workspace_id: &str,
-        client: &str,
-        preset: Option<agent_access::Preset>,
-    ) -> Result<(String, String), String> {
-        let workspace = self.workspace(Some(workspace_id))?;
-        let (agent, name) = match self
-            .tabs
-            .agents
-            .of_client(Some(&workspace), self.person, client)
-        {
-            Some(agent) => agent,
-            None => self.tabs.agents.create(
-                Some(&workspace),
-                self.person,
-                (client, Some(client)),
-                "",
-            )?,
-        };
-        if let Some(preset) = preset {
-            self.admit_as(&workspace, &agent, preset);
-        }
-        Ok((agent, name))
-    }
-
-    /// The agent the person already keeps in the workspace `workspace_id` names for the MCP
-    /// client `client`, and the answers the workspace holds for it, one per kind of action: what
-    /// a card shown to them says it may do now. `None` for a client the workspace has not
-    /// admitted, which is asked what it joins as instead.
+    /// The answers the workspace `workspace_id` names keeps for the person's agent `agent`, one
+    /// per kind of action: what the card admitting it again says it may do now. `None` where it
+    /// keeps none, and the card asks what the agent joins as instead.
     #[cfg(target_os = "linux")]
-    pub(crate) fn mcp_known(
+    pub(crate) fn agent_answers(
         &self,
         workspace_id: &str,
-        client: &str,
-    ) -> Option<(String, [tilo_action_policy::Answer; 3])> {
+        agent: &str,
+    ) -> Option<[tilo_action_policy::Answer; 3]> {
         let workspace = self.workspace(Some(workspace_id)).ok()?;
-        let (agent, _name) = self
-            .tabs
-            .agents
-            .of_client(Some(&workspace), self.person, client)?;
         let admission = tilo_action_policy::roles::certified_agent(
             &workspace.policy.workspace,
-            (agent.as_str(), self.person),
+            (agent, self.person),
             self.person,
         );
-        let held = agent_access::answers_at(&workspace, (agent.as_str(), self.person), &admission);
-        Some((agent, held.map(|cell| cell.answer)))
+        let held = agent_access::answers_at(&workspace, (agent, self.person), &admission);
+        held.iter()
+            .any(|cell| cell.explicit || cell.narrowed)
+            .then(|| held.map(|cell| cell.answer))
     }
 
-    /// Write `preset`'s answers for the agent `agent` into `workspace` as the person's own answer,
-    /// through the workspace's governance, so every device and its host decide by them and history
-    /// and undo show the change like any other answer.
-    fn admit_as(&self, workspace: &Workspace, agent: &str, preset: agent_access::Preset) {
+    /// Write `preset`'s answers for the person's agent `agent` into the workspace `workspace_id`
+    /// names, as the person's own answer, through the workspace's governance, so every device and
+    /// its host decide by them and history and undo show the change like any other answer.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn admit_as(&self, workspace_id: &str, agent: &str, preset: agent_access::Preset) {
+        let workspace = match self.workspace(Some(workspace_id)) {
+            Ok(workspace) => workspace,
+            Err(reason) => {
+                return tracing::warn!(%reason, "an admitted agent's answers were not kept");
+            }
+        };
         let at = crate::governance::Governing {
             handle: self.handle,
             person: self.person,

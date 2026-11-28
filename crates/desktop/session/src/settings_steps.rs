@@ -3,7 +3,7 @@
 //! Settings' sections are records another provider keeps: its window shows them and binds its
 //! controls to their setters, and each control's action says `run_by("tilo.settings")`, so
 //! the click leaves the window as an invocation at that provider through the workspace's broker
-//! ([`crate::mcp_server`]'s caller). The session keeps the settings itself, in its settings
+//! ([`crate::session_services`]'s caller). The session keeps the settings itself, in its settings
 //! service, which publishes every section where the settings keep it (`settings/appearance`,
 //! `devices/<device>/settings/power`); this is the provider the broker
 //! answers those actions under, so a control of Settings' window changes the settings the
@@ -144,7 +144,7 @@ impl tilo_actions::remote::Admits for SettingsSteps {
         let (done, asked) = pending();
         // The place the ask is in, as for the session's own steps: an agent's turn stands what a
         // setting opens beside its conversation, the person's own step beside the place in front.
-        let beside = crate::mcp_server::service_steps::turn_beside(actor.turn());
+        let beside = crate::session_services::service_steps::turn_beside(actor.turn());
         self.steps.invoke_step(
             actor.actor().clone(),
             request.target.address.clone(),

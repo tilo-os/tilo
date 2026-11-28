@@ -531,20 +531,15 @@ impl Shared {
         self.follow_deletions();
         self.follow_boot_join();
         self.follow_hosted_browser();
-        // A program of this login asking to work as an agent is a question of the person's: their
-        // answer admits it as their agent member for its client, which the broker's roster lists
-        // before the client is told (`Shared::mcp_member`), and it is served from the next pass on.
-        if !self.boot_join.borrow().waiting()
-            && let Some(server) = self.mcp_server.borrow_mut().as_mut()
-        {
-            server.follow(
-                &self.handle,
-                &self.person,
-                &|workspace: &str, client: &str, preset| self.mcp_member(workspace, client, preset),
-                &|workspace: &str, client: &str| self.mcp_known(workspace, client),
+        // An agent program of this login works in the workspace in front of the person, one its
+        // client asks for, or an environment's: the agent socket reads them here, where the shell
+        // is, and lets no agent in while a guest session waits for its operator's grant.
+        if let Some(agents) = &self.agent_socket {
+            agents.follow(
+                &self.workspace_settings_feed(),
+                self.boot_join.borrow().waiting(),
             );
         }
-        self.tell_agent_bindings_lost();
         self.program_notices.follow(&self.notifications);
         self.follow_reach();
         self.shortcut_guide.follow();
@@ -560,7 +555,7 @@ impl Shared {
         if let Some(view) = &self.view {
             let (view, handle) = (std::sync::Arc::clone(view), self.handle.clone());
             launch.lend_admission(std::rc::Rc::new(move |workspace: &str| {
-                crate::mcp_server::awaited_reason(&view, &handle, workspace)
+                crate::session_services::awaited_reason(&view, &handle, workspace)
             }));
         }
         launch.lend_questions(self.asker.clone());

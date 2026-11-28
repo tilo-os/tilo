@@ -2469,6 +2469,37 @@ pub async fn workspace_agent(
     }
 }
 
+/// Keep the device agent `caller` works in `workspace`'s list of its agents, called `name` there:
+/// what a device lists an agent as where the id its key was made for is the one the device made
+/// from the program it serves, and `name` is the label the client gave. It is added once; a name
+/// the person's device gives it later stays. `person` is the agent's person, as this device
+/// admitted them: who writes the list.
+pub async fn workspace_agent_named(
+    workspaces: &Workspaces,
+    workspace: WorkspaceId,
+    name: &str,
+    caller: &Caller,
+    person: &Caller,
+) {
+    let (Some(agent), Some(acted_for)) = (
+        caller.acting().agent_id(),
+        caller.acting().acted_for_person(),
+    ) else {
+        return;
+    };
+    // Only the agent's own person lists it, as themselves.
+    if !caller.is_device_agent() || person.acting().person_id() != Some(acted_for) {
+        return;
+    }
+    let workspace = workspace.to_string();
+    if workspaces.agent_name(&workspace, agent).await.is_some() {
+        return;
+    }
+    if let Err(error) = list_agent(workspaces, &workspace, (agent, name), person).await {
+        tracing::warn!(%workspace, %agent, %error, "a computer's agent is not listed in the workspace's agents");
+    }
+}
+
 /// Name the agent `agent` in `workspace`'s list as `name`, keeping its id: what the client the
 /// agent serves named itself. The write is the record's own change, asked as `person` of the
 /// workspace's governance and admitted by the record's grants as every change of theirs is, so

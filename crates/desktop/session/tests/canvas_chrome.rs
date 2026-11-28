@@ -38,7 +38,7 @@ fn session(root: &std::path::Path) -> Session {
         services: crate::common::seeded_apps(),
         asks: Some(tilo_service::asks::channel()),
         app_socket: AppSocket::At(root.join("app_wire.sock")),
-        mcp_server: Some(root.join("agent.sock")),
+        agent_socket: Some(root.join("agent.sock")),
         ..Options::default()
     });
     show_preset(&mut session, "so.tilo.shell:frames");

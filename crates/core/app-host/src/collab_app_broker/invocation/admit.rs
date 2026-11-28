@@ -360,6 +360,12 @@ impl AppBrokerState {
                 tilo_actions::remote::ActionCallError::NotPermitted,
             ));
         }
+        self.took_step(
+            caller,
+            &offered.0.app_id,
+            (&offered.1.action_label, offered.1.contract.step),
+            original_request.map_or("", |request| request.target.provider.as_str()),
+        );
         let (tx, rx) = std::sync::mpsc::channel();
         let mut admitted = tilo_invocation_journal::Durable::settled();
         let journal_key = if let Some(journal) = journal.as_mut() {

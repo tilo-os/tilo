@@ -983,7 +983,7 @@ impl crate::Shared {
         let mut changed = false;
         // The workspaces on the shell this device is founding or about to: an ask of one of them
         // waits for the founding to land and is delivered then, rather than refused for a
-        // workspace this device is making ([`crate::mcp_server::SessionServices::hold_founding`]).
+        // workspace this device is making ([`crate::session_services::SessionServices::hold_founding`]).
         let mut founding = BTreeSet::new();
         for workspace in &mut tree.workspaces {
             if let Some(view) = &self.view

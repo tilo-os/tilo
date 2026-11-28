@@ -76,6 +76,10 @@ use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::person_workspace::devices::{self, Devices};
 use uuid::Uuid;
 
+/// What a client presenting an agent key its person took back is told.
+const AGENT_KEY_REVOKED: &str =
+    "the person revoked this agent key; start the session with a new one to let an agent in again";
+
 /// The name the person's devices list a local MCP client under: one agent, whichever client
 /// connects.
 const MCP_CLIENT: &str = "mcp";
@@ -269,6 +273,19 @@ impl Daemon {
     pub(crate) fn serve_programs_api(self: &Arc<Self>) {
         self.shell_dispatch
             .serve_api(self.cert.user_public_key, Arc::downgrade(self));
+        // Their agent programs reach this daemon's MCP through their shell too, each served as
+        // the person's agent for that program, named by its executable, from the seat whose
+        // shell handed it over.
+        let daemon = Arc::downgrade(self);
+        self.shell_dispatch
+            .serve_agents(Arc::new(move |seat, program, stream| {
+                let daemon = daemon
+                    .upgrade()
+                    .ok_or("this computer's daemon is stopping")?;
+                crate::daemon::serve_agent_program(&daemon, seat, program.clone(), stream).map_err(
+                    |error| format!("an agent program's connection cannot be served: {error}"),
+                )
+            }));
     }
 
     /// Answer the person's session's asks of the agents this device runs from now on: the work a
@@ -2402,29 +2419,161 @@ impl Daemon {
     /// The sessions of the agent `name` names, which this computer's login was made for: each a
     /// run of its own in this daemon's workspace, as the one agent every computer of the person's
     /// knows it by, so what the person granted that agent holds on every connection.
+    /// The workspace is `workspace`, or this daemon's own when it names none.
     pub(crate) fn agent_sessions(
         self: &Arc<Self>,
         name: &str,
     ) -> tilo_mcp::SessionFactory<RuntimeActionProvider> {
         let daemon = Arc::downgrade(self);
         let name = name.to_owned();
-        Arc::new(move |asked: Option<&str>| {
+        Arc::new(move |asked: tilo_mcp::Asked<'_>| {
             let daemon = daemon
                 .upgrade()
                 .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
-            daemon.agent_session_in(&name, asked.unwrap_or(&daemon.workspace))
+            let workspace = asked.workspace.unwrap_or(&daemon.workspace);
+            if let Some(key) = asked.key {
+                return daemon.agent_key_session(key, workspace, None);
+            }
+            daemon.agent_session_in((&name, &name), workspace, (None, None))
         })
     }
 
-    /// A session of the agent `name` names in `workspace`, one this device is a member of: a run
-    /// of its own there, as the one agent every computer of the person's knows it by.
+    /// The sessions of the agent program `program` names, each connection a run of the person's
+    /// agent for that program: the program is the agent, wherever it connects from, and the
+    /// label its client gives is the name the person sees it by. It works in the workspace the
+    /// shell named, which the person must be able to let an agent into, or this daemon's own.
+    pub(crate) fn program_sessions(
+        self: &Arc<Self>,
+        seat: u64,
+        program: runtime_collab::wire::shell::VouchedProgram,
+    ) -> tilo_mcp::SessionFactory<RuntimeActionProvider> {
+        let daemon = Arc::downgrade(self);
+        // The shell already chose where the program works, among the workspaces it may reach. A
+        // client presenting an agent key is that key's agent ([`Self::agent_key_session`]).
+        Arc::new(move |asked: tilo_mcp::Asked<'_>| {
+            let daemon = daemon
+                .upgrade()
+                .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
+            let identity = program.exe.to_string_lossy();
+            let label = program.label.clone().unwrap_or_else(|| {
+                program.exe.file_name().map_or_else(
+                    || identity.clone().into_owned(),
+                    |name| name.to_string_lossy().into_owned(),
+                )
+            });
+            let workspace = program
+                .workspace
+                .clone()
+                .unwrap_or_else(|| daemon.workspace.clone());
+            if let Some(key) = asked.key {
+                return daemon.agent_key_session(key, &workspace, program.session.as_deref());
+            }
+            daemon.agent_session_in(
+                (&identity, &label),
+                &workspace,
+                (program.session.as_deref(), Some(seat)),
+            )
+        })
+    }
+
+    /// A session of the agent whose key `key` its client presented (`tilo-session --agent-key`),
+    /// in `workspace`: the key's own agent member, with the grant the person's root certified
+    /// for it, as every key of theirs is admitted ([`PersonalDevices::admit`], then
+    /// [`Self::key_tree`]). Nobody is asked: the person decided when they started the session
+    /// with it. Each call of the run checks the key again, so taking it back ends it.
     ///
     /// # Errors
-    /// The workspace cannot be admitted to now.
+    /// The key is not one of the person's, is revoked, expired or not certified, its grant does
+    /// not reach `workspace`, or the workspace does not admit it; each says so.
+    fn agent_key_session(
+        &self,
+        key: &str,
+        workspace: &str,
+        session: Option<&str>,
+    ) -> io::Result<tilo_mcp::McpServer<RuntimeActionProvider>> {
+        let refused = |why: String| io::Error::new(io::ErrorKind::PermissionDenied, why);
+        let key = SigningKey::from_bytes(&tilo_mcp::session_api::agent_key_seed(key));
+        let public = key.verifying_key().to_bytes();
+        let person = self.cert.user_public_key;
+        let copies = self.workspaces.copies().clone();
+        let listed = block_on_owned(async move { devices::of(&copies, &person).await })
+            .listed(&person)
+            .into_iter()
+            .filter(|listed| listed.cert.device_public_key == public)
+            .max_by_key(|listed| listed.cert.expires_at_ns.unwrap_or(u64::MAX))
+            .ok_or_else(|| {
+                refused(
+                    "this agent key is not one of this person's: it is certified when they start \
+                     their session with it (tilo-session --agent-key FILE)"
+                        .to_owned(),
+                )
+            })?;
+        let cert = listed.cert;
+        if listed.device.revoked(&cert) {
+            return Err(refused(AGENT_KEY_REVOKED.to_owned()));
+        }
+        if cert
+            .expires_at_ns
+            .is_some_and(|expires| expires <= tilo_clock::unix_now_ns())
+        {
+            return Err(refused(
+                "this agent key's grant expired; restart the session with it to have it \
+                 certified again"
+                    .to_owned(),
+            ));
+        }
+        let devices = PersonalDevices::new(self.workspaces.copies().clone(), &self.cert);
+        match devices.admit(public, &cert) {
+            Ok(crate::personal_devices::Whose::Own) => {}
+            Ok(crate::personal_devices::Whose::Member) => {
+                return Err(refused("this agent key is another person's".to_owned()));
+            }
+            Err(crate::personal_devices::Refusal::Revoked) => {
+                return Err(refused(AGENT_KEY_REVOKED.to_owned()));
+            }
+            Err(refusal) => {
+                return Err(refused(format!(
+                    "this agent key's grant is not certified: {}",
+                    refusal.reason()
+                )));
+            }
+        }
+        if !cert
+            .capabilities
+            .agent
+            .as_ref()
+            .is_some_and(|scope| scope.reaches(workspace))
+            || !cert.capabilities.reaches_workspace(workspace)
+        {
+            return Err(refused(
+                crate::personal_devices::Refusal::OutOfScope.reason(),
+            ));
+        }
+        let (host, caller) = self.key_tree(&key, &cert, Some(workspace))?;
+        let tasks = self.task_hosts(host.clone(), caller.clone(), &self.actor);
+        let server = tilo_mcp::McpServer::admitted(host, caller)?.with_task_hosts(tasks);
+        Ok(match session {
+            Some(session) if tilo_broker_core::services::is_agent_session(session) => {
+                server.with_agent_session(session.to_owned())
+            }
+            _ => server,
+        })
+    }
+
+    /// A session of the agent `identity` names in `workspace`, one this device is a member of,
+    /// shown as `label`: a run of its own there, as the one agent every computer of the person's
+    /// knows it by. `session` is the agent session the person's shell keeps for the connection,
+    /// when it keeps one; otherwise the run is its own session. A program the shell of `seat`
+    /// handed over calls from that seat, as a program at the API socket does
+    /// ([`Caller::handed_by_seat`]).
+    ///
+    /// # Errors
+    /// The workspace cannot be admitted to now, or the person may let no agent into it.
     pub(crate) fn agent_session_in(
         self: &Arc<Self>,
-        name: &str,
+        (identity, label): (&str, &str),
         workspace: &str,
+        (session, seat): (Option<&str>, Option<u64>),
     ) -> io::Result<tilo_mcp::McpServer<RuntimeActionProvider>> {
         let policy_time = self.policy_origin.capture().map_err(io::Error::other)?;
         let host = self.provider_for(workspace)?;
@@ -2434,14 +2583,24 @@ impl Daemon {
         let (host, caller, cert, agent) =
             host.agent_session_of(admission, &policy_time, |person| {
                 (
-                    tilo_actions::remote::device_agent_id(person, name),
-                    name.to_owned(),
+                    tilo_actions::remote::device_agent_id(person, identity),
+                    label.to_owned(),
                 )
             })?;
+        let caller = match seat {
+            Some(seat) => caller.handed_by_seat(seat, identity),
+            None => caller,
+        };
         // The apps of the workspace: what the agent's task programs compile against, run in this
         // daemon's processes.
         let tasks = self.task_hosts(host.clone(), caller.clone(), &self.actor);
-        let session = agent_session_id(&caller)?;
+        let session = match session {
+            Some(session) if tilo_broker_core::services::is_agent_session(session) => {
+                session.to_owned()
+            }
+            Some(_) => return Err(io::Error::other("the shell names no agent session")),
+            None => agent_session_id(&caller)?,
+        };
         tilo_mcp::McpServer::admitted(host, caller).map(|server| {
             server
                 .with_agent_session(session)
@@ -5151,7 +5310,7 @@ impl Daemon {
             let daemon = daemon
                 .upgrade()
                 .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
-            let (provider, caller) = daemon.key_tree(&key, &cert, asked)?;
+            let (provider, caller) = daemon.key_tree(&key, &cert, asked.workspace)?;
             tilo_mcp::McpServer::admitted(provider, caller)
         })
     }
@@ -7090,12 +7249,19 @@ impl RuntimeActionProvider {
         // run of it shares.
         let record = Arc::clone(&self.workspaces);
         let person = admission.caller().clone();
-        let (named, listed) = (workspace.to_owned(), agent.clone());
+        let (named, listed, label) = (workspace.to_owned(), agent.clone(), name);
         block_on_owned(async move {
             let Some(id) = WorkspaceId::parse(&named) else {
                 return;
             };
-            tilo_app_host::agents::workspace_agent(record.copies(), id, &listed, &person).await;
+            tilo_app_host::agents::workspace_agent_named(
+                record.copies(),
+                id,
+                &label,
+                &listed,
+                &person,
+            )
+            .await;
         });
         // The key enters the workspace as every key of its person's does, by the admission it
         // signs itself, so the workspace reads it as that agent, with its person's grants.

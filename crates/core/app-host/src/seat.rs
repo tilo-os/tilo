@@ -85,6 +85,7 @@ pub mod calls {
     pub const ITEM_USE: &str = "item_use";
     pub const ANSWERED_LATER: &str = "answered_later";
     pub const KEEP_ANSWER: &str = "keep_answer";
+    pub const ACTING: &str = "acting";
 }
 
 /// The broker's way to the seat: the registry the shell serves it in, and the runtime its calls
@@ -1687,6 +1688,14 @@ impl tilo_broker_core::services::AgentSessions for SeatAgents {
             calls::AGENTS,
             calls::KEEP_ANSWER,
             json!({"session": session, "grant": grant}),
+        );
+    }
+
+    fn acting(&self, session: &str, step: &tilo_broker_core::services::AgentStep) {
+        self.seat.tell(
+            calls::AGENTS,
+            calls::ACTING,
+            json!({"session": session, "step": step}),
         );
     }
 }

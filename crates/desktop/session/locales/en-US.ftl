@@ -110,17 +110,10 @@ shell-window-not-allowed = This workspace does not let { $app } open here
 
 ## dropped.
 
-## The "Always allow" answers this computer kept for the agents that connect to it,
 
-## which could not be read: each agent whose answer it was is asked again.
-agent-bindings-app-name = Agents
 send-to-agent-unnamed = Agent
 send-to-resource = Send to
 send-to-refused-title = Not sent to { $to }
-agent-bindings-lost-title = { $agent } is asked again
-agent-bindings-lost-body = This computer could not read that you let { $agent } work here, so it asks you again the next time { $agent } connects. Nothing else was removed.
-agent-bindings-unreadable-title = Your answers about agents could not be read
-agent-bindings-unreadable-body = This computer could not read which agents you let work here, so it asks you again the next time each one connects. Nothing else was removed.
 
 ## The registry of the programs the person downloaded does not read back: none
 
@@ -1412,27 +1405,7 @@ portal-allowed-title = Allowed for good
 portal-allowed-detail = { $app } may now use { $what } without asking. Take it back to make Tilo ask again next time.
 portal-revoke = Take back
 
-## The MCP server: a program of this login (an AI agent in a terminal) asks to
 
-## work in a workspace as an agent member.
-mcp-server-client = { $client } ({ $program })
-mcp-server-client-in-app = { $who }, in { $app }
-mcp-server-admission = Work in “{ $workspace }” as the agent { $agent }
-mcp-server-admission-detail = Choose what it may do here. The workspace keeps what you choose, and you can change it in the workspace’s settings at any time.
-mcp-server-admission-known = { $agent } already works in this workspace. Admitting it again keeps the answers you gave it.
-mcp-server-admission-now = What it may do now
-mcp-server-admission-custom = Its permissions are set one by one in this workspace’s settings
-mcp-server-preset-observer = Observer: reads what’s here; changes nothing
-mcp-server-preset-contributor = Contributor: reads and makes changes that can be undone; reaching outside asks first
-mcp-server-preset-operator = Operator: reads, changes and reaches outside; anything that must be confirmed still asks
-mcp-server-no-workspace = There is no workspace here to work in.
-mcp-server-client-in-environment = { $who }, in the environment “{ $environment }”
-mcp-server-workspace-refused = You can’t let an agent work in that workspace from here.
-mcp-server-environment-workspace = A program in an environment works in that environment’s workspace only.
-mcp-server-workspace-gone = The workspace this program asked to work in is gone.
-mcp-server-withdrawn = The request was withdrawn before anyone answered it.
-mcp-server-declined = You didn’t let this program work here as an agent.
-mcp-server-not-started = This agent’s work here could not start
 
 ## Tilo's API at the login's socket: a program of this login asks to act as the
 ## person, and only the person's yes to that program lets it.
@@ -1508,3 +1481,20 @@ portal-files-title = Choose files for { $app }
 portal-files-writable-folder = { $app } will be able to change what is in the folder you choose.
 portal-usb-writable = { $device } (can be written to)
 bluetooth-prompt-code = Code
+
+## The agent socket: a confined environment's programs work in its workspace.
+agent-environment-no-workspace = There is no workspace here to work in.
+api-program-in-environment = { $program }, in the environment “{ $environment }”
+agent-environment-workspace-refused = You can’t let an agent work in that workspace from here.
+agent-environment-workspace = A program in an environment works in that environment’s workspace only.
+agent-environment-workspace-gone = The workspace this program asked to work in is gone.
+
+## A program of this login asks to work in a workspace as an agent.
+agent-admission = Work in “{ $workspace }” as the agent { $agent }
+agent-admission-detail = Choose what it may do here. The workspace keeps what you choose, and you can change it in the workspace’s settings at any time.
+agent-admission-known = { $agent } already works in this workspace. Admitting it again keeps the answers you gave it.
+agent-admission-now = What it may do now
+agent-admission-custom = Its permissions are set one by one in this workspace’s settings
+agent-preset-observer = Observer: reads what’s here; changes nothing
+agent-preset-contributor = Contributor: reads and makes changes that can be undone; reaching outside asks first
+agent-preset-operator = Operator: reads, changes and reaches outside; anything that must be confirmed still asks

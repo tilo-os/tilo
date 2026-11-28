@@ -26,21 +26,6 @@ fn a_turns_open_and_place_stand_beside_its_conversation() {
     );
 }
 
-/// What the person remembers is the program, and every connection it admits is an instance of
-/// its own: revoking the one takes back the answer of the other, and no other program's.
-#[test]
-fn an_answer_remembered_for_a_program_covers_each_instance_of_it() {
-    assert!(same_program("claude-code", "claude-code@host#1"));
-    assert!(same_program("claude-code@host", "claude-code@host#2"));
-    assert!(same_program("claude-code", "claude-code@laptop-3f2a#1"));
-    assert!(same_program("claude-code@host#1", "claude-code@host#1"));
-    assert!(!same_program("claude-code", "codex@host#2"));
-    assert!(
-        !same_program("claude-code", "claude-codex@host#1"),
-        "an id that only begins with the same letters is another program"
-    );
-}
-
 /// An agent works in one workspace: the shell's windows of another, and windows the shell no
 /// longer knows, are not its; the windows of its own are, and so is anything not a window.
 #[test]

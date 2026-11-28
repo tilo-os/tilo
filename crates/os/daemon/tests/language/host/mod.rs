@@ -956,7 +956,9 @@ impl Host {
     /// `tilo mcp` asks for it with, so the agent's calls act there.
     #[must_use]
     pub fn agent_in(&self, workspace: &str) -> Agent {
-        let session = self.daemon().mcp_session_factory(workspace).unwrap()(None).unwrap();
+        let session =
+            self.daemon().mcp_session_factory(workspace).unwrap()(tilo_mcp::Asked::default())
+                .unwrap();
         Agent {
             session,
             calls: std::sync::atomic::AtomicU64::new(1),

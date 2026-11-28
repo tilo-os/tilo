@@ -1347,7 +1347,7 @@ impl Shell {
     pub(crate) fn share_records(
         &self,
         services: &std::rc::Rc<std::cell::RefCell<tilo_service::Services>>,
-        surfaces: &crate::mcp_server::SessionServices,
+        surfaces: &crate::session_services::SessionServices,
     ) {
         if self.kept_elsewhere {
             return;

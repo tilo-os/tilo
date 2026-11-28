@@ -1139,7 +1139,7 @@ The entry points on top of it:
 | Entry point | Code | Transport |
 |---|---|---|
 | MCP server | `tilo-mcp` `McpServer` (30,360): about twelve generic tools over the catalogue (`tilo_ls`, `tilo_do`, `tilo_view` and others) | stdio |
-| Session MCP socket | `session` `mcp_server.rs` and `mcp_server/` (4,700) around `tilo-mcp` | `agent.sock` |
+| Agent socket | `session` `agent_socket.rs`: the entrance, which hands each program the person said yes to over the shell link to the daemon's `tilo-mcp` endpoint | `agent.sock` |
 | `tilo mcp` | `tilo-cli` `mcp.rs`, `mcp/` (3,258), with its held device | stdio, then iroh |
 | tilo-control | server in `session` `test_control.rs` (about 700 lines for actions, re-encoded as "legacy rows"); client `control-cli` (input, screenshots and `raw`); `console-control` serves the greeter's and installer's actions as frames | unix socket, virtio-serial |
 | `tilo do` without `-w` | `tilo-cli` `desktop.rs` | tilo-control, falling back to MCP |

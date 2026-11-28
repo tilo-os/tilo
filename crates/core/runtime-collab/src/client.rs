@@ -1585,6 +1585,26 @@ impl ShellClient {
         .await
     }
 
+    /// Hand the daemon `connection`, which `program`, an agent program of the person's they said
+    /// yes to, made at this login's agent socket, to serve over MCP as the person's agent for that
+    /// program ([`crate::wire::shell::HandedTo::Agent`]).
+    ///
+    /// # Errors
+    /// The link carries no descriptors, or the daemon refused the connection.
+    pub async fn hand_agent(
+        &self,
+        connection: std::os::fd::OwnedFd,
+        program: crate::wire::shell::VouchedProgram,
+    ) -> Result<(), NotAvailable> {
+        self.hand_from(
+            crate::wire::shell::HandedTo::Agent,
+            connection,
+            None,
+            Some(program),
+        )
+        .await
+    }
+
     /// A connection the daemon carries as one link of this shell's live session
     /// (`tilo_live::link`): one end of a pair made here, the other handed over on this link.
     ///

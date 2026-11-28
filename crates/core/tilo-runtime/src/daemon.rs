@@ -2276,6 +2276,46 @@ pub(crate) fn agents_endpoint(
     }
 }
 
+/// Serve `stream`, an MCP connection the person's shell took from one of their agent programs, on
+/// a thread of its own: a run of the person's agent for `program`, in the workspace the shell
+/// named, or this daemon's own when it names none.
+///
+/// # Errors
+/// No thread could be started for it.
+pub(crate) fn serve_agent_program(
+    daemon: &Arc<Daemon>,
+    seat: u64,
+    program: runtime_collab::wire::shell::VouchedProgram,
+    stream: Stream,
+) -> io::Result<()> {
+    let endpoint = Endpoint {
+        session_factory: daemon.program_sessions(seat, program),
+        status: status_of(daemon),
+        search: Arc::new(OnceLock::new()),
+        media: daemon.media(),
+        other_devices: None,
+        agents: None,
+        frames: Frames::of_a_persons_program(daemon),
+        to_agents: None,
+        launch: None,
+        connections: Some(Arc::clone(daemon.connections())),
+        acting: None,
+    };
+    // The person's shell follows the connection to know its agent session goes: once served, it
+    // is shut for every end of it, so the shell and the client both see it end.
+    let ending = stream.try_clone()?;
+    std::thread::Builder::new()
+        .name("tilo-agent-program".into())
+        .spawn(move || {
+            endpoint.serve(stream, Vec::new(), None);
+            tilo_failure::ignored!(
+                "a connection the client already closed has nothing left to shut",
+                ending.shutdown(std::net::Shutdown::Both)
+            )
+        })?;
+    Ok(())
+}
+
 /// How the native endpoint serves a connection of another person than the device's: each as a
 /// run of the key of theirs it acts as, in `session`'s workspace, over MCP and action frames
 /// alike.
@@ -2311,26 +2351,26 @@ fn admitted_per_connection(
 ) -> tilo_mcp::SessionFactory<<Daemon as RuntimeServices>::ActionProvider> {
     let session = Arc::downgrade(session);
     let made: OnceLock<tilo_mcp::SessionFactory<_>> = OnceLock::new();
-    Arc::new(move |asked: Option<&str>| {
+    Arc::new(move |asked: tilo_mcp::Asked<'_>| {
         let daemon = || {
             session
                 .upgrade()
                 .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))
         };
-        if let Some(asked) = asked {
+        if let Some(asked) = asked.workspace {
             // A client that names a workspace of the person's (`--connect --workspace`) is
             // admitted to that one, and judged there as anywhere else.
             let daemon = daemon()?;
             if asked != daemon.workspace()? {
-                return daemon.mcp_session_factory(asked)?(None);
+                return daemon.mcp_session_factory(asked)?(tilo_mcp::Asked::default());
             }
         }
         if let Some(factory) = made.get() {
-            return factory(None);
+            return factory(tilo_mcp::Asked::default());
         }
         let daemon = daemon()?;
         let factory = daemon.mcp_session_factory(&daemon.workspace()?)?;
-        made.get_or_init(|| factory)(None)
+        made.get_or_init(|| factory)(tilo_mcp::Asked::default())
     })
 }
 
@@ -2589,8 +2629,10 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
         }
         // The workspace an MCP client's `initialize` asks to work in, when it names one: its run
         // is admitted there, as whoever the connection is, or refused where that workspace does
-        // not admit them, as an action frame naming it is.
-        let asked = asked_workspace(&first);
+        // not admit them, as an action frame naming it is. Its listings name what they offer in
+        // the language it says it reads. An agent key it presents is judged by the sessions it is
+        // served.
+        let (asked, language, key) = asked_in(&first);
         let input = io::Cursor::new(first).chain(io::Cursor::new(rest).chain(follow));
         // The session is admitted by the first request that needs one, never by a connection's
         // coming: a connection that only asks what this device is (a desktop about to hand its
@@ -2600,15 +2642,23 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
         let factory = Arc::clone(&self.session_factory);
         let media = self.media.clone();
         let admit = move || {
-            let (hand, factory, media, asked) = (
+            let (hand, factory, media, asked, language, key) = (
                 hand.clone(),
                 Arc::clone(&factory),
                 media.clone(),
                 asked.clone(),
+                language.clone(),
+                key.clone(),
             );
             admit_within(move || {
-                let made = crate::seats::making_for(hand.clone(), || factory(asked.as_deref()))?;
-                Ok::<_, io::Error>(Arc::new(made.with_media(media.clone())))
+                let asked = tilo_mcp::Asked {
+                    workspace: asked.as_deref(),
+                    key: key.as_deref(),
+                };
+                let made = crate::seats::making_for(hand.clone(), || factory(asked))?;
+                Ok::<_, io::Error>(Arc::new(
+                    made.with_media(media.clone()).in_language(language.clone()),
+                ))
             })
         };
         if let Err(error) = serve_connection(
@@ -3064,10 +3114,17 @@ fn asks_the_devices_own_actions(stream: &Stream) -> bool {
 }
 
 /// The workspace an MCP client's `initialize`, the line `first`, asks to work in
-/// ([`tilo_mcp::session_api::WORKSPACE`]): `--connect --workspace ID` writes it.
-fn asked_workspace(first: &[u8]) -> Option<String> {
-    let line = first.split(|byte| *byte == b'\n').next()?;
-    tilo_mcp::session_api::parse_hello(line).ok()?.workspace
+/// ([`tilo_mcp::session_api::WORKSPACE`]), which `--connect --workspace ID` writes, the
+/// language it reads ([`tilo_mcp::session_api::LANGUAGE`]) and the agent key it presents
+/// ([`tilo_mcp::session_api::KEY`]), which `tilo mcp` writes from `TILO_AGENT_KEY`.
+fn asked_in(first: &[u8]) -> (Option<String>, Option<String>, Option<String>) {
+    first
+        .split(|byte| *byte == b'\n')
+        .next()
+        .and_then(|line| tilo_mcp::session_api::parse_hello(line).ok())
+        .map_or((None, None, None), |hello| {
+            (hello.workspace, hello.language, hello.key)
+        })
 }
 
 /// The first message on `stream`, with the descriptors it carries: a Windows pipe carries bytes

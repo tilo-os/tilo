@@ -5,10 +5,6 @@
 //! broker admits an agent's session only for the person the record names
 //! ([`tilo_broker_core::services::AgentRoster`]). Nothing here keeps state of its own beyond the
 //! record this device has open: who works here is the record's.
-//! The MCP server adds a member to that record between two passes, and tells its client it may
-//! join at once: the member it added is listed for the broker there
-//! ([`crate::Shared::mcp_member`]) before anyone is told to join as it, and a pass that cannot
-//! read the record keeps that listing.
 //! The agents the person here keeps ([`Kept`]) are whom what they type is handed to. Their turns
 //! are worked by the workspace's agent engine, which this device's workspace service runs.
 
@@ -22,7 +18,6 @@ use tilo_actions::{ActionAddress, ActionInvoker, ApiError, ResourceSpec};
 use tilo_app::tilo_workspace_agent::{KIND, OWNER, WorkspaceAgents as Record};
 use tilo_service::{Service, Started};
 use tilo_session_core::desktop::state::DesktopHandle;
-use tilo_session_core::desktop::workspace_settings::agent_access;
 
 use crate::followed_resource::FollowedResource;
 
@@ -70,16 +65,11 @@ impl tilo_broker_core::services::AgentRoster for Roster {
 }
 
 impl Roster {
-    /// List `agent` in `workspace` for the broker, as the workspace's record names it: the member
-    /// the MCP server just answered for, which the broker reads before the pass that reads the
-    /// record again.
+    /// List `agent` in `workspace`, as a pass that read the workspace's record would.
+    #[cfg(test)]
     pub(crate) fn list(&self, workspace: &str, agent: tilo_broker_core::services::ListedAgent) {
-        if let Ok(mut held) = self.listed.lock() {
-            let listed = held.entry(workspace.to_owned()).or_default();
-            match listed.iter_mut().find(|kept| kept.id == agent.id) {
-                Some(kept) => *kept = agent,
-                None => listed.push(agent),
-            }
+        if let Ok(mut listed) = self.listed.lock() {
+            listed.entry(workspace.to_owned()).or_default().push(agent);
         }
         self.changed.notify_waiters();
     }
@@ -327,54 +317,6 @@ impl crate::Shared {
             );
         }
     }
-
-    /// The person's agent member for the MCP client `client` in `workspace`, by id and by the name
-    /// the workspace calls it, as the MCP server
-    /// admits a connection ([`crate::mcp_server::Members`]): the one the workspace's record of its
-    /// agents lists, else a new one ([`crate::workspace_settings::Feeding::mcp_agent`]), listed
-    /// for the broker as the record names it. A `preset` the person chose on the card admitting a
-    /// client the workspace did not know is written into the workspace for the agent, as their own
-    /// answers, so its calls are decided by them from its first one. The server tells the
-    /// connection it may join on this answer, and the connection joins the broker on a thread of
-    /// its own, at once — before any pass reads the record again — so the member is listed here,
-    /// from what the record said.
-    ///
-    /// # Errors
-    /// The member could not be found or added: the client is refused here, told so, and not at its
-    /// join.
-    pub(crate) fn mcp_member(
-        &self,
-        workspace: &str,
-        client: &str,
-        preset: Option<agent_access::Preset>,
-    ) -> Result<(String, String), String> {
-        let (agent, name) = self
-            .workspace_settings_feed()
-            .mcp_agent(workspace, client, preset)?;
-        self.agents.roster().list(
-            workspace,
-            tilo_broker_core::services::ListedAgent {
-                avatar: None,
-                id: agent.clone(),
-                name: name.clone(),
-                acts_for: self.person.clone(),
-            },
-        );
-        Ok((agent, name))
-    }
-
-    /// The agent the person already keeps for the MCP client `client` in `workspace`, with the
-    /// answers the workspace holds for it, one per kind of action: what the card admitting it
-    /// again says it may do now. `None` for a client the workspace has not admitted, which is
-    /// asked what it joins as.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn mcp_known(
-        &self,
-        workspace: &str,
-        client: &str,
-    ) -> Option<(String, [tilo_action_policy::Answer; 3])> {
-        self.workspace_settings_feed().mcp_known(workspace, client)
-    }
 }
 
 /// Who a request typed in a workspace goes to: the agent the person keeps there, and a new one —
@@ -559,7 +501,7 @@ mod tests {
 
     /// The workspace the person works in, where nobody set an agent up yet.
     const STUDIO: &str = "8b0e8f5e-6c1f-4f4e-9d4a-1f2e3d4c5b6a";
-    /// The MCP client whose agent the person approves.
+    /// The program an agent session is of.
     const CLIENT: &str = "claude-code";
 
     /// A headless session at the daemon `daemon`, its tree one workspace of the person's: the
@@ -621,83 +563,6 @@ mod tests {
             .collect()
     }
 
-    /// The MCP server tells a connection it may join as soon as the session answers it the
-    /// person's agent member for its client, and the connection joins the broker on a thread of
-    /// its own, at once. So the answer itself lists the member where the broker reads who works in
-    /// the workspace: a member added to the workspace's list is the person's in the broker's
-    /// roster when the call returns, with no pass of the session in between. On a machine no agent
-    /// worked on, that is the first client the person approves.
-    #[test]
-    fn a_clients_agent_member_is_listed_when_the_mcp_server_answers() {
-        let _settled = tilo_ui_base::motion::testing::settled();
-        let _home = tilo_test_env::TestHome::new().expect("a home");
-        let state = tempfile::tempdir().expect("a state directory");
-        let daemon = TestDaemon::start();
-        let workspace = WorkspaceId::parse(STUDIO).expect("a workspace id");
-        daemon.found(workspace, "Studio");
-        let person = hex::encode(daemon.certificate().user_public_key);
-        let session = session(state.path(), &daemon);
-        let roster = session.shared.agents.roster();
-        assert!(
-            roster.listed(STUDIO).is_empty(),
-            "nobody set an agent up in this workspace yet"
-        );
-
-        // Before any pass: what the MCP server answers is all the broker has when the connection
-        // joins.
-        let (member, name) = session
-            .shared
-            .mcp_member(STUDIO, CLIENT, None)
-            .expect("the person's agent member for the client is added");
-        let listed = roster.listed(STUDIO);
-        assert_eq!(listed.len(), 1, "one member for the client: {listed:?}");
-        assert_eq!(listed[0].id, member);
-        assert_eq!(
-            listed[0].acts_for, person,
-            "the broker lists the member {member} as the person's before its client is told it may \
-             join"
-        );
-        assert_eq!(
-            name, CLIENT,
-            "the workspace names the member for its client"
-        );
-
-        // The same client again is the same member, found and still listed: no second one.
-        assert_eq!(
-            session.shared.mcp_member(STUDIO, CLIENT, None),
-            Ok((member.clone(), name))
-        );
-        assert_eq!(
-            roster.listed(STUDIO).len(),
-            1,
-            "one member for the client, whichever connection it comes in on"
-        );
-        let recorded = held(&daemon, STUDIO);
-        assert_eq!(
-            recorded.len(),
-            1,
-            "the workspace's list holds one: {recorded:?}"
-        );
-        assert_eq!(recorded[0].0, member);
-        assert_eq!(recorded[0].2.as_deref(), Some(CLIENT));
-
-        // The passes that follow read the list again and keep the one listing: the member the MCP
-        // server answered for stays the broker's, and no second row for it appears.
-        tilo_test_env::wait_until("the workspace's list is read again", || {
-            session.shared.feed_agents();
-            roster.listed(STUDIO).len() == 1
-        });
-        let listed = roster.listed(STUDIO);
-        assert_eq!(listed.len(), 1, "one member after the pass: {listed:?}");
-        assert_eq!(listed[0].id, member);
-        assert_eq!(listed[0].acts_for, person);
-        assert_eq!(
-            held(&daemon, STUDIO).len(),
-            1,
-            "and one agent in the workspace's list"
-        );
-    }
-
     /// A client the workspace does not know joins as the preset the person chose on the card: the
     /// workspace keeps those answers for the agent through its governance, a card admitting it
     /// again says what they are, and the calls it decides are the person's — an Observer's write is
@@ -718,25 +583,20 @@ mod tests {
         );
         let person = hex::encode(daemon.certificate().user_public_key);
         let session = session(state.path(), &daemon);
+        let member =
+            tilo_actions::remote::device_agent_id(&daemon.certificate().user_public_key, CLIENT);
+        let feed = || session.shared.workspace_settings_feed();
         assert!(
-            session.shared.mcp_known(STUDIO, CLIENT).is_none(),
-            "the workspace keeps no agent for this client yet, so the card asks what it joins as"
+            feed().agent_answers(STUDIO, &member).is_none(),
+            "the workspace keeps no answers for this agent yet, so the card asks what it joins as"
         );
 
-        let (member, _name) = session
-            .shared
-            .mcp_member(STUDIO, CLIENT, Some(Preset::Observer))
-            .expect("the client is admitted as its own agent");
+        feed().admit_as(STUDIO, &member, Preset::Observer);
         // The person's answers are the workspace's own, written through its governance: they land
         // on a pass after the workspace took them.
         tilo_test_env::wait_until("the person's answers land in the workspace", || {
             session.shared.landings.land();
-            session
-                .shared
-                .mcp_known(STUDIO, CLIENT)
-                .is_some_and(|(known, answers)| {
-                    known == member && answers == Preset::Observer.answers()
-                })
+            feed().agent_answers(STUDIO, &member) == Some(Preset::Observer.answers())
         });
 
         // What the workspace decides its agent's calls by, from the policy it holds now.
@@ -942,8 +802,6 @@ mod tests {
     /// it off.
     #[test]
     fn the_agents_card_lists_a_session_and_stopping_it_ends_it() {
-        use tilo_mcp::session_api::Consent;
-
         let _settled = tilo_ui_base::motion::testing::settled();
         let _home = tilo_test_env::TestHome::new().expect("a home");
         let state = tempfile::tempdir().expect("a state directory");
@@ -953,19 +811,19 @@ mod tests {
             "Studio",
         );
         let session = session(state.path(), &daemon);
-        let person = hex::encode(daemon.certificate().user_public_key);
         let agents = std::sync::Arc::clone(&session.shared.agent_sessions);
 
         // A client connects at the session's MCP server, and the person admits it as the agent
         // they keep for it: what `session:agents` then lists, and the card draws.
         let agent_session = agents.joining(None);
-        let consent = Consent::Admit {
-            workspace: STUDIO.to_owned(),
-            agent: "agent-member:scout".to_owned(),
-            person,
-            name: "Claude Code".to_owned(),
-        };
-        agents.admit(&agent_session, &consent, CLIENT, "Studio");
+        agents.admit(
+            &agent_session,
+            STUDIO,
+            "agent-member:scout",
+            "Claude Code",
+            CLIENT,
+            "Studio",
+        );
         let listed = agents.readings();
         assert_eq!(listed.len(), 1, "the card shows it: {listed:?}");
         assert_eq!(listed[0].key, agent_session.0);

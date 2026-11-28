@@ -572,27 +572,10 @@ fn probe(
         said.push(format!(
             "the session's catalogue: {count} rows on its first page"
         ));
-        let agent = crate::mcp::Agent {
-            bin,
-            runtime: Path::new(&runtime),
-            key: &options.state.join(session::AGENT_KEY_FILE),
-            inside: sandboxed(child.id()),
-        };
-        said.extend(agent.prove()?);
     }
     // Long enough for the services the session starts after its first frame to reach for a bus.
     std::thread::sleep(Duration::from_secs(5));
     Ok(said)
-}
-
-/// A process the session's sandbox runs (`bwrap`'s namespaces), below `leader`: what a client of its
-/// MCP server joins, since the server serves only programs in its own namespaces. `None` when the
-/// session runs in this process's namespaces.
-fn sandboxed(leader: u32) -> Option<u32> {
-    let ours = std::fs::read_link("/proc/self/ns/mnt").ok()?;
-    descendants(leader)
-        .into_iter()
-        .find(|pid| std::fs::read_link(format!("/proc/{pid}/ns/mnt")).is_ok_and(|mnt| mnt != ours))
 }
 
 /// The stand-in host desktop, stopped however the check ends.

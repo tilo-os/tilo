@@ -73,6 +73,8 @@ pub(crate) struct SeatParts {
 pub(crate) struct SeatAgents {
     pub roster: Arc<crate::agents::Roster>,
     pub sessions: Arc<crate::agent_sessions::AgentSessions>,
+    /// Wakes the session's loop when a session moves, so the doing line it shows is redrawn.
+    pub wake: tilo_service::Wake,
 }
 
 impl SeatAgents {
@@ -262,6 +264,27 @@ async fn shortcut_table(
         };
     drop(listener);
     table
+}
+
+/// The step `arguments` names of an agent session: its doing line, the record it changed, and the
+/// loop woken to draw them.
+fn took_step(agents: &SeatAgents, arguments: &Value) -> Result<Value, String> {
+    let session = field::<String>(arguments, "session")?;
+    let step: tilo_broker_core::services::AgentStep = field(arguments, "step")?;
+    let session = tilo_member_types::AgentSessionId::new(session);
+    let _ = agents.sessions.acting(
+        &session,
+        crate::agent_sessions::Doing {
+            action: step.action,
+            step: step.step,
+            app: step.app,
+        },
+    );
+    if let Some((app, record)) = &step.changed {
+        agents.sessions.changed(&session, app, record);
+    }
+    (agents.wake)();
+    Ok(Value::Null)
 }
 
 impl SeatProvider {
@@ -565,6 +588,7 @@ impl SeatProvider {
                         });
                         Box::pin(std::future::ready(kept))
                     }
+                    calls::ACTING => Box::pin(std::future::ready(took_step(agents, &arguments))),
                     other => failed(format!("agents take no {other}")),
                 }
             }
@@ -782,18 +806,8 @@ impl ActionProvider for SeatProvider {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use tilo_broker_core::services::{AgentRoster as _, AgentSessions as _, ListedAgent};
-    use tilo_mcp::session_api::Consent;
-
     use super::*;
-
-    /// The seat of a session holding `agents` and nothing else it could serve.
-    fn holding(agents: SeatAgents) -> SeatParts {
-        SeatParts {
-            agents: Some(agents),
-            ..serving_nothing()
-        }
-    }
+    use tilo_broker_core::services::{AgentRoster as _, AgentSessions as _, ListedAgent};
 
     /// The seat of a session that serves nothing.
     fn serving_nothing() -> SeatParts {
@@ -813,6 +827,161 @@ mod tests {
             file_clipboard: None,
             agents: None,
         }
+    }
+
+    /// The daemon admits an agent and the turn it works in on what the person's session
+    /// keeps, over the shell link: the agents the workspace's record names as the session read it,
+    /// and the sessions the person admitted at its agent socket. The person's "allow" for the rest
+    /// of a session reaches the session, and a session that ended goes at the daemon too.
+    #[test]
+    fn the_daemon_admits_agents_on_what_the_session_holds_over_its_link() {
+        const WORKSPACE: &str = "5c07c075-0000-4000-8000-0000000000a1";
+        let daemon = crate::daemon_fixture::TestDaemon::start();
+        let roster = Arc::new(crate::agents::Roster::default());
+        let sessions = crate::agent_sessions::AgentSessions::new();
+        // The session's link stays open while it serves the seat, as a running session keeps it.
+        let shell = daemon.shell_client();
+        serve_on(
+            shell.clone(),
+            SeatParts {
+                agents: Some(SeatAgents {
+                    roster: Arc::clone(&roster),
+                    sessions: Arc::clone(&sessions),
+                    wake: Arc::new(|| {}),
+                }),
+                ..serving_nothing()
+            },
+        );
+        let agents = {
+            let _inside = tilo_rt::app().handle().enter();
+            tilo_app_host::seat::SeatAgents::follow(daemon.seat())
+        };
+
+        roster.list(
+            WORKSPACE,
+            ListedAgent {
+                id: "scribe".to_owned(),
+                name: "Scribe".to_owned(),
+                avatar: None,
+                acts_for: "ada".to_owned(),
+            },
+        );
+        let session = sessions.joining(None);
+        sessions.admit(
+            &session,
+            WORKSPACE,
+            "scribe",
+            "Claude Code",
+            "claude-code",
+            "Studio",
+        );
+        tilo_test_env::wait_for("the daemon to read the session's agents", || {
+            (agents.lists(
+                WORKSPACE,
+                &tilo_member_types::MemberId::agent("scribe", "ada"),
+            ) && agents
+                .going(WORKSPACE, "scribe", session.as_str())
+                .is_some())
+            .then_some(())
+        });
+        assert!(
+            agents
+                .listed("5c07c075-0000-4000-8000-0000000000a2")
+                .is_empty()
+        );
+        assert!(
+            agents
+                .going(WORKSPACE, "another", session.as_str())
+                .is_none(),
+            "a session is its own agent's only"
+        );
+
+        let node = tilo_desktop_model::Workspace::new(
+            tilo_desktop_model::WorkspaceId::parse(WORKSPACE).expect("a workspace id"),
+            "Studio",
+        )
+        .policy
+        .node();
+        let allowed = tilo_action_policy::Grant::new(
+            "session-answer:scribe",
+            tilo_action_policy::Grantee::agent("scribe", "ada".to_owned()),
+            node,
+            tilo_action_types::KindSet::ALL,
+            tilo_action_policy::Answer::Allow,
+            tilo_action_policy::Grantee::person("ada".to_owned()),
+        );
+        agents.keep_answer(session.as_str(), allowed.clone());
+        tilo_test_env::wait_for("the person's answer to reach the session", || {
+            sessions
+                .going(WORKSPACE, "scribe", session.as_str())
+                .filter(|going| going.answers == vec![allowed.clone()])
+                .map(drop)
+        });
+
+        sessions.left(&session);
+        tilo_test_env::wait_for("the ended session to go at the daemon", || {
+            agents
+                .going(WORKSPACE, "scribe", session.as_str())
+                .is_none()
+                .then_some(())
+        });
+        drop(shell);
+    }
+
+    /// The step the daemon tells the session of is its doing line and the record it changed, and
+    /// the session's loop is woken to draw them.
+    #[test]
+    fn a_step_the_daemon_tells_of_moves_the_sessions_doing_line() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let sessions = crate::agent_sessions::AgentSessions::new();
+        let session = sessions.joining(None);
+        sessions.admit(
+            &session,
+            "w1",
+            "agent-1",
+            "Claude Code",
+            "claude-code",
+            "Studio",
+        );
+        let woken = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&woken);
+        let agents = SeatAgents {
+            roster: Arc::new(crate::agents::Roster::default()),
+            sessions: Arc::clone(&sessions),
+            wake: Arc::new(move || flag.store(true, Ordering::SeqCst)),
+        };
+        took_step(
+            &agents,
+            &serde_json::json!({
+                "session": session.as_str(),
+                "step": {
+                    "action": "Replace text at a place",
+                    "step": "write",
+                    "app": "so.tilo.notes",
+                    "changed": ["so.tilo.notes", "main"],
+                },
+            }),
+        )
+        .expect("the step is taken");
+        assert!(woken.load(Ordering::SeqCst), "the loop is woken to draw it");
+        let present = sessions
+            .here()
+            .into_iter()
+            .find(|present| present.session == session)
+            .expect("the session shows");
+        assert_eq!(
+            present.doing,
+            Some(crate::agent_sessions::Doing {
+                action: "Replace text at a place".to_owned(),
+                step: Some(tilo_actions::StepKind::Write),
+                app: Some("so.tilo.notes".to_owned()),
+            })
+        );
+        assert_eq!(
+            sessions.working(&session).unwrap().changed,
+            [("so.tilo.notes".to_owned(), "main".to_owned())]
+        );
     }
 
     /// A record whose change the daemon's store takes reaches the session's roles that follow
@@ -873,104 +1042,6 @@ mod tests {
         });
         assert_eq!(heard.workspace, KITCHEN);
         assert!(!heard.replayed, "a change made now is news");
-        drop(shell);
-    }
-
-    /// The daemon admits an agent and the turn it works in on what the person's session
-    /// holds, over the shell link: the agents the workspace's record names as the session read it,
-    /// and the sessions the person admitted at its MCP server. The person's "allow" for the rest
-    /// of a session reaches the session, and a session that ended goes at the daemon too.
-    #[test]
-    fn the_daemon_admits_agents_on_what_the_session_holds_over_its_link() {
-        const WORKSPACE: &str = "5c07c075-0000-4000-8000-0000000000a1";
-        let daemon = crate::daemon_fixture::TestDaemon::start();
-        let roster = Arc::new(crate::agents::Roster::default());
-        let sessions = crate::agent_sessions::AgentSessions::new();
-        // The session's link stays open while it serves the seat, as a running session holds it.
-        let shell = daemon.shell_client();
-        serve_on(
-            shell.clone(),
-            holding(SeatAgents {
-                roster: Arc::clone(&roster),
-                sessions: Arc::clone(&sessions),
-            }),
-        );
-        let agents = {
-            let _inside = tilo_rt::app().handle().enter();
-            tilo_app_host::seat::SeatAgents::follow(daemon.seat())
-        };
-
-        roster.list(
-            WORKSPACE,
-            ListedAgent {
-                id: "scribe".to_owned(),
-                name: "Scribe".to_owned(),
-                avatar: None,
-                acts_for: "ada".to_owned(),
-            },
-        );
-        let session = sessions.joining(None);
-        sessions.admit(
-            &session,
-            &Consent::Admit {
-                workspace: WORKSPACE.to_owned(),
-                agent: "scribe".to_owned(),
-                person: "ada".to_owned(),
-                name: "Claude Code".to_owned(),
-            },
-            "claude-code",
-            "Studio",
-        );
-        tilo_test_env::wait_for("the daemon to read the session's agents", || {
-            (agents.lists(
-                WORKSPACE,
-                &tilo_member_types::MemberId::agent("scribe", "ada"),
-            ) && agents
-                .going(WORKSPACE, "scribe", session.as_str())
-                .is_some())
-            .then_some(())
-        });
-        assert!(
-            agents
-                .listed("5c07c075-0000-4000-8000-0000000000a2")
-                .is_empty()
-        );
-        assert!(
-            agents
-                .going(WORKSPACE, "another", session.as_str())
-                .is_none(),
-            "a session is its own agent's only"
-        );
-
-        let node = tilo_desktop_model::Workspace::new(
-            tilo_desktop_model::WorkspaceId::parse(WORKSPACE).expect("a workspace id"),
-            "Studio",
-        )
-        .policy
-        .node();
-        let allowed = tilo_action_policy::Grant::new(
-            "session-answer:scribe",
-            tilo_action_policy::Grantee::agent("scribe", "ada".to_owned()),
-            node,
-            tilo_action_types::KindSet::ALL,
-            tilo_action_policy::Answer::Allow,
-            tilo_action_policy::Grantee::person("ada".to_owned()),
-        );
-        agents.keep_answer(session.as_str(), allowed.clone());
-        tilo_test_env::wait_for("the person's answer to reach the session", || {
-            sessions
-                .going(WORKSPACE, "scribe", session.as_str())
-                .filter(|going| going.answers == vec![allowed.clone()])
-                .map(drop)
-        });
-
-        sessions.left(&session);
-        tilo_test_env::wait_for("the ended session to go at the daemon", || {
-            agents
-                .going(WORKSPACE, "scribe", session.as_str())
-                .is_none()
-                .then_some(())
-        });
         drop(shell);
     }
 }

@@ -768,23 +768,6 @@ impl Agents {
         .map(drop)
     }
 
-    /// The active agent `person` keeps in `workspace` for the MCP client `client`, with the name
-    /// the record keeps for it.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn of_client(
-        &self,
-        workspace: Option<&Workspace>,
-        person: &str,
-        client: &str,
-    ) -> Option<(String, String)> {
-        let record = self.record(workspace, person)?;
-        let state = record.get();
-        state
-            .active()
-            .find(|agent| agent.acts_for == *person && agent.mcp_client.as_deref() == Some(client))
-            .map(|agent| (agent.id.0.clone(), agent.name.clone()))
-    }
-
     /// The member the agent `agent` of the list of `workspace` is, as `person` reads the list:
     /// its id and the person it acts for. `None` for an agent the list does not keep.
     pub(crate) fn member(

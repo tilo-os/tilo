@@ -362,7 +362,6 @@ pub(crate) fn put(
         NETWORK_KIND => network_secrets(details)?,
         CANNOT_JOIN_KIND => cannot_join(details)?,
         tilo_bluetooth_agent::KIND => pairing(details)?,
-        crate::mcp_server::KIND => admitted(&who, details)?,
         #[cfg(target_os = "linux")]
         crate::app_socket::PROGRAM_KIND => program(&who, details)?,
         crate::network_reach::KIND => reach(&who, details)?,
@@ -808,54 +807,43 @@ fn copy_label(copy: &std::path::Path, home: Option<&std::path::Path>) -> (String
     (name, folder)
 }
 
-/// A program of this login wants to work in a workspace as an agent.
-fn admitted(who: &str, details: Value) -> Kind {
-    let asked: crate::mcp_server::Admission = serde_json::from_value(details).ok()?;
-    let mut facts = asking(
-        words(
-            "mcp-server-admission",
-            &[("workspace", &asked.workspace), ("agent", &asked.agent)],
-        ),
-        Some(if asked.now.is_some() {
-            words("mcp-server-admission-known", &[("agent", &asked.agent)])
-        } else {
-            t("mcp-server-admission-detail")
-        }),
-    );
-    facts.by = AskedBy::Program {
-        name: who.to_owned(),
-        app_id: None,
-    };
-    // A client the workspace already keeps an agent for works here again for a time, keeping the
-    // answers its person gave it; one it does not know joins as the preset the person chooses.
-    if let Some(now) = &asked.now {
-        facts
-            .facts
-            .push(fact(t("mcp-server-admission-now"), now.clone()));
-        let (choices, reply) = durations(true);
-        facts.choices = choices;
-        return Some((facts, reply));
-    }
-    let choices = (0..asked.presets.len()).collect();
-    facts.choices = asked.presets;
-    Some((facts, Reply::Choose(choices)))
-}
-
-/// A program of this login asks to act as the person through Tilo's API.
+/// A program of this login asks to act as the person through Tilo's API, or as their agent in a
+/// workspace.
 #[cfg(target_os = "linux")]
 fn program(who: &str, details: Value) -> Kind {
     let asked: crate::app_socket::ProgramAsked = serde_json::from_value(details).ok()?;
-    let mut facts = asking(
-        words("api-program-admission", &[("program", who)]),
-        Some(words(
-            "api-program-admission-detail",
-            &[("path", &asked.program)],
-        )),
-    );
+    let (title, detail) = match &asked.agent {
+        None => (
+            words("api-program-admission", &[("program", who)]),
+            words("api-program-admission-detail", &[("path", &asked.program)]),
+        ),
+        Some(agent) => (
+            words(
+                "agent-admission",
+                &[("workspace", &agent.workspace), ("agent", &agent.agent)],
+            ),
+            match agent.now {
+                Some(_) => words("agent-admission-known", &[("agent", &agent.agent)]),
+                None => t("agent-admission-detail"),
+            },
+        ),
+    };
+    let mut facts = asking(title, Some(detail));
     facts.by = AskedBy::Program {
         name: who.to_owned(),
         app_id: None,
     };
+    // An agent the workspace already keeps answers for is told what it may do now; one new there
+    // joins as the preset the person chooses.
+    if let Some(agent) = asked.agent {
+        if let Some(now) = agent.now {
+            facts.facts.push(fact(t("agent-admission-now"), now));
+        } else {
+            let choices = (0..agent.presets.len()).collect();
+            facts.choices = agent.presets;
+            return Some((facts, Reply::Choose(choices)));
+        }
+    }
     let (choices, reply) = durations(false);
     facts.choices = choices;
     Some((facts, reply))

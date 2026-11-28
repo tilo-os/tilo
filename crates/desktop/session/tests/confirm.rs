@@ -339,18 +339,18 @@ fn shutting_down_a_session_in_a_window_asks_and_ends_only_the_session() {
     );
 }
 
-/// A program's question, here an agent asking to work in a workspace, put to the person in a
-/// session its daemon runs, answered on another thread as the program waits for it.
+/// A program's question, here one asking to work in a workspace as the person's agent, put to
+/// them in a session its daemon runs, answered on another thread as the program waits for it.
 fn program_asks(
     asks: &tilo_service::AskSender,
     handle: &str,
 ) -> std::thread::JoinHandle<Option<tilo_service::Answer>> {
     let asked = asks.ask(tilo_service::Question {
         handle: handle.to_owned(),
-        kind: "session.mcp-server".to_owned(),
+        kind: "session.api-program".to_owned(),
         app_id: None,
         label: "Codex".to_owned(),
-        details: json!({"workspace": "Studio", "agent": "Codex"}),
+        details: json!({"program": "/usr/bin/codex", "workspace": "Studio", "agent": "Codex", "now": "Observer"}),
     });
     std::thread::spawn(move || pollster::block_on(asked))
 }

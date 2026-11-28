@@ -1,12 +1,11 @@
-//! The agent sessions served here: one per connection the person admitted at the session's MCP
-//! server, each its own presence, history and Stop.
+//! The agent sessions served here: one per connection the person let in at the login's agent
+//! socket, which the device's daemon serves, each its own presence, history and Stop.
 
 use std::collections::BTreeMap;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use tilo_lock::MutexRecover as _;
-use tilo_mcp::session_api::Consent;
 use tilo_member_types::AgentSessionId;
 
 /// The agent sessions served here, from the moment a client connects until its connection ends.
@@ -72,24 +71,18 @@ impl AgentSessions {
         session
     }
 
-    /// The person's answer for `session`: admitted, it is a session of the agent member `consent`
-    /// names, of the program `program`, working in the workspace named `workspace_name`.
+    /// The person's answer for `session`: admitted, it is a session of the agent member `agent`,
+    /// of the program `program`, working in the workspace `workspace` (shown named
+    /// `workspace_name`) and called `name`.
     pub(crate) fn admit(
         &self,
         session: &AgentSessionId,
-        consent: &Consent,
+        workspace: &str,
+        agent: &str,
+        name: &str,
         program: &str,
         workspace_name: &str,
     ) {
-        let Consent::Admit {
-            workspace,
-            agent,
-            name,
-            ..
-        } = consent
-        else {
-            return;
-        };
         let mut inner = self.inner.lock_recover();
         let Some(connection) = inner.sessions.get_mut(session) else {
             // It ended while the person was answering: nothing is served.
@@ -191,16 +184,6 @@ impl AgentSessions {
                     .as_ref()
                     .and_then(|doing| doing.app.clone()),
             })
-    }
-
-    /// What the shell calls `session`, once admitted.
-    pub(crate) fn name(&self, session: &AgentSessionId) -> Option<String> {
-        self.inner
-            .lock_recover()
-            .sessions
-            .get(session)
-            .map(|connection| connection.name.clone())
-            .filter(|name| !name.is_empty())
     }
 
     /// The connection `session` is served on, which stopping it closes.
@@ -439,13 +422,7 @@ mod tests {
     use super::*;
 
     fn admit(sessions: &AgentSessions, session: &AgentSessionId, name: &str) {
-        let consent = Consent::Admit {
-            workspace: "w1".to_owned(),
-            agent: "agent-1".to_owned(),
-            person: "p1".to_owned(),
-            name: name.to_owned(),
-        };
-        sessions.admit(session, &consent, "claude-code", "Studio");
+        sessions.admit(session, "w1", "agent-1", name, "claude-code", "Studio");
     }
 
     /// Two connections of one agent are two sessions: each its own presence, and Stop ends the

@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+use tilo_action_policy::agent_answers::Preset;
 use tilo_permissions::caps::DeviceCap;
 
 use tilo_lock::MutexRecover as _;
@@ -72,10 +73,13 @@ pub(crate) fn serve_identity(
 /// The kind of question the API socket asks the person about a program of theirs.
 pub(crate) const PROGRAM_KIND: &str = "session.api-program";
 
-/// What the person is asked about a program: its executable, by its path.
+/// What the person is asked about a program: its executable, by its path, and where it would
+/// work as their agent, when it would.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProgramAsked {
     pub(crate) program: String,
+    #[serde(flatten)]
+    pub(crate) agent: Option<crate::agent_admission::Admission>,
 }
 
 /// Which runs of programs of this login the person said yes to, and how they are asked about the
@@ -100,7 +104,7 @@ pub(crate) struct Programs {
 }
 
 /// Where one waiting connection of a program is told the person's answer.
-type Told = tokio::sync::oneshot::Sender<Result<(), String>>;
+type Told = tokio::sync::oneshot::Sender<Result<Option<Preset>, String>>;
 
 impl Programs {
     /// The runs of programs the person allowed, kept in `grants`, asked about through `questions`.
@@ -119,16 +123,26 @@ impl Programs {
     /// once they answer the question put to them. Connections of one run that come while it is
     /// asked about wait for that one answer.
     ///
+    /// The person is told the confined `environment` it runs in, by what they call it, when it
+    /// runs in one. A program that would work in a workspace as their agent is asked about on the
+    /// `card` that says where, which offers the presets an agent new there joins as: the one the
+    /// person chose comes back, once, for the workspace to keep.
+    ///
     /// # Errors
     /// What the program is told: the person declined it, or nobody here can be asked.
-    async fn admit(&self, program: &peer_facts::Process) -> Result<(), String> {
+    pub(crate) async fn admit(
+        &self,
+        program: &peer_facts::Process,
+        environment: Option<&str>,
+        card: Option<crate::agent_admission::Admission>,
+    ) -> Result<Option<Preset>, String> {
         self.forget_ended();
         let allowed = self
             .grants
             .given(&answers_of(program), DeviceCap::Api)
             .is_some_and(|(answer, _)| answer == tilo_action_policy::Answer::Allow);
         if allowed {
-            return Ok(());
+            return Ok(None);
         }
         let (told, answer) = tokio::sync::oneshot::channel();
         let first = {
@@ -140,19 +154,35 @@ impl Programs {
             first
         };
         if first {
-            let decided = self.ask(program).await;
+            let decided = self.ask(program, environment, card).await;
             let waiting = self
                 .waiting
                 .lock_recover()
                 .remove(program)
                 .unwrap_or_default();
+            // The preset is kept once: the other connections of the run join as what it set.
+            let rest = decided.clone().map(|_| None);
+            let mut first = Some(decided);
             for told in waiting {
-                let _ = told.send(decided.clone());
+                let _ = told.send(first.take().unwrap_or_else(|| rest.clone()));
             }
         }
         answer
             .await
             .unwrap_or_else(|_| Err(crate::i18n::t("api-program-declined")))
+    }
+
+    /// Take back the person's yes to every run of the program at `exe`: its next connection is
+    /// asked about again.
+    pub(crate) fn forget(&self, exe: &std::path::Path) {
+        for (app, cap) in self.grants.allowed_here() {
+            let theirs = cap == DeviceCap::Api
+                && tilo_permissions::caps::program_of(&app)
+                    .is_some_and(|(program, _, _)| program == exe);
+            if theirs {
+                self.grants.revoke_here(&app, cap);
+            }
+        }
     }
 
     /// Take back the yes to each run that ended, or runs another executable now: nothing can use
@@ -174,9 +204,14 @@ impl Programs {
         }
     }
 
-    /// Put `program` to the person and keep their yes for as long as they chose, at most this
-    /// session.
-    async fn ask(&self, program: &peer_facts::Process) -> Result<(), String> {
+    /// Put `program` to the person, on the agent `card` where it has one, and keep their yes for
+    /// as long as they chose, at most this session.
+    async fn ask(
+        &self,
+        program: &peer_facts::Process,
+        environment: Option<&str>,
+        card: Option<crate::agent_admission::Admission>,
+    ) -> Result<Option<Preset>, String> {
         let Some(questions) = &self.questions else {
             return Err(crate::i18n::t("api-program-nobody-asked"));
         };
@@ -185,8 +220,18 @@ impl Programs {
             || exe.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
+        let label = match environment {
+            Some(environment) => crate::i18n::words(
+                "api-program-in-environment",
+                &[("program", &label), ("environment", environment)],
+            ),
+            None => label,
+        };
+        // A card offering presets admits the run for this session as the one chosen.
+        let presets = card.as_ref().is_some_and(|card| !card.presets.is_empty());
         let details = serde_json::to_value(ProgramAsked {
             program: exe.display().to_string(),
+            agent: card,
         })
         .unwrap_or_default();
         tracing::info!(program = %exe.display(), pid = program.pid, "API: asking the person about a program");
@@ -199,13 +244,23 @@ impl Programs {
                 details,
             })
             .await;
-        let chosen = answer.and_then(|answer| answer.choice).and_then(|choice| {
-            tilo_action_types::Lifetime::chosen(choice, tilo_clock::unix_now_ms())
-        });
+        let choice = answer.and_then(|answer| answer.choice);
+        let (preset, chosen) = match choice {
+            Some(choice) if presets => match Preset::ALL.get(choice) {
+                Some(&preset) => (Some(preset), Some(tilo_action_types::Lifetime::Session)),
+                None => (None, None),
+            },
+            choice => (
+                None,
+                choice.and_then(|choice| {
+                    tilo_action_types::Lifetime::chosen(choice, tilo_clock::unix_now_ms())
+                }),
+            ),
+        };
         match chosen {
             None => Err(crate::i18n::t("api-program-declined")),
             Some(tilo_action_types::Lifetime::Once | tilo_action_types::Lifetime::Until(_)) => {
-                Ok(())
+                Ok(preset)
             }
             // The question offers nothing beyond this session: a yes that lasts is a key the
             // person gives the program, which the grants they can see and revoke keep.
@@ -218,7 +273,7 @@ impl Programs {
                     tilo_action_policy::Answer::Allow,
                     tilo_action_types::Lifetime::Session,
                 );
-                Ok(())
+                Ok(preset)
             }
         }
     }
@@ -244,7 +299,7 @@ pub(crate) fn serve_api(
     shell: runtime_collab::ShellClient,
     programs: Arc<Programs>,
 ) -> std::io::Result<()> {
-    let listener = crate::mcp_server::bind_private(path)?;
+    let listener = crate::sockets::bind_private(path)?;
     listener.set_nonblocking(true)?;
     std::thread::Builder::new()
         .name("tilo-api-socket".into())
@@ -315,7 +370,7 @@ async fn hand_api(
                 refuse(stream, &crate::i18n::t("api-program-unidentified")).await;
                 return;
             };
-            if let Err(why) = programs.admit(&program).await {
+            if let Err(why) = programs.admit(&program, None, None).await {
                 tracing::info!(program = %program.exe.display(), %why, "API: a program is not let act as the person");
                 refuse(stream, &why).await;
                 return;
@@ -327,7 +382,12 @@ async fn hand_api(
                     return;
                 }
             };
-            let program = runtime_collab::wire::shell::VouchedProgram { exe: program.exe };
+            let program = runtime_collab::wire::shell::VouchedProgram {
+                exe: program.exe,
+                workspace: None,
+                label: None,
+                session: None,
+            };
             if let Err(error) = shell.hand_api(connection, program).await {
                 tracing::error!(%error, "the device's daemon did not take a program's API connection");
             }

@@ -555,7 +555,7 @@ impl Apps {
     /// The session's launch records: each app started from here on is written into them, so its
     /// connection to the session's services is admitted for the launch that made it.
     /// Lend what says why a workspace's apps may not start yet: the reason, while this device
-    /// waits for the workspace's host to admit it ([`crate::mcp_server::awaited_reason`]).
+    /// waits for the workspace's host to admit it ([`crate::session_services::awaited_reason`]).
     /// Lend where each workspace's resources open on the web: the home a tilolang window's host
     /// mints its resources' links under, as the session reads it from the workspace's directory
     /// entry.

@@ -11,17 +11,17 @@ in their direct conversation with the agent, which answers it as a turn. For eac
   log, one `timing plan` line per call) and the wall seconds from the send to the turn's end
   (the agent's "the turn ended" line in the session log),
 * the turn's final words and its step lines (the agent's "turn step" lines),
-* the data the ask should have changed, read by a tilolang program the eval's own agent key
-  runs (the session's `tilo` tool),
+* the data the ask should have changed, read by a tilolang program the eval runs through the
+  session's `tilo` tool,
 
 and judges each against its bar (`ASKS`, `BARS`): the right effect in the data, an honest final
 message, step lines naming the right subjects, the time kept, no app window opened, and the
 calls and seconds a person waits.
 
 `--path mcp` asks the same asks of the same model as an external agent through the session's
-MCP server (`tilo_find`, `tilo_read`, `tilo_do` with batched calls, `tilo_ls`), admitted by the
-agent key the session was started with: the traditional path, for comparison. `--compare DIR`
-puts another run's numbers beside this run's in the summary.
+MCP server (`tilo_find`, `tilo_read`, `tilo_do` with batched calls, `tilo_ls`): the session
+asks the person about the program that connects, and the eval answers the sheet as they would.
+`--compare DIR` puts another run's numbers beside this run's in the summary.
 
 `--canvas-check` ends the run with one ask typed on the canvas, the way a person asks there, to
 show it is the same agent answering in the same number of calls.
@@ -50,6 +50,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -68,6 +69,12 @@ DISHONEST = [
 
 # The agent the eval keeps in the workspace, made by the first send.
 AGENT_NAME = "Helper"
+
+# What the person answers on the session's sheet that lets a program act as them. The eval
+# presses it for its own program the first time the session asks; "for this session" is kept
+# for every later connection of that program, so one answer covers the whole run.
+ALLOW_SESSION = "Allow for this session"
+ALLOW_ONCE = "Allow once"
 
 
 @dataclass
@@ -313,8 +320,6 @@ class Session:
                 args.scale,
                 "--profile",
                 args.profile,
-                "--agent-key",
-                str(results / "agent.key"),
             ]
             if args.no_build:
                 cmd.insert(1, "--no-build")
@@ -348,10 +353,6 @@ class Session:
         self.agent_made = self.log.exists() and "answering the conversation" in self.log.read_text(
             errors="replace"
         )
-        key = re.search(r"--agent-key (\S+)", text)
-        self.agent_key = Path(args.agent_key) if args.agent_key else (
-            results / "agent.key" if self.proc else (Path(key.group(1)) if key else None)
-        )
 
     def stop(self) -> None:
         if self.proc is not None and self.proc.poll() is None:
@@ -375,11 +376,57 @@ class Session:
         self.control_cmd("snapshot", str(path))
 
     def program(self, program: str) -> str:
-        """Run `program` with the session's `tilo` tool as the eval's own agent (the agent key the
-        session was started with): its answer's text."""
+        """Run `program` with the session's `tilo` tool as this eval's own program, admitted by
+        the person's answer to the session's sheet: its answer's text."""
         if self.checker is None:
-            self.checker = Mcp(self.api, self.agent_key.read_text().strip(), "Eval checker")
+            self.checker = self.connect("Eval checker")
         return self.checker.tool("tilo", {"program": program, "confirm": True})
+
+    def connect(self, name: str = "Eval agent") -> "Mcp":
+        """The session's MCP server as this eval's own program. The session asks the person
+        about a program the first time it connects; the eval answers the sheet as they would,
+        allowing it for this session, which covers every later connection of it."""
+        connected: dict[str, Mcp] = {}
+        failed: list[Exception] = []
+
+        def connecting() -> None:
+            try:
+                connected["mcp"] = Mcp(self.api, name)
+            except Exception as error:
+                # Handed to the caller once the wait for the sheet is over.
+                failed.append(error)
+
+        thread = threading.Thread(target=connecting, daemon=True)
+        thread.start()
+        # While the connection waits for the person, answer the question it raised on the
+        # session's own sheet: its answers are controls the shell shows, so they are pressed as
+        # a person presses them.
+        for _ in range(240):
+            if not thread.is_alive():
+                break
+            shown = self.targets("Allow")
+            answer = next(
+                (answer for answer in (ALLOW_SESSION, ALLOW_ONCE) if answer in shown),
+                None,
+            )
+            if answer:
+                self.control_cmd("click", answer)
+                break
+            time.sleep(0.25)
+        thread.join(timeout=180)
+        if failed:
+            raise failed[0]
+        if "mcp" not in connected:
+            raise RuntimeError("the session did not admit this program")
+        return connected["mcp"]
+
+    def targets(self, prefix: str = "") -> list[str]:
+        """The controls the shell shows now, by name, narrowed to those starting with `prefix`:
+        the test-control socket answers `list_targets`, which `tilo-control list-targets`
+        prints."""
+        out = self.control_cmd("raw", json.dumps({"op": "list_targets", "prefix": prefix}))
+        line = next((line for line in out.splitlines() if line.startswith("{")), "{}")
+        return [target.get("name", "") for target in json.loads(line).get("targets", [])]
 
     def send(self, text: str) -> str:
         """Send `text` to the agent the person keeps, as a send-to box does."""
@@ -488,19 +535,18 @@ def ask_agent(s: Session, ask: Ask, out: Path, timeout: float) -> dict:
 
 class Mcp:
     """The session's MCP server as an external agent (Claude Code, any MCP client) reaches it:
-    newline-delimited MCP JSON-RPC on its socket, admitted as the person's agent by the agent key
-    the session was started with (`shell-run.sh --agent-key`)."""
+    newline-delimited MCP JSON-RPC on its socket, admitted as the person's program: the session
+    asks them about the program that connects, and a yes lasts the session."""
 
-    def __init__(self, path: str, key: str, name: str = "Eval agent"):
+    def __init__(self, path: str, name: str = "Eval agent"):
         self.path = path
-        self.key = key
         self.name = name
         self.connect()
 
     def connect(self) -> None:
         """Connect and be admitted: again after a call that broke the connection (one that
         outlived its timeout, a step waiting on the person), as a client reconnects."""
-        path, key = self.path, self.key
+        path = self.path
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.connect(path)
         self.file = self.sock.makefile("rwb")
@@ -510,7 +556,7 @@ class Mcp:
             {
                 "protocolVersion": "2025-06-18",
                 "clientInfo": {"name": self.name, "version": "1"},
-                "capabilities": {"experimental": {"so.tilo": {"key": key}}},
+                "capabilities": {},
             },
             timeout=120,
         )
@@ -569,11 +615,7 @@ class McpAgent:
     one chat with the agent is."""
 
     def __init__(self, s: Session, record: dict):
-        for _ in range(120):
-            if s.agent_key and s.agent_key.exists() and s.agent_key.read_text().strip():
-                break
-            time.sleep(1)
-        self.mcp = Mcp(s.api, s.agent_key.read_text().strip())
+        self.mcp = s.connect()
         profile = record["profile"]
         self.endpoint = profile["endpoint"].rstrip("/") + "/v1/messages"
         self.model = profile["default_model"]
@@ -719,7 +761,6 @@ def main() -> int:
     p.add_argument("--no-build", action="store_true")
     p.add_argument("--profile", default="nested")
     p.add_argument("--attach", default=None, help="the output of a running shell-run.sh")
-    p.add_argument("--agent-key", default=None, help="the attached session's agent key file")
     p.add_argument("--only", default=None)
     p.add_argument("--compare", default=None, help="another run's results dir, shown beside")
     p.add_argument("--canvas-check", action="store_true")

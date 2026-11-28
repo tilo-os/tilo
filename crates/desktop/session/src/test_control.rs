@@ -36,7 +36,7 @@ use tilo_session_core::desktop::overlays::Part;
 use tilo_session_core::desktop::state::DesktopHandle;
 use tilo_session_core::surfaces::Surfaces;
 
-use crate::mcp_server::{self, PeerRefusal};
+use crate::agent_socket::PeerRefusal;
 use crate::workspace_view::WorkspaceView;
 
 mod gesture_input;
@@ -581,7 +581,7 @@ pub(crate) struct Shared {
 impl Control {
     /// The sockets `options` name, opened. The actions and the change signal exist whether or not
     /// one does: the app socket answers the programs it admits through them too.
-    pub(crate) fn open(options: &crate::Options, host: Arc<mcp_server::Host>) -> Self {
+    pub(crate) fn open(options: &crate::Options, host: Arc<crate::session_services::Host>) -> Self {
         let (asks, asked) = channel();
         let changes = Arc::new(Changes::new(options.wake.handle()));
         let actions = Arc::new(Actions {
@@ -745,7 +745,7 @@ impl Socket {
     /// what a program asks of the actions is answered there, never after a pass of the loop, and
     /// what it asks of the loop wakes the loop itself.
     fn open(path: &Path, who: Audience, shared: Arc<Shared>) -> io::Result<Self> {
-        let listener = mcp_server::bind_private(path)?;
+        let listener = crate::sockets::bind_private(path)?;
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopped);
         let at = path.to_path_buf();
@@ -779,8 +779,8 @@ fn accept(
             }
         };
         if who == Audience::Owner
-            && let Err(refusal) =
-                mcp_server::identify(&stream).and_then(|facts| mcp_server::peer_decision(&facts))
+            && let Err(refusal) = crate::agent_socket::identify(&stream)
+                .and_then(|facts| crate::agent_socket::peer_decision(&facts))
         {
             tracing::info!(?refusal, path = %path.display(), "control: a connection is refused");
             refuse_owner(stream, &refusal);
@@ -834,9 +834,7 @@ fn refuse_owner(mut stream: UnixStream, refusal: &PeerRefusal) {
              permissions"
                 .to_owned()
         }
-        PeerRefusal::Unavailable | PeerRefusal::Busy | PeerRefusal::OutsideEnvironment => {
-            refusal.message().to_owned()
-        }
+        PeerRefusal::OutsideEnvironment => refusal.message().to_owned(),
     };
     let reply = refusal_json("not_permitted", &message);
     if let Err(error) = stream.set_write_timeout(Some(Duration::from_secs(1))) {
@@ -1519,8 +1517,8 @@ fn asked_of_keys(
 
 /// The actions the control sockets invoke, and how they are asked as.
 struct Actions {
-    /// The broker, with the session's own APIs beside it ([`crate::mcp_server::Host`]).
-    host: Arc<mcp_server::Host>,
+    /// The device's APIs, with the session's own beside them ([`crate::session_services::Host`]).
+    host: Arc<crate::session_services::Host>,
     /// The person's own caller, made once and cloned: the broker remembers an invocation under the
     /// caller that admitted it, so a status or a cancel reads it back as the same caller.
     caller: Caller,
@@ -1529,7 +1527,7 @@ struct Actions {
     /// What the person at this device invokes through: the device's dispatch, which decides a
     /// call as the person the session's link was made for. What a frame on the owner's or the
     /// development socket is answered by.
-    person: mcp_server::Host,
+    person: crate::session_services::Host,
     /// Whether the screen is locked, as the loop last read it: the owner's socket invokes nothing
     /// there.
     locked: AtomicBool,

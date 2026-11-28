@@ -177,21 +177,21 @@ pub struct Options {
     /// Whether the apps this session runs read and invoke what its services publish, and on which
     /// socket. Off, the apps it starts reach no service at all.
     pub app_socket: AppSocket,
-    /// Where the session's MCP server listens ([`mcp_server::path`]): the socket a program of this
-    /// login asks on to work in a workspace as an agent, and the person admits it. `None` : this
-    /// session serves no agents (a test).
-    pub mcp_server: Option<std::path::PathBuf>,
+    /// Where an agent program of this login reaches Tilo over MCP: its login's `agent.sock`
+    /// ([`crate::agent_socket::path`]). The device's daemon serves it; the session takes each
+    /// connection there and hands those of programs the person said yes to over on its shell link
+    /// ([`crate::agent_socket::serve`]). `None`: no socket.
+    pub agent_socket: Option<std::path::PathBuf>,
     /// Where the person's own programs on this computer reach Tilo's API, as them: its login's
     /// `api.sock`. The device's daemon serves it; the session takes each connection there and
     /// hands it over on its shell link ([`crate::app_socket::serve_api`]). `None`: no socket.
     pub api_socket: Option<std::path::PathBuf>,
     /// The agent key the person starts the session with (`--agent-key FILE`): the session keeps
     /// a secret key in FILE (made there when FILE is empty or absent), and the person's root
-    /// certifies an agent's grant for it, listed with their devices. A program presenting the key
-    /// at the MCP server ([`tilo_mcp::session_api::AGENT_KEY_ENV`]) is admitted as that
-    /// grant's agent without asking them: what a session started for an agent, with no one to
-    /// answer the API, lets the agent in by. Revoking the grant, as a device or from the agent's
-    /// card, ends it.
+    /// certifies an agent's grant for it, listed among their keys. A program presenting the key
+    /// at the agent socket ([`tilo_mcp::session_api::AGENT_KEY_ENV`]) is admitted by the daemon
+    /// as that grant's agent without asking them: what a session started for an agent, with no
+    /// one to answer, lets the agent in by. Revoking the key, as a device, ends it.
     pub agent_key: Option<std::path::PathBuf>,
     /// Where the development test-control socket opens ([`crate::test_control`]), which
     /// `tilo-control` drives the session over: `tilo-session --test-control PATH` , honoured by
@@ -404,7 +404,7 @@ impl Default for Options {
             collab: true,
             vpn: None,
             app_socket: AppSocket::default(),
-            mcp_server: None,
+            agent_socket: None,
             api_socket: None,
             agent_key: None,
             test_control: None,

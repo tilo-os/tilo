@@ -74,7 +74,7 @@ fn session(
                 services: crate::common::seeded_apps_of(device),
                 asks: Some(tilo_service::asks::channel()),
                 app_socket: AppSocket::At(root.join("app_wire.sock")),
-                mcp_server: Some(root.join("agent.sock")),
+                agent_socket: Some(root.join("agent.sock")),
                 api_socket: Some(root.join("api.sock")),
                 launches,
                 ..Options::default()
@@ -326,7 +326,7 @@ fn a_fresh_sessions_seeded_tasks_move_into_the_workspace_it_founds_without_going
             services: crate::common::seeded_apps_of(device),
             asks: Some(tilo_service::asks::channel()),
             app_socket: AppSocket::At(root.path().join("app_wire.sock")),
-            mcp_server: Some(root.path().join("agent.sock")),
+            agent_socket: Some(root.path().join("agent.sock")),
             api_socket: Some(root.path().join("api.sock")),
             ..Options::default()
         },

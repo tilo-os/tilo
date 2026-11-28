@@ -492,28 +492,6 @@ impl Shared {
         }
     }
 
-    /// Take the agent grant `grant`, its key in hex, back as every key of the person's is: their
-    /// root revokes it and the record of their keys marks it.
-    /// It goes through the one dispatch as the person, to the provider of their keys, the way
-    /// `tilo device revoke` does: the action asks them once before it runs.
-    fn revoke_agent_grant(&self, grant: &str) {
-        use tilo_server_protocol::device_tickets;
-        let tilo_actions::remote::InvokeArgument::Json(arguments) =
-            device_tickets::Revoke::retired(grant).argument()
-        else {
-            tracing::error!("a revocation is asked with an object");
-            return;
-        };
-        self.invoke_app_action(LaunchpadAppAction {
-            // The app the person's keys are published under.
-            app_id: "so.tilo.settings".to_owned(),
-            display_name: t("action-failed-that-agent"),
-            resource: device_tickets::RESOURCE.to_owned(),
-            action: device_tickets::REVOKE.to_owned(),
-            arguments,
-        });
-    }
-
     /// Carry out what a person's card asked of the agent session it shows: a session this device
     /// serves is acted on here, where the connection, its workspace and its run are known; any
     /// other through its agent's card in Console.
@@ -558,16 +536,9 @@ impl Shared {
                 self.open_what_it_worked_in(&working);
             }
             AgentAsk::Revoke => {
-                // What let its program in here is taken back, and every session of it ends: the
-                // next client of that program is asked about, as the first was. A key the
-                // session's agent key certified is revoked among the person's keys.
-                let key = self
-                    .mcp_server
-                    .borrow_mut()
-                    .as_mut()
-                    .and_then(|server| server.revoke(&working.program));
-                if let Some(key) = key {
-                    self.revoke_agent_grant(&key);
+                // The person's yes to its program is taken back, and every session of it ends.
+                if let Some(agents) = &self.agent_socket {
+                    agents.forget(std::path::Path::new(&working.program));
                 }
                 self.agent_sessions.stop_program(&working.program);
             }
