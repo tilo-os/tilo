@@ -286,7 +286,7 @@ pub struct HereState {
     following: Option<String>,
     /// Each person's accounts elsewhere as their profile names them, by their root key (lower-case
     /// hex).
-    linked: HashMap<String, Vec<tilo_app::linked_accounts::ProfileLink>>,
+    linked: HashMap<String, Vec<crate::linked_accounts::ProfileLink>>,
     /// The name each person's profile keeps, by their root key (lower-case hex), for someone the
     /// page asked about who is not here to say it ([`HereState::set_profile_name`]); an empty one
     /// says their profile names none.
@@ -434,7 +434,7 @@ impl HereState {
     pub fn set_linked(
         &mut self,
         user: &str,
-        linked: Vec<tilo_app::linked_accounts::ProfileLink>,
+        linked: Vec<crate::linked_accounts::ProfileLink>,
     ) -> bool {
         let user = user.to_ascii_lowercase();
         if self.linked.get(&user).map_or(&[][..], Vec::as_slice) == linked.as_slice() {
@@ -473,7 +473,7 @@ impl HereState {
 
     /// The accounts elsewhere `user` 's profile names.
     #[must_use]
-    pub fn linked_of(&self, user: &str) -> &[tilo_app::linked_accounts::ProfileLink] {
+    pub fn linked_of(&self, user: &str) -> &[crate::linked_accounts::ProfileLink] {
         self.linked
             .get(&user.to_ascii_lowercase())
             .map_or(&[], Vec::as_slice)

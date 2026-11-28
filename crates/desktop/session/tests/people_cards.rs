@@ -321,7 +321,7 @@ fn a_persons_card_lists_their_devices_and_the_accounts_they_keep_elsewhere() {
             .borrow_mut()
             .set_linked(
                 "mia-root",
-                vec![tilo_app::linked_accounts::ProfileLink {
+                vec![tilo_session_core::linked_accounts::ProfileLink {
                     service: "Discord".to_owned(),
                     handle: "ada".to_owned(),
                     picture: None,

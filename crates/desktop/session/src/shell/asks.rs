@@ -249,7 +249,7 @@ impl Shared {
         let Some(workspace) = workspace else {
             return refused("A link opens in a workspace, and none is in front.".to_owned());
         };
-        match tilo_app::framework::reference::target_of(link) {
+        match tilo_reference::link::target_of(link) {
             Ok((app, record, reference)) => {
                 if let Err(error) =
                     apps.open_reference(&workspace, &app, record.as_deref(), &reference)

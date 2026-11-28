@@ -7,7 +7,7 @@ use tilo_ui_base::icons::Icon;
 use crate::desktop::launchpad::AgentAsk;
 use ui::vello::peniko::Color;
 
-pub use tilo_app::linked_accounts::{LinkState, LinkedAccount};
+pub use crate::linked_accounts::{LinkState, LinkedAccount};
 
 /// What a profile action is about, so the card can group them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +98,7 @@ pub struct OtherPerson {
     /// the app that holds it is here.
     pub can_message: bool,
     /// Their accounts elsewhere, as their profile names them.
-    pub linked: Vec<tilo_app::linked_accounts::ProfileLink>,
+    pub linked: Vec<crate::linked_accounts::ProfileLink>,
     /// They are an agent: the card offers what can be done with it, each through its card in
     /// Console. `None` for a person.
     pub agent: Option<AgentFacts>,

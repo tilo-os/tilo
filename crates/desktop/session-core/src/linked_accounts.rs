@@ -34,20 +34,20 @@ use serde::{Deserialize, Serialize};
 /// The mark a connected service's buttons carry, by its connector's app
 /// id: Discord's own, a link for any other.
 #[must_use]
-pub fn service_icon(app: &str) -> crate::icons::Icon {
+pub fn service_icon(app: &str) -> tilo_ui_base::icons::Icon {
     match app {
-        "so.tilo.discord" => crate::icons::Icon::Discord,
-        _ => crate::icons::Icon::Link,
+        "so.tilo.discord" => tilo_ui_base::icons::Icon::Discord,
+        _ => tilo_ui_base::icons::Icon::Link,
     }
 }
 
 /// The glyph of a service by the name a profile gives it ("Discord").
 #[must_use]
-pub fn service_name_icon(service: &str) -> crate::icons::Icon {
+pub fn service_name_icon(service: &str) -> tilo_ui_base::icons::Icon {
     if service.eq_ignore_ascii_case("discord") {
-        crate::icons::Icon::Discord
+        tilo_ui_base::icons::Icon::Discord
     } else {
-        crate::icons::Icon::Link
+        tilo_ui_base::icons::Icon::Link
     }
 }
 
@@ -322,14 +322,14 @@ pub const OFFER_TRIES: u32 = 10;
 ///   spaced out ([`UNANSWERED_RETRIES`]).
 #[derive(Debug, Default)]
 pub struct LinkingRecheck {
-    due: Option<ui_core::time::Instant>,
+    due: Option<tilo_ui_base::time::Instant>,
     unanswered: Option<Unanswered>,
 }
 
 /// The asks again of a shown panel that knows no service yet.
 #[derive(Debug)]
 struct Unanswered {
-    due: ui_core::time::Instant,
+    due: tilo_ui_base::time::Instant,
     asked: u32,
 }
 
@@ -342,8 +342,8 @@ impl LinkingRecheck {
         &mut self,
         accounts: &LinkedAccounts,
         shown: bool,
-        now: ui_core::time::Instant,
-    ) -> Option<ui_core::time::Instant> {
+        now: tilo_ui_base::time::Instant,
+    ) -> Option<tilo_ui_base::time::Instant> {
         let known = accounts.accounts();
         self.follow_offers(accounts, &known, now);
         self.follow_unanswered(accounts, shown && known.is_empty(), now);
@@ -354,7 +354,7 @@ impl LinkingRecheck {
         &mut self,
         accounts: &LinkedAccounts,
         known: &[LinkedAccount],
-        now: ui_core::time::Instant,
+        now: tilo_ui_base::time::Instant,
     ) {
         let waiting: Vec<&str> = known
             .iter()
@@ -381,7 +381,7 @@ impl LinkingRecheck {
         &mut self,
         accounts: &LinkedAccounts,
         nothing_known: bool,
-        now: ui_core::time::Instant,
+        now: tilo_ui_base::time::Instant,
     ) {
         if !nothing_known {
             self.unanswered = None;
@@ -414,7 +414,7 @@ impl LinkingRecheck {
 
     /// When to call [`Self::follow`] again.
     #[must_use]
-    pub fn due(&self) -> Option<ui_core::time::Instant> {
+    pub fn due(&self) -> Option<tilo_ui_base::time::Instant> {
         let unanswered = self
             .unanswered
             .as_ref()
@@ -1168,7 +1168,7 @@ mod tests {
             accounts.offer("T0KEN");
             assert_eq!(accounts.accounts()[0].state, LinkState::Looking);
             let mut recheck = LinkingRecheck::default();
-            let mut now = ui_core::time::Instant::now();
+            let mut now = tilo_ui_base::time::Instant::now();
             let mut rounds = 0;
             while let Some(due) = recheck.follow(&accounts, true, now) {
                 now = due;
@@ -1189,7 +1189,7 @@ mod tests {
                 Rc::new(|| {}),
             )));
             let mut recheck = LinkingRecheck::default();
-            let mut now = ui_core::time::Instant::now();
+            let mut now = tilo_ui_base::time::Instant::now();
             let mut waits = Vec::new();
             while let Some(due) = recheck.follow(&accounts, true, now) {
                 waits.push(due.duration_since(now));

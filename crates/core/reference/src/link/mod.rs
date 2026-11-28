@@ -619,6 +619,34 @@ impl Link {
     }
 }
 
+/// What `href`, a `tilo://open#…` address, names, as a host that opens one reads it: the app that
+/// keeps the resource, the record of the app's workspace it lives in (`None` for the app's own
+/// record of the workspace), and the resource there. An address that names no app is refused.
+///
+/// # Errors
+/// The address does not parse, names no resource, or names one no app here keeps.
+pub fn target_of(href: &str) -> Result<(String, Option<String>, ResourceRef), String> {
+    let link = Link::parse_native(href).map_err(|error| error.to_string())?;
+    let address = link
+        .target
+        .resource
+        .ok_or_else(|| "The link names no resource".to_owned())?;
+    let app = match &link.target.record {
+        Some(_) => link.target.app.as_ref().map(|app| app.as_str().to_owned()),
+        None => collab_types::app_surface::app_of_kind(&address.kind),
+    }
+    .ok_or_else(|| "No app of this desktop keeps what the link names".to_owned())?;
+    // `-` is the app's own record of the workspace; any other id names it.
+    let record = link
+        .target
+        .record
+        .as_ref()
+        .map(ResourceSegment::provider_part)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
+    Ok((app, record, address.into_ref(String::new())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -927,5 +955,26 @@ mod tests {
         assert!(!link.public().to_url(&tilo()).unwrap().contains("SECRET"));
         assert!(Secret::new("has space").is_err());
         assert!(Secret::new("").is_err());
+    }
+
+    /// What a link names is the app and the record that keep the resource, and the resource
+    /// there: an address that carries its record opens there without asking which app keeps its
+    /// kind.
+    #[test]
+    fn a_links_app_record_and_resource_are_what_it_names() {
+        let href = "tilo://open#/me/so.tilo.notes/note:7/tl.so.tilo.notes.Note/n_7";
+        let (app, record, reference) = target_of(href).expect("a note's link opens");
+        assert_eq!(app, "so.tilo.notes");
+        assert_eq!(record.as_deref(), Some("note:7"));
+        assert_eq!(reference.kind, "tl.so.tilo.notes.Note");
+        assert_eq!(reference.id, "n_7");
+        assert_eq!(reference.span, None);
+    }
+
+    /// A link that is no native link, or names no resource of an app, opens nothing.
+    #[test]
+    fn a_link_that_names_no_resource_is_refused() {
+        assert!(target_of("https://tilo.so/#/w/a-workspace").is_err());
+        assert!(target_of("tilo://open#/me/so.tilo.notes").is_err());
     }
 }

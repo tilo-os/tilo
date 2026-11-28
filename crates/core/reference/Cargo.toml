@@ -23,6 +23,7 @@ tilo-actions = { version = "0.1.0", path = "../actions" }
 tilo-resource = { version = "0.1.0", path = "../tilo-resource" }
 # The app a link opens, named as every other crate names it.
 tilo-app-id.workspace = true
+collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
 automerge = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

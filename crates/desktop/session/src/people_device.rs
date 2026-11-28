@@ -26,6 +26,7 @@ use tilo_device_surfaces::people::{
     PersonScreen, PersonWindow, PresenceColour,
 };
 use tilo_service::{Service, Started, decode, offer, reading};
+use tilo_session_core::linked_accounts::service_name_icon;
 
 /// The resource this session publishes the roster as.
 pub(crate) const RESOURCE: &str = "session:people";
@@ -1381,9 +1382,7 @@ pub(crate) fn people_in(
                             .map(|link| PersonLinked {
                                 service: link.service.clone(),
                                 handle: link.handle.clone(),
-                                icon: tilo_app::linked_accounts::service_name_icon(&link.service)
-                                    .name()
-                                    .to_owned(),
+                                icon: service_name_icon(&link.service).name().to_owned(),
                             })
                             .collect()
                     })

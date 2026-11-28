@@ -13,6 +13,7 @@
 
 pub mod desktop;
 pub mod layout;
+pub mod linked_accounts;
 pub mod presence;
 pub mod shell;
 pub mod super_tap;
