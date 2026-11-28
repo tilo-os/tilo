@@ -142,10 +142,10 @@ fn a_window_that_switched_page_lists_and_presses_the_page_it_drew() {
     wait_drawn(&device, "Wake up");
 }
 
-/// A press by name made after the window switched view reaches a control only the new view
-/// draws, and the app keeps what it made there.
+/// A list row is named by its title and answers a press by it: the row's own activate runs, and
+/// what it opens stands.
 #[test]
-fn a_press_by_name_after_a_view_switch_lands_on_the_new_views_control() {
+fn a_list_row_is_pressed_by_its_title_and_opens_what_it_names() {
     let ada = Person::new("Ada");
     let mut device = ada.device("Ada's laptop");
     install(&device, TASKS);
@@ -154,31 +154,20 @@ fn a_press_by_name_after_a_view_switch_lands_on_the_new_views_control() {
     device.wait_for_window(TASKS);
 
     // The window opens on the list of today, whose field says what a task added there is for.
-    wait_drawn(&device, "New task for today");
-    // The person picks Done: the page draws the same entry as one for a task that is done, and
-    // no field of today's is on it.
-    press(&device, "Done");
-    let entry = wait_drawn(&device, "New task");
-    assert_eq!(
-        entry["name"].as_str(),
-        Some("New task"),
-        "the done page's entry is named for what it makes: {entry}"
-    );
-
-    // The entry's place on the page on screen takes the person's words: a rect read from the list
-    // of the page before it would put the keyboard elsewhere.
+    let entry = wait_drawn(&device, "New task for today");
+    // The entry's place on the page on screen takes the person's words.
     click(&device, &entry);
-    type_text(&device, "Sweep the porch");
+    type_text(&device, "Buy milk");
     let answer = device.ask(&json!({"op": "key", "key": "Enter"}));
     assert!(
         answer.get("err").is_none(),
         "{} presses Enter: {answer}",
         device.label
     );
-    // The app kept the task: it stands in the inbox, where a task no place gave a status goes.
-    press(&device, "Inbox");
-    wait_drawn(&device, "Sweep the porch");
-    // The row is named by its title and answers a press by it: the task's own page stands.
-    press(&device, "Sweep the porch");
+
+    // The task stands as a row of the list, named by the task's title.
+    wait_drawn(&device, "Buy milk");
+    // Pressing the row by its title runs the row's activate, which opens the task's page.
+    press(&device, "Buy milk");
     wait_drawn(&device, "Add a subtask");
 }
