@@ -17,7 +17,7 @@ view network_pane(s: Settings) {
             hotspot_page()
         }
     } else if page == "advanced" {
-        advanced_page()
+        advanced_page(s)
     } else if page == "mobile" {
         read_pane(of: device.modem, what: "Mobile data") {
             mobile_page()
@@ -851,8 +851,50 @@ view hotspot_page() {
     }
 }
 
-/// The advanced page: joining an enterprise network with its identity and certificates.
-view advanced_page() {
+/// What the connection check found, as the page reads it back.
+type ConnectionCheck {
+    service: Text = ""
+    internet: Text = ""
+    device: Text = ""
+    address: Text = ""
+    gateway: Text = ""
+    dns: List<Text>
+    recommendations: List<Text>
+}
+
+/// Check the connection this device leaves on: the network service's state, whether it reaches
+/// the internet, the link's address, gateway and name servers, and what to try where something is
+/// missing. The device reads it, so the answer is what this machine sees, not a copy kept here.
+action run_diagnostics() (icon: .activity, label: "Run the connection check") {
+    let s = root Settings
+    let found = device.diagnose(device.network)
+    s.diagnostics = json.encode(
+        ConnectionCheck(
+            service: found.network_manager_state,
+            internet: connectivity_words(found.connectivity),
+            device: found.device ?? "",
+            address: found.address ?? "",
+            gateway: found.gateway ?? "",
+            dns: found.dns,
+            recommendations: found.recommendations,
+        ),
+    )
+}
+
+/// What the connection check last found, and nothing where it was not run yet.
+fn checked(s: Settings) -> Option<ConnectionCheck> {
+    if s.diagnostics == "" {
+        return .none
+    }
+    match json.decode<ConnectionCheck>(s.diagnostics) {
+        .ok(found) => .some(found),
+        .err(why) => .none,
+    }
+}
+
+/// The advanced page: the connection check, and joining an enterprise network with its identity
+/// and certificates.
+view advanced_page(s: Settings) {
     state ssid: Text = ""
     state identity: Text = ""
     state anonymous: Text = ""
@@ -861,6 +903,40 @@ view advanced_page() {
     state inner: Text = "MSCHAPv2"
     state password: Text = ""
     state profile: Text = ""
+    ui.Section("Connection check") {
+        ui.Text(
+            "Read what this device's connection runs on: the network service, the internet, the link's address, gateway and name servers.",
+            role: .caption,
+            secondary: true,
+        )
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Button("Run diagnostics", icon: .activity) {
+                on press: run_diagnostics()
+            }
+        }
+        if let found = checked(s) {
+            ui.PropertyList {
+                ui.Property("Network service", found.service)
+                ui.Property("Internet", found.internet)
+                if found.device != "" {
+                    ui.Property("Device", found.device)
+                }
+                if found.address != "" {
+                    ui.Property("Address", found.address)
+                }
+                if found.gateway != "" {
+                    ui.Property("Gateway", found.gateway)
+                }
+                ui.Property(
+                    "DNS",
+                    if found.dns.is_empty() { "Not provided" } else { found.dns.join(", ") },
+                )
+            }
+            for recommendation in found.recommendations {
+                ui.Text(recommendation, role: .caption, secondary: true)
+            }
+        }
+    }
     ui.Section("Enterprise network") {
         ui.Text(
             "A network that names this device with an identity and an organization's certificate.",

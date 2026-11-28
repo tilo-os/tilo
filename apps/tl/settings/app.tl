@@ -10,6 +10,7 @@ use so.tilo.settings.sections as settings
 use so.tilo.file-explorer as files
 use so.tilo.device as device
 use tilo.actions as actions
+use tilo.invocations as invocations
 use tilo.crash-reports as crashes
 use tilo.models as models
 use tilo.workspace as workspace
@@ -31,6 +32,14 @@ type Settings {
     /// say. The list is the daemon's answer, kept here so the pane shows what it answered.
     identities: Text = ""
     identities_problem: Text = ""
+    /// The language packs the workspace's registries offer, as the workspace last listed them,
+    /// and why it could not: what the Region page shows beside the languages installed here.
+    language_offers: Text = ""
+    language_offers_problem: Text = ""
+    /// The language whose pack is being installed, by its own tag, while it is: the row says so.
+    language_install: Text = ""
+    /// What the connection check found, as the page last asked for it.
+    diagnostics: Text = ""
 }
 
 /// One screen on the layout: whose it is, where it stands in the person's layout, and how
@@ -263,7 +272,7 @@ view settings_window(s: Settings) {
                         }
                     } else if s.pane == "region" {
                         read_pane(of: settings.locale, what: what) {
-                            region_pane()
+                            region_pane(s)
                         }
                     } else if s.pane == "spelling" {
                         read_pane(of: settings.text_assistance, what: what) {
@@ -341,7 +350,7 @@ view settings_window(s: Settings) {
                         }
                     } else {
                         read_pane(of: settings.appearance, what: what) {
-                            appearance_pane()
+                            appearance_pane(s)
                         }
                     }
                 }
@@ -452,7 +461,7 @@ template view read_pane<R>(of: R, what: Text, content: View) {
 
 /// The pictures Tilo ships, each a thumbnail with what it credits; choosing one makes it the
 /// picture the desktop stands on, through the setting the person's devices read.
-template view wallpaper_picker(a: settings.Appearance) {
+template view wallpaper_picker(a: settings.Appearance, s: Settings) {
     read_pane(of: device.wallpaper, what: "Wallpaper") {
         let wallpaper = device.wallpaper
         if wallpaper.catalogue.is_empty() {
@@ -474,6 +483,18 @@ template view wallpaper_picker(a: settings.Appearance) {
                         on activate: settings.set_wallpaper(a, picture.id)
                     }
                 }
+            }
+        }
+        // A picture of the person's own, which any image file can be.
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Button("Use your own picture…", icon: .upload) {
+                on press: file.choose(
+                    set_wallpaper_picture(s),
+                    accept: ["image/png", "image/jpeg", "image/webp"],
+                )
+            }
+            if wallpaper.picture != "" {
+                ui.Chip("Your picture", tone: .success)
             }
         }
     }
@@ -519,7 +540,7 @@ fn theme_preview_shapes() -> List<ui.Shape> {
 
 /// The look of the person's workspace and of this device: the theme they chose, the motion and
 /// contrast they want, and how large text and controls are.
-view appearance_pane() {
+view appearance_pane(s: Settings) {
     let a = settings.appearance
     ui.Section("Look") {
         setting("Mode", "The look the whole desktop takes; automatic follows the sun") {
@@ -584,7 +605,7 @@ view appearance_pane() {
         }
     }
     ui.Section("Reading") {
-        wallpaper_picker(a)
+        wallpaper_picker(a, s)
         setting("Where it shows", "Behind the windows, at the lock screen, or both") {
             ui.ToggleGroup(
                 selected: wallpaper_target_index(a.wallpaper_target),
@@ -2719,4 +2740,14 @@ action open_pane(page: Text) (label: "Show a settings page") {
 action show_setting(setting: Text) (label: "Show a setting") {
     let s = root Settings
     s.pane = pane_of_setting(setting)
+}
+
+/// Give this workspace the picture `file` holds as its wallpaper, kept where the shell reads a
+/// picture of the person's own.
+action set_wallpaper_picture(s: Settings, file: File) (
+    icon: .upload,
+    label: "Use your own picture…",
+    did: "changed the wallpaper",
+) {
+    device.wallpaper.use_picture(url: file.url)
 }

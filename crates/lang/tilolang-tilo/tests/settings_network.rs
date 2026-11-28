@@ -420,3 +420,126 @@ fn a_kept_wifi_network_shares_its_password_with_the_persons_devices() {
         "an open network has no password to share: {words:?}"
     );
 }
+
+/// A device that answers its connection check with `report`, recording every call it is sent: what
+/// a real device's answer is, as the settings code reads it.
+struct Reporting {
+    report: Value,
+    sent: Sent,
+}
+
+impl tilolang_runtime::delegate::Invoker for Reporting {
+    fn invoke(&self, invocation: &Invocation) -> tilolang_runtime::delegate::Invoked {
+        self.sent.0.borrow_mut().push(invocation.clone());
+        tilolang_runtime::delegate::Invoked::Done(self.report.clone())
+    }
+}
+
+/// What this device's connection check answers, built from the device package's own types: the
+/// network service's state, the link's address, gateway and name servers.
+fn diagnostics(host: &Host) -> Value {
+    let meta = host
+        .runtime()
+        .meta_of("so.tilo.device")
+        .expect("the device is loaded");
+    let ty = meta
+        .types
+        .iter()
+        .find(|ty| ty.name == "Diagnostics")
+        .expect("the device declares its check");
+    let connectivity = meta
+        .enums
+        .iter()
+        .find(|kind| kind.name == "Connectivity")
+        .expect("the device declares connectivity");
+    let full = connectivity
+        .variants
+        .iter()
+        .find(|variant| variant.name == "full")
+        .expect("the device knows a full connection")
+        .id
+        .clone();
+    let mut fields = std::collections::BTreeMap::new();
+    for (name, value) in [
+        ("network_manager_state", Value::text("Connected")),
+        (
+            "connectivity",
+            Value::Enum(tilolang_runtime::value::EnumValue {
+                ty: connectivity.id.clone(),
+                variant: full,
+                fields: std::collections::BTreeMap::new(),
+            }),
+        ),
+        ("device", Value::Opt(Some(Box::new(Value::text("wlan0"))))),
+        (
+            "address",
+            Value::Opt(Some(Box::new(Value::text("192.0.2.4/24")))),
+        ),
+        (
+            "gateway",
+            Value::Opt(Some(Box::new(Value::text("192.0.2.1")))),
+        ),
+        ("dns", Value::List(vec![Value::text("192.0.2.53")])),
+        ("recommendations", Value::List(Vec::new())),
+    ] {
+        let field = ty
+            .fields
+            .iter()
+            .find(|field| field.name == name)
+            .unwrap_or_else(|| panic!("Diagnostics names {name}"));
+        fields.insert(field.id.clone(), value);
+    }
+    Value::Rec(tilolang_runtime::value::RecordInit {
+        ty: ty.id.clone(),
+        fields,
+    })
+}
+
+/// The connection check reads this device: pressing it shows the network service's state, the
+/// link's address, gateway and name servers, from the device's own answer.
+#[test]
+fn the_connection_check_reads_the_address_gateway_and_dns() {
+    let wired = NETWORK.replace(
+        r#""wired": null"#,
+        r#""wired": {"connected": false, "device": null, "speed": null, "ipv4": null}"#,
+    );
+    let pane = Pane::new(&wired);
+    let report = diagnostics(&pane.host);
+    pane.host.runtime().set_foreign_invoker(Reporting {
+        report,
+        sent: pane.sent.clone(),
+    });
+    let mut view = pane.open();
+    open_row(&mut view, "Advanced");
+    let words = shown(&view);
+    assert!(
+        words.iter().any(|text| text == "Run diagnostics"),
+        "the advanced page offers the check: {words:?}"
+    );
+    view.press_answering(&pane.host, &me(), &button(view.tree(), "Run diagnostics"))
+        .expect("the check runs");
+    view.poll_patches().expect("the check draws");
+    let words = shown(&view);
+    for wanted in [
+        "Network service",
+        "Connected",
+        "Device",
+        "wlan0",
+        "Address",
+        "192.0.2.4/24",
+        "Gateway",
+        "192.0.2.1",
+        "DNS",
+        "192.0.2.53",
+    ] {
+        assert!(
+            words.iter().any(|text| text == wanted),
+            "{wanted} shows in the check: {words:?}"
+        );
+    }
+    assert_eq!(
+        pane.sent.called(),
+        ("so.tilo.device".to_owned(), "diagnose".to_owned()),
+        "the device's own check answers it"
+    );
+}

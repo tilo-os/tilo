@@ -3,9 +3,10 @@
 //! `os-actions`); a test lends one of its own.
 
 use crate::model::{
-    Accessory, Band, Bluetooth, Client, Connectivity, Link, Metered, Mobile, MobileProfile, Modem,
-    ModemUnit, Nearby, Network, NetworkWake, SavedEnterprise, SavedIpv4, SavedIpv6, SavedNetwork,
-    Tethering, Vpn, VpnPluginKind, VpnProfile, Wifi, WifiNetwork, Wired, ordered,
+    Accessory, Band, Bluetooth, Client, Connectivity, Diagnostics, Link, Metered, Mobile,
+    MobileProfile, Modem, ModemUnit, Nearby, Network, NetworkWake, SavedEnterprise, SavedIpv4,
+    SavedIpv6, SavedNetwork, Tethering, Vpn, VpnPluginKind, VpnProfile, Wifi, WifiNetwork, Wired,
+    ordered,
 };
 
 /// A change to make on the device.
@@ -259,6 +260,15 @@ pub trait Device: Send + Sync {
     /// Why the session could not be ended.
     fn cancel_code(&self, _modem: &str) -> Result<(), String> {
         Err(no_modem())
+    }
+
+    /// Check the connection this machine leaves on: what the check found, or why it could not
+    /// be read.
+    ///
+    /// # Errors
+    /// Why the connection could not be checked.
+    fn diagnostics(&self) -> Result<Diagnostics, String> {
+        Err("this device has no connection to check".to_string())
     }
 }
 
@@ -703,6 +713,10 @@ impl Device for OsDevice {
 
     fn cancel_code(&self, modem: &str) -> Result<(), String> {
         os_actions::cancel_code(modem).map_err(String::from)
+    }
+
+    fn diagnostics(&self) -> Result<Diagnostics, String> {
+        os_actions::connection_diagnostics().map(Diagnostics::from)
     }
 }
 

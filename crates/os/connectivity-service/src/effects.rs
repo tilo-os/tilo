@@ -3,6 +3,7 @@
 
 use tilo_resource::Effect;
 
+use crate::model::Diagnostics;
 use crate::{
     BluetoothAccessoryRow, BluetoothNearbyRow, SavedNetworkRow, VpnProfileRow, WifiNetworkRow,
 };
@@ -104,6 +105,17 @@ pub enum NetworkAction {
         keywords = "scan, search networks"
     )]
     ScanWifi,
+    /// Check the connection this machine leaves on: the network service's state, whether it
+    /// reaches the internet, the address, gateway and name servers it runs on, and what to try
+    /// where something is missing.
+    #[effect(kind = "read", returns = Diagnostics)]
+    #[effect(
+        own_device,
+        idempotent,
+        icon = "activity",
+        keywords = "diagnose, diagnostics, connection test, troubleshoot, dns, gateway"
+    )]
+    Diagnose,
     /// Join a protected Wi-Fi network with its password.
     #[effect(kind = "outside")]
     #[effect(own_device, icon = "wifi")]

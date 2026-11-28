@@ -29,6 +29,7 @@ so-tilo-connectivity-modem-unblock-sim = Eine SIM mit ihrem PUK entsperren und e
 so-tilo-connectivity-modem-unlock-sim = Eine SIM mit ihrer PIN entsperren
 so-tilo-connectivity-modem-use-sim = Eine SIM für mobile Daten nutzen, auf einem Modem mit mehreren
 so-tilo-connectivity-network-connect-enterprise-wifi = Einem 802.1X-Netz beitreten
+so-tilo-connectivity-network-diagnose = Die Verbindung dieses Rechners prüfen: der Zustand des Netzwerkdienstes, ob er
 so-tilo-connectivity-network-connect-hidden-wifi = Einem verborgenen Netz beitreten
 so-tilo-connectivity-network-connect-wifi = Mit Passwort beitreten
 so-tilo-connectivity-network-scan-wifi = Erneut nach WLAN-Netzen suchen

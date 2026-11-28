@@ -558,8 +558,13 @@ impl Connectivity {
     )]
     fn network(&mut self, action: NetworkAction) -> Result<Started, ApiError> {
         let id = action.id();
+        if matches!(action, NetworkAction::Diagnose) {
+            return Ok(self.check_connection());
+        }
         let network = &self.readings.network;
         let change = match action {
+            // The check answers what it found by itself, above.
+            NetworkAction::Diagnose => return Ok(self.check_connection()),
             NetworkAction::SetWifi { on } => Change::Wifi(on),
             NetworkAction::ToggleWifi => Change::Wifi(!network.wifi.on),
             NetworkAction::ScanWifi => Change::Scan,
@@ -695,6 +700,25 @@ impl Connectivity {
             }
         };
         Ok(self.start(Part::Network, id, change))
+    }
+
+    /// Check this machine's connection on the worker and answer what it found, once the check
+    /// ends: the network service's state, the address, gateway and name servers, and what to try.
+    fn check_connection(&self) -> Started {
+        let (answer, answered) = tilo_actions::remote::pending();
+        self.worker.run(move |device| {
+            let output = device
+                .diagnostics()
+                .and_then(|found| serde_json::to_value(found).map_err(|error| error.to_string()))
+                .map(|value| ActionOutput {
+                    value: Some(value),
+                    resources: Vec::new(),
+                })
+                .map_err(ApiError::Failed);
+            answer.complete(output);
+            Landed::Read(Box::new(device.read()))
+        });
+        Started::Later(answered)
     }
 
     /// `action` on the Wi-Fi network in reach named `name`.

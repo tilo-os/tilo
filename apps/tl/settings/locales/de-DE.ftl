@@ -1,6 +1,3 @@
-# tilolang messages: generated from the package's source, commit it. Translate in
-# locales/<language>.ftl beside it; edit the words in the source, not here.
-
 d-so-tilo-settings = Einstellungen
 
 d-so-tilo-settings-keywords = Einstellungen, Präferenzen, Konfiguration, einstellungen, system, optionen, design, designs, farben, aussehen, hintergrund, hintergrundbild, anpassen, personalisieren, schriftarten, farbschema
@@ -668,6 +665,8 @@ d-azovfqdu = Appearance pane
     .w-today-and-the-month-around-it = Heute und der Monat darum
     .w-system-load = Systemlast
     .w-this-machine-s-processors-memory-and = Prozessoren, Speicher und Wärme dieses Rechners
+    .w-use-your-own-picture = Eigenes Bild verwenden…
+    .w-your-picture = Dein Bild
 
 d-fv3yim6v = Notifications pane
     .w-do-not-disturb = Nicht stören
@@ -1507,6 +1506,7 @@ d-c4tbp74f = Network pane
     .w-one-that-does-not-say-its = Eines, das seinen Namen nicht sendet
     .w-advanced = Erweitert
     .w-enterprise-networks-and-checks = Unternehmensnetze und Prüfungen
+    .w-wireguard = WireGuard
 
 d-g2tvylph = Arbeitsidentität
     .w-work-or-school-identity = Identität bei der Arbeit oder Schule
@@ -1556,6 +1556,16 @@ d-guqzaqfv = Advanced page
     .w-profile-name = Profilname
     .w-password = Passwort
     .w-save-and-connect = Speichern und verbinden
+    .w-connection-check = Verbindungsprüfung
+    .w-read-what-this-device-s-connection = Lies, worauf die Verbindung dieses Geräts läuft: der Netzwerkdienst, das Internet, die Adresse, das Gateway und die Namensserver der Verbindung.
+    .w-run-diagnostics = Diagnose ausführen
+    .w-network-service = Netzwerkdienst
+    .w-internet = Internet
+    .w-device = Gerät
+    .w-address = Adresse
+    .w-gateway = Gateway
+    .w-dns = DNS
+    .w-not-provided = Nicht angegeben
 
 d-qeo46jbt = Spelling pane
     .w-spelling = Rechtschreibung
@@ -1642,6 +1652,10 @@ d-m2s6mtkz = Region pane
     .w-its-first-day = Ihr erster Tag
     .w-the-day-calendars-and-planners-start = Der Tag, an dem Kalender und Planer die Woche beginnen
     .w-first-day-of-the-week = Erster Tag der Woche
+    .w-your-workspace-s-registries-offer-these = Die Registrierungen deines Arbeitsbereichs bieten diese Sprachen an. Eine installierte Sprache erscheint hier und in jeder App, auf jedem Gerät, das diesem Arbeitsbereich folgt.
+    .w-language-pack-version = Sprachpaket, Version { $version }
+    .w-installing = Wird installiert…
+    .w-install = Installieren
 
 d-bjlqmfvd = Device server pane
     .w-this-device-as-a-server = Dieses Gerät als Server
@@ -2990,6 +3004,8 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-everyone-2 = Alle
     .w-mine = Meine
     .w-the-workspace-s-access-can-t = Der Zugriff des Arbeitsbereichs kann hier noch nicht gelesen werden; öffne den Arbeitsbereich, und er erscheint.
+    .w-administrator = Administrator
+    .w-here = Here: { $workspace }
 
 
 d-x5mccl3q = Personenwörter II
@@ -3049,3 +3065,103 @@ d-vmja5qna = Vor wie lange
     .w-h-ago = vor { $hours } Std.
     .w-d-ago = vor { $days } Tagen
 
+d-kuy6xx6d = Language offers
+    .doc = The language packs the workspace's registries offer, as the workspace last listed them, and why it could not: what the Region page shows beside the languages installed here.
+
+
+d-wvp72sya = Problem mit den Sprachpaketen
+
+
+d-hrbugv3m = Sprachinstallation
+    .doc = Die Sprache, deren Paket gerade installiert wird, an ihrem eigenen Tag; die Zeile sagt es.
+
+
+d-4avtsmra = Diagnose
+    .doc = Was die Verbindungsprüfung fand, wie die Seite zuletzt danach fragte.
+
+
+d-x3q6ls44 = Verbindungsprüfung
+    .doc = Was die Verbindungsprüfung fand, wie die Seite es liest.
+    .noun = { $count ->
+        [one] connection check
+       *[other] connection checks
+    }
+
+
+d-ml67ysuc = Dienst
+
+
+d-4zdt3zsa = Internet
+
+
+d-cozqib7b = Gerät
+
+
+d-pbisyimy = Adresse
+
+
+d-dytwhmrk = Gateway
+
+
+d-pozafzzv = DNS
+
+
+d-h2bkvlei = Empfehlungen
+
+
+d-uvgu5tkw = Offered language
+    .doc = Ein Sprachpaket, das eine Registrierung des Arbeitsbereichs anbietet: die App, die es installiert, ihre Version, das signierte Paket und die Oberfläche, die die Version veröffentlicht (leer für ein Sprachpaket, das keine veröffentlicht).
+    .noun = { $count ->
+        [one] offered language
+       *[other] offered languages
+    }
+
+
+d-inwojdbw = Paket
+
+
+d-3bv4pxra = Version
+
+
+d-ynkzbvo3 = Bündel
+
+
+d-eefcgr7h = Herausgeber
+
+
+d-osyh7e3r = Oberfläche
+
+
+d-6dcsy7nq = Eigenes Bild verwenden…
+    .doc = Gib diesem Arbeitsbereich das Bild, das `file` hält, als Hintergrundbild; es wird dort gehalten, wo die Shell das eigene Bild der Person liest.
+    .did = änderte das Hintergrundbild
+
+
+d-6dcsy7nq-file = Datei
+
+
+d-obvvn63v = Die Verbindungsprüfung ausführen
+    .doc = Prüft die Verbindung, über die dieses Gerät hinausgeht: den Zustand des Netzwerkdienstes, ob er das Internet erreicht, die Adresse, das Gateway und die Namensserver der Verbindung und was zu versuchen ist, wo etwas fehlt.
+
+
+d-w2hmygyq = Die Sprachen lesen, die dein Arbeitsbereich anbietet
+    .doc = Fragt die Registrierungen des Arbeitsbereichs, welche Sprachpakete sie anbieten, und hält die Antwort für die Seite.
+
+
+d-hmvh4xel = Eine Sprache installieren
+    .doc = Installiert das Sprachpaket, das die Registrierungen des Arbeitsbereichs anbieten: der Arbeitsbereich hält die Version fest, und der Dienst dieses Geräts installiert sie, womit die Sprache in jeder App hier erscheint.
+
+
+d-hmvh4xel-pack = Paket
+
+
+d-hmvh4xel-version = Version
+
+
+d-hmvh4xel-bundle = Bündel
+
+
+d-hmvh4xel-publisher = Herausgeber
+
+
+d-hmvh4xel-surface = Oberfläche

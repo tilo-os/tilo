@@ -29,6 +29,7 @@ so-tilo-connectivity-modem-unblock-sim = Unblock a SIM with its PUK, choosing a 
 so-tilo-connectivity-modem-unlock-sim = Unlock a SIM with its PIN
 so-tilo-connectivity-modem-use-sim = Use a SIM for mobile data, on a modem with several
 so-tilo-connectivity-network-connect-enterprise-wifi = Join an 802.1X network
+so-tilo-connectivity-network-diagnose = Check the connection this machine leaves on: the network service's state, whether it
 so-tilo-connectivity-network-connect-hidden-wifi = Join a hidden network
 so-tilo-connectivity-network-connect-wifi = Join with its password
 so-tilo-connectivity-network-scan-wifi = Look again for Wi-Fi networks

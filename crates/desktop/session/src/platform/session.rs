@@ -1098,6 +1098,7 @@ impl Session {
             lists: options.lists.clone(),
             pair_ticket,
             wallpapers: std::sync::Arc::clone(&wallpapers),
+            content: std::sync::Arc::clone(&record_content),
         });
         let shell_service = shell();
         // Whether the desktop's focus is the shell's views rather than a window: written every

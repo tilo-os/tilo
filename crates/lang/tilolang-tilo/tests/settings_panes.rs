@@ -423,7 +423,7 @@ fn the_region_pane_offers_the_languages_the_desktop_speaks() {
         .set_reading(&appearance, "{}")
         .expect("the appearance the person chose");
     invoke(&host, "open_pane", vec![Value::text("region")]);
-    let view = open_view(&host, "region_pane");
+    let view = open_window(&host);
     let shown = texts(&view);
     let kinds: Vec<&str> = crate::fixtures::nodes(view.tree())
         .into_iter()
@@ -470,6 +470,190 @@ fn the_region_pane_offers_the_languages_the_desktop_speaks() {
         Some(Value::Opt(Some(Box::new(Value::text("de"))))),
         "the language by the tag a setting holds"
     );
+}
+
+/// A workspace that answers the calls Settings' code makes of it with `answer`, recording each
+/// call first: the dispatch a real session hands the app's window.
+struct Workspace {
+    answer: Value,
+    sent: Rc<RefCell<Vec<Invocation>>>,
+}
+
+impl tilolang_runtime::delegate::Invoker for Workspace {
+    fn invoke(&self, invocation: &Invocation) -> tilolang_runtime::delegate::Invoked {
+        self.sent.borrow_mut().push(invocation.clone());
+        tilolang_runtime::delegate::Invoked::Done(self.answer.clone())
+    }
+}
+
+/// A call that ended, answering `output`: the invocation record the action API answers with.
+fn ended(output: serde_json::Value) -> Value {
+    use tilolang_runtime::value::{EnumValue, RecordInit};
+    let mut fields = std::collections::BTreeMap::new();
+    fields.insert("Invocation.id".to_owned(), Value::text("call-1"));
+    fields.insert(
+        "Invocation.status".to_owned(),
+        Value::Enum(EnumValue {
+            ty: "tilo.invocations#Status".to_owned(),
+            variant: "Status.ended".to_owned(),
+            fields: std::collections::BTreeMap::new(),
+        }),
+    );
+    fields.insert(
+        "Invocation.output".to_owned(),
+        Value::some(Value::Json(Box::new(output))),
+    );
+    fields.insert("Invocation.failure".to_owned(), Value::none());
+    fields.insert("Invocation.started_ms".to_owned(), Value::Int(1));
+    Value::Rec(RecordInit {
+        ty: "tilo.invocations#Invocation".to_owned(),
+        fields,
+    })
+}
+
+/// The `name` argument of a recorded call, as text; the empty text where it is not.
+fn text_argument(args: &[(String, Value)], name: &str) -> String {
+    match args.iter().find(|(named, _)| named == name) {
+        Some((_, Value::Text(text))) => text.clone(),
+        other => panic!("{name} is text: {other:?}"),
+    }
+}
+
+/// The `name` argument of a recorded call, as the JSON value it carries.
+fn json_argument(args: &[(String, Value)], name: &str) -> serde_json::Value {
+    match args.iter().find(|(named, _)| named == name) {
+        Some((_, Value::Json(value))) => (**value).clone(),
+        other => panic!("{name} is JSON: {other:?}"),
+    }
+}
+
+/// The address a recorded `actions.call` names.
+fn called_address(args: &[(String, Value)]) -> String {
+    text_argument(args, "address")
+}
+
+/// The language packs the workspace's registries offer are read from the workspace itself and
+/// shown on Region's page, each installed through the workspace's own `install`; a language this
+/// desktop already speaks is not offered again.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one scenario, read top to bottom")]
+fn the_region_page_installs_a_language_the_workspace_offers() {
+    let (host, _) = settings();
+    crate::fixtures::set_reading(
+        &host,
+        "settings/languages",
+        &serde_json::json!({"languages": [{"tag": "en-US", "name": "English"}]}),
+    );
+    // The workspace in front, as the session reads it: its apps are at its governance's path.
+    crate::fixtures::set_reading(
+        &host,
+        "workspace/access",
+        &serde_json::json!({
+            "known": true,
+            "workspaces": [],
+            "outside": [],
+            "shares": [],
+            "governance": {
+                "workspace": "w1",
+                "name": "Home",
+                "you": "ada",
+                "owner": "ada",
+                "can_govern": true,
+                "can_administer": true,
+                "can_rename": true,
+                "can_invite": true,
+                "roles": [],
+                "custom_roles": [],
+                "people": [],
+                "sole_member": false,
+                "leavable": true,
+                "deletable": true,
+            },
+            "defaults": null,
+        }),
+    );
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    host.runtime().set_foreign_invoker(Workspace {
+        answer: ended(serde_json::json!({
+            "offers": [
+                {
+                    "app": "so.tilo.language-pack.pt",
+                    "version": "1.2.0",
+                    "package": "aa",
+                    "publisher": "bb",
+                    "surface": "",
+                },
+                {
+                    "app": "so.tilo.language-pack.en",
+                    "version": "1.0.0",
+                    "package": "cc",
+                    "publisher": "dd",
+                    "surface": "",
+                },
+            ],
+        })),
+        sent: Rc::clone(&sent),
+    });
+    invoke(&host, "open_pane", vec![Value::text("region")]);
+    // The page asks the workspace for the packs its registries offer, as its trigger does every
+    // half minute while it is open.
+    invoke(&host, "read_language_offers", Vec::new());
+    let view = open_window(&host);
+    let shown = texts(&view);
+    assert!(
+        shown.iter().any(|text| text == "pt"),
+        "the offered language, named by its tag while nothing names it better: {shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|text| text == "en"),
+        "a language this desktop speaks is not offered again: {shown:?}"
+    );
+    assert!(
+        shown
+            .iter()
+            .any(|text| text == "Language pack, version 1.2.0"),
+        "the pack's version shows: {shown:?}"
+    );
+    {
+        let calls = sent.borrow();
+        let offers = calls
+            .iter()
+            .find_map(|invocation| match invocation {
+                Invocation::Action {
+                    app, name, args, ..
+                } if app == "tilo.actions" && name == "call" => Some(args.clone()),
+                _ => None,
+            })
+            .expect("the workspace is asked for the packs its registries offer");
+        assert_eq!(
+            called_address(&offers),
+            "tilo.workspace/workspace.permissions:w1/apps#offers"
+        );
+    }
+    let install = labelled(view.tree(), "ui.Button", "Install");
+    view.press_answering(&host, &me(), &install)
+        .expect("the pack is installed");
+    let calls = sent.borrow();
+    let (address, arguments) = calls
+        .iter()
+        .filter_map(|invocation| match invocation {
+            Invocation::Action {
+                app, name, args, ..
+            } if app == "tilo.actions" && name == "call" => {
+                Some((called_address(args), json_argument(args, "arguments")))
+            }
+            _ => None,
+        })
+        .find(|(address, _)| address.ends_with("#install"))
+        .expect("the pack is named in the workspace's tree");
+    assert_eq!(
+        address,
+        "tilo.workspace/workspace.permissions:w1/apps#install"
+    );
+    assert_eq!(arguments["app"], "so.tilo.language-pack.pt");
+    assert_eq!(arguments["version"], "1.2.0");
+    assert_eq!(arguments["package"], "aa");
+    assert_eq!(arguments["publisher"], "bb");
 }
 
 /// The session's reading of the pictures the image ships, as a host hands it in.
@@ -546,7 +730,7 @@ fn the_wallpapers_the_image_ships_are_offered_and_chosen_through_the_setting() {
     let (host, _) = settings();
     shipped_pictures(&host);
     invoke(&host, "open_pane", vec![Value::text("appearance")]);
-    let mut view = open_view(&host, "appearance_pane");
+    let mut view = open_window(&host);
     view.set_lazy_rows(false).expect("the pictures stand");
     offered_pictures(&view);
 
@@ -676,7 +860,7 @@ fn the_theme_previews_draw_the_modes_themes_and_follow_a_change() {
         }),
     );
     invoke(&host, "open_pane", vec![Value::text("appearance")]);
-    let mut view = open_view(&host, "appearance_pane");
+    let mut view = open_window(&host);
     let themes = drawn_themes(view.tree());
     assert!(
         themes.contains(&Some("tilo-light".to_owned())),

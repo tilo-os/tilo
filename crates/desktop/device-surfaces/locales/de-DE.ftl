@@ -7,6 +7,7 @@ session-notice-hide = Den Hinweis verwerfen
 session-answer-ask = Antworten
 session-ask-later = Später fragen
 session-tray-open = Öffnen
+session-wallpaper-use-picture = Als Hintergrundbild verwenden
 session-live-press = Drücken
 session-live-close = Beenden
 session-live-collapse = Nicht in der Leiste zeigen

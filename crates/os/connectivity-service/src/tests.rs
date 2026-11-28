@@ -8,9 +8,9 @@ use os_actions::{EnterpriseEapMethod, EnterpriseWifiConfiguration};
 
 use crate::device::{Change, Device, Readings};
 use crate::model::{
-    Accessory, Band, Bluetooth, Client, Link, LinkKind, Metered, Mobile, MobileProfile, Modem,
-    ModemUnit, Nearby, Network, SavedKind, SavedNetwork, Tethering, Vpn, VpnProfile, VpnState,
-    Wifi, WifiNetwork, Wired,
+    Accessory, Band, Bluetooth, Client, Connectivity as Connection, Diagnostics, Link, LinkKind,
+    Metered, Mobile, MobileProfile, Modem, ModemUnit, Nearby, Network, SavedKind, SavedNetwork,
+    Tethering, Vpn, VpnProfile, VpnState, Wifi, WifiNetwork, Wired,
 };
 use crate::{BLUETOOTH, Connectivity, MODEM, NETWORK, Preferences, TETHERING, VPN};
 
@@ -198,6 +198,18 @@ fn saved(name: &str, id: &str, autoconnect: bool) -> SavedNetwork {
 impl Device for Fake {
     fn read(&self) -> Readings {
         self.readings.lock().expect("readings").clone()
+    }
+
+    fn diagnostics(&self) -> Result<Diagnostics, String> {
+        Ok(Diagnostics {
+            network_manager_state: "Connected".to_owned(),
+            connectivity: Connection::Full,
+            device: Some("wlan0".to_owned()),
+            address: Some("192.0.2.4/24".to_owned()),
+            gateway: Some("192.0.2.1".to_owned()),
+            dns: vec!["192.0.2.53".to_owned()],
+            recommendations: Vec::new(),
+        })
     }
 
     fn scan_operators(&self, modem: &str) -> Result<Vec<os_actions::Operator>, String> {
@@ -513,6 +525,37 @@ fn apply_tethering(tethering: &mut Tethering, change: &Change) {
         }
         _ => {}
     }
+}
+
+/// The connection check reads the link's address, gateway and name servers off the device, and
+/// answers them as the action's result rather than as a change.
+#[test]
+fn the_connection_check_answers_address_gateway_and_dns() {
+    let fake = Fake::laptop();
+    let mut service = service(&fake);
+    let started = service
+        .invoke(NETWORK, "diagnose", &Map::new())
+        .expect("the check is taken");
+    let Started::Later(answered) = started else {
+        panic!("a check is answered once the device read it: {started:?}");
+    };
+    service.settle();
+    let answered = match answered.wait_timeout(std::time::Duration::from_secs(5)) {
+        Ok(Some(Ok(answer))) => answer,
+        Ok(Some(Err(why))) => panic!("the check failed: {why}"),
+        Ok(None) => panic!("the check ended with no answer"),
+        Err(still_waiting) => {
+            drop(still_waiting);
+            panic!("the check did not answer")
+        }
+    };
+    let report = answered.value.expect("what the check found");
+    assert_eq!(report["network-manager-state"], json!("Connected"));
+    assert_eq!(report["connectivity"], json!("full"));
+    assert_eq!(report["device"], json!("wlan0"));
+    assert_eq!(report["address"], json!("192.0.2.4/24"));
+    assert_eq!(report["gateway"], json!("192.0.2.1"));
+    assert_eq!(report["dns"], json!(["192.0.2.53"]));
 }
 
 fn service(fake: &Arc<Fake>) -> Connectivity {

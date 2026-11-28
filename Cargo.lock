@@ -20993,6 +20993,7 @@ dependencies = [
  "tilo-connectivity-service",
  "tilo-contact-directory",
  "tilo-content",
+ "tilo-content-types",
  "tilo-control",
  "tilo-copy-lint",
  "tilo-crash-reports",

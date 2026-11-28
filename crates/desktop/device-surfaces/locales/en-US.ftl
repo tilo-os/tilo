@@ -7,6 +7,7 @@ session-notice-hide = Dismiss the notice
 session-answer-ask = Answer
 session-ask-later = Ask me later
 session-tray-open = Open
+session-wallpaper-use-picture = Use as wallpaper
 session-live-press = Press
 session-live-close = End
 session-live-collapse = Keep off the bar

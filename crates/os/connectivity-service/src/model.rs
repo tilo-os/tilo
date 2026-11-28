@@ -371,6 +371,44 @@ pub enum Connectivity {
     Full,
 }
 
+/// What the machine's connection check found: the network service's own state, whether it
+/// reaches the internet, the link it leaves on with its address, gateway and name servers, and
+/// what to try where something is missing.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Diagnostics {
+    /// The network service's state as it names it ("Connected", "Connecting", "Disconnected").
+    pub network_manager_state: String,
+    /// Whether the connection reaches the internet.
+    pub connectivity: Connectivity,
+    /// The interface the connection leaves on.
+    pub device: Option<String>,
+    /// The address the interface holds.
+    pub address: Option<String>,
+    /// The gateway it sends traffic to.
+    pub gateway: Option<String>,
+    /// The name servers it asks.
+    pub dns: Vec<String>,
+    /// What to try, where something is missing.
+    pub recommendations: Vec<String>,
+}
+
+impl From<os_actions::ConnectionDiagnostics> for Diagnostics {
+    fn from(diagnostics: os_actions::ConnectionDiagnostics) -> Self {
+        Self {
+            network_manager_state: diagnostics.network_manager_state,
+            connectivity: diagnostics.connectivity.into(),
+            device: diagnostics.device,
+            address: diagnostics.address,
+            gateway: diagnostics.gateway,
+            dns: diagnostics.dns,
+            recommendations: diagnostics.recommendations,
+        }
+    }
+}
+
 /// The `bluetooth` resource.
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,

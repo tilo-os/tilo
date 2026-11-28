@@ -50,7 +50,7 @@ pub(crate) const WALLPAPER_RESOURCE: &str = "session:wallpaper";
 pub(crate) use tilo_device_surfaces::lists::{
     AgentsEffect, CloudFolder, Folder, Folders, Invite, InviteEffect, Launchpad, LaunchpadCard,
     Said, SaidAction, SaidEffect, Search, SearchGroup, SearchResult, ShippedWallpaper, Tray,
-    TrayEffect, TrayItem, Wallpaper,
+    TrayEffect, TrayItem, Wallpaper, WallpaperEffect,
 };
 
 /// The cloud storage mounts this computer's account service holds. One thread keeps them, so a
@@ -528,6 +528,8 @@ impl Surfaces {
 pub(crate) struct DeviceLists {
     /// The pictures the workspaces show, as the person chose them.
     pub(crate) wallpapers: std::sync::Arc<crate::wallpapers::Wallpapers>,
+    /// The content a chosen file's address names, kept on the device's one shelf.
+    pub(crate) content: std::sync::Arc<crate::record_content::RecordContent>,
     pub(crate) handle: DesktopHandle,
     pub(crate) person: String,
     /// The surfaces the shell shows over its windows, and where they stand.
@@ -586,6 +588,8 @@ pub(crate) struct Shared {
     pub(crate) pair_ticket: Arc<Mutex<String>>,
     /// The pictures the workspaces show, as the person chose them: what the shell's wallpaper is.
     pub(crate) wallpapers: std::sync::Arc<crate::wallpapers::Wallpapers>,
+    /// The content a chosen file's address names, kept on the device's one shelf.
+    pub(crate) content: std::sync::Arc<crate::record_content::RecordContent>,
 }
 
 /// A factory making the session's shell: called once for the shell's own service and once for the
@@ -607,12 +611,46 @@ pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
         folders: shared.folders.clone(),
         lists_source: shared.lists.clone(),
         wallpapers: std::sync::Arc::clone(&shared.wallpapers),
+        content: std::sync::Arc::clone(&shared.content),
         lists: None,
         notice_seen: None,
     }
 }
 
 impl DeviceLists {
+    /// Make the picture a chosen file holds this workspace's wallpaper: kept where the shell
+    /// reads a picture of the person's own, and chosen in the appearance the person's devices
+    /// read.
+    fn use_picture(&self, url: &str) -> Result<Started, ApiError> {
+        let hash = wallpaper_hash(url).ok_or_else(|| {
+            ApiError::InvalidArguments(format!("`{url}` is no picture's content"))
+        })?;
+        let workspace = self
+            .handle
+            .read(|tree| {
+                tree.active_workspace()
+                    .map(|workspace| workspace.id().to_string())
+            })
+            .ok_or_else(|| ApiError::Unavailable {
+                code: "no_workspace".to_owned(),
+                reason: "There is no workspace in front".to_owned(),
+            })?;
+        let bytes =
+            self.content
+                .read_put(&workspace, hash)
+                .ok_or_else(|| ApiError::Unavailable {
+                    code: "picture_not_here".to_owned(),
+                    reason: "The picture has not reached this device yet".to_owned(),
+                })?;
+        tilo_wallpapers::keep_custom_picture(&bytes).map_err(|error| {
+            ApiError::InvalidArguments(format!("the picture is not kept: {error}"))
+        })?;
+        settings_store::appearance::WALLPAPER
+            .set(Some(tilo_wallpapers::CUSTOM.to_owned()))
+            .map_err(|error| ApiError::InvalidArguments(error.to_string()))?;
+        Ok(Started::Done(tilo_actions::ActionOutput::default()))
+    }
+
     /// What the lists are made from, without making them.
     fn lists_key(&self) -> ListsKey {
         ListsKey([
@@ -1318,7 +1356,7 @@ pub(crate) struct SearchRoot;
 pub(crate) struct LaunchpadRoot;
 
 #[derive(tilo_resource::Row)]
-#[row(kind = "session", label = "Wallpaper")]
+#[row(kind = "session", label = "Wallpaper", effects = WallpaperEffect)]
 pub(crate) struct WallpaperRoot;
 
 #[derive(tilo_resource::Row)]
@@ -1372,11 +1410,13 @@ impl Service for DeviceLists {
                 crate::i18n::t("session-launchpad"),
             )
             .into_resource(),
-            tilo_resource::LiveRow::typed::<WallpaperRoot>(
-                WALLPAPER_RESOURCE,
-                crate::i18n::t("session-wallpaper"),
-            )
-            .into_resource(),
+            offer::<WallpaperEffect>(
+                tilo_resource::LiveRow::typed::<WallpaperRoot>(
+                    WALLPAPER_RESOURCE,
+                    crate::i18n::t("session-wallpaper"),
+                )
+                .into_resource(),
+            ),
             offer::<SaidEffect>(
                 tilo_resource::LiveRow::typed::<SaidRoot>(
                     NOTICE_RESOURCE,
@@ -1464,6 +1504,13 @@ impl Service for DeviceLists {
                 let effect =
                     decode::<InviteEffect>(&self.resources(), resource, action, arguments)?;
                 self.invite(&effect)
+            }
+            WALLPAPER_RESOURCE => {
+                let effect =
+                    decode::<WallpaperEffect>(&self.resources(), resource, action, arguments)?;
+                match effect {
+                    WallpaperEffect::UsePicture { url } => self.use_picture(&url),
+                }
             }
             NOTICE_RESOURCE => {
                 let effect = decode::<SaidEffect>(&self.resources(), resource, action, arguments)?;
@@ -1717,5 +1764,29 @@ mod cloud_mounts_tests {
             .health,
             "paused"
         );
+    }
+}
+
+/// The content a wallpaper url names (`tilo-blob://<reference>`), or nothing for a url that is
+/// not a file's.
+fn wallpaper_hash(url: &str) -> Option<&str> {
+    let hash = url.strip_prefix(tilo_content_types::BLOB_SCHEME)?;
+    (!hash.is_empty()).then_some(hash)
+}
+
+#[cfg(test)]
+mod wallpaper_tests {
+    use super::*;
+
+    /// A picture a chooser gave is named by the content address it carries, and anything else is
+    /// no picture.
+    #[test]
+    fn a_wallpaper_url_names_the_content_it_carries() {
+        assert_eq!(
+            wallpaper_hash("tilo-blob://b".repeat(64).as_str()),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+        assert_eq!(wallpaper_hash("tilo-blob://"), None);
+        assert_eq!(wallpaper_hash("https://example.com/a.png"), None);
     }
 }

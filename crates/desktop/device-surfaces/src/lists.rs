@@ -407,6 +407,20 @@ pub enum TrayEffect {
     OpenTrayItem { key: String },
 }
 
+/// What the wallpaper offers.
+#[derive(Clone, Debug, PartialEq, Effect)]
+#[effect(operation = "so.tilo.session.wallpaper")]
+pub enum WallpaperEffect {
+    /// Use the picture a file the person chose holds as this workspace's wallpaper.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-wallpaper-use-picture")]
+    UsePicture {
+        /// The picture's content, as a chosen file's url names it.
+        #[param("The picture, as the content address a chosen file carries")]
+        url: String,
+    },
+}
+
 /// What the agents offer.
 #[derive(Clone, Debug, PartialEq, Effect)]
 #[effect(operation = "so.tilo.session.agents")]
@@ -437,10 +451,7 @@ pub fn windows_surface() -> tilo_resource::surface::Surface {
 /// image ships.
 #[must_use]
 pub fn wallpaper_surface() -> tilo_resource::surface::Surface {
-    tilo_resource::surface::reading_surface::<Wallpaper, tilo_resource::NoEffect>(
-        "wallpaper",
-        "Wallpaper",
-    )
+    tilo_resource::surface::reading_surface::<Wallpaper, WallpaperEffect>("wallpaper", "Wallpaper")
 }
 
 /// The tray as a view of another language reads it (`device.tray`).
