@@ -5,9 +5,11 @@
 # Pinned on registry.fedoraproject.org, which keeps superseded digests;
 # quay.io prunes them, so a digest pinned there stops resolving.
 FROM registry.fedoraproject.org/fedora-minimal:44@sha256:694cfd38a85e4c48bae777d37e4ca8d5f0ee0dd36ace04294f23b72bf9bd3475 AS compress
-# libzstd is named beside zstd: the base image carries an older libzstd, and an
-# updates zstd built against a newer one fails with an undefined symbol.
-RUN microdnf install -y --setopt=install_weak_deps=0 brotli zstd libzstd findutils && microdnf clean all
+# libzstd is upgraded first: the base image carries an older libzstd, an install
+# leaves an installed package as it is, and an updates zstd built against a
+# newer libzstd fails with an undefined symbol.
+RUN microdnf upgrade -y --setopt=install_weak_deps=0 libzstd \
+  && microdnf install -y --setopt=install_weak_deps=0 brotli zstd findutils && microdnf clean all
 COPY site/ /site/
 # Precompressed beside each text-like file (compress.sh).
 RUN --mount=type=bind,source=compress.sh,target=/run/compress.sh,ro sh /run/compress.sh /site
