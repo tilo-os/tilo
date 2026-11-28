@@ -7400,6 +7400,10 @@ impl RuntimeActionProvider {
                     // naming their device acts as them, and is answered neither.
                     || ((Tickets::adds_a_device(&request) || Tickets::only_waits(&request))
                         && caller.acting().is_agent())));
+        // A program or agent of theirs asks to add this computer: its ticket shows them the card.
+        let login = request.target.address.action == tilo_device_identity::login::LOG_IN
+            && !self.is_the_person(caller);
+        let answered = answered || (login && self.may_add(&request) != Some(false));
         if !answered {
             // This device publishes the action whatever this run may do with one: the answer is
             // the device's own refusal, never the broker's that its resource offers no such
@@ -7455,6 +7459,27 @@ impl RuntimeActionProvider {
             }
         }));
         answer
+    }
+
+    fn may_add(&self, request: &InvokeRequest) -> Option<bool> {
+        use tilo_action_policy::agent_answers::AnswerScope;
+        let InvokeArgument::Json(args) = &request.argument else {
+            return Some(true);
+        };
+        let policy = WorkspaceId::parse(&self.workspace)
+            .and_then(|workspace| (self.workspaces.policy_of(workspace))())?;
+        let person = self.workspaces.device_cert().user_public_key;
+        let named = args.get("agent").and_then(Value::as_str);
+        let agent = device_agent_id(&person, named.unwrap_or_default());
+        let node = AnswerScope::app(tilo_device_identity::login::PROVIDER).node(&self.workspace);
+        let denied = policy
+            .grants_of_agent(&agent, &hex::encode(person))
+            .any(|grant| {
+                grant.answer == tilo_action_policy::Answer::Deny
+                    && grant.node.covers(&node)
+                    && grant.is_live(&tilo_action_policy::Context::at_time(tilo_clock::wall()))
+            });
+        Some(!denied)
     }
 }
 

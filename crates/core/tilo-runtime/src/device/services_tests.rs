@@ -2437,6 +2437,8 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     use tilo_actions::InvocationUpdate;
     use tilo_actions::remote::asked::{AskedRecords as _, Offer, Resolve};
     use tilo_actions::remote::{ActionProvider as _, Caller, ReceiptStatus};
+    use tilo_device_identity::login::{LOG_IN, RESOURCE};
+    use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
 
     let Some(root) = isolated_root(AGENT_TICKET_ANSWER_TEST) else {
         return;
@@ -2646,6 +2648,28 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
         matches!(program_ended(), Some(InvocationUpdate::Succeeded { .. })),
         "{:?}",
         program_ended()
+    );
+
+    let mut login = issue();
+    login.target.address = tilo_actions::ActionAddress::new(RESOURCE, LOG_IN);
+    assert!(matches!(ask(login.clone()).status, ReceiptStatus::Accepted));
+    let agent = tilo_actions::remote::device_agent_id(&cert.user_public_key, "");
+    let stop =
+        tilo_action_policy::agent_answers::stop_grant(&workspace, &agent, &hex::encode(person_key));
+    tilo_rt::app()
+        .handle()
+        .block_on(daemon.workspaces.copies().commit_own_change(
+            &workspace,
+            WorkspaceMembershipCommand::Grant { grant: stop },
+            None,
+        ))
+        .expect("their answer is written");
+    let refused = provider
+        .invoke(&caller, login)
+        .wait_timeout(tilo_test_env::hang_bound());
+    assert!(
+        matches!(refused.ok().flatten(), Some(Err(_))),
+        "their answer refuses it"
     );
 }
 
