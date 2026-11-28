@@ -1873,6 +1873,18 @@ class Walk:
         self.asked_open = True
         self.samples.append(machine_sample())
 
+    def launch_stages(self, app: str, since: float) -> dict[tuple[str, str], dict]:
+        """The session's launch timings of `app` since `since`, by launch: a launch is named by
+        its id within the session that ran it, so a walk that restarts the session counts launches
+        from one again."""
+        by_launch: dict[tuple[str, str], dict] = {}
+        for line in real_apps.launch_lines(self.session.log()):
+            if line.get("package_id") != app or line["epoch"] < since - 0.05:
+                continue
+            key = (line.get("launch_generation", ""), line.get("launch_id", ""))
+            by_launch.setdefault(key, {})[line["stage"]] = line
+        return by_launch
+
     def opens(self) -> list[dict]:
         """Every open in this walk that started its app, as the session's launch timings
         record it: the first is the app's cold open, each later one follows the app's quit (its
@@ -1882,14 +1894,7 @@ class Walk:
         ident = self.v.get("id")
         if ident is None:
             return []
-        # A launch is named by its id within the session that ran it: a walk that restarts the
-        # session counts launches from one again.
-        by_launch: dict[tuple[str, str], dict] = {}
-        for line in real_apps.launch_lines(self.session.log()):
-            if line.get("package_id") != ident or line["epoch"] < self.began_epoch - 0.05:
-                continue
-            key = (line.get("launch_generation", ""), line.get("launch_id", ""))
-            by_launch.setdefault(key, {})[line["stage"]] = line
+        by_launch = self.launch_stages(ident, self.began_epoch)
         samples = [*self.samples, machine_sample()]
         found = []
         for (_generation, launch_id), stages in by_launch.items():
@@ -1936,14 +1941,8 @@ class Walk:
         long from the press to the frame that first showed its window (`ms`), and where that
         went (`where`): the press to the session's request, then the launcher's start, the
         window's mapping and the frame that showed it."""
-        by_launch: dict[tuple[str, str], dict] = {}
-        for line in real_apps.launch_lines(self.session.log()):
-            if line.get("package_id") != app or line["epoch"] < pressed - 0.05:
-                continue
-            key = (line.get("launch_generation", ""), line.get("launch_id", ""))
-            by_launch.setdefault(key, {})[line["stage"]] = line
         opens = []
-        for stages in by_launch.values():
+        for stages in self.launch_stages(app, pressed).values():
             if "presented" not in stages or "spawned" not in stages:
                 continue
             presented = stages["presented"]
@@ -3957,8 +3956,7 @@ class Walk:
         began = time.monotonic()
         self.step_index, self.step_id = index, step["id"]
         theme_waited_before = self.theme_waited_ms
-        record = {"id": step["id"], "said": step["said"], "ops": [], "found": [],
-                  "epoch": round(time.time(), 3)}
+        record = {"id": step["id"], "said": step["said"], "ops": [], "found": []}
         dark = step.get("dark", False)
         ops = step.get("ops") or []
         if isinstance(ops, dict):
