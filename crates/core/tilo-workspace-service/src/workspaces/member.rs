@@ -2419,10 +2419,10 @@ impl Workspaces {
     /// ([`Self::take_in_what_keys_open`]), and a workspace this device hosts — founded here,
     /// reopened or handed over — replays what this host retains
     /// ([`Self::replay`]). A member of a workspace whose group rotates its keys takes in again
-    /// each time they advance while something it kept waits for a key, and wakes to take in a
-    /// write that arrives sealed under an epoch it holds not yet: the same pass, for the same
-    /// writes, until nothing it keeps waits for a key. Started once, as the workspace comes to
-    /// be held here ([`Self::keep_held`]); it ends once the workspace is held here no more.
+    /// each time they advance: a write kept sealed under an epoch not held yet is decided as it
+    /// arrives, and the next pass takes it in once its key comes. Started once, as the workspace
+    /// comes to be held here ([`Self::keep_held`]); it ends once the workspace is held here no
+    /// more.
     pub(super) fn take_part_in_keys(&self, workspace: &str) {
         let Some(keys) = self.device_keys() else {
             return;
@@ -2436,43 +2436,41 @@ impl Workspaces {
             let Ok(state) = service.workspace(&workspace).await else {
                 return;
             };
-            let wanted = {
+            {
                 let hosted = state.lock().await;
                 // A store of the workspace's ciphertext is never let into its group.
                 if service.holds_as_store(&hosted) {
                     return;
                 }
-                Arc::clone(&hosted.keys_wanted)
-            };
+            }
             let held = Arc::downgrade(&state);
             drop((service, state));
             if !super::sealed_documents::wait_for_group_keys(&keys, &workspace).await {
                 return;
             }
-            // Where the keys stood at the last look: a pass that leaves a write waiting waits for
-            // a change after it, never for one that already happened.
+            // Where the keys stood at the last look: a pass waits for a change after it, never for
+            // one that already happened.
             let mut seen = 0;
             loop {
                 let (Some(workspaces), 1..) = (workspaces.upgrade(), held.strong_count()) else {
                     return;
                 };
                 // Read each pass: a copy held here may come to host the workspace, or the reverse.
-                let waiting = match workspaces.read_now(&workspace, |_| ()) {
+                // What a kept write waits for is decided as it arrives; a pass takes the kept
+                // writes in again only once the group's keys advance.
+                match workspaces.read_now(&workspace, |_| ()) {
                     Some((Held::MemberCopy, ())) => {
-                        workspaces.take_in_what_keys_open(&workspace).await
+                        workspaces.take_in_what_keys_open(&workspace).await;
                     }
-                    Some((Held::Hosts, ())) => workspaces.replay(&workspace).await,
+                    Some((Held::Hosts, ())) => {
+                        workspaces.replay(&workspace).await;
+                    }
                     None => return,
-                };
+                }
                 drop(workspaces);
-                if waiting {
-                    match keys.keys_changed(&workspace, seen).await {
-                        Some(next) => seen = next,
-                        None => return,
-                    }
-                } else {
-                    // Nothing kept waits for a key now: the next write that does wakes this.
-                    wanted.notified().await;
+                match keys.keys_changed(&workspace, seen).await {
+                    Some(next) => seen = next,
+                    None => return,
                 }
             }
         });
