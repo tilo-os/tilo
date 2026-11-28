@@ -57,6 +57,11 @@ package.mkdir(parents=True)
 module = ["tilolang_web.js", "tilolang_web.d.ts", "tilolang_web_bg.wasm", "tilolang_web_bg.wasm.d.ts"]
 for file in module:
     shutil.copyfile(page / file, package / file)
+# wasm-bindgen writes the JavaScript a dependency inlines (ironcalc's, for one) beside the module
+# as snippets/, and the module imports it from there.
+if (page / "snippets").is_dir():
+    shutil.copytree(page / "snippets", package / "snippets")
+    module.append("snippets")
 shutil.copyfile(repo / license_files[crate["license"]], package / "LICENSE")
 shutil.copyfile(repo / "crates/lang/tilolang-web/npm/README.md", package / "README.md")
 # The startup fonts (`startup_fonts()` names them, `add_font` takes them), each with the licence
@@ -102,7 +107,7 @@ PY
 # The package in $1 says it is tilolang@$2 and holds every file it names.
 check_files() {
   python3 -I - "$1" "$name" "$2" <<'PY'
-import json, pathlib, sys
+import json, pathlib, re, sys
 
 root, name, version = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 manifest = json.loads((root / "package.json").read_text())
@@ -119,6 +124,10 @@ wasm = (root / "tilolang_web_bg.wasm").read_bytes()
 if wasm[:4] != b"\0asm":
     raise SystemExit(f"{name}: tilolang_web_bg.wasm is no WebAssembly module")
 module = (root / "tilolang_web.js").read_text()
+# Every file the module imports is in the package, or importing it fails.
+for target in re.findall(r"""from ['"](\./[^'"]+)['"]""", module):
+    if not (root / target).is_file():
+        raise SystemExit(f"{name}: tilolang_web.js imports {target}, which the package does not hold")
 for export in ("compile_package", "open_app", "startup_fonts", "add_font", "fonts_ready"):
     if f"export function {export}(" not in module:
         raise SystemExit(f"{name}: tilolang_web.js exports no {export}")
