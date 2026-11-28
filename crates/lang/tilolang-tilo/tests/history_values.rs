@@ -21,6 +21,9 @@ type Box (readers: people) {
   people: Set<Actor>
   limit: Int = 3
   code: Text (secret) = ""
+  shelf: Int (changed: "put the box on shelf {after}", changed_one: "put the box on the first shelf") = 0
+  height: Int (changed: "made the box {after} high") = 1
+  colour: Text = ""
 }
 
 /// A note kept on the device it was written on.
@@ -63,6 +66,20 @@ action let_in(b: Box, guest: Actor, called: Text) (
 
 action set_code(b: Box, code: Text (secret)) (label: "Set the code") {
   b.code = code
+}
+
+action shelve(b: Box, shelf: Int) (label: "Shelve") {
+  b.shelf = shelf
+}
+
+action raise(b: Box) (label: "Raise") {
+  b.shelf = 4
+  b.height = 2
+}
+
+action paint(b: Box, colour: Text) (label: "Paint") {
+  b.colour = colour
+  b.shelf = 0
 }
 
 action jot(l: Locker, words: Text) -> Scrap {
@@ -265,6 +282,48 @@ fn a_secret_fields_value_is_said_to_no_one() {
         assert!(said.starts_with("Changed Code of"), "{reader}: {said}");
         assert!(!said.contains("4711"), "{reader}: {said}");
     }
+}
+
+#[test]
+fn a_change_of_fields_with_words_of_their_own_says_each_in_them() {
+    let (ada, bo, package) = devices();
+    let locker = Value::resource(&ada.root(APP));
+    let spare = act(
+        &ada,
+        &bo,
+        &package,
+        "make",
+        vec![
+            locker,
+            Value::text("Spare keys"),
+            Value::Actor(person("ada")),
+        ],
+    )
+    .expect("a box is made");
+    let box_ = Value::resource(&spare);
+    for (action, args) in [
+        ("shelve", vec![box_.clone(), Value::Int(1)]),
+        ("shelve", vec![box_.clone(), Value::Int(3)]),
+        ("raise", vec![box_.clone()]),
+        ("paint", vec![box_, Value::text("red")]),
+    ] {
+        act(&ada, &bo, &package, action, args);
+    }
+    let said: Vec<String> = history(&ada, &package, "ada", &spare)
+        .into_iter()
+        .map(|(_, sentence)| sentence)
+        .collect();
+    // A count of one reads its own words; two fields with words are one sentence, joined as a
+    // list; a field without words beside one with them is said as a sentence of its own.
+    assert_eq!(
+        said[1..],
+        [
+            "Put the box on the first shelf “Spare keys”",
+            "Put the box on shelf 3 “Spare keys”",
+            "Put the box on shelf 4 and made the box 2 high “Spare keys”",
+            "Put the box on shelf 0 “Spare keys”; Changed Colour of Spare keys to red",
+        ]
+    );
 }
 
 #[test]

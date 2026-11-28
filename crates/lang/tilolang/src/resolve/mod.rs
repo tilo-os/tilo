@@ -515,6 +515,7 @@ impl Env {
             merge: f.merge,
             secret: f.secret,
             label: f.label.clone(),
+            changed: f.changed.clone(),
             doc: f.doc.clone(),
             default: f.default.clone(),
         };
@@ -1258,6 +1259,7 @@ impl Resolver<'_> {
                     merge: MergeKind::Register,
                     secret: false,
                     label: p.label.clone(),
+                    changed: None,
                     doc: String::new(),
                     default: None,
                 });
@@ -1359,6 +1361,17 @@ impl Resolver<'_> {
             Some(d) => self.default_value(&ty, d),
             None => self.implicit_default(&ty, f),
         };
+        if f.secret
+            && f.changed
+                .as_ref()
+                .is_some_and(crate::meta::ChangedWords::read_value)
+        {
+            self.err(
+                "E090",
+                f.span,
+                format!("`{}` is secret: history says that it changed and never its value, so its `changed:` words cannot read `{{before}}` or `{{after}}`", f.name.name),
+            );
+        }
         FieldInfo {
             name: f.name.name.clone(),
             id: id_of(lock, &format!("{owner}.{}", f.name.name)),
@@ -1366,6 +1379,7 @@ impl Resolver<'_> {
             merge,
             secret: f.secret,
             label: f.label.clone(),
+            changed: f.changed.clone(),
             doc: f.doc.join("\n"),
             default,
         }

@@ -68,6 +68,12 @@ history-group-to = { $count ->
 }
 history-group-same = { $what } ({ $count }×)
 
+## A change of several fields: what each did, joined as a list ("keeps 25 hourly backups and 7
+## daily backups"), or a sentence of each.
+history-list = { $rest }, { $next }
+history-list-and = { $rest } and { $next }
+history-sentences = { $rest }; { $next }
+
 history-undo = Undid “{ $what }”
 history-undo-steps = { $count ->
     [one] Undid one step

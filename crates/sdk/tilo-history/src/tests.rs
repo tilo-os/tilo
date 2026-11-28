@@ -191,7 +191,11 @@ fn groups_and_history_steps_read_as_sentences() {
         star.clone(),
         edit("folder", None, Some("Ops".into())),
     ]));
-    assert_eq!(reader.sentence(&mixed), "2 changes to Deploy script");
+    // Each field of a change of several is said, never only that it changed.
+    assert_eq!(
+        reader.sentence(&mixed),
+        "Starred Deploy script; Moved Deploy script to Ops"
+    );
 
     let undone = ActionContext::default()
         .with_app("org.tilo.Snippets", "Snippets")

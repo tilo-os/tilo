@@ -50,9 +50,11 @@ impl Core {
         let Ok((_, info)) = self.type_of_ref(&at.ty) else {
             return Vec::new();
         };
-        let fields: Vec<&crate::registry::FieldInfo> = changed
+        // In the order the type declares them, which history says them in.
+        let fields: Vec<&crate::registry::FieldInfo> = info
+            .fields
             .iter()
-            .filter_map(|id| info.field(id))
+            .filter(|f| changed.contains(&f.id))
             .filter(|f| {
                 matches!(
                     f.kind,

@@ -100,6 +100,29 @@ struct Declared<'a> {
 }
 
 impl tilo_history::Labels for Declared<'_> {
+    fn field(&self, _ty: &str, field: &str) -> Option<String> {
+        // A field of a change is named by its message: its label in the reader's language.
+        self.words.format(field, &tilo_history::FluentArgs::new())
+    }
+
+    fn changed(
+        &self,
+        edit: &tilo_actions::FieldEdit,
+        args: &tilo_history::FluentArgs<'_>,
+    ) -> Option<String> {
+        // The field's words read what it held before and after the change by those names.
+        let mut said = tilo_history::FluentArgs::new();
+        for (name, value) in args.iter() {
+            let name = match name {
+                "old" => "before",
+                "new" => "after",
+                name => name,
+            };
+            said.set(name.to_owned(), value.clone());
+        }
+        self.words.format(&format!("{}.changed", edit.field), &said)
+    }
+
     fn action(&self, key: &tilo_actions::ActionKey) -> Option<String> {
         // The action's own message is its label in the reader's language, whether or not the
         // window publishes it.
@@ -252,28 +275,47 @@ fn entry_did(
             }
         }
     }
-    // An action that declares no words for what it did, which changed one field, says that
-    // field's change ("Changed Weekly of Policy to 5"; a secret one only that it changed).
+    // An action that declares no words for what it did says what it did to each field it
+    // changed: in the words the field declares ("Keeps 25 hourly backups"), else by the field
+    // ("Changed Weekly of Policy to 5"; a secret one only that it changed). A field is named by
+    // its message, which the reader's catalogue says.
     let declared = version["declared"].as_bool().unwrap_or(false);
-    let edit = match changes.as_slice() {
-        [change] if !declared && step.is_none() && action != "$create" => {
+    let edits: Vec<tilo_actions::Did> = changes
+        .iter()
+        .map(|change| {
             let value = |when: &str| tilo_actions::Scalar::from_json(&change[when]);
             let field = change["field"].as_str().unwrap_or_default();
-            // The field by its label in the reader's language, else by its name.
-            let label = version
+            let key = version
                 .get("field_labels")
                 .and_then(|labels| labels.get(field))
                 .and_then(Json::as_str)
-                .and_then(|key| words.format(key, &tilo_history::FluentArgs::new()))
-                .unwrap_or_else(|| field.to_owned());
-            Some(tilo_actions::Did::Edit(tilo_actions::FieldEdit {
+                .unwrap_or(field);
+            tilo_actions::Did::Edit(tilo_actions::FieldEdit {
                 ty: String::new(),
-                field: label,
+                field: key.to_owned(),
                 path: Vec::new(),
                 op: tilo_actions::EditOp::Set,
                 old: value("before"),
                 new: value("after"),
                 args: std::collections::BTreeMap::new(),
+            })
+        })
+        .collect();
+    let of_fields = version["kind"].as_str() == Some("Changed");
+    let edit = match edits.len() {
+        _ if declared || step.is_some() || action == "$create" => None,
+        1 => edits.into_iter().next(),
+        // Said field by field where a field says in its own words what its change did; else by
+        // the action's label, which says more than a list of the fields it changed.
+        2.. if of_fields
+            && changes
+                .iter()
+                .any(|change| field_words(version, change, words)) =>
+        {
+            Some(tilo_actions::Did::Group(tilo_actions::GroupOf {
+                count: u32::try_from(edits.len()).unwrap_or(u32::MAX),
+                members: edits,
+                distinct: Vec::new(),
             }))
         }
         _ => None,
@@ -302,6 +344,31 @@ fn entry_did(
         },
         what,
     )
+}
+
+/// Whether the field `change` (of the history entry `version`) changed declares in `words` what
+/// a change of it did.
+fn field_words(version: &Json, change: &Json, words: &dyn tilo_history::Messages) -> bool {
+    let Some(key) = change["field"]
+        .as_str()
+        .and_then(|field| version.get("field_labels")?.get(field)?.as_str())
+    else {
+        return false;
+    };
+    let mut args = tilo_history::FluentArgs::new();
+    for when in ["before", "after"] {
+        match &change[when] {
+            Json::Number(number) => args.set(when, number.as_f64().unwrap_or_default()),
+            Json::Null => {}
+            value => args.set(
+                when,
+                value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned),
+            ),
+        }
+    }
+    words.format(&format!("{key}.changed"), &args).is_some()
 }
 
 /// What the app's history calls the resource `id` (as [`ResourceRef::id_string`] writes it): an

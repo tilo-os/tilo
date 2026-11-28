@@ -19,6 +19,8 @@ pub struct FieldInfo {
     pub secret: bool,
     /// Declared `(label: "..."): what a person reads it as.
     pub label: Option<String>,
+    /// Declared `(changed: "...")`: what history says a change of it did.
+    pub changed: Option<crate::meta::ChangedWords>,
 }
 
 #[derive(Clone, Debug)]

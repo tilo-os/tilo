@@ -1104,6 +1104,7 @@ impl Reader<'_> {
             merge,
             secret: false,
             label: None,
+            changed: None,
             doc: field.title.clone(),
             default: None,
         })

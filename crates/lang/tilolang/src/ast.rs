@@ -461,6 +461,8 @@ pub struct FieldDecl {
     pub secret: bool,
     /// `saved: Bool (label: "Kept in your places")`: what a person reads it as.
     pub label: Option<String>,
+    /// `hourly: Int (changed: "keeps {after} hourly backups")`: what history says a change did.
+    pub changed: Option<crate::meta::ChangedWords>,
     pub default: Option<Expr>,
     pub span: Span,
 }

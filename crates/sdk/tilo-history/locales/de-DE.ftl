@@ -61,6 +61,10 @@ history-group-to = { $count ->
 }
 history-group-same = { $what } ({ $count }×)
 
+history-list = { $rest }, { $next }
+history-list-and = { $rest } und { $next }
+history-sentences = { $rest }; { $next }
+
 history-undo = „{ $what }“ rückgängig gemacht
 history-undo-steps = { $count ->
     [one] Einen Schritt rückgängig gemacht

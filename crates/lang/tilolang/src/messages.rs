@@ -372,6 +372,20 @@ pub fn source_catalogue(meta: &PackageMeta) -> String {
         for field in &ty.fields {
             let words = field.label.clone().unwrap_or_else(|| label(&field.name));
             message(&mut out, &field.id, &words, &field.doc);
+            // What history says a change of it did, by the value it left.
+            if let Some(changed) = &field.changed {
+                let words = changed.one.as_ref().map_or_else(
+                    || pattern(&changed.words),
+                    |one| {
+                        format!(
+                            "{{ $after ->\n        [one] {}\n       *[other] {}\n    }}",
+                            pattern(one),
+                            pattern(&changed.words)
+                        )
+                    },
+                );
+                attribute(&mut out, "changed", &words);
+            }
         }
         for filter in &ty.search.filters {
             named(

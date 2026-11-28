@@ -650,6 +650,30 @@ pub struct FieldMeta {
     /// `saved: Bool (label: "Kept in your places")`: what a person reads it as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// `hourly: Int (changed: "keeps {after} hourly backups")`: what history says a change of
+    /// it did, where the action that changed it says nothing of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<ChangedWords>,
+}
+
+/// What history says a change of a field did, said after who did it: `{before}` and `{after}`
+/// read the values the change found and left, and a count of one may read words of its own
+/// (`changed_one: "keeps one hourly backup"`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedWords {
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one: Option<String>,
+}
+
+impl ChangedWords {
+    /// Whether the words read the field's value, which a secret field's never may.
+    #[must_use]
+    pub fn read_value(&self) -> bool {
+        std::iter::once(&self.words)
+            .chain(&self.one)
+            .any(|words| words.contains("{before}") || words.contains("{after}"))
+    }
 }
 
 impl FieldMeta {

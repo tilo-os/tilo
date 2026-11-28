@@ -148,6 +148,24 @@ tilo_test_env::scenario! {
         assert_eq!(print_of(src), src);
     }
 
+    phase a_fields_history_words_print_as_written_and_reach_its_catalogue;
+    {
+        // What history says a change of a field did is kept through printing, a count of one
+        // picks its own words in the catalogue, and a secret field's words never read its value.
+        let src = "app t.x \"X\"\n\ntype Policy {\n    hourly: Int (label: \"Hourly\", changed: \"keeps {after} hourly backups\", changed_one: \"keeps one hourly backup\") = 24\n    code: Text (secret, changed: \"changed the code\")\n}\n";
+        assert_eq!(print_of(src), src);
+        let catalogue = tilolang::messages::source_catalogue(&crate::common::compile(src).meta);
+        assert!(
+            catalogue.contains("    .changed = { $after ->\n        [one] keeps one hourly backup\n       *[other] keeps { $after } hourly backups\n    }"),
+            "{catalogue}"
+        );
+        assert!(catalogue.contains("    .changed = changed the code"), "{catalogue}");
+        assert_eq!(
+            crate::common::codes("type P {\n    code: Text (secret, changed: \"set it to {after}\")\n}"),
+            vec!["E090"]
+        );
+    }
+
     phase a_parameter_marker_prints_as_it_is_written;
     {
         let src = "app t.x \"X\"\n\ntype Item {\n    title: Text\n    saved: Bool\n}\n\naction move(i: Item, above: Option<Item> (above)) {\n    i.title = \"x\"\n}\n\naction keep(i: Item, saved: Bool (label: \"On the Watch later list\") = not i.saved) {\n    i.saved = saved\n}\n\naction sign_in(i: Item, token: Text (secret)) {\n    i.title = token\n}\n";

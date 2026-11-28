@@ -1039,6 +1039,7 @@ fn field(name: &str, ty: &str, doc: &str) -> FieldMeta {
         merge: MergeKind::Register,
         secret: false,
         label: None,
+        changed: None,
         doc: doc.to_string(),
         default: None,
     }
@@ -1052,6 +1053,7 @@ fn notice_field(id: &str, name: &str, ty: &str, merge: MergeKind, doc: &str) -> 
         merge,
         secret: false,
         label: None,
+        changed: None,
         doc: doc.to_string(),
         default: None,
     }
@@ -1231,6 +1233,7 @@ pub fn host_meta() -> PackageMeta {
                         merge: MergeKind::Register,
                         secret: false,
                         label: None,
+                        changed: None,
                         doc: (*doc).to_string(),
                         default: None,
                     })

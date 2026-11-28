@@ -84,6 +84,14 @@ pub trait Labels {
         None
     }
 
+    /// What a change of a field did, in the words its app declares for the field, said after
+    /// who did it ("keeps 25 hourly backups"): how the change reads where the app has no message
+    /// of its own. `args` read `$old` and `$new`, the values it found and left.
+    fn changed(&self, edit: &FieldEdit, args: &FluentArgs<'_>) -> Option<String> {
+        let _ = (edit, args);
+        None
+    }
+
     /// The name the item `id` goes by now, where the reader's app holds it: a step that recorded
     /// no name for it reads with its name as it is.
     fn item(&self, id: &str) -> Option<String> {
@@ -646,6 +654,9 @@ impl<'a> Reader<'a> {
         if let Some(sentence) = self.app_message(what, scope, &args) {
             return sentence;
         }
+        if let Some(did) = self.labels.and_then(|labels| labels.changed(edit, &args)) {
+            return self.said_did(did, scope, args);
+        }
         let field = self
             .labels
             .and_then(|labels| labels.field(&edit.ty, &edit.field))
@@ -741,13 +752,7 @@ impl<'a> Reader<'a> {
         // What the app says the action did ("added to the note"), said with the item it did it
         // to, starts the row: a sentence in the app's own words without a message of its own.
         if let Some(did) = self.labels.and_then(|labels| labels.did(&key, &args)) {
-            args.set("did", did);
-            let sentence = if scope.within {
-                self.framework_message("history-verb-did-in", &args)
-            } else {
-                self.named_or_not("history-verb-did", scope, &args)
-            };
-            return capitalised(&sentence);
+            return self.said_did(did, scope, args);
         }
         if verb.action.action == tilo_actions::CREATE_ACTION {
             return self.named_or_not("history-verb-create", scope, &args);
@@ -767,7 +772,75 @@ impl<'a> Reader<'a> {
         self.named_or_not("history-verb", scope, &args)
     }
 
+    /// What the app says a step did (`did`, "added to the note"), with the item it did it to.
+    fn said_did(&self, did: String, scope: &Scope<'_>, mut args: FluentArgs<'_>) -> String {
+        args.set("did", did);
+        let sentence = if scope.within {
+            self.framework_message("history-verb-did-in", &args)
+        } else {
+            self.named_or_not("history-verb-did", scope, &args)
+        };
+        capitalised(&sentence)
+    }
+
+    /// A change of several fields, each said: in one sentence, the words of each joined as the
+    /// language joins a list, where the app declares words for every one ("Keeps 25 hourly
+    /// backups and 7 daily backups"); else a sentence of each field's own.
+    fn fields(&self, edits: &[&FieldEdit], scope: &Scope<'_>, by_app: &mut bool) -> String {
+        let said: Option<Vec<String>> = edits
+            .iter()
+            .map(|edit| {
+                let mut args = self.base_args(scope);
+                if let Some(old) = &edit.old {
+                    args.set("old", fluent_value(old));
+                }
+                if let Some(new) = &edit.new {
+                    args.set("new", fluent_value(new));
+                }
+                self.labels?.changed(edit, &args)
+            })
+            .collect();
+        let Some(said) = said else {
+            let sentences = edits
+                .iter()
+                .map(|edit| self.did(&Did::Edit((*edit).clone()), scope, by_app))
+                .collect();
+            return self.listed(sentences, "history-sentences", "history-sentences");
+        };
+        let did = self.listed(said, "history-list", "history-list-and");
+        self.said_did(did, scope, self.base_args(scope))
+    }
+
+    /// `items` joined as the language joins a list: by `between`, the last by `last`.
+    fn listed(&self, items: Vec<String>, between: &str, last: &str) -> String {
+        let count = items.len();
+        let mut items = items.into_iter();
+        let mut out = items.next().unwrap_or_default();
+        for (at, next) in (2..).zip(items) {
+            let mut args = FluentArgs::new();
+            args.set("rest", out);
+            args.set("next", next);
+            out = self.framework_message(if at == count { last } else { between }, &args);
+        }
+        out
+    }
+
     fn group(&self, group: &GroupOf, scope: &Scope<'_>, by_app: &mut bool) -> String {
+        // A change of several fields says each, never only that something changed.
+        let edits: Vec<&FieldEdit> = group
+            .members
+            .iter()
+            .filter_map(|member| match member {
+                Did::Edit(edit) => Some(edit),
+                _ => None,
+            })
+            .collect();
+        if group.count as usize == group.members.len()
+            && edits.len() == group.members.len()
+            && group.shared().is_none()
+        {
+            return self.fields(&edits, scope, by_app);
+        }
         let mut args = self.base_args(scope);
         args.set("count", group.count);
         if let Some(shared) = group.shared() {

@@ -986,6 +986,7 @@ mod tests {
                     merge: tilolang::types::MergeKind::Register,
                     secret: false,
                     label: None,
+                    changed: None,
                     doc: String::new(),
                     default: None,
                 }],

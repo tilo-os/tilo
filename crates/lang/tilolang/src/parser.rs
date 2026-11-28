@@ -1832,32 +1832,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let marker_at = self.span();
-        let mut secret = false;
-        let mut label = None;
-        if self.is(&Tok::LParen) {
-            // `password: Text (secret)` or `saved: Bool (label: "..."): the two things a field
-            // says of itself, the second the same form a parameter's label takes.
-            if matches!(self.peek_at(1), Tok::Ident(name) if name == "secret")
-                && matches!(self.peek_at(2), Tok::RParen)
-            {
-                self.bump();
-                self.bump();
-                self.bump();
-                secret = true;
-            } else if matches!(self.peek_at(1), Tok::Ident(name) if name == "label") {
-                label = Some(self.param_label()?);
-            } else {
-                let _: PResult<()> = self.fail(
-                    marker_at,
-                    "a field is its name, its type, `(label: \"...\")` for the words a person reads, `(secret)` when history must never show its value, and its default",
-                );
-                while !matches!(self.peek(), Tok::RParen | Tok::Eof) {
-                    self.bump();
-                }
-                self.eat(&Tok::RParen);
-            }
-        }
+        let (secret, label, changed) = self.field_options()?;
         let default = if self.eat(&Tok::Assign) {
             Some(self.expr()?)
         } else {
@@ -1871,9 +1846,81 @@ impl<'a> Parser<'a> {
             merge,
             secret,
             label,
+            changed,
             default,
             span: start.to(Span::new(self.prev_end(), self.prev_end())),
         })
+    }
+
+    /// What a field says of itself, in parentheses after its type, separated by commas:
+    /// `(secret)` when history must never show its value, `label: "..."` for the words a person
+    /// reads, and `changed: "..."` (with `changed_one:`) for what history says a change of it did.
+    fn field_options(
+        &mut self,
+    ) -> PResult<(bool, Option<String>, Option<crate::meta::ChangedWords>)> {
+        const FORMS: &str = "a field is its name, its type, `(label: \"...\")` for the words a person reads, `(secret)` when history must never show its value, `(changed: \"keeps {after} backups\", changed_one: \"keeps one backup\")` for what history says a change of it did, and its default";
+        let (mut secret, mut label, mut words, mut one) = (false, None, None, None);
+        if !self.eat(&Tok::LParen) {
+            return Ok((secret, label, None));
+        }
+        loop {
+            let option = self.ident("a field's option")?;
+            match option.name.as_str() {
+                "secret" => secret = true,
+                "label" => {
+                    self.expect(&Tok::Colon)?;
+                    label = Some(self.plain_string("a field's label")?);
+                }
+                "changed" | "changed_one" => {
+                    self.expect(&Tok::Colon)?;
+                    let said = self.changed_words()?;
+                    if option.name == "changed" {
+                        words = Some(said);
+                    } else {
+                        one = Some(said);
+                    }
+                }
+                _ => return self.fail(option.span, FORMS),
+            }
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(&Tok::RParen)?;
+        let changed = match (words, one) {
+            (Some(words), one) => Some(crate::meta::ChangedWords { words, one }),
+            (None, Some(_)) => {
+                let at = self.span();
+                return self.fail(
+                    at,
+                    "`changed_one:` says a count of one, beside the words `changed:` gives",
+                );
+            }
+            (None, None) => None,
+        };
+        Ok((secret, label, changed))
+    }
+
+    /// Words of a field's `changed:`, which read `{before}` and `{after}` and no other value.
+    fn changed_words(&mut self) -> PResult<String> {
+        const WHAT: &str = "`changed:` takes words in quotes, which may read the value the change found and left: `changed: \"keeps {after} hourly backups\"`";
+        let Tok::Str(pieces) = self.peek().clone() else {
+            return self.unexpected(WHAT);
+        };
+        let span = self.bump().span;
+        let mut out = String::new();
+        for piece in pieces {
+            match piece {
+                StrPiece::Lit(text) if !text.contains(['{', '}']) => out.push_str(&text),
+                StrPiece::Interp { expr, .. } if matches!(expr.trim(), "before" | "after") => {
+                    out.push('{');
+                    out.push_str(expr.trim());
+                    out.push('}');
+                }
+                _ => return self.fail(span, WHAT),
+            }
+        }
+        Ok(out)
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {

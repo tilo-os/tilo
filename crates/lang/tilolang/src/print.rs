@@ -421,6 +421,13 @@ pub fn quote(s: &str) -> String {
     out
 }
 
+/// Words a field's `changed:` gives, quoted with the values they read left as they read them.
+fn quote_words(s: &str) -> String {
+    quote(s)
+        .replace("\\{before\\}", "{before}")
+        .replace("\\{after\\}", "{after}")
+}
+
 fn escape_into(s: &str, out: &mut String) {
     for c in s.chars() {
         match c {
@@ -1322,8 +1329,21 @@ impl Printer<'_> {
         if let Some(m) = &f.merge {
             text.push_str(&format!(" merge {}", m.kind.name()));
         }
+        let mut options: Vec<String> = Vec::new();
+        if f.secret {
+            options.push("secret".to_owned());
+        }
         if let Some(label) = &f.label {
-            text.push_str(&format!(" (label: {})", quote(label)));
+            options.push(format!("label: {}", quote(label)));
+        }
+        if let Some(changed) = &f.changed {
+            options.push(format!("changed: {}", quote_words(&changed.words)));
+            if let Some(one) = &changed.one {
+                options.push(format!("changed_one: {}", quote_words(one)));
+            }
+        }
+        if !options.is_empty() {
+            text.push_str(&format!(" ({})", options.join(", ")));
         }
         if let Some(d) = &f.default {
             let col = self.level * 4 + text.len() + 3;

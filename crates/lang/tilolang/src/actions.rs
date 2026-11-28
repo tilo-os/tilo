@@ -42,6 +42,7 @@ fn field(id: &str, name: &str, ty: &str, doc: &str) -> FieldMeta {
         merge: MergeKind::Register,
         secret: false,
         label: None,
+        changed: None,
         doc: doc.to_string(),
         default: None,
     }

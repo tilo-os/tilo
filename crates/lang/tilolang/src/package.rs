@@ -456,6 +456,7 @@ fn field_meta(f: &crate::resolve::FieldInfo, app: &str) -> FieldMeta {
         merge: f.merge,
         secret: f.secret,
         label: f.label.clone(),
+        changed: f.changed.clone(),
         doc: f.doc.clone(),
         default: f.default.clone(),
     }
