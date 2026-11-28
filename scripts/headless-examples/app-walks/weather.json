@@ -51,7 +51,7 @@
         {
           "use": {
             "kind": "Locations",
-            "action": "save-place",
+            "action": "save_place",
             "args": {
               "name": "Amsterdam",
               "latitude": 52.374,
