@@ -47,10 +47,9 @@
             ]
           },
           {
-            "wait_for": "A connection needs a name"
-          },
-          {
-            "wait_for": "A connection needs an address"
+            "wait_for": {
+              "shown": "Save"
+            }
           }
         ]
       }
@@ -63,7 +62,7 @@
           {
             "click_any": [
               {
-                "prefix": "Name"
+                "prefix": "Home server"
               }
             ]
           },
@@ -73,7 +72,7 @@
           {
             "click_any": [
               {
-                "prefix": "Host"
+                "prefix": "Host name or IP address"
               }
             ]
           },
@@ -83,7 +82,7 @@
           {
             "click_any": [
               {
-                "prefix": "User"
+                "prefix": "User name"
               }
             ]
           },
@@ -99,7 +98,7 @@
             ]
           },
           {
-            "wait_for": "ada@build.lan"
+            "wait_for": "Build box"
           },
           {
             "must_not": [
@@ -137,8 +136,8 @@
       }
     },
     {
-      "id": "tilo",
-      "said": "A Tilo device is named by its endpoint id; another name is refused",
+      "id": "protocols",
+      "said": "The form offers SSH, VNC and RDP, and no Tilo device: desktop control is the system's",
       "ops": {
         "tl": [
           {
@@ -147,45 +146,65 @@
             ]
           },
           {
-            "press_any": [
+            "must": [
+              "SSH",
+              "VNC",
+              "RDP"
+            ]
+          },
+          {
+            "must_not": [
               "Tilo device"
             ]
-          },
-          {
-            "wait_for": "Device"
-          },
-          {
-            "click_any": [
-              {
-                "prefix": "Name"
-              }
-            ]
-          },
-          {
-            "type": "Studio"
-          },
-          {
-            "click_any": [
-              {
-                "prefix": "Device"
-              }
-            ]
-          },
-          {
-            "type": "studio.local"
-          },
-          {
-            "press_any": [
-              "Save"
-            ]
-          },
-          {
-            "wait_for": "A Tilo device is named by its exact endpoint id"
           },
           {
             "press_any": [
               "Back"
             ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "delete",
+      "said": "Deleting a connection asks first and names the machine",
+      "ops": {
+        "tl": [
+          {
+            "right_click": "Build box"
+          },
+          {
+            "press_any": [
+              "Edit connection"
+            ]
+          },
+          {
+            "wait_for": {
+              "shown": "Delete connection"
+            }
+          },
+          {
+            "press_any": [
+              "Delete connection"
+            ]
+          },
+          {
+            "wait_for": "Delete Build box?"
+          },
+          {
+            "offered": [
+              "Cancel"
+            ]
+          },
+          {
+            "press_any": [
+              "Cancel"
+            ]
+          },
+          {
+            "wait_for": {
+              "shown": "Delete connection"
+            }
           }
         ]
       }

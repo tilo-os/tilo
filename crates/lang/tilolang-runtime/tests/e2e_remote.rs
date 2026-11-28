@@ -434,6 +434,18 @@ mod cases {
                 })
                 .collect();
             assert_eq!(rows.first().map(String::as_str), Some("Build box"), "{rows:?}");
+            // History reads the app's own sentence for each change to the connections.
+            let did = |name: &str| {
+                desk.app
+                    .meta()
+                    .action_named(name)
+                    .expect("a known action")
+                    .did
+                    .clone()
+            };
+            assert_eq!(did("add_connection").as_deref(), Some("added a connection"));
+            assert_eq!(did("change_connection").as_deref(), Some("changed a connection"));
+            assert_eq!(did("delete_connection").as_deref(), Some("deleted a connection"));
         }
 
         phase editing_keeps_the_pin_and_the_last_use_and_writes_only_what_changed;
@@ -660,6 +672,49 @@ mod cases {
             let shown = page(&desk, &rdp);
             assert!(shows(&shown, "Remote can't open RDP connections"), "{}", dump(shown.tree()));
             assert!(shows(&shown, "Choose SSH or VNC"));
+        }
+
+        phase a_connection_opens_on_its_own_as_a_search_hit_does;
+        {
+            let desk = Desk::new();
+            let c = desk.add(&[
+                ("name", Value::text("Kiosk")),
+                ("host", Value::text("kiosk.lan")),
+                ("kind", desk.case("ConnectionKind", "vnc")),
+            ]);
+            // A search hit opens the resource itself: its own default view, not the app's window.
+            let mut page = desk
+                .rt
+                .open_resource(&me(), &c, None)
+                .expect("a connection opens on its own");
+            page.poll_patches().unwrap();
+            let shown = words(page.tree());
+            assert!(
+                shown.iter().any(|word| word == "kiosk.lan"),
+                "the page names where it goes: {shown:?}"
+            );
+            assert!(
+                shown.iter().any(|word| word.contains("Not connected")),
+                "and says no session is open: {shown:?}"
+            );
+            assert!(
+                of_kind(page.tree(), "ui.Button")
+                    .iter()
+                    .any(|b| b.props.get("label") == Some(&Value::text("Connect"))),
+                "it offers the way in: {}",
+                dump(page.tree())
+            );
+
+            // Connecting from the page shows the session it opened.
+            desk.connect(&c);
+            page.poll_patches().unwrap();
+            assert!(
+                words(page.tree())
+                    .iter()
+                    .any(|word| word.contains("Connecting to Kiosk")),
+                "the page follows the session: {}",
+                dump(page.tree())
+            );
         }
 
         phase deleting_a_connection_ends_its_session;

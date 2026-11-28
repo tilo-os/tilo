@@ -64,6 +64,8 @@ root remote: Remote
 
 default view window for Remote
 
+default view connection_page for Connection
+
 /// A session this device opened: the stream that carries it and what it is to. It is the device's
 /// own, so a member's sessions never show on another member's screen.
 type Session (title: name, untitled: "Session") {
@@ -377,7 +379,10 @@ action keep_secret(c: Connection, secret: Text) (
 }
 
 /// Notes that a session to `c` was opened now.
-action mark_used(c: Connection) uses time (label: "Set its last use") {
+action mark_used(c: Connection) uses time (
+    label: "Set its last use",
+    did: "connected to a machine",
+) {
     c.last_used = .some(now)
 }
 
@@ -757,6 +762,8 @@ view window(r: Remote) {
                         auth,
                         checking,
                         screen,
+                        asking,
+                        asked,
                     )
                 } else if place == "session" {
                     if let c = shown {
@@ -1056,6 +1063,8 @@ view connection_form(
     auth: State<AuthMethod>,
     checking: Bool,
     screen: State<Text>,
+    asking: State<Text>,
+    asked: State<Text>,
 ) {
     let kinds = [ConnectionKind.ssh, ConnectionKind.vnc, ConnectionKind.rdp]
     let methods = methods_of(kind)
@@ -1122,10 +1131,26 @@ view connection_form(
             if let c = editing {
                 ui.Section() {
                     ui.Button("Delete connection", icon: .trash, role: .destructive) {
-                        on press: {
-                            delete_connection(r, c)
-                            set(screen, "list")
+                        on press: set(asking, "delete").then(set(asked, c.id))
+                    }
+                }
+                if asking == "delete" and asked == c.id {
+                    ui.ModalDialog(
+                        title: "Delete {c.name}?",
+                        open: true,
+                        primary: "Delete connection",
+                        secondary: "Cancel",
+                    ) {
+                        body: {
+                            text(
+                                "The saved connection is removed for everyone you share it with. The machine itself is not changed.",
+                            )
                         }
+                        on act_primary: {
+                            delete_connection(r, c)
+                            set(asking, "").then(set(screen, "list"))
+                        }
+                        on dismiss: set(asking, "")
                     }
                 }
             }
@@ -1144,6 +1169,11 @@ view session_view(
     asked: State<Text>,
 ) {
     let word = said(s)
+    // The first frames take a moment: until one has painted, the window says what it waits for.
+    state painted: Bool = false
+    if not painted {
+        after 3s: set(painted, true)
+    }
     if word.phase == "connected" and s.kind == .ssh and s.terminal != "" {
         ui.Terminal(s.terminal, label: "Remote terminal, {c.name}")
     } else if word.phase == "connected" and s.kind != .ssh {
@@ -1155,6 +1185,9 @@ view session_view(
                 fit: if actual_size { .actual } else { .contain },
                 input: s.job,
             )
+        }
+        if not painted {
+            ui.StatusLine("Waiting for the first screen update", status: .active)
         }
     } else if word.phase == "connecting" {
         ui.EmptyState(
@@ -1293,6 +1326,55 @@ view confirmation(
                 }
                 on dismiss: set(asking, "")
             }
+        }
+    }
+}
+
+/// One connection on its own, as a search hit or a link to it opens it: what it is, the session
+/// open to it now, and the actions on it. The window manages the list; this page is the machine.
+view connection_page(c: Connection) {
+    state actual_size: Bool = false
+    state full: Bool = false
+    state asking: Text = ""
+    state asked: Text = ""
+    state place: Text = "session"
+    state open: Text = ""
+    std.page(c) {
+        stack(gap: .related, fill) {
+            row(gap: .tight, wrap: true, align: .center) {
+                ui.Text(address(c), role: .code)
+                if session_of(c) == .none {
+                    ui.Button("Connect", icon: .plug, role: .primary) {
+                        on press: set(asking, "connect").then(set(asked, c.id))
+                    }
+                } else {
+                    ui.Button("Disconnect", icon: .unlink) {
+                        on press: set(asking, "disconnect").then(set(asked, c.id))
+                    }
+                }
+                if trusted_key(c) != .none {
+                    ui.Button("Forget key", icon: .shield_alert) {
+                        on press: forget_host_key(c)
+                    }
+                }
+            }
+            if let s = session_of(c) {
+                session_view(c, s, actual_size, full, asking, asked)
+            } else if unreachable(c) != "" {
+                ui.EmptyState(
+                    "Remote can't open RDP connections",
+                    icon: .monitor,
+                    message: unreachable(c),
+                    error: true,
+                )
+            } else {
+                ui.EmptyState(
+                    "Not connected",
+                    icon: if c.kind == .ssh { .square_terminal } else { .screen_share },
+                    message: "No session to {c.name} is open.",
+                )
+            }
+            confirmation(remote, asking, asked, place, open)
         }
     }
 }

@@ -319,7 +319,7 @@ d-fpkhjqie-secret = Geheimnis
 
 d-mmg5rfeo = Letzte Nutzung setzen
     .doc = Vermerkt, dass jetzt eine Sitzung zu `c` geöffnet wurde.
-
+    .did = verband sich mit einer Maschine
 d-pzurwzcz = Verbinden
     .doc = Öffnet eine laufende Sitzung zu einer gespeicherten Verbindung: ein Terminal für SSH, den Bildschirm der Maschine für VNC.
     .did = hat sich mit einer Maschine verbunden
@@ -513,5 +513,36 @@ d-bccnijkx = Fenster
     .w-the-live-session-ends-and-its = Die laufende Sitzung endet und ihr Verlauf geht mit. Die gespeicherte Verbindung bleibt.
     .w-trust-the-ssh-key-of = Dem SSH-Schlüssel von { $name } vertrauen?
     .w-check-this-key-with-the-machine = Prüfe diesen Schlüssel mit dem Besitzer der Maschine, bevor du ihm vertraust. Nur dieses Gerät merkt sich ihn.
-
+    .w-delete = Löschen
+    .w-the-saved-connection-is-removed-for = Die gespeicherte Verbindung wird für alle entfernt, mit denen du sie teilst. Die Maschine selbst bleibt unverändert.
+    .w-waiting-for-the-first-screen-update = Warte auf die erste Bildschirmaktualisierung
 d-sx7ujhdz = Neue Verbindung
+
+d-gysfxinv = Verbindungsseite
+    .w-connect = Verbinden
+    .w-disconnect = Trennen
+    .w-forget-key = Schlüssel vergessen
+    .w-remote-terminal = Remote-Terminal, { $name }
+    .w-remote-desktop = Remote-Desktop, { $name }
+    .w-connecting-to = Verbindung zu { $name } wird aufgebaut
+    .w-remote-is-reaching-the-machine-and = Remote erreicht die Maschine und meldet sich an. Es bricht nach 45 Sekunden von selbst ab.
+    .w-stop = Stopp
+    .w-session-ended = Sitzung beendet
+    .w-closed-the-session = { $name } hat die Sitzung geschlossen.
+    .w-reconnect = Neu verbinden
+    .w-couldn-t-connect-to = Verbindung zu { $name } nicht möglich
+    .w-trust-key = Schlüssel vertrauen
+    .w-remote-can-t-open-rdp-connections = Remote kann keine RDP-Verbindungen öffnen
+    .w-close = Schließen
+    .w-try-again = Erneut versuchen
+    .w-not-connected = Nicht verbunden
+    .w-no-session-to-is-open = Zu { $name } ist keine Sitzung offen.
+    .w-connect-to = Mit { $name } verbinden?
+    .w-cancel = Abbrechen
+    .w-this-opens-a-live-session-to = Dies öffnet eine laufende Sitzung zu { $address }. Remote prüft die gespeicherte Adresse und den Zugriff erneut, bevor etwas gesendet wird.
+    .w-close-the-session-to = Die Sitzung zu { $name } schließen?
+    .w-close-session = Sitzung schließen
+    .w-the-live-session-ends-and-its = Die laufende Sitzung endet und ihr Verlauf geht mit. Die gespeicherte Verbindung bleibt.
+    .w-trust-the-ssh-key-of = Dem SSH-Schlüssel von { $name } vertrauen?
+    .w-check-this-key-with-the-machine = Prüfe diesen Schlüssel mit dem Besitzer der Maschine, bevor du ihm vertraust. Nur dieses Gerät merkt sich ihn.
+    .w-waiting-for-the-first-screen-update = Warte auf die erste Bildschirmaktualisierung
