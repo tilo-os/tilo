@@ -189,17 +189,18 @@ const title = `document.querySelector('#tilo-page textarea')`;
 await until(`document.activeElement === ${title}`, 'the caret in the new note\'s title');
 await type('Booted from the page');
 await until(`${title}?.value === 'Booted from the page'`, 'the typed title showing');
-// The note's row says it once the workspace holds it: what proves it was kept
-// is the row, not the field the person typed in.
-await until(`[...document.querySelectorAll('#tilo-page [data-a=activate][data-t^="note-"]')]
-  .some(row => (row.innerText || '').includes('Booted from the page'))`, 'the workspace holding the title');
+// The note's row in the notebook's tree names it once the workspace holds it: what
+// proves it was kept is the row, not the field the person typed in. A row is found
+// by the name a reader hears, as a person finds it: the tree draws its rows.
+const noteRow = `[...document.querySelectorAll('#tilo-page [role=treeitem]')]
+  .some(row => (row.getAttribute('aria-label') || row.innerText || '').includes('Booted from the page'))`;
+await until(noteRow, 'the workspace holding the title');
 console.log('ok: a note typed on the page is the workspace\'s');
 mark('a note was kept');
 
 await tab.reload();
 await until(`document.querySelector('#tilo-page [data-p]')`, 'the page showing after a reload');
-await until(`[...document.querySelectorAll('#tilo-page [data-a=activate][data-t^="note-"]')]
-  .some(row => (row.innerText || '').includes('Booted from the page'))`, 'the note after a reload');
+await until(noteRow, 'the note after a reload');
 console.log('ok: the note is there after a reload');
 mark('the note was there after a reload');
 

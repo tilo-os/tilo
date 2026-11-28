@@ -804,6 +804,20 @@ fn the_empty_notebooks_own_new_note_makes_the_first_note() {
             })
         })
         .await;
+        // A smaller browser window still lists the note beside it, by the name a reader hears.
+        let resized = page
+            .act(Some((
+                0,
+                PageAction::Resize {
+                    width: 1024,
+                    height: 640,
+                },
+            )))
+            .await;
+        assert!(
+            resized.contains(&format!("role=\"treeitem\" aria-label=\"{title}\"")),
+            "the tree lists the note at 1024 pixels: {resized}"
+        );
     });
 }
 
