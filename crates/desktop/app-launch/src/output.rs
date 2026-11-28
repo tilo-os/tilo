@@ -33,6 +33,9 @@ use tilo_lock::MutexRecover as _;
 /// ([`tilo_startup_metrics::APP_OUTPUT_TARGET`]).
 const TARGET: &str = tilo_startup_metrics::APP_OUTPUT_TARGET;
 
+/// The directory a session's shell names for an app's own diagnostics (`TILO_APP_STDERR_DIR`).
+pub const STDERR_DIR_ENV: &str = "TILO_APP_STDERR_DIR";
+
 /// The most bytes kept of one line: reading to a newline would let an app
 /// exhaust the session's memory with one unterminated write.
 pub use wire_frame::LINE_BYTES;
@@ -73,11 +76,12 @@ pub fn line(app: &str, stream: &str, said: &str) -> String {
 /// counts the report is made of, shared with the threads reading the pipes.
 #[derive(Debug)]
 pub struct AppOutput {
-    app: String,
+    /// The app whose output this is, a spare window taking its name when it is bound.
+    app: Mutex<String>,
     /// Where the app's stderr also goes when the session's shell names a
     /// directory for it (`TILO_APP_STDERR_DIR`), as a headless acceptance
     /// reads it.
-    file: Option<Mutex<std::fs::File>>,
+    file: Mutex<Option<std::fs::File>>,
     stderr_tail: Mutex<VecDeque<String>>,
     stdout_tail: Mutex<VecDeque<String>>,
     /// The threads reading the app's streams, joined by [`Self::finish`].
@@ -102,8 +106,8 @@ impl AppOutput {
     #[must_use]
     pub fn new(app: String, file: Option<std::fs::File>) -> Self {
         Self {
-            app,
-            file: file.map(Mutex::new),
+            app: Mutex::new(app),
+            file: Mutex::new(file),
             stderr_tail: Mutex::new(VecDeque::with_capacity(TAIL_LINES)),
             stdout_tail: Mutex::new(VecDeque::with_capacity(TAIL_LINES)),
             readers: Mutex::new(Vec::new()),
@@ -116,11 +120,39 @@ impl AppOutput {
         }
     }
 
+    /// Take `app`'s name, its file and a whole allowance: a spare is launched for no app.
+    pub fn relabel(&self, app: &str) {
+        let dir = std::env::var_os(STDERR_DIR_ENV).map(std::path::PathBuf::from);
+        self.relabel_in(app, dir.as_deref());
+    }
+
+    /// [`Self::relabel`] with the app's directory said: the shell names it once, a test its own.
+    pub fn relabel_in(&self, app: &str, dir: Option<&std::path::Path>) {
+        self.app.lock_recover().clone_from(&app.to_owned());
+        if let Some(dir) = dir {
+            let path = dir.join(format!("{app}.log"));
+            if let Ok(file) = std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(&path)
+            {
+                *self.file.lock_recover() = Some(file);
+            }
+        }
+        self.relayed.store(0, Ordering::Relaxed);
+    }
+
+    /// The app whose output this is now.
+    #[must_use]
+    fn app(&self) -> String {
+        self.app.lock_recover().clone()
+    }
+
     /// Read `stdout` on a thread of its own, keeping each line as it comes.
     pub fn keep_stdout(self: &Arc<Self>, stdout: impl std::io::Read + Send + 'static) {
         let output = Arc::clone(self);
         self.on_thread("stdout", move || {
-            output.read(stdout, "stdout", None);
+            output.read(stdout, "stdout", &output.file);
         });
     }
 
@@ -129,8 +161,7 @@ impl AppOutput {
     pub fn keep_stderr(self: &Arc<Self>, stderr: impl std::io::Read + Send + 'static) {
         let output = Arc::clone(self);
         self.on_thread("stderr", move || {
-            let file = output.file.as_ref();
-            output.read(stderr, "stderr", file);
+            output.read(stderr, "stderr", &output.file);
         });
     }
 
@@ -235,7 +266,7 @@ impl AppOutput {
 
     fn on_thread(&self, stream: &str, read: impl FnOnce() + Send + 'static) {
         let spawned = std::thread::Builder::new()
-            .name(format!("app-{stream}-{}", self.app.replace('.', "-")))
+            .name(format!("app-{stream}-{}", self.app().replace('.', "-")))
             .spawn(read);
         match spawned {
             Ok(reader) => self.readers.lock_recover().push(reader),
@@ -244,7 +275,7 @@ impl AppOutput {
                 // write, so this must be said loudly, not passed over.
                 tracing::warn!(
                     target: TARGET,
-                    app = %self.app,
+                    app = %self.app(),
                     stream,
                     %error,
                     "an app's output is read by no one: it blocks when the pipe fills"
@@ -258,7 +289,7 @@ impl AppOutput {
         &self,
         mut reader: impl std::io::Read,
         stream: &'static str,
-        file: Option<&Mutex<std::fs::File>>,
+        file: &Mutex<Option<std::fs::File>>,
     ) {
         let mut bucket = Bucket::full();
         let mut chunk = [0_u8; 4096];
@@ -294,15 +325,16 @@ impl AppOutput {
         stream: &'static str,
         partial: &[u8],
         truncated: bool,
-        file: Option<&Mutex<std::fs::File>>,
+        file: &Mutex<Option<std::fs::File>>,
         bucket: &mut Bucket,
     ) {
         let mut said = String::from_utf8_lossy(partial).into_owned();
         if truncated {
             said.push_str("… [truncated]");
         }
-        if let Some(file) = file.filter(|_| stream == "stderr")
-            && let Ok(mut file) = file.lock()
+        if stream == "stderr"
+            && let Ok(mut held) = file.lock()
+            && let Some(file) = held.as_mut()
         {
             let _ = writeln!(file, "{said}");
         }
@@ -333,15 +365,15 @@ impl AppOutput {
         self.relayed.fetch_add(1, Ordering::Relaxed);
         tracing::info!(
             target: TARGET,
-            app = %self.app,
+            app = %self.app(),
             stream,
             "{}",
-            line(&self.app, stream, &said)
+            line(&self.app(), stream, &said)
         );
         if relayed.saturating_add(1) == RELAY_LINES_MAX {
             tracing::info!(
                 target: TARGET,
-                app = %self.app,
+                app = %self.app(),
                 stream,
                 "this app has written {RELAY_LINES_MAX} lines; the rest of its {stream} is not relayed"
             );
@@ -361,7 +393,7 @@ impl AppOutput {
         if dropped > 0 {
             tracing::info!(
                 target: TARGET,
-                app = %self.app,
+                app = %self.app(),
                 stream,
                 "{dropped} lines of this app were not relayed"
             );
@@ -423,7 +455,11 @@ mod tests {
     }
 
     fn read(output: &AppOutput, text: &str, stream: &'static str) {
-        output.read(std::io::Cursor::new(text.as_bytes().to_vec()), stream, None);
+        output.read(
+            std::io::Cursor::new(text.as_bytes().to_vec()),
+            stream,
+            &output.file,
+        );
     }
 
     tilo_test_env::scenario! {
@@ -481,9 +517,30 @@ mod tests {
             for _ in 0..5000 {
                 // The bucket refilled between each, as lines over time are.
                 bucket.tokens = BURST_LINES;
-                app.keep("stdout", b"", false, None, &mut bucket);
+                app.keep("stdout", b"", false, &Mutex::new(None), &mut bucket);
             }
             assert_eq!(app.relayed.load(Ordering::Relaxed), RELAY_LINES_MAX);
         }
+    }
+
+    /// A spare is launched for no app and bound later: it takes that app's name and file.
+    #[test]
+    fn a_bound_spares_output_takes_the_apps_name_file_and_allowance() {
+        let dir = std::env::temp_dir().join(format!("tilo-relabel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory for the files");
+        let kept = dir.join("so.tilo.shortcuts.log");
+        std::fs::write(&kept, "before\n").expect("what the app said before");
+        let file = std::fs::File::create(dir.join("tilolang-window.log")).expect("its file");
+        let app = Arc::new(AppOutput::new("tilolang-window".to_owned(), Some(file)));
+        app.relayed.store(RELAY_LINES_MAX, Ordering::Relaxed);
+        app.relabel_in("so.tilo.shortcuts", Some(&dir));
+        assert_eq!(app.app(), "so.tilo.shortcuts", "the bound app's name");
+        assert_eq!(app.relayed.load(Ordering::Relaxed), 0, "a whole allowance");
+        assert_eq!(
+            std::fs::read_to_string(&kept).expect("the app's file"),
+            "before\n",
+            "the app's file keeps what it held: it is opened to append"
+        );
+        std::fs::remove_dir_all(&dir).expect("the files are let go");
     }
 }

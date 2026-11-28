@@ -73,6 +73,8 @@ struct SpareWindow {
     link: OwnedFd,
     /// Its Wayland connection, which the session binds to the app with it.
     connection: tilo_compositor::SpareConnection,
+    /// What it keeps of the process's output, which takes the bound app's name and file.
+    output: std::sync::Arc<tilo_app_launch::output::AppOutput>,
 }
 
 impl SpareWindow {
@@ -291,6 +293,7 @@ impl Apps {
             pid: started.pid,
             link,
             connection,
+            output: started.output,
         })
     }
 
@@ -499,6 +502,8 @@ impl Apps {
             self.launch_never_started(ticket, "the window was already bound to an app");
             return Err("the spare window was bound already".to_owned());
         }
+        // What the process says from here on is the app's: its name, its file, its allowance.
+        spare.output.relabel(app);
         // Written down before the spare reaches a service as the app's window.
         let launches = self.state.borrow().launches.clone();
         if let Some(launches) = &launches {

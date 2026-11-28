@@ -157,10 +157,12 @@ pub struct Event {
 }
 
 /// A launched app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Started {
     pub id: u64,
     pub pid: u32,
+    /// What the launch keeps of its output: a spare's takes the app's name when it is bound.
+    pub output: Arc<crate::output::AppOutput>,
 }
 
 /// Why an app did not start.
@@ -591,6 +593,7 @@ impl Spawner {
         let started = Started {
             id,
             pid: child.id(),
+            output: Arc::clone(&output),
         };
         // Taken before the watcher can reap the child, so it names this
         // process and no later one with its pid.
@@ -1596,12 +1599,16 @@ impl App {
 /// The file an app's own diagnostics go to when the session's shell names a directory for them
 /// (`TILO_APP_STDERR_DIR`): a headless acceptance reads them there, and the log keeps them too.
 fn diagnostics_file(planned: &Planned) -> Option<std::fs::File> {
-    let dir = std::env::var_os("TILO_APP_STDERR_DIR")?;
+    let dir = std::env::var_os(crate::output::STDERR_DIR_ENV)?;
     let path = std::path::Path::new(&dir).join(format!("{}.log", planned.app));
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::File::create(&path).ok()
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&path)
+        .ok()
 }
 
 /// Tell the app `command` starts to write its startup timeline, when this session measures its
