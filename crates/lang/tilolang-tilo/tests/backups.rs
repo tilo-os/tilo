@@ -11,8 +11,8 @@ fn me() -> Actor {
     Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
 }
 
-/// Each step of a retention count says which class it changed and the count it left, read
-/// from the policy as the change left it, with the class by its label in the reader's language.
+/// Each step of a retention count says, in the reader's language, how many snapshots of that
+/// class the policy now keeps, read from the policy as the change left it, one in the singular.
 #[test]
 fn history_says_how_many_snapshots_of_each_class_a_change_keeps() {
     let app = Pane::install_with_ids(
@@ -24,23 +24,29 @@ fn history_says_how_many_snapshots_of_each_class_a_change_keeps() {
     for (action, which) in [
         ("keep_more", "hourly"),
         ("keep_fewer", "daily"),
-        ("keep_more", "weekly"),
+        ("keep_fewer", "weekly"),
+        ("keep_fewer", "weekly"),
+        ("keep_fewer", "weekly"),
         ("keep_fewer", "monthly"),
     ] {
         app.call(action, vec![app.root_value(), Value::text(which)]);
     }
     let german = include_str!("../../../../apps/tl/backups/locales/de-DE.ftl");
     let english = [
-        ("Changed Hourly of Policy", "to 25"),
-        ("Changed Daily of Policy", "to 6"),
-        ("Changed Weekly of Policy", "to 5"),
-        ("Changed Monthly of Policy", "to 11"),
+        "Now keeps 25 hourly snapshots “Policy”",
+        "Now keeps 6 daily snapshots “Policy”",
+        "Now keeps 3 weekly snapshots “Policy”",
+        "Now keeps 2 weekly snapshots “Policy”",
+        "Now keeps one weekly snapshot “Policy”",
+        "Now keeps 11 monthly snapshots “Policy”",
     ];
     let in_german = [
-        ("Stündlich von Aufbewahrung", "auf 25 geändert"),
-        ("Täglich von Aufbewahrung", "auf 6 geändert"),
-        ("Wöchentlich von Aufbewahrung", "auf 5 geändert"),
-        ("Monatlich von Aufbewahrung", "auf 11 geändert"),
+        "Behält jetzt 25 stündliche Momentaufnahmen: „Aufbewahrung“",
+        "Behält jetzt 6 tägliche Momentaufnahmen: „Aufbewahrung“",
+        "Behält jetzt 3 wöchentliche Momentaufnahmen: „Aufbewahrung“",
+        "Behält jetzt 2 wöchentliche Momentaufnahmen: „Aufbewahrung“",
+        "Behält jetzt eine wöchentliche Momentaufnahme: „Aufbewahrung“",
+        "Behält jetzt 11 monatliche Momentaufnahmen: „Aufbewahrung“",
     ];
     let policy = match app.host.runtime().read(app.root(), "policy").unwrap() {
         Value::Ref(policy) => (*policy.target).clone(),
@@ -49,12 +55,6 @@ fn history_says_how_many_snapshots_of_each_class_a_change_keeps() {
     for (locale, words, wanted) in [("en-US", "", english), ("de-DE", german, in_german)] {
         let mut said = app.history(&policy, locale, words);
         let said = said.split_off(said.len().saturating_sub(wanted.len()));
-        assert_eq!(said.len(), wanted.len(), "{said:?}");
-        for (said, (class, count)) in said.iter().zip(wanted) {
-            assert!(
-                said.starts_with(class) && said.ends_with(count),
-                "{class:?} … {count:?}: {said:?}"
-            );
-        }
+        assert_eq!(said, wanted, "{locale}");
     }
 }

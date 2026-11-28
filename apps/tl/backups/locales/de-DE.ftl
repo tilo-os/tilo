@@ -77,18 +77,34 @@ d-sikyuvd6 = Eingeklappt
 
 d-wzd6czrl = Aufbewahrung
     .noun = { $count ->
-        [one] policy
-       *[other] policies
+        [one] Aufbewahrungsregel
+       *[other] Aufbewahrungsregeln
     }
 
 d-cyugw7lh = Stündlich
     .doc = Behaltene Stände je Klasse.
+    .changed = behält jetzt { $new ->
+        [one] eine stündliche Momentaufnahme
+       *[other] { $new } stündliche Momentaufnahmen
+    }
 
 d-avot6p6r = Täglich
+    .changed = behält jetzt { $new ->
+        [one] eine tägliche Momentaufnahme
+       *[other] { $new } tägliche Momentaufnahmen
+    }
 
 d-ywba2jzd = Wöchentlich
+    .changed = behält jetzt { $new ->
+        [one] eine wöchentliche Momentaufnahme
+       *[other] { $new } wöchentliche Momentaufnahmen
+    }
 
 d-3miz6dsu = Monatlich
+    .changed = behält jetzt { $new ->
+        [one] eine monatliche Momentaufnahme
+       *[other] { $new } monatliche Momentaufnahmen
+    }
 
 d-wzd6czrl-filter-hourly = Stündlich
 

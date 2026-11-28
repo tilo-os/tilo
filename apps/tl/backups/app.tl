@@ -105,10 +105,10 @@ type Snapshot (title: label, untitled: "Snapshot") {
 
 type Policy {
     /// Snapshots kept of each class.
-    hourly: Int = 24
-    daily: Int = 7
-    weekly: Int = 4
-    monthly: Int = 12
+    hourly: Int (changed: "now keeps {after} hourly snapshots", changed_one: "now keeps one hourly snapshot") = 24
+    daily: Int (changed: "now keeps {after} daily snapshots", changed_one: "now keeps one daily snapshot") = 7
+    weekly: Int (changed: "now keeps {after} weekly snapshots", changed_one: "now keeps one weekly snapshot") = 4
+    monthly: Int (changed: "now keeps {after} monthly snapshots", changed_one: "now keeps one monthly snapshot") = 12
 }
 
 /// The workspace's Backups app: the folder this device protects, where its snapshots go, the
