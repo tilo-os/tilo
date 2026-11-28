@@ -15,74 +15,78 @@ view phone() {
     state listing: Bool = false
     state ticket: Text = ""
     let mine = device.devices
-    page(full) {
-        stack(gap: .section) {
-            if not mine.signed_in {
-                ui.Text("Sign in to Tilo", role: .title)
-                ui.Text(
-                    "On a device that has your identity, run tilo device add and type the code it prints here. If this is your first device, start new.",
-                    role: .caption,
-                    secondary: true,
-                )
-                if mine.refused != "" {
-                    ui.Banner("Not signed in", message: mine.refused, kind: .error)
-                }
-                ui.TextInput(bind: ticket, placeholder: "tilo1…") {
-                    on submit: device.log_in(device.devices, ticket: ticket)
-                }
-                row(gap: .related, align: .center) {
-                    ui.Button("Sign in", icon: .log_in, role: .primary) {
-                        on press: device.log_in(device.devices, ticket: ticket)
-                    }
-                    ui.Button("Start new", icon: .plus, role: .plain) {
-                        on press: device.found(device.devices)
-                    }
-                }
-            } else if listing or not mine.picked {
-                if mine.held_back != "" {
-                    ui.Banner(
-                        "Your workspace didn't let this phone in",
-                        message: mine.held_back,
-                        kind: .error,
+    page(full, fill) {
+        // The page takes the phone's height, and what it lists scrolls inside it: a
+        // workspace's apps are more than a screen holds.
+        scroll(axis: .vertical, fill) {
+            stack(gap: .section) {
+                if not mine.signed_in {
+                    ui.Text("Sign in to Tilo", role: .title)
+                    ui.Text(
+                        "On a device that has your identity, run tilo device add and type the code it prints here. If this is your first device, start new.",
+                        role: .caption,
+                        secondary: true,
                     )
-                } else if mine.waiting {
-                    ui.Banner("Waiting for your workspace…", kind: .info)
-                }
-                ui.Text("Workspaces", role: .title)
-                if mine.workspaces.is_empty() {
-                    ui.EmptyState("No workspaces here yet", icon: .layers, inline: true)
-                }
-                for w in mine.workspaces.sort_by(w -> w.name) {
-                    ui.ListRow(w.name, icon: .layers) {
-                        on activate: session
-                            .switch_workspace(workspace: w.key)
-                            .then(set(listing, false))
+                    if mine.refused != "" {
+                        ui.Banner("Not signed in", message: mine.refused, kind: .error)
                     }
-                }
-            } else {
-                row(gap: .related, align: .center) {
-                    ui.Button("Back", icon: .arrow_left, role: .plain, size: .small) {
-                        on press: set(listing, true)
+                    ui.TextInput(bind: ticket, placeholder: "tilo1…") {
+                        on submit: device.log_in(device.devices, ticket: ticket)
                     }
-                    if let w = mine.workspaces.find(w -> w.key == mine.workspace) {
-                        ui.Text(w.name, role: .title)
+                    row(gap: .related, align: .center) {
+                        ui.Button("Sign in", icon: .log_in, role: .primary) {
+                            on press: device.log_in(device.devices, ticket: ticket)
+                        }
+                        ui.Button("Start new", icon: .plus, role: .plain) {
+                            on press: device.found(device.devices)
+                        }
                     }
-                    spacer
-                }
-                ui.Section("Apps") {
-                    if device.apps.refused != "" {
+                } else if listing or not mine.picked {
+                    if mine.held_back != "" {
                         ui.Banner(
-                            "Apps can't run on this phone",
-                            message: device.apps.refused,
+                            "Your workspace didn't let this phone in",
+                            message: mine.held_back,
                             kind: .error,
                         )
+                    } else if mine.waiting {
+                        ui.Banner("Waiting for your workspace…", kind: .info)
                     }
-                    if device.apps.installed.is_empty() {
-                        ui.EmptyState("No apps yet", icon: .app_window, inline: true)
+                    ui.Text("Workspaces", role: .title)
+                    if mine.workspaces.is_empty() {
+                        ui.EmptyState("No workspaces here yet", icon: .layers, inline: true)
                     }
-                    for a in device.apps.installed.sort_by(a -> a.name) {
-                        ui.ListRow(a.name, secondary: a.pending ?? a.key, icon: a.icon) {
-                            on activate: session.open_app(app: a.key)
+                    for w in mine.workspaces.sort_by(w -> w.name) {
+                        ui.ListRow(w.name, icon: .layers) {
+                            on activate: session
+                                .switch_workspace(workspace: w.key)
+                                .then(set(listing, false))
+                        }
+                    }
+                } else {
+                    row(gap: .related, align: .center) {
+                        ui.Button("Back", icon: .arrow_left, role: .plain, size: .small) {
+                            on press: set(listing, true)
+                        }
+                        if let w = mine.workspaces.find(w -> w.key == mine.workspace) {
+                            ui.Text(w.name, role: .title)
+                        }
+                        spacer
+                    }
+                    ui.Section("Apps") {
+                        if device.apps.refused != "" {
+                            ui.Banner(
+                                "Apps can't run on this phone",
+                                message: device.apps.refused,
+                                kind: .error,
+                            )
+                        }
+                        if device.apps.installed.is_empty() {
+                            ui.EmptyState("No apps yet", icon: .app_window, inline: true)
+                        }
+                        for a in device.apps.installed.sort_by(a -> a.name) {
+                            ui.ListRow(a.name, secondary: a.pending ?? a.key, icon: a.icon) {
+                                on activate: session.open_app(app: a.key)
+                            }
                         }
                     }
                 }
