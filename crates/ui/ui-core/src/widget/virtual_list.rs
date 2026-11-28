@@ -320,6 +320,9 @@ pub struct VirtualRows {
     row_presence: Option<RowPresence>,
     tooltips_suppressed: bool,
     delegate_selection: bool,
+    /// Each row draws its own focus ring, around the selection it draws itself: the list draws
+    /// none of its own around the row's whole box, which would be a second outline beside it.
+    rows_paint_focus: bool,
     viewport: SparseVirtualViewport<ListKey>,
     mounted: Vec<MountedRow<ListKey>>,
     /// Rows let go of whose nodes the retained layout still holds: they keep its walk's
@@ -540,6 +543,7 @@ impl VirtualRows {
             row_presence: None,
             tooltips_suppressed: false,
             delegate_selection: false,
+            rows_paint_focus: false,
             viewport,
             mounted: Vec::new(),
             letting_go: Vec::new(),
@@ -1020,6 +1024,13 @@ impl VirtualRows {
 
     pub fn set_on_selected(&mut self, callback: impl FnMut(&[ListKey]) + 'static) {
         self.on_selected = Some(Box::new(callback));
+    }
+
+    /// Each row draws its own focus ring where it draws its selection: the list draws none.
+    #[must_use]
+    pub const fn rows_paint_focus(mut self) -> Self {
+        self.rows_paint_focus = true;
+        self
     }
 
     #[must_use]

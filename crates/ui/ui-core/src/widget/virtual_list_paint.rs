@@ -188,7 +188,10 @@ impl VirtualRows {
                     selection.join(),
                 );
             }
-            if self.is_focused && self.focused_key.as_ref() == Some(&row.key) {
+            if self.is_focused
+                && !self.rows_paint_focus
+                && self.focused_key.as_ref() == Some(&row.key)
+            {
                 let radius = f64::from(theme.tokens.radii.item);
                 tilo_ui_controls::widget::paint_focus_ring(
                     scene,

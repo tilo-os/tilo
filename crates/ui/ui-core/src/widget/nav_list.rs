@@ -797,6 +797,7 @@ impl NavList {
         .filling()
         .flush()
         .overlay_scrollbar()
+        .rows_paint_focus()
         .selection_follows_focus()
         .with_semantic_key(Clone::clone)
         .on_select(move |key, _| select_shared.borrow_mut().choose(&key))

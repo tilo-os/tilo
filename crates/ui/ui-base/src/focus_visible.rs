@@ -13,7 +13,31 @@ thread_local! {
 /// Note `event`: a key press makes focus visible, a pointer press or a touch hides it.
 pub fn note(event: &WindowEvent) {
     let pointer = match event {
-        WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => false,
+        // A key the window was handed as it took the keyboard (one held while the person switched
+        // to it, or took a screenshot) and a modifier pressed alone move no focus: neither is the
+        // person moving through the window by keyboard.
+        WindowEvent::KeyboardInput {
+            event,
+            is_synthetic,
+            ..
+        } if event.state == ElementState::Pressed
+            && !is_synthetic
+            && !matches!(
+                event.logical_key,
+                winit::keyboard::Key::Named(
+                    winit::keyboard::NamedKey::Shift
+                        | winit::keyboard::NamedKey::Control
+                        | winit::keyboard::NamedKey::Alt
+                        | winit::keyboard::NamedKey::AltGraph
+                        | winit::keyboard::NamedKey::Super
+                        | winit::keyboard::NamedKey::Meta
+                        | winit::keyboard::NamedKey::Hyper
+                        | winit::keyboard::NamedKey::PrintScreen
+                )
+            ) =>
+        {
+            false
+        }
         WindowEvent::MouseInput {
             state: ElementState::Pressed,
             ..
@@ -50,6 +74,20 @@ mod tests {
             ),
         ));
         assert!(!shown(), "a key coming up is not a key press");
+        for alone in [
+            winit::keyboard::NamedKey::Shift,
+            winit::keyboard::NamedKey::Super,
+            winit::keyboard::NamedKey::Alt,
+        ] {
+            note(&crate::synthetic_input::keyboard_input(
+                crate::synthetic_input::key_event(
+                    winit::keyboard::Key::Named(alone),
+                    None,
+                    ElementState::Pressed,
+                ),
+            ));
+            assert!(!shown(), "{alone:?} pressed alone moves no focus");
+        }
         note(&crate::synthetic_input::keyboard_input(
             crate::synthetic_input::key_event(
                 winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab),

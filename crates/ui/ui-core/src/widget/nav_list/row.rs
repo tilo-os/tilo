@@ -405,6 +405,8 @@ impl NavRow {
         }
         let icons: Vec<Icon> = paint.actions.iter().map(|(icon, _)| *icon).collect();
         let focused = paint.focused.as_deref() == Some(self.row.key.as_str());
+        // The row holding the keyboard rings the selection it draws, never the row's whole box.
+        face = face.focused(focused);
         if *actions
             && !paint.rail
             && !paint.dragging
@@ -447,7 +449,9 @@ impl NavRow {
         };
         let title = if self.renaming(paint) { "" } else { title };
         let pointer = paint.pointer_on(&self.row.key);
-        let mut face = NavSectionFace::new(self.rect, title).hovered(pointer.is_some());
+        let mut face = NavSectionFace::new(self.rect, title)
+            .hovered(pointer.is_some())
+            .focused(paint.focused.as_deref() == Some(self.row.key.as_str()));
         if *collapsible {
             face = face.collapsible(*open);
         }

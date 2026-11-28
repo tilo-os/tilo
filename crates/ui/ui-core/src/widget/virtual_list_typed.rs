@@ -424,6 +424,7 @@ impl<M: ListModel + 'static> VirtualList<M> {
         filling();
         fitting_rows();
         multi_select(enabled: bool);
+        rows_paint_focus();
         selection_follows_focus();
         reading();
         with_accessible_name(name: impl Into<String>);
