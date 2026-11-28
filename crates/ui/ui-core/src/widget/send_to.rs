@@ -20,9 +20,9 @@ use vello::kurbo::{Affine, Point, Rect, RoundedRect, Vec2};
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::floating_surface::{Recipient, RecipientKind};
 use crate::shared_selection::{SendToRequest, SharedSelection};
 use crate::widget::floating_surface as panel;
+use tilo_actions::send_to::{Recipient, RecipientKind};
 use tilo_ui_base::motion::Appearing;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::platform::PlatformConventions;

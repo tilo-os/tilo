@@ -13,7 +13,7 @@ use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::{arriving::Arrival, arriving::ArrivalClock, arriving::Source, arriving::Step};
 
 use crate::time::Instant;
-use crate::{widget::ArrivalFace, widget::Showing};
+use crate::{widget::ArrivalFace, widget::Showing, widget::SkeletonFace};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::{widget::Element, widget::SkeletonShape, widget::TaffyTreeExt, widget::Widget};
@@ -84,7 +84,12 @@ impl<K: Clone + Eq + Hash> ArrivingRows<K> {
     }
 
     #[must_use]
-    pub fn face(&self, key: &K, shape: SkeletonShape, now: Instant) -> Option<ArrivalFace> {
+    pub fn face(
+        &self,
+        key: &K,
+        shape: SkeletonShape,
+        now: Instant,
+    ) -> Option<ArrivalFace<SkeletonFace>> {
         self.rows.face(*self.slots.get(key)?, shape, now)
     }
 
@@ -99,7 +104,7 @@ impl<K: Clone + Eq + Hash> ArrivingRows<K> {
         key: &K,
         shape: SkeletonShape,
         now: Instant,
-    ) -> Option<(ArrivalFace, f32)> {
+    ) -> Option<(ArrivalFace<SkeletonFace>, f32)> {
         self.rows.outgoing_face(*self.slots.get(key)?, shape, now)
     }
 
@@ -268,7 +273,12 @@ impl RowArrivals {
         stays
     }
 
-    fn face(&self, slot: usize, shape: SkeletonShape, now: Instant) -> Option<ArrivalFace> {
+    fn face(
+        &self,
+        slot: usize,
+        shape: SkeletonShape,
+        now: Instant,
+    ) -> Option<ArrivalFace<SkeletonFace>> {
         let row = self.row(slot)?;
         (row.showing == Showing::Placeholder).then(|| {
             let step = match row.clock.step(now) {
@@ -276,7 +286,7 @@ impl RowArrivals {
                 Step::Shown => row.clock.replaced_step(),
                 step => step,
             };
-            ArrivalFace::at_step(shape, step)
+            ArrivalFace::at_step(SkeletonFace::silhouette(shape), step)
         })
     }
 
@@ -299,9 +309,12 @@ impl RowArrivals {
         slot: usize,
         shape: SkeletonShape,
         now: Instant,
-    ) -> Option<(ArrivalFace, f32)> {
+    ) -> Option<(ArrivalFace<SkeletonFace>, f32)> {
         let (step, opacity) = self.fade(slot, now)?.outgoing?;
-        Some((ArrivalFace::at_step(shape, step), opacity))
+        Some((
+            ArrivalFace::at_step(SkeletonFace::silhouette(shape), step),
+            opacity,
+        ))
     }
 
     fn paint(

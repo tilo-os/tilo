@@ -959,7 +959,7 @@ impl EmojiPicker {
         let glyph = Rect::new(footer.x0, footer.y0, footer.x0 + footer.height(), footer.y1);
         if let Some(text) = announced {
             let caption = ctx.theme.text(TextRole::Caption);
-            super::reaction_strip::paint_emoji(
+            crate::widget::emoji_glyph::paint_emoji(
                 ctx,
                 glyph.inset(-2.0),
                 text,
@@ -1074,7 +1074,7 @@ impl EmojiPicker {
                             f32_of_f64(cell.width() - 4.0),
                             &caption,
                         );
-                        super::reaction_strip::paint_emoji(
+                        crate::widget::emoji_glyph::paint_emoji(
                             &mut c,
                             cell,
                             &shown,
@@ -1082,7 +1082,7 @@ impl EmojiPicker {
                             theme.text_dim,
                         );
                     } else {
-                        super::reaction_strip::paint_emoji(
+                        crate::widget::emoji_glyph::paint_emoji(
                             &mut c,
                             glyph,
                             text,
@@ -1165,7 +1165,7 @@ impl EmojiPicker {
                 );
             }
             let side = cell.height() * 0.66;
-            super::reaction_strip::paint_emoji(
+            crate::widget::emoji_glyph::paint_emoji(
                 ctx,
                 Rect::from_center_size(cell.center(), (side, side)),
                 text,

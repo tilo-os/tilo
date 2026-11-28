@@ -21,6 +21,45 @@ use tilo_ui_base::{widget::Element, widget::EventCtx, widget::Widget};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 
+/// A menu's command as an entry of a context menu.
+impl From<crate::widget::MenuItemProps> for MenuEntry {
+    fn from(mut props: crate::widget::MenuItemProps) -> Self {
+        if props.separator {
+            return MenuEntry::separator();
+        }
+        let marking = props.marks_a_state();
+        let press = props.press();
+        let entry = MenuEntry::bound(props.label, press).with_destructive(props.destructive);
+        let entry = if marking { entry.with_mark() } else { entry };
+        let entry = match props.icon {
+            Some(icon) => entry.with_icon(icon),
+            None => entry,
+        };
+        let entry = match props.checked {
+            Some(checked) => entry.with_checked(checked),
+            None => entry,
+        };
+        let entry = entry.with_enabled(!props.disabled);
+        // The app's declared key shows at the row's trailing edge, as the keyboard in use
+        // spells it.
+        let entry = match props.key {
+            Some(key) => entry.with_shortcut(key),
+            None => entry,
+        };
+        let entry = match props
+            .description
+            .filter(|description| !description.trim().is_empty())
+        {
+            Some(description) => entry.with_description(description),
+            None => entry,
+        };
+        match props.group {
+            Some(group) => entry.with_group(group),
+            None => entry,
+        }
+    }
+}
+
 /// One row of a context menu: what it shows, and what choosing it does.
 pub struct MenuEntry {
     item: MenuItem,
@@ -1231,6 +1270,10 @@ impl tilo_ui_base::widget::controls::ActionControls for ContextMenuArea {
     }
 }
 
+#[cfg(all(test, feature = "model"))]
+#[path = "context_menu_area_send_tests.rs"]
+mod send_tests;
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -1540,4 +1583,17 @@ pub mod test_support {
     }
     pub type Chosen = Rc<std::cell::RefCell<Vec<String>>>;
     pub const MENU_LABELS: [&str; 4] = ["First", "Second", "Third", "Fourth"];
+
+    /// A separator among a menu's commands stands in the context menu as a separator.
+    #[test]
+    fn a_separator_command_is_a_separator_entry() {
+        assert!(matches!(
+            MenuEntry::from(crate::widget::MenuItemProps {
+                separator: true,
+                ..crate::widget::MenuItemProps::default()
+            })
+            .item(),
+            MenuItem::Separator
+        ));
+    }
 }

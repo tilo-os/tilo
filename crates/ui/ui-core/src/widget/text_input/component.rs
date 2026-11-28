@@ -443,7 +443,10 @@ mod tests {
         let fired = queue.take();
         assert_eq!(fired.len(), 1, "the change is told: {fired:?}");
         assert_eq!(fired[0].event, "changed");
-        assert_eq!(fired[0].value, Some(crate::component_testing::text("a")));
+        assert_eq!(
+            fired[0].value,
+            Some(tilo_ui_base::component::Value::Text("a".to_owned()))
+        );
     }
 
     /// A field built as a secret masks what it holds, marks it protected, and keeps the value

@@ -405,7 +405,7 @@ fn paint_emoji(
         };
         if let Some(glyph) = emoji.emoji.get(cell) {
             let glyph_rect = rect.inset(-f64::from(theme.tokens.spacing.s1));
-            crate::widget::reaction_strip::paint_emoji(ctx, glyph_rect, glyph, &style, ink);
+            crate::widget::emoji_glyph::paint_emoji(ctx, glyph_rect, glyph, &style, ink);
         } else {
             let size = f64::from(theme.tokens.metrics.icon_md);
             draw_icon(

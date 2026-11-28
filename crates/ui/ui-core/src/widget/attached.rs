@@ -289,7 +289,7 @@ pub fn menu_entries(parts: Vec<MenuPart>) -> Vec<MenuEntry> {
     let mut entries: Vec<MenuEntry> = Vec::with_capacity(parts.len());
     for part in parts {
         match part {
-            MenuPart::Item(item) => entries.push(item.into_entry()),
+            MenuPart::Item(item) => entries.push(MenuEntry::from(item)),
             MenuPart::Separator => {
                 let after_command = entries
                     .last()

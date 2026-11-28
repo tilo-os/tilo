@@ -114,18 +114,13 @@ pub struct StripLayout {
 /// How wide `emoji` is drawn in a pill: a square for a picture or a
 /// Unicode emoji, the `:name:` text for a workspace emoji without one.
 fn emoji_width(emoji: &str, metrics: &StripMetrics, text: &mut TextRenderer) -> f64 {
-    if tilo_actions::custom_emoji_name(emoji).is_some() && custom_picture(emoji).is_none() {
+    if tilo_actions::custom_emoji_name(emoji).is_some()
+        && crate::widget::emoji_glyph::custom_picture(emoji).is_none()
+    {
         f64::from(text.measure_style(emoji, None, &metrics.count).0).ceil()
     } else {
         metrics.emoji
     }
-}
-
-/// The decoded picture of a workspace emoji, when `emoji` names one the
-/// window's workspace has and it is decoded.
-fn custom_picture(emoji: &str) -> Option<vello::peniko::ImageData> {
-    let name = tilo_actions::custom_emoji_name(emoji)?;
-    tilo_ui_base::workspace_emoji::emoji().image(name)
 }
 
 /// What the count of `count` reactions reads.
@@ -861,7 +856,13 @@ fn paint_pill(
     let ground = ctx.theme.tokens.colors.surfaces.content;
     let colors = ChipStyle::Neutral.colors(ctx.theme, ground, pill.mine, hovered);
     paint_body(ctx, pill.rect, colors.fill, colors.edge);
-    paint_emoji(ctx, pill.glyph, &pill.emoji, &metrics.count, colors.ink);
+    crate::widget::emoji_glyph::paint_emoji(
+        ctx,
+        pill.glyph,
+        &pill.emoji,
+        &metrics.count,
+        colors.ink,
+    );
     let x = pill.glyph.x1 + metrics.inner_gap;
     for (count, opacity) in counts {
         if *opacity <= 0.0 {
@@ -892,53 +893,6 @@ fn paint_add(ctx: &mut PaintCtx<'_>, rect: Rect, hovered: bool, metrics: &StripM
         Icon::SmilePlus,
         ink,
         tilo_ui_base::icons::LUCIDE_DEFAULT_STROKE_PX,
-    );
-}
-
-/// Draw `emoji` in `rect`: a workspace emoji's picture, its `:name:` in
-/// `style` and `ink` while it has none, or the Unicode emoji centred and
-/// sized to the rect.
-pub fn paint_emoji(ctx: &mut PaintCtx<'_>, rect: Rect, emoji: &str, style: &TextStyle, ink: Color) {
-    if tilo_actions::custom_emoji_name(emoji).is_some() {
-        if let Some(picture) = custom_picture(emoji) {
-            let side = rect.width().min(rect.height());
-            tilo_ui_base::image_store::paint_image_contain(
-                ctx.scene,
-                ctx.transform,
-                Rect::from_center_size(rect.center(), (side, side)),
-                &picture,
-                0.0,
-            );
-        } else {
-            let (w, h) = ctx.text.measure_style(emoji, None, style);
-            ctx.text(
-                emoji,
-                style,
-                ink,
-                Point::new(
-                    rect.center().x - f64::from(w) / 2.0,
-                    rect.center().y - f64::from(h) / 2.0,
-                ),
-                None,
-            );
-        }
-        return;
-    }
-    let size = f32_of_f64((rect.height().min(rect.width()) * 0.82).max(8.0));
-    let mut glyph = style.clone();
-    glyph.size = size;
-    glyph.line_height = size;
-    glyph.scaling = tilo_ui_base::text_render::TextScaling::Resolved;
-    let (w, h) = ctx.text.measure_style(emoji, None, &glyph);
-    ctx.text(
-        emoji,
-        &glyph,
-        ctx.theme.tokens.colors.text_primary,
-        Point::new(
-            rect.center().x - f64::from(w) / 2.0,
-            rect.center().y - f64::from(h) / 2.0,
-        ),
-        None,
     );
 }
 

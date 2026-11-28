@@ -121,6 +121,7 @@ pub mod jobs;
 /// the runner installs before the app starts.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod presence_line;
+pub mod window_zoom;
 /// The actions the host publishes itself, named for apps to call through `ui`.
 pub use {tilo_app_id::apps, tilo_app_id::chat};
 pub mod shell;

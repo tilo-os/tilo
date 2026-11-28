@@ -16,6 +16,7 @@ use tilo_ui_base::{
 };
 
 use crate::time::Instant;
+use crate::widget::arrival_face::ArrivalFace;
 use crate::{widget::Button, widget::ModelView, widget::SkeletonFace};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
@@ -65,112 +66,6 @@ struct Reveal {
     /// Whether a failure shows its face here: the first box in its region for its read does;
     /// the others keep their reserved space.
     speaks: bool,
-}
-
-/// The placeholder steps of a read, painted in a rect: the immediate-mode counterpart of
-/// [`ArrivingView`], for a painter that draws its own rows.
-#[derive(Clone, Debug)]
-pub struct ArrivalFace {
-    shape: SkeletonShape,
-    step: Step,
-    /// How much of what it waits on has come, when that measures itself.
-    progress: Option<Progress>,
-}
-
-impl ArrivalFace {
-    /// What `clock`'s read shows at `now`, in `shape`.
-    #[must_use]
-    pub fn new(shape: SkeletonShape, clock: &ArrivalClock, now: Instant) -> Self {
-        Self::at_step(shape, clock.step(now))
-    }
-
-    /// The face of `step` itself, for the placeholder an arrival fades out.
-    #[must_use]
-    pub fn at_step(shape: SkeletonShape, step: Step) -> Self {
-        Self {
-            shape,
-            step,
-            progress: None,
-        }
-    }
-
-    /// Say how much of the data has come, when what it waits on measures itself: from the skeleton on,
-    /// a line says the amount, over a bar when the whole is known, under the skeleton.
-    #[must_use]
-    pub fn with_progress(mut self, progress: Option<Progress>) -> Self {
-        self.progress = progress;
-        self
-    }
-
-    /// The step it paints.
-    #[must_use]
-    pub fn step(&self) -> Step {
-        self.step
-    }
-
-    /// The height the content will take at `width`: the space a painter reserves for it.
-    pub fn height(&self, text: &mut TextRenderer, theme: &Theme, width: f64) -> f64 {
-        SkeletonFace::new(self.shape).height(text, theme, width)
-    }
-
-    /// How much has come, once the placeholder shows a skeleton.
-    #[must_use]
-    pub fn amount(&self) -> Option<String> {
-        if self.step != Step::Skeleton {
-            return None;
-        }
-        let progress = self.progress?;
-        let mut args = fluent::FluentArgs::new();
-        args.set("received", tilo_ui_base::format::size(progress.received));
-        let key = match progress.total.filter(|total| *total > 0) {
-            Some(total) => {
-                args.set("total", tilo_ui_base::format::size(total));
-                "arriving-received-of"
-            }
-            None => "arriving-received",
-        };
-        Some(tilo_ui_base::i18n::I18nManager::lookup(key, Some(&args)))
-    }
-
-    /// What it says, for a screen reader: how much of the data has come, or that it is loading.
-    #[must_use]
-    pub fn description(&self) -> String {
-        self.amount()
-            .unwrap_or_else(|| tilo_ui_base::i18n::I18nManager::lookup_plain("arriving-loading"))
-    }
-
-    /// Paint the step in `rect`: nothing on the ground; the skeleton, and under it how much has come,
-    /// over its bar.
-    pub fn paint(&self, ctx: &mut PaintCtx<'_>, rect: Rect) {
-        if rect.width() <= 0.0 || rect.height() <= 0.0 {
-            return;
-        }
-        if matches!(self.step, Step::Ground | Step::Shown) {
-            return;
-        }
-        let line = ctx.line_box(TextRole::Caption);
-        let gap = f64::from(ctx.theme.tokens.spacing.s1);
-        let mut top = if self.shape == SkeletonShape::Ground {
-            rect.y0
-        } else {
-            let skeleton = SkeletonFace::new(self.shape);
-            skeleton.paint(ctx, rect);
-            rect.y0 + skeleton.height(ctx.text, ctx.theme, rect.width()) + gap
-        };
-        let Some(amount) = self.amount() else {
-            return;
-        };
-        crate::widget::skeleton::paint_caption(ctx, &amount, (rect.x0, top), rect.width(), line);
-        top += line + gap;
-        if let Some(fraction) = self.progress.and_then(|progress| progress.fraction()) {
-            let height = crate::widget::ProgressBarFace::height(ctx.theme);
-            let width = rect
-                .width()
-                .min(f64::from(ctx.theme.tokens.metrics.menu_min_width));
-            let bar = Rect::new(rect.x0, top, rect.x0 + width, top + height);
-            crate::widget::ProgressBarFace::new(fraction).paint(ctx, bar);
-        }
-    }
 }
 
 /// Where a view stands and which read it stands for, for the views around it to tell whether its
@@ -804,7 +699,7 @@ impl ArrivingView {
 
     fn paint_step(&self, ctx: &mut PaintCtx<'_>, step: Step) {
         let rect = SkeletonFace::new(self.shape.get()).painted_rect(self.rect, ctx.theme);
-        ArrivalFace::at_step(self.shape.get(), step).paint(ctx, rect);
+        ArrivalFace::at_step(SkeletonFace::silhouette(self.shape.get()), step).paint(ctx, rect);
     }
 
     /// Tell the views around this one what it waits on, while its placeholder shows.
@@ -1101,7 +996,8 @@ impl Widget for ArrivingView {
             return None;
         }
         let now = crate::time::now();
-        let name = ArrivalFace::at_step(self.shape.get(), self.step(now)).description();
+        let name = ArrivalFace::at_step(SkeletonFace::silhouette(self.shape.get()), self.step(now))
+            .description();
         Some(
             AccessNode::new(Role::Generic)
                 .with_name(name)

@@ -1,6 +1,6 @@
 //! A menu's commands and the button that opens them as described components.
 
-use crate::{widget::ButtonRole, widget::MenuEntry};
+use crate::widget::ButtonRole;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::text_render::FontChoice;
 use tilo_ui_base::widget::Press;
@@ -84,7 +84,7 @@ impl MenuItemProps {
 
     /// Whether the row has nothing to run: no event, no address and no setting it edits, so it
     /// only marks a state. A row that marks a state is drawn with its check and takes no press.
-    fn marks_a_state(&self) -> bool {
+    pub fn marks_a_state(&self) -> bool {
         !self.disabled
             && self.choose.is_none()
             && self.link.as_deref().is_none_or(str::is_empty)
@@ -132,45 +132,6 @@ impl MenuItemProps {
         match props.group {
             Some(group) => item.with_group(group),
             None => item,
-        }
-    }
-
-    /// The command as an entry of a context menu.
-    #[must_use]
-    pub fn into_entry(mut self) -> MenuEntry {
-        if self.separator {
-            return MenuEntry::separator();
-        }
-        let marking = self.marks_a_state();
-        let press = self.press();
-        let props = self;
-        let entry = MenuEntry::bound(props.label, press).with_destructive(props.destructive);
-        let entry = if marking { entry.with_mark() } else { entry };
-        let entry = match props.icon {
-            Some(icon) => entry.with_icon(icon),
-            None => entry,
-        };
-        let entry = match props.checked {
-            Some(checked) => entry.with_checked(checked),
-            None => entry,
-        };
-        let entry = entry.with_enabled(!props.disabled);
-        // The app's declared key shows at the row's trailing edge, as the keyboard in use
-        // spells it.
-        let entry = match props.key {
-            Some(key) => entry.with_shortcut(key),
-            None => entry,
-        };
-        let entry = match props
-            .description
-            .filter(|description| !description.trim().is_empty())
-        {
-            Some(description) => entry.with_description(description),
-            None => entry,
-        };
-        match props.group {
-            Some(group) => entry.with_group(group),
-            None => entry,
         }
     }
 }
@@ -471,15 +432,6 @@ mod tests {
                 ..MenuItemProps::default()
             }
             .into_item(),
-            MenuItem::Separator
-        ));
-        assert!(matches!(
-            MenuItemProps {
-                separator: true,
-                ..MenuItemProps::default()
-            }
-            .into_entry()
-            .item(),
             MenuItem::Separator
         ));
     }

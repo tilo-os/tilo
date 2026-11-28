@@ -439,6 +439,7 @@ pub use {
     popover::PanelAlign, popover::Popover, popover::PopoverButton, popover::PopoverPrompt,
     popover::PopoverSide,
 };
+pub mod emoji_glyph;
 pub mod emoji_picker;
 pub use {emoji_picker::EmojiPicker, emoji_picker::PickerEvent};
 mod emoji_pane_component;
@@ -580,18 +581,19 @@ pub use {file_open::FileOpenEvent, file_open::FileOpenSurface};
 pub mod skeleton;
 pub use {
     skeleton::Skeleton, skeleton::SkeletonFace, skeleton::SkeletonForm, skeleton::SkeletonProps,
-    skeleton::skeleton_tone,
 };
 pub mod backdrop;
 pub use {backdrop::Backdrop, backdrop::BackdropProps, backdrop::Ground as BackdropGround};
 pub mod arrival_failure;
 pub use {arrival_failure::WindowFailure, arrival_failure::arrival_failure};
+pub mod arrival_face;
+pub use {arrival_face::ArrivalFace, arrival_face::skeleton_tone};
 pub mod arriving_rows;
 pub mod arriving_view;
 pub use {arriving_rows::ArrivingRows, arriving_rows::RowFade};
 pub use {
-    arriving_view::ArrivalFace, arriving_view::ArrivingView, arriving_view::ArrivingViewOf,
-    arriving_view::AwaitsContent, arriving_view::ReservedShape, arriving_view::Showing,
+    arriving_view::ArrivingView, arriving_view::ArrivingViewOf, arriving_view::AwaitsContent,
+    arriving_view::ReservedShape, arriving_view::Showing,
 };
 pub mod swapped;
 pub use swapped::Swapped;

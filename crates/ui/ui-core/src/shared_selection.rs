@@ -11,9 +11,9 @@ use serde::Deserialize;
 use tilo_actions::SelectionAnchor;
 use tilo_actions::{ActionResource, SelectionPlace};
 
-use crate::floating_surface::Recipient;
 #[cfg(feature = "model")]
 use ::collaboration::PresencePayload;
+use tilo_actions::send_to::Recipient;
 #[cfg(feature = "model")]
 use tilo_ui_base::presence::PresenceKey;
 #[cfg(feature = "model")]
@@ -406,12 +406,12 @@ fn known() -> std::sync::MutexGuard<'static, Known> {
 }
 
 /// The recipients `query` names in the session's one list
-/// ([`crate::floating_surface::recipients_matching`]); `None` until the list arrived.
+/// ([`tilo_actions::send_to::recipients_matching`]); `None` until the list arrived.
 #[must_use]
 pub fn recipients(query: &str) -> Option<Vec<Recipient>> {
     let known = known();
     let all = known.recipients.as_ref()?;
-    Some(crate::floating_surface::recipients_matching(all, query))
+    Some(tilo_actions::send_to::recipients_matching(all, query))
 }
 
 /// How many readings of the session's list arrived: rows read at an earlier count are stale.
@@ -733,29 +733,6 @@ mod tests {
         }
     }
 
-    fn right_press() -> winit::event::WindowEvent {
-        tilo_ui_base::synthetic_input::mouse_input(
-            winit::event::ElementState::Pressed,
-            winit::event::MouseButton::Right,
-        )
-    }
-
-    fn left_press() -> winit::event::WindowEvent {
-        tilo_ui_base::synthetic_input::mouse_input(
-            winit::event::ElementState::Pressed,
-            winit::event::MouseButton::Left,
-        )
-    }
-
-    fn type_into(menu: &mut dyn tilo_ui_base::widget::Widget, text: &str) {
-        for ch in text.chars() {
-            crate::testing::dispatch(
-                menu,
-                &tilo_ui_base::synthetic_input::char_key(&ch.to_string()),
-            );
-        }
-    }
-
     #[test]
     fn a_send_goes_as_the_sessions_one_send_action() {
         let _ = take_delivered();
@@ -780,76 +757,10 @@ mod tests {
         assert_eq!(arguments["attached"][0]["text"], "Notes");
     }
 
-    #[test]
-    fn a_sentence_typed_into_a_context_menu_sends_about_the_selection_it_was_opened_in() {
-        let editor = || Editor {
-            text: "late results",
-            selected: (0, 4),
-            protected: false,
-        };
-        let _ = take_send_to();
-        let mut area = crate::widget::ContextMenuArea::new(Box::new(editor()), |_| {
-            vec![crate::widget::MenuEntry::bound(
-                "Copy",
-                crate::testing::bound_press("test:menu", "copy"),
-            )]
-        });
-        set_send_host_available(false);
-        crate::widget::context_menu::note_input(&right_press());
-        assert!(area.open_at(vec2_point(), false));
-        assert_eq!(
-            area.menu().items().len(),
-            1,
-            "no shell to send from: no row to send with"
-        );
-        assert!(
-            !area.menu().takes_typing(),
-            "one row and nothing to send from: nothing typing could do"
-        );
-        set_send_host_available(true);
-        crate::widget::context_menu::note_input(&left_press());
-        assert!(area.open_at(vec2_point(), false));
-        assert!(
-            !area.menu().takes_typing(),
-            "a menu a button opened is no context menu"
-        );
-        crate::widget::context_menu::note_input(&right_press());
-        assert!(area.open_at(vec2_point(), false));
-        assert_eq!(
-            area.menu().shown_rows(),
-            &[0, 1, 2],
-            "nothing typed: the menu's own rows, a rule, and Send to…"
-        );
-        type_into(&mut area, "make this a heading");
-        assert_eq!(
-            area.menu().shown_rows(),
-            &[2],
-            "no entry answers it: only sending it"
-        );
-        crate::testing::dispatch(
-            &mut area,
-            &tilo_ui_base::synthetic_input::named_key(winit::keyboard::NamedKey::Enter),
-        );
-        let box_ = area.menu().send_to();
-        assert!(box_.is_open(), "the box carries the sentence");
-        assert_eq!(box_.text(), "make this a heading");
-        let about = box_.subjects().first().expect("the selection");
-        assert_eq!(about.anchor.excerpt.as_deref(), Some("late"));
-        assert_eq!(
-            about.anchor.place,
-            Some(SelectionPlace::range("para-3", 0, 4))
-        );
-        set_send_host_available(false);
-    }
-
     fn published() -> Vec<tilo_actions::ResourceSpec> {
         vec![tilo_actions::ResourceSpec::new(
             "doc:1", "notebook", "Notebook",
         )]
-    }
-
-    fn vec2_point() -> vello::kurbo::Point {
-        vello::kurbo::Point::new(1.0, 1.0)
     }
 
     #[test]
@@ -870,7 +781,7 @@ mod tests {
 
     #[test]
     fn a_search_reads_the_sessions_one_list() {
-        use crate::floating_surface::RecipientKind;
+        use tilo_actions::send_to::RecipientKind;
 
         set_recipients(vec![
             Recipient::found(RecipientKind::Conversation, "c_1", "Design crit")

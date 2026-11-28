@@ -166,7 +166,7 @@ impl Described for CanvasPlace {
                 .borrow()
                 .iter()
                 .cloned()
-                .map(MenuItemProps::into_entry)
+                .map(MenuEntry::from)
                 .collect()
         });
         Self {

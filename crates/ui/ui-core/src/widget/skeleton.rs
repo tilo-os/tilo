@@ -3,6 +3,9 @@
 use std::collections::HashMap;
 
 use crate::widget::RowShapeFace;
+use crate::widget::arrival_face::{
+    LAST_LINE_SHARE, Silhouette, TITLE_SHARE, TextLines, paint_bar, skeleton_tone,
+};
 
 use taffy::style_helpers::{auto, length, percent};
 use taffy::{NodeId, Size, Style, TaffyTree};
@@ -25,18 +28,6 @@ pub use component::{SkeletonForm, SkeletonProps};
 
 const PAGE_LINES: u8 = 12;
 
-/// The skeleton tone on `ground`: a derived wash that registers even on a
-/// near-black ground.
-#[must_use]
-pub fn skeleton_tone(ground: Color) -> Color {
-    tilo_ui_base::tokens::colors::composite(
-        tilo_ui_base::tokens::colors::tier_on(ground, TONE_ALPHA),
-        ground,
-    )
-}
-
-const TONE_ALPHA: u8 = 32;
-
 #[derive(Clone, Copy, Debug)]
 pub struct SkeletonFace {
     shape: SkeletonShape,
@@ -52,13 +43,7 @@ impl SkeletonFace {
     pub fn height(&self, text: &mut TextRenderer, theme: &Theme, width: f64) -> f64 {
         match self.shape {
             SkeletonShape::Ground => 0.0,
-            SkeletonShape::Text { lines } => {
-                let line = f64::from(
-                    text.measure_style("Ag", None, &theme.text(TextRole::Body))
-                        .1,
-                );
-                f64::from(lines.max(1)) * line
-            }
+            SkeletonShape::Text { lines } => TextLines::new(lines).height(text, theme, width),
             SkeletonShape::Row(row) => row.height(text, theme),
             SkeletonShape::Page => {
                 let line = f64::from(
@@ -106,20 +91,9 @@ impl SkeletonFace {
                 .measure_style("Ag", None, &theme.text(TextRole::Caption))
                 .1,
         );
-        let lines = |ctx: &mut PaintCtx<'_>, count: usize| {
-            for i in 0..count {
-                let top = rect.y0 + tilo_ui_base::num::f64_of_usize(i) * body;
-                let w = if i + 1 == count && count > 1 {
-                    rect.width() * LAST_LINE_SHARE
-                } else {
-                    rect.width()
-                };
-                paint_bar(ctx, rect.x0, top, w, body);
-            }
-        };
         match self.shape {
             SkeletonShape::Ground => {}
-            SkeletonShape::Text { lines: count } => lines(ctx, usize::from(count.max(1))),
+            SkeletonShape::Text { lines } => TextLines::new(lines).paint(ctx, rect),
             SkeletonShape::Page => {
                 #[allow(
                     clippy::cast_possible_truncation,
@@ -127,7 +101,7 @@ impl SkeletonFace {
                     reason = "a page holds a few hundred lines at most, never negative"
                 )]
                 let count = (rect.height() / body.max(1.0)).floor() as usize;
-                lines(ctx, count.max(1));
+                TextLines::paint_count(ctx, rect, count.max(1));
             }
             SkeletonShape::Row(row) => row.face().paint_skeleton(ctx, rect),
             SkeletonShape::Media(aspect) => {
@@ -178,59 +152,25 @@ impl SkeletonFace {
     }
 }
 
-const BAR_SHARE: f64 = 0.6;
-pub(crate) const LAST_LINE_SHARE: f64 = 0.6;
-pub(crate) const TITLE_SHARE: f64 = 0.7;
-
-/// A skeleton bar for a line box `line` tall at `top`, `w` wide from `x0`:
-/// the line's x-height band, not the whole box.
-pub(crate) fn paint_bar(ctx: &mut PaintCtx<'_>, x0: f64, top: f64, w: f64, line: f64) {
-    if w <= 0.0 {
-        return;
-    }
-    let theme = ctx.theme;
-    let tone = skeleton_tone(theme.tokens.colors.surfaces.content);
-    let radius = f64::from(theme.tokens.radii.detail);
-    let h = (line * BAR_SHARE).round();
-    let r = Rect::new(x0, top + (line - h) / 2.0, x0 + w, top + (line + h) / 2.0);
-    ctx.scene.fill(
-        Fill::NonZero,
-        ctx.transform,
-        tone,
-        None,
-        &RoundedRect::from_rect(r, radius),
-    );
-}
-
-/// `caption` in the caption style, dim, in the line box `line` tall at
-/// (`x0`, `top`), at most `width` wide.
-pub(crate) fn paint_caption(
-    ctx: &mut PaintCtx<'_>,
-    caption: &str,
-    (x0, top): (f64, f64),
-    width: f64,
-    line: f64,
-) {
-    let theme = ctx.theme;
-    let own = f64::from(
-        ctx.text
-            .measure_style("Ag", None, &theme.text(TextRole::Caption))
-            .1,
-    );
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "a laid-out width is far below f32::MAX"
-    )]
-    let spare = width.max(0.0) as f32;
-    ctx.text_role(
-        caption,
-        TextRole::Caption,
-        theme.tokens.colors.text_dim,
-        Point::new(x0, top + (line - own) / 2.0),
-        Some(spare),
-    );
-}
 const CHIP_WIDTH_IN_LINES: u8 = 6;
+
+impl SkeletonFace {
+    /// The silhouette `shape` draws as a read's placeholder: none on the ground.
+    #[must_use]
+    pub fn silhouette(shape: SkeletonShape) -> Option<Self> {
+        (shape != SkeletonShape::Ground).then(|| Self::new(shape))
+    }
+}
+
+impl Silhouette for SkeletonFace {
+    fn height(&self, text: &mut TextRenderer, theme: &Theme, width: f64) -> f64 {
+        SkeletonFace::height(self, text, theme, width)
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx<'_>, rect: Rect) {
+        SkeletonFace::paint(self, ctx, rect);
+    }
+}
 
 pub struct Skeleton {
     shape: SkeletonShape,

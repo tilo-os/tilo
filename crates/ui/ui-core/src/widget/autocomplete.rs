@@ -540,8 +540,8 @@ impl FloatingList<Suggestion> {
         if self.rows().is_empty() {
             let busy = self.is_busy();
             let arriving = self.arriving().map(|clock| {
-                crate::widget::ArrivalFace::new(
-                    tilo_ui_base::widget::SkeletonShape::Text { lines: 1 },
+                crate::widget::arrival_face::ArrivalFace::new(
+                    Some(crate::widget::arrival_face::TextLines::new(1)),
                     clock,
                     crate::time::now(),
                 )
@@ -2239,11 +2239,25 @@ fn a_held_modifier_carries_the_row_and_the_way_it_opens() {
     );
 }
 
+/// The event `event` of the instance `key`, as a host's queue holds it.
+#[cfg(test)]
+fn fired(
+    key: &str,
+    event: &str,
+    value: Option<tilo_ui_base::component::Value>,
+) -> tilo_ui_base::component::Fired {
+    tilo_ui_base::component::Fired {
+        key: key.to_owned(),
+        event: event.to_owned(),
+        value,
+        gesture: None,
+    }
+}
+
 /// A row pressed is a choice of the row: its value is what the bound text holds and what `accept`
 /// carries, but it was never typed, so `change` (which a launcher runs as a query) hears nothing.
 #[test]
 fn a_row_pressed_is_taken_without_reporting_its_value_as_typed() {
-    use crate::component_testing::fired;
     use crate::testing::dispatch;
     use tilo_ui_base::synthetic_input::char_key;
     use tilo_ui_base::{a11y::Action, a11y::hash_key};
@@ -2302,7 +2316,6 @@ fn a_row_pressed_is_taken_without_reporting_its_value_as_typed() {
 /// host narrows the rows to.
 #[test]
 fn a_kind_chip_reports_the_kind_it_narrows_to() {
-    use crate::component_testing::fired;
     use tilo_ui_base::{a11y::Action, a11y::hash_key};
     use tilo_ui_base::{component::Event, component::Intent, component::Value};
 
@@ -2339,7 +2352,6 @@ fn a_kind_chip_reports_the_kind_it_narrows_to() {
 /// caret, so a level or a volume is stepped where it stands.
 #[test]
 fn a_step_on_an_adjustable_row_reports_the_step_and_the_row() {
-    use crate::component_testing::fired;
     use crate::testing::dispatch;
     use tilo_ui_base::synthetic_input::named_key;
     use tilo_ui_base::{component::Event, component::Intent, component::Value};

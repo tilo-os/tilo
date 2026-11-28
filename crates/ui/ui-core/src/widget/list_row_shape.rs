@@ -6,7 +6,7 @@ use vello::peniko::Fill;
 
 use super::{ListRow, ListRowFace, RowLeading, RowMetrics, RowValue};
 use crate::widget::MediaArt;
-use crate::widget::skeleton::{LAST_LINE_SHARE, TITLE_SHARE, paint_bar};
+use crate::widget::arrival_face::{LAST_LINE_SHARE, TITLE_SHARE, paint_bar};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;

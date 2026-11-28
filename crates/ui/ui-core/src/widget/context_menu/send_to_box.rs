@@ -27,7 +27,7 @@ impl ContextMenu {
         about: Option<tilo_ui_base::shared_subject::SharedSelection>,
         anchor: Option<Rect>,
         draft: Option<&str>,
-        to: &[crate::floating_surface::Recipient],
+        to: &[tilo_actions::send_to::Recipient],
         viewport: Option<Rect>,
     ) {
         self.set_about(about);

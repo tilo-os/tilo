@@ -1864,8 +1864,11 @@ impl Widget for TileHost {
             );
         }
         if let Some(step) = self.arrival_step(tilo_ui::time::now()) {
-            let face = tilo_ui::widget::ArrivalFace::at_step(self.arrival_shape(), step)
-                .with_progress(self.arrival_progress());
+            let face = tilo_ui::widget::ArrivalFace::at_step(
+                tilo_ui::widget::SkeletonFace::silhouette(self.arrival_shape()),
+                step,
+            )
+            .with_progress(self.arrival_progress());
             let mut node = tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Group);
             let title = match &self.content {
                 TileContent::App(app) => app.app_title(),
@@ -2586,12 +2589,15 @@ impl TileHost {
     ) {
         let margin = f64::from(theme.tokens.spacing.rhythm.group);
         let page = self.rect.inset(-margin);
-        tilo_ui::widget::ArrivalFace::at_step(self.arrival_shape(), step)
-            .with_progress(self.arrival_progress())
-            .paint(
-                &mut tilo_ui_base::paint::PaintCtx::new(scene, transform, tr, theme),
-                page,
-            );
+        tilo_ui::widget::ArrivalFace::at_step(
+            tilo_ui::widget::SkeletonFace::silhouette(self.arrival_shape()),
+            step,
+        )
+        .with_progress(self.arrival_progress())
+        .paint(
+            &mut tilo_ui_base::paint::PaintCtx::new(scene, transform, tr, theme),
+            page,
+        );
     }
 
     fn arrival_shape(&self) -> tilo_ui_base::widget::SkeletonShape {

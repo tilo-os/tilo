@@ -1324,8 +1324,8 @@ impl<R: FloatingRow> FloatingList<R> {
                 area.x1 - m.pad,
                 area.center().y + line / 2.0,
             );
-            crate::widget::ArrivalFace::new(
-                tilo_ui_base::widget::SkeletonShape::Text { lines: 1 },
+            crate::widget::arrival_face::ArrivalFace::new(
+                Some(crate::widget::arrival_face::TextLines::new(1)),
                 clock,
                 tilo_ui_base::motion::frame_now(),
             )
