@@ -1290,3 +1290,45 @@ fn an_unreadable_appliance_status_is_said_in_the_readers_language() {
         );
     }
 }
+
+/// A program that cannot receive a file says so in the reader's language, with the layer's own
+/// reason beside it.
+#[test]
+fn a_programs_file_refusal_reads_in_the_readers_language() {
+    let german = tilolang::messages::module_catalogue(include_str!(
+        "../../../../apps/tl/windows/locales/de-DE.ftl"
+    ));
+    let ids = include_str!("../../../../apps/tl/windows/app.ids");
+    let mut program = reader_app();
+    program["portal_file_open_problem"] = serde_json::json!("presentation-unsupported");
+    program["portal_file_open_unavailable_reason"] =
+        serde_json::json!("the presentation has no file bridge");
+    let reading = reading(vec![program], appliance(), None, support());
+    for (locale, catalogs) in [
+        ("en-US", &[("en-US", "")][..]),
+        ("de-DE", &[("en-US", ""), ("de-DE", german.as_str())][..]),
+    ] {
+        tilo_ui_base::i18n::I18nManager::install("en-US", locale, catalogs).expect("the words");
+        let app = Pane::install_with_ids(&me(), SOURCE, ids)
+            .delegating()
+            .reading(&windows(), &reading)
+            .rooted("so.tilo.windows.Windows");
+        app.host.set_words(crate::words::Toolkit);
+        let window = shown_at(&app, "adobe-reader");
+        let wanted = if locale == "en-US" {
+            "This app's window can't receive files from this computer yet."
+        } else {
+            "Das Fenster dieser App kann noch keine Dateien von diesem Rechner empfangen."
+        };
+        assert!(
+            contains(&window, wanted),
+            "{wanted:?} in {locale}: {:?}",
+            shown(&window)
+        );
+        assert!(
+            contains(&window, "the presentation has no file bridge"),
+            "the layer's own words stay beside it in {locale}: {:?}",
+            shown(&window)
+        );
+    }
+}

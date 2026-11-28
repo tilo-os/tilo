@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use tilo_system_resources::windows_apps::{
     Access, AppStatus, Appliance, AppliancePhase, Confidence, EndedProgram, License,
     PendingInstall, PowerState, Route, SharedSession, Source, TemporaryConnection, WindowsApp,
-    WindowsApps, WindowsAppsAction, WindowsProblem, WindowsProblemCode,
+    WindowsApps, WindowsAppsAction, WindowsFileOpenProblem, WindowsProblem, WindowsProblemCode,
 };
 
 use compat_service::{RouteKind, SessionError};
@@ -464,6 +464,13 @@ fn app_of(
             .then(|| application.vm_unavailable_reason.clone())
             .flatten(),
         portal_file_open_available: portal_file_open_available.into(),
+        portal_file_open_problem: (!portal_file_open_available).then_some(
+            if application.portal_file_open_available {
+                WindowsFileOpenProblem::ApplianceUnavailable
+            } else {
+                WindowsFileOpenProblem::PresentationUnsupported
+            },
+        ),
         portal_file_open_unavailable_reason: application
             .portal_file_open_unavailable_reason
             .clone(),
@@ -503,6 +510,7 @@ fn app_of_installation(installation: &compat_service::ManagedInstallation) -> Wi
         launch_available: false.into(),
         launch_unavailable_reason: Some("This setup hasn't added an app to open yet.".to_owned()),
         portal_file_open_available: false.into(),
+        portal_file_open_problem: Some(WindowsFileOpenProblem::NotAdded),
         portal_file_open_unavailable_reason: Some(
             "This setup hasn't added an app to open yet.".to_owned(),
         ),
@@ -551,6 +559,7 @@ fn app_of_candidate(candidate: &compat_service::VmInstallCandidate) -> WindowsAp
         launch_available: false.into(),
         launch_unavailable_reason: Some("Add this app to Windows Apps first.".to_owned()),
         portal_file_open_available: false.into(),
+        portal_file_open_problem: Some(WindowsFileOpenProblem::NotAdded),
         portal_file_open_unavailable_reason: Some("Add this app to Windows Apps first.".to_owned()),
         route_override_available: false.into(),
         route_override_unavailable_reason: None,

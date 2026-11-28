@@ -748,6 +748,13 @@ view app_page(
         }
     }
     if not program.portal_file_open_available {
+        if program.portal_file_open_problem != .none {
+            ui.Text(
+                "This app's window can't receive files from this computer yet.",
+                role: .caption,
+                secondary: true,
+            )
+        }
         if let reason = program.portal_file_open_unavailable_reason {
             ui.Text(reason, role: .caption, secondary: true)
         }

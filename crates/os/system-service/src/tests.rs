@@ -2583,6 +2583,7 @@ fn adobe_reader_ready() -> tilo_system_resources::windows_apps::WindowsApps {
             launch_available: true.into(),
             launch_unavailable_reason: None,
             portal_file_open_available: false.into(),
+            portal_file_open_problem: None,
             portal_file_open_unavailable_reason: None,
             route_override_available: true.into(),
             route_override_unavailable_reason: None,

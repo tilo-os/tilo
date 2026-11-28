@@ -128,6 +128,19 @@ pub struct Access {
     pub sound: bool,
 }
 
+/// Why a program cannot receive a file from this computer, as the device names it, so every
+/// reader says it in their language instead of the layer's English words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowsFileOpenProblem {
+    /// Its window has no bridge to hand a file across.
+    PresentationUnsupported,
+    /// The appliance it runs in cannot take it now.
+    ApplianceUnavailable,
+    /// It is not one of this computer's programs yet.
+    NotAdded,
+}
+
 /// Where this computer learned that a program runs.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
@@ -201,6 +214,9 @@ pub struct WindowsApp {
     pub launch_unavailable_reason: Option<String>,
     /// Whether a document this computer chose opens in it.
     pub portal_file_open_available: Allowed,
+    /// Why it cannot, as the device names the cause.
+    #[serde(default)]
+    pub portal_file_open_problem: Option<WindowsFileOpenProblem>,
     #[serde(default)]
     pub portal_file_open_unavailable_reason: Option<String>,
     pub route_override_available: Allowed,

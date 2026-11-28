@@ -241,6 +241,7 @@ d-rytkiloj = Fenster
     .w-stop = Beenden
     .w-open-a-file-in-it = Eine Datei darin öffnen
     .w-open-in-windows = In Windows öffnen
+    .w-this-app-s-window-can-t = Das Fenster dieser App kann noch keine Dateien von diesem Rechner empfangen.
     .w-open-with = Öffnen mit
     .w-let-the-catalogue-decide = Den Katalog entscheiden lassen
     .w-what-it-may-reach = Worauf es zugreifen darf
