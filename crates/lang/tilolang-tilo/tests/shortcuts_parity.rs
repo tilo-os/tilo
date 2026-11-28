@@ -193,7 +193,7 @@ fn a_draft_starts_empty_and_is_named_once() {
         items(&ada, &root, "drafts").is_empty(),
         "a fresh workbench is empty"
     );
-    assert!(items(&ada, &root, "saved").is_empty());
+    assert!(items(&ada, &root, "shortcuts").is_empty());
 
     ada.call(APP, "new_draft", vec![Value::resource(&root)]);
     let drafts = items(&ada, &root, "drafts");
