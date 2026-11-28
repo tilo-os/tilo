@@ -683,7 +683,7 @@ fn picture_block(block: &BlockView) -> Option<BlockView> {
         return None;
     }
     let mut image = block.clone();
-    image.kind = "image".to_owned();
+    "image".clone_into(&mut image.kind);
     image.text = String::new();
     image.marks.clear();
     image.attrs.remove(TABLE_SOURCE);
@@ -908,6 +908,138 @@ mod tests {
             );
         }
         crate::convert::export(&document, &tilo_content::NoContent, "docx").expect("a Word file")
+    }
+
+    /// A document file of `ext` whose one comment has an answer under it, as the page made it.
+    fn commented_with_an_answer(ext: &str) -> Vec<u8> {
+        let mut document = tilo_doc::Document::new();
+        {
+            let mut dm = document.as_mut();
+            let first = dm.insert_block(None, "paragraph");
+            dm.splice_text(&first, 0, 0, "The plan holds. We ship on Monday.");
+            let comment = dm.insert_comment("Ada Lovelace", "2026-03-02T10:00:00Z");
+            if let Some(words) = dm.insert_comment_block(&comment, None, "paragraph") {
+                dm.splice_comment_text(&comment, &words, 0, 0, "Which Monday?");
+            }
+            dm.add_comment_mark(&first, 4, 8, &comment);
+            let reply = dm
+                .insert_comment_reply(&comment, "Grace Hopper", "2026-03-02T11:00:00Z")
+                .expect("the comment takes an answer");
+            if let Some(words) = dm.insert_comment_reply_block(&comment, &reply, None, "paragraph")
+            {
+                dm.splice_comment_reply_text(
+                    &comment,
+                    &reply,
+                    &words,
+                    0,
+                    0,
+                    "The second one: Tuesday.",
+                );
+            }
+        }
+        crate::convert::export(&document, &tilo_content::NoContent, ext).expect("a document file")
+    }
+
+    /// A comment's answer is written into a docx or an odt file as the answer it is, and read back
+    /// under the comment it answers rather than as a remark of its own.
+    #[test]
+    fn a_comments_answer_is_written_into_the_file_and_read_back_under_it() {
+        for ext in ["docx", "odt"] {
+            let bytes = commented_with_an_answer(ext);
+            let blocks = blocks_of_document(ext, &bytes).expect("the document file reads");
+            let stamp = blocks
+                .iter()
+                .flat_map(|block| block.marks.iter())
+                .find(|mark| mark.name == tilo_doc::schema::MARK_COMMENT)
+                .and_then(|mark| mark.value.as_str())
+                .and_then(comment_stamp)
+                .expect("the comment is a stamp");
+            assert_eq!(stamp.author, "Ada Lovelace", "{ext}");
+            assert_eq!(stamp.replies.len(), 1, "{ext}: {stamp:?}");
+            let answer = &stamp.replies[0];
+            assert_eq!(answer.author, "Grace Hopper", "{ext}");
+            assert_eq!(answer.date, "2026-03-02T11:00:00Z", "{ext}");
+            assert!(
+                answer
+                    .blocks
+                    .iter()
+                    .any(|block| block.text.contains("The second one")),
+                "{ext}: the answer's words travel: {answer:?}"
+            );
+            let (saved, _) = crate::convert::import(ext, &bytes).expect("the file reads");
+            assert_eq!(
+                saved.as_ref().materialize().comments.len(),
+                1,
+                "{ext}: the answer is not a comment of its own"
+            );
+        }
+    }
+
+    /// `bytes`, a Word file, with `body` put at the start of its document body: the part of a
+    /// file a colleague sends that the editor models nothing of.
+    fn with_body(bytes: &[u8], body: &str) -> Vec<u8> {
+        use std::io::{Cursor, Read as _, Write as _};
+        let mut archive =
+            zip::ZipArchive::new(Cursor::new(bytes.to_vec())).expect("a Word file is a zip");
+        let mut written = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).expect("an entry");
+            let name = entry.name().to_owned();
+            let mut held = Vec::new();
+            entry.read_to_end(&mut held).expect("the entry reads");
+            if name == "word/document.xml" {
+                let text = String::from_utf8(held).expect("XML is text");
+                let (before, rest) = text.split_at(text.find("<w:body>").expect("a body"));
+                let after = rest.strip_prefix("<w:body>").unwrap_or(rest);
+                held = format!("{before}<w:body>{body}{after}").into_bytes();
+            }
+            written
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .expect("an entry starts");
+            written.write_all(&held).expect("the entry writes");
+        }
+        written.finish().expect("a zip").into_inner()
+    }
+
+    /// A part of a Word file the editor models nothing of — a content control around a paragraph a
+    /// form fills — is kept verbatim in the page, and written back as it was when the page's words
+    /// are edited and saved into that file.
+    #[test]
+    fn a_content_control_kept_verbatim_survives_a_save_into_the_file() {
+        let control = r#"<w:sdt><w:sdtPr><w:alias w:val="Client"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Filled by a form</w:t></w:r></w:p></w:sdtContent></w:sdt>"#;
+        let original = with_body(&a_word_file_with_parts(), control);
+        let mut blocks = blocks_of_document("docx", &original).expect("the Word file reads");
+        assert!(
+            blocks.iter().any(|block| block.kind == "fidelity"
+                && block
+                    .str_attr("xml")
+                    .is_some_and(|xml| xml.contains("w:sdt"))),
+            "the content control is kept as it was written: {blocks:?}"
+        );
+        let paragraph = blocks
+            .iter_mut()
+            .find(|block| block.text.contains("We ship on Monday"))
+            .expect("the file's words are a paragraph");
+        paragraph.text = "We ship on Tuesday.".to_owned();
+
+        let written = document_into(&original, "docx", &blocks).expect("a Word file");
+        let (saved, _) = crate::convert::import("docx", &written).expect("the saved file reads");
+        let kept = saved.as_ref().materialize();
+        assert!(
+            kept.blocks.iter().any(|block| block.kind == "fidelity"
+                && block
+                    .str_attr("xml")
+                    .is_some_and(|xml| xml.contains("w:sdt"))),
+            "the content control is written back as it was: {:?}",
+            kept.blocks
+        );
+        assert!(
+            kept.blocks
+                .iter()
+                .any(|block| block.text.contains("We ship on Tuesday")),
+            "the edit is written too: {:?}",
+            kept.blocks
+        );
     }
 
     #[test]
@@ -1211,7 +1343,7 @@ mod tests {
 
     #[test]
     fn a_document_reads_as_blocks_and_writes_back_as_its_markdown() {
-        let cases: [(&str, fn()); 6] = [
+        let cases: [(&str, fn()); 8] = [
             (
                 "a document reads as the blocks an editor draws",
                 a_document_reads_as_the_blocks_an_editor_draws,
@@ -1235,6 +1367,14 @@ mod tests {
             (
                 "a save into the file does not write its comments twice",
                 a_save_into_the_file_does_not_write_its_comments_twice,
+            ),
+            (
+                "a comment's answer is written into the file and read back under it",
+                a_comments_answer_is_written_into_the_file_and_read_back_under_it,
+            ),
+            (
+                "a content control kept verbatim survives a save into the file",
+                a_content_control_kept_verbatim_survives_a_save_into_the_file,
             ),
         ];
         for (case, run) in cases {

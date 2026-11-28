@@ -50,7 +50,6 @@ view member_row(p: Member) {
         rt: Runtime,
         app: App,
         discussion: App,
-        comments: ResourceRef,
         doc: ResourceRef,
         device: Files,
     }
@@ -66,8 +65,7 @@ view member_row(p: Member) {
             workspace.load(&rt);
             let discussion = App::compile(DISCUSSION, &[workspace.meta().clone()]);
             discussion.load(&rt);
-            let comments = rt
-                .create_root("Comments")
+            rt.create_root("Comments")
                 .expect("the discussion's root is the workspace's comments");
             let app = App::compile(
                 SOURCE,
@@ -81,7 +79,6 @@ view member_row(p: Member) {
                 rt,
                 app,
                 discussion,
-                comments,
                 doc,
                 device,
             }
@@ -1455,14 +1452,19 @@ view member_row(p: Member) {
                     Value::file(chosen(&writer.device, "Note.docx", DOCX, &saved, true)),
                 ],
             );
-            let brought = writer.text("brought");
+            let view = writer.window();
+            let comments = control(&view, "ui.ToolbarButton", "Comment");
+            view.press(&comments).unwrap();
+            let view = writer.window();
+            let shown = format!("{:?}", view.tree());
             assert!(
-                brought.contains("Which Monday?"),
-                "the file's own comment lists: {brought}"
+                shown.contains("Which Monday?"),
+                "the file's own comment lists: {shown}"
             );
-            assert!(
-                !brought.contains("We ship Tuesday, not Monday."),
-                "the thread made here is not listed twice: {brought}"
+            assert_eq!(
+                shown.matches("We ship Tuesday, not Monday.").count(),
+                1,
+                "the thread made here is listed once, as its thread: {shown}"
             );
         }
     }

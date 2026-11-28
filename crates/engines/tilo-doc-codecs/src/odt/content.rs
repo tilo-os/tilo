@@ -368,12 +368,21 @@ fn advance_annotation(
             if *depth == 0 {
                 let raw = s.get(*start..end_pos).unwrap_or_default().to_string();
                 if let Some(b) = block.clone() {
-                    let (name, cid) = super::comments::import_annotation(&raw, doc);
-                    match name {
-                        Some(n) => {
-                            open_comments.insert(n, (cid, b, *idx));
+                    // An annotation answering one read before it stands under that comment,
+                    // rather than becoming a comment of its own.
+                    let answered = super::comments::annotation_reply_to(&raw).and_then(|parent| {
+                        open_comments.get(&parent).map(|(cid, _, _)| cid.clone())
+                    });
+                    if let Some(comment_id) = answered {
+                        super::comments::import_reply(&raw, doc, &comment_id);
+                    } else {
+                        let (name, cid) = super::comments::import_annotation(&raw, doc);
+                        match name {
+                            Some(n) => {
+                                open_comments.insert(n, (cid, b, *idx));
+                            }
+                            None => comment_ranges.push((b, *idx, *idx, cid)),
                         }
-                        None => comment_ranges.push((b, *idx, *idx, cid)),
                     }
                 }
                 *annotation = None;
