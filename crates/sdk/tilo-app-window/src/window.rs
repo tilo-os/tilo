@@ -322,6 +322,9 @@ pub struct AppWindow {
     /// The offsets the person's wheel or fingers asked of a scroll bound to a host's pan: the host
     /// takes them as its own to present ([`Self::take_pan_asks`]).
     pan_asks: Vec<f64>,
+    /// The empty states of [`Self::built`] that offer the window's primary action, by key, with
+    /// the key of the bar's control they press ([`crate::shell::offer_primary`]).
+    offered_presses: HashMap<String, String>,
     built: Option<UiNode>,
     /// Where the root's view changed since [`Self::built`] was drawn of it, by path (keys from its
     /// root's children down): only its patches changed it. `None` when anything else did, and the
@@ -580,6 +583,7 @@ impl AppWindow {
             page_accounts: None,
             events,
             pan_asks: Vec::new(),
+            offered_presses: HashMap::new(),
             built: None,
             patched: None,
             rows,
@@ -1773,19 +1777,24 @@ impl AppWindow {
         // that action stands instead. A window folded onto one state keeps its bar, which holds
         // that action already: the state repeats no control standing over it.
         let folded = composed.props.contains_key(NOTHING_LISTED);
+        self.offered_presses.clear();
         if !folded {
-            crate::shell::offer_primary(&mut composed, &["content"], None);
+            self.offered_presses.extend(crate::shell::offer_primary(
+                &mut composed,
+                &["content"],
+                None,
+            ));
         }
         if self.standing == SidebarPlacement::Screen {
             // The control is the state's own here, so the line under it names what it starts;
             // where the columns stand beside each other the bar's control speaks for itself, and
             // the state keeps its words alone.
             let message = crate::i18n::t("tilolang-empty-start-here");
-            crate::shell::offer_primary(
+            self.offered_presses.extend(crate::shell::offer_primary(
                 &mut composed,
                 &["sidebar", "overview"],
                 Some(message.as_str()),
-            );
+            ));
         }
         // Whether the body has anything in it: a body that holds only an empty state says nothing
         // is chosen or open, and a one-column window has nothing to show there. The column that
@@ -2347,6 +2356,20 @@ impl AppWindow {
             self.pan_asks.push(*at);
             return;
         }
+        // An empty state's offer of the window's primary action is the bar's control, which the
+        // view declared: its press is that control's, run on what the view gave it.
+        let offered = match &event {
+            UiEvent::Fire(key, name, _, _) if name == crate::shell::OFFERED => {
+                self.offered_presses.get(key).cloned()
+            }
+            _ => None,
+        };
+        let event = match (event, offered) {
+            (UiEvent::Fire(_, _, value, gesture), Some(control)) => {
+                UiEvent::Fire(control, "press".to_owned(), value, gesture)
+            }
+            (event, _) => event,
+        };
         if crate::form::in_form(&event) {
             if let Some(edit) = self.form.as_ref().and_then(|form| form.edit(&event)) {
                 self.out.push(edit);

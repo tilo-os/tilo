@@ -2485,11 +2485,16 @@ fn a_one_column_window_whose_body_holds_only_an_empty_state_opens_on_its_sidebar
         .perform_a11y_action(action, &tilo_ui_base::a11y::Action::Activate)
         .expect("the state's action presses");
     drawn_window(&mut harness).flush();
+    // It is the bar's control the view declared, pressed: the app runs the action on what the
+    // view gave it there, not an event of a state its view never drew.
+    let sent = sent(&mut app);
     assert!(
-        sent(&mut app)
-            .iter()
-            .any(|message| matches!(message, ToApp::Invoke { .. } | ToApp::Fire { .. })),
-        "the state's action reaches the app"
+        sent.iter().any(|message| match message {
+            ToApp::Invoke { address, .. } => address.action == "new",
+            ToApp::Fire { key, event, .. } => key == "shell#new" && event == "press",
+            _ => false,
+        }),
+        "the state's action presses the bar's New note: {sent:?}"
     );
     // A place chosen in the sidebar shows its page in front: the window does not take the person
     // back to the sidebar over a body that has something in it.

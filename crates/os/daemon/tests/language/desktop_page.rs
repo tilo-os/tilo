@@ -693,6 +693,41 @@ fn a_signed_act_on_an_apps_page_makes_what_it_asks() {
     });
 }
 
+/// An empty notebook's page says what starts the first note and offers New note there: pressing
+/// it makes the note in the open notebook, as the bar's New note does, and its title takes the
+/// caret.
+#[test]
+fn the_empty_notebooks_own_new_note_makes_the_first_note() {
+    host::run_with(&["notes"], |host| async move {
+        let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+        let page = Page::at(&daemon, &workspace, &browser(&host), "notes").await;
+        let shown = page
+            .until("the empty notebook's state on Notes' page", |html| {
+                html.contains("Start your first note")
+            })
+            .await;
+        let state = shown.find("Start your first note").unwrap();
+        let after = &shown[state..];
+        let control = after
+            .find("data-a=\"activate\"")
+            .unwrap_or_else(|| panic!("the state offers an action: {shown}"));
+        let open = &after[after[..control].rfind('<').unwrap()..control];
+        let id: u32 = open
+            .split("data-p=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .and_then(|number| number.parse().ok())
+            .unwrap_or_else(|| panic!("the state's action is numbered: {open}"));
+        let acted = page.act(Some((id, PageAction::Activate))).await;
+        if !acted.contains("<textarea") {
+            page.until("the new note's title to type in", |html| {
+                html.contains("<textarea")
+            })
+            .await;
+        }
+    });
+}
+
 /// The workspace's front page is its desktop with a side beside it: the window open on her
 /// computer stands there with its own page in its well, numbered as on the desktop's page, and
 /// closes from there; the side leads to search and to the apps she opens.

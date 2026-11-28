@@ -389,9 +389,12 @@ pub fn shows_nothing(shell: &UiNode) -> bool {
     !content.is_empty() && placeholder(content)
 }
 
-/// The window's primary action as its bar's control: the words it reads by and what pressing it
-/// runs.
-fn primary_action(shell: &UiNode) -> Option<(String, Event)> {
+/// The event an empty state offering the window's primary action runs it by.
+pub const OFFERED: &str = "act";
+
+/// The window's primary action as its bar's control: its key, the words it reads by and what
+/// pressing it runs.
+fn primary_action(shell: &UiNode) -> Option<(String, String, Event)> {
     ["actions", "overview_actions"]
         .into_iter()
         .flat_map(|part| part_children(shell, part))
@@ -402,7 +405,8 @@ fn primary_action(shell: &UiNode) -> Option<(String, Event)> {
                 return None;
             };
             let press = node.events.get("press")?;
-            (primary && press.invokes.is_some()).then(|| (label.clone(), press.clone()))
+            (primary && press.invokes.is_some())
+                .then(|| (node.key.clone(), label.clone(), press.clone()))
         })
 }
 
@@ -411,10 +415,20 @@ fn primary_action(shell: &UiNode) -> Option<(String, Event)> {
 /// keeps it. At a size that stands the columns beside the body the window offers the action in
 /// its bar too; a one-column window's front column has no bar control of the body's, so its
 /// state is where the way to fill it stands, with `message` naming it under the state's words.
-pub fn offer_primary(shell: &mut UiNode, columns: &[&str], message: Option<&str>) {
-    let Some((label, press)) = primary_action(shell) else {
-        return;
+///
+/// Answers each state that offers it, by key, with the key of the bar's control: a press of the
+/// state is a press of that control, which the view declared with what it runs on (the open
+/// notebook a note is made in), so the app runs it as the view gave it, wherever the window
+/// draws it.
+pub fn offer_primary(
+    shell: &mut UiNode,
+    columns: &[&str],
+    message: Option<&str>,
+) -> Vec<(String, String)> {
+    let Some((control, label, press)) = primary_action(shell) else {
+        return Vec::new();
     };
+    let mut offered = Vec::new();
     for column in columns {
         let Some(part) = shell.children.iter_mut().find(|child| {
             child.kind == PART
@@ -426,14 +440,25 @@ pub fn offer_primary(shell: &mut UiNode, columns: &[&str], message: Option<&str>
             continue;
         };
         for node in &mut part.children {
-            offer_state(node, &label, &press, message);
+            offer_state(node, &label, &press, message, &mut offered);
         }
     }
+    offered
+        .into_iter()
+        .map(|state| (state, control.clone()))
+        .collect()
 }
 
 /// Put `label`, `press` and `message` in the empty state `node` holds, where it names no action
-/// yet: the line under the state's words says what the control beside it starts.
-fn offer_state(node: &mut UiNode, label: &str, press: &Event, message: Option<&str>) {
+/// yet: the line under the state's words says what the control beside it starts. The keys of the
+/// states that offer it go in `offered`.
+fn offer_state(
+    node: &mut UiNode,
+    label: &str,
+    press: &Event,
+    message: Option<&str>,
+    offered: &mut Vec<String>,
+) {
     if node.kind == kind("EmptyState") && !node.props.contains_key("action") {
         node.props.insert("action".to_owned(), Value::text(label));
         if let Some(message) = message
@@ -442,11 +467,12 @@ fn offer_state(node: &mut UiNode, label: &str, press: &Event, message: Option<&s
             node.props
                 .insert("message".to_owned(), Value::text(message));
         }
-        node.events.insert("act".to_owned(), press.clone());
+        node.events.insert(OFFERED.to_owned(), press.clone());
+        offered.push(node.key.clone());
         return;
     }
     for child in &mut node.children {
-        offer_state(child, label, press, message);
+        offer_state(child, label, press, message, offered);
     }
 }
 
