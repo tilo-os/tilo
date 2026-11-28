@@ -16,10 +16,7 @@ use crate::wire::{
     client::{Answerer, Client, Failure, Subscription},
 };
 use crate::{ChannelContext, Invocation};
-use crate::{
-    ExportedAction, SurfaceDelta, WorkspaceControlEvent, WorkspaceControlInput, committed_document,
-    file_clipboard,
-};
+use crate::{ExportedAction, SurfaceDelta, committed_document, file_clipboard};
 
 /// Where a connection's calls hand the host descriptors, if it can.
 #[cfg(unix)]
@@ -503,7 +500,7 @@ impl RecordHandle {
             .await
             .map_err(failure)?;
         Ok(Feed(Arc::new(FeedInner {
-            channel: Arc::clone(&self.channel),
+            _channel: Arc::clone(&self.channel),
             finish: Box::new(subscription.finisher()),
             subscription: tokio::sync::Mutex::new(subscription),
         })))
@@ -693,20 +690,6 @@ impl RecordHandle {
             call,
         })
         .await
-    }
-
-    /// Open a workspace control session with `target_device`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`NotAvailable`] when the host refuses the session.
-    pub async fn open_workspace_control(
-        &self,
-        target_device: [u8; 32],
-    ) -> Result<WorkspaceControlHandle, NotAvailable> {
-        Ok(WorkspaceControlHandle(
-            self.feed(Topic::WorkspaceControl { target_device }).await?,
-        ))
     }
 
     /// Report a bounded, inert continuation projection to the local shell.
@@ -1012,7 +995,7 @@ impl RecordHandle {
 
 struct FeedInner {
     /// Keeps the channel open while its stream is read.
-    channel: Arc<Channel>,
+    _channel: Arc<Channel>,
     /// Asks the broker to end the subscription once it handed over what it holds.
     finish: Box<dyn Fn() + Send + Sync>,
     subscription: tokio::sync::Mutex<Subscription>,
@@ -1088,40 +1071,6 @@ impl InvocationStream {
                 role: invocation.role,
             }),
             other => Err(unexpected_event(&other)),
-        }
-    }
-}
-
-/// A workspace control session; it ends when its last clone is dropped.
-#[derive(Clone)]
-pub struct WorkspaceControlHandle(Feed);
-
-impl WorkspaceControlHandle {
-    /// Wait for the session's next event.
-    pub async fn read(&self) -> Result<WorkspaceControlEvent, NotAvailable> {
-        match self.0.event().await? {
-            Event::WorkspaceControl(event) => Ok(event),
-            other => Err(unexpected_event(&other)),
-        }
-    }
-
-    /// Send the controlled device one input event.
-    pub async fn send_input(&self, event: &WorkspaceControlInput) -> Result<(), NotAvailable> {
-        let subscription = self.0.0.subscription.lock().await.id();
-        match self
-            .0
-            .0
-            .channel
-            .client
-            .call(Operation::ControlInput {
-                subscription,
-                input: event.clone(),
-            })
-            .await
-            .map_err(failure)?
-        {
-            Reply::Done => Ok(()),
-            other => Err(unexpected(&other)),
         }
     }
 }

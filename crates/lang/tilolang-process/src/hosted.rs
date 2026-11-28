@@ -4082,10 +4082,6 @@ impl Hosted {
                 }
                 return false;
             }
-            CollabEvent::WorkspaceControl { .. } => {
-                self.not_ours();
-                return false;
-            }
             CollabEvent::RecordsMoved { records } => {
                 // Another window or device wrote these records: what this window read of the
                 // resources they name is read again with the rest of the frame's events, once,
@@ -4462,15 +4458,6 @@ impl Hosted {
             }
         }
         !calls.is_empty() || !jobs.is_empty()
-    }
-
-    /// Say that a task or workspace request reached an app's instance, which does not run them.
-    fn not_ours(&self) {
-        tracing::warn!(
-            app = self.spec.app,
-            instance = self.spec.instance,
-            "a task or workspace request reached an app instance, which does not run them"
-        );
     }
 
     /// What another app's api answered of a child call: the run waiting on it goes on, and the

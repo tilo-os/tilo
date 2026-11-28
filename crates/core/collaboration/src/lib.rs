@@ -447,22 +447,15 @@ pub enum CollabRequest {
     },
     /// Content this route's record references, which the app stored: the
     /// host keeps it where the record's readers are served from.
-    OfferContent {
-        hash: String,
-        bytes: Vec<u8>,
-    },
+    OfferContent { hash: String, bytes: Vec<u8> },
     /// Content this route's record references and the app lacks. Answered,
     /// from this device or the route's other devices, with
     /// [`CollabEvent::DocumentContent`].
-    WantContent {
-        hash: String,
-    },
+    WantContent { hash: String },
     /// Change this application's exported resource/action surface: the
     /// delta from what the broker holds (or, when it resets, a whole new
     /// surface). See [`SurfacePublication`].
-    PublishActionSurface {
-        delta: SurfaceDelta,
-    },
+    PublishActionSurface { delta: SurfaceDelta },
     /// App-owned CRDT state projected for same-identity continuation. The
     /// local broker authenticates the route and stores this only for shell
     /// capture; it is never a workspace action or a restore command.
@@ -476,26 +469,11 @@ pub enum CollabRequest {
     /// Answer a handoff request
     /// ([`handoff::HandoffReport`], encoded). Session-local, on the primary
     /// route; never relayed to peers.
-    ReportHandoff {
-        message: Vec<u8>,
-    },
+    ReportHandoff { message: Vec<u8> },
     /// A change to this app's entries in the system's persistent search
     /// index ([`crate::search::index_publication::IndexDelta`], encoded).
     /// Bound to the certified primary route; never relayed to peers.
-    PublishSearchIndex {
-        delta_json: Vec<u8>,
-    },
-    OpenWorkspaceControl {
-        session_id: u64,
-        target_device: [u8; 32],
-    },
-    WorkspaceControlInput {
-        session_id: u64,
-        event: runtime_collab::WorkspaceControlInput,
-    },
-    CloseWorkspaceControl {
-        session_id: u64,
-    },
+    PublishSearchIndex { delta_json: Vec<u8> },
     UpdateInvocation {
         id: u64,
         update: tilo_actions::InvocationUpdate,
@@ -528,10 +506,7 @@ pub enum CollabRequest {
     /// [`CollabEvent::ResourceCommandResult`]. The app holds no store of its own; the command is
     /// in the store's encoding (`collab_types::store::wire::Command`), which the connection
     /// carries as bytes.
-    ResourceCommand {
-        request_id: u64,
-        command: Vec<u8>,
-    },
+    ResourceCommand { request_id: u64, command: Vec<u8> },
 }
 
 impl CollabRequest {

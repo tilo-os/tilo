@@ -163,7 +163,6 @@ pub(super) async fn join_route(
                     super::super::route_keys::RouteKeys::plain(),
                 )),
             },
-            workspace_controls: std::collections::HashMap::new(),
             _record: None,
         });
     }
@@ -281,7 +280,6 @@ pub(super) async fn join_route(
             frontier,
             encryption,
         },
-        workspace_controls: std::collections::HashMap::new(),
         _record: record,
     })
 }

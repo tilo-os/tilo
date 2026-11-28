@@ -142,10 +142,6 @@ pub enum CollabEvent<C: EndpointOwnership = NoOwner> {
         request_id: u64,
         result: Result<crate::PublishedInvocationObservation, crate::LocalDocumentActionError>,
     },
-    WorkspaceControl {
-        session_id: u64,
-        event: crate::WorkspaceControlEvent,
-    },
     /// Content the record on `route` references arrived: an answer to
     /// the toolkit's `CollabRequest::WantContent`, or content another app on the record
     /// offered. The bytes are verified against `hash` before use.

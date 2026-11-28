@@ -20,10 +20,7 @@
 use collab_types::presence::Presence;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    ActionDirectoryQuery, DisplayOrigin, PublishedInvocationObservation, WorkspaceControlEvent,
-    WorkspaceControlInput, WorkspaceStatus,
-};
+use crate::{ActionDirectoryQuery, DisplayOrigin, PublishedInvocationObservation, WorkspaceStatus};
 
 #[cfg(feature = "client")]
 pub mod client;
@@ -125,12 +122,6 @@ pub enum Operation {
     /// A refusal starting with `LOCAL_DOCUMENT_REJECTED` proves it was not
     /// admitted; any other failure leaves it uncertain.
     Admit { record: Record, report: Vec<u8> },
-    /// Input for the workspace control session the subscription
-    /// `subscription` ([`Topic::WorkspaceControl`]) holds.
-    ControlInput {
-        subscription: u64,
-        input: WorkspaceControlInput,
-    },
     /// The endpoint's answer to the host's [`HostFrame::Ask`] `ask`.
     Answer {
         ask: u64,
@@ -385,9 +376,6 @@ pub enum Topic {
     /// The invocations of the app's published actions, replacing any
     /// stream it held; `stable_ids` asks for stable invocation ids.
     Invocations { stable_ids: bool },
-    /// A workspace control session with `target_device`, open while the
-    /// subscription lives; input goes in [`Operation::ControlInput`].
-    WorkspaceControl { target_device: [u8; 32] },
 }
 
 /// The host's answer to a call that succeeded.
@@ -456,7 +444,6 @@ pub enum Event {
     Context(ContextUpdate),
     /// An invocation handed to this app.
     Invocation(Invocation),
-    WorkspaceControl(WorkspaceControlEvent),
     /// A watched resource's reading changed: it as JSON, and the services'
     /// revision it was read at. `None` once no service publishes it.
     Reading {

@@ -1738,9 +1738,6 @@ impl WireConnection {
                     .map(|session| session.invocation_call(invocation, call));
                 Box::pin(async move { answer?.await.map_err(Refusal::refusal) })
             }
-            Operation::ControlInput { .. } => Box::pin(std::future::ready(Err(
-                "workspace control unsupported".to_owned(),
-            ))),
             Operation::Settings { record, call } => {
                 let answer = self
                     .channel(&record)
@@ -1836,7 +1833,6 @@ impl WireConnection {
             | Operation::Settings { .. }
             | Operation::LiveActivity { .. }
             | Operation::Admit { .. }
-            | Operation::ControlInput { .. }
             | Operation::Shell(_) => Err("answered when done".into()),
             // Both are answered by `call`, which waits for the session.
             Operation::Snapshot { .. } | Operation::Invoke { .. } => {
@@ -1900,9 +1896,6 @@ impl WireConnection {
                         let (stream, end) = session.invocation_feed(stable_ids).map_err(failed)?;
                         self.invocation_ends.borrow_mut().insert(id, end);
                         tokio::task::spawn_local(pump_pulled(stream, id, frames, Event::Invocation))
-                    }
-                    Topic::WorkspaceControl { .. } => {
-                        return Err("workspace control unsupported".to_owned());
                     }
                     Topic::Content => {
                         let feed = session.subscribe_content().map_err(failed)?;

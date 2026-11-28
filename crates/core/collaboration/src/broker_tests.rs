@@ -3694,14 +3694,10 @@ tilo_test_env::scenario! {
         let mut payload = Vec::with_capacity(5 * 1024 * 1024);
         payload.push(1);
 
-        assert!(!inbound.send_reply(CollabEvent::WorkspaceControl {
-            session_id: 1,
-            event: runtime_collab::WorkspaceControlEvent::Frame {
-                surface: 1,
-                encoded_h264: payload,
-                timestamp: 0,
-                seq: 0,
-            },
+        assert!(!inbound.send_reply(CollabEvent::DocumentContent {
+            route: RouteSpec::app("so.tilo.notes", Uuid::nil()),
+            hash: "h".to_owned(),
+            bytes: payload,
         }));
         assert!(!state.is_healthy());
         assert!(rx.try_recv().is_err());

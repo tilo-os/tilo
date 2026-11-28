@@ -3769,7 +3769,6 @@ struct SdkJoinContext<'a> {
 struct SdkRoute {
     _moderation: Option<crate::route_endpoints::Registration<super::external_moderation::Endpoint>>,
     document: DocumentRoute,
-    workspace_controls: std::collections::HashMap<u64, runtime_collab::WorkspaceControlHandle>,
     /// Reads the record's changes as it opens and each time it changed elsewhere, while the
     /// route lives; `None` on a route whose changes arrive as committed reads, or that carries
     /// no record.
@@ -5086,7 +5085,7 @@ async fn answer_beside<T: 'static>(
     reason = "the request variants share one ordered dispatch boundary onto the SDK route"
 )]
 async fn dispatch_sdk_request(
-    route: &mut SdkRoute,
+    route: &SdkRoute,
     request: CollabRequest,
     queue: &DocumentQueue,
     inbound_tx: &InboundBridge,
@@ -5166,53 +5165,6 @@ async fn dispatch_sdk_request(
                 .map_err(|error| error.to_string());
             let _ =
                 inbound_tx.send_reply(CollabEvent::ResourceCommandResult { request_id, result });
-        }
-        CollabRequest::OpenWorkspaceControl {
-            session_id,
-            target_device,
-        } => match route.channel.open_workspace_control(target_device).await {
-            Ok(handle) => {
-                let reader = handle.clone();
-                let tx = inbound_tx.clone();
-                tokio::task::spawn_local(async move {
-                    while let Ok(event) = reader.read().await {
-                        let terminal =
-                            matches!(event, runtime_collab::WorkspaceControlEvent::Closed(_));
-                        if !tx
-                            .send_durable(CollabEvent::WorkspaceControl { session_id, event })
-                            .await
-                            || terminal
-                        {
-                            break;
-                        }
-                    }
-                });
-                route.workspace_controls.insert(session_id, handle);
-            }
-            Err(error) => {
-                let _ = inbound_tx.send_reply(CollabEvent::WorkspaceControl {
-                    session_id,
-                    event: runtime_collab::WorkspaceControlEvent::Closed(
-                        runtime_collab::WorkspaceControlCloseReason::Denied(error.to_string()),
-                    ),
-                });
-            }
-        },
-        CollabRequest::WorkspaceControlInput { session_id, event } => {
-            if let Some(handle) = route.workspace_controls.get(&session_id)
-                && let Err(error) = handle.send_input(&event).await
-            {
-                let _ = inbound_tx.send_reply(CollabEvent::WorkspaceControl {
-                    session_id,
-                    event: runtime_collab::WorkspaceControlEvent::Closed(
-                        runtime_collab::WorkspaceControlCloseReason::Denied(error.to_string()),
-                    ),
-                });
-            }
-        }
-        CollabRequest::CloseWorkspaceControl { session_id } => {
-            // Dropping the session's handle ends it on the host.
-            route.workspace_controls.remove(&session_id);
         }
         CollabRequest::UpdateInvocation { id, update } => match serde_json::to_string(&update) {
             Ok(json) => {

@@ -107,9 +107,7 @@ fn request_bytes(request: &CollabRequest) -> Option<usize> {
                 meter.bytes(data)
             }
         },
-        CollabRequest::OpenWorkspaceControl { .. }
-        | CollabRequest::CloseWorkspaceControl { .. }
-        | CollabRequest::ClearContinuation => {}
+        CollabRequest::ClearContinuation => {}
         CollabRequest::RemoteAction { message, .. } => serialized_bytes(message, &mut meter),
         CollabRequest::ExternalModeration { command, .. } => serialized_bytes(command, &mut meter),
         CollabRequest::OfferContent { hash, bytes } => {
@@ -128,7 +126,6 @@ fn request_bytes(request: &CollabRequest) -> Option<usize> {
         CollabRequest::ReportHandoff { message } => {
             meter.bytes(message);
         }
-        CollabRequest::WorkspaceControlInput { event, .. } => serialized_bytes(event, &mut meter),
         CollabRequest::UpdateInvocation { update, .. } => serialized_bytes(update, &mut meter),
         CollabRequest::ReportLocalDocumentAction { report, .. } => {
             meter.string_capacity(&report.revision);
@@ -260,23 +257,6 @@ fn presence_payload_bytes(payload: &PresencePayload, meter: &mut ByteMeter) {
     }
     if let PresencePayload::Status { text, .. } = payload {
         meter.string_capacity(text);
-    }
-}
-
-fn workspace_control_event_bytes(
-    event: &runtime_collab::WorkspaceControlEvent,
-    meter: &mut ByteMeter,
-) {
-    match event {
-        runtime_collab::WorkspaceControlEvent::Frame { encoded_h264, .. } => {
-            meter.bytes(encoded_h264);
-        }
-        runtime_collab::WorkspaceControlEvent::Closed(
-            runtime_collab::WorkspaceControlCloseReason::Denied(message),
-        ) => {
-            meter.string_capacity(message);
-        }
-        _ => {}
     }
 }
 
@@ -484,10 +464,6 @@ pub(super) fn event_diagnostics(event: &CollabEvent) -> (&'static str, Option<us
                 ) => meter.string_capacity(error),
             }
             "LocalDocumentActionReported"
-        }
-        CollabEvent::WorkspaceControl { event, .. } => {
-            workspace_control_event_bytes(event, &mut meter);
-            "WorkspaceControl"
         }
         CollabEvent::DocumentContent { route, hash, bytes } => {
             meter.string_capacity(&route.app_id);

@@ -137,16 +137,11 @@ pub fn pump(relay: &mut MemoryRelay) {
                 };
                 broadcast_to_others(&mut inboxes, &peer_ids, &from, &event);
             }
-            CollabRequest::OpenWorkspaceControl { session_id, .. } => {
-                refuse_workspace_control(&mut inboxes, &from, session_id);
-            }
             CollabRequest::ReportLocalDocumentAction { request_id, .. } => {
                 refuse_local_document_action(&mut inboxes, &from, request_id);
             }
-            CollabRequest::WorkspaceControlInput { .. }
-            | CollabRequest::OfferContent { .. }
+            CollabRequest::OfferContent { .. }
             | CollabRequest::WantContent { .. }
-            | CollabRequest::CloseWorkspaceControl { .. }
             | CollabRequest::Hello { .. }
             | CollabRequest::PublishActionSurface { .. }
             | CollabRequest::ReportContinuation { .. }
@@ -166,20 +161,6 @@ pub fn pump(relay: &mut MemoryRelay) {
         }
     }
     drop(inboxes);
-}
-
-fn refuse_workspace_control(inboxes: &mut PeerInboxes, from: &str, session_id: u64) {
-    // This harness has no authenticated shell/network boundary or consent.
-    if let Some(inbox) = inboxes.get_mut(from) {
-        inbox.push_back(CollabEvent::WorkspaceControl {
-            session_id,
-            event: runtime_collab::WorkspaceControlEvent::Closed(
-                runtime_collab::WorkspaceControlCloseReason::Denied(
-                    "memory relay has no workspace-control transport".into(),
-                ),
-            ),
-        });
-    }
 }
 
 /// Answer a local document action this relay has no authority for with its refusal, to the

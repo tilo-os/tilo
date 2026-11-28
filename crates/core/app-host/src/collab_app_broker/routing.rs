@@ -146,7 +146,6 @@ impl AppBrokerState {
             | CollabEvent::Invocation { .. }
             | CollabEvent::InvocationCancellation { .. }
             | CollabEvent::LocalDocumentActionReported { .. }
-            | CollabEvent::WorkspaceControl { .. }
             | CollabEvent::ResourceCommandResult { .. }
             | CollabEvent::DocumentContent { .. }
             | CollabEvent::DocumentContentState { .. }
