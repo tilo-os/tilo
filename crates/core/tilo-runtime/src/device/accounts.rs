@@ -18,35 +18,48 @@ use super::reading::{Changes, ReadLater, Served};
 pub use tilo_workspace_records::accounts::RESOURCE as ACCOUNTS;
 
 /// The workspace's connected accounts, published to the apps this device serves, read where the
-/// workspaces keep them.
+/// workspaces keep them, each device's row saying from `online` whether it is here now: a fact of
+/// the reading, never of a record.
 #[must_use]
-pub fn published(workspaces: &Arc<crate::device::workspaces::ServiceWorkspaces>) -> Served {
+pub fn published(
+    workspaces: &Arc<crate::device::workspaces::ServiceWorkspaces>,
+    online: Option<Arc<super::online::Online>>,
+) -> Served {
     let reading = Arc::clone(workspaces);
+    let moved = online.as_ref().map_or_else(
+        || tokio::sync::watch::channel(0).0,
+        |here| here.moved.clone(),
+    );
     let read: Arc<ReadLater> = Arc::new(move |caller: Caller| {
         let reading = Arc::clone(&reading);
-        Box::pin(async move { reading.people().accounts_reading(&caller.workspace).await })
+        let online = online.as_ref().map_or_else(Vec::new, |here| {
+            here.online().iter().map(hex::encode).collect::<Vec<_>>()
+        });
+        Box::pin(async move {
+            reading
+                .people()
+                .accounts_reading(&caller.workspace, &online)
+                .await
+        })
     });
-    let (moved, changes) = tokio::sync::watch::channel(0_u64);
+    let changing = moved.clone();
+    let changes: Arc<Changes> = Arc::new(move || changing.subscribe());
     let watching = Arc::clone(workspaces);
     // On the process's runtime: the daemon publishes this before any task of its own runs.
     tilo_rt::app().spawn(async move {
         let mut writes = watching.copies().document_writes();
         loop {
             match writes.recv().await {
-                Ok(write) if accounts_record(&write) => {
-                    moved.send_modify(|moved| *moved = moved.wrapping_add(1));
-                }
-                Ok(_) => {}
+                Ok(write) if accounts_record(&write) => {}
+                Ok(_) => continue,
                 // A follower that fell behind missed writes of every record: read the accounts
                 // again rather than leave the window showing an older set.
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    moved.send_modify(|moved| *moved = moved.wrapping_add(1));
-                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             }
+            moved.send_modify(|moved| *moved = moved.wrapping_add(1));
         }
     });
-    let changes: Arc<Changes> = Arc::new(move || changes.clone());
     Served::later(ACCOUNTS, read, changes)
 }
 
@@ -73,7 +86,7 @@ mod tests {
             .await
         });
         // Outside the runtime: publishing spawns the watcher on the process's own runtime.
-        let served = published(&workspaces);
+        let served = published(&workspaces, None);
         drop(served);
         drop(runtime);
     }

@@ -20,18 +20,18 @@ use tilo_workspace_records::accounts::{
 };
 
 impl crate::PersonServices {
-    /// The accounts `workspace` keeps, as the apps this host serves read them: the same record
-    /// its members' windows change, and no secret in it. A workspace whose accounts this device
-    /// does not hold yet lists none.
-    pub async fn accounts_reading(&self, workspace: &str) -> Value {
-        reading(self, workspace).await
+    /// The accounts `workspace` keeps, as the apps this host serves read them, each device that
+    /// attaches one saying from `online` whether it is here now: the same record its members'
+    /// windows change, without a secret. A workspace that does not hold them yet lists none.
+    pub async fn accounts_reading(&self, workspace: &str, online: &[String]) -> Value {
+        reading(self, workspace, online).await
     }
 }
 
 /// The accounts `workspace` keeps, as the apps this host serves read them: the same record its
 /// members' windows change, and no secret in it. A workspace whose accounts this device does not
 /// hold yet lists none.
-async fn reading(workspaces: &Workspaces, workspace: &str) -> Value {
+async fn reading(workspaces: &Workspaces, workspace: &str, online: &[String]) -> Value {
     let held = workspaces.workspace_accounts(workspace).await.ok();
     // The device's mounts say which of its accounts are paused; a service that does not
     // answer leaves every account as its record says.
@@ -46,7 +46,7 @@ async fn reading(workspaces: &Workspaces, workspace: &str) -> Value {
         .map(|held| {
             held.all()
                 .iter()
-                .filter_map(|account| view_of(held, account, &mounts))
+                .filter_map(|account| view_of(held, account, &mounts, online))
                 .collect()
         })
         .unwrap_or_default();
@@ -118,6 +118,7 @@ fn view_of(
     held: &accounts::person::AccountList,
     account: &accounts::Account,
     mounts: &[Mount],
+    online: &[String],
 ) -> Option<View> {
     if account.type_id.as_str() == accounts::person::TILO_IDENTITY_TYPE {
         return None;
@@ -134,6 +135,7 @@ fn view_of(
         .map(|sync| AccountDevice {
             device: sync.device.clone(),
             attached: sync.attached,
+            online: online.contains(&sync.device),
             checking: sync.checking,
             health: status_of(sync.health),
             attempted_ms: sync.attempted_ms,

@@ -32,8 +32,8 @@ pub(crate) struct Online {
     person: [u8; 32],
     this: [u8; 32],
     devices: FollowedRecord,
-    /// Moves with every change of the reading: what a follower reads again.
-    moved: tokio::sync::watch::Sender<u64>,
+    /// Moves with every change of the reading and accounts record: what a follower reads again.
+    pub(crate) moved: tokio::sync::watch::Sender<u64>,
 }
 
 impl Online {
@@ -86,8 +86,16 @@ impl Online {
         Served::new(RESOURCE, read, changes)
     }
 
+    /// The accounts reading, moved with this one: whether a device is online is part of it.
+    pub(crate) fn accounts(
+        self: &Arc<Self>,
+        workspaces: &Arc<crate::device::workspaces::ServiceWorkspaces>,
+    ) -> Served {
+        super::accounts::published(workspaces, Some(Arc::clone(self)))
+    }
+
     /// The keys of the person's certified devices that are online now, this one among them.
-    fn online(&self) -> BTreeSet<[u8; 32]> {
+    pub(crate) fn online(&self) -> BTreeSet<[u8; 32]> {
         let certified: BTreeSet<[u8; 32]> = self
             .devices
             .state::<Devices>()

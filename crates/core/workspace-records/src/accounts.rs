@@ -665,6 +665,8 @@ pub struct AccountDevice {
     pub device: String,
     /// Whether it still has the account set up, so it can check it.
     pub attached: bool,
+    /// Whether it is online now, read from the person's devices online and never kept in a record.
+    pub online: bool,
     /// Whether it is checking the account now.
     pub checking: bool,
     /// How its last sync went.

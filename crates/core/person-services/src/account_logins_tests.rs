@@ -1250,7 +1250,7 @@ async fn an_editor_the_rules_ask_first_reads_mail_where_the_vault_is_and_holds_n
         PASSWORD,
         "the entry is as the owner kept it"
     );
-    let reading = owner.accounts_reading(&workspace).await;
+    let reading = owner.accounts_reading(&workspace, &[]).await;
     assert!(
         !serde_json::to_string(&reading).unwrap().contains(PASSWORD),
         "no record of the workspace holds the password"
@@ -1331,7 +1331,7 @@ async fn every_device_attaching_an_account_keeps_its_own_row_and_writes_no_other
             devices.contains(&owner_device.as_str()),
             "the owner's row is read here"
         );
-        let reading = device.accounts_reading(&workspace).await;
+        let reading = device.accounts_reading(&workspace, &[]).await;
         let account = &reading["accounts"][0];
         let rows = account["devices"].as_array().cloned().unwrap_or_default();
         assert_eq!(rows.len(), 2, "both devices' rows are read here");
@@ -1340,6 +1340,25 @@ async fn every_device_attaching_an_account_keeps_its_own_row_and_writes_no_other
                 .all(|row| row["attached"] == serde_json::json!(true)),
             "both devices still have it: {rows:?}"
         );
+        // Whether a device is online is read from the devices online now, never kept in a record.
+        let online = device
+            .accounts_reading(&workspace, std::slice::from_ref(&owner_device))
+            .await;
+        let rows = online["accounts"][0]["devices"].as_array().unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row["online"] == serde_json::json!(true)),
+            "{online}"
+        );
+        let away = device.accounts_reading(&workspace, &[]).await;
+        let rows = away["accounts"][0]["devices"].as_array().unwrap();
+        assert!(
+            rows.iter()
+                .all(|row| row["online"] == serde_json::json!(false)),
+            "{away}"
+        );
+        let now = device.workspace_accounts(&workspace).await;
+        assert!(now.is_ok_and(|now| now == held), "no record was written");
     }
 
     // The member's device no longer has the account: its row says so, the owner's stays.
@@ -1418,7 +1437,7 @@ async fn every_device_attaching_an_account_keeps_its_own_row_and_writes_no_other
         .unwrap();
     let reading = tilo_test_env::within("both devices' detaching reaches the owner", async {
         loop {
-            let reading = members.owner.accounts_reading(&workspace).await;
+            let reading = members.owner.accounts_reading(&workspace, &[]).await;
             let detached = reading["accounts"][0]["devices"]
                 .as_array()
                 .is_some_and(|rows| {

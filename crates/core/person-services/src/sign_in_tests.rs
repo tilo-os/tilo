@@ -314,7 +314,9 @@ impl account_credentials::icloud::ICloudAuth for FakeApple {
 
 /// The accounts `workspace` keeps, as its apps read them.
 async fn kept_reading(workspaces: &crate::PersonServices, workspace: &WorkspaceId) -> Value {
-    workspaces.accounts_reading(&workspace.to_string()).await
+    workspaces
+        .accounts_reading(&workspace.to_string(), &[])
+        .await
 }
 
 /// An `Apple ID`'s sign-in keeps no account until the code Apple sent is

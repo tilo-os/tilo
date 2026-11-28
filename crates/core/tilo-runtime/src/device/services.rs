@@ -4220,8 +4220,7 @@ fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
     // The workspace's connected accounts: each mail, calendar and cloud-storage account, read
     // where this device's workspace service keeps the accounts record. No secret reads back,
     // and connecting, signing in again and removing stay the action API's.
-    let accounts: Arc<dyn PublishedResources> =
-        Arc::new(super::accounts::published(parts.workspaces));
+    let accounts: Arc<dyn PublishedResources> = Arc::new(parts.online.accounts(parts.workspaces));
     // Nearby Send's offers and transfers, read by the person's shell over the shell link.
     let nearby: Arc<dyn PublishedResources> = Arc::new(parts.nearby.published());
     // The copies the person's other devices offer, read by their shell over the shell link.

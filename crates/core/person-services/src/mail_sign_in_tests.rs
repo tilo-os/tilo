@@ -525,7 +525,7 @@ async fn an_account_added_in_settings_is_kept_for_mail_and_removed_with_it() {
 async fn reading(setup: &Setup) -> Value {
     setup
         .workspaces
-        .accounts_reading(&setup.workspace.to_string())
+        .accounts_reading(&setup.workspace.to_string(), &[])
         .await
 }
 
