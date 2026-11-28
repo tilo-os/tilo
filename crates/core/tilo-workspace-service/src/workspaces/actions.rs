@@ -2024,6 +2024,7 @@ impl Workspaces {
     }
 
     /// Run `request` from `caller` and answer its output: a call whose result moves has none.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) async fn invoke(
         &self,
         workspace_id: Option<WorkspaceId>,

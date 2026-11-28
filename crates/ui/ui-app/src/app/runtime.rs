@@ -1015,6 +1015,7 @@ pub(super) struct WindowRuntime {
     pub(super) app_id: Option<String>,
     /// The instance the shell asked this window to be, when it asked a running process for
     /// it: the window's toplevel is tagged with it.
+    #[cfg(feature = "native")]
     pub(super) instance: Option<u64>,
 }
 
@@ -1034,6 +1035,7 @@ impl WindowRuntime {
             #[cfg(feature = "native")]
             shown_title: None,
             app_id: None,
+            #[cfg(feature = "native")]
             instance: crate::window_link::requested_instance(),
         }
     }
