@@ -884,6 +884,29 @@ async fn an_app_keeps_its_own_secret_renews_it_and_reads_it_back_unasked() {
         "the bridge finds it by its purpose"
     );
 
+    // Another app's find is answered nothing the bridge kept, and the app the argument names
+    // decides nothing: the tags the vault matches are the caller's, the one the connection was
+    // placed for.
+    for named in [BRIDGE, READER] {
+        let found = workspaces
+            .find_tagged((READER, &workspace), &reader, &find_of(named, "bot-token"))
+            .await
+            .expect("the reader's find is answered");
+        assert_eq!(
+            found.reference, None,
+            "the reader finds nothing of the bridge's, naming {named}"
+        );
+    }
+    let own = workspaces
+        .find_tagged((BRIDGE, &workspace), &bridge, &find_of(READER, "bot-token"))
+        .await
+        .expect("the bridge's find is answered");
+    assert_eq!(
+        own.reference,
+        Some(kept.reference.clone()),
+        "the bridge finds its own item, whatever app the argument names"
+    );
+
     // The person sees it as one item of their vault, titled for the app and the purpose.
     let mine = (&owner, &caller(&owner));
     let listed = ask(

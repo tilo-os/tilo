@@ -23238,6 +23238,7 @@ dependencies = [
  "tilo-runtime-interface",
  "tilo-runtime-portal",
  "tilo-scanner",
+ "tilo-secrets",
  "tilo-server-protocol",
  "tilo-shm",
  "tilo-socket",

@@ -9,7 +9,7 @@
 //! secrets, and the key the device holds for it. Nothing the app's tilolang code holds reaches
 //! it, and no answer of it reaches that code.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use runtime_portal::process_link::Descriptor;
@@ -47,6 +47,9 @@ pub fn keep(line: Descriptor) {
                     tracing::warn!("the daemon handed this process a second line: it is dropped");
                     return;
                 }
+                // The line is the one way this process reaches a secret: an app's store is the
+                // device's vault, read and kept over it.
+                tilo_secrets::keep_for_process(Arc::new(VaultSecrets));
                 #[cfg(feature = "app-launch")]
                 tilo_terminal::ops::shells_run_at(shells);
             }
@@ -115,6 +118,90 @@ fn ask(request: InvokeRequest) -> Result<Value, String> {
         ReceiptStatus::Cancelled { .. } => Err("The call was stopped".to_owned()),
         ReceiptStatus::Accepted => Err("Your computer's daemon did not answer".to_owned()),
     }
+}
+
+/// The device's vault as this process's secret store, over the line it was handed: a secret is
+/// kept with `vault#keep` under the purpose its key names, found again by that purpose
+/// (`vault#find`) and read back by the reference that answers (`vault#release`), so this process
+/// holds a secret no longer than the call that read it.
+struct VaultSecrets;
+
+impl tilo_secrets::SecretBackend for VaultSecrets {
+    fn protection(&self) -> tilo_secrets::Protection {
+        tilo_secrets::Protection::WorkspaceVault
+    }
+
+    fn get(
+        &self,
+        app: &str,
+        key: &str,
+    ) -> Result<Option<tilo_secrets::Secret>, tilo_secrets::SecretError> {
+        use tilo_actions::remote::{ItemRef, VAULT_FIND, VAULT_RELEASE, vault_target};
+        #[derive(serde::Deserialize)]
+        struct Found {
+            reference: Option<ItemRef>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Released {
+            secret: String,
+        }
+        let mut argument = Map::new();
+        argument.insert("app".to_owned(), Value::String(app.to_owned()));
+        argument.insert("purpose".to_owned(), Value::String(key.to_owned()));
+        let found: Found = asked(
+            call(vault_target(VAULT_FIND), argument),
+            "the item a key names",
+        )?;
+        let Some(reference) = found.reference else {
+            return Ok(None);
+        };
+        let released: Released = asked(
+            call(reference.target(VAULT_RELEASE), Map::new()),
+            "the secret the vault keeps",
+        )?;
+        Ok(Some(tilo_secrets::Secret::new(
+            released.secret.into_bytes(),
+        )))
+    }
+
+    fn put(
+        &self,
+        _app: &str,
+        key: &str,
+        value: &[u8],
+        _label: &str,
+    ) -> Result<(), tilo_secrets::SecretError> {
+        use tilo_actions::remote::{VAULT_KEEP, vault_target};
+        let value = std::str::from_utf8(value).map_err(|_| {
+            tilo_secrets::SecretError::Failed("a secret the vault keeps is text".to_owned())
+        })?;
+        let mut argument = Map::new();
+        argument.insert("purpose".to_owned(), Value::String(key.to_owned()));
+        argument.insert("value".to_owned(), Value::String(value.to_owned()));
+        let _: Value = asked(
+            call(vault_target(VAULT_KEEP), argument),
+            "the item the secret is kept as",
+        )?;
+        Ok(())
+    }
+
+    fn delete(&self, _app: &str, _key: &str) -> Result<(), tilo_secrets::SecretError> {
+        Err(tilo_secrets::SecretError::Failed(
+            "a secret the vault keeps is forgotten in Passwords, not by the app that kept it"
+                .to_owned(),
+        ))
+    }
+}
+
+/// What `answer` answered, read as `T`, or what refused it.
+fn asked<T: serde::de::DeserializeOwned>(
+    answer: Result<Value, String>,
+    what: &str,
+) -> Result<T, tilo_secrets::SecretError> {
+    let value = answer.map_err(tilo_secrets::SecretError::Failed)?;
+    serde_json::from_value(value).map_err(|error| {
+        tilo_secrets::SecretError::Failed(format!("{what} could not be read: {error}"))
+    })
 }
 
 /// The key the device holds for this process's app's own `purpose`

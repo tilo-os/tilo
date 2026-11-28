@@ -471,6 +471,14 @@ pub fn keep_in_memory_for_process() {
     PROCESS_BACKEND.get_or_init(|| Arc::new(MemoryBackend::default()));
 }
 
+/// From now on, every [`SecretStore::for_app`] in this process answers through `backend`: an
+/// app's process keeps its secrets where its device does, over the line it was handed, rather
+/// than in a store of the machine's that its sandbox does not reach. The first backend kept
+/// answers, as one process reaches one device.
+pub fn keep_for_process(backend: Arc<dyn SecretBackend>) {
+    let _ = PROCESS_BACKEND.set(backend);
+}
+
 thread_local! {
     static THREAD_BACKEND: std::cell::RefCell<Option<Arc<dyn SecretBackend>>> =
         const { std::cell::RefCell::new(None) };
