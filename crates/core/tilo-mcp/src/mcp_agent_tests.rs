@@ -1007,6 +1007,12 @@ impl tilo_workspace_records::search::Answers for Notes {
                 },
             ));
         }
+        // A row the index keeps of a note no directory lists any more: find leaves it out.
+        if let Some((_, hit)) = found.first().filter(|_| needle.contains("Groceries")) {
+            let mut gone = hit.clone();
+            (gone.resource, gone.label) = ("notes.page:gone".into(), "Groceries (old)".into());
+            found.push((0, gone));
+        }
         found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         Pending::ready(Ok(found.into_iter().map(|(_, found)| found).collect()))
     }
@@ -1515,6 +1521,13 @@ tilo_test_env::scenario! {
                 Some("notes/Notebook/Groceries  notes.page"),
                 "{text}"
             );
+            assert!(!text.contains("(old)"), "a hit no directory lists names no path: {text}");
+            // A note and the body under it share a title and are named apart.
+            let (text, _) = tool(&agent(&host), "tilo_find", json!({"query": "Todo"})).await;
+            let body = "notes/Notebook/Todo/body#append-paragraph  Todo";
+            for line in ["notes/Notebook/Todo  notes.page", body] {
+                assert!(text.lines().any(|at| at == line), "{text}");
+            }
             // A host with no search of its own is told so, never given a second
             // ranking's answers.
             let no_search = host.clone().without_search();
