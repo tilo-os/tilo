@@ -110,6 +110,32 @@ fn entry_key(app: &str, record: &str, author: &[u8; 32]) -> String {
 }
 
 /// The map `key` names under `parent`, when it is there.
+/// The verdict `doc` holds in the refusal row `row` under `entry`, when it holds one.
+///
+/// # Errors
+/// The verdict held there does not read back.
+fn refusal_in_row(
+    doc: &AutoCommit,
+    row: &str,
+    entry: &str,
+) -> Result<Option<WriteRefusal>, String> {
+    let Some(entries) =
+        map_at(doc, &ROOT, WORKSPACE_WRITE_REFUSALS_KEY).and_then(|rows| map_at(doc, &rows, row))
+    else {
+        return Ok(None);
+    };
+    let Some((Value::Scalar(value), _)) = doc.get(&entries, entry).map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let ScalarValue::Bytes(bytes) = value.as_ref() else {
+        return Ok(None);
+    };
+    postcard::from_bytes::<WriteRefusal>(bytes)
+        .map(Some)
+        .map_err(|_| "a held refusal does not read back".to_owned())
+}
+
 fn map_at(doc: &AutoCommit, parent: &ObjId, key: &str) -> Option<ObjId> {
     match doc.get(parent, key).ok()? {
         Some((Value::Object(ObjType::Map), id)) => Some(id),
@@ -319,32 +345,26 @@ impl PeerWorkspaceMut<'_> {
         now: SystemTime,
     ) -> Result<bool, String> {
         use automerge::transaction::Transactable as _;
+        let entry = entry_key(app, record, &author);
+        let row =
+            super::device_rows::person_row_key(&caller.user_public_key, &caller.device_public_key);
+        // Most writes that land were never refused: the verdict is looked for in the governance as
+        // held, and the governance is copied to be written only when there is one to forget.
+        let Some(held) = self.peer.core.workspace_doc.as_deref() else {
+            return Ok(false);
+        };
+        match refusal_in_row(held, &row, &entry)? {
+            Some(refusal) if refusal.seq <= up_to_seq => {}
+            _ => return Ok(false),
+        }
         let Some(mut candidate) = self.own_row_candidate(caller, key, now)? else {
             return Ok(false);
         };
-        let entry = entry_key(app, record, &author);
-        let Some(rows) = map_at(&candidate, &ROOT, WORKSPACE_WRITE_REFUSALS_KEY) else {
-            return Ok(false);
-        };
-        let key =
-            super::device_rows::person_row_key(&caller.user_public_key, &caller.device_public_key);
-        let Some(entries) = map_at(&candidate, &rows, &key) else {
-            return Ok(false);
-        };
-        let Some((Value::Scalar(value), _)) =
-            candidate.get(&entries, &entry).map_err(|e| e.to_string())?
+        let Some(entries) = map_at(&candidate, &ROOT, WORKSPACE_WRITE_REFUSALS_KEY)
+            .and_then(|rows| map_at(&candidate, &rows, &row))
         else {
             return Ok(false);
         };
-        let ScalarValue::Bytes(bytes) = value.as_ref() else {
-            return Ok(false);
-        };
-        let Ok(held) = postcard::from_bytes::<WriteRefusal>(bytes) else {
-            return Err("a held refusal does not read back".into());
-        };
-        if held.seq > up_to_seq {
-            return Ok(false);
-        }
         candidate
             .delete(&entries, &entry)
             .map_err(|e| e.to_string())?;
