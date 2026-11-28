@@ -126,7 +126,9 @@ fn new_job(prefix: &str) -> String {
 /// The secret the app kept under `key`, read from the store this process keeps the app's
 /// secrets in: the workspace's vault, for the app's own process.
 fn kept(key: &str) -> Result<Option<String>, String> {
-    let secret = ui::storage::secrets(APP)
+    let secret = ui::process::current()
+        .secrets
+        .store(APP)
         .get_blocking(key)
         .map_err(|error| error.to_string())?;
     Ok(secret.map(|secret| String::from_utf8_lossy(secret.expose()).into_owned()))
@@ -134,7 +136,9 @@ fn kept(key: &str) -> Result<Option<String>, String> {
 
 /// Keep `secret` under `key` in the store this process keeps the app's secrets in.
 fn keep(ask: &KeepAsk) -> Result<(), String> {
-    ui::storage::secrets(APP)
+    ui::process::current()
+        .secrets
+        .store(APP)
         .put_blocking(&ask.key, ask.secret.as_bytes(), Default::default())
         .map_err(|error| format!("The workspace's vault did not keep the password: {error}"))
 }
