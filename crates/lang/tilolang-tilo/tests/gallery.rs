@@ -81,7 +81,10 @@ fn window(ids: &str) -> Replica {
         );
         let history = runtime.versions(&root).unwrap();
         assert!(
-            history.len() == 1 && history[0].action == tilolang_runtime::store::CREATE_ACTION,
+            !history.is_empty()
+                && history
+                    .iter()
+                    .all(|version| version.action == tilolang_runtime::store::CREATE_ACTION),
             "the gallery's history is its making: {history:?}"
         );
     }

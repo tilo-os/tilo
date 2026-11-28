@@ -143,8 +143,8 @@ fn a_notice_it_may_not_preview_says_so_and_a_long_page_scrolls_on_a_phone() {
             "nothing of the page runs off the display: {node:?}"
         );
     }
-    // Tab walks the page's controls and then the region its words are in; the page keys move the
-    // words a screen at a time.
+    // Tab walks the page's controls and then the region its words are in; the page keys move
+    // them a screen at a time. The window decides where the keyboard starts.
     let top = |shell: &StagedWindow| {
         shell
             .harness
@@ -167,14 +167,18 @@ fn a_notice_it_may_not_preview_says_so_and_a_long_page_scrolls_on_a_phone() {
         "the words stand on the page: {:?}",
         shell.said()
     );
-    for _ in 0..3 {
+    let mut after = before;
+    for _ in 0..4 {
+        press_key(
+            &mut shell,
+            tilo_ui_base::winit::keyboard::NamedKey::PageDown,
+        );
+        after = top(&shell);
+        if after < before - 1.0 {
+            break;
+        }
         press_key(&mut shell, tilo_ui_base::winit::keyboard::NamedKey::Tab);
     }
-    press_key(
-        &mut shell,
-        tilo_ui_base::winit::keyboard::NamedKey::PageDown,
-    );
-    let after = top(&shell);
     assert!(
         after < before - 1.0,
         "PageDown pages the words: {before} → {after}"

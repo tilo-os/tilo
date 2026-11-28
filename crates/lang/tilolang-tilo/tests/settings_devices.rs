@@ -331,7 +331,7 @@ fn removing_a_key_asks_the_devices_resource_with_its_reason() {
     let lost = labelled(
         pane.view.tree(),
         "ui.MenuItem",
-        "Remove Ada's desktop — it was lost",
+        "Remove Ada's desktop because it was lost",
     );
     pane.view
         .fire_answering(&pane.host, &me(), &lost, "choose")
@@ -389,7 +389,7 @@ fn the_persons_card_opens_the_pane_that_takes_a_key_back() {
     let stolen = labelled(
         pane.view.tree(),
         "ui.MenuItem",
-        "Remove Ada's desktop — it was stolen",
+        "Remove Ada's desktop because it was stolen",
     );
     pane.view
         .fire_answering(&pane.host, &me(), &stolen, "choose")

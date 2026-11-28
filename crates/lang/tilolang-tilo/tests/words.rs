@@ -293,8 +293,15 @@ fn a_packages_catalogues_all_load() {
         &std::fs::read_to_string(dir.join("app.ids")).expect("the notes package's ids"),
     )
     .expect("its ids parse");
-    let compiled = tilolang::compile_package_source(&source, &ids, &[app("discussion").meta])
-        .expect("the notes package compiles");
+    // What the notes app names: the discussion it writes into and the session it reads.
+    let session = tilolang_tilo::platform::platform_packages()
+        .expect("the platform's packages read")
+        .into_iter()
+        .find(|meta| meta.app == tilolang_tilo::platform::SESSION_APP)
+        .expect("the platform publishes the session package");
+    let compiled =
+        tilolang::compile_package_source(&source, &ids, &[app("discussion").meta, session])
+            .expect("the notes package compiles");
     let mut best = std::time::Duration::MAX;
     let (mut read, mut parsed) = (best, best);
     let mut loaded = 0;

@@ -340,11 +340,28 @@ fn what_a_run_did_stays_unseen_until_the_person_reviews_edits_or_marks_it() {
             .iter()
             .all(|version| version.who == Some(helper())),
     );
-    // Another device of hers reads the same versions of the workspace and marks what she saw
+    // Another device of hers reads every version the workspace holds that the agent made
     // there, as the runtime hands the host's marks to it.
     let (other, _) = Replica::new("ada", ada.doc.fork(), TASKS_SET);
     let elsewhere = other.host.runtime();
-    assert_eq!(elsewhere.unseen(&me, &made).unwrap().len(), 2);
+    let changes = |versions: Vec<Version>| -> Vec<String> {
+        versions.into_iter().map(|version| version.change).collect()
+    };
+    let agent_made = changes(
+        other
+            .host
+            .store()
+            .versions(&made)
+            .unwrap()
+            .into_iter()
+            .filter(|version| version.who == Some(helper()))
+            .collect(),
+    );
+    assert_eq!(
+        changes(elsewhere.unseen(&me, &made).unwrap()),
+        agent_made,
+        "another device of hers reads every change the agent made"
+    );
     let mark = SeenMark::of(ada.host.store().versions(&made).unwrap().last().unwrap());
     elsewhere.set_seen(&me, &made.id_string(), Some(mark));
     assert!(elsewhere.unseen(&me, &made).unwrap().is_empty());

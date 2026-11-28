@@ -773,8 +773,17 @@ fn only_its_author_edits_or_deletes_a_comment() {
     bo.commit();
     ada.sync_with(&bo);
     let versions = ada.host.store().versions(&said).unwrap();
-    assert_eq!(versions.len(), 2, "the edit is a version of the comment");
-    assert_eq!(versions[1].who, Some(tilolang_tilo::personal::actor("bo")));
+    assert_eq!(
+        versions.len(),
+        4,
+        "the comment and its edit are four versions: {versions:?}"
+    );
+    assert!(
+        versions
+            .iter()
+            .all(|version| version.who == Some(tilolang_tilo::personal::actor("bo"))),
+        "the comment and its edit are bo's: {versions:?}"
+    );
 
     // The row of what it is about is marked for the edit too: what changed is the task's
     // discussion, and the place counts it as the change it is.

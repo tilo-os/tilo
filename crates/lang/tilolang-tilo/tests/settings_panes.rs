@@ -465,7 +465,7 @@ fn the_region_pane_offers_the_languages_the_desktop_speaks() {
     );
     assert_eq!(
         args.iter()
-            .find(|(named, _)| named == "value")
+            .find(|(named, _)| named == "language")
             .map(|(_, value)| value.clone()),
         Some(Value::Opt(Some(Box::new(Value::text("de"))))),
         "the language by the tag a setting holds"

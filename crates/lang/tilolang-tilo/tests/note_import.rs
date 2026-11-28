@@ -346,12 +346,18 @@ tilo_test_env::scenario! {
         ]);
         let file = Value::file(device.keeping("Reading list.zip", "application/zip", &exported));
         let nb = ada.host.root_of(APP).unwrap();
-        let before = ada.versions(&nb).len();
+        let invocations = || -> std::collections::BTreeSet<String> {
+            ada.versions(&nb)
+                .into_iter()
+                .filter_map(|version| version.invocation)
+                .collect()
+        };
+        let before = invocations();
         call(&ada, "import_archive", vec![Value::resource(&nb), file]);
         ada.commit();
         assert_eq!(
-            ada.versions(&nb).len(),
-            before.saturating_add(1),
+            invocations().difference(&before).count(),
+            1,
             "the whole import is one change of the notebook"
         );
 

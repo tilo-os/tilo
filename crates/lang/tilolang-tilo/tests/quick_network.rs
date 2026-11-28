@@ -270,8 +270,10 @@ fn renaming_an_accessory_runs_its_own_rename() {
         "the button that renames is there and enabled: {rename:?}"
     );
     // The keyboard leaves the field for the button that runs what it holds, and Enter runs it:
-    // the same route a person tabbing through the page takes.
+    // the same route a person tabbing through the page takes. The focus a key moves shows in the
+    // next frame.
     shell.harness.key("Tab");
+    shell.exchange();
     assert_eq!(shell.holds_keyboard().as_deref(), Some("Rename"));
     shell.harness.key("Enter");
     shell.exchange();

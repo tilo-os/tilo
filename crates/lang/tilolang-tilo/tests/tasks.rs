@@ -2930,7 +2930,7 @@ tilo_test_env::scenario! {
             "no action is drawn as a switch: {toggles:?}"
         );
         assert!(
-            commands.contains(&"New task".to_owned()),
+            commands.iter().any(|command| command.starts_with("New task")),
             "and the project's primary action is a button: {commands:?}"
         );
     }

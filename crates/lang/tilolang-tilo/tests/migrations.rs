@@ -217,8 +217,19 @@ fn an_item_inserted_later_starts_with_its_types_initial_content_in_its_own_chang
         "the new group starts with its note"
     );
     let add = versions(&replica, &added);
-    assert_eq!(add.len(), 1, "one version, the person's: {add:?}");
-    assert_eq!(add[0].0, Some(person(&replica)));
+    assert_eq!(add.len(), 2, "the group and its note: {add:?}");
+    assert!(
+        add.iter().all(|(who, _)| *who == Some(person(&replica))),
+        "the versions are the person's: {add:?}"
+    );
+    assert_eq!(
+        add.iter()
+            .map(|(_, action)| action.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        1,
+        "one action made them: {add:?}"
+    );
 }
 
 #[test]

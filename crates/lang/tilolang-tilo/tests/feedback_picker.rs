@@ -70,6 +70,11 @@ fn windows() -> ResourceRef {
     ResourceRef::parse_id("session:windows", "so.tilo.device#Windows").expect("a windows root")
 }
 
+/// The room a desktop hands the picker, in canvas pixels: wide enough for three cards across.
+fn room() -> Value {
+    Value::List(vec![Value::Float(1600.0), Value::Float(900.0)])
+}
+
 fn windows_reading() -> String {
     json!({
         "all": [
@@ -229,12 +234,15 @@ tilo_test_env::scenario! {
             &host,
             &root,
             "pick_report_region",
-            vec![Value::List(vec![
-                Value::Int(520),
-                Value::Int(0),
-                Value::Int(520),
-                Value::Int(360),
-            ])],
+            vec![
+                Value::List(vec![
+                    Value::Int(600),
+                    Value::Int(0),
+                    Value::Int(300),
+                    Value::Int(360),
+                ]),
+                room(),
+            ],
         );
         assert_eq!(picked(&host, &root), 1, "the drag picks the window under it");
         assert_eq!(
@@ -252,12 +260,15 @@ tilo_test_env::scenario! {
             &host,
             &root,
             "pick_report_region",
-            vec![Value::List(vec![
-                Value::Int(5000),
-                Value::Int(5000),
-                Value::Int(100),
-                Value::Int(100),
-            ])],
+            vec![
+                Value::List(vec![
+                    Value::Int(5000),
+                    Value::Int(5000),
+                    Value::Int(100),
+                    Value::Int(100),
+                ]),
+                room(),
+            ],
         );
         assert_eq!(
             host.runtime().read(&root, "reporting").unwrap(),

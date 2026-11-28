@@ -90,10 +90,13 @@ impl Pane {
 
     /// The Network pane, on its Mobile data page.
     fn open(&self) -> ViewInstance {
+        // The pane takes the Settings root the window hands it, so the VPN pages it reaches can
+        // change a profile.
+        let root = self.host.root_of(APP).expect("the app's root");
         let mut view = self
             .host
             .runtime()
-            .open_view(&me(), &self.view, Vec::new())
+            .open_view(&me(), &self.view, vec![Value::resource(&root)])
             .expect("the pane opens");
         view.poll_patches().expect("the pane draws");
         // The Mobile data row is titled by the modem this device has.

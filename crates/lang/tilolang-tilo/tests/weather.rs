@@ -87,8 +87,9 @@ tilo_test_env::scenario! {
 
     phase each_place_command_stands_in_the_bar_once;
     // The bar keeps the app's controls once each: one way to add a place, one to read its
-    // forecast again, one to keep it first, and one to take it away. A declared action the view
-    // never placed stands behind the bar's own "…", never a second control of the row.
+    // forecast again, one to keep it first, one to move it to the top, and one to take it away.
+    // A declared action the view never placed stands behind the bar's own "…", never a second
+    // control of the row.
     {
         let ada = week();
         let mut view = ada.view(APP);
@@ -101,14 +102,14 @@ tilo_test_env::scenario! {
             .filter(|button| button.props.get("in_menu") != Some(&Value::Bool(true)))
             .filter_map(label)
             .collect();
-        for once in ["Add place", "Refresh", "Show first", "Delete place"] {
+        for once in ["Add place", "Refresh", "Show first", "Move to top", "Delete place"] {
             assert_eq!(
                 shown.iter().filter(|word| *word == once).count(),
                 1,
                 "\"{once}\" stands in the bar once: {shown:?}"
             );
         }
-        for gone in ["Move to top", "Save a place", "Remove place"] {
+        for gone in ["Save a place", "Remove place"] {
             assert!(
                 !shown.iter().any(|word| word == gone),
                 "\"{gone}\" is not a second control of the row: {shown:?}"

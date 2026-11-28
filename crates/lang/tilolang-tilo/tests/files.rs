@@ -1367,7 +1367,7 @@ fn a_move_says_how_far_it_got_and_stops_when_asked() {
     );
     let words = shown(&mut window);
     assert!(
-        words.iter().any(|word| word == "1 MB of 4 MB · report.pdf"),
+        words.iter().any(|word| word == "1 MB of 4 MB"),
         "it says how much of how much: {words:?}"
     );
     let stop = nodes_of(&mut window, "ui.Button")

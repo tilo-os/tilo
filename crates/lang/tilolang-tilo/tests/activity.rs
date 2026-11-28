@@ -537,6 +537,8 @@ fn grouped_page(entries: Vec<Json>, groups: Json) -> String {
             "lenses": [],
             "pending": false,
             "mutations": true,
+            "unread": [],
+            "capped": 0,
         }
     })
     .to_string()
