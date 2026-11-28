@@ -907,11 +907,14 @@ pub fn role_name(role: Role) -> &'static str {
     }
 }
 
-/// Every name and value `root` and its descendants expose to assistive technology, depth first.
+/// Every name, value and description `root` and its descendants expose to assistive technology,
+/// depth first: a row's secondary line is said as its description, after the name it does not
+/// change.
 pub fn texts(root: &dyn crate::widget::Widget) -> Vec<String> {
     fn node(access: &AccessNode, out: &mut Vec<String>) {
         out.extend(access.name.clone());
         out.extend(access.value.clone());
+        out.extend(access.description.clone());
         for child in &access.children {
             node(child, out);
         }
