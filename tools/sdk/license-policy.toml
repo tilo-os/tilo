@@ -149,7 +149,6 @@ toolkit_reaches = [
     "tilo-automerge",                   # crates/core/tilo-automerge
     "tilo-automerge-fork",              # vendor/automerge
     "tilo-bounded-command",             # crates/platform/bounded-command
-    "tilo-bounded-zip",                 # crates/engines/bounded-zip
     "tilo-browser-continuity-core",     # crates/core/browser-continuity-core
     "tilo-canonical-json",              # crates/platform/tilo-canonical-json
     "tilo-clipboard",                   # crates/platform/tilo-clipboard
@@ -158,7 +157,6 @@ toolkit_reaches = [
     "tilo-collaboration",               # crates/core/collaboration
     "tilo-component-scan",              # crates/ui/tilo-component-scan
     "tilo-content",                     # crates/core/content
-    "tilo-content-blocker",             # crates/engines/content-blocker
     "tilo-content-device",              # crates/core/content-device
     "tilo-content-types",               # crates/core/content-types
     "tilo-control",                     # crates/desktop/control-cli
@@ -196,7 +194,6 @@ toolkit_reaches = [
     "tilo-model-client",                # crates/sdk/model-client
     "tilo-net",                         # crates/platform/tilo-net
     "tilo-notify",                      # crates/platform/tilo-notify
-    "tilo-page-engine",                 # crates/engines/page-engine
     "tilo-paint-stream",                # crates/engines/paint-stream
     "tilo-paint-strokes",               # crates/engines/paint-strokes
     "tilo-paths",                       # crates/platform/tilo-paths
@@ -234,6 +231,7 @@ toolkit_reaches = [
     "tilo-theme-sdk",                   # crates/ui/theme-sdk
     "tilo-tts",                         # crates/platform/tts
     "tilo-ui-base",                     # crates/ui/ui-base
+    "tilo-ui-controls",                 # crates/ui/ui-controls
     "tilo-ui-graph",                    # crates/ui/ui-graph
     "tilo-ui-macros",                   # crates/ui/ui-macros
     "tilo-ui-paint",                    # crates/ui/ui-paint
@@ -247,7 +245,6 @@ toolkit_reaches = [
     # the toolkit deserializes with wasmtime's runtime; MIT, no Tilo crate of its own.
     "tilo-wasm-aot",                    # crates/platform/tilo-wasm-aot
     "tilo-wasm-host",                   # crates/core/tilo-wasm-host
-    "tilo-webview",                     # crates/engines/tilo-webview
     "tilo-wgpu",                        # vendor/wgpu
     "tilo-winit",                       # vendor/winit
     "tilo-winit-x11",                   # crates/ui/winit-x11
