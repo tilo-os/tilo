@@ -71,7 +71,7 @@ pub struct Worker {
     asks: Sender<Ask>,
     seen: Arc<Mutex<Seen>>,
     /// What a tap on a notification asked the view to open, taken on its next frame.
-    open: Arc<Mutex<Option<String>>>,
+    open: Arc<Mutex<Option<(String, String)>>>,
     /// The workspaces a file provider shows, watched while it does.
     watches: Arc<Held>,
 }
@@ -146,12 +146,17 @@ impl Worker {
         })
     }
 
-    /// What a tap on one of the phone's notifications asked to open, once.
-    pub fn take_open(&self) -> Option<String> {
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+    /// What a tap on one of the phone's notifications asked to open, once, by the window
+    /// `joined` to the workspace it opens in: one of another waits for the window joined there.
+    pub fn take_open(&self, joined: Option<&str>) -> Option<String> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if open
+            .as_ref()
+            .is_some_and(|(there, _)| Some(there.as_str()) != joined)
+        {
+            return None;
+        }
+        open.take().map(|(_, app)| app)
     }
 
     /// Ask the device for `ask`; the answer arrives as what [`Self::seen`] reads.
@@ -283,7 +288,7 @@ fn serve(
     mut device: Device,
     asked: &Receiver<Ask>,
     seen: &Mutex<Seen>,
-    open: &Mutex<Option<String>>,
+    open: &Mutex<Option<(String, String)>>,
     watches: &Held,
     notifier: &dyn Notifier,
     wake: &dyn Fn(),
@@ -337,8 +342,8 @@ fn serve(
             }
         });
         // Before the person picks one, the phone is in their own workspace.
-        let workspace = picked.clone().or_else(|| devices.own.clone());
-        let was_picked = picked.is_some() && devices.signed_in;
+        let mut workspace = picked.clone().or_else(|| devices.own.clone());
+        let mut opening = None;
         if let Some(chosen) = workspace.as_deref().filter(|_| devices.signed_in) {
             register(&device, chosen, &mut watching);
             if let Err(error) = watching.catch_up(&device, chosen, notifier) {
@@ -351,11 +356,23 @@ fn serve(
                 if let Some(file) = &tap_file {
                     let _ = std::fs::remove_file(file);
                 }
-                tap(&device, Some(chosen), &watching, &link, open);
-                // What the tap opens is the window's to take on its next frame: it is woken for it.
+                opening = tap(&device, chosen, &watching, &link);
+            }
+        }
+        // What a tapped thing is about opens in its own workspace where the phone holds it, which
+        // the phone moves to as the person's pick moves it; the window takes it on its next frame.
+        if let Some((there, app)) = opening {
+            let there = there.filter(|there| crate::holds(&devices, there));
+            if there.is_some() {
+                picked.clone_from(&there);
+                workspace.clone_from(&there);
+            }
+            if let Some(there) = &workspace {
+                *open.lock().unwrap_or_else(PoisonError::into_inner) = Some((there.clone(), app));
                 wake();
             }
         }
+        let was_picked = picked.is_some() && devices.signed_in;
         let apps = match &workspace {
             Some(workspace) if devices.signed_in => {
                 device.apps(workspace).unwrap_or_else(|error| {
@@ -429,20 +446,15 @@ fn register(device: &Device, workspace: &str, watching: &mut Notices) {
 }
 
 /// The person tapped one of the phone's notifications: the thing it is about is acknowledged as
-/// the button says, and the phone opens what the thing is about.
+/// the button says. Answers what it opens: the app of what the thing is about, and the workspace
+/// that is in where it names one.
 fn tap(
     device: &Device,
-    workspace: Option<&str>,
+    workspace: &str,
     watching: &Notices,
     link: &str,
-    open: &Mutex<Option<String>>,
-) {
-    let Some(tap) = watching.tapped(link) else {
-        return;
-    };
-    let Some(workspace) = workspace else {
-        return;
-    };
+) -> Option<(Option<String>, String)> {
+    let tap = watching.tapped(link)?;
     let by = tap
         .action
         .clone()
@@ -450,13 +462,11 @@ fn tap(
     if let Err(error) = device.acknowledge_told(workspace, &tap.told, &label(), &by) {
         tracing::debug!(%error, "a thing tapped is not acknowledged");
     }
-    if let Some(app) = watching
+    let about = watching
         .about_of(&tap.told)
-        .map(|about| about.app.clone())
-        .filter(|app| !app.is_empty())
-    {
-        *open.lock().unwrap_or_else(PoisonError::into_inner) = Some(app);
-    }
+        .filter(|about| !about.app.is_empty())?;
+    let there = Some(about.workspace.clone()).filter(|there| !there.is_empty());
+    Some((there, about.app.clone()))
 }
 
 /// What the file at `path` says, trimmed; none where there is no file or it is empty.

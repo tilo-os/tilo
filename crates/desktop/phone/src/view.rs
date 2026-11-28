@@ -248,7 +248,7 @@ impl ui::widget::Decorator for PhoneView {
         self.instance.sync();
         let exchanged = self.exchange();
         // A tap on one of the phone's notifications opens what the thing it is about is in.
-        if let Some(app) = self.worker.take_open() {
+        if let Some(app) = self.worker.take_open(self.joined.as_deref()) {
             *self.to_open.borrow_mut() = Some(app);
         }
         self.follow_workspace();
