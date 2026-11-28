@@ -140,90 +140,63 @@ pub fn say_versions(
     let Some(versions) = history.get_mut("versions").and_then(Json::as_array_mut) else {
         return;
     };
-    for version in versions {
-        let text = |key: &str| version[key].as_str().unwrap_or_default().to_owned();
-        let (resource, action, label) = (text("resource"), text("action"), text("label"));
-        let named = version["named"].as_str().map(str::to_owned);
-        let app = crate::publish::app_of(&resource)
-            .unwrap_or_default()
-            .to_owned();
-        // A checkpoint or a restore is a step through history, said as history says it.
-        let step = match (action.as_str(), named) {
-            ("checkpoint", Some(name)) => Some(tilo_actions::HistoryOp::Checkpoint { name }),
-            ("restore", _) => Some(tilo_actions::HistoryOp::Restore),
-            _ => None,
+    // What each invocation did, by its id: what an undo or a redo of it says it took back or
+    // brought back, in the words the invocation's own entry reads in.
+    let mut done: std::collections::HashMap<String, (Option<String>, tilo_actions::Described)> =
+        std::collections::HashMap::new();
+    for version in versions.iter() {
+        let Some(invocation) = version["invocation"].as_str() else {
+            continue;
         };
-        // The arguments the action's words read, as the entry names them.
-        let mut args: std::collections::BTreeMap<String, tilo_actions::Scalar> = version["args"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(name, value)| {
-                Some((name.clone(), tilo_actions::Scalar::from_json(value)?))
-            })
-            .collect();
-        // Each field as the change found and left it, where the reader may see it: what
-        // `{limit.before}` and `{limit.after}` read.
-        let changes = version["changes"].as_array().cloned().unwrap_or_default();
-        for change in &changes {
-            let field = change["field"].as_str().unwrap_or_default();
-            for when in ["before", "after"] {
-                if let Some(value) = tilo_actions::Scalar::from_json(&change[when]) {
-                    args.insert(format!("{field}_{when}"), value);
-                }
-            }
+        let undoes = version["undoes"].as_str().map(str::to_owned);
+        if undoes.is_none() && !done.contains_key(invocation) {
+            let (_, item, what) = entry_did(version, words);
+            done.insert(
+                invocation.to_owned(),
+                (
+                    None,
+                    tilo_actions::Described {
+                        what,
+                        item: Some(item),
+                    },
+                ),
+            );
+        } else if let Some(undoes) = undoes {
+            done.entry(invocation.to_owned()).or_insert_with(|| {
+                (
+                    Some(undoes),
+                    tilo_actions::Described::new(tilo_actions::Did::history(
+                        tilo_actions::HistoryOp::Undo,
+                        0,
+                        None,
+                    )),
+                )
+            });
         }
-        // An action that declares no words for what it did, which changed one field, says that
-        // field's change ("Changed Weekly of Policy to 5"; a secret one only that it changed).
-        let declared = version["declared"].as_bool().unwrap_or(false);
-        let edit = match changes.as_slice() {
-            [change] if !declared && step.is_none() && action != "$create" => {
-                let value = |when: &str| tilo_actions::Scalar::from_json(&change[when]);
-                let field = change["field"].as_str().unwrap_or_default();
-                // The field by its label in the reader's language, else by its name.
-                let label = version
-                    .get("field_labels")
-                    .and_then(|labels| labels.get(field))
-                    .and_then(Json::as_str)
-                    .and_then(|key| words.format(key, &tilo_history::FluentArgs::new()))
-                    .unwrap_or_else(|| field.to_owned());
-                Some(tilo_actions::Did::Edit(tilo_actions::FieldEdit {
-                    ty: String::new(),
-                    field: label,
-                    path: Vec::new(),
-                    op: tilo_actions::EditOp::Set,
-                    old: value("before"),
-                    new: value("after"),
-                    args: std::collections::BTreeMap::new(),
-                }))
-            }
-            _ => None,
+    }
+    let took_back = |undoes: &str| -> Option<(tilo_actions::HistoryOp, tilo_actions::Described)> {
+        match done.get(undoes)? {
+            // A redo takes back an undo: it brings back what that one undid.
+            (Some(undone), _) => Some((tilo_actions::HistoryOp::Redo, done.get(undone)?.1.clone())),
+            (None, described) => Some((tilo_actions::HistoryOp::Undo, described.clone())),
+        }
+    };
+    for version in versions.iter_mut() {
+        let (app, item, what) = entry_did(version, words);
+        let what = match version["undoes"].as_str() {
+            Some(undoes) => match took_back(undoes) {
+                Some((op, of)) => tilo_actions::Did::history(op, 1, Some(of)),
+                None => tilo_actions::Did::history(tilo_actions::HistoryOp::Undo, 0, None),
+            },
+            None => what,
         };
         let entry = tilo_actions::ActionContext {
             app: Some(tilo_actions::ActionApp {
-                id: app.clone(),
+                id: app,
                 label: String::new(),
             }),
-            item: Some(tilo_actions::ActionItem {
-                id: resource,
-                label,
-            }),
-            what: Some(step.map_or_else(
-                || {
-                    if let Some(edit) = edit {
-                        return edit;
-                    }
-                    tilo_actions::Did::Verb(tilo_actions::VerbCall {
-                        action: tilo_actions::ActionKey {
-                            app,
-                            kind: String::new(),
-                            action,
-                        },
-                        args,
-                    })
-                },
-                |op| tilo_actions::Did::history(op, 0, None),
-            )),
+            item: Some(item),
+            what: Some(what),
             ..tilo_actions::ActionContext::default()
         };
         let sentence = reader.sentence(&entry);
@@ -231,6 +204,95 @@ pub fn say_versions(
             fields.insert("sentence".to_owned(), sentence.into());
         }
     }
+}
+
+/// What the history entry `version` (as [`version_entry`] writes it) did, before an undo or a
+/// redo is read as one: its app, the item it names, and what it did, in the words its action
+/// declares or by the one field it changed, with `words` for that field's label.
+fn entry_did(
+    version: &Json,
+    words: &dyn tilo_history::Messages,
+) -> (String, tilo_actions::ActionItem, tilo_actions::Did) {
+    let text = |key: &str| version[key].as_str().unwrap_or_default().to_owned();
+    let (resource, action, label) = (text("resource"), text("action"), text("label"));
+    let named = version["named"].as_str().map(str::to_owned);
+    let app = crate::publish::app_of(&resource)
+        .unwrap_or_default()
+        .to_owned();
+    // A checkpoint or a restore is a step through history, said as history says it.
+    let step = match (action.as_str(), named) {
+        ("checkpoint", Some(name)) => Some(tilo_actions::HistoryOp::Checkpoint { name }),
+        ("restore", _) => Some(tilo_actions::HistoryOp::Restore),
+        _ => None,
+    };
+    // The arguments the action's words read, as the entry names them.
+    let mut args: std::collections::BTreeMap<String, tilo_actions::Scalar> = version["args"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| Some((name.clone(), tilo_actions::Scalar::from_json(value)?)))
+        .collect();
+    // Each field as the change found and left it, where the reader may see it: what
+    // `{limit.before}` and `{limit.after}` read.
+    let changes = version["changes"].as_array().cloned().unwrap_or_default();
+    for change in &changes {
+        let field = change["field"].as_str().unwrap_or_default();
+        for when in ["before", "after"] {
+            if let Some(value) = tilo_actions::Scalar::from_json(&change[when]) {
+                args.insert(format!("{field}_{when}"), value);
+            }
+        }
+    }
+    // An action that declares no words for what it did, which changed one field, says that
+    // field's change ("Changed Weekly of Policy to 5"; a secret one only that it changed).
+    let declared = version["declared"].as_bool().unwrap_or(false);
+    let edit = match changes.as_slice() {
+        [change] if !declared && step.is_none() && action != "$create" => {
+            let value = |when: &str| tilo_actions::Scalar::from_json(&change[when]);
+            let field = change["field"].as_str().unwrap_or_default();
+            // The field by its label in the reader's language, else by its name.
+            let label = version
+                .get("field_labels")
+                .and_then(|labels| labels.get(field))
+                .and_then(Json::as_str)
+                .and_then(|key| words.format(key, &tilo_history::FluentArgs::new()))
+                .unwrap_or_else(|| field.to_owned());
+            Some(tilo_actions::Did::Edit(tilo_actions::FieldEdit {
+                ty: String::new(),
+                field: label,
+                path: Vec::new(),
+                op: tilo_actions::EditOp::Set,
+                old: value("before"),
+                new: value("after"),
+                args: std::collections::BTreeMap::new(),
+            }))
+        }
+        _ => None,
+    };
+    let what = step.map_or_else(
+        || {
+            if let Some(edit) = edit {
+                return edit;
+            }
+            tilo_actions::Did::Verb(tilo_actions::VerbCall {
+                action: tilo_actions::ActionKey {
+                    app: app.clone(),
+                    kind: String::new(),
+                    action,
+                },
+                args,
+            })
+        },
+        |op| tilo_actions::Did::history(op, 0, None),
+    );
+    (
+        app,
+        tilo_actions::ActionItem {
+            id: resource,
+            label,
+        },
+        what,
+    )
 }
 
 /// What the app's history calls the resource `id` (as [`ResourceRef::id_string`] writes it): an

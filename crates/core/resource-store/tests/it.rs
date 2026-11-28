@@ -1925,6 +1925,39 @@ mod store {
             }
             assert_eq!(steps(&started, &anyone), ["made", "moved"], "{order:?}");
         }
+        // Taken back, it is held where it was first again, and the move stays a step of its
+        // history as it was written, the undo one more.
+        let undone = here.undo("moved", &stamp("undone", 3)).unwrap();
+        let read = |store: &Store| -> Vec<(String, collab_types::history::VersionKind, usize)> {
+            store
+                .versions(ISSUE, "a")
+                .into_iter()
+                .map(|version| {
+                    let invocation = version.stamp.map(|stamp| stamp.invocation);
+                    (
+                        invocation.unwrap_or_default(),
+                        version.kind,
+                        version.fields.len(),
+                    )
+                })
+                .collect()
+        };
+        let one = collab_types::history::VersionKind::Made;
+        let wanted = [
+            ("made".to_owned(), one, 3),
+            ("moved".to_owned(), one, 3),
+            ("undone".to_owned(), one, 3),
+        ];
+        assert_eq!(read(&here), wanted);
+        docs.extend(undone.iter().map(|w| w.doc.clone()));
+        docs.sort();
+        docs.dedup();
+        let mut started = issues();
+        for doc in &docs {
+            let bytes = here.document(doc).unwrap().save();
+            started.load(doc, &bytes).unwrap();
+        }
+        assert_eq!(read(&started), wanted, "started again");
     }
 
     #[test]

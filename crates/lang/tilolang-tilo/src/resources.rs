@@ -4498,7 +4498,6 @@ impl ResourceStore {
             }
         }
         let who = stamp.invoked_by();
-        let acted_for = stamp.acted_for.clone();
         let named = (stamp.verb == Stamp::CHECKPOINT_VERB)
             .then(|| stamp.args.first()?.as_str().map(str::to_owned))
             .flatten();
@@ -4539,7 +4538,9 @@ impl ResourceStore {
             count: 1,
             gesture: Some(stamp.invocation.clone()),
             invocation: Some(stamp.invocation),
-            acted_for,
+            undoes: stamp.undoes,
+            taken_back: Vec::new(),
+            acted_for: stamp.acted_for,
             named,
         }
     }
@@ -4701,8 +4702,9 @@ impl ResourceStore {
         // content's.
         let mut parts: Vec<(bool, bool)> = Vec::with_capacity(held.len());
         // A change taken back stays in the resource's history but is the last change of none of
-        // its fields, and the step that took it back changed none either: it put back what they
-        // held. An undo taken back in turn takes nothing back.
+        // its fields (history still says what it changed), and the step that took it back
+        // changed none either: it put back what they held. An undo taken back in turn takes
+        // nothing back.
         let undos: Vec<(&str, &str)> = held
             .iter()
             .filter_map(|held| {
@@ -4718,9 +4720,11 @@ impl ResourceStore {
         let held: Vec<collab_types::history::Version> = held
             .into_iter()
             .map(|mut held| {
-                if held.stamp.as_ref().is_some_and(|stamp| {
-                    stamp.undoes.is_some() || undone.contains(&stamp.invocation)
-                }) {
+                if held
+                    .stamp
+                    .as_ref()
+                    .is_some_and(|stamp| stamp.undoes.is_some())
+                {
                     held.fields = Vec::new();
                 }
                 held
@@ -4803,6 +4807,7 @@ impl ResourceStore {
             let made = versions.remove(made);
             versions.insert(0, made);
         }
+        taken_back(&mut versions, &undone);
         versions
     }
 
@@ -7239,5 +7244,19 @@ fn ids_written(command: &Command, written: &mut Written) -> bool {
         Command::Batch(commands) => commands.iter().all(|command| ids_written(command, written)),
         Command::Undo { .. } | Command::UndoMany { .. } | Command::Restore { .. } => false,
         _ => true,
+    }
+}
+
+/// Each of `versions` an undo took back changed what it changed, but is the last change of none
+/// of those fields: they move to what it took back.
+fn taken_back(versions: &mut [Version], undone: &BTreeSet<String>) {
+    for version in versions {
+        if version
+            .invocation
+            .as_ref()
+            .is_some_and(|invocation| undone.contains(invocation))
+        {
+            version.taken_back = std::mem::take(&mut version.fields);
+        }
     }
 }

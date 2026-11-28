@@ -622,6 +622,10 @@ pub struct Version {
     pub kind: VersionKind,
     /// The fields it changed, by id; empty for a version that made or removed the resource.
     pub fields: Vec<FieldId>,
+    /// The fields it changed, when an undo took the change back: the last change of none of
+    /// them, which history still says what it did to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken_back: Vec<FieldId>,
     /// The resource it is a version of, as [`ResourceRef::id_string`] writes it.
     pub resource: String,
     /// The change that made it, as its store names changes; empty while provisional. What a
@@ -662,6 +666,10 @@ pub struct Version {
     /// ([`crate::run::Journal::invocation`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invocation: Option<String>,
+    /// The invocation the change took back, when it is an undo, or brought back, when it is a
+    /// redo: what history says it undid, read from that invocation's own version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undoes: Option<String>,
     /// The person the change was made for, when whoever made it ([`Version::who`]) acted for
     /// someone: an agent's draft for the person it works for, a migration's record for whoever
     /// wrote the item it carries. What the change made is theirs ([`Version::whose`]), while
@@ -961,6 +969,8 @@ pub fn versions_in<'c>(
                 count: note.count.max(1),
                 gesture: None,
                 invocation: note.invocation,
+                undoes: None,
+                taken_back: Vec::new(),
                 acted_for: None,
                 named: None,
             }

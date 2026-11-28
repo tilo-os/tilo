@@ -32,7 +32,12 @@ impl Core {
     /// a collection or a record none. Nothing for a version not committed yet, or of a record
     /// this store does not hold.
     pub(crate) fn field_changes(&self, reader: &Actor, v: &Version) -> Vec<FieldChange> {
-        if v.change.is_empty() || v.fields.is_empty() {
+        let changed = if v.fields.is_empty() {
+            &v.taken_back
+        } else {
+            &v.fields
+        };
+        if v.change.is_empty() || changed.is_empty() {
             return Vec::new();
         }
         let Some(at) = ResourceRef::parse_id(&v.resource, "") else {
@@ -45,8 +50,7 @@ impl Core {
         let Ok((_, info)) = self.type_of_ref(&at.ty) else {
             return Vec::new();
         };
-        let fields: Vec<&crate::registry::FieldInfo> = v
-            .fields
+        let fields: Vec<&crate::registry::FieldInfo> = changed
             .iter()
             .filter_map(|id| info.field(id))
             .filter(|f| {

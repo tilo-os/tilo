@@ -381,22 +381,43 @@ fn history_follows_a_box_its_readers_moved_and_each_reader_reads_what_they_could
         "{heard:#?}"
     );
 
+    taking_the_move_back(&ada, &bo, &package, &spare);
+}
+
+/// Ada takes back the change that let Bo in to the box `spare`: its history still says every
+/// step, the undo what it took back, the same after a restart, and Bo reads the box no more.
+fn taking_the_move_back(ada: &Replica, bo: &Replica, package: &Package, spare: &ResourceRef) {
     // Ada takes it back: the box returns to her alone, and its history to where it was kept.
     assert!(ada.undo_last(), "the move is taken back");
     ada.commit();
-    ada.send_to(&bo);
-    assert_eq!(ada.read(&spare, "name"), Value::text("Spare keys"));
-    let hers = history(&ada, &package, "ada", &spare);
+    ada.send_to(bo);
+    assert_eq!(ada.read(spare, "name"), Value::text("Spare keys"));
+    let hers = history(ada, package, "ada", spare);
     let said: Vec<&str> = hers.iter().map(|(_, sentence)| sentence.as_str()).collect();
+    // Undone, the box keeps every step it took, its undo one more. The step taken back still
+    // says what it did, and the undo says it as that step does.
+    let [_, limited, let_in, undone] = said.as_slice() else {
+        panic!("made, limited, the move and its undo: {said:#?}");
+    };
     assert!(
-        said.iter()
-            .any(|sentence| sentence.starts_with("Set the limit from 3 to 5 in"))
-            && said
-                .iter()
-                .any(|sentence| sentence.contains("Let someone in")),
-        "undone, the box keeps every step it took: {said:#?}"
+        limited.starts_with("Set the limit from 3 to 5 in"),
+        "{said:#?}"
     );
-    assert_eq!(said.len(), 4, "and its undo is one step: {said:#?}");
+    assert!(
+        let_in.starts_with("Let someone in and named the box Bo's keys"),
+        "{said:#?}"
+    );
+    assert!(
+        undone.starts_with("Undid “Let someone in and named the box Bo's keys"),
+        "the undo says what it took back, never an id: {said:#?}"
+    );
+    // Started again from what the device kept, the box reads the same.
+    let restarted = Replica::new("ada", ada.doc.fork(), &[(LOCKER, &package.ids)]).0;
+    let again: Vec<String> = history(&restarted, package, "ada", spare)
+        .into_iter()
+        .map(|(_, sentence)| sentence)
+        .collect();
+    assert_eq!(again, said, "after a restart");
     assert_eq!(
         bo.read(&bo.root(APP), "boxes"),
         Value::List(Vec::new()),

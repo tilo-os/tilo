@@ -3356,12 +3356,18 @@ impl Store {
                     order: resource.order,
                     fields: resource.fields,
                 }),
-                None => {
-                    // Gone from this document: the index names its kind.
-                    if let Some(kind) = self.index.kind_of(&id, doc_id) {
-                        changes.push(Change::Remove { kind, id });
+                // Gone from this document: the index names its kind.
+                None => match self.index.kind_of(&id, doc_id) {
+                    Some(kind) => changes.push(Change::Remove { kind, id }),
+                    // Already put in another document by this write (an undo of a move puts it
+                    // back where it was first): it was held here before.
+                    None => {
+                        self.held_before
+                            .entry(id)
+                            .or_default()
+                            .insert(doc_id.to_owned());
                     }
-                }
+                },
             }
         }
         // A content document holds no resources: what its content names is noted instead.
