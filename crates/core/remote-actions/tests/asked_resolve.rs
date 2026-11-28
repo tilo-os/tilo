@@ -18,8 +18,8 @@ use tilo_action_types::{ActionKind, KindSet};
 use tilo_actions::InvocationId;
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::asked::{
-    ApprovalsHanded, AskedBy, AskedDispatch, AskedFacts, AskedGrants, AskedKeeping, AskedRecords,
-    Giving, KeptAsk, Named, Offer, RecordRef, Resolve, admit_frame,
+    AT_ROOT, ApprovalsHanded, AskedBy, AskedDispatch, AskedFacts, AskedGrants, AskedKeeping,
+    AskedRecords, Giving, KeptAsk, Named, Offer, RecordRef, Resolve, admit_frame, asked_person,
 };
 use tilo_actions::remote::{
     ActionCallError, Caller, Confirmation, InvokeArgument, InvokeRequest, Pending,
@@ -286,6 +286,52 @@ fn an_approve_hands_the_call_back_once() {
     assert!(
         host.dispatch.0.lock().unwrap().is_empty(),
         "nothing ran twice"
+    );
+    // A root-only ask of a program of hers waits for her in another workspace she holds: her
+    // card draws it there, Bo is read none of it as his, her yes runs it and her no ends it.
+    let weak: std::sync::Weak<dyn AskedDispatch> = std::sync::Arc::downgrade(
+        &(std::sync::Arc::clone(&host.dispatch) as std::sync::Arc<dyn AskedDispatch>),
+    );
+    let _ = host.store.for_dispatch(AT_ROOT, weak.clone());
+    let hers = Caller::local_person(hex::encode(ADA)).in_workspace(WORKSPACE);
+    let keep = |workspace: &str| {
+        host.store
+            .writes_for(AT_ROOT, weak.clone())
+            .write_asked(
+                workspace,
+                &hers.clone().from_program("tilo"),
+                &set_alarm(),
+                &facts(),
+            )
+            .unwrap()
+    };
+    let card = |caller: &Caller| {
+        host.store
+            .waiting_for(WORKSPACE, asked_person(caller).as_deref())
+    };
+    let at = keep("garden");
+    assert_eq!(
+        (card(&hers).len(), card(&hers)[0].asked.record.clone()),
+        (1, at.clone()),
+        "her card draws the ask that waits for her elsewhere"
+    );
+    let bo = Caller::local_person(hex::encode(BO)).in_workspace(WORKSPACE);
+    assert!(
+        card(&bo)
+            .iter()
+            .all(|waiting| waiting.person != hex::encode(BO)),
+        "his card draws none of it"
+    );
+    resolve(&host, &at, &hers, Offer::Approve, None).expect("her yes is admitted");
+    assert_eq!(
+        handed_once(&host).invocation.0.to_string(),
+        at.record,
+        "her yes runs it"
+    );
+    resolve(&host, &keep(WORKSPACE), &hers, Offer::Decline, None).expect("her no is admitted");
+    assert!(
+        matches!(&host.dispatch.0.lock().unwrap()[..], [Handed::Declined(..)]),
+        "her no ends it"
     );
 }
 

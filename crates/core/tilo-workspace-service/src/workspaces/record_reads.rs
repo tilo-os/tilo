@@ -389,7 +389,12 @@ impl RecordReads {
     ) -> Result<ResourceCopy, ActionCallError> {
         self.may_read_invocations(caller, &address.workspace)?;
         let broker = self.kept_invocations(&address.workspace).await;
-        let person = caller.user_public_key().map(hex::encode);
+        // The person its asks wait for: a key of theirs, or the person themselves, whose shell
+        // holds none. Another member's asks are never read through this caller.
+        let person = caller
+            .user_public_key()
+            .map(hex::encode)
+            .or_else(|| tilo_actions::remote::asked::asked_person(caller));
         let asked = self
             .workspaces
             .as_ref()
@@ -401,12 +406,7 @@ impl RecordReads {
             broker.read_invocations(caller, &address.workspace, &address.record, asked)
         } else {
             // A host that runs no apps, or does not hold the workspace, keeps no invocations of
-            // it: what it reads is the calls that wait here for the caller's own person, and
-            // nobody else's.
-            let asked = asked
-                .into_iter()
-                .filter(|waiting| Some(&waiting.person) == person.as_ref())
-                .collect();
+            // it: what it reads is the calls that wait here for its own person, and nobody else's.
             questions_reading(asked, &address.record)
         }
     }
