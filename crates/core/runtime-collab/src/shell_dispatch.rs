@@ -12,8 +12,9 @@ use runtime_portal::NotAvailable;
 use tilo_actions::InvocationId;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, Confirmation,
-    InvocationReceipt, InvocationState, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReceiptStatus,
-    RemoteActionFrame, RemoteActionMessage, ResourceReadRequest, ResourceReads, Serve, UpdateMark,
+    InvocationReceipt, InvocationState, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReadAnswer,
+    ReadsAnswer, ReceiptStatus, RemoteActionFrame, RemoteActionMessage, ResourceAddress,
+    ResourceCopy, ResourceReadRequest, ResourceReads, Serve, UpdateMark,
 };
 
 use super::Served;
@@ -422,6 +423,31 @@ fn unexpected() -> ActionCallError {
     }
 }
 
+/// The copy of the one record a reading answers, as [`ResourceCopy::readable`] writes it: its
+/// value, `absent` for one the workspace holds none of, or one still arriving, which every
+/// reader is told is unavailable.
+fn copy_in(reading: &str) -> Result<ResourceCopy, ActionCallError> {
+    let unavailable = |reason: &str| ActionCallError::Unavailable {
+        reason: reason.to_owned(),
+    };
+    let reading: serde_json::Value = serde_json::from_str(reading)
+        .map_err(|error| unavailable(&format!("the reading does not read: {error}")))?;
+    let record = reading
+        .get("records")
+        .and_then(|records| records.get(0))
+        .ok_or_else(|| unavailable("the reading names no record"))?;
+    if record.get("arriving").and_then(serde_json::Value::as_bool) == Some(true) {
+        return Err(unavailable("the record is still arriving"));
+    }
+    if record.get("absent").and_then(serde_json::Value::as_bool) == Some(true) {
+        return Ok(ResourceCopy::Absent);
+    }
+    record.get("value").cloned().map_or_else(
+        || Err(unavailable("the reading holds no value")),
+        |value| Ok(ResourceCopy::reading(value, None)),
+    )
+}
+
 /// Who the daemon decides a call as: `None` for the person the shell's link was made for (and for
 /// the shell's own system work, which the link carries as that person), else the caller itself,
 /// an app or an agent acting for them.
@@ -515,6 +541,34 @@ impl ResourceReads for ShellDispatch {
                     correlation,
                     result: Err(error),
                 })
+        })
+    }
+
+    /// A record read whole, asked of the daemon as [`Self::answer_read`] asks it: the copy the
+    /// device's reader answers, its own invocations and the questions waiting on them among
+    /// them, never its decision alone.
+    fn read<'a>(
+        &'a self,
+        caller: &'a Caller,
+        address: &'a ResourceAddress,
+    ) -> ReadsAnswer<'a, ResourceCopy> {
+        let read = ResourceReadRequest {
+            workspace: address.workspace.clone(),
+            app: address.app.clone(),
+            record: address.record.clone(),
+            joined: false,
+            after: None,
+            wait_ms: None,
+            answer: ReadAnswer::Reading,
+        };
+        let this = Arc::new(self.clone());
+        Box::pin(async move {
+            match this.answer_read(caller, 0, read).await {
+                RemoteActionMessage::ResourceReading { result, .. } => {
+                    result.and_then(|reading| copy_in(&reading))
+                }
+                _ => Err(unexpected()),
+            }
         })
     }
 }
