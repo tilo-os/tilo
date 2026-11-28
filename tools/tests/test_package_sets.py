@@ -48,6 +48,9 @@ class PackageSetsTests(unittest.TestCase):
             'if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") { return; }',
             'let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();\nlet web = arch == "wasm32";',
             '// target_arch = "x86_64" in a comment outside any cfg',
+            'core::arch::wasm32::unreachable()',
+            '#[panic_handler]\nfn panic(_: &core::panic::PanicInfo<\'_>) -> ! {\n    core::arch::wasm32::unreachable()\n}',
+            'let a = core::arch::wasm64::memory_size(0);',
         ]
         for text in differs:
             with self.subTest(text=text):

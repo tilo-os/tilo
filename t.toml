@@ -110,10 +110,10 @@ env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "
 # architecture would let it stand for. `package-sets` fails while this list and
 # `python3 -I tools/ci/package_sets.py per-arch` disagree.
 #
-# app-catalogue app-cli browser compat-service env-tools fs-native install launcher launcher-macos
-# local-model-service runtime-bundle store tilo-agent-session tilo-app-builder tilo-device-steps
-# tilo-environment tilo-liveness tilo-oci-images tilo-sandbox tilo-sandbox-core
-# tilolang-cli tilolang-tilo ush windows-vm
+# app-cli compat-service env-tools hardware-report imager install launcher launcher-macos
+# local-model-service os-actions tilo-app-builder tilo-capture tilo-daemon tilo-device-steps
+# tilo-environment tilo-fs-native tilo-liveness tilo-oci-images tilo-runtime tilo-runtime-bundle
+# tilo-sandbox-core tilo-test-env tilo-vm tilo-webview tilolang-cli ush windows-vm
 
 # The per-package test families run when t has room on main (bisected when one fails), at every
 # stable head and when asked, not with every push: main is the integration branch and gets
@@ -146,7 +146,7 @@ exclude = [
     "imager", "install", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session",
     "tilo-app-builder", "tilo-environment", "tilo-liveness", "tilo-oci-images", "tilo-sandbox",
-    "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli", "tilolang-tilo", "ush",
+    "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli", "ush",
     "windows-vm", "workspace-unify",
 ]
 # The tests that start sandboxes of their own need nested namespaces, which a job's sandbox does
@@ -204,7 +204,7 @@ packages = [
     "launcher", "launcher-macos", "local-model-service", "tilo-runtime-bundle",
     "tilo-agent-session", "tilo-app-builder", "tilo-environment", "tilo-liveness",
     "tilo-oci-images", "tilo-sandbox", "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli",
-    "tilolang-tilo", "ush", "windows-vm",
+    "ush", "windows-vm",
 ]
 isolation = { nested = ["launcher", "tilo-runtime-bundle", "tilo-sandbox-core", "tilo-device-steps", "ush"] }
 # The font catalog a test's setup step copies is the font-seed check's output. A package here
@@ -354,7 +354,7 @@ exclude = [
     "install", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session", "tilo-app-builder",
     "tilo-environment", "tilo-liveness", "tilo-messaging-protocol", "tilo-oci-images",
-    "tilo-sandbox", "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli", "tilolang-tilo", "ush",
+    "tilo-sandbox", "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli", "ush",
     "windows-vm", "workspace-unify",
 ]
 
@@ -389,7 +389,7 @@ packages = [
     "install", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session", "tilo-app-builder",
     "tilo-environment", "tilo-liveness", "tilo-oci-images", "tilo-sandbox", "tilo-sandbox-core",
-    "tilo-device-steps", "tilolang-cli", "tilolang-tilo", "ush", "windows-vm",
+    "tilo-device-steps", "tilolang-cli", "ush", "windows-vm",
 ]
 matrix = { arch = ["x86_64", "aarch64"] }
 
@@ -460,7 +460,7 @@ exclude = [
     "install", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session", "tilo-app-builder",
     "tilo-environment", "tilo-liveness", "tilo-messaging-protocol", "tilo-oci-images",
-    "tilo-sandbox", "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli", "tilolang-tilo", "ush",
+    "tilo-sandbox", "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli", "ush",
     "windows-vm", "workspace-unify",
 ]
 default = false

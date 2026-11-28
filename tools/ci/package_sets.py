@@ -80,7 +80,10 @@ def wasm_crates(packages: dict[str, dict]) -> set[str]:
 #   * `std::env::consts::ARCH` compared with a name or matched: a branch like `cfg!`. Passing it
 #     on as data (a record's architecture field, a path component, a log line, a comparison
 #     with another record's) is not: the same code runs on both, with the node's name in it;
-#   * the architecture's intrinsics or assembly (`std::arch::`, `core::arch::`, `asm!`).
+#   * the architecture's intrinsics or assembly (`std::arch::`, `core::arch::`, `asm!`), but not
+#     the wasm-only modules (`core::arch::wasm32`, `core::arch::wasm64`): like a wasm cfg, code
+#     that only runs on the browser's architecture compiles on neither node that the families
+#     test on, so it says nothing about x86_64 against aarch64.
 #
 # Only a package's own sources count, not those of the crates it depends on: each package's
 # checks cover its own code on both, and the standard library's and external crates' per-arch
@@ -92,7 +95,7 @@ CFG_START = re.compile(r'\bcfg(?:_attr)?!?\s*\(')
 ARCH_ENV = re.compile(r'CARGO_CFG_TARGET_ARCH')
 ARCH_BRANCH = re.compile(r'\bconsts::ARCH\s*[!=]=\s*"|"\s*[!=]=\s*(?:std::env::)?consts::ARCH\b'
                          r'|\bmatch\s+(?:std::env::)?consts::ARCH\b')
-ARCH_CODE = re.compile(r'\b(?:std|core)::arch::|\basm!\s*\(')
+ARCH_CODE = re.compile(r'\b(?:std|core)::arch::(?!wasm(?:32|64)\b)|\basm!\s*\(')
 
 
 def cfg_predicates(text: str) -> list[str]:
