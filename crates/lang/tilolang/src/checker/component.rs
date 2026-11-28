@@ -1063,7 +1063,7 @@ impl Checker<'_> {
                     n,
                     d,
                     event,
-                    (param.as_ref(), at.as_ref()),
+                    (param.as_ref(), at.as_deref()),
                     action,
                     binds.as_ref(),
                 ),

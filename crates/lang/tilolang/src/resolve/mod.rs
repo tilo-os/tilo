@@ -59,6 +59,14 @@ pub struct Import {
     pub previously: Vec<String>,
 }
 
+/// What a place's options say: the key that opens it while its window has the keyboard
+/// (`key: "2"`), as an action's shortcut is written, and its icon (`icon: .layers`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaceOpts {
+    pub key: Option<String>,
+    pub icon: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Env {
     pub app: String,
@@ -78,6 +86,9 @@ pub struct Env {
     /// `view.show.place` ([`crate::ids::place_key`]) to id: the places a view's window can be
     /// opened at (`on show week: ...`).
     pub places: HashMap<String, String>,
+    /// The key that opens each place while its window has the keyboard, and its icon, by the
+    /// key [`Self::places`] holds it under: what its options say (`(key: "2", icon: .layers)`).
+    pub place_opts: HashMap<String, PlaceOpts>,
     pub enums: Vec<EnumInfo>,
     pub roots: Vec<TypeKey>,
     /// The roots each device keeps its own (`device root readings: Readings`), among [`Self::roots`].
@@ -3582,8 +3593,57 @@ impl Resolver<'_> {
                 continue;
             }
             let id = id_of(lock, &key);
-            self.env.places.insert(key, id);
+            self.env.places.insert(key.clone(), id);
+            let opts = self.place_opts(&place.opts);
+            self.env.place_opts.insert(key, opts);
         }
+    }
+
+    /// What a place's options say: a key and an icon, each once, written as an action's are.
+    fn place_opts(&mut self, opts: &[ast::ActionOpt]) -> PlaceOpts {
+        let mut out = PlaceOpts::default();
+        let mut seen: Vec<&str> = Vec::new();
+        for opt in opts {
+            let name = opt.name.name.as_str();
+            if seen.contains(&name) {
+                self.err("E090", opt.name.span, format!("`{name}:` is given twice"));
+                continue;
+            }
+            seen.push(name);
+            match (name, &opt.value.kind) {
+                (
+                    "icon",
+                    ExprKind::Variant {
+                        name: icon,
+                        args: None,
+                    },
+                ) => {
+                    out.icon = self.icon(icon);
+                }
+                ("icon", _) => self.err(
+                    "E090",
+                    opt.value.span,
+                    "a place's `icon:` is an icon written with a dot, such as `icon: .layers`",
+                ),
+                ("key", ExprKind::Str(_)) if plain_text(&opt.value).is_some() => {
+                    match declared_key(&opt.value) {
+                        Ok(key) => out.key = Some(key),
+                        Err(said) => self.err("E090", opt.value.span, said),
+                    }
+                }
+                ("key", _) => self.err(
+                    "E090",
+                    opt.value.span,
+                    "a place's `key:` is a shortcut in quotes, without `{ }`: `key: \"2\"`",
+                ),
+                _ => self.err(
+                    "E090",
+                    opt.name.span,
+                    format!("a place takes `key:` and `icon:`, not `{name}:`"),
+                ),
+            }
+        }
+        out
     }
 
     fn anchors(&mut self, v: &ast::ViewDecl, lock: &IdsLock) {

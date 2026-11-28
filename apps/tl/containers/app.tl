@@ -215,24 +215,6 @@ action create_container(c: Containers) {
     clear_create(c)
 }
 
-/// Shows what the engine holds of one kind. Each is the place's number key, pressed anywhere in
-/// the window.
-action show_containers(c: Containers) (icon: .box, label: "Show containers", key: "1") {
-    window_state("place", "containers")
-}
-
-action show_images(c: Containers) (icon: .layers, label: "Show images", key: "2") {
-    window_state("place", "images")
-}
-
-action show_volumes(c: Containers) (icon: .hard_drive, label: "Show volumes", key: "3") {
-    window_state("place", "volumes")
-}
-
-action show_distrobox(c: Containers) (icon: .terminal, label: "Show distroboxes", key: "4") {
-    window_state("place", "distrobox")
-}
-
 /// Opens the new-container form, as `n` does from the window.
 action new_container_form(c: Containers) (icon: .plus, label: "New container", key: "n") {
     window_state("creating", true)
@@ -369,6 +351,12 @@ view window(c: Containers) {
     state prompt: Text = ""
     state typed: Text = ""
     let engine_now = device.containers
+    // What the engine holds of each kind, a place each: the number keys open them anywhere in
+    // the window, and search, a link and an agent open them by the same address.
+    on show containers "Containers" (key: "1", icon: .box): set(place, "containers")
+    on show images "Images" (key: "2", icon: .layers): set(place, "images")
+    on show volumes "Volumes" (key: "3", icon: .hard_drive): set(place, "volumes")
+    on show distrobox "Distroboxes" (key: "4", icon: .terminal): set(place, "distrobox")
     ui.NavShell(content_kind: .page, title: place_label(place), sidebar_title: "Containers") {
         sidebar: {
             stack {

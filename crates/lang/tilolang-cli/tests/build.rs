@@ -840,6 +840,59 @@ fn an_apps_places_are_offered_in_its_manifest() {
     assert!(queue.asked().is_empty(), "it asks for nothing");
 }
 
+/// The places an app's built manifest offers while no window of it is open: each one's action,
+/// words and icon, in the order its window declares them.
+fn places_offered(package_name: &str, app: &str) -> Vec<(String, String, Option<String>)> {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("tl");
+    for name in with_used(&[package_name]) {
+        copy_package(&packages().join(&name), &source.join(&name));
+    }
+    let identity = tilolang_cli::identity_at(&scratch.path().join("publisher.json")).unwrap();
+    let options = BuildOptions {
+        dir: source.join(package_name),
+        search: Vec::new(),
+        out: scratch.path().join("out"),
+        tilo_runtime: "tilo-runtime/2026.07".into(),
+        tilolang_runtime: package::default_tilolang_runtime(),
+        version: "0.1.0".into(),
+        locked: false,
+    };
+    let apps = package::build(&options, &identity).unwrap();
+    let built = apps
+        .iter()
+        .find(|built| built.app == app)
+        .expect("the package declares the app");
+    let manifest =
+        Manifest::from_toml_str(&std::fs::read_to_string(&built.manifest).unwrap()).unwrap();
+    manifest
+        .offers
+        .into_iter()
+        .filter(|offer| offer.action.starts_with("show-"))
+        .map(|offer| (offer.action, offer.label, offer.icon))
+        .collect()
+}
+
+fn place(action: &str, label: &str, icon: &str) -> (String, String, Option<String>) {
+    (action.into(), label.into(), Some(icon.into()))
+}
+
+/// A window's sections are places with the icons its sidebar shows: search lists them, and the
+/// empty shell's cards open them, while no window of the app is open.
+#[test]
+fn sections_are_offered_as_places_with_their_icons() {
+    assert_eq!(
+        places_offered("containers", "so.tilo.containers"),
+        [
+            place("show-containers", "Containers", "box"),
+            place("show-images", "Images", "layers"),
+            place("show-volumes", "Volumes", "hard-drive"),
+            place("show-distrobox", "Distroboxes", "terminal"),
+        ],
+        "Containers' sections"
+    );
+}
+
 /// A check builds what is committed: `--locked` refuses a package whose ids lock its sources have
 /// moved past, says how to write it, and leaves the lock and the output as they were. Without it,
 /// a build writes the lock, as a person changing the sources wants.

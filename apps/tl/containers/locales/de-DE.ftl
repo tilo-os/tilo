@@ -112,14 +112,13 @@ d-ojpmjsas = Container anlegen
     .doc = Führt ein Image als neuen Container aus dem Entwurf aus und leert das Formular, wenn die Engine ihn angenommen hat.
     .w-an-image-is-needed-to-run = Ein Image wird gebraucht, um einen Container auszuführen
 
-d-pgwyi64n = Container zeigen
-    .doc = Zeigt, was die Engine von einer Art hält.
+d-nzx6kpqb = Container
 
-d-ijt6urg5 = Images zeigen
+d-fi7jqdim = Images
 
-d-k2tjtdvx = Volumes zeigen
+d-7zemfpvl = Volumes
 
-d-syp6cif7 = Distroboxen zeigen
+d-45sbbyuj = Distroboxen
 
 d-3uis6yzh = Neuer Container
     .doc = Öffnet das Formular für einen neuen Container, wie es `n` aus dem Fenster tut.

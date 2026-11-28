@@ -941,6 +941,10 @@ fn places_of(
             ty.id = show_place_id(&place.name);
             ty.label = label_of(words, &place.id, &place.label);
             ty.description = None;
+            // `(key: "2", icon: .layers)`: the key that opens the place while its window has the
+            // keyboard, shown at its row as an action's shortcut is, and its icon.
+            ty.icon.clone_from(&place.icon);
+            ty.state.shortcut.clone_from(&place.key);
             (Arc::clone(spec.action_type()), place.id.clone())
         })
         .collect()

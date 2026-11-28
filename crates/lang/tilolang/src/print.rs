@@ -1551,11 +1551,15 @@ impl Printer<'_> {
                     Some(ty) => format!("{}: {}", p.name.name, print_type(ty)),
                     None => p.name.name.clone(),
                 };
-                let carried = match (param, at.as_ref()) {
-                    // A place of the window: `on show week "Label": ...`.
+                let place_opts = param
+                    .as_ref()
+                    .map(|p| opts_text(&self.opts(&p.opts)))
+                    .unwrap_or_default();
+                let carried = match (param, at.as_deref()) {
+                    // A place of the window: `on show week "Label" (key: "1"): ...`.
                     (Some(p), None) if event.name == "show" && p.ty.is_none() => match &p.label {
-                        Some(label) => format!(" {} {}", p.name.name, quote(label)),
-                        None => format!(" {}", p.name.name),
+                        Some(label) => format!(" {} {}{place_opts}", p.name.name, quote(label)),
+                        None => format!(" {}{place_opts}", p.name.name),
                     },
                     (Some(p), Some(at)) => format!("({}, {})", named(p), named(at)),
                     (Some(p), None) => format!("({})", named(p)),

@@ -224,11 +224,19 @@ impl Installed {
             .iter()
             .map(|action| (action.name.clone(), action.id.clone()))
             .collect();
+        // The keys the app declares: its actions' by their names, and its window's places' by the
+        // action that opens each (`show-images`).
         let keys = package
             .meta
             .actions
             .iter()
             .filter_map(|action| action.key.clone().map(|key| (action.name.clone(), key)))
+            .chain(package.meta.views.iter().flat_map(|view| {
+                view.places.iter().filter_map(|place| {
+                    let shows = tilolang_tilo::publish::show_place_id(&place.name);
+                    place.key.clone().map(|key| (shows, key))
+                })
+            }))
             .collect();
         let sent = Sent::default();
         // The app's own actions run here, as its window's do; what it asks of the device's
@@ -637,19 +645,22 @@ fn a_shell_opens_inside_the_container_and_a_distrobox() {
 fn assert_number_keys_navigate_sections() {
     let app = Installed::new(READING);
     let window = app.window();
-    for (action, key, place) in [
-        ("show_containers", "1", "containers"),
-        ("show_images", "2", "images"),
-        ("show_volumes", "3", "volumes"),
-        ("show_distrobox", "4", "distrobox"),
+    // Each is a place of the window, on its number key, opened by its own address as the key,
+    // search, a link and an agent open it.
+    for (key, place) in [
+        ("1", "containers"),
+        ("2", "images"),
+        ("3", "volumes"),
+        ("4", "distrobox"),
     ] {
-        assert_eq!(app.key_of(action), Some(key), "{action} is on {key}");
-        window
-            .invoke(&ActionRef::new(
-                app.action_id(action),
-                vec![app.root_value()],
-            ))
-            .unwrap_or_else(|why| panic!("{key} runs: {why}"));
+        let action = tilolang_tilo::publish::show_place_id(place);
+        assert_eq!(app.key_of(&action), Some(key), "{action} is on {key}");
+        assert!(
+            window
+                .show_place(place)
+                .unwrap_or_else(|why| panic!("{key} runs: {why}")),
+            "the window declares {place}"
+        );
         assert_eq!(
             window.view_state("place"),
             Some(Value::text(place)),

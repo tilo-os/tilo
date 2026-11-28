@@ -283,6 +283,7 @@ impl Checker<'_> {
             .label
             .as_deref()
             .map_or_else(|| crate::messages::label(&place.name.name), str::to_owned);
+        let opts = self.env.place_opts.get(&key).cloned().unwrap_or_default();
         self.places.push((
             f,
             ir::ViewPlace {
@@ -290,6 +291,8 @@ impl Checker<'_> {
                 name: place.name.name.clone(),
                 id: place_id,
                 label,
+                key: opts.key,
+                icon: opts.icon,
                 export,
                 func: 0,
             },

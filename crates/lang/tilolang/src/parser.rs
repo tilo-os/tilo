@@ -1028,6 +1028,7 @@ impl<'a> Parser<'a> {
             name,
             ty,
             label: None,
+            opts: Vec::new(),
         })
     }
 
@@ -3206,12 +3207,13 @@ impl<'a> Parser<'a> {
                 })
             }
             // `on show week: set(place, "week")`, `on show inbox "Task inbox": ...`: a place of the
-            // window a caller can open it at, by its name, labelled by its words when they differ.
+            // window a caller can open it at, by its name, labelled by its words when they differ,
+            // with an action's options after them (`(key: "2", icon: .layers)`).
             Tok::Ident(word)
                 if word == "on"
                     && matches!(self.peek_at(1), Tok::Ident(show) if show == "show")
                     && matches!(self.peek_at(2), Tok::Ident(_))
-                    && matches!(self.peek_at(3), Tok::Colon | Tok::Str(_)) =>
+                    && matches!(self.peek_at(3), Tok::Colon | Tok::Str(_) | Tok::LParen) =>
             {
                 self.bump();
                 let event = self.ident("an event name")?;
@@ -3221,6 +3223,7 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
+                let opts = self.action_opts()?;
                 self.expect(&Tok::Colon)?;
                 let action = self.expr()?;
                 UiKind::On {
@@ -3229,6 +3232,7 @@ impl<'a> Parser<'a> {
                         name,
                         ty: None,
                         label,
+                        opts,
                     }),
                     at: None,
                     action: Box::new(action),
@@ -3248,7 +3252,9 @@ impl<'a> Parser<'a> {
                 if self.eat(&Tok::LParen) {
                     param = Some(self.event_param("the name of the value the event carries")?);
                     if self.eat(&Tok::Comma) {
-                        at = Some(self.event_param("the name of where the value lands")?);
+                        at = Some(Box::new(
+                            self.event_param("the name of where the value lands")?,
+                        ));
                     }
                     self.expect(&Tok::RParen)?;
                 }

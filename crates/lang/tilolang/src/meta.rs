@@ -1107,6 +1107,12 @@ pub struct PlaceMeta {
     pub name: String,
     /// Its words in the package's own language.
     pub label: String,
+    /// The key that opens it while its window has the keyboard (`key: "2"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Its icon (`icon: .layers`), in kebab case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// The function that makes the action, run with nothing: `func.id` is its export.
     pub func: FnMeta,
 }

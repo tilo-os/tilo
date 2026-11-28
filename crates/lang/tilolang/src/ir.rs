@@ -222,6 +222,10 @@ pub struct ViewPlace {
     pub id: String,
     /// Its words, in the package's own language: the label written, or its name in sentence case.
     pub label: String,
+    /// The key that opens it while its window has the keyboard (`key: "2"`).
+    pub key: Option<String>,
+    /// Its icon (`icon: .layers`), in kebab case.
+    pub icon: Option<String>,
     pub export: String,
     pub func: usize,
 }

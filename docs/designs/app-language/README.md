@@ -475,6 +475,9 @@ shortcut and an agent open it by the same address: `so.tilo.print-centre#show-qu
 resource, the person's own and no one else's. With none open, the app opens on the resource and
 then goes there. Like any action, it is refused on a resource the caller is not shown.
 
+A place takes an action's options after its words: `on show images "Images" (key: "2", icon:
+.layers): set(place, "images")`. The key opens it from the window, and search shows the icon.
+
 An app never declares an action of its own to open one of its places (`open_queue`,
 `show_supervision`). That is a second path beside this one, and a sweep deletes it. A place
 that has to make something first runs the action that makes it in its `on show`. Chat's main

@@ -1019,6 +1019,9 @@ fn offers_of(meta: &PackageMeta) -> String {
                 action = toml_string(&tilolang_tilo::publish::show_place_id(&place.name)),
                 label = toml_string(&place.label),
             );
+            if let Some(icon) = &place.icon {
+                let _ = writeln!(offers, "icon = {}", toml_string(icon));
+            }
         }
     }
     if let Some(offer) = link_offer(meta) {

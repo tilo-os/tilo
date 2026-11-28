@@ -1536,7 +1536,11 @@ fn events_of(c: &UiCall, view: &ast::ViewDecl) -> Vec<ast::Arg> {
                     let span = action.span;
                     ast::Expr {
                         kind: ExprKind::Lambda {
-                            params: param.iter().chain(at).map(|p| p.name.clone()).collect(),
+                            params: param
+                                .iter()
+                                .chain(at.as_deref())
+                                .map(|p| p.name.clone())
+                                .collect(),
                             body: action.clone(),
                         },
                         span,

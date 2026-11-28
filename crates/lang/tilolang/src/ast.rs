@@ -949,7 +949,7 @@ pub enum UiKind {
     On {
         event: Ident,
         param: Option<EventParam>,
-        at: Option<EventParam>,
+        at: Option<Box<EventParam>>,
         /// The handler, boxed as an expression's own operands are: a statement copies 520 bytes
         /// around otherwise.
         action: Box<Expr>,
@@ -983,6 +983,9 @@ pub struct EventParam {
     /// The words a place is called by when its name does not say them (`on show inbox "Task
     /// inbox": ...`).
     pub label: Option<Box<str>>,
+    /// A place's options, as an action's are written (`on show images "Images" (key: "2", icon:
+    /// .layers): ...`): the key that opens it while its window has the keyboard, and its icon.
+    pub opts: Vec<ActionOpt>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

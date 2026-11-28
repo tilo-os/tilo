@@ -635,6 +635,8 @@ fn places_of(places: &[crate::ir::ViewPlace], view: &Callable, app: &str) -> Vec
             id: place.id.clone(),
             name: place.name.clone(),
             label: place.label.clone(),
+            key: place.key.clone(),
+            icon: place.icon.clone(),
             func: FnMeta {
                 id: place.export.clone(),
                 name: format!("{name} at {}", place.name),
