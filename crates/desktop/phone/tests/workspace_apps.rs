@@ -32,6 +32,8 @@ mod server;
 mod support;
 
 use server::{Joined, Server};
+use tilo_server_protocol::workspaces::IDENTITY_LIST;
+use tilo_workspace_service::workspaces::{person_list, person_workspace};
 use ui::widget::Widget as _;
 
 #[test]
@@ -129,10 +131,24 @@ fn a_fresh_phone_lists_its_workspaces_apps() {
         },
     );
 
-    // Started again while the server does not answer (a host that hangs, or a network that loses
-    // its packets), the phone lists the workspaces it holds at once, signed in, and opens Notes on
-    // the copy it keeps, not after the 30 s a wait on the server costs.
+    lists_at_once_while_the_host_hangs(&server, phone);
+    drop(laptop);
+}
+
+/// Started again while the server does not answer (a host that hangs, or a network that loses
+/// its packets), the phone lists the workspaces it holds at once, signed in, and opens Notes on
+/// the copy it keeps, not after the 30 s a wait on the server costs.
+fn lists_at_once_while_the_host_hangs(server: &Server, phone: tilo_runtime::in_process::Device) {
     phone.stop().expect("the phone's daemon stops");
+    // A workspace the person made while the phone was off is on their list, as the device that
+    // keeps their root writes it there.
+    let later = server.host.create("Later");
+    let listed = person_list::listing(&later, "Later", None);
+    let own = server.own();
+    let workspaces = server.workspaces();
+    let listing =
+        person_workspace::apply_actions_on(&workspaces, &own, IDENTITY_LIST, listed, None);
+    server.runtime.block_on(listing).unwrap();
     let paused = server.host.pause();
     let started = std::time::Instant::now();
     let phone = tilo_runtime::in_process::Device::start(&support::profile()).unwrap();
@@ -150,9 +166,16 @@ fn a_fresh_phone_lists_its_workspaces_apps() {
     drop(server::notes_opened(&phone, &server.workspace));
     let took = started.elapsed();
     assert!(took.as_secs() < 15, "Notes waited {took:?} on the server");
-    phone.stop().expect("the phone's daemon stops");
+    // Once the host answers again, the person's list names that workspace on the phone.
     drop(paused);
-    drop(laptop);
+    support::until("the workspace made while it was off is listed", || {
+        let listed = phone.devices().map_err(|error| format!("{error:#}"))?;
+        let named = listed.workspaces.iter().any(|one| one.key == later);
+        named
+            .then_some(())
+            .ok_or_else(|| format!("the phone lists {listed:?}"))
+    });
+    phone.stop().expect("the phone's daemon stops");
 }
 
 /// Files opens on a session only its person reads, made as theirs though the app's process writes it.

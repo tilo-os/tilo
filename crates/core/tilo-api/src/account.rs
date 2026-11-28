@@ -2381,6 +2381,8 @@ fn server_operation(asked: &Asked) -> Result<(&'static str, Map<String, Value>),
 }
 
 /// How long a device that holds workspaces waits on its server's list of the person's others.
+/// Not skipped: that list alone names each workspace's host and where its keeping device is
+/// reached; the person's list it follows names the rest once the host answers (`not_here`).
 const SERVER_LIST_BESIDE_HELD: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The workspaces a desktop keeps, and those of the person's its server lists that it does
