@@ -53,13 +53,13 @@
           "press_any": ["SQLite"]
         },
         {
-          "press_any": ["Connection name"]
+          "click_any": ["Connection name"]
         },
         {
           "type": "Walk database"
         },
         {
-          "press_any": ["SQLite file path"]
+          "click_any": ["~/Documents/app.sqlite"]
         },
         {
           "type": "~/db-client-walk.sqlite"
@@ -88,7 +88,10 @@
       "said": "Run a statement that makes a table, confirming it first",
       "ops": [
         {
-          "press_any": ["Write a SQL query", "SQL"]
+          "click_any": ["Write a SQL query", "SQL"]
+        },
+        {
+          "chord": ["Control", "a"]
         },
         {
           "type": "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);"
@@ -105,7 +108,7 @@
           "press_any": ["Run statement"]
         },
         {
-          "wait_for": "Changed 0"
+          "wait_for": { "prefix": "Changed 0" }
         },
         {
           "must": {
@@ -119,7 +122,10 @@
       "said": "Write rows and read them back in the result grid",
       "ops": [
         {
-          "press_any": ["Write a SQL query", "SQL"]
+          "click_any": ["Write a SQL query", "SQL"]
+        },
+        {
+          "chord": ["Control", "a"]
         },
         {
           "type": "INSERT INTO notes (body) VALUES ('first'), ('second');"
@@ -131,10 +137,13 @@
           "press_any": ["Run statement"]
         },
         {
-          "wait_for": "Changed 2"
+          "wait_for": { "prefix": "Changed 2" }
         },
         {
-          "press_any": ["Write a SQL query", "SQL"]
+          "click_any": ["Write a SQL query", "SQL"]
+        },
+        {
+          "chord": ["Control", "a"]
         },
         {
           "type": "SELECT id, body FROM notes ORDER BY id;"
@@ -222,7 +231,7 @@
         },
         {
           "must": {
-            "see": ["Walk database", "No tables"]
+            "see": ["Walk database", "Choose a connection to open"]
           }
         }
       ]

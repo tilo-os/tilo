@@ -1131,7 +1131,7 @@ action dismiss(p: Project) {
 // ---------------------------------------------------------------------------
 // Building the structural design
 // ---------------------------------------------------------------------------
-action add_operator(p: Project, name: Text) uses random (
+action add_operator(p: Project, name: Text) -> host.Resource uses random (
     icon: .plus,
     label: "Add operator",
     did: "added an operator",
@@ -1142,7 +1142,7 @@ action add_operator(p: Project, name: Text) uses random (
         [8]
     } else { [4, 8] }
     let width = if kind == .matrix_weight_input or kind == .linear_projection { 8 } else { 0 }
-    add_operator_at(p, random.id(), kind, shape, width, count % 4 * 280, count / 4 * 320)
+    return add_operator_at(p, random.id(), kind, shape, width, count % 4 * 280, count / 4 * 320)
 }
 
 /// Adds one operator with exactly the shape, matrix width and place a caller gives it. The
@@ -1155,21 +1155,21 @@ action add_operator_at(
     output_width: Int,
     x: Int,
     y: Int,
-) (icon: .plus, label: "Add operator with a shape") {
+) -> host.Resource (icon: .plus, label: "Add operator with a shape") {
     p.failure = ""
     if p.operators.len() >= 64 {
         p.failure = "The operator limit of this design is reached"
-        return
+        return p
     }
     if p.operators.any(op -> op.node == node) {
         let held = p.operators.find(op -> op.node == node)
         if let existing = held {
             if same_operator(existing, kind, shape, output_width, x, y) {
-                return
+                return existing
             }
         }
         p.failure = "An operator with that identity already exists"
-        return
+        return p
     }
     let candidate = NodeAsk(
         id: node,
@@ -1200,6 +1200,9 @@ action add_operator_at(
             apply_graph(p, answer)
         }
     }
+    // The operator a person just added opens in their window, as one they tap does: they see
+    // what they made and can shape it, without hunting for it on the canvas.
+    p.operators.find(op -> op.node == node) ?? p
 }
 
 fn same_operator(
