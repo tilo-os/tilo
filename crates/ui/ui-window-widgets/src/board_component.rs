@@ -459,6 +459,74 @@ mod tests {
             );
         }
 
+        // A board's cards are built with their press and no second command: the middle button is
+        // a window preview's on the overview, so a middle press on a board's card reaches nothing
+        // while its press still runs what the card binds.
+        phase a_boards_cards_keep_no_middle_command;
+        {
+            use std::collections::HashMap;
+            use tilo_ui_base::component::Intent;
+            use tilo_ui_base::theme::Theme;
+            use tilo_ui_controls::testing::Dispatch;
+            use winit::event::WindowEvent;
+
+            let queue = tilo_ui_base::Intents::default();
+            let mut card = card_body(
+                "a",
+                vec![Box::new(Text::new("body"))],
+                Some(ResourceId("res-a".into())),
+                false,
+                Event::View(Intent::new(&queue, "a", "open")),
+            );
+            // The card laid out in a tree that stays alive while events are sent against it: a
+            // tree the layout drops leaves its nodes behind, and the next event finds none.
+            let mut taffy = taffy::TaffyTree::<()>::new();
+            let mut nodes = HashMap::new();
+            let node = card.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
+            taffy
+                .compute_layout(
+                    node,
+                    taffy::Size {
+                        width: taffy::AvailableSpace::Definite(240.0),
+                        height: taffy::AvailableSpace::Definite(200.0),
+                    },
+                )
+                .expect("a card solves its layout");
+            card.apply_layout(&taffy, node, tilo_ui_base::vello::kurbo::Point::ZERO);
+            let at = card.get_rect().center();
+            let send = |card: &mut dyn Widget, event: &WindowEvent| {
+                Dispatch::new().layout(&taffy, node).send(card, event);
+            };
+            send(
+                &mut *card,
+                &WindowEvent::CursorMoved {
+                    device_id: winit::event::DeviceId::dummy(),
+                    position: (at.x, at.y).into(),
+                },
+            );
+            send(
+                &mut *card,
+                &tilo_ui_base::synthetic_input::mouse_input(
+                    winit::event::ElementState::Pressed,
+                    winit::event::MouseButton::Middle,
+                ),
+            );
+            assert!(
+                queue.take().is_empty(),
+                "a board's card has no middle command"
+            );
+            send(
+                &mut *card,
+                &tilo_ui_base::synthetic_input::mouse_input(
+                    winit::event::ElementState::Pressed,
+                    winit::event::MouseButton::Left,
+                ),
+            );
+            send(&mut *card, &tilo_ui_base::synthetic_input::mouse_release());
+            let fired: Vec<String> = queue.take().into_iter().map(|fired| fired.event).collect();
+            assert_eq!(fired, ["open"], "its press still runs what the card binds");
+        }
+
         phase a_boards_inventory_carries_the_action_its_card_binds;
         {
             let bound = published("res-a", "open");
