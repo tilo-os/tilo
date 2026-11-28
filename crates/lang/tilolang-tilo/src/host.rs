@@ -2131,7 +2131,11 @@ impl Host {
             format!("root-{ty}")
         };
         let root = ResourceRef::root(id, ty.to_owned());
-        if self.inner.store.contains(&root) {
+        // A root the store has not answered for is named by its id all the same: the views that
+        // read it draw their waiting state, and the host that keeps the record makes it once the
+        // record answered ([`crate::shell::make_roots`]). Making it now would be making one the
+        // record may hold already.
+        if self.inner.store.presence(&root).unwrap_or(true) {
             return Ok(root);
         }
         // A root whose type keeps nothing (a window onto other apps' records, as Assistant is)

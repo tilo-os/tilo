@@ -202,6 +202,7 @@ pub(crate) fn style_failed_notice(style: &str, reason: &str) -> Notice {
         t("style-failed-title"),
         t_args("style-failed-body", &[("style", style.to_owned().into())]),
     )
+    .tagged(format!("style-failed:{style}"))
     .here()
     .staying(Some(Duration::from_secs(30)))
 }

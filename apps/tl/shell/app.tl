@@ -26,8 +26,13 @@ default view shell_settings for Shell
 /// was: the session marks the style `loads: false` with why, and raises a notice naming it
 /// (`shell.md` §6, "Nothing can lock a person out"). Fixing the package flips it back, and the
 /// shell shows the chosen style again without a restart.
+///
+/// The style is read from the session's reading of the person's choice, never from the record
+/// here: a record this device cannot read must not take the shell's own screen with it. The parts
+/// that do read it — the style menu, the person's menu — say why where they stand, and the bar
+/// and the dock, which are the person's way out, keep drawing.
 view shell_view(a: Layout) screen "Desktop shell" {
-    let chosen = style_of(viewing)
+    let chosen = shown_style()
     layers {
         // A secondary press on the shell, where nothing of it took the press, is the workspaces'
         // own menu at the pointer: the same rows the bar's workspace button opens, so a person
@@ -101,6 +106,14 @@ fn loads_style(chosen: Text) -> Bool {
         return found.loads
     }
     true
+}
+
+/// The style the person shows, as the session publishes the choice it read from their record
+/// (`styles.installed.current`, a package and a view): the strips when it names none, and while
+/// the record cannot be read here — a preference never takes the bar and the dock away.
+fn shown_style() -> Text {
+    let chosen = styles.installed.current
+    if chosen != "" { chosen } else { "so.tilo.shell:strips" }
 }
 
 /// The time, to the minute. What runs now — a call, a timer — is a live activity, which the
@@ -289,7 +302,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
             // person picked is never out of reach, and no control is pressed into its neighbour
             // to keep it here.
             if not narrow {
-                style_menu(viewing, compact)
+                style_menu(compact)
             }
         }
     } else if part.kind == .workspace {
@@ -643,7 +656,6 @@ action rename_strip(key: Text, name: Text) {
 /// the bar keeps no style switch and no workspace menu of its own (the canvas), this is where a
 /// person finds them; Settings has the same.
 view person_menu() {
-    let v = viewing
     let me = if layout.person != "" { layout.person } else { "You" }
     let face = invoker
     ui.MenuButton(
@@ -656,12 +668,12 @@ view person_menu() {
     ) {
         for style in styles.installed.offered {
             if style_listed(style) {
-                ui.MenuItem(style_label(style), checked: v.style == style.style) {
-                    on choose: show_style(v, style.style)
+                ui.MenuItem(style_label(style), checked: shown_style() == style.style) {
+                    on choose: show_style(viewing, style.style)
                 }
             }
         }
-        ui.MenuItem("Settings for {style_title(v)}", icon: .settings) {
+        ui.MenuItem("Settings for {style_title()}", icon: .settings) {
             on choose: open_style_settings(shell)
         }
         for w in layout.workspaces {

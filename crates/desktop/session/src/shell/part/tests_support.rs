@@ -165,6 +165,18 @@ pub(super) fn publish_styles(link: &SessionLink, styles: &serde_json::Value) {
     );
 }
 
+/// The shell styles the device offers with `shown`, the style the person's record names, as the
+/// session publishes the choice it read: the style the shell draws its screen in
+/// (`styles.installed.current`). A part test that chooses a style publishes it here, as the
+/// session's follow of the record does once the choice is written.
+pub(super) fn publish_styles_choosing(link: &SessionLink, shown: &str) {
+    link.publish_reading(
+        tilolang_tilo::platform::STYLES_APP,
+        "tilo.styles#Styles",
+        serde_json::json!({ "offered": shipped_styles(), "current": shown }),
+    );
+}
+
 /// The windows the session publishes: what a window leaves out reads as nothing (an empty name,
 /// no place, not focused, on this device).
 pub(super) fn publish_windows(link: &SessionLink, windows: &serde_json::Value) {
@@ -336,6 +348,7 @@ fn part_at(
             link: Rc::clone(&link),
             seed: shared.is_none(),
             kept_elsewhere: false,
+            record_ready: true,
             store: shared.unwrap_or_else(tilolang_tilo::resources::ResourceStore::in_memory),
         },
         1.0,

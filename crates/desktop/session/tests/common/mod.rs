@@ -942,6 +942,20 @@ pub fn on_its_daemon_with(
     on_its_daemon_with_apps(outputs, &[], options)
 }
 
+/// [`on_its_daemon_with`], its shell and windows wearing the theme `presentation` makes: what a
+/// run reads in another appearance than the fixture's dark one.
+///
+/// # Panics
+/// The home, the daemon or the session does not start.
+#[track_caller]
+pub fn on_its_daemon_with_presentation(
+    outputs: &[OutputConfig],
+    presentation: fn() -> ui::application::ComponentRunnerInputs,
+    options: impl FnOnce(&Device) -> Options,
+) -> Session {
+    on_its_daemon_with_apps_and_presentation(outputs, presentation, &[], options)
+}
+
 /// [`on_its_daemon_with`] with `apps` installed in the device's store before its daemon starts:
 /// the store its person's apps are installed in is the one the daemon reads once, so an app a
 /// person opens starts from what is installed here.
@@ -951,6 +965,25 @@ pub fn on_its_daemon_with(
 #[track_caller]
 pub fn on_its_daemon_with_apps(
     outputs: &[OutputConfig],
+    apps: &[&str],
+    options: impl FnOnce(&Device) -> Options,
+) -> Session {
+    on_its_daemon_with_apps_and_presentation(
+        outputs,
+        ui::headless::fixture_runner_inputs,
+        apps,
+        options,
+    )
+}
+
+/// [`on_its_daemon_with_apps`], its shell and windows wearing the theme `presentation` makes.
+///
+/// # Panics
+/// The home, the daemon or the session does not start.
+#[track_caller]
+fn on_its_daemon_with_apps_and_presentation(
+    outputs: &[OutputConfig],
+    presentation: fn() -> ui::application::ComponentRunnerInputs,
     apps: &[&str],
     options: impl FnOnce(&Device) -> Options,
 ) -> Session {
@@ -976,7 +1009,7 @@ pub fn on_its_daemon_with_apps(
         .expect("the daemon makes the session's link");
     Session::headless(
         Options {
-            presentation: ui::headless::fixture_runner_inputs,
+            presentation,
             person,
             shell_link: Some(shell_link),
             shell_daemon: Some(Box::new((daemon, profile, home))),

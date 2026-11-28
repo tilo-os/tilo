@@ -70,6 +70,19 @@ pub fn shell_packages() -> Result<(Vec<tilolang_tilo::tilolang::Compiled>, bool)
 /// A window the compositor holds, as it stands on its display: its id and `x, y, width, height`.
 pub(crate) type WindowPlace = (u64, (i32, i32, i32, i32));
 
+/// Where the shell's own record stands, as this session keeps it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RecordState {
+    /// In this session's memory: the device's daemon holds none of it yet, and no read waits.
+    #[default]
+    Here,
+    /// Kept in the person's workspace by the daemon, whose answers its roots wait on: the parts
+    /// draw their waiting state, and nothing is written into the workspace until they come.
+    Reading,
+    /// Kept there, and every root answered: the shell seeds it and writes what it draws into it.
+    Kept,
+}
+
 /// The shell on the session, and what feeds it.
 pub(crate) struct Shell {
     lists: DeviceLists,
@@ -115,8 +128,8 @@ pub(crate) struct Shell {
     /// workspace, then, for a shell the daemon runs ([`Self::kept_elsewhere`]), drawn from there
     /// ([`Self::keep_record_in`]), which carries them to the person's other devices.
     record: tilolang_tilo::resources::ResourceStore,
-    /// Whether the record is kept in the person's own workspace yet.
-    record_kept: bool,
+    /// Where the shell's own record stands ([`RecordState`]).
+    record_state: RecordState,
     /// One part per output, in the order the outputs are known: each stands on its own display, and
     /// a display added (or taken away) has its part made (or dropped) to follow.
     parts: Vec<(String, Rc<RefCell<ShellPart>>)>,
@@ -380,7 +393,7 @@ impl Shell {
             styles_seen: None,
             rounds: 0,
             record: tilolang_tilo::resources::ResourceStore::in_memory(),
-            record_kept: false,
+            record_state: RecordState::Here,
             parts: Vec::new(),
             steps: Rc::new(RefCell::new(Vec::new())),
             lent_content: None,
@@ -533,6 +546,7 @@ impl Shell {
                 store: self.record.clone(),
                 seed,
                 kept_elsewhere: self.kept_elsewhere,
+                record_ready: self.record_state != RecordState::Reading,
             },
             scale,
             std::sync::Arc::new(move || wake.wake_by_ref()),
@@ -570,10 +584,10 @@ impl Shell {
         self.record = tilolang_tilo::resources::ResourceStore::new(Rc::new(
             tilolang_service::WorkspacePort::new(store, &self.app),
         ));
-        self.record_kept = true;
-        for (index, (_, part)) in self.parts.iter().enumerate() {
+        self.record_state = RecordState::Reading;
+        for (_, part) in &self.parts {
             let scale = part.borrow().part_scale();
-            let made = self.part(compositor, scale, index == 0);
+            let made = self.part(compositor, scale, false);
             *part.borrow_mut() = made;
         }
         self.follow_outputs(compositor, surfaces, &[]);
@@ -586,22 +600,89 @@ impl Shell {
 
     /// Whether the shell's record is kept in the person's own workspace yet.
     pub(crate) fn record_kept(&self) -> bool {
-        self.record_kept
+        self.record_state != RecordState::Here
+    }
+
+    /// Whether the shell's record answered and its roots were made: the shell draws what the
+    /// person's workspace holds from then, never its waiting state.
+    pub(crate) fn record_answered(&self) -> bool {
+        self.record_state == RecordState::Kept
     }
 
     /// The store of `app` answered a command a pass went on without: the parts' views that drew
-    /// their waiting state for it run again, and draw what the store answered.
-    pub(crate) fn store_answered(&self, app: &str) {
+    /// their waiting state for it run again, and draw what the store answered. The shell's own
+    /// record is read then, and its roots made, so the desktop draws what the person arranged.
+    pub(crate) fn store_answered(&mut self, app: &str) {
         if app != self.app {
             return;
+        }
+        if self.record_state == RecordState::Reading {
+            self.record_read();
         }
         for (_, part) in &self.parts {
             part.borrow_mut().store_answered();
         }
     }
 
-    /// Another of the person's devices wrote the shell's record: what was read of it is read again.
+    /// Another of the person's devices wrote the shell's record: what was read of it is read
+    /// again, at the daemon and here.
     pub(crate) fn record_moved(&self) {
+        self.record.port().moved();
+        self.record.moved();
+        self.follow_chosen_style();
+    }
+
+    /// Read the style the person's record names and publish it with the styles the device offers
+    /// ([`crate::device_lists::DeviceLists::chosen_style`]): the shell draws that style without
+    /// reading the record its own screen is drawn from, so a read of the record that fails leaves
+    /// the bar and the dock — and the way out they are — standing (`shell.md` §6).
+    ///
+    /// A read that answered nothing here is no answer: the style read last stands, so a preference
+    /// is never dropped for a daemon that could not answer this pass.
+    fn follow_chosen_style(&self) {
+        let Some(style) = self.record_setting("style") else {
+            return;
+        };
+        let style = match style {
+            serde_json::Value::String(style) => style,
+            _ => String::new(),
+        };
+        let mut chosen = self.lists.chosen_style.borrow_mut();
+        if chosen.1 != style {
+            chosen.1 = style;
+            chosen.0 = chosen.0.wrapping_add(1);
+        }
+    }
+
+    /// The shell's own record answered from the device's daemon: the views that read it run
+    /// again, and the shell makes the record's roots and draws what the person's workspace holds.
+    /// A root made over a read still on its way fails with that read: the roots are made on a
+    /// later pass, after the answer that wakes the session, never created over a record the
+    /// workspace may hold. This retry goes once the store writes a root only if absent.
+    pub(crate) fn record_read(&mut self) {
+        self.record.moved();
+        // The style the record names, before the parts draw what it holds: the shell shows the
+        // person's style from the first frame the record answers, never the strips standing in.
+        self.follow_chosen_style();
+        if self.record_state == RecordState::Kept {
+            return;
+        }
+        let attempted = if let Some((_, part)) = self.parts.first() {
+            Some(part.borrow_mut().seed())
+        } else {
+            None
+        };
+        match attempted {
+            Some(Err(why)) if tilolang_tilo::runtime::store::not_answered(&why) => return,
+            Some(Err(why)) => {
+                tracing::warn!(%why, "the shell's record could not be made");
+            }
+            Some(Ok(_)) | None => {}
+        }
+        self.record_state = RecordState::Kept;
+        for (_, part) in &self.parts {
+            part.borrow().record_answered();
+        }
         self.record.moved();
     }
 
@@ -2651,6 +2732,14 @@ impl crate::Session {
     #[must_use]
     pub fn shell_record_kept(&self) -> bool {
         self.shell.as_ref().is_some_and(Shell::record_kept)
+    }
+
+    /// Whether the shell's record answered — its roots made and what the person's workspace holds
+    /// drawn — rather than still being read: what a test waits on before it proves the shell shows
+    /// the record after a read on its way.
+    #[must_use]
+    pub fn shell_record_answered(&self) -> bool {
+        self.shell.as_ref().is_some_and(Shell::record_answered)
     }
 
     /// The shell's own record as a setting's value, by the field's name in its type (`dock_edge`,

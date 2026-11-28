@@ -415,6 +415,10 @@ pub trait WorkspaceStore {
     /// `None` while the workspace's policy has not reached this device: nothing may run into the
     /// workspace until it has.
     fn access(&self) -> Option<tilo_actions::policy::MemberAccess>;
+
+    /// The workspace's resources moved on elsewhere: answers the store kept of the reads it was
+    /// asked are read again. A store that keeps none has nothing to forget.
+    fn moved(&self) {}
 }
 
 /// `resource` offering every action of the vocabulary `E`.

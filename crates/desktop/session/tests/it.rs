@@ -305,6 +305,8 @@ mod seeded_workspace;
 mod shell_people;
 #[path = "shell_platform.rs"]
 mod shell_platform;
+#[path = "shell_record_read.rs"]
+mod shell_record_read;
 #[path = "shell_screen.rs"]
 mod shell_screen;
 #[path = "shell_theme_live_device.rs"]

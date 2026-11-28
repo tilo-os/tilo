@@ -109,9 +109,10 @@ fn style_listed(style: styles.Style) -> Bool {
 
 /// The style the shell shows, named in the bar's menu by the same name it is listed under
 /// (`style_label`): one name for a style in the bar and in Settings, never a different one in the
-/// bar than in the one in the list.
-fn style_title(v: Viewing) -> Text {
-    if let chosen = styles.installed.offered.find(s -> s.style == style_of(v)) {
+/// bar than in the one in the list. The name comes from the session's reading of the person's
+/// choice (`shown_style`), so the bar is drawn whether or not the record it came from can be read.
+fn style_title() -> Text {
+    if let chosen = styles.installed.offered.find(s -> s.style == shown_style()) {
         return style_label(chosen)
     }
     "Strips"
@@ -122,9 +123,9 @@ fn style_title(v: Viewing) -> Text {
 /// and no second row stands between them and it. The menu names the style the shell shows, so the
 /// bar says what a person is looking at; its items list every style by its own doc line. On a
 /// compact bar (`compact`, the bar's room) it is its icon.
-view style_menu(v: Viewing, compact: Bool) {
+view style_menu(compact: Bool) {
     ui.MenuButton(
-        "Showing {style_title(v)}",
+        "Showing {style_title()}",
         icon: .layout_grid,
         role: .bar,
         size: if shell.bar_size == .small {
@@ -134,8 +135,10 @@ view style_menu(v: Viewing, compact: Bool) {
     ) {
         for style in styles.installed.offered {
             if style_listed(style) {
-                ui.MenuItem(style_label(style), checked: v.style == style.style) {
-                    on choose: show_style(v, style.style)
+                ui.MenuItem(style_label(style), checked: shown_style() == style.style) {
+                    // The record, by its address: picking is its action's to read and write,
+                    // never the bar's, so the bar draws what this device still knows.
+                    on choose: show_style(viewing, style.style)
                 }
             }
         }
@@ -143,7 +146,7 @@ view style_menu(v: Viewing, compact: Bool) {
         // them where the style was picked, so a person changes the shell they look at without
         // hunting for an app. The entry says which
         // style's settings it opens, by the same name the menu lists the style under.
-        ui.MenuItem("Settings for {style_title(v)}", icon: .settings) {
+        ui.MenuItem("Settings for {style_title()}", icon: .settings) {
             on choose: open_style_settings(shell)
         }
     }

@@ -1093,6 +1093,7 @@ impl Session {
             asks: Rc::clone(&asks),
             folders,
             styles,
+            chosen_style: Rc::default(),
             lists: options.lists.clone(),
             pair_ticket,
             invite_link,

@@ -69,7 +69,7 @@ view style_panel() {
         ui.FloatingPanel(width: if not space.compact { 360.0 }) {
             header: {
                 row(gap: .related, align: .center, wrap: true) {
-                    ui.Text("Settings for {style_title(viewing)}", role: .heading)
+                    ui.Text("Settings for {style_title()}", role: .heading)
                     spacer
                     ui.Button("Close", icon: .x, icon_only: true, role: .plain) {
                         on press: close_style_settings(s)
@@ -96,7 +96,7 @@ view style_sheet() {
     let s = shell
     stack(fill, padding: .section) {
         row(gap: .related, align: .center, wrap: true) {
-            ui.Text("Settings for {style_title(viewing)}", role: .heading)
+            ui.Text("Settings for {style_title()}", role: .heading)
             spacer
             ui.Button("Close", icon: .x, icon_only: true, role: .plain) {
                 on press: close_style_settings(s)

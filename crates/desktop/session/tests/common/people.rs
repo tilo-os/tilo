@@ -3403,7 +3403,7 @@ fn link_tree(from: &Path, to: &Path) {
 
 /// What each thread of the session whose control socket is `control` is in, as its liveness socket
 /// beside it answers: a session that stopped answering says where it waits.
-fn threads_of(control: &Path) -> String {
+pub(crate) fn threads_of(control: &Path) -> String {
     let asked = UnixStream::connect(tilo_liveness::socket_path(control)).and_then(|mut stream| {
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         stream.write_all(b"{\"op\":\"threads\"}\n")?;

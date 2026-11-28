@@ -68,6 +68,11 @@ pub struct Style {
 )]
 pub struct StyleList {
     pub offered: Vec<Style>,
+    /// The style the person's record names (`Viewing.style`), as the session last read it: empty
+    /// when they named none, and while the record cannot be read here. The shell draws the
+    /// built-in strips then, so a preference it cannot read never takes the bar and the dock
+    /// away; the parts that do read the record say why where they stand.
+    pub current: String,
 }
 
 /// The styles as a view of another language reads them: the surface `styles-surface.json`
@@ -156,6 +161,9 @@ impl ResourceReads for Styles {
             let revision = self.0.revision.load(Ordering::Relaxed).to_string();
             serde_json::to_value(StyleList {
                 offered: self.offered(),
+                // What is installed is this device's; the style the person's record names is the
+                // session's to read and publish (`shell.md` §6), so this listing names none.
+                current: String::new(),
             })
             .map(|value| ResourceCopy::reading(value, Some(revision)))
             .map_err(|error| ActionCallError::Unavailable {

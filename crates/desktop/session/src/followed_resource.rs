@@ -507,6 +507,18 @@ impl<P: Resource> FollowedResource<P> {
     ) -> Result<(), String> {
         let core = &self.shared.core;
         let request = core.request(address, arguments, invoker);
+        // The session's loop never waits on the daemon: a call asked there goes off it, and what
+        // it made is read again when the daemon answers, which wakes the session. A refusal is
+        // heard there and the person's next read of the resource says what stands.
+        if tilo_session_client::daemon_documents::on_the_loop() {
+            let (app, id) = (core.app.to_owned(), core.id.clone());
+            core.run_unwaited(request, move |went| {
+                if let Err(why) = went.result() {
+                    tracing::warn!(%why, app, %id, "a resource was not changed");
+                }
+            });
+            return Ok(());
+        }
         went_by(
             core.daemon
                 .invoke_receipt_blocking(Some(&core.workspace), request),
@@ -660,6 +672,41 @@ impl Core {
                 Err(error) => tilo_failure::ignored!(
                     "the follow reads what the writes changed a moment later",
                     tracing::debug!(%error, "a resource was not read again after its writes")
+                ),
+            }
+            done(went);
+        });
+    }
+
+    /// Run `request` at the daemon off the session's loop, read the resource again once it ran,
+    /// and hear how it went: what a call asked on the loop is, which must never wait there.
+    fn run_unwaited(&self, request: InvokeRequest, done: impl FnOnce(Went) + Send + 'static) {
+        let (daemon, workspace, readings) = (
+            self.daemon.clone(),
+            self.workspace.clone(),
+            Arc::clone(&self.readings),
+        );
+        let read = read_of(&self.workspace, self.app, &self.id, None);
+        // Seen before the call is sent, so a write taken up and made before its receipt is
+        // looked at still counts as having moved the reading.
+        let mut moved = self.readings.moved.subscribe();
+        moved.borrow_and_update();
+        self.daemon.runtime().spawn(async move {
+            let invocation = request.invocation;
+            let went = match daemon.invoke_receipt(Some(&workspace), request).await {
+                // Taken up and made once the daemon can: its record of the invocation says once
+                // it ran, or why it could not.
+                Ok(receipt) if receipt.status == ReceiptStatus::Accepted => {
+                    taken_up(&daemon, &workspace, invocation, &mut moved).await
+                }
+                receipt => went_by(receipt),
+            };
+            // What it changed, or what a refusal left, shows before the caller hears how it went.
+            match daemon.read(read).await {
+                Ok(answer) => readings.take(&answer),
+                Err(error) => tilo_failure::ignored!(
+                    "the follow reads what the call changed a moment later",
+                    tracing::debug!(%error, "a resource was not read again after its call")
                 ),
             }
             done(went);

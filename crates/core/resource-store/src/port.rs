@@ -35,6 +35,10 @@ pub trait Port {
     fn held(&self, _document: &str) -> Option<Vec<(String, String)>> {
         None
     }
+
+    /// The resources the store holds moved on elsewhere: answers a port keeps of the reads it
+    /// was asked are read again. A port that keeps none has nothing to forget.
+    fn moved(&self) {}
 }
 
 /// A store held in this process: everything in it is the device's person's to read. Kept on

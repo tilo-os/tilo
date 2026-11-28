@@ -186,6 +186,11 @@ which goes away.
   installed package, by the view's doc line.
 - The shell part's screen layer (`screen_layer()`, today fixed to `so.tilo.shell`'s
   `style_shell`) shows the referenced view.
+- The session publishes the style it read from that record with the styles it offers
+  (`styles.installed.current`), and the shell draws that. The shell's own screen never reads
+  the record for it: one a device cannot read falls back to the built-in strips, so the bar and
+  the dock stay. A failed read fails the view call that made it and no tilolang construct catches
+  that; the session's reading is what a fallback can be built on.
 - Switching keeps every place where it was, because the layout is the session's and the
   same in every style.
 

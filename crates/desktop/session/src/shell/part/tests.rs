@@ -73,6 +73,20 @@ fn click(part: &mut ShellPart, name: &str) {
     }
 }
 
+/// Choose the style `style` from the bar's preset switch, shown there as `label`, and publish the
+/// choice as the session does once it read it from the person's record
+/// ([`tests_support::publish_styles_choosing`]): the shell draws its screen in the style the
+/// session publishes, never one the bar itself read from the record.
+fn choose_style(part: &mut ShellPart, link: &SessionLink, label: &str, style: &str) {
+    click(part, "Showing Strips");
+    click(part, label);
+    super::tests_support::publish_styles_choosing(link, style);
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+}
+
 /// Type `text` into the field that has the keyboard, a key at a time.
 fn type_into(part: &mut ShellPart, text: &str) {
     for letter in text.chars() {
@@ -798,7 +812,7 @@ fn a_field_put_in_focus_takes_the_keys_and_a_press_elsewhere_hands_them_back() {
     // never says it wants it never hears a key, however the field is focused: the canvas's
     // caret (and every field the shell draws) stays empty.
     let _settled = tilo_ui_base::motion::testing::settled();
-    let (mut part, _link) = part();
+    let (mut part, link) = part();
     for _ in 0..6 {
         part.prepare_frame();
         part.draw();
@@ -807,8 +821,7 @@ fn a_field_put_in_focus_takes_the_keys_and_a_press_elsewhere_hands_them_back() {
         !ShellSurface::wants_keyboard(&part),
         "a part nobody typed in leaves the keys to the window in front"
     );
-    click(&mut part, "Showing Strips");
-    click(&mut part, "Frames");
+    choose_style(&mut part, &link, "Frames", "so.tilo.shell:frames");
     click(&mut part, CANVAS);
     assert!(
         ShellSurface::text_input(&part).is_some(),
@@ -1150,14 +1163,14 @@ fn window_menu(part: &mut ShellPart, name: &str) -> Option<(f64, f64, f64, f64)>
 
 /// A part over the layout of one foreign window, its wells reporting to the handle it
 /// returns.
-fn showing_one_window() -> (ShellPart, ui::widget::Wells) {
+fn showing_one_window() -> (ShellPart, Rc<SessionLink>, ui::widget::Wells) {
     let wells = ui::widget::Wells::new();
     let (mut part, link) = super::tests_support::part_as(reading(), Some(wells.clone()));
     link.publish_layout(one_window_layout());
     for _ in 0..6 {
         part.prepare_frame();
     }
-    (part, wells)
+    (part, link, wells)
 }
 
 /// The whole screen shows the person's layout between the bar and the dock, under the
@@ -1169,7 +1182,7 @@ fn showing_one_window() -> (ShellPart, ui::widget::Wells) {
 /// stands in its frame wherever the person carries the canvas.
 #[test]
 fn the_screen_shows_the_layout_and_a_canvas_pan_carries_each_windows_well() {
-    let (mut part, wells) = showing_one_window();
+    let (mut part, link, wells) = showing_one_window();
     assert!(part.below_windows(), "the windows stand over the screen");
     let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
     for name in ["Notifications", "Showing Strips"] {
@@ -1210,6 +1223,10 @@ fn the_screen_shows_the_layout_and_a_canvas_pan_carries_each_windows_well() {
     );
     // The preset switch shows the same place on the framed canvas, its well there.
     click(&mut part, "Frames");
+    super::tests_support::publish_styles_choosing(&link, "so.tilo.shell:frames");
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
     let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
     let named = part.control_bounds_all("Terminal");
     assert!(
@@ -1825,6 +1842,7 @@ fn a_part_told_its_display_after_it_settled_lays_out_at_the_displays_width() {
             store: tilolang_tilo::resources::ResourceStore::in_memory(),
             seed: true,
             kept_elsewhere: false,
+            record_ready: true,
         },
         1.0,
         std::sync::Arc::new(|| {}),
@@ -2613,8 +2631,7 @@ fn the_canvas_pans_to_a_window_arriving_past_its_edge_carrying_every_well() {
     let wells = ui::widget::Wells::new();
     let (mut part, link) = super::tests_support::part_as(reading(), Some(wells.clone()));
     link.publish_layout(one_window_layout());
-    click(&mut part, "Showing Strips");
-    click(&mut part, "Frames");
+    choose_style(&mut part, &link, "Frames", "so.tilo.shell:frames");
     for _ in 0..30 {
         part.prepare_frame();
     }
@@ -2737,6 +2754,7 @@ fn a_choice_of_a_shell_kept_in_the_workspace_is_a_call_of_its_action_there() {
             store: tilolang_tilo::resources::ResourceStore::in_memory(),
             seed: true,
             kept_elsewhere: true,
+            record_ready: true,
         },
         1.0,
         std::sync::Arc::new(|| {}),

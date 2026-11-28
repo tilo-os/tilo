@@ -1613,6 +1613,10 @@ impl tilolang_tilo::resources::Port for WorkspacePort {
         let reply = self.store.command(&self.app, &bytes)?;
         serde_json::from_slice(&reply).map_err(|error| error.to_string())
     }
+
+    fn moved(&self) {
+        self.store.moved();
+    }
 }
 
 /// `resource` (a published root) with the history verbs answered here, those it does not offer

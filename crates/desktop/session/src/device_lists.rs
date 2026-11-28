@@ -24,7 +24,7 @@ use crate::windows::{reaching, windows};
 /// What the device's lists are made from ([`DeviceLists::lists_key`]), one entry per resource: the
 /// windows, the tray, the agents and the styles. An entry that moved is a reading that moved.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct ListsKey([(u64, u64, u64, bool); 9]);
+pub(crate) struct ListsKey([(u64, u64, u64, bool); 10]);
 
 /// The shell's windows, every workspace's: what the switcher, the dock and the launcher list.
 pub(crate) const WINDOWS_RESOURCE: &str = "session:windows";
@@ -555,6 +555,10 @@ pub(crate) struct DeviceLists {
     pub(crate) styles: Followed<tilo_workspace_service::styles::StyleList>,
     /// The styles that failed in this session's shell, marked on what it shows of them.
     pub(crate) failed_styles: Rc<std::cell::RefCell<crate::styles::Failed>>,
+    /// The style the person's record names, as the session last read it, and the revision of
+    /// that reading: the styles reading publishes it, so the shell draws the person's style
+    /// without reading the record its own screen is drawn from.
+    pub(crate) chosen_style: Rc<std::cell::RefCell<(u64, String)>>,
     /// The ticket this device last printed for a new device of the person's, as the daemon issued
     /// it: what Settings' devices page shows and copies. Empty until one is asked for here.
     pub(crate) pair_ticket: Arc<Mutex<String>>,
@@ -586,6 +590,10 @@ pub(crate) struct Shared {
         Rc<std::cell::RefCell<Vec<tilo_session_core::desktop::host::contract::DesktopAsk>>>,
     pub(crate) folders: Followed<tilo_workspace_service::files::FolderList>,
     pub(crate) styles: Followed<tilo_workspace_service::styles::StyleList>,
+    /// The style the person's record names, as the session last read it, with the revision of
+    /// that reading ([`Shell::follow_chosen_style`]): what the styles reading publishes and what
+    /// a failed read of the record never drops.
+    pub(crate) chosen_style: Rc<std::cell::RefCell<(u64, String)>>,
     pub(crate) lists: crate::lists::Lists,
     /// The ticket the session last asked the device's daemon for, which its invite reading shows.
     pub(crate) pair_ticket: Arc<Mutex<String>>,
@@ -612,6 +620,7 @@ pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
         asks: Rc::clone(&shared.asks),
         styles: shared.styles.clone(),
         failed_styles: Rc::clone(&failed_styles),
+        chosen_style: Rc::clone(&shared.chosen_style),
         pair_ticket: Arc::clone(&shared.pair_ticket),
         invite_link: Arc::clone(&shared.invite_link),
         folders: shared.folders.clone(),
@@ -684,6 +693,9 @@ impl DeviceLists {
                 0,
                 false,
             ),
+            // The style the person's record names: the shell draws it, so a change of it is a
+            // reading that moved.
+            (self.chosen_style.borrow().0, 0, 0, false),
             (
                 self.folders.revision(),
                 cloud_revision(&cloud_mounts()),
@@ -719,6 +731,7 @@ impl DeviceLists {
                     .failed_styles
                     .borrow()
                     .marked(self.styles.get().offered),
+                current: self.chosen_style.borrow().1.clone(),
             })),
             FOLDERS_RESOURCE => Some(reading(&Folders {
                 folders: self

@@ -300,9 +300,10 @@ fn snap_y(at: Int) -> Int {
 }
 
 /// Whether the style the person shows is the framed canvas: the style whose own settings
-/// the grid is.
+/// the grid is. Read from the session's reading of the choice, so the bar that asks it draws
+/// whether or not the record it came from can be read here.
 fn frames_style() -> Bool {
-    style_of(viewing) == "so.tilo.shell:frames"
+    shown_style() == "so.tilo.shell:frames"
 }
 
 /// The nearest multiple of `pitch` to `at`.

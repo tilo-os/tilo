@@ -195,6 +195,26 @@ view timeline(a: shell.Layout) {
                 .unwrap_or_else(|| panic!("the failure is reported: {reported:?}"));
             assert_eq!(said.view, "broken", "the view own name: {said:?}");
             assert!(!said.reason.is_empty(), "with why: {said:?}");
+            // What a person reads is the reason, never the machinery that carried it: no
+            // engine's `trap:` and no import's name in front of it.
+            assert!(
+                !said.reason.contains("trap:") && !said.reason.contains("res_get_h"),
+                "the reason is a person's words: {said:?}"
+            );
+            // The failed state is the empty state's error form, with its glyph, so a person
+            // skimming the screen reads a failure before the words.
+            assert_eq!(
+                failed_prop(&view, "error"),
+                Some(Value::Bool(true)),
+                "the failed state is drawn as an error: {}",
+                dump(view.tree())
+            );
+            assert_eq!(
+                failed_prop(&view, "icon"),
+                Some(Value::Text("circle-alert".to_owned())),
+                "with its glyph: {}",
+                dump(view.tree())
+            );
         }
 
         phase a_style_whose_package_does_not_load_draws_a_failed_state_and_is_reported;
@@ -371,6 +391,25 @@ view style_shell(a: Layout) {{
         }
         let mut out = None;
         find(view.tree(), &mut out);
+        out
+    }
+
+    /// The prop `name` of the failed state the tree draws, as the runtime made it.
+    fn failed_prop(view: &ViewInstance, name: &str) -> Option<tilolang_runtime::Value> {
+        fn find(
+            node: &tilolang_runtime::UiNode,
+            name: &str,
+            out: &mut Option<tilolang_runtime::Value>,
+        ) {
+            if node.kind == "ui.EmptyState" {
+                *out = node.props.get(name).cloned();
+            }
+            for child in &node.children {
+                find(child, name, out);
+            }
+        }
+        let mut out = None;
+        find(view.tree(), name, &mut out);
         out
     }
 

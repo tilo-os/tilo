@@ -490,6 +490,10 @@ pub struct SessionOrigin {
     room: RefCell<Option<serde_json::Value>>,
     room_generation: Cell<u64>,
     room_seen: Cell<u64>,
+    /// Whether the shell's record answers: until it does, the origin writes nothing into the
+    /// person's workspace — a write it made before the record was read would make roots the
+    /// daemon may already hold.
+    ready: Cell<bool>,
 }
 
 impl SessionOrigin {
@@ -510,7 +514,14 @@ impl SessionOrigin {
             room: RefCell::new(None),
             room_generation: Cell::new(0),
             room_seen: Cell::new(0),
+            ready: Cell::new(true),
         }
+    }
+
+    /// Whether the shell's record answered: until it has, the origin writes nothing, and the
+    /// part's views draw their waiting state.
+    pub fn set_record_ready(&self, ready: bool) {
+        self.ready.set(ready);
     }
 
     /// This part stands on `display`: its views read it as their own (`device.screen`), so what
@@ -543,6 +554,12 @@ impl SessionOrigin {
     /// reads the one record, so the part that reads a generation first writes it and the others
     /// find it there. Whether anything was written.
     fn poll_layout(&self, cx: &OriginCx<'_>) -> bool {
+        // The layout is a write into the person's workspace: a record whose roots are still on
+        // their way writes nothing, and the layout it would write is written once they answer.
+        // The session's readings are no store write, and are read whatever the record says.
+        if !self.ready.get() {
+            return false;
+        }
         let generation = self.link.layout_generation.get();
         let answers = self.link.store_answers.get();
         if generation <= self.layout_seen.get() && answers <= self.answers_seen.get() {
@@ -901,6 +918,9 @@ pub struct ShellIdentity<'a> {
     /// daemon: a press that changes them is the person's call of the shell's action there, handed
     /// to the session ([`SessionLink::take_own_calls`]), never a write of this part's store.
     pub kept_elsewhere: bool,
+    /// Whether the shell's record, kept by the device's daemon, has answered: until it has, the
+    /// part's views draw their waiting state and nothing is written into the person's workspace.
+    pub record_ready: bool,
 }
 
 impl ShellPart {
@@ -928,6 +948,7 @@ impl ShellPart {
             store,
             seed,
             kept_elsewhere,
+            record_ready,
         } = identity;
         let placement = Placement {
             origin: (0, 0),
@@ -966,6 +987,7 @@ impl ShellPart {
             instance.run_own_records_elsewhere();
         }
         let origin = Rc::new(RefCell::new(SessionOrigin::new(link)));
+        origin.borrow().set_record_ready(record_ready);
         instance.add_origin(Rc::clone(&origin) as tilolang_tilo::origin::SharedOrigin);
         instance.sync();
         let window = AppWindow::part(Box::new(window_end));
@@ -1007,7 +1029,7 @@ impl ShellPart {
             leave: None,
         };
         if seed {
-            part.seed();
+            let _ = part.seed();
         }
         part.turn();
         // The runtime is up after the first turn, when the host is made.
@@ -1023,22 +1045,26 @@ impl ShellPart {
         part
     }
 
+    /// The shell's record answered: the origin writes what the session publishes into the
+    /// person's workspace again, and the views draw what the record holds.
+    pub(super) fn record_answered(&self) {
+        self.origin.borrow().set_record_ready(true);
+    }
+
     /// Make the shell's own roots (`root shell: Shell`, `root viewing: Viewing`) and let each
     /// type's initial action fill them — the bar's fields and the dock's items, on a shell never
     /// arranged — as a resource starts the first time it is made. Written to the shell's store.
-    fn seed(&mut self) {
+    ///
+    /// The session runs it once the shell's record answered: a root made before its reading came
+    /// would be one the person's workspace may hold already.
+    pub(super) fn seed(&mut self) -> Result<usize, String> {
         let Some(host) = self.instance.host() else {
-            return;
+            return Ok(0);
         };
-        let made = match tilolang_tilo::shell::make_roots(self.instance.app(), &host) {
-            Ok(made) => made,
-            Err(error) => {
-                tracing::warn!(%error, "the shell's roots could not be made");
-                return;
-            }
-        };
+        let made = tilolang_tilo::shell::make_roots(self.instance.app(), &host)
+            .map_err(|error| format!("the shell's roots: {error}"))?;
         if made == 0 {
-            return;
+            return Ok(0);
         }
         // The roots' making first, then the seed that runs once they are had.
         for _ in 0..3 {
@@ -1049,6 +1075,7 @@ impl ShellPart {
         }
         // What the seed wrote is drawn: the part starts from it, not from a move.
         let _ = self.moved.take();
+        Ok(made)
     }
 
     /// Stand on this part's whole output: the shell draws the whole screen, its bar and dock

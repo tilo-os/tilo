@@ -2153,11 +2153,23 @@ impl ResourceStore {
     /// Whether the store holds `at`, under its kind or the one an earlier version stored it as.
     #[must_use]
     pub fn contains(&self, at: &ResourceRef) -> bool {
-        self.kinds_of_type(&at.ty).is_ok_and(|kinds| {
-            kinds
-                .iter()
-                .any(|kind| self.held(kind, &id_of(at)).is_ok_and(|held| held.is_some()))
-        })
+        self.presence(at).unwrap_or_default()
+    }
+
+    /// Whether the store holds `at` now, under its kind or the one an earlier version stored it
+    /// as: what a caller that may not wait asks where it would otherwise take an unanswered read
+    /// for none.
+    ///
+    /// # Errors
+    /// A read the store has not answered ([`tilolang_runtime::store::ON_ITS_WAY`]), or one it
+    /// refused.
+    pub fn presence(&self, at: &ResourceRef) -> Result<bool, StoreError> {
+        for kind in self.kinds_of_type(&at.ty)? {
+            if self.held(&kind, &id_of(at))?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The type of the resource `id` (`doc` or `doc/item`), whatever type it is: what an id
