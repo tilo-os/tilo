@@ -211,8 +211,8 @@ async fn whatsapp_inbound_journey_is_private_idempotent_and_refuses_untrusted_ev
     // messages.
     let mut fixture = super::receipt_tests::fixture().await;
     let mut other = fixture.route.clone();
-    other.person = ui::prelude::Id::from_raw("00000000-0000-4000-8000-000000000002");
-    other.association = ui::prelude::Id::from_raw("other-association");
+    other.person = tilo_resource::Id::from_raw("00000000-0000-4000-8000-000000000002");
+    other.association = tilo_resource::Id::from_raw("other-association");
     other.recipient = "12025550124@s.whatsapp.net".into();
     fixture.broker.authority = Arc::new(TwoContacts {
         primary: tests::Hold {

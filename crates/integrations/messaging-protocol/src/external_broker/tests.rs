@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use ui::prelude::Id;
+use tilo_resource::Id;
 
 pub(super) fn owner(service: crate::Service) -> Owner {
     Owner {

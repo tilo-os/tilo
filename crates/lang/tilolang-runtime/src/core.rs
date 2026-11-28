@@ -399,10 +399,6 @@ pub struct Core {
     /// of, and where in them it stands. A row reads the rows around it by that place, without
     /// walking the list.
     pub row_place: RefCell<Option<(Rc<crate::value::CollRef>, usize)>>,
-    /// The Rust apps' views the host told the runtime, by app: what a resource of a Rust app's
-    /// type is drawn with, where a tilolang view's export would be called
-    /// ([`crate::rust_views`]).
-    pub rust_views: crate::rust_views::Shared,
     /// Whether a view showed something only the window knows while it built one of its nodes,
     /// when the view's own state was already borrowed for the build: taken onto the view when
     /// the node is built ([`Self::with_view`], [`Self::read_person`]).
@@ -661,7 +657,6 @@ impl Core {
             seeding: RefCell::new(None),
             running: std::cell::Cell::new(false),
             foreign: RefCell::new(crate::foreign::Foreign::default()),
-            rust_views: crate::rust_views::Shared::default(),
             person_shown: std::cell::Cell::new(false),
             awaited: RefCell::default(),
             step_jobs: RefCell::default(),

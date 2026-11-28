@@ -73,7 +73,6 @@ builder_roots = [
     "tilo-history",
     "tilo-resource",
     "tilo-ui",
-    "tilo-view",
     "tilolang",
     "tilolang-cli",
     "tilolang-lex",

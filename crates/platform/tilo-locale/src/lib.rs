@@ -19,13 +19,12 @@ use ui::clock::TimeStyle;
 /// The date, number and week formats are the toolkit's
 /// ([`ui::format::region`]), so formatters and this section share them.
 pub use ui::format::{DateStyle, FirstDayOfWeek, NumberStyle};
-use ui::tilo_resource;
 
 /// The world's currencies, shared with every formatter: [`tilo_formats::Currency`].
 pub use tilo_formats::Currency;
 
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default, ui::tilo_resource::Model,
+    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default, tilo_resource::Model,
 )]
 pub enum Measurement {
     #[default]
@@ -46,7 +45,7 @@ impl Measurement {
 
 /// The `locale` section of the shared store: every field has a default, so a
 /// new install needs no file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ui::tilo_resource::Model)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, tilo_resource::Model)]
 #[serde(default)]
 #[model(defaults)]
 pub struct Locale {
@@ -81,7 +80,7 @@ impl settings_model::SettingsSchema for Locale {
     const SCOPE: settings_model::Scope = settings_model::Scope::Shared("locale");
 }
 
-#[ui::tilo_resource::resource(kind = "settings.locale")]
+#[tilo_resource::resource(kind = "settings.locale")]
 impl Locale {}
 
 #[cfg(test)]

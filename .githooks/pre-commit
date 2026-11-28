@@ -195,9 +195,8 @@ fi
 
 # The component catalogue (`crates/ui/ui-graph/components.json`) is the toolkit's described
 # widgets as data: each widget's doc text and props, generated from the widget itself. The
-# crates below the toolkit read it at build time (tilo-view builds a builder per component from
-# it, tilolang its `ui` package), so it is committed, and a widget whose description changed
-# leaves it stale. Regenerating it is not a judgement call: do it here with this tree's own
+# crates below the toolkit read it at build time (tilolang builds its `ui` package from it), so it
+# is committed, and a widget whose description changed leaves it stale. Regenerating it is not a judgement call: do it here with this tree's own
 # generator and stage what it wrote. The toolkit's test holds the same invariant, so a tree
 # that cannot build now leaves the file as it is rather than holding up the commit.
 # The crates of widgets a window builds by name (tilo-app-window's `components`).

@@ -15,7 +15,8 @@ tilo-action-services = { version = "0.1.0", path = "../action-services" }
 tilo-peer-state = { path = "../tilo-peer-state" }
 # Each record is a framework member of its app's resource kind; the
 # published tree is the action API.
-ui = { package = "tilo-app", path = "../../sdk/tilo-app", default-features = false }
+ui = { package = "tilo-ui-app", path = "../../ui/ui-app", default-features = false, features = ["content"] }
+tilo-resource = { path = "../tilo-resource" }
 tilo-actions = { path = "../actions" }
 # A bot's record events: the dispatcher's event shape and its reader of
 # recorded entries, shared with the shell.

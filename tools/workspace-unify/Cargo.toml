@@ -1320,7 +1320,6 @@ doc = false
 "tilo-vello-shaders-0_9_0" = { package = "tilo-vello-shaders", path = "../../vendor/vello_shaders", default-features = false, features = ["cpu", "default", "wgsl"] }
 "tilo-video-edit" = { path = "../../crates/engines/video-edit", default-features = false, features = ["decode", "default", "gst"] }
 "tilo-video-picture" = { path = "../../crates/engines/video-picture", default-features = false, features = ["decode", "default", "gst"] }
-"tilo-view" = { path = "../../crates/sdk/tilo-view", default-features = false, features = [] }
 "tilo-vision-service" = { path = "../../crates/services/vision", default-features = false, features = [] }
 "tilo-vm" = { path = "../../tools/tilo-vm", default-features = false, features = [] }
 "tilo-wake" = { path = "../../crates/platform/tilo-wake", default-features = false, features = [] }
@@ -2335,8 +2334,6 @@ doc = false
 "tilo-ui-graph" = { path = "../../crates/ui/ui-graph", default-features = false, features = [] }
 "tilo-ui-macros" = { path = "../../crates/ui/ui-macros", default-features = false, features = [] }
 "tilo-vello-encoding-0_9_0" = { package = "tilo-vello-encoding", path = "../../vendor/vello_encoding", default-features = false, features = ["bump_estimate"] }
-"tilo-view" = { path = "../../crates/sdk/tilo-view", default-features = false, features = [] }
-"tilo-view-macros" = { path = "../../crates/sdk/view-macros", default-features = false, features = [] }
 "tilo-wake" = { path = "../../crates/platform/tilo-wake", default-features = false, features = [] }
 "tilo-wasm-aot" = { path = "../../crates/platform/tilo-wasm-aot", default-features = false, features = ["compile"] }
 "tilo-wasm-host" = { path = "../../crates/core/tilo-wasm-host", default-features = false, features = [] }
@@ -3812,7 +3809,6 @@ doc = false
 "tilo-vello-shaders-0_9_0" = { package = "tilo-vello-shaders", path = "../../vendor/vello_shaders", default-features = false, features = ["cpu", "default", "wgsl"] }
 "tilo-video-edit" = { path = "../../crates/engines/video-edit", default-features = false, features = ["decode", "default", "gst"] }
 "tilo-video-picture" = { path = "../../crates/engines/video-picture", default-features = false, features = ["decode", "default", "gst"] }
-"tilo-view" = { path = "../../crates/sdk/tilo-view", default-features = false, features = [] }
 "tilo-vision-service" = { path = "../../crates/services/vision", default-features = false, features = [] }
 "tilo-vm" = { path = "../../tools/tilo-vm", default-features = false, features = [] }
 "tilo-wake" = { path = "../../crates/platform/tilo-wake", default-features = false, features = [] }
@@ -4826,8 +4822,6 @@ doc = false
 "tilo-ui-graph" = { path = "../../crates/ui/ui-graph", default-features = false, features = [] }
 "tilo-ui-macros" = { path = "../../crates/ui/ui-macros", default-features = false, features = [] }
 "tilo-vello-encoding-0_9_0" = { package = "tilo-vello-encoding", path = "../../vendor/vello_encoding", default-features = false, features = ["bump_estimate"] }
-"tilo-view" = { path = "../../crates/sdk/tilo-view", default-features = false, features = [] }
-"tilo-view-macros" = { path = "../../crates/sdk/view-macros", default-features = false, features = [] }
 "tilo-wake" = { path = "../../crates/platform/tilo-wake", default-features = false, features = [] }
 "tilo-wasm-aot" = { path = "../../crates/platform/tilo-wasm-aot", default-features = false, features = ["compile"] }
 "tilo-wasm-host" = { path = "../../crates/core/tilo-wasm-host", default-features = false, features = [] }

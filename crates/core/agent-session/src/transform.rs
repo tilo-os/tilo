@@ -292,7 +292,7 @@ fn result_schema_of(action: &str) -> Value {
     }
 }
 
-ui::tilo_resource::declared_catalogue!(WORDS);
+tilo_resource::declared_catalogue!(WORDS);
 
 /// Each transform, its English label and its description: the label is the catalogue's
 /// `tilo-agent-transforms-<action>` where it holds one.
@@ -397,7 +397,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             address: ActionAddress::new(RESOURCE_ID, *action),
             resource_kind: AGENT_TRANSFORM_KIND.to_string(),
             resource_label: "AI transforms".to_string(),
-            action_label: ui::tilo_resource::label::keyed(
+            action_label: tilo_resource::label::keyed(
                 &WORDS,
                 &format!("tilo-agent-transforms-{action}"),
                 label,
@@ -752,7 +752,7 @@ fn check_schema(schema: &Value) -> Result<(), Failure> {
 }
 
 fn read_content(address: &str, content: &ui::content::ContentStore) -> Result<String, Failure> {
-    let reference = ui::tilo_resource::content::named(address)
+    let reference = tilo_resource::content::named(address)
         .ok_or_else(|| invalid("`resource` must be a `tilo.content:<reference>` address"))?;
     let bytes = content.read(&reference).ok_or_else(|| {
         failure(

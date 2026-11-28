@@ -2,7 +2,7 @@
 
 - **Tilo shell, OS and host runtime etc.: [AGPL-3.0-only](LICENSE).**
 - **What you build apps with: [MIT](LICENSE-MIT).** This is the UI toolkit
-  (`tilo-ui`), the Rust app SDK (`tilo-app` with `tilo-resource`, `tilo-view`,
+  (`tilo-ui`), the Rust app SDK (`tilo-app` with `tilo-resource`,
   `tilo-history` and `tilo-doc`), and tilolang's compiler (`tilolang`,
   `tilolang-lex`), runtime (`tilolang-runtime`), browser build (`tilolang-web`,
   the `tilolang` npm package) and the `tilolang` command (`tilolang-cli`). You can use them in your own

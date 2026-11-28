@@ -75,7 +75,6 @@ pub mod triggers;
 pub mod upgrade;
 pub mod used;
 pub mod versions;
-pub mod views;
 
 pub use action::{Authorship, DynAction, register_actions};
 pub use effects::{HostEffect, OpenEffect, OpenPlan, ReadAsk};

@@ -893,10 +893,6 @@ impl ShellPart {
     /// The part is the shell's whole screen ([`screen_layer`]): it shows the person's
     /// layout and puts each window in its well.
     #[must_use]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "a part's fields are all set once, in the one place that makes it"
-    )]
     pub fn new(
         identity: ShellIdentity<'_>,
         scale: f64,
@@ -1003,11 +999,8 @@ impl ShellPart {
             part.seed();
         }
         part.turn();
-        // The Rust apps' views linked into this process: a place showing a resource of one of
-        // their types draws that app's own view, exactly as it draws a tilolang package's
-        // (one-app-model.md §2). The runtime is up after the first turn, when the host is made.
+        // The runtime is up after the first turn, when the host is made.
         if let Some(host) = part.instance.host() {
-            host.declare_rust_views();
             // The shell's record is kept in the person's own workspace, never the one whose
             // people its bar shows: who is in the workspace in front comes to it as the
             // session's reading of that workspace's members.

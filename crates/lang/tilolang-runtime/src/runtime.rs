@@ -585,14 +585,6 @@ impl Runtime {
         self.core.resolve_ref(target)
     }
 
-    /// Tell the runtime the views of a Rust app: its registry, so a `show` of a resource of one of
-    /// its types draws that app's view inline, as it draws a tilolang package's view
-    /// ([`crate::rust_views`]). The host that runs the app calls this once.
-    pub fn set_rust_views(&self, views: std::rc::Rc<dyn crate::rust_views::RustViews>) {
-        let app = views.app().to_owned();
-        self.core.rust_views.borrow_mut().insert(app, views);
-    }
-
     /// What `person` has not seen of the items the resource `at` holds, as a reading of it
     /// carries it to another app's runtime ([`crate::store::UNSEEN`]). `None` for a resource
     /// that holds no items.

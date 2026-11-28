@@ -78,7 +78,6 @@ mod render;
 pub mod rich;
 pub mod run;
 pub mod runtime;
-pub mod rust_views;
 pub mod seen;
 mod settle;
 mod sheet;

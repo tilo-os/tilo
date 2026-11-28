@@ -1499,7 +1499,6 @@ inputs = [
   "crates/ui/winit-x11/",
   "crates/sdk/tilo-app-window/",
   "crates/ui/tilo-render-protocol/",
-  "crates/sdk/tilo-view/",
   "crates/sdk/tilo-workspace-agent/",
   "crates/core/tilo-workspace-emoji/",
   "crates/platform/search/",

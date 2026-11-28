@@ -834,9 +834,9 @@ struct ReceiveHold(std::sync::atomic::AtomicBool);
 #[cfg(feature = "signal-broker")]
 fn contact_route() -> tilo_contact_directory::routing::Route {
     tilo_contact_directory::routing::Route {
-        person: ui::prelude::Id::from_raw("00000000-0000-4000-8000-000000000001"),
-        association: ui::prelude::Id::from_raw("verified-sms-association"),
-        sender: ui::prelude::Id::from_raw("fixture-sim"),
+        person: tilo_resource::Id::from_raw("00000000-0000-4000-8000-000000000001"),
+        association: tilo_resource::Id::from_raw("verified-sms-association"),
+        sender: tilo_resource::Id::from_raw("fixture-sim"),
         service: "sms".into(),
         scope: "verified-provider".into(),
         recipient: route().recipient().into(),

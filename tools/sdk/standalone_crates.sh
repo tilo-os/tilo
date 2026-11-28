@@ -14,7 +14,7 @@ set -uo pipefail
 
 crates=(
   tilo-ui tilo-ui-base tilo-ui-app
-  tilo-app tilo-resource tilo-view tilo-history tilo-doc
+  tilo-app tilo-resource tilo-history tilo-doc
   tilolang tilolang-runtime tilolang-lex tilolang-cli tilolang-web
 )
 

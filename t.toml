@@ -1374,7 +1374,7 @@ outputs = ["/target/sdk-gen/**"]
 default = false
 
 # The component catalogue, crates/ui/ui-graph/components.json: the toolkit's widgets described as
-# data, which tilo-view and tilolang's `ui` package are built from. The toolkit's own test fails
+# data, which tilolang's `ui` package is built from. The toolkit's own test fails
 # while it is stale; this check names the same comparison so `t fix ui-graph` writes the file from
 # the tree, run detached and kept per tree. The fix writes the generator's output beside the file
 # first, so a generator that fails to build or run leaves the committed file whole.

@@ -25,7 +25,7 @@ use tilo_messaging_protocol::{
     signal_broker::{Authorization, History, SignalAuthority, SignalBroker},
     signal_runtime::SignalRuntime,
 };
-use ui::prelude::Id;
+use tilo_resource::Id;
 const ACI: &str = "01234567-89ab-cdef-0123-456789abcdef";
 const OWN_ACI: &str = "11111111-1111-4111-8111-111111111111";
 const SCOPE: &str = "signal:11111111-1111-4111-8111-111111111111";

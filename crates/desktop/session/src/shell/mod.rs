@@ -948,18 +948,14 @@ impl Shell {
             self.unavailable_at = Some(key.0);
             self.link.publish_actions_unavailable(&services.resources());
         }
-        // The apps whose views this process links as Rust apps, which draw their resources
-        // without a package of their own.
-        let rust_views = tilolang_tilo::views::declared_apps();
         let mut fresh = Vec::new();
         if asked || live_moved || self.followed.as_ref().map(|(_, was)| was) != Some(layout) {
-            fresh = self.publish_place_packages(layout, services, &live, &rust_views);
+            fresh = self.publish_place_packages(layout, services, &live);
         }
         for (id, ty) in wanted {
             let app = tilolang_tilo::readings::app_of(&ty);
-            let shown = app.is_some_and(|app| {
-                self.link.package_apps().iter().any(|held| held == app) || rust_views.contains(&app)
-            });
+            let shown =
+                app.is_some_and(|app| self.link.package_apps().iter().any(|held| held == app));
             // A service answers another app's resource by the address the session publishes it
             // under (`tl:<app>:<id>`), where the shell's views name it as the app's store does
             // (`chat.workspace/<item>`): both parse as the one resource, so it is followed — and
@@ -1006,7 +1002,6 @@ impl Shell {
         layout: &LayoutReading,
         services: &Services,
         live: &[String],
-        rust_views: &[&str],
     ) -> Vec<(String, String)> {
         let mut fresh: Vec<(String, String)> = Vec::new();
         // Every app a place shows is published with this pass, however this pass was asked for:
@@ -1041,12 +1036,9 @@ impl Shell {
                 .module(app)
                 .or_else(|| crate::styles::module_from_store(app))
         });
-        // A resource of an app no package is published of any more is followed no more, and
-        // neither is one of an app whose views draw it as a Rust app when none of its views is
-        // linked here any more.
-        self.reading.retain(|_, ty| {
-            app_of(ty).is_some_and(|app| packages.contains_key(app) || rust_views.contains(&app))
-        });
+        // A resource of an app no package is published of any more is followed no more.
+        self.reading
+            .retain(|_, ty| app_of(ty).is_some_and(|app| packages.contains_key(app)));
         self.link.publish_packages(packages);
         // The verbs of the apps the shell's runtime does not load — Chat's channel and its
         // `send`, which the session's own service answers — so a place's view sends its
