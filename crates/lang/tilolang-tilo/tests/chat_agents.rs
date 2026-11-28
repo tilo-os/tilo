@@ -204,8 +204,8 @@ fn supervision_offers_to_make_an_assistant_and_the_record_makes_it() {
         .clone();
     let sent = Rc::new(RefCell::new(Vec::new()));
     ada.host.runtime().set_invoker(Sent(Rc::clone(&sent)));
-    open.press(&create)
-        .expect("the button invokes the workspace's record");
+    open.fire(&create, "act")
+        .expect("the empty state's action invokes the workspace's record");
     let sent = sent.borrow();
     let [
         Invocation::Action {

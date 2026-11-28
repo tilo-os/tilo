@@ -294,9 +294,7 @@
             ]
           },
           {
-            "press_any": [
-              "Create assistant"
-            ]
+            "click": "Create assistant"
           },
           {
             "must": {

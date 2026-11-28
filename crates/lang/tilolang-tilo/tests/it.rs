@@ -43,6 +43,7 @@ mod chat_persona_shot;
 mod chat_recording;
 mod chat_small;
 mod chat_system;
+mod chat_window;
 mod composer;
 mod contacts;
 mod contacts_export;

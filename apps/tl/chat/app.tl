@@ -1924,20 +1924,21 @@ view no_assistant(all: Conversations, record: workspace.WorkspaceAgent) {
     // a reading that has not arrived reads as none of its fields, so the pane says it could not
     // be read until it comes, and the empty state stands only once the record answered.
     std.readable(of: workspace.agents, message: "The workspace's agents could not be read") {
-        stack(gap: .group) {
-            ui.EmptyState(
-                "You have no assistant in this workspace",
-                icon: .bot,
-                message: "An assistant works for the workspace and answers in the direct conversation under Direct messages.",
-            )
-            // A try the workspace refused says why in a sentence, and stands until it works.
-            if all.assistant_trouble != "" {
-                ui.StatusLine(all.assistant_trouble, status: .error)
-            }
-            ui.Button("Create assistant", role: .primary) {
-                on press: create_assistant(all, record)
-            } as create_assistant
-        }
+        // A try the workspace refused says why in the empty state's own sentence, and stands
+        // until it works.
+        ui.EmptyState(
+            "You have no assistant in this workspace",
+            icon: .bot,
+            message: if all.assistant_trouble != "" {
+                all.assistant_trouble
+            } else {
+                "An assistant works for the workspace and answers in the direct conversation under Direct messages."
+            },
+            error: all.assistant_trouble != "",
+            action: "Create assistant",
+        ) {
+            on act: create_assistant(all, record)
+        } as create_assistant
     }
 }
 
