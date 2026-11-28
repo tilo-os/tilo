@@ -14,7 +14,7 @@ description = "The Tilo UI model layer over the tilo-ui toolkit: applications an
 [features]
 default = ["native"]
 # Each feature is the toolkit's of the same name (see tilo-ui), plus what this layer takes for it.
-native = ["tilo-ui/native", "dep:windows", "tilo-ui-chrome/native"]
+native = ["tilo-ui/native", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:windows", "tilo-ui-chrome/native"]
 broker-transport = ["tilo-ui/broker-transport", "tilo-ui-chrome/local-daemons"]
 # The toolkit's `WebView` widget, which this layer hosts as an app's view.
 webview = ["dep:tilo-ui-webview", "dep:tilo-webview"]
@@ -75,6 +75,29 @@ blake3.workspace = true
 postcard = { workspace = true, features = ["alloc", "use-std"] }
 hex.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The menu bar and title-bar search field History and Search live in
+# (`host_chrome/macos.rs`). The generation arboard already brings in.
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSObject", "NSProcessInfo", "NSString"], optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSControl",
+    "NSEvent",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSSearchField",
+    "NSSearchToolbarItem",
+    "NSText",
+    "NSTextField",
+    "NSToolbar",
+    "NSToolbarItem",
+    "NSView",
+    "NSWindow",
+], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # The menu bar and Jump List History and Search live in (`host_chrome/windows.rs`).
