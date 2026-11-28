@@ -56,6 +56,10 @@ pub struct App {
     pub icon: String,
     /// `work`, `media`, `play` or `system`; empty when it named none.
     pub category: String,
+    /// Why the workspace names it but runs no version of it yet, in the person's words; empty
+    /// for an app that runs. A pending app opens once a source or this device offers it.
+    #[serde(default)]
+    pub pending: String,
 }
 
 /// The night light as a view of another language reads it (`device.night_light`).

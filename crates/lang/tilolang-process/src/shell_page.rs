@@ -576,6 +576,7 @@ fn apps_reading(listed: &[Listed]) -> Value {
                 "name": app.title,
                 "icon": tilo_ui_base::icons::app_glyph(&app.id, None).name(),
                 "category": "",
+                "pending": "",
             })
         })
         .collect();

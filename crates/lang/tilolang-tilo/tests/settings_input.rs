@@ -245,8 +245,8 @@ fn publish_devices(host: &Host) {
         "so.tilo.device#Apps",
         &json!({
             "installed": [
-                {"key": "org.example.Term", "name": "Terminal", "icon": "terminal", "category": ""},
-                {"key": "org.example.Writer", "name": "Writer", "icon": "file", "category": ""},
+                {"key": "org.example.Term", "name": "Terminal", "icon": "terminal", "category": "", "pending": ""},
+                {"key": "org.example.Writer", "name": "Writer", "icon": "file", "category": "", "pending": ""},
             ],
         }),
     );

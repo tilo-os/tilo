@@ -2292,10 +2292,34 @@ action a_query_place(a: Layout, strip: Text, text: Text) -> Text {
 /// shots and its layouts show.
 fn installed_apps() -> List<device.App> {
     return [
-        device.App(key: "so.tilo.notes", name: "Notes", icon: "file-text", category: "work"),
-        device.App(key: "so.tilo.chat", name: "Chat", icon: "message-square", category: "work"),
-        device.App(key: "so.tilo.tasks", name: "Tasks", icon: "list-checks", category: "work"),
-        device.App(key: "so.tilo.settings", name: "Settings", icon: "settings", category: "system"),
+        device.App(
+            key: "so.tilo.notes",
+            name: "Notes",
+            icon: "file-text",
+            category: "work",
+            pending: "",
+        ),
+        device.App(
+            key: "so.tilo.chat",
+            name: "Chat",
+            icon: "message-square",
+            category: "work",
+            pending: "",
+        ),
+        device.App(
+            key: "so.tilo.tasks",
+            name: "Tasks",
+            icon: "list-checks",
+            category: "work",
+            pending: "",
+        ),
+        device.App(
+            key: "so.tilo.settings",
+            name: "Settings",
+            icon: "settings",
+            category: "system",
+            pending: "",
+        ),
     ]
 }
 

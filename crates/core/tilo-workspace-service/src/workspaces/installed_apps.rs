@@ -147,7 +147,15 @@ impl Workspaces {
         let flatpak = args.text("flatpak")?.map(str::to_owned);
         let app = named_app(args.text("app")?, flatpak.as_deref())
             .map_err(ActionCallError::invalid_request)?;
-        let running_now = state.lock().await.peer().governance().app_version(&app);
+        // A pending app is one the workspace names but runs no version of: an install of a
+        // version is one it waits for, and opening the app installs it as any absent app is.
+        let running_now = state
+            .lock()
+            .await
+            .peer()
+            .governance()
+            .app_version(&app)
+            .filter(|installed| installed.release.pending.is_none());
         let release = match action {
             PIN_APP | UNPIN_APP => {
                 let mut release = running_now
@@ -172,6 +180,11 @@ impl Workspaces {
             .validate()
             .map_err(ActionCallError::invalid_request)?;
         let digest = request_digest(&("app.version", &command)).map_err(|e| refused(&e))?;
+        // An app the workspace runs keeps its own records in it. One it only names, pending,
+        // keeps none until it is installed.
+        let installs_a_version = release
+            .as_ref()
+            .is_some_and(|release| release.pending.is_none());
         let key = self.inner.host.key.clone();
         let done = self
             .administer(
@@ -179,7 +192,7 @@ impl Workspaces {
                 request_id,
                 digest,
                 |peer| {
-                    if release.is_some() {
+                    if installs_a_version {
                         peer.grant_app_records(device, &app, &key, system_time(now))
                     } else {
                         peer.revoke_app_records(device, &app, &key, system_time(now))
@@ -189,7 +202,6 @@ impl Workspaces {
             )
             .await
             .map_err(|e| refused(&e))?;
-        let installing = release.is_some();
         let installed = release.map(|release| InstalledApp {
             release,
             installed_by: hex::encode(device.user_public_key),
@@ -202,7 +214,7 @@ impl Workspaces {
         self.tell_apps_written(&*state.lock().await);
         // The app's actions on its whole are offered from the install on, before anyone opened
         // it. An app this build carries no package of is rooted where a window of it opens.
-        if installing
+        if installs_a_version
             && self
                 .tilolang()
                 .is_some_and(|tilolang| tilolang.records.built_in(&app))
@@ -231,6 +243,15 @@ impl Workspaces {
                 "the workspace keeps version {} of this app: unpin it first",
                 kept.release.version
             )));
+        }
+        // A pending install names no version, package or publisher: the reason stands where the
+        // version would, and says why the workspace runs none of the app yet.
+        if let Some(reason) = args.text("pending")? {
+            return Ok(AppRelease {
+                app: app.to_owned(),
+                pending: Some(reason.to_owned()),
+                ..AppRelease::default()
+            });
         }
         // A Flatpak names neither a package nor a publisher: its reference is its payload.
         let (package, publisher, payload) = match flatpak {
@@ -266,6 +287,7 @@ impl Workspaces {
             dev: args.flag("dev")?,
             pinned: false,
             payload,
+            pending: None,
         })
     }
 
@@ -448,6 +470,7 @@ fn installed_of(fields: &Fields) -> Option<InstalledApp> {
     }
     let file = apps::text(fields, apps::FILE);
     let flatpak = apps::text(fields, apps::FLATPAK);
+    let pending = apps::text(fields, apps::PENDING);
     Some(InstalledApp {
         release: AppRelease {
             app,
@@ -463,6 +486,7 @@ fn installed_of(fields: &Fields) -> Option<InstalledApp> {
             } else {
                 AppPayload::Flatpak { reference: flatpak }
             },
+            pending: (!pending.is_empty()).then_some(pending),
         },
         installed_by: apps::text(fields, apps::INSTALLED_BY),
         installed_at_ns: u64::try_from(apps::number(fields, apps::INSTALLED_AT))
@@ -498,6 +522,9 @@ fn fields_of(installed: &InstalledApp) -> Fields {
     if let AppPayload::Flatpak { reference } = &release.payload {
         fields.insert(apps::FLATPAK.to_owned(), text(reference));
     }
+    if let Some(reason) = &release.pending {
+        fields.insert(apps::PENDING.to_owned(), text(reason));
+    }
     for (field, set) in [(apps::DEV, release.dev), (apps::PINNED, release.pinned)] {
         if set {
             fields.insert(field.to_owned(), Cell::from(Value::Bool(true)));
@@ -523,6 +550,7 @@ mod tests {
             payload: AppPayload::Flatpak {
                 reference: "app/org.example.App/x86_64/stable".into(),
             },
+            pending: None,
         }
     }
 
@@ -536,7 +564,13 @@ mod tests {
         let (key, cert) = fixtures::hosting_device();
         let server = fixtures::test_host(dir.path(), &key, &cert).await;
         let workspaces = server.workspaces();
-        let workspace = fixtures::hosted(workspaces).await;
+        // A workspace made before the store kept its apps: it was founded with none.
+        let keeping = uuid::Uuid::new_v4().to_string();
+        let workspace = workspaces
+            .create_workspace_keeping_its_apps("Placed", &keeping)
+            .await
+            .unwrap()
+            .workspace;
         let app = "so.tilo.files";
         let row = InstalledApp {
             release: AppRelease {
@@ -549,6 +583,7 @@ mod tests {
                 dev: false,
                 pinned: false,
                 payload: AppPayload::Tapp,
+                pending: None,
             },
             installed_by: hex::encode(cert.user_public_key),
             installed_at_ns: 1,

@@ -879,6 +879,7 @@ tilo_test_env::scenario! {
             dev: true,
             pinned: false,
             payload: crate::workspace_membership::AppPayload::Tapp,
+            pending: None,
         };
         let refused = peer
             .clone()
@@ -1330,6 +1331,7 @@ fn release_of(surface: [u8; 32], version: &str) -> crate::workspace_membership::
         dev: true,
         pinned: false,
         payload: crate::workspace_membership::AppPayload::Tapp,
+        pending: None,
     }
 }
 

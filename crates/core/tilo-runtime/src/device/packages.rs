@@ -1245,6 +1245,10 @@ impl PackageCache {
         for installed in versions {
             let release = installed.release;
             named.apps.push(release.app.clone());
+            // A pending app names no version: there is nothing to fetch until it is installed.
+            if release.pending.is_some() {
+                continue;
+            }
             if let Some(reference) = release.payload.flatpak_reference() {
                 // Flatpak is Linux's: elsewhere the record syncs, and another device runs it.
                 #[cfg(target_os = "linux")]
@@ -1704,6 +1708,7 @@ impl PackageCache {
                 dev: false,
                 pinned: false,
                 payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
+                pending: None,
             };
             let payload_from = registries
                 .enabled()

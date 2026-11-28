@@ -5,7 +5,7 @@ use tilo_action_policy::{Grant, GrantId, TreePath};
 /// The version of an app a workspace runs. Every member's desktop runs this
 /// version, and a change made with another version waits until its author
 /// runs this one: mixed versions never write each other's data unseen.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppRelease {
     /// The app (`so.tilo.notes`).
@@ -37,6 +37,11 @@ pub struct AppRelease {
     /// What each device installs to run the app.
     #[serde(default, skip_serializing_if = "AppPayload::is_tapp")]
     pub payload: AppPayload,
+    /// Why the workspace named this app but runs no version of it yet, in a person's words: a
+    /// default app no registry offered and this device held no copy of. Installable once one
+    /// does. A pending release names no version, package or publisher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
 }
 
 /// What a device installs to run an app version the workspace runs.
@@ -136,6 +141,19 @@ impl AppRelease {
     /// Validate what the release names.
     pub fn validate(&self) -> Result<(), String> {
         validate_app_id(&self.app)?;
+        // A pending release is the workspace naming an app it does not run yet: the reason
+        // stands where a version would, and the row is never half filled.
+        if let Some(reason) = &self.pending {
+            let names_nothing =
+                self.version.is_empty() && self.package.is_empty() && self.publisher.is_empty();
+            if !names_nothing || self.file.is_some() {
+                return Err("a pending app names no version, package, publisher or file".into());
+            }
+            if reason.trim().is_empty() {
+                return Err("a pending app says why it is not installed yet".into());
+            }
+            return self.payload.validate();
+        }
         if self.version.is_empty()
             || self.version.len() > MAX_APP_VERSION
             || !self
@@ -807,6 +825,7 @@ mod tests {
                 dev: false,
                 pinned: false,
                 payload: AppPayload::Tapp,
+                pending: None,
             });
             assert_eq!(install.validate().is_ok(), expected, "install {app:?}");
             let uninstall = WorkspaceMembershipCommand::UninstallApp {
@@ -828,6 +847,7 @@ mod tests {
             dev: false,
             pinned: false,
             payload: AppPayload::Tapp,
+            pending: None,
         });
         assert_eq!(pack.validate(), Ok(()));
         let no_package = WorkspaceMembershipCommand::InstallApp(AppRelease {
@@ -840,10 +860,43 @@ mod tests {
             dev: false,
             pinned: false,
             payload: AppPayload::Tapp,
+            pending: None,
         });
         assert!(
             no_package.validate().is_err(),
             "a Tilo package names its package"
+        );
+    }
+
+    #[test]
+    fn a_pending_release_is_whole_and_a_named_one_carries_no_reason() {
+        let release = |version: &str, pending: Option<&str>| {
+            WorkspaceMembershipCommand::InstallApp(AppRelease {
+                app: "so.tilo.notes".into(),
+                version: version.into(),
+                surface: String::new(),
+                package: String::new(),
+                publisher: String::new(),
+                file: None,
+                dev: false,
+                pinned: false,
+                payload: AppPayload::Tapp,
+                pending: pending.map(str::to_owned),
+            })
+        };
+        let reason = Some("No app source offered it yet");
+        assert_eq!(release("", reason).validate(), Ok(()));
+        assert!(
+            release("1.0.0", reason).validate().is_err(),
+            "a pending app names no version"
+        );
+        assert!(
+            release("", None).validate().is_err(),
+            "an app that runs names its version"
+        );
+        assert!(
+            release("1.0.0", None).validate().is_err(),
+            "an app that runs names its package and publisher"
         );
     }
 
@@ -870,6 +923,7 @@ mod tests {
             payload: AppPayload::Flatpak {
                 reference: reference.into(),
             },
+            pending: None,
         });
         assert_eq!(flatpak.validate(), Ok(()));
         let with_package = WorkspaceMembershipCommand::InstallApp(AppRelease {
@@ -884,6 +938,7 @@ mod tests {
             payload: AppPayload::Flatpak {
                 reference: reference.into(),
             },
+            pending: None,
         });
         assert!(
             with_package.validate().is_err(),

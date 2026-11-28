@@ -1126,8 +1126,14 @@ fn dev_release(publisher: &str, version: &str, surface: u8) -> Value {
 /// time, and an install only where none runs (as opening an app the device holds asks) leaves the
 /// version chosen. The workspace's apps offer installing, pinning and uninstalling an app by
 /// name; pinned, the version stays until it is unpinned. A release names its hashes in full,
-/// taking the choice back lets each member run their own, and undo takes an uninstall back.
+/// taking the choice back lets each member run their own, and undo takes an uninstall back. A
+/// default app no source offered is recorded pending, and the install that resolves it replaces
+/// that record.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one workspace's versions, the pending default it names and who may install each are one story"
+)]
 async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
     let dir = tempfile::tempdir().unwrap();
     let (key, owner) = hosting_device();
@@ -1143,6 +1149,13 @@ async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
     let install = |version: &str, surface: u8| dev_release(&publisher, version, surface);
     let notes = json!({ "app": "so.tilo.notes" });
     let versions = async || workspaces.app_versions(&workspace).await.unwrap();
+    // The workspace names its default apps pending at its founding: this test reads Notes.
+    let notes_version = async || {
+        versions()
+            .await
+            .into_iter()
+            .find(|row| row.release.app == "so.tilo.notes")
+    };
     let verbs = async || offered(&host, workspace_id, &caller(&ada)).await;
 
     assert!(
@@ -1156,7 +1169,12 @@ async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
         matches!(refused, Err(ActionCallError::UnknownAction)),
         "{refused:?}"
     );
-    assert!(versions().await.is_empty());
+    assert!(
+        notes_version()
+            .await
+            .is_some_and(|row| row.release.pending.is_some()),
+        "the refused install recorded no version"
+    );
 
     grant(
         workspaces,
@@ -1166,6 +1184,33 @@ async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
         governance::INSTALL_APP,
     )
     .await;
+    // A default app no source offered was recorded pending: it runs no version, and the install
+    // that resolves it replaces that record rather than adding another.
+    let reason = "No app source offered it yet";
+    let answer = ask(
+        &ada,
+        governance::INSTALL_APP,
+        json!({ "app": "so.tilo.notes", "pending": reason }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer["running"]["release"]["pending"], reason);
+    // It runs no version, so an install that leaves a running version alone still installs.
+    let mut first = install("1.5.0-dev.1", 1);
+    first[super::IF_ABSENT] = json!(true);
+    let answer = ask(&ada, governance::INSTALL_APP, first).await.unwrap();
+    assert_eq!(answer["running"]["release"]["version"], "1.5.0-dev.1");
+    // The app's record is the installed version: no pending row stands beside it.
+    let state = workspaces.workspace(&workspace).await.unwrap();
+    let serving = state.lock().await;
+    let recorded = serving
+        .apps_in_store()
+        .expect("the store holds its apps")
+        .running()
+        .clone();
+    drop(serving);
+    assert_eq!(recorded["so.tilo.notes"].release.version, "1.5.0-dev.1");
+    assert_eq!(recorded["so.tilo.notes"].release.pending, None);
     let answer = ask(&ada, governance::INSTALL_APP, install("1.5.0-dev.1", 1))
         .await
         .unwrap();
@@ -1180,10 +1225,10 @@ async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
     held[super::IF_ABSENT] = json!(true);
     let answer = ask(&ada, governance::INSTALL_APP, held).await.unwrap();
     assert_eq!(answer["running"]["release"]["version"], "1.5.0-dev.2");
-    let running = versions().await;
-    assert_eq!(running.len(), 1, "{running:?}");
-    assert_eq!(running[0].release.version, "1.5.0-dev.2");
-    assert_eq!(running[0].release.surface, hex::encode([2; 32]));
+    let running = notes_version().await.expect("Notes runs a version");
+    assert_eq!(running.release.version, "1.5.0-dev.2");
+    assert_eq!(running.release.surface, hex::encode([2; 32]));
+    assert_eq!(running.release.pending, None, "the pending row is gone");
 
     let offers = verbs().await;
     for verb in [
@@ -1208,9 +1253,9 @@ async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
         "{offers:?}"
     );
     ask(&ada, super::UNPIN_APP, notes.clone()).await.unwrap();
-    let running = versions().await;
-    assert_eq!(running[0].release.version, "1.5.0-dev.2");
-    assert!(!running[0].release.pinned);
+    let running = notes_version().await.expect("Notes runs a version");
+    assert_eq!(running.release.version, "1.5.0-dev.2");
+    assert!(!running.release.pinned);
 
     let unhashed = json!({ "app": "so.tilo.notes", "version": "1", "surface": "ab", "package": "cd", "publisher": "ef" });
     let refused = ask(&ada, governance::INSTALL_APP, unhashed).await;
@@ -1220,12 +1265,18 @@ async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
     );
 
     let uninstalled = ask(&owner, super::UNINSTALL_APP, notes).await.unwrap();
-    assert!(versions().await.is_empty());
+    assert!(
+        !versions()
+            .await
+            .iter()
+            .any(|row| row.release.app == "so.tilo.notes"),
+        "the uninstalled app runs no version"
+    );
     // Undo takes the uninstall back: the version the workspace ran runs again.
     let undo = json!({ "invocation": uninstalled["invocation"] });
     ask(&owner, super::UNDO_APPS, undo).await.unwrap();
-    let running = versions().await;
-    assert_eq!(running[0].release.version, "1.5.0-dev.2", "{running:?}");
+    let running = notes_version().await.expect("Notes runs a version");
+    assert_eq!(running.release.version, "1.5.0-dev.2", "{running:?}");
     server.shutdown().await;
 }
 

@@ -433,6 +433,7 @@ mod tests {
             dev: false,
             pinned: false,
             payload: AppPayload::Tapp,
+            pending: None,
         });
         let governance = Arc::new(Governance {
             workspace: workspace_id.clone(),

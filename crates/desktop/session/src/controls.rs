@@ -376,6 +376,7 @@ fn installed_apps() -> Apps {
                         .name()
                         .to_owned(),
                     category: app.category.clone().unwrap_or_default(),
+                    pending: String::new(),
                 })
                 .collect()
         })

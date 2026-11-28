@@ -588,9 +588,9 @@ impl Files {
                 &reading("apps"),
                 r#"{"installed": [
                     {"key": "so.tilo.notes", "name": "Notes", "icon": "file-text",
-                     "category": "work"},
+                     "category": "work", "pending": ""},
                     {"key": "so.tilo.words", "name": "Writer", "icon": "pencil",
-                     "category": "work"}
+                     "category": "work", "pending": ""}
                 ]}"#,
             )
             .expect("the apps reading is set");
@@ -999,10 +999,28 @@ fn a_mounted_workspace_a_drive_and_the_apps_are_places_the_sidebar_offers() {
     app.call("go", vec![app.root_value(), Files::text("~/Media")]);
     assert!(has(&mut app.window(), "Media"));
 
-    // The Applications place lists the workspace's apps, and pressing one opens it.
+    // The Applications place lists the workspace's apps, and pressing one opens it. An app no
+    // source offered yet stands with the reason it waits.
+    let reason = "No app source offers it yet, and this computer has no copy of it.";
+    app.host
+        .runtime()
+        .set_reading(
+            &reading("apps"),
+            &serde_json::json!({
+                "installed": [
+                    {"key": "so.tilo.notes", "name": "Notes", "icon": "file-text",
+                     "category": "work", "pending": reason},
+                    {"key": "so.tilo.words", "name": "Writer", "icon": "pencil",
+                     "category": "work", "pending": ""}
+                ]
+            })
+            .to_string(),
+        )
+        .expect("the apps reading is set");
     app.call("go", vec![app.root_value(), Files::text("applications")]);
     let mut window = app.window();
     assert!(has(&mut window, "Notes"), "the apps stand in the place");
+    assert!(has(&mut window, reason), "the waiting app says why");
     let row = window
         .tree()
         .of_kind("ui.ListItem")

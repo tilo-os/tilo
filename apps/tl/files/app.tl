@@ -2874,7 +2874,11 @@ view applications(f: Files) {
         ui.VirtualList(name: "Applications", in_column: true) {
             for a in apps.sort_by(x -> x.name.lower()) {
                 ui.ListItem(value: a.key) {
-                    ui.ListRow(title: a.name, secondary: a.category, icon: .layout_dashboard) {
+                    ui.ListRow(
+                        title: a.name,
+                        secondary: if a.pending != "" { a.pending } else { a.category },
+                        icon: .layout_dashboard,
+                    ) {
                         on activate: open_app(f, a.key)
                     }
                 }

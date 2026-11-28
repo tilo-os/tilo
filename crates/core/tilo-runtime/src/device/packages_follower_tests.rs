@@ -302,6 +302,7 @@ fn release_of(app: &str, version: &str, tapp: &[u8]) -> AppRelease {
         dev: false,
         pinned: false,
         payload: AppPayload::Tapp,
+        pending: None,
     }
 }
 

@@ -1390,3 +1390,6 @@ d-h5t6oagr = Installierte gesamt
 
 d-idxiwrfq = Hinweis
     .doc = Was die letzte Änderung an ihr auf diesem Computer ergeben hat, wie die Engine es sagte; leer, sobald eine andere Änderung beginnt.
+
+d-yp4sxxhb = Warten auf eine Quelle
+    .w-waiting-for-an-app-source = Warten auf eine Quelle

@@ -13,7 +13,8 @@
 //! default app no catalogue offers — a device fresh from its install, or one offline at first use
 //! — is recorded as the release the device's package cache already holds of it: its version,
 //! surface, package root and publisher are all known there. Creating a workspace downloads no
-//! package. A default app neither offers is left out until a registry does.
+//! package. A default app neither offers is recorded pending, with the reason the workspace's
+//! app list shows, until a registry or the device's cache can resolve it and it is installed.
 
 use app_cli::config::RegistriesFile;
 use tilo_app_package::version::ReleaseChannel;
@@ -118,36 +119,33 @@ fn offered(registries: &RegistriesFile) -> Vec<Offered> {
 }
 
 /// The releases of `defaults` the `offered` entries resolve to, in the order `defaults` names:
-/// each app's newest version this machine runs, or the release `cached` answers; one neither is
-/// left out, and said plainly once.
+/// each app's newest version this machine runs, or the release `cached` answers. An app neither
+/// offers is recorded pending, with the reason the workspace's app list shows.
 fn resolve(
     defaults: &[&str],
     offered: &[Offered],
     cached: &dyn Fn(&str) -> Option<AppRelease>,
 ) -> Vec<AppRelease> {
-    let releases: Vec<AppRelease> = defaults
+    defaults
         .iter()
-        .filter_map(|app| {
-            release_of(app, offered)
-                .map(|release| with_known_surface(release, cached))
-                .or_else(|| from_cache(app, cached))
+        .map(|app| match release_of(app, offered) {
+            Some(release) => with_known_surface(release, cached),
+            None => from_cache(app, cached).unwrap_or_else(|| pending(app)),
         })
-        .collect();
-    let left_out: Vec<&str> = defaults
-        .iter()
-        .copied()
-        .filter(|app| !releases.iter().any(|release| release.app == *app))
-        .collect();
-    // A finished founding no repository answered for is not one to complain about: a device
-    // offline at first use records the apps it holds and leaves the rest until one answers.
-    if !left_out.is_empty() && !offered.is_empty() {
-        tracing::warn!(
-            apps = left_out.join(", "),
-            "no build a repository offers of these default apps runs here, and this device holds \
-             none: left out"
-        );
+        .collect()
+}
+
+/// Why a default app no registry offered and this device holds no copy of is recorded pending:
+/// what the workspace's app list and the Store show of it, in a person's words.
+const PENDING_REASON: &str = "No app source offers it yet, and this computer has no copy of it.";
+
+/// [`PENDING_REASON`] as the release the workspace records: the app, and no version.
+fn pending(app: &str) -> AppRelease {
+    AppRelease {
+        app: app.to_owned(),
+        pending: Some(PENDING_REASON.to_owned()),
+        ..AppRelease::default()
     }
-    releases
 }
 
 /// `release` with the surface the device's cache knows of it, when the offer named none and the
@@ -212,6 +210,7 @@ fn cached(catalog: &package_store::Catalog, app: &str) -> Option<AppRelease> {
         dev: false,
         pinned: false,
         payload: AppPayload::Tapp,
+        pending: None,
     })
 }
 
@@ -234,6 +233,7 @@ fn release_of(app: &str, offered: &[Offered]) -> Option<AppRelease> {
             dev: false,
             pinned: false,
             payload: AppPayload::Tapp,
+            pending: None,
         };
         if let Err(error) = release.validate() {
             tracing::warn!(app, %error, "the registry's release cannot be a default app");
@@ -285,12 +285,13 @@ mod tests {
                 dev: false,
                 pinned: false,
                 payload: AppPayload::Tapp,
+                pending: None,
             }]
         );
     }
 
     #[test]
-    fn a_default_app_no_registry_offers_yet_is_left_out() {
+    fn a_default_app_no_registry_offers_yet_is_recorded_pending() {
         let root = "a".repeat(64);
         let surface = "c".repeat(64);
         let offered = vec![entry(
@@ -300,10 +301,31 @@ mod tests {
             &"b".repeat(64),
             &surface,
         )];
-        assert!(
-            resolve(&["so.tilo.notes"], &offered, &|_| None).is_empty(),
-            "a default app the catalogue does not carry yet is not recorded"
+        assert_eq!(
+            resolve(&["so.tilo.notes"], &offered, &|_| None),
+            vec![pending("so.tilo.notes")],
+            "a default app the catalogue does not carry yet is recorded pending, with its reason"
         );
+        // Founding a workspace with it records it, and the reason, as the founder's install.
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = crate::workspaces::fixtures::hosting_device();
+        let workspace = crate::workspaces::HostedWorkspace::create(
+            dir.path(),
+            "Studio",
+            &cert,
+            &key,
+            Some(&crate::workspaces::fixtures::founding_device()),
+            (&[], &[pending("so.tilo.notes")]),
+            web_time::SystemTime::now(),
+        )
+        .unwrap();
+        let recorded = workspace
+            .peer()
+            .governance()
+            .app_version("so.tilo.notes")
+            .expect("the workspace names the default app");
+        assert_eq!(recorded.release.pending.as_deref(), Some(PENDING_REASON));
+        assert!(recorded.release.version.is_empty(), "no version runs yet");
     }
 
     #[test]
@@ -321,6 +343,7 @@ mod tests {
                     dev: false,
                     pinned: false,
                     payload: AppPayload::Tapp,
+                    pending: None,
                 })
             }
         };
@@ -360,12 +383,13 @@ mod tests {
             dev: false,
             pinned: false,
             payload: AppPayload::Tapp,
+            pending: None,
         };
         let cache = |app: &str| (app == "so.tilo.files").then(|| cached_release.clone());
         assert_eq!(
             resolve(&["so.tilo.files", "so.tilo.notes"], &[], &cache),
-            vec![cached_release.clone()],
-            "a device no registry answered yet records the apps its cache holds, and only those"
+            vec![cached_release.clone(), pending("so.tilo.notes")],
+            "a device no registry answered yet records the apps its cache holds, and the rest pending"
         );
         let newer = entry(
             "so.tilo.files",

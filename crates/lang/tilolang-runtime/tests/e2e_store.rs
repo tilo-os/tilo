@@ -377,6 +377,12 @@ action open_app(app_name: Text) {
                 r#"{"language":"en-US"}"#,
             )
             .expect("the language reads");
+            rt.set_reading(
+                &ResourceRef::parse_id("session:apps", "so.tilo.device#Apps")
+                    .expect("the apps address"),
+                r#"{"installed": [], "refused": ""}"#,
+            )
+            .expect("the apps reading is set");
             let session = App::compile(SESSION_SOURCE, &[]);
             session.load(&rt);
             let app = App::compile(
@@ -1256,6 +1262,28 @@ action open_app(app_name: Text) {
                 banner.props.get("message").and_then(Value::as_text),
                 Some("The download stopped.")
             );
+        }
+
+        phase a_workspace_app_no_source_offers_says_why_it_waits;
+        {
+            let m = Market::new();
+            m.read();
+            let reason = "No app source offers it yet, and this computer has no copy of it.";
+            let apps = serde_json::json!({"installed": [
+                {"key": "so.tilo.notes", "name": "Notes", "icon": "file-text",
+                 "category": "", "pending": reason}
+            ], "refused": ""}).to_string();
+            m.rt.set_reading(
+                &ResourceRef::parse_id("session:apps", "so.tilo.device#Apps").unwrap(),
+                &apps,
+            ).expect("the apps reading is set");
+            let window = m.window();
+            let tree = window.tree();
+            let row = of_kind(tree, "ui.ListRow").into_iter()
+                .find(|r| r.props.get("title").and_then(Value::as_text) == Some("Notes"))
+                .unwrap_or_else(|| panic!("the waiting app stands: {}", dump(tree)));
+            assert_eq!(row.props.get("secondary").and_then(Value::as_text), Some(reason),
+                "the row says why it waits");
         }
     }
 }

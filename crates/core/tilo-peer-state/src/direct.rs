@@ -6158,6 +6158,7 @@ mod tests {
             dev: false,
             pinned: false,
             payload: crate::workspace_membership::AppPayload::Tapp,
+            pending: None,
         };
         let apps = crate::WorkspaceApps::default()
             .installing(

@@ -37,6 +37,7 @@ pub const DEV: &str = "dev";
 pub const PINNED: &str = "pinned";
 pub const INSTALLED_BY: &str = "installed_by";
 pub const INSTALLED_AT: &str = "installed_at";
+pub const PENDING: &str = "pending";
 
 /// Ties a record's id to the app it names ([`id_of`]).
 const NAMESPACE: uuid::Uuid = uuid::Uuid::from_u128(0x2f8b_93c1_7a44_4d0e_9a61_6170_7073_7631);
@@ -150,6 +151,8 @@ pub fn schema() -> Schema {
         field(PINNED, Expected::Bool, true),
         field(INSTALLED_BY, Expected::Text, false),
         field(INSTALLED_AT, Expected::Int, true),
+        // Why an app the workspace named as a default is not installed yet, in a person's words.
+        field(PENDING, Expected::Text, true),
     ];
     let writes = || {
         BTreeMap::from([(

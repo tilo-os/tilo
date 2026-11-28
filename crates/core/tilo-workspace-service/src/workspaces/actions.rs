@@ -841,7 +841,11 @@ fn app_param() -> ActionParam {
 fn app_release_params() -> Vec<ActionParam> {
     vec![
         app_param(),
-        ActionParam::required("version", ParamType::Text, "The version its package names."),
+        ActionParam::optional(
+            "version",
+            ParamType::Text,
+            "The version its package names; absent for an app the workspace names but does not run yet.",
+        ),
         ActionParam::optional(
             "surface",
             ParamType::Text,
@@ -876,6 +880,11 @@ fn app_release_params() -> Vec<ActionParam> {
             "file",
             ParamType::Text,
             "The BLAKE3 hash of the .tapp file the host keeps (`upload-app-file`), 64 hex characters: members fetch it from the workspace.",
+        ),
+        ActionParam::optional(
+            "pending",
+            ParamType::Text,
+            "Why the workspace names this app but runs no version of it yet, in a person's words: none of version, package or publisher is named with it, and it installs once a registry or the device's cache resolves it.",
         ),
     ]
 }

@@ -702,6 +702,7 @@ pub async fn install_app(
         dev: true,
         pinned: false,
         payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
+        pending: None,
     };
     let installed = tilo_peer_state::InstalledApp {
         release,

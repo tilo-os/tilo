@@ -2240,6 +2240,7 @@ async fn every_copy_admits_by_the_apps_its_own_store_holds() {
             dev: true,
             pinned: false,
             payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
+            pending: None,
         },
         installed_by: hex::encode(host.signing_device().cert.user_public_key),
         installed_at_ns: 1,

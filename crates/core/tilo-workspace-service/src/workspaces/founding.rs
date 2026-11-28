@@ -170,8 +170,12 @@ fn record_defaults(
         WorkspaceMembershipCommand::InstallApp(release.clone())
             .validate()
             .map_err(refused)?;
-        peer.grant_app_records(authority, &release.app, key, now)
-            .map_err(refused)?;
+        // An app the workspace runs keeps its own records in it. One it names but runs no
+        // version of yet keeps none: it is installed first.
+        if release.pending.is_none() {
+            peer.grant_app_records(authority, &release.app, key, now)
+                .map_err(refused)?;
+        }
         let installed = tilo_peer_state::InstalledApp {
             release: release.clone(),
             installed_by: hex::encode(authority.user_public_key),
@@ -202,6 +206,7 @@ mod tests {
             dev: false,
             pinned: false,
             payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
+            pending: None,
         }
     }
 

@@ -72,6 +72,7 @@ view catalogue(s: Store) {
                         )
                     }
                     sources_missing(s)
+                    waiting_for_sources()
                     if chosen == App.on_this_device.query and not by_place.is_empty() {
                         ui.Text(
                             installed_total(by_place),
@@ -159,6 +160,19 @@ view catalogue_sidebar(s: Store, places: List<Filter<App>>, chosen: State<Text>)
                 ui.NavItem("category:{c}", category_words(c), icon: .layout_grid) {
                     on select: set(chosen, "category:{c}")
                 }
+            }
+        }
+    }
+}
+
+/// The apps this workspace names but runs no version of yet: no source offered them when it was
+/// made, and this computer has no copy. Each says why, and installs once one does.
+view waiting_for_sources() {
+    let waiting = device.apps.installed.filter(a -> a.pending != "").sort_by(a -> a.name)
+    if not waiting.is_empty() {
+        ui.Section("Waiting for an app source") {
+            for a in waiting {
+                ui.ListRow(a.name, secondary: a.pending, icon: a.icon)
             }
         }
     }

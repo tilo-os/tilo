@@ -86,9 +86,12 @@ impl WorkspaceMembershipCommand {
             },
             governance::INSTALL_APP => {
                 let flatpak = args.optional_text("flatpak")?;
+                // A pending app names no version, package, publisher or file: its reason stands
+                // where they would.
+                let pending = args.optional_text("pending")?.map(str::to_owned);
                 // A Flatpak names neither a package nor a publisher: its reference is its
                 // payload. A version that publishes no surface names none.
-                let (package, publisher) = if flatpak.is_some() {
+                let (package, publisher) = if flatpak.is_some() || pending.is_some() {
                     (String::new(), String::new())
                 } else {
                     (
@@ -98,14 +101,24 @@ impl WorkspaceMembershipCommand {
                 };
                 Self::InstallApp(AppRelease {
                     app: named_app(args.optional_text("app")?, flatpak)?,
-                    version: args.text("version")?.to_owned(),
-                    surface: args
-                        .optional_text("surface")?
+                    version: args
+                        .optional_text("version")?
                         .unwrap_or_default()
                         .to_owned(),
+                    surface: if pending.is_some() {
+                        String::new()
+                    } else {
+                        args.optional_text("surface")?
+                            .unwrap_or_default()
+                            .to_owned()
+                    },
                     package,
                     publisher,
-                    file: args.optional_text("file")?.map(str::to_owned),
+                    file: if pending.is_some() {
+                        None
+                    } else {
+                        args.optional_text("file")?.map(str::to_owned)
+                    },
                     dev: args.flag_or("dev", false)?,
                     pinned: false,
                     payload: match flatpak {
@@ -114,6 +127,7 @@ impl WorkspaceMembershipCommand {
                         },
                         None => AppPayload::Tapp,
                     },
+                    pending,
                 })
             }
             UNINSTALL_APP => Self::UninstallApp {

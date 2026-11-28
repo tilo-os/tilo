@@ -64,6 +64,9 @@ pub struct App {
     pub name: String,
     pub icon: String,
     pub category: String,
+    /// Why the workspace names it but runs no version of it yet, in the person's words; empty
+    /// for an app that runs.
+    pub pending: String,
 }
 
 /// What a window of an app whose instance runs in this process reads and writes its records over
@@ -234,6 +237,7 @@ impl Device {
                     category: found
                         .and_then(|app| app.category.clone())
                         .unwrap_or_default(),
+                    pending: installed.release.pending.unwrap_or_default(),
                 }
             })
             .collect();
