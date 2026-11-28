@@ -808,6 +808,12 @@ readers = [
 ]
 
 [[cargo]]
+package = "tilo-package-store"
+# Every judge of app fit carries the declaration the build serves, compiled in.
+inputs = ["os/usr/share/tilo/system-interfaces.toml"]
+readers = ["crates/core/package-store/src/interfaces.rs"]
+
+[[cargo]]
 package = "app-cli"
 # The runtime fetch test builds an app against an edited copy of the standard library's source,
 # and the compiled root it checks is the one the release publishes.
@@ -1039,6 +1045,7 @@ readers = [
   "crates/lang/tilolang-tilo/src/shell.rs",
   "crates/lang/tilolang-tilo/tests/agent_queries.rs",
   "crates/lang/tilolang-tilo/tests/activity.rs",
+  "crates/lang/tilolang-tilo/tests/backups.rs",
   "crates/lang/tilolang-tilo/tests/block_search.rs",
   "crates/lang/tilolang-tilo/tests/bundle.rs",
   "crates/lang/tilolang-tilo/tests/canvas.rs",
@@ -1107,6 +1114,8 @@ readers = [
   "crates/lang/tilolang-tilo/tests/settings_devices.rs",
   "crates/lang/tilolang-tilo/tests/settings_mobile.rs",
   "crates/lang/tilolang-tilo/tests/settings_storage.rs",
+  "crates/lang/tilolang-tilo/tests/settings_themes.rs",
+  "crates/lang/tilolang-tilo/tests/settings_vpn.rs",
   "crates/lang/tilolang-tilo/tests/slides_agent_words.rs",
   "crates/lang/tilolang-tilo/tests/slides_search.rs",
   "crates/lang/tilolang-tilo/tests/totp_search.rs",
