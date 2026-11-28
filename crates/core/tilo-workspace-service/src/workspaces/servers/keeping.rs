@@ -170,9 +170,11 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
             }),
         }
     }
-    // A join leaves from this device's relay: wake one and wait for it to be named, where it names none yet.
+    // A join leaves from this device's relay: wake one and wait for it to be named, where it
+    // names none yet. A pass with nothing to join waits for nothing.
     let host = &workspaces.inner.host;
-    if host.endpoint.addr().relay_urls().next().is_none()
+    if !entering.is_empty()
+        && host.endpoint.addr().relay_urls().next().is_none()
         && host.reaching != crate::Reaching::OnItsOwn
         && let Some(named) = host.reachability.reached_addr("joining a workspace")
     {
