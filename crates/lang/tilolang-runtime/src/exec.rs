@@ -1486,6 +1486,25 @@ impl Core {
         gesture: Option<&str>,
         admission: Admission,
     ) -> Result<InvokeOutcome, RuntimeError> {
+        // Who the code runs as, while it runs: a job it starts of its own action runs its batches
+        // as that invoker, so an agent's call starts a job that acts as the agent.
+        let before = self.acting.replace(Some(invoker.clone()));
+        let outcome =
+            self.invoke_direct_inner(identity, (invoker, app), aref, from, gesture, admission);
+        *self.acting.borrow_mut() = before;
+        outcome
+    }
+
+    /// [`Core::invoke_direct_as_in`], with the invoker already said to be acting.
+    fn invoke_direct_inner(
+        &self,
+        identity: Option<&RunId>,
+        (invoker, app): (&Actor, Option<&str>),
+        aref: &ActionRef,
+        from: Option<&ResourceRef>,
+        gesture: Option<&str>,
+        admission: Admission,
+    ) -> Result<InvokeOutcome, RuntimeError> {
         let admitted = admission != Admission::Not;
         // One action over many items is one change: its references are the change's own.
         if aref.action == MANY_ACTION {

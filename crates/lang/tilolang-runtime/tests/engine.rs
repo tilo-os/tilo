@@ -8,6 +8,7 @@ mod cases {
     use crate::common::*;
     use std::cell::RefCell;
     use std::rc::Rc;
+    use std::time::Instant;
 
     use tilolang_runtime::host_work::{EngineHost, JobHandlers};
     use tilolang_runtime::{AmStore, InvokeOutcome, ResourceRef, Runtime, Value};
@@ -24,6 +25,14 @@ type Page {
     job: Text = ""
     painted: Text = ""
     steps: Int = 0
+    ended: Int merge counter
+}
+
+/// How far an import of the app's own has got: what one batch of it answers.
+type Batch {
+    done: Int
+    total: Int
+    finished: Bool
 }
 
 /// What the device answered, kept where a test reads it.
@@ -101,6 +110,34 @@ action stop(p: Page) {
     engine.cancel(p.job)
 }
 
+/// An import of the app's own: the framework calls `deal` batch after batch, with no window.
+action begin(p: Page, total: Int = 12, batch: Int = 5) {
+    match engine.start(j -> deal(p, total, batch, j), "", done: j -> finished_import(p, j)) {
+        .ok(job) => {
+            p.job = job
+        }
+        .err(why) => {
+            p.words = why
+        }
+    }
+}
+
+/// One batch of the import: the items one call takes on, of the whole.
+action deal(p: Page, total: Int, batch: Int, j: host.Job) -> Text {
+    let next = j.done + batch
+    if next >= total {
+        p.steps = total
+        return json.encode(Batch(done: total, total: total, finished: true))
+    }
+    p.steps = next
+    json.encode(Batch(done: next, total: total, finished: false))
+}
+
+/// Runs once when the import ends, however it ends.
+action finished_import(p: Page, j: host.Job) {
+    p.ended += 1
+}
+
 /// How far the job has got, as a window shows it while it runs.
 view bar(p: Page) {
     if let j = engine.job(p.job) {
@@ -155,6 +192,8 @@ action refused(p: Page) {
         Rc<RefCell<Vec<(String, String, String)>>>,
         Rc<RefCell<Vec<JobHandlers>>>,
         Rc<RefCell<Vec<String>>>,
+        /// Every move of a job whose work is the app's own action: the path and the record.
+        Rc<RefCell<Vec<(String, serde_json::Value)>>>,
     );
 
     /// The job's record as the device that holds it says it stands.
@@ -210,6 +249,10 @@ action refused(p: Page) {
             self.2.borrow_mut().push(job.to_owned());
             job == JOB
         }
+
+        fn moved(&self, path: &str, record: &serde_json::Value) {
+            self.3.borrow_mut().push((path.to_owned(), record.clone()));
+        }
     }
 
     struct Bench {
@@ -254,6 +297,27 @@ action refused(p: Page) {
                 Value::Text(text) => text,
                 other => panic!("the page's {field} reads {other:?}"),
             }
+        }
+
+        /// Start an import of the app's own: `total` items, `batch` to a call.
+        fn begin(&self, total: i64, batch: i64) {
+            let id = self.app.action("begin");
+            let args = vec![
+                Value::resource(&self.page),
+                Value::Int(total),
+                Value::Int(batch),
+            ];
+            self.rt.invoke_action(&me(), (id.as_str(), args)).unwrap();
+        }
+
+        /// Run the batches of a job of the app's own action until none waits: how many ran.
+        fn pump(&self) -> usize {
+            let mut batches = 0_usize;
+            while self.rt.pump_step_job() {
+                batches = batches.saturating_add(1);
+                assert!(batches < 1_000);
+            }
+            batches
         }
 
         /// The device runs what the job's start named, now that it moved to `record`: the
@@ -470,6 +534,130 @@ action refused(p: Page) {
                 bench.words().contains("answers no engine work"),
                 "the action reads the refusal, not a success: {}",
                 bench.words()
+            );
+        }
+    }
+
+    tilo_test_env::scenario! {
+        /// A job whose work is the app's own action: called batch after batch with no window, its
+        /// progress and its end are the job's record, and the job's cancel stops it.
+        fn own_action_jobs;
+
+        phase a_job_of_the_apps_own_action_runs_in_batches_in_the_background;
+        {
+            let bench = Bench::new(true);
+            bench.begin(12, 5);
+            assert!(
+                bench.device.1.borrow()[0].step.is_some(),
+                "the start names the app's own action as its work"
+            );
+            assert_eq!(bench.pump(), 3, "twelve items, five a batch");
+            assert_eq!(bench.rt.read(&bench.page, "steps").unwrap(), Value::Int(12));
+            let dones: Vec<i64> = bench
+                .device
+                .3
+                .borrow()
+                .iter()
+                .map(|(_, record)| record["detail"]["done"].as_i64().unwrap_or(0))
+                .collect();
+            assert!(
+                dones.windows(2).all(|pair| pair[0] <= pair[1]),
+                "progress only goes on to the whole: {dones:?}"
+            );
+            assert_eq!(dones.last().copied(), Some(12));
+        }
+
+        phase the_job_ends_once_and_its_done_runs_once;
+        {
+            let bench = Bench::new(true);
+            bench.begin(12, 5);
+            bench.pump();
+            let ended = bench
+                .device
+                .3
+                .borrow()
+                .iter()
+                .filter(|(_, record)| record["state"] == "done")
+                .count();
+            assert_eq!(ended, 1, "the job ends once: {:?}", bench.device.3.borrow());
+            assert!(!bench.rt.step_jobs_waiting());
+            // The device runs the action the job's done names, once.
+            let record = bench.device.3.borrow().last().unwrap().1.clone();
+            let done = bench.device.1.borrow()[0].done.clone().expect("done:");
+            let call = bench.rt.job_call(&done, &record).unwrap();
+            bench.rt.invoke_action(&me(), call).unwrap();
+            assert_eq!(bench.rt.read(&bench.page, "ended").unwrap(), Value::Int(1));
+        }
+
+        phase cancelling_it_mid_way_stops_it_and_says_so;
+        {
+            let bench = Bench::new(true);
+            bench.begin(1_000, 5);
+            assert!(bench.rt.pump_step_job());
+            assert!(bench.rt.pump_step_job());
+            assert_eq!(bench.rt.read(&bench.page, "steps").unwrap(), Value::Int(10));
+            bench.call("stop");
+            assert!(bench.rt.pump_step_job(), "the batch the cancel ends");
+            assert!(!bench.rt.step_jobs_waiting());
+            let moves = bench.device.3.borrow();
+            let states: Vec<&str> = moves
+                .iter()
+                .map(|(_, record)| record["state"].as_str().unwrap_or_default())
+                .collect();
+            assert_eq!(states.last().copied(), Some("cancelled"), "{states:?}");
+            assert_eq!(
+                states.iter().filter(|state| **state == "cancelled").count(),
+                1,
+                "a cancelled job says so once: {states:?}"
+            );
+            let why = moves.last().unwrap().1["detail"]["why"].clone();
+            assert!(why.is_string(), "the record says why it stopped: {why}");
+        }
+
+        phase a_window_opened_mid_way_reads_its_progress;
+        {
+            let bench = Bench::new(true);
+            bench.begin(40, 5);
+            assert!(bench.rt.pump_step_job());
+            assert!(bench.rt.pump_step_job());
+            let shown = |bench: &Bench| -> Vec<String> {
+                let window = bench
+                    .rt
+                    .open_view(
+                        &me(),
+                        &bench.app.view("bar"),
+                        vec![Value::resource(&bench.page)],
+                    )
+                    .unwrap();
+                of_kind(window.tree(), "ui.Text")
+                    .into_iter()
+                    .filter_map(|node| match &node.props["value"] {
+                        Value::Text(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                shown(&bench),
+                ["10 of 40"],
+                "the window shows where it stands"
+            );
+            bench.pump();
+            assert_eq!(shown(&bench), ["40 of 40"], "the window shows it done");
+        }
+
+        phase ten_thousand_items_are_a_few_calls;
+        {
+            let bench = Bench::new(true);
+            let began = Instant::now();
+            bench.begin(10_000, 500);
+            let batches = bench.pump();
+            let took = began.elapsed();
+            assert_eq!(batches, 20, "ten thousand items, five hundred a batch");
+            assert_eq!(bench.rt.read(&bench.page, "steps").unwrap(), Value::Int(10_000));
+            eprintln!(
+                "ten thousand items in {batches} batches took {:.3} s",
+                took.as_secs_f64()
             );
         }
     }

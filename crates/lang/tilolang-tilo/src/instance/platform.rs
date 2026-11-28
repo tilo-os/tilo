@@ -718,6 +718,9 @@ pub trait Platform {
     /// answered with the job's path. A platform with no device to hand it to runs it in its own
     /// process, and its views follow it there.
     ///
+    /// A start whose work is the app's own action (`handlers.step`) runs in the instance: the
+    /// job's path is named here, and the runtime runs its batches as the instance is turned.
+    ///
     /// # Errors
     ///
     /// The engine's refusal.
@@ -729,11 +732,14 @@ pub trait Platform {
         handlers: &tilolang_runtime::host_work::JobHandlers,
     ) -> Result<String, String> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let _ = handlers;
         let job = format!(
             "job-{}",
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         );
+        if handlers.step.is_some() {
+            // The app's own action is the work: the runtime runs it, and the record is here.
+            return Ok(job);
+        }
         tilolang_engine::begin_here(app, &job, op, input, |_, _| {})?;
         Ok(job)
     }
@@ -766,6 +772,14 @@ pub trait Platform {
     /// Stop the job `job`: false when no engine runs it or it had finished.
     fn engine_cancel(&self, job: &str) -> bool {
         tilolang_engine::stop_here(job)
+    }
+
+    /// The job `path` moved, and `record` is how it stands now: what the platform that records
+    /// the job keeps, for a job the app's own process runs in batches
+    /// ([`tilolang_runtime::host_work::JobHandlers::step`]). One that records no such job keeps
+    /// nothing.
+    fn moved(&self, path: &str, record: &serde_json::Value) {
+        let _ = (path, record);
     }
 
     /// One check the project's host approved, started by its id for `app` as a job
@@ -903,6 +917,10 @@ impl tilolang_runtime::host_work::EngineHost for PlatformEngine {
 
     fn cancel(&self, job: &str) -> bool {
         self.0.engine_cancel(job)
+    }
+
+    fn moved(&self, path: &str, record: &serde_json::Value) {
+        self.0.moved(path, record);
     }
 
     fn check(&self, app: &str, check_id: &str) -> Result<String, String> {

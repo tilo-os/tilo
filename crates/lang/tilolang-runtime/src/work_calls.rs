@@ -99,16 +99,15 @@ impl Core {
             }
             Imp::EngineStart => {
                 let app = self.text(a.h(0)?)?;
-                let op = self.text(a.h(1)?)?;
+                let asked = self.val(a.h(1)?)?;
                 let input = self.text(a.h(2)?)?;
                 let handlers = JobHandlers {
                     done: self.job_handler(a.h(3)?)?,
                     progress: self.job_handler(a.h(4)?)?,
+                    step: None,
                 };
-                self.result(
-                    self.engine_begin(&app, &op, &input, &handlers)
-                        .map(Value::text),
-                )
+                let started = self.engine_begin_or_step(&app, asked, &input, &handlers);
+                self.result(started.map(Value::text))
             }
             Imp::EngineJob => {
                 let job = self.text(a.h(0)?)?;
@@ -184,18 +183,71 @@ impl Core {
         }
     }
 
-    fn engine_begin(
+    /// One job started, as `engine.start` asked it: a device's op, named in quotes, or one of the
+    /// app's own actions run in batches in the background ([`crate::step_jobs`]). The step's job
+    /// begins with its input as its own detail, and the run that started it is let go: the job
+    /// goes on whether or not this action, its window or its process ends.
+    fn engine_begin_or_step(
         &self,
         app: &str,
-        op: &str,
+        asked: Value,
         input: &str,
         handlers: &JobHandlers,
     ) -> Result<String, String> {
-        let answer = self.device_work("start", op, input, || {
-            match self.engine_work.borrow().as_ref() {
-                Some(host) => answered(host.start(app, op, input, handlers)),
-                None => Value::Error(no_engine()),
+        let (op, step) = match asked {
+            Value::Text(op) => (op, None),
+            Value::Action(step) => {
+                let json = crate::value::job_handler_to_json(&step).map_err(|why| {
+                    format!("the job's step is no action it can run later: {why}")
+                })?;
+                let op = self
+                    .registry
+                    .borrow()
+                    .action_package(&step.action)
+                    .and_then(|package| {
+                        let actions = &package.meta.actions;
+                        actions
+                            .iter()
+                            .find(|action| action.id == step.action)
+                            .map(|action| action.name.clone())
+                    })
+                    .unwrap_or_else(|| "step".to_owned());
+                (op, Some(json))
             }
+            other => {
+                return Err(format!(
+                    "`engine.start` runs a device's op, named in quotes (`\"render\"`), or one of \
+                     the app's own actions, run in batches in the background; it was given a {}",
+                    other.kind_name()
+                ));
+            }
+        };
+        // The step travels with the job: the device records it, and the app's process runs it.
+        let handlers = JobHandlers {
+            step: step.clone(),
+            ..handlers.clone()
+        };
+        let runtime = self.runtime();
+        let actor = self.acting.borrow().clone();
+        if step.is_some() && (runtime.is_none() || actor.is_none()) {
+            return Err(
+                "a job of the app's own action runs as whoever started it, and no run is here"
+                    .to_owned(),
+            );
+        }
+        let answer = self.device_work("start", &op, input, || {
+            let answer = match self.engine_work.borrow().as_ref() {
+                Some(host) => answered(host.start(app, &op, input, &handlers)),
+                None => Value::Error(no_engine()),
+            };
+            // The job begins where the device was asked, so a run that runs again after a call
+            // it made answers its journal and starts no second job.
+            if let (Value::Text(path), Some(step), Some(runtime), Some(actor)) =
+                (&answer, step.as_ref(), runtime.as_ref(), actor.as_ref())
+            {
+                runtime.begin_step_job(app, path, &op, step.clone(), actor.clone());
+            }
+            answer
         })?;
         text_answer(answer)
     }
@@ -291,6 +343,14 @@ impl Core {
     fn engine_stop(&self, job: &str) -> bool {
         // A stream's frames end with its job: the window shows nothing of it, not its last frame.
         self.live_frames.forget(job);
+        // A job whose work is the app's own action runs here: it stops here, after the batch it
+        // runs now, and the device that keeps its record is told how it ended.
+        if self
+            .runtime()
+            .is_some_and(|runtime| runtime.cancel_step_job(job))
+        {
+            return true;
+        }
         self.device_work("cancel", job, "", || {
             Value::Bool(
                 self.engine_work

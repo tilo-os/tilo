@@ -188,6 +188,12 @@ pub trait EngineHost {
     /// Stop a job. False when the host does not know it or it had already finished.
     fn cancel(&self, job: &str) -> bool;
 
+    /// The job `path` moved, and `record` is how it stands now: what a host that keeps its record
+    /// says from now, for a job the app's own process runs in batches ([`JobHandlers::step`]).
+    fn moved(&self, path: &str, record: &serde_json::Value) {
+        let _ = (path, record);
+    }
+
     /// One check the project's host approved, started by its id as a job for the invocation the
     /// app's action runs for: answered with the job's id, which [`Self::job`] and
     /// [`Self::cancel`] are asked about. Its record says how far the host reports it has got,
@@ -235,10 +241,16 @@ pub const NO_APPROVED_CHECKS: &str = "No project's approved checks run on this d
 /// when the job ends however it ends, and `progress:`'s, run as it moves on. Each is the
 /// handler's JSON ([`crate::value::job_handler_to_json`]), which the device that holds the job
 /// keeps without reading and hands back to the app's runtime ([`crate::Runtime::job_call`]).
+///
+/// `step` is the job's work when the app runs it itself ([`crate::step_jobs`]): one of its own
+/// actions, called again and again, each call a batch, handed the job as it stands. A job with a
+/// step runs in the app's process whether or not its window is open; the device still records it
+/// and runs `progress:` and `done:` for it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JobHandlers {
     pub done: Option<serde_json::Value>,
     pub progress: Option<serde_json::Value>,
+    pub step: Option<serde_json::Value>,
 }
 
 /// The window the readings of jobs are kept under.

@@ -613,6 +613,16 @@ tilo_test_env::scenario! {
         assert_eq!(codes(src), ["E063"]);
     }
 
+    phase one_of_the_apps_own_actions_is_the_jobs_work;
+    {
+        // A job the app does itself: one of its actions where a device's op would stand, run in
+        // batches in the background, with no op of the package to declare.
+        let src = "type P {\n    job: Text\n}\naction step(p: P, j: host.Job) -> Text {\n    p.job = j.id\n    json.encode(p)\n}\naction go(p: P) {\n    match engine.start(j -> step(p, j), \"\", done: j -> step(p, j)) {\n        .ok(job) => {\n            p.job = job\n        }\n        .err(why) => {\n            p.job = why\n        }\n    }\n}\n";
+        assert_eq!(codes(src), Vec::<String>::new());
+        let not_one_of_its_actions = "type P {\n    job: Text\n}\nfn f(p: P, j: host.Job) -> Text {\n    j.id\n}\naction go(p: P) {\n    match engine.start(j -> f(p, j), \"\") {\n        .ok(job) => {\n            p.job = job\n        }\n        .err(why) => {\n            p.job = why\n        }\n    }\n}\n";
+        assert_eq!(codes(not_one_of_its_actions), ["E063"]);
+    }
+
     phase a_handler_that_is_no_action_or_no_function_of_the_job_is_refused;
     {
         let not_a_lambda = "op \"x\"\ntype P {\n    n: Int\n    job: Text\n}\naction fin(p: P) {\n    p.n = 1\n}\naction go(p: P) {\n    match engine.start(\"x\", \"\", done: fin(p)) {\n        .ok(job) => {\n            p.job = job\n        }\n        .err(why) => {\n            p.job = why\n        }\n    }\n}\n";

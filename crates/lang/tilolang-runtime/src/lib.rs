@@ -84,6 +84,7 @@ mod settle;
 mod sheet;
 pub mod space;
 pub mod staging;
+pub mod step_jobs;
 pub mod store;
 mod surfaces;
 pub mod textdiff;

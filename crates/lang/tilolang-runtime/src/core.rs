@@ -401,10 +401,23 @@ pub struct Core {
     /// when the view's own state was already borrowed for the build: taken onto the view when
     /// the node is built ([`Self::with_view`], [`Self::read_person`]).
     pub(crate) person_shown: std::cell::Cell<bool>,
+    /// The jobs whose work is the app's own action ([`crate::step_jobs`]), each as it stands:
+    /// the batches still to run, and the record every reader follows.
+    pub(crate) step_jobs: RefCell<Vec<crate::step_jobs::StepJob>>,
+    /// Who the innermost action being run acts for: the invoker a job its code starts runs its
+    /// batches as, so a job an agent's call started runs as that agent.
+    pub acting: RefCell<Option<crate::ids::Actor>>,
     /// The invocations a view waits on to end before it runs what follows them (`a.then(b)`,
     /// whose `a` waited on a call), by the run at their top: whether each ended done, once it
     /// ended ([`Self::ended`]).
     pub(crate) awaited: RefCell<std::collections::HashMap<crate::ids::RunId, Option<bool>>>,
+}
+
+impl Core {
+    /// This core as the runtime its host holds, while the host holds it.
+    pub(crate) fn runtime(&self) -> Option<crate::Runtime> {
+        self.me.upgrade().map(|core| crate::Runtime { core })
+    }
 }
 
 /// Typed access to the wasm arguments of one import call.
@@ -643,6 +656,8 @@ impl Core {
             rust_views: crate::rust_views::Shared::default(),
             person_shown: std::cell::Cell::new(false),
             awaited: RefCell::default(),
+            step_jobs: RefCell::default(),
+            acting: RefCell::default(),
             wanted_packages: RefCell::new(crate::foreign::WantedPackages::default()),
             failed_views: RefCell::new(crate::foreign::FailedViews::default()),
             seen_writes: RefCell::new(Vec::new()),

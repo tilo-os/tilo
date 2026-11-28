@@ -3327,14 +3327,17 @@ impl Checker<'_> {
     }
 
     /// `engine.call(op, input)`, `engine.start(op, input, done: …, progress: …)`,
-    /// `engine.job(path)`, `engine.stream(op, input)`, `engine.state(job)`,
-    /// `engine.picture(op, input)` and `engine.cancel(job)`: the device's own work — a decode, a
-    /// render, a raster — asked by a name the host answers for this app. A call answers now, as
+    /// `engine.start(step, done: …, progress: …)`, `engine.job(path)`,
+    /// `engine.stream(op, input)`, `engine.state(job)`, `engine.picture(op, input)` and
+    /// `engine.cancel(job)`: the device's own work — a decode, a render, a raster — asked by a
+    /// name the host answers for this app. A call answers now, as
     /// JSON the app reads into its own records with `json.decode<T>`. A start answers the path of
     /// a job the device records (`devices/<device>/jobs/<job>`) and runs on without the app: the
     /// device that holds it runs the action `done:` names when it ends, and `progress:`'s as it
     /// moves, each handed the job as a `host.Job`, as calls of the person who started it, whether
-    /// or not a window is open. `engine.job(path)` reads that record; a view reads it too, and
+    /// or not a window is open. Where the first argument is one of the app's own actions, that
+    /// action is the job's work, called batch after batch in the app's process (see
+    /// `step_jobs`). `engine.job(path)` reads that record; a view reads it too, and
     /// runs again as the job moves. A stream is a job whose newest frame the device keeps,
     /// shown by the address `"tilo-live://" + job` and moved on without the app asking; what it
     /// says of itself — connecting, running, or why it ended — is `engine.state`, a reading a
@@ -3387,6 +3390,9 @@ impl Checker<'_> {
         let mut input: Option<Ex> = None;
         let mut done: Option<Ex> = None;
         let mut progress: Option<Ex> = None;
+        let mut step: Option<Ex> = None;
+        // Whether the call named what it asks: a device's op, or one of the app's own actions.
+        let mut named = false;
         for a in args {
             if let Some(named) = &a.name {
                 // What an op does besides answering is the op's own, said once where the package
@@ -3444,13 +3450,24 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            if asks_input && held.is_none() {
+            if asks_input
+                && !named
+                && name.name == "start"
+                && matches!(a.value.kind, ast::ExprKind::Lambda { .. })
+            {
+                // One of the app's own actions where a device's op would stand: the job's work,
+                // run in batches in the background with no window open.
+                step = Some(self.job_action("start", &a.value));
+                named = true;
+            } else if asks_input && !named {
                 op = Some(&a.value);
                 held = Some(self.expr_as(&a.value, &Ty::Text));
+                named = true;
             } else if asks_input && input.is_none() {
                 input = Some(self.expr_as(&a.value, &Ty::Text));
-            } else if !asks_input && held.is_none() {
+            } else if !asks_input && !named {
                 held = Some(self.expr_as(&a.value, &Ty::Text));
+                named = true;
             } else {
                 self.err(
                     "E022",
@@ -3481,13 +3498,14 @@ impl Checker<'_> {
                 let _ = self.expr(&a.value, None);
             }
         }
-        let Some(held) = held else {
+        if held.is_none() && step.is_none() {
             self.err(
                 "E022",
                 span,
                 if asks_input {
                     format!(
-                        "{what} takes the op it asks for: `engine.{}(op, input)",
+                        "{what} takes the op it asks for, or one of this app's actions: \
+                         `engine.{}(op, input)` or `engine.start(j -> step(c, j))`",
                         name.name
                     )
                 } else if name.name == "check" {
@@ -3497,8 +3515,8 @@ impl Checker<'_> {
                 },
             );
             return Ex::error();
-        };
-        if asks_input && input.is_none() {
+        }
+        if asks_input && input.is_none() && step.is_none() {
             self.err(
                 "E022",
                 span,
@@ -3515,45 +3533,52 @@ impl Checker<'_> {
         }
         let app = Ex::str(&self.env.app);
         let no_handler = || Ex::host(Imp::NoneV, vec![], Ty::Option(Box::new(Ty::Action)));
+        // What the call names: a device's op, named in quotes, or — for `start` — one of the
+        // app's own actions, run in batches in the background.
+        let work = match (step, held) {
+            (Some(step), _) => step,
+            (None, Some(op)) => op,
+            (None, None) => Ex::error(),
+        };
         match name.name.as_str() {
             "call" => {
                 let input = input.unwrap_or_else(Ex::error);
-                Ex::host(Imp::EngineCall, vec![app, held, input], result())
+                Ex::host(Imp::EngineCall, vec![app, work, input], result())
             }
             "start" => {
-                let input = input.unwrap_or_else(Ex::error);
+                let input = input.unwrap_or_else(|| Ex::str(""));
                 let done = done.unwrap_or_else(no_handler);
                 let progress = progress.unwrap_or_else(no_handler);
                 Ex::host(
                     Imp::EngineStart,
-                    vec![app, held, input, done, progress],
+                    vec![app, work, input, done, progress],
                     result(),
                 )
             }
             "stream" => {
                 let input = input.unwrap_or_else(Ex::error);
-                Ex::host(Imp::EngineStream, vec![app, held, input], result())
+                Ex::host(Imp::EngineStream, vec![app, work, input], result())
             }
             "picture" => {
                 let input = input.unwrap_or_else(Ex::error);
                 Ex::host(
                     Imp::EnginePicture,
-                    vec![app, held, input],
+                    vec![app, work, input],
                     Ty::Result(Box::new(Ty::File), Box::new(Ty::Text)),
                 )
             }
-            "state" => Ex::host(Imp::EngineState, vec![held], Ty::Text),
+            "state" => Ex::host(Imp::EngineState, vec![work], Ty::Text),
             "job" => Ex::host(
                 Imp::EngineJob,
-                vec![held],
+                vec![work],
                 Ty::Option(Box::new(super::platform::host_ty("Job"))),
             ),
             "check" => {
                 // What the check observed is the host's, which a replay cannot compute again.
                 self.reads(crate::effects::Effect::Check, span, &what);
-                Ex::host(Imp::EngineCheck, vec![app, held], result())
+                Ex::host(Imp::EngineCheck, vec![app, work], result())
             }
-            _ => Ex::host(Imp::EngineCancel, vec![held], Ty::Bool),
+            _ => Ex::host(Imp::EngineCancel, vec![work], Ty::Bool),
         }
     }
 
@@ -3600,11 +3625,26 @@ impl Checker<'_> {
     /// data, never a closure: one of this app's actions, handed the job as it is, its other
     /// arguments resources and values the starting action has now.
     fn job_handler(&mut self, word: &str, e: &ast::Expr) -> Ex {
-        let shape = format!(
-            "`{word}:` names one of this app's actions and hands it the job as it is: \
-             `{word}: j -> finished(c, j)`; it runs later, as its own call, so what else it is \
-             handed is resources and values, never a computation over the job"
-        );
+        let action = self.job_action(word, e);
+        Ex::host(Imp::SomeH, vec![action], Ty::Option(Box::new(Ty::Action)))
+    }
+
+    /// The action `engine.start`'s step or a handler names: one of this app's own actions, handed
+    /// the job as it stands, applied as a view's control holds an action rather than run now.
+    fn job_action(&mut self, word: &str, e: &ast::Expr) -> Ex {
+        let shape = if word == "start" {
+            "`engine.start` takes one of this app's actions as the job's work, handed the job as \
+             it stands: `engine.start(j -> take_cards(c, j))`; it runs later, one batch at a \
+             time, so what else it is handed is resources and values, never a computation over \
+             the job"
+                .to_owned()
+        } else {
+            format!(
+                "`{word}:` names one of this app's actions and hands it the job as it is: \
+                 `{word}: j -> finished(c, j)`; it runs later, as its own call, so what else it is \
+                 handed is resources and values, never a computation over the job"
+            )
+        };
         let ExprKind::Lambda { params, body } = &e.kind else {
             self.err("E063", e.span, shape);
             let _ = self.expr(e, None);
@@ -3635,14 +3675,7 @@ impl Checker<'_> {
         self.st.ctx = ctx;
         let stmts = self.pop_sink();
         self.st.scopes.pop();
-        Ex::host(
-            Imp::SomeH,
-            vec![Ex::new(
-                crate::ir::Ek::Seq(stmts, Box::new(act)),
-                Ty::Action,
-            )],
-            Ty::Option(Box::new(Ty::Action)),
-        )
+        Ex::new(crate::ir::Ek::Seq(stmts, Box::new(act)), Ty::Action)
     }
 
     /// `then: saved -> exported(p, saved)`: what `file.save` runs once the person has answered.

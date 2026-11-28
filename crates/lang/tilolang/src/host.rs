@@ -132,7 +132,7 @@ pub const VALUE_TYPES: &[ValueType] = &[
     ValueType {
         name: "Job",
         id: JOB_TYPE,
-        doc: "A job of the device's engine, as the device that runs it records it: what `engine.job(path)` reads, and what the `done:` and `progress:` actions `engine.start` names are handed as it moves.",
+        doc: "A job, as the device that runs it records it: what `engine.job(path)` reads, and what the `done:` and `progress:` actions `engine.start` names are handed as it moves. Its work is the device's engine, or one of the app's own actions run in batches in the background.",
         fields: &[
             (
                 "id",

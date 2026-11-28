@@ -277,8 +277,13 @@ fn take(host: &mut TilolangProcess, open: &Descriptor, message: ToProcess) {
             }
         }
         // The call that started the job was cancelled, or its app stopped it: its engine stops
-        // it, and the job reads cancelled over the link.
-        ToProcess::CancelJob { job } => tilolang_process::engines::stop(&job),
+        // it, and the job reads cancelled over the link. A job whose work is the app's own action
+        // runs in its instance, and stops there.
+        ToProcess::CancelJob { job } => {
+            if !host.cancel_step_job(&job) {
+                tilolang_process::engines::stop(&job);
+            }
+        }
         ToProcess::JobsUnder(under) => tilolang_process::engines::jobs_under(under),
         ToProcess::Engine(job) => tilolang_process::engines::run(&job),
         ToProcess::Daemon { line } => tilolang_process::daemon_line::keep(line),

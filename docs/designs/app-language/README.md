@@ -585,6 +585,40 @@ over the job, which the checker refuses. `engine.job(path)` reads the record as 
 too and is drawn again as the job moves, so a progress bar asks nothing. `engine.cancel(path)`
 stops it, and `done:` runs with the job cancelled.
 
+### A job of the app's own action
+
+Where a device's op would stand, `engine.start` takes one of the app's own actions instead: that
+action is the job's work, run in batches in the background with no window of the app open, so an
+agent's import and a hidden window's run to the end.
+
+```
+action import_book(c: Book, file: File) {
+    match engine.start(j -> import_cards(c, 500, j), "", done: j -> imported(c, j)) {
+        .ok(job) => { c.import = .some(job) }
+        .err(why) => { c.trouble = why }
+    }
+}
+
+action import_cards(c: Book, batch: Int, j: host.Job) -> Text {
+    ... take the next batch of cards, from where `j.done` says, `batch` of them ...
+    json.encode(Batch(done: j.done + took, total: j.total, finished: left == 0))
+}
+```
+
+The framework calls the step again and again, each call a batch of as many items as the action
+takes on: one action call over many items, never one call per item, so ten thousand cards are
+twenty calls of five hundred. Each call is handed the job as it stands and answers the job's own
+detail as JSON, as a device's op answers its own: `done` and `total` say how far the work has got
+and `finished: true` says it is over, everything else it answers stays in the detail for `done:`,
+and `done` never goes backwards. The record, the `progress:` and `done:` and the cancel are every
+job's, so a view or an agent reads it the same way. The batches run in the app's own process as
+the invoker whose call started the job — an agent's call starts batches that act as the agent —
+as fast as the store takes them. The step reads what it needs from its arguments, so the input
+is `""`.
+
+A host with no device (a window with no session, a test) runs the batches and keeps the record
+here, and its `done:` and `progress:` run when its host runs them, as a device op's do.
+
 A call names its op in quotes, and the action that asks it takes on what the op's declaration
 says, so no call can leave it out: the checker refuses an op the package does not declare, one
 whose name is known only when the action runs (an action that picks between ops asks each by

@@ -703,6 +703,9 @@ struct HostPlatform {
     vaults: Rc<RefCell<BTreeMap<String, VaultWatch>>>,
     /// The checks the project's host runs for this instance's served invocations.
     checks: Rc<crate::approved_checks::Checks>,
+    /// The jobs whose work is the app's own action, as the device records them.
+    #[cfg(feature = "app-launch")]
+    step_jobs: RefCell<BTreeMap<String, crate::engines::Recorded>>,
 }
 
 /// One vault item this window follows: its reading, and the code last read from it.
@@ -1111,6 +1114,8 @@ impl Platform for HostPlatform {
 
     /// A job, started where its op runs: the device's shared engine host, or this process for
     /// work that needs what the app's own process holds. The call it runs for is its caller.
+    ///
+    /// A job whose work is the app's own action (`handlers.step`) runs here, in batches.
     #[cfg(feature = "app-launch")]
     fn engine_start(
         &self,
@@ -1119,6 +1124,7 @@ impl Platform for HostPlatform {
         input: &str,
         handlers: &tilolang_tilo::runtime::host_work::JobHandlers,
     ) -> Result<String, String> {
+        let step = handlers.step.is_some();
         let loaded = crate::loaded_engines::answers(app);
         if !loaded {
             crate::engines::register_all();
@@ -1140,6 +1146,16 @@ impl Platform for HostPlatform {
             by: &by,
             handlers: &handlers,
         };
+        if step {
+            let Some(recorded) = crate::engines::record_here(&caller, op) else {
+                // No device keeps this process's jobs: the runtime records the job here.
+                return Ok(format!("job-{}", uuid::Uuid::new_v4().simple()));
+            };
+            let recorded = recorded?;
+            let path = recorded.path().to_owned();
+            self.step_jobs.borrow_mut().insert(path.clone(), recorded);
+            return Ok(path);
+        }
         if loaded {
             return crate::engines::start_loaded(&caller, op, input, |job, moved| {
                 crate::loaded_engines::start(self.store(), app, job, op, input, moved)
@@ -1252,6 +1268,23 @@ impl Platform for HostPlatform {
         // frozen screen.
         ui_core::live_pictures::forget(job);
         crate::engines::cancel(job)
+    }
+
+    #[cfg(feature = "app-launch")]
+    fn moved(&self, path: &str, record: &serde_json::Value) {
+        crate::engines::read_record(path, record);
+        let state = record["state"]
+            .as_str()
+            .and_then(tilolang_engine::State::from_word)
+            .unwrap_or(tilolang_engine::State::Running);
+        let detail = record.get("detail").cloned().unwrap_or_default();
+        let mut jobs = self.step_jobs.borrow_mut();
+        if let Some(recorded) = jobs.get(path) {
+            recorded.moved(state, &detail);
+        }
+        if state.ended() {
+            jobs.remove(path);
+        }
     }
 
     fn choose_files(
@@ -2291,6 +2324,8 @@ fn open_instance(
         root_wake: scope.0.handle(),
         vaults: Rc::default(),
         checks: Rc::clone(&checks),
+        #[cfg(feature = "app-launch")]
+        step_jobs: RefCell::default(),
     };
     let mut instance = Instance::new(
         Config {
@@ -2634,6 +2669,20 @@ impl Hosted {
         &self.instance
     }
 
+    /// Run one batch of the job this app's own action runs: with or without a window.
+    pub fn pump_step_job(&self) -> bool {
+        self.instance
+            .host()
+            .is_some_and(|host| host.runtime().pump_step_job())
+    }
+
+    /// Stop the job `job` if this app's own action runs it: it ends after the batch it runs now.
+    pub fn cancel_step_job(&self, job: &str) -> bool {
+        self.instance
+            .host()
+            .is_some_and(|host| host.runtime().cancel_step_job(job))
+    }
+
     /// Take `events`, which the connection delivered while its route joined, on the next frame,
     /// before what arrives then: the workspace's member list, which the broker hands it once.
     pub fn arrived_early(&mut self, events: Vec<CollabEvent>) {
@@ -2645,6 +2694,14 @@ impl Hosted {
     /// stop reading as typing. `None` when neither waits.
     #[must_use]
     pub fn wakes_in(&self) -> Option<std::time::Duration> {
+        // A job of the app's own action waits: turn the instance at once.
+        if self
+            .instance
+            .host()
+            .is_some_and(|host| host.runtime().step_jobs_waiting())
+        {
+            return Some(std::time::Duration::ZERO);
+        }
         // A watch wakes the host from the platform's own watcher when its folder changes: nothing
         // here waits for it.
         [

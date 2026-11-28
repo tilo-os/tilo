@@ -1221,6 +1221,14 @@ impl TilolangProcess {
         changed
     }
 
+    /// Stop the job `job` if it is one whose work is an app's own action, run here: it ends after
+    /// the batch it runs now. False when no instance here runs it, and the job is an engine's.
+    pub fn cancel_step_job(&mut self, job: &str) -> bool {
+        self.running
+            .iter()
+            .any(|running| running.hosted.cancel_step_job(job))
+    }
+
     /// The running instances' window connections, to wait on: what one sends is its instance's
     /// next frame's, and one closing ends its instance. An instance that shows nothing has none.
     pub fn windows(&self) -> impl Iterator<Item = &Descriptor> {
@@ -1242,6 +1250,7 @@ impl TilolangProcess {
         let mut changed = self.advance();
         let _scope = self.scope.enter();
         for running in &mut self.running {
+            changed |= running.hosted.pump_step_job();
             changed |= running.hosted.turn();
         }
         let before = self.running.len();
