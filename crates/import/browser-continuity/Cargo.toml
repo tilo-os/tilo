@@ -12,7 +12,7 @@ description = "Bounded reviewed browser migration plans and optional read-only s
 # The profiles a website account opens in, each its own, without capture or SQLite: what a window
 # that opens an account links.
 service-profiles = ["dep:rustix", "dep:uuid", "dep:tilo-files"]
-native = ["service-profiles", "dep:tempfile", "dep:rusqlite", "dep:cap-primitives", "dep:cap-fs-ext", "dep:ed25519-dalek", "dep:tilo-user-identity"]
+native = ["service-profiles", "dep:tempfile", "dep:rusqlite", "dep:cap-primitives", "dep:cap-fs-ext", "dep:ed25519-dalek", "dep:tilo-user-identity", "dep:plist"]
 
 [dependencies]
 zeroize.workspace = true
@@ -33,6 +33,8 @@ rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"
 tilo-files = { path = "../../platform/tilo-files", optional = true }
 cap-primitives = { version = "3.4.6", optional = true }
 cap-fs-ext = { version = "3.4.6", optional = true }
+# Safari keeps its bookmarks as a property list.
+plist = { version = "1.10", optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

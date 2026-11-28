@@ -58,6 +58,15 @@ impl Workspace for Recorded {
     fn act(&mut self, run: &Invocation, action: &str, args: Value) -> Result<Answer> {
         self.actions
             .push((run.id.clone(), action.to_owned(), args.clone()));
+        if action == "store#get_flatpaks" {
+            let missing: Vec<&Value> = args["ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|id| id.as_str().is_some_and(|id| id.starts_with("com.example.")))
+                .collect();
+            return Ok(Answer::of(Some(serde_json::json!(missing))));
+        }
         if action == "workspace/mail-accounts#add" {
             return self
                 .add_account(&args)

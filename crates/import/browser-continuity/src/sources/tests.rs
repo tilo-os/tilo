@@ -98,3 +98,95 @@ tilo_test_env::scenario! {
         assert_eq!(std::fs::read(&wal_path).unwrap(), wal_before);
     }
 }
+
+/// Safari's bookmarks come with the folders they were filed in, its Reading List left out, and
+/// its history with each page's latest title and its times moved from 2001 to the Unix epoch.
+#[test]
+fn safari_brings_its_folders_and_history() {
+    let source = tempfile::tempdir().unwrap();
+    let leaf = |uuid: &str, url: &str, title: &str| {
+        format!(
+            "<dict><key>WebBookmarkType</key><string>WebBookmarkTypeLeaf</string>\
+             <key>WebBookmarkUUID</key><string>{uuid}</string>\
+             <key>URLString</key><string>{url}</string>\
+             <key>URIDictionary</key><dict><key>title</key><string>{title}</string></dict></dict>"
+        )
+    };
+    let list = |uuid: &str, title: &str, children: &str| {
+        format!(
+            "<dict><key>WebBookmarkType</key><string>WebBookmarkTypeList</string>\
+             <key>WebBookmarkUUID</key><string>{uuid}</string>\
+             <key>Title</key><string>{title}</string>\
+             <key>Children</key><array>{children}</array></dict>"
+        )
+    };
+    let bar = list(
+        "bar",
+        "BookmarksBar",
+        &format!(
+            "{}{}",
+            leaf("top", "https://EXAMPLE.org", "Top"),
+            list(
+                "work",
+                "Work",
+                &leaf("kept", "https://example.org/kept", "Kept")
+            )
+        ),
+    );
+    let reading = list(
+        "reading",
+        "com.apple.ReadingList",
+        &leaf("later", "https://example.org/later", "Later"),
+    );
+    let history = "<dict><key>WebBookmarkType</key><string>WebBookmarkTypeProxy</string>\
+                   <key>Title</key><string>History</string></dict>";
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
+         <key>WebBookmarkType</key><string>WebBookmarkTypeList</string>\
+         <key>Children</key><array>{history}{bar}{reading}</array></dict></plist>"
+    );
+    std::fs::write(source.path().join("Bookmarks.plist"), plist).unwrap();
+    let writer = Connection::open(source.path().join("History.db")).unwrap();
+    writer
+        .execute_batch(
+            "CREATE TABLE history_items(id INTEGER PRIMARY KEY, url TEXT, visit_count INTEGER);
+             CREATE TABLE history_visits(id INTEGER PRIMARY KEY, history_item INTEGER, \
+                 visit_time REAL, title TEXT);
+             INSERT INTO history_items VALUES(1, 'https://example.org/visited', 3);
+             INSERT INTO history_visits VALUES(1, 1, 10.0, 'Old title');
+             INSERT INTO history_visits VALUES(2, 1, 20.5, 'Visited');",
+        )
+        .unwrap();
+    drop(writer);
+    let profile = granted(source.path());
+
+    let bookmarks = parse_safari_bookmarks_bundle(&profile).unwrap();
+    let urls: Vec<&str> = bookmarks.chunks[0]
+        .bookmarks
+        .iter()
+        .map(|bookmark| bookmark.url.as_str())
+        .collect();
+    assert_eq!(
+        urls.len(),
+        2,
+        "the Reading List is no bookmark folder: {urls:?}"
+    );
+    assert!(urls.contains(&"https://example.org/kept"), "{urls:?}");
+    let tree = bookmarks.imported_tree.as_ref().unwrap();
+    let node = |id: &str| tree.nodes.iter().find(|node| node.id == id).unwrap();
+    assert_eq!(node("safari:kept").parent.as_deref(), Some("safari:work"));
+    assert_eq!(node("safari:work").title, "Work");
+    assert_eq!(node("safari:work").parent.as_deref(), Some("safari:bar"));
+    assert_eq!(node("safari:bar").parent, None);
+
+    let visited = parse_safari_history_bundle(&profile).unwrap();
+    assert_eq!(
+        visited.chunks[0].history,
+        vec![HistoryImport {
+            url: "https://example.org/visited".into(),
+            title: "Visited".into(),
+            last_visit: 978_307_220,
+            visit_count: 3,
+        }]
+    );
+}

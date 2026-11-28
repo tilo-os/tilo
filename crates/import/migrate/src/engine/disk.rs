@@ -5,9 +5,11 @@
 //! One review lists everything a person's home there kept: its folders (the familiar ones chosen
 //! until the person chooses), the folders Windows keeps elsewhere ([`super::windows::on_disk`]),
 //! every browser profile ([`super::browsers`]) and the Thunderbird profile
-//! ([`super::thunderbird`]). Each lands through the engine that reads it on a running system, so
-//! a folder from the disk is copied as a folder here is, and a browser's bookmarks reach Browser
-//! as a running browser's do.
+//! ([`super::thunderbird`]); and of an old Linux, its settings and hidden files
+//! ([`super::settings`]), the accounts it was signed in to ([`super::accounts`]) and its Flatpak
+//! apps ([`super::flatpaks`]), which the Store gets again where it has them. Each lands through
+//! the engine that reads it on a running system, so a folder from the disk is copied as a folder
+//! here is, and a browser's bookmarks reach Browser as a running browser's do.
 //!
 //! Which home is read: the one the person named (`connect disk --url <path>`, or a review's
 //! `profile`, either a home or the top of a system), else the first one found on the disks this
@@ -35,6 +37,9 @@ const THUNDERBIRD: &str = "thunderbird";
 /// are listed by their paths.
 const BROWSERS: &str = "browsers:";
 const MAIL: &str = "thunderbird:";
+const SETTINGS: &str = "settings:";
+const ACCOUNTS: &str = "accounts:";
+const FLATPAKS: &str = "flatpaks:";
 
 /// The home `named` names: a home, or the top of a system holding one person's home.
 fn named_home(named: &Path) -> Result<OldHome> {
@@ -160,6 +165,19 @@ pub fn review_of(old: &OldHome, source: &str) -> (Review, Option<String>) {
     unreadable.extend(browsers.unreadable);
     let live = browsers.live;
     items.extend(prefixed(browsers.items, BROWSERS));
+    if old.os == old_system::Os::Linux {
+        match super::settings::hidden_files(&old.home, source) {
+            Ok(settings) => {
+                unreadable.extend(settings.unreadable);
+                items.extend(prefixed(settings.items, SETTINGS));
+            }
+            Err(why) => unreadable.push(format!("Settings: {why:#}")),
+        }
+        let (accounts, unread) = super::accounts::kept_in(&old.home);
+        unreadable.extend(unread);
+        items.extend(prefixed(accounts, ACCOUNTS));
+        items.extend(prefixed(super::flatpaks::on_disk(&old.home), FLATPAKS));
+    }
     let mut thunderbird = None;
     if !crate::thunderbird::scan(&old.home).reviewed.is_empty() {
         match super::thunderbird::review(&old.home, None) {
@@ -239,28 +257,34 @@ impl Source for Disk {
             .filter(|item| item.kind == "folder")
             .map(|item| item.count)
             .sum();
-        let browsers = chosen.iter().any(|item| item.key.starts_with(BROWSERS));
-        let mail = chosen.iter().any(|item| item.key.starts_with(MAIL));
+        let has = |prefix: &str| chosen.iter().any(|item| item.key.starts_with(prefix));
         let mut what = vec![super::services::counted(files, "files")];
-        if browsers {
-            what.push("browser data".to_owned());
-        }
-        if mail {
-            what.push("Thunderbird".to_owned());
+        for (prefix, said) in [
+            (BROWSERS, "browser data"),
+            (MAIL, "Thunderbird"),
+            (SETTINGS, "settings"),
+            (ACCOUNTS, "accounts"),
+            (FLATPAKS, "apps"),
+        ] {
+            if has(prefix) {
+                what.push(said.to_owned());
+            }
         }
         format!("Bring {} from {}", what.join(", "), review.handle)
     }
 
-    /// Only a run that copies folders needs somewhere to put them.
+    /// Only a run that copies folders or settings needs somewhere to put them.
     fn files_under(&self, _: &'static Row, review: &Review) -> Option<&'static str> {
-        (!folders(review).chosen().is_empty()).then_some("")
+        (!folders(review).chosen().is_empty() || !under(review, SETTINGS).chosen().is_empty())
+            .then_some("")
     }
 
     fn acts(&self, review: &Review) -> bool {
-        review
-            .chosen()
-            .iter()
-            .any(|item| item.key.starts_with(BROWSERS) || item.key.starts_with(MAIL))
+        review.chosen().iter().any(|item| {
+            [BROWSERS, MAIL, ACCOUNTS, FLATPAKS]
+                .iter()
+                .any(|prefix| item.key.starts_with(prefix))
+        })
     }
 
     fn land(
@@ -298,6 +322,27 @@ impl Source for Disk {
                 .field::<String>(row.key, THUNDERBIRD)?
                 .ok_or_else(|| anyhow!("review the disk again: its Thunderbird profile moved"))?;
             super::thunderbird::land(&old.home, &mail, lander)?;
+        }
+        let settings = under(review, SETTINGS);
+        if !settings.chosen().is_empty() {
+            let sink = sink.ok_or_else(|| anyhow!("files have nowhere to go"))?;
+            files::land(
+                &Local {
+                    home: old.home.clone(),
+                },
+                &settings,
+                &sink.under(super::settings::UNDER),
+                cx.place,
+                lander,
+            )?;
+        }
+        let accounts = under(review, ACCOUNTS);
+        if !accounts.chosen().is_empty() {
+            super::accounts::connect_chosen(&old.home, &accounts, lander)?;
+        }
+        let apps = under(review, FLATPAKS);
+        if !apps.chosen().is_empty() {
+            super::flatpaks::get_from_store(&apps.chosen(), lander)?;
         }
         Ok(())
     }

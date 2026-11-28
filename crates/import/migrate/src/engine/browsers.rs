@@ -116,17 +116,17 @@ fn config_dir(home: &Path) -> std::path::PathBuf {
 /// The key a review lists `profile` under: `firefox/default-release`, `google-chrome/Default`.
 fn key_of(profile: &BrowserProfile) -> String {
     let browser = profile.browser.to_ascii_lowercase().replace(' ', "-");
-    let name = profile
-        .label
-        .split_once(" · ")
-        .map_or(profile.label.as_str(), |(_, name)| name);
-    format!("{browser}/{name}")
+    match profile.label.split_once(" · ") {
+        Some((_, name)) => format!("{browser}/{name}"),
+        // A browser of one profile (Safari) is listed by its name alone.
+        None => browser,
+    }
 }
 
 fn read(profile: &BrowserProfile) -> Read {
     use browser_continuity::sources::{
         GrantedProfile, parse_chromium_bookmarks_bundle, parse_chromium_history_bundle,
-        parse_firefox_places_bundle,
+        parse_firefox_places_bundle, parse_safari_bookmarks_bundle, parse_safari_history_bundle,
     };
     let granted = std::fs::File::open(&profile.directory)
         .and_then(GrantedProfile::from_directory)
@@ -140,7 +140,11 @@ fn read(profile: &BrowserProfile) -> Read {
             let places = parse_firefox_places_bundle(granted).ok();
             (places.clone(), places)
         }
-        (None, _) | (Some(_), Engine::Safari) => (None, None),
+        (Some(granted), Engine::Safari) => (
+            parse_safari_bookmarks_bundle(granted).ok(),
+            parse_safari_history_bundle(granted).ok(),
+        ),
+        (None, _) => (None, None),
     };
     Read {
         bookmarks: bookmarks.map(|bundle| bundle.bookmark_bundle()),

@@ -1,14 +1,18 @@
 //! The Flatpak apps installed on this computer, as a migration source: each is installed again
-//! through the Store's own action (`flatpak-install`), from Flathub, on the device the person
-//! uses, with signature checks as any install has. What the apps keep (`~/.var/app`) comes with
-//! the home's settings ([`super::settings`]).
+//! through the Store's own action (`get_flatpaks`), from the repositories its catalogue reads, on
+//! the device the person uses, with signature checks as any install has; those the Store has no
+//! app of are said by name. What the apps keep (`~/.var/app`) comes with the home's settings
+//! ([`super::settings`]). An old Linux on a disk lists the apps it had the same way
+//! ([`on_disk`]).
+
+use std::path::Path;
 
 use anyhow::Result;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::registry::Row;
 use super::state::{Item, Review};
-use super::{Cx, Here, Landed, Lander, Source};
+use super::{Cx, Here, Lander, Source};
 
 /// The remote the Store installs from.
 const FLATHUB: &str = "flathub";
@@ -99,20 +103,117 @@ impl Source for Flatpaks {
         _: Option<&super::files::Sink>,
         lander: &mut Lander<'_>,
     ) -> Result<()> {
-        lander.open("store");
-        for item in review.chosen() {
-            let app = item.key.clone();
-            lander.once(&app, "apps", |workspace, run| {
-                workspace.act(
-                    run,
-                    &format!("store/app:{app}#flatpak-install"),
-                    json!({"app": app}),
-                )?;
-                Ok(Landed::One)
-            })?;
-        }
-        Ok(())
+        get_from_store(&review.chosen(), lander)
     }
+}
+
+/// Get the apps `chosen` names (each item's key its Flatpak id, its title its name) from the
+/// Store, in one ask: each it offers is got as its Get does; the rest are said by name, for the
+/// person to find another way, and are not counted as brought.
+///
+/// # Errors
+/// The migration was stopped, or the Store refused.
+pub(super) fn get_from_store(chosen: &[&Item], lander: &mut Lander<'_>) -> Result<()> {
+    let wanted: Vec<&&Item> = chosen
+        .iter()
+        .filter(|item| !lander.has(&item.key))
+        .collect();
+    let already = chosen.len().saturating_sub(wanted.len());
+    if wanted.is_empty() {
+        return lander.count("apps", 0, already);
+    }
+    lander.open("store");
+    let ids: Vec<&str> = wanted.iter().map(|item| item.key.as_str()).collect();
+    let (workspace, run) = lander.workspace()?;
+    let answer = workspace.act(run, GET_FLATPAKS, json!({ "ids": ids }))?;
+    let missing: Vec<&str> = answer
+        .result()
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let (lacking, got): (Vec<&&Item>, Vec<&&Item>) = wanted
+        .into_iter()
+        .partition(|item| missing.contains(&item.key.as_str()));
+    lander.note(got.iter().map(|item| item.key.clone()))?;
+    lander.count("apps", got.len(), already)?;
+    if !lacking.is_empty() {
+        let names: Vec<&str> = lacking.iter().map(|item| item.title.as_str()).collect();
+        lander.say(&format!(
+            "The Store has no app of {}: find {} another way",
+            names.join(", "),
+            if names.len() == 1 { "it" } else { "them" }
+        ));
+    }
+    Ok(())
+}
+
+/// The Store's action that gets Flatpak apps by their ids.
+const GET_FLATPAKS: &str = "store#get_flatpaks";
+
+/// The Flatpak apps the old Linux whose home is `home` had: the person's own, in the home, and
+/// the system's, when the home is in the system's own `home` folder. Each as a review's item.
+#[must_use]
+pub(super) fn on_disk(home: &Path) -> Vec<Item> {
+    let mut places = vec![home.join(".local/share/flatpak/app")];
+    if let Some(system) = home
+        .parent()
+        .filter(|parent| parent.file_name().is_some_and(|name| name == "home"))
+        .and_then(Path::parent)
+    {
+        places.push(system.join("var/lib/flatpak/app"));
+    }
+    let mut apps: Vec<Installed> = Vec::new();
+    for place in places {
+        let Ok(entries) = std::fs::read_dir(&place) else {
+            continue;
+        };
+        for entry in entries.filter_map(std::result::Result::ok) {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if !plain(&id) || apps.iter().any(|app| app.id == id) {
+                continue;
+            }
+            let desktop = entry.path().join(format!(
+                "current/active/export/share/applications/{id}.desktop"
+            ));
+            let name = std::fs::read_to_string(desktop)
+                .ok()
+                .and_then(|text| {
+                    text.lines()
+                        .find_map(|line| line.strip_prefix("Name="))
+                        .map(|name| name.trim().to_owned())
+                })
+                .filter(|name| !name.is_empty() && name.len() <= 255)
+                .unwrap_or_else(|| id.clone());
+            apps.push(Installed {
+                id,
+                name,
+                origin: String::new(),
+            });
+        }
+    }
+    apps.sort_by_key(|app| app.name.to_lowercase());
+    apps.into_iter()
+        .map(|app| Item {
+            key: app.id,
+            kind: "app".to_owned(),
+            title: app.name,
+            count: 1,
+            counts: "apps".to_owned(),
+            within: None,
+            chosen: false,
+            note: None,
+        })
+        .collect()
+}
+
+/// Whether `value` is a plain Flatpak name: letters, digits, `.`, `_` and `-`, never an option.
+fn plain(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 255
+        && !value.starts_with(['-', '.'])
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
 /// The apps `flatpak` lists, in every installation of this computer.
@@ -149,14 +250,6 @@ fn parse(listed: &str) -> Result<Vec<Installed>, String> {
         let (Some(id), Some(name), Some(origin)) = (columns.next(), columns.next(), columns.next())
         else {
             return Err("Flatpak listed an app Tilo can't read".to_owned());
-        };
-        let plain = |value: &str| {
-            !value.is_empty()
-                && value.len() <= 255
-                && !value.starts_with(['-', '.'])
-                && value
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
         };
         if !plain(id) || !plain(origin) {
             return Err(format!("Flatpak listed an app Tilo can't read: {id}"));

@@ -993,6 +993,11 @@ d-4z4tkll4 = Stoppen
 d-s2mhdfg7 = Öffnen
     .doc = Öffnet eine App, die dieser Computer hat, und lädt sie zuerst, wenn der Arbeitsbereich sie ausführt und dieser Computer sie noch nicht hat.
 
+d-qv7qgwx2 = Diese Apps holen
+    .doc = Holt die Flatpak-Apps, die ein anderer Rechner hatte, anhand ihrer Kennungen aus den Quellen, die der Katalog liest, wie Holen es tut; nennt die Kennungen, für die er keine App hat, damit die Person sie auf anderem Weg findet. Ein noch nie gelesener Katalog wird zuerst gelesen.
+
+d-qv7qgwx2-ids = Kennungen
+
 d-lm6i5ieu = Alle Apps aktualisieren
     .doc = Aktualisiert jede App, die der Arbeitsbereich ausführt und deren Quelle eine neuere Version anbietet.
     .w-every-app-is-up-to-date = Jede App ist aktuell

@@ -1045,6 +1045,34 @@ action open_app(app_name: Text) {
             assert_eq!(list[0]["version"], "0.2.0");
         }
 
+        phase another_computer_s_flatpaks_are_got_where_flathub_has_them;
+        {
+            let m = Market::new();
+            m.read();
+            let ids = ["org.gnome.Glade", "com.spotify.Client", "org.example.Gone"];
+            let outcome = m.call(
+                "get_flatpaks",
+                vec![
+                    Value::resource(&m.root),
+                    Value::List(ids.iter().map(|id| Value::text(*id)).collect()),
+                ],
+            );
+            let InvokeOutcome::Done(Value::List(missing)) = outcome else {
+                panic!("the ids it has no app of: {outcome:?}");
+            };
+            let missing: Vec<&str> = missing.iter().filter_map(Value::as_text).collect();
+            assert_eq!(
+                missing,
+                ["com.spotify.Client", "org.example.Gone"],
+                "one this computer cannot run and one Flathub does not offer"
+            );
+            let glade = m.app("org.gnome.Glade");
+            assert_eq!(m.text(&glade, "job"), "job-1", "Glade is got as Get gets it");
+            let asked: serde_json::Value =
+                serde_json::from_str(&m.engine.input_of("install")).unwrap();
+            assert_eq!(asked["identity"], "org.gnome.Glade");
+        }
+
         phase a_runtime_is_reviewed_from_its_exact_signed_offer;
         {
             let m = Market::new();

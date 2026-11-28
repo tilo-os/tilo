@@ -298,6 +298,18 @@ pub enum Sink {
     Upload(String),
 }
 
+impl Sink {
+    /// The same place, a folder `name` further down.
+    #[must_use]
+    pub fn under(&self, name: &str) -> Self {
+        match self {
+            Self::Folder(folder) => Self::Folder(folder.join(name)),
+            Self::Upload(under) if under.is_empty() => Self::Upload(name.to_owned()),
+            Self::Upload(under) => Self::Upload(format!("{under}/{name}")),
+        }
+    }
+}
+
 /// The folder the workspace `id` has on this computer, among `folders`, when it is mounted.
 #[must_use]
 pub fn mounted_folder(folders: &BTreeMap<String, PathBuf>, id: &str) -> Option<PathBuf> {

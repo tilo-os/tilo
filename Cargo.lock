@@ -1311,6 +1311,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-primitives",
  "ed25519-dalek 3.0.0",
+ "plist",
  "rusqlite",
  "rustix 1.1.6",
  "serde",

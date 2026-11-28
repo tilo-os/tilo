@@ -15,7 +15,7 @@ use super::state::{Item, Journal, Review};
 use super::{Cx, Here, Lander, Source};
 
 /// The folder of the workspace's files what this source brings goes under.
-const UNDER: &str = "Home settings";
+pub(super) const UNDER: &str = "Home settings";
 
 /// What a home keeps that is no setting: caches, rebuilt by the programs that made them.
 const LEFT_OUT: &[&str] = &[".cache", ".Trash", ".Trash-1000", ".thumbnails"];
@@ -45,7 +45,7 @@ impl Source for Settings {
     }
 
     fn review(&self, cx: &Cx<'_>, row: &'static Row, _: Option<&str>) -> Result<Review> {
-        let mut review = review(cx.home, row.key)?;
+        let mut review = hidden_files(cx.home, row.key)?;
         super::keep_chosen(&mut review, cx.place.review(row.key)?.as_ref());
         Ok(review)
     }
@@ -88,7 +88,7 @@ impl Source for Settings {
 }
 
 /// Every hidden file and folder at the top of `home`, counted.
-fn review(home: &Path, source: &str) -> Result<Review> {
+pub(super) fn hidden_files(home: &Path, source: &str) -> Result<Review> {
     let local = Local {
         home: home.to_path_buf(),
     };
@@ -156,7 +156,7 @@ mod tests {
         std::fs::write(home.path().join(".bashrc"), "alias l=ls").unwrap();
         std::fs::create_dir_all(home.path().join(".cache/big")).unwrap();
         std::fs::create_dir_all(home.path().join("Documents")).unwrap();
-        let review = review(home.path(), "settings").unwrap();
+        let review = hidden_files(home.path(), "settings").unwrap();
         let keys: Vec<&str> = review.items.iter().map(|item| item.key.as_str()).collect();
         assert_eq!(keys, [".bashrc", ".config"]);
         assert_eq!(review.items[1].count, 1);

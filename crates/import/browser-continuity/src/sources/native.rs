@@ -205,6 +205,155 @@ fn read_chromium_bookmarks(profile: &GrantedProfile) -> io::Result<(ImportBatch,
     Ok((batch, tree))
 }
 
+/// Read Safari's reviewed `Bookmarks.plist`, with the folders its bookmarks stand in. Its top
+/// folders (the Favourites bar, the Bookmarks menu) are the tree's roots; the Reading List is
+/// no bookmark folder and is left out, as are the places Safari lists beside them (History).
+///
+/// # Errors
+/// Rejects unstable, invalid or oversized sources rather than truncating them.
+pub fn parse_safari_bookmarks_bundle(profile: &GrantedProfile) -> io::Result<ImportBundle> {
+    let (batch, tree) = read_safari_bookmarks(profile)?;
+    let mut bundle = ImportBundle::from_batch(batch)
+        .map_err(|_| invalid("import exceeds complete-bundle bounds"))?;
+    bundle.imported_tree = Some(tree);
+    bundle
+        .validate()
+        .map_err(|_| invalid("invalid bookmark hierarchy"))?;
+    Ok(bundle)
+}
+
+fn read_safari_bookmarks(profile: &GrantedProfile) -> io::Result<(ImportBatch, ImportedTree)> {
+    use plist::Value;
+    let capture = profile.read("Bookmarks.plist", MAX_BUNDLE_BYTES as u64)?;
+    if capture != profile.read("Bookmarks.plist", MAX_BUNDLE_BYTES as u64)? {
+        return Err(busy());
+    }
+    let document = Value::from_reader(io::Cursor::new(capture.bytes()))
+        .map_err(|_| invalid("invalid Safari bookmarks"))?;
+    let field = |node: &'_ Value, name: &str| -> Option<Value> {
+        node.as_dictionary()
+            .and_then(|fields| fields.get(name))
+            .cloned()
+    };
+    let text = |node: &Value, name: &str| -> String {
+        field(node, name)
+            .and_then(|value| value.as_string().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    let roots = field(&document, "Children")
+        .and_then(Value::into_array)
+        .ok_or_else(|| invalid("missing bookmark roots"))?;
+    let mut batch = ImportBatch {
+        source: fingerprint("safari-bookmarks", capture.bytes(), None),
+        bookmarks: Vec::new(),
+        history: Vec::new(),
+    };
+    let mut tree = ImportedTree {
+        source: batch.source,
+        nodes: Vec::new(),
+    };
+    let mut pending: Vec<(Value, Option<String>, usize, String, usize)> = roots
+        .into_iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, node)| {
+            text(node, "WebBookmarkType") == "WebBookmarkTypeList"
+                && text(node, "Title") != "com.apple.ReadingList"
+        })
+        .map(|(position, node)| (node, None, position, format!("root:{position}"), 0))
+        .collect();
+    let mut inspected = 0usize;
+    while let Some((node, parent, position, fallback_id, depth)) = pending.pop() {
+        inspected = inspected.saturating_add(1);
+        if depth > 64 || inspected > MAX_BUNDLE_ENTRIES {
+            return Err(invalid("too many bookmark nodes"));
+        }
+        let uuid = text(&node, "WebBookmarkUUID");
+        let id = if uuid.is_empty() {
+            fallback_id.clone()
+        } else {
+            format!("safari:{uuid}")
+        };
+        let (title, kind) =
+            match text(&node, "WebBookmarkType").as_str() {
+                "WebBookmarkTypeLeaf" => {
+                    let url = text(&node, "URLString");
+                    let title = field(&node, "URIDictionary")
+                        .map(|names| text(&names, "title"))
+                        .unwrap_or_default();
+                    if !valid_page(&url, &title)? {
+                        continue;
+                    }
+                    let url = crate::imports::normalized_bookmark_url(&url)
+                        .ok_or_else(|| invalid("invalid bookmark URL"))?;
+                    batch.bookmarks.push(BookmarkImport {
+                        url: url.clone(),
+                        title: title.clone(),
+                    });
+                    (title, NodeKind::Bookmark { url })
+                }
+                "WebBookmarkTypeList" => {
+                    let children = field(&node, "Children")
+                        .and_then(Value::into_array)
+                        .unwrap_or_default();
+                    pending.extend(children.into_iter().enumerate().rev().map(
+                        |(position, child)| {
+                            (
+                                child,
+                                Some(id.clone()),
+                                position,
+                                format!("{fallback_id}/{position}"),
+                                depth.saturating_add(1),
+                            )
+                        },
+                    ));
+                    (text(&node, "Title"), NodeKind::Folder)
+                }
+                // A place Safari lists among its bookmarks (History), not a bookmark.
+                _ => continue,
+            };
+        tree.nodes.push(ImportedNode {
+            id,
+            parent,
+            position: u32::try_from(position).map_err(|_| invalid("too many bookmark nodes"))?,
+            title,
+            kind,
+        });
+    }
+    normalize_output(&mut batch)?;
+    tree.validate()
+        .map_err(|_| invalid("invalid bookmark hierarchy"))?;
+    Ok((batch, tree))
+}
+
+/// Read every HTTP(S) page Safari's reviewed `History.db` visited, each with the title it last
+/// had. Safari counts its times in seconds from 2001.
+///
+/// # Errors
+/// Rejects busy, corrupt, foreign, or unsupported sources without editing them.
+pub fn parse_safari_history_bundle(profile: &GrantedProfile) -> io::Result<ImportBundle> {
+    let (connection, source) = snapshot(profile, "History.db")?;
+    let mut batch = ImportBatch {
+        source,
+        bookmarks: Vec::new(),
+        history: Vec::new(),
+    };
+    read_history(
+        &connection,
+        "SELECT i.url, \
+                COALESCE((SELECT v.title FROM history_visits v WHERE v.history_item = i.id \
+                          ORDER BY v.visit_time DESC LIMIT 1), ''), \
+                CAST((MAX(w.visit_time) + 978307200) * 1000000 AS INTEGER), \
+                i.visit_count \
+         FROM history_items i JOIN history_visits w ON w.history_item = i.id \
+         GROUP BY i.id ORDER BY 3 DESC, i.url",
+        false,
+        &mut batch.history,
+    )?;
+    normalize_output(&mut batch)?;
+    ImportBundle::from_batch(batch).map_err(|_| invalid("import exceeds complete-bundle bounds"))
+}
+
 fn snapshot(profile: &GrantedProfile, name: &str) -> io::Result<(OpenedDatabase, [u8; 32])> {
     let captured = crate::snapshot::capture_database(&profile.directory, profile.owner, name)?;
     let source = fingerprint(name, captured.database(), captured.wal());

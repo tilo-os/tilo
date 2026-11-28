@@ -76,3 +76,35 @@ pub fn write_firefox_profile(root: &Path) {
         &[(SAVED_SITE.to_owned(), SAVED_USER, "correct horse")],
     );
 }
+
+/// A disk Linux ran from: Ada's home with a document, her shell's and a program's settings, a
+/// cache, an rclone remote of her `WebDAV` server, and VLC from Flathub; and an app the system
+/// had installed for everyone that no repository offers any more.
+///
+/// # Panics
+/// When the disk cannot be written.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a fixture that cannot be written is a broken test setup"
+)]
+pub fn write_linux_disk(root: &Path) {
+    let write = |path: &str, bytes: &[u8]| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    };
+    write("etc/os-release", b"NAME=Fedora Linux\n");
+    write("home/ada/Documents/notes.txt", b"notes");
+    write("home/ada/.bashrc", b"alias l=ls\n");
+    write("home/ada/.config/app/settings.ini", b"x=1\n");
+    write("home/ada/.cache/big/blob", b"cache");
+    write(
+        "home/ada/.config/rclone/rclone.conf",
+        b"[work]\ntype = webdav\nurl = https://dav.example.org/files\nuser = ada\n",
+    );
+    write(
+        "home/ada/.local/share/flatpak/app/org.videolan.VLC/current/active/export/share/applications/org.videolan.VLC.desktop",
+        b"[Desktop Entry]\nName=VLC\nExec=vlc\n",
+    );
+    std::fs::create_dir_all(root.join("var/lib/flatpak/app/com.example.Gone")).unwrap();
+}

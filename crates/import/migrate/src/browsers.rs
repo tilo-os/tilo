@@ -24,7 +24,8 @@ use crate::thunderbird::{LoginsError, SavedLogin};
 pub enum Engine {
     Chromium,
     Firefox,
-    /// Safari on a Mac: one profile, its directory the home's `Library/Safari`.
+    /// Safari on a Mac: one profile, its directory the home's `Library/Safari`, with its
+    /// bookmarks, history and cookies.
     Safari,
 }
 
@@ -268,14 +269,21 @@ pub fn profiles(home: &Path, config: &Path) -> Vec<BrowserProfile> {
         match location.engine {
             Engine::Chromium => chromium_profiles(location, &directory, &mut found),
             Engine::Firefox => firefox_profiles(location, &directory, &mut found),
-            Engine::Safari if !sign_ins::safari::keeps_cookies(&directory) => {}
-            Engine::Safari => found.push(BrowserProfile {
-                label: location.label.to_owned(),
-                engine: Engine::Safari,
-                browser: location.label,
-                directory,
-                sealed_by: None,
-            }),
+            Engine::Safari => {
+                if sign_ins::safari::keeps_cookies(&directory)
+                    || ["Bookmarks.plist", "History.db"]
+                        .iter()
+                        .any(|file| directory.join(file).is_file())
+                {
+                    found.push(BrowserProfile {
+                        label: location.label.to_owned(),
+                        engine: Engine::Safari,
+                        browser: location.label,
+                        directory,
+                        sealed_by: None,
+                    });
+                }
+            }
         }
     }
     found
@@ -687,6 +695,23 @@ fn keyring_key(_: &BrowserProfile) -> Option<Zeroizing<[u8; 16]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mac_home_s_safari_is_one_profile_whose_passwords_stay_in_the_keychain() {
+        let home = tempfile::tempdir().unwrap();
+        let safari = home.path().join("Library/Safari");
+        std::fs::create_dir_all(&safari).unwrap();
+        std::fs::write(safari.join("Bookmarks.plist"), b"").unwrap();
+        let found = profiles(home.path(), &home.path().join(".config"));
+        let [profile] = found.as_slice() else {
+            panic!("one Safari: {found:?}");
+        };
+        assert_eq!(
+            (profile.label.as_str(), profile.engine),
+            ("Safari", Engine::Safari)
+        );
+        assert!(matches!(saved_logins(profile), Err(LoginsError::NoneSaved)));
+    }
 
     #[test]
     fn a_firefox_index_names_each_profile_and_where_it_is() {

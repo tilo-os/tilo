@@ -201,3 +201,102 @@ fn a_disk_with_several_peoples_homes_asks_which() {
         );
     });
 }
+
+/// A Linux left on a disk brings what a running one does: the person's settings and hidden files
+/// (its caches left out) into Home settings, the accounts it was signed in to, and its Flatpak
+/// apps, which the Store gets again where it has them; those it has none of are said by name.
+#[test]
+fn a_linux_disk_brings_its_settings_accounts_and_apps_over_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = dir.path().join("disk");
+    crate::old_system::fixture::write_linux_disk(&disk);
+    let place = Place::at(&dir.path().join("state"));
+    let row = registry::named("disk").unwrap();
+    let here = dir.path().join("here");
+    std::fs::create_dir_all(&here).unwrap();
+
+    let mut review = with_cx(&place, &here, |cx| {
+        Disk.review(cx, row, Some(disk.to_str().unwrap())).unwrap()
+    });
+    let keys: Vec<&str> = review.items.iter().map(|item| item.key.as_str()).collect();
+    for wanted in [
+        "settings:.bashrc",
+        "settings:.config",
+        "flatpaks:org.videolan.VLC",
+    ] {
+        assert!(keys.contains(&wanted), "{wanted} is offered: {keys:?}");
+    }
+    assert!(
+        !keys.contains(&"settings:.cache"),
+        "a cache is no setting: {keys:?}"
+    );
+    let title = |key: &str| {
+        review
+            .items
+            .iter()
+            .find(|item| item.key == key)
+            .map(|item| item.title.clone())
+    };
+    assert_eq!(title("flatpaks:org.videolan.VLC").as_deref(), Some("VLC"));
+    assert_eq!(
+        title("flatpaks:com.example.Gone").as_deref(),
+        Some("com.example.Gone"),
+        "the system's apps are the person's too"
+    );
+    let account = review
+        .items
+        .iter()
+        .find(|item| item.key.starts_with("accounts:"))
+        .expect("rclone's server is offered");
+    assert!(account.title.contains("dav.example.org"), "{account:?}");
+    assert!(
+        review
+            .chosen()
+            .iter()
+            .all(|item| !item.key.starts_with("settings:")),
+        "settings hold keys: nothing of them is chosen until the person chooses"
+    );
+
+    review
+        .choose(
+            &[
+                "settings:.bashrc".to_owned(),
+                "settings:.config".to_owned(),
+                "flatpaks:org.videolan.VLC".to_owned(),
+                "flatpaks:com.example.Gone".to_owned(),
+            ],
+            true,
+            true,
+        )
+        .unwrap();
+    place.keep_review(&review).unwrap();
+    assert!(Disk.acts(&review), "the Store gets the apps");
+    assert_eq!(Disk.files_under(row, &review), Some(""));
+    let into = dir.path().join("workspace");
+    std::fs::create_dir_all(&into).unwrap();
+    let (workspace, journal) = landed(&place, &here, &review, &into);
+    assert_eq!(
+        std::fs::read(into.join("Home settings/.config/app/settings.ini")).unwrap(),
+        b"x=1\n"
+    );
+    assert_eq!(
+        std::fs::read(into.join("Home settings/.bashrc")).unwrap(),
+        b"alias l=ls\n"
+    );
+    let asked = workspace.of("store#get_flatpaks");
+    assert_eq!(
+        asked.len(),
+        1,
+        "one ask of the Store: {:?}",
+        workspace.actions
+    );
+    assert_eq!(
+        asked[0]["ids"],
+        serde_json::json!(["com.example.Gone", "org.videolan.VLC"])
+    );
+    assert_eq!(
+        journal.brought.get("apps"),
+        Some(&1),
+        "the app the Store has none of is not counted: {journal:#?}"
+    );
+}

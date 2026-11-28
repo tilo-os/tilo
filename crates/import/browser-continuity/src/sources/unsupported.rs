@@ -56,6 +56,20 @@ pub fn parse_firefox_places(_profile: &GrantedProfile) -> io::Result<ImportBatch
 /// Read an explicitly reviewed source.
 /// # Errors
 /// Always returns `Unsupported`, without reading source files.
+pub fn parse_safari_bookmarks_bundle(_profile: &GrantedProfile) -> io::Result<ImportBundle> {
+    Err(unavailable())
+}
+
+/// Read an explicitly reviewed source.
+/// # Errors
+/// Always returns `Unsupported`, without reading source files.
+pub fn parse_safari_history_bundle(_profile: &GrantedProfile) -> io::Result<ImportBundle> {
+    Err(unavailable())
+}
+
+/// Read an explicitly reviewed source.
+/// # Errors
+/// Always returns `Unsupported`, without reading source files.
 pub fn parse_firefox_places_bundle(_profile: &GrantedProfile) -> io::Result<ImportBundle> {
     Err(unavailable())
 }

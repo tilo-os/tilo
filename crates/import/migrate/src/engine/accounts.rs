@@ -149,18 +149,32 @@ impl Source for SignedIn {
         _: Option<&super::files::Sink>,
         lander: &mut Lander<'_>,
     ) -> Result<()> {
-        let chosen: std::collections::BTreeSet<&str> = review
-            .chosen()
-            .into_iter()
-            .map(|item| item.key.as_str())
-            .collect();
-        for found in scan(cx.home).found {
-            if chosen.contains(found.key.as_str()) {
-                connect(cx.home, &found, lander)?;
-            }
-        }
-        Ok(())
+        connect_chosen(cx.home, review, lander)
     }
+}
+
+/// The accounts `home` keeps, as a review lists them, and what of them could not be read.
+pub(super) fn kept_in(home: &Path) -> (Vec<Item>, Vec<String>) {
+    let scan = scan(home);
+    (scan.found.iter().map(item).collect(), scan.unreadable)
+}
+
+/// Connect the accounts of `home` that `review` chose.
+///
+/// # Errors
+/// The migration was stopped, or the workspace refused one.
+pub(super) fn connect_chosen(home: &Path, review: &Review, lander: &mut Lander<'_>) -> Result<()> {
+    let chosen: std::collections::BTreeSet<&str> = review
+        .chosen()
+        .into_iter()
+        .map(|item| item.key.as_str())
+        .collect();
+    for found in scan(home).found {
+        if chosen.contains(found.key.as_str()) {
+            connect(home, &found, lander)?;
+        }
+    }
+    Ok(())
 }
 
 /// The review's item for `found`.

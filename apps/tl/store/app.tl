@@ -1723,6 +1723,32 @@ fn change_of(a: App, kind: Text) -> Change {
     )
 }
 
+/// Gets the Flatpak apps another computer had, by their ids (`org.videolan.VLC`), from the
+/// repositories the catalogue reads, each as Get does; answers the ids it has no app of, for the
+/// person to find another way. A catalogue never read is read first.
+action get_flatpaks(s: Store, ids: List<Text>) -> List<Text> uses web (
+    label: "Get these apps",
+    icon: .download,
+) {
+    if not s.apps.any(a -> a.origin == "flathub") { read_flathub(s) }
+    let missing: List<Text> = []
+    for id in ids {
+        let offered = s.apps.find(
+            a -> a.identity == id and a.origin != "tilo" and a.origin != "local",
+        )
+        if let a = offered {
+            if a.installed == "" and a.trouble == "" {
+                get(a)
+            } else if a.trouble != "" {
+                missing = [missing, [id]].flat_map(x -> x)
+            }
+        } else {
+            missing = [missing, [id]].flat_map(x -> x)
+        }
+    }
+    missing
+}
+
 /// Updates every app the workspace runs and its sources offer a newer version of.
 action update_all(s: Store) (label: "Update all apps", icon: .arrow_down) {
     require not browsable(s).filter(a -> newer(a.available, a.installed)).is_empty() "Every app is up to date"
