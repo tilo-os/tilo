@@ -40,6 +40,8 @@ type Settings {
     language_install: Text = ""
     /// What the connection check found, as the page last asked for it.
     diagnostics: Text = ""
+    /// The link the last invitation made here carries, until another is made.
+    invite_link: Text = ""
 }
 
 /// One screen on the layout: whose it is, where it stands in the person's layout, and how
@@ -342,7 +344,7 @@ view settings_window(s: Settings) {
                         permissions_pane()
                     } else if s.pane == "workspace" {
                         read_pane(of: workspace.access, what: what) {
-                            workspace_pane()
+                            workspace_pane(s)
                         }
                     } else if s.pane == "about" {
                         read_pane(of: device.host_info, what: what) {
