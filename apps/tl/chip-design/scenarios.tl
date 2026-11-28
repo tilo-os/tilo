@@ -701,3 +701,11 @@ scenario "an architecture study" {
     p.selected = "receipt"
     p.subject = r.digest
 }
+
+/// A report another member removed while this window was showing it: the window says so.
+scenario "a report removed by someone else" -> Project {
+    let p = root Project
+    p.selected = "report"
+    p.subject = "removed-by-someone-else"
+    p
+}

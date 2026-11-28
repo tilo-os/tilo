@@ -15,7 +15,7 @@ view graph_body(p: Project) {
             ui.Dropdown(options: kind_names(), placeholder: "Add operator", caption: "Operator") {
                 on change(label): add_operator(p, label)
             }
-            ui.Button("Zoom out", icon: .minus, icon_only: true) {
+            ui.Button("Zoom out", icon: .minus) {
                 on press: zoom_graph(p, "out")
             }
             ui.Text(
@@ -23,7 +23,7 @@ view graph_body(p: Project) {
                 role: .caption,
                 numeric: true,
             )
-            ui.Button("Zoom in", icon: .plus, icon_only: true) {
+            ui.Button("Zoom in", icon: .plus) {
                 on press: zoom_graph(p, "in")
             }
             ui.Button("Fit to window", icon: .expand) {

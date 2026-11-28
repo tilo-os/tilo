@@ -556,6 +556,7 @@ action import_file(p: Project, file: File) (
 action import_report(p: Project, document: Text) (
     icon: .file_plus,
     label: "Import analytical report",
+    did: "imported an analytical storage report",
 ) {
     take_in(p, document)
 }
@@ -564,6 +565,7 @@ action import_report(p: Project, document: Text) (
 action import_verification(p: Project, document: Text) (
     icon: .shield_check,
     label: "Import verification receipt",
+    did: "imported a hardware verification receipt",
 ) {
     take_in(p, document)
 }
@@ -1094,7 +1096,11 @@ fn orientation_of(value: Text) -> Orientation {
 }
 
 /// Removes a report and everything it stated.
-action remove_report(p: Project, r: Report) (icon: .trash_2, label: "Remove report") {
+action remove_report(p: Project, r: Report) (
+    icon: .trash_2,
+    label: "Remove report",
+    did: "removed an analytical storage report",
+) {
     let digest = r.digest
     p.reports.remove_where(held -> held.digest == digest)
     p.selected = "all"
@@ -1106,6 +1112,7 @@ action remove_report(p: Project, r: Report) (icon: .trash_2, label: "Remove repo
 action remove_verification(p: Project, r: Receipt) (
     icon: .trash_2,
     label: "Remove verification receipt",
+    did: "removed a hardware verification receipt",
 ) {
     let digest = r.digest
     p.verifications.remove_where(held -> held.digest == digest)
@@ -1243,7 +1250,11 @@ action close_operator(p: Project) {
 // ---------------------------------------------------------------------------
 // Building the structural design
 // ---------------------------------------------------------------------------
-action add_operator(p: Project, name: Text) uses random (icon: .plus, label: "Add operator") {
+action add_operator(p: Project, name: Text) uses random (
+    icon: .plus,
+    label: "Add operator",
+    did: "added an operator",
+) {
     let kind = kind_named(name)
     let count = p.operators.len()
     let shape = if kind == .norm_weight_input or kind == .matrix_weight_input {
@@ -1330,6 +1341,7 @@ fn same_operator(
 action set_shape(p: Project, op: Operator, shape: List<Int>) (
     icon: .maximize_2,
     label: "Set operator input shape",
+    did: "reshaped an operator",
 ) {
     p.failure = ""
     if shape.is_empty() {
@@ -1395,6 +1407,7 @@ action tap_macro(p: Project, s: Stage, index: Int) {
 action set_output_width(p: Project, op: Operator, width: Int) (
     icon: .maximize_2,
     label: "Set matrix output width",
+    did: "changed an operator's matrix output width",
 ) {
     p.failure = ""
     if width <= 0 or width > 1048576 {
@@ -1418,6 +1431,7 @@ action set_output_width(p: Project, op: Operator, width: Int) (
 action move_operator(p: Project, op: Operator, x: Int, y: Int) (
     icon: .move,
     label: "Move operator",
+    did: "moved an operator",
 ) {
     op.x = x.clamp(0, 8192)
     op.y = y.clamp(0, 8192)
@@ -1425,7 +1439,11 @@ action move_operator(p: Project, op: Operator, x: Int, y: Int) (
 
 /// Removes one operator, and every connection it held. Every other connection holds as it did:
 /// removing an operator takes only its own edges, and no other operator's ports change.
-action remove_operator(p: Project, op: Operator) (icon: .trash_2, label: "Remove operator") {
+action remove_operator(p: Project, op: Operator) (
+    icon: .trash_2,
+    label: "Remove operator",
+    did: "removed an operator",
+) {
     // The device checks the design the removal leaves before any of it goes; a refusal keeps
     // the design as it was.
     p.failure = ""
@@ -1457,6 +1475,7 @@ action remove_operator(p: Project, op: Operator) (icon: .trash_2, label: "Remove
 action connect(p: Project, from: Operator, from_port: Text, to: Operator, to_port: Text) (
     icon: .git_branch,
     label: "Connect operators",
+    did: "connected two operators",
 ) {
     p.failure = ""
     if p.connections.len() >= 256 {
@@ -1504,7 +1523,11 @@ action connect(p: Project, from: Operator, from_port: Text, to: Operator, to_por
 }
 
 /// Disconnects every connection into one input.
-action disconnect(p: Project, op: Operator, port: Text) (icon: .unlink, label: "Disconnect input") {
+action disconnect(p: Project, op: Operator, port: Text) (
+    icon: .unlink,
+    label: "Disconnect input",
+    did: "disconnected an input",
+) {
     // The device checks the design the removal leaves before any of it goes; a refusal keeps
     // the design as it was.
     p.failure = ""

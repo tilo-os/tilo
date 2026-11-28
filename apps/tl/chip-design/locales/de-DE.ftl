@@ -991,11 +991,13 @@ d-lz7sfooc = Bericht importieren
 d-lz7sfooc-file = Datei
 
 d-2esuldj2 = Analysebericht importieren
+    .did = importierte einen analytischen Speicherbericht
     .doc = Importiert einen analytischen Speicherbericht aus seinem JSON.
 
 d-2esuldj2-document = Dokument
 
 d-bp4izx7i = Prüfbeleg importieren
+    .did = importierte einen Hardware-Verifikationsbeleg
     .doc = Importiert einen Hardware-Prüfbeleg aus seinem JSON.
 
 d-bp4izx7i-document = Dokument
@@ -1024,11 +1026,13 @@ d-ptt4dxra-source = Quelle
 d-ptt4dxra-facts = Fakten
 
 d-5uqijyq2 = Bericht entfernen
+    .did = entfernte einen analytischen Speicherbericht
     .doc = Entfernt einen Bericht und alles, was er angab.
 
 d-5uqijyq2-r = R
 
 d-zzpfsfn4 = Prüfbeleg entfernen
+    .did = entfernte einen Hardware-Verifikationsbeleg
     .doc = Entfernt einen Prüfbeleg und alles, was er angab.
 
 d-zzpfsfn4-r = R
@@ -1096,6 +1100,7 @@ d-2nj2oywc-op = Operator
 d-hhgkdr2m = Operator schließen
 
 d-vlxtsdsp = Operator hinzufügen
+    .did = fügte einen Operator hinzu
     .doc = Fügt einen Operator der Art `kind` hinter den schon im Graphen hinzu, auf einem vier breiten Raster.
 
 d-vlxtsdsp-name = Name
@@ -1116,6 +1121,7 @@ d-7woverrw-x = X
 d-7woverrw-y = Y
 
 d-7ssomfsm = Eingabeform des Operators festlegen
+    .did = änderte die Eingabeform eines Operators
     .doc = Ändert die Form eines Operators.
 
 d-7ssomfsm-op = Operator
@@ -1140,6 +1146,7 @@ d-qixmmh5c-s = S
 d-qixmmh5c-index = Index
 
 d-hafquklm = Matrix-Ausgangsbreite festlegen
+    .did = änderte die Matrix-Ausgabebreite eines Operators
     .doc = Legt die Matrix-Ausgangsbreite eines Operators fest.
 
 d-hafquklm-op = Operator
@@ -1147,6 +1154,7 @@ d-hafquklm-op = Operator
 d-hafquklm-width = Breite
 
 d-ja53622w = Operator verschieben
+    .did = verschob einen Operator
     .doc = Verschiebt einen Operator an einen Platz auf dem Zeichenfeld.
 
 d-ja53622w-op = Operator
@@ -1156,11 +1164,13 @@ d-ja53622w-x = X
 d-ja53622w-y = Y
 
 d-jhu3cqwg = Operator entfernen
+    .did = entfernte einen Operator
     .doc = Entfernt einen Operator und jede Verbindung, die er hielt.
 
 d-jhu3cqwg-op = Operator
 
 d-yiq7sfzp = Operatoren verbinden
+    .did = verband zwei Operatoren
     .doc = Verbindet einen Ausgang mit einem Eingang.
 
 d-yiq7sfzp-from = Von
@@ -1172,6 +1182,7 @@ d-yiq7sfzp-to = Zu
 d-yiq7sfzp-to_port = Zu Port
 
 d-nz7gzmnw = Eingang trennen
+    .did = trennte einen Eingang
     .doc = Trennt jede Verbindung in einen Eingang.
 
 d-nz7gzmnw-op = Operator
@@ -1357,7 +1368,9 @@ d-frkvs7gt = Fenster
     .w-move-down = Nach unten verschieben
     .w-disconnect = { $port_words } trennen
     .w-remove-operator = Operator entfernen
-
+    .w-report-is-no-longer-in-this = Dieser Bericht ist nicht mehr in diesem Projekt
+    .w-someone-you-share-this-project-with = Jemand, mit dem du dieses Projekt teilst, hat ihn entfernt.
+    .w-show-all = Alle anzeigen
 d-i4fiqfpg = Orte
     .w-operator-graph = Operatorgraph
     .w-all-reports = Alle Berichte

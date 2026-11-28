@@ -51,6 +51,16 @@ view window(p: Project) {
                     receipt_body(p, r)
                 } else if let r = shown_report(p) {
                     report_body(r)
+                } else if p.subject != "" {
+                    // What the window held was removed, here or by someone it is shared with.
+                    ui.EmptyState(
+                        "Report is no longer in this project",
+                        icon: .file_text,
+                        message: "Someone you share this project with removed it.",
+                        action: "Show all",
+                    ) {
+                        on act: show_all(p)
+                    }
                 } else {
                     evidence_list(p)
                 }

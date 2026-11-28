@@ -869,6 +869,29 @@ mod cases {
     tilo_test_env::scenario! {
         fn e2e_chip_design_2;
 
+        phase the_graph_zooms_and_says_how_far;
+        {
+            let c = Chip::new();
+            c.done("show_graph", vec![Value::resource(&c.root)]);
+            assert_eq!(c.number(&c.root, "zoom"), 100);
+            c.done(
+                "zoom_graph",
+                vec![Value::resource(&c.root), Value::text("in")],
+            );
+            assert_eq!(c.number(&c.root, "zoom"), 125);
+            let mut window = c.window();
+            window.poll_patches().unwrap();
+            assert!(
+                holds(window.tree(), "125%"),
+                "the graph says how far it is zoomed: {}",
+                dump(window.tree())
+            );
+            c.done(
+                "zoom_graph",
+                vec![Value::resource(&c.root), Value::text("fit")],
+            );
+        }
+
         phase an_operator_is_added_connected_reshaped_and_removed;
         {
             let c = Chip::new();
@@ -908,6 +931,111 @@ mod cases {
             );
             assert_eq!(c.records(&c.root, "operators").len(), 1);
             assert!(c.records(&c.root, "connections").is_empty());
+
+            // History reads the app's own sentence for each design edit.
+            let did = |name: &str| {
+                c.app
+                    .meta()
+                    .action_named(name)
+                    .expect("a known action")
+                    .did
+                    .clone()
+            };
+            assert_eq!(did("add_operator").as_deref(), Some("added an operator"));
+            assert_eq!(did("set_shape").as_deref(), Some("reshaped an operator"));
+            assert_eq!(did("move_operator").as_deref(), Some("moved an operator"));
+            assert_eq!(did("remove_operator").as_deref(), Some("removed an operator"));
+            assert_eq!(did("connect").as_deref(), Some("connected two operators"));
+            assert_eq!(did("disconnect").as_deref(), Some("disconnected an input"));
+            // The evidence actions read theirs too.
+            assert_eq!(
+                did("import_report").as_deref(),
+                Some("imported an analytical storage report")
+            );
+            assert_eq!(
+                did("remove_report").as_deref(),
+                Some("removed an analytical storage report")
+            );
+            assert_eq!(
+                did("import_verification").as_deref(),
+                Some("imported a hardware verification receipt")
+            );
+            assert_eq!(
+                did("remove_verification").as_deref(),
+                Some("removed a hardware verification receipt")
+            );
+            assert_eq!(
+                did("set_output_width").as_deref(),
+                Some("changed an operator's matrix output width")
+            );
+        }
+
+        phase a_cycle_and_an_occupied_input_are_refused_and_say_why;
+        {
+            let c = Chip::new();
+            c.add_operator("a", "silu", vec![4, 8], 0, 0, 0);
+            c.add_operator("b", "silu", vec![4, 8], 0, 280, 0);
+            c.connect("a", "result", "b", "value");
+            assert_eq!(c.records(&c.root, "connections").len(), 1);
+
+            // B's output back into A's input would close a cycle.
+            c.connect("b", "result", "a", "value");
+            assert_eq!(
+                c.text(&c.root, "failure"),
+                "This connection would create a cycle"
+            );
+            assert_eq!(
+                c.records(&c.root, "connections").len(),
+                1,
+                "the refused connection is not kept"
+            );
+
+            // A's edge already holds B's input; a second connection into it is refused too.
+            c.add_operator("in", "input", vec![4, 8], 0, 560, 0);
+            c.connect("in", "value", "b", "value");
+            assert_eq!(
+                c.text(&c.root, "failure"),
+                "Another connection occupies this input"
+            );
+            assert_eq!(c.records(&c.root, "connections").len(), 1);
+
+            // A matrix output width outside its bounds is refused; a whole one is kept.
+            c.add_operator("m", "matrix_weight_input", vec![8], 8, 0, 280);
+            let m = c.operator("m");
+            c.done(
+                "set_output_width",
+                vec![
+                    Value::resource(&c.root),
+                    Value::resource(&m),
+                    Value::Int(0),
+                ],
+            );
+            assert_eq!(
+                c.text(&c.root, "failure"),
+                "A matrix width is between 1 and 1048576"
+            );
+            assert_eq!(c.number(&m, "output_width"), 8, "the shown width stays");
+            c.done(
+                "set_output_width",
+                vec![
+                    Value::resource(&c.root),
+                    Value::resource(&m),
+                    Value::Int(16),
+                ],
+            );
+            assert_eq!(c.number(&m, "output_width"), 16);
+
+            // A shape has to have an axis to set.
+            let a = c.operator("a");
+            c.done(
+                "set_shape",
+                vec![
+                    Value::resource(&c.root),
+                    Value::resource(&a),
+                    Value::List(vec![]),
+                ],
+            );
+            assert_eq!(c.text(&c.root, "failure"), "An operator needs a shape");
         }
 
         phase removing_an_operator_asks_the_device_about_the_design_it_leaves_and_is_one_step;
