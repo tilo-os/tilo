@@ -735,8 +735,18 @@ def until(check, what: str, deadline: float, step: float = 0.1):
 def launch(session: Session, plan: Plan) -> None:
     """Open the app, and answer the question it asks before its process starts: an installed app
     whose manifest declares the network is held until the person answers what it may reach, and
-    the answer is a control the shell offers ("Allow"). The app's window comes after it."""
-    session.open(plan.app_id)
+    the answer is a control the shell offers ("Allow"). The app's window comes after it. The
+    session's device takes its workspace in as it starts, and its first listing answers only
+    once that workspace is here, so the open waits for it."""
+    began = time.monotonic()
+    while True:
+        try:
+            session.open(plan.app_id)
+            break
+        except Failed as error:
+            if "hasn't joined it" not in str(error) or time.monotonic() - began >= 120:
+                raise
+            time.sleep(0.25)
     began = time.monotonic()
     answered = False
     while time.monotonic() - began < 120:
