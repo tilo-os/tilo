@@ -338,6 +338,28 @@ impl VirtualRows {
                         return false;
                     }
                     self.focus_row(key.clone());
+                    // A row whose own view says what activating it opens — a list row with its
+                    // `on activate` — answers before the list does: a list that only selects
+                    // would otherwise leave the row's activate unreached by assistive technology.
+                    if self.on_activate.is_none() && !self.opens_here(index) {
+                        let answered = self
+                            .mounted
+                            .iter_mut()
+                            .find(|row| row.key == key)
+                            .is_some_and(|row| {
+                                let own = row
+                                    .widget
+                                    .accessibility()
+                                    .and_then(|node| node.action_target);
+                                own.is_some_and(|own| {
+                                    row.widget
+                                        .perform_semantic_action(&own, action, state, path)
+                                })
+                            });
+                        if answered {
+                            return true;
+                        }
+                    }
                     self.activate_key(key);
                     true
                 }

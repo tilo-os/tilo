@@ -167,6 +167,38 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase a_rows_own_activate_answers_assistive_technology_before_its_list_selects;
+    {
+        // A list that opens nothing itself: each row's view says what activating it opens (a
+        // library row opening its document). Assistive technology activating the row runs that,
+        // rather than only selecting the row.
+        let opened = Rc::new(Cell::new(0));
+        let count = Rc::clone(&opened);
+        let model = VecListModel::new(vec![10_u64, 20], |key| *key).unwrap();
+        let opened_row = Rc::clone(&count);
+        let mut list = VirtualList::new(model, 24.0, move |_, _, key| {
+            let opened = Rc::clone(&opened_row);
+            Box::new(
+                crate::widget::ListRow::new(key.to_string(), "Row twenty")
+                    .on_open(move || opened.set(opened.get() + 1)),
+            )
+        })
+        .with_viewport_height(100.0)
+        .with_semantic_key(u64::to_string);
+        let _ = lay_out(&mut list, 300.0);
+        assert!(Widget::perform_semantic_action(
+            &mut list,
+            "key:20",
+            &tilo_ui_base::a11y::Action::Activate,
+            &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
+            &automerge::ROOT,
+        ));
+        assert_eq!(
+            opened.get(),
+            1,
+            "the row's own activate ran, not only its selection"
+        );
+    }
 }
 
 tilo_test_env::scenario! {

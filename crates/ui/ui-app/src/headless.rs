@@ -56,8 +56,9 @@ pub use crate::inspection::{
 pub use crate::inspection::{InspectionPatchStats, write_inspection_patch};
 
 pub(crate) use crate::inspection::{
-    audit_inspection_node, collect_inspection, collect_named_targets, collect_targets,
-    compare_expectation, effect_control_ids, find_semantic_target, inspection_has_semantics,
+    audit_inspection_node, collect_affordances, collect_inspection, collect_named_targets,
+    collect_targets, compare_expectation, effect_control_ids, find_semantic_target,
+    inspection_has_semantics,
 };
 
 /// Viewport a driven frame lays out at unless a spec overrides it, as the launch code defines it.

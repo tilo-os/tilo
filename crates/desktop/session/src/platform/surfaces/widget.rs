@@ -838,8 +838,10 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
         {
             return drawn.clone();
         }
+        // The widgets addressed on purpose: a place's switch, a tab's pill, an onboarding step.
+        // The structural path every laid-out widget has names no control a person reads.
         let mut found: Vec<(String, vello::kurbo::Rect)> =
-            self.host.targets().into_iter().collect();
+            self.host.affordances().into_iter().collect();
         // The controls of an app the tree shows as its own (setup's steps),
         // by the ids the app names them with: the tree's targets stop at it.
         each_embedded_app(self.host.root_widget_mut(), &mut |app| {

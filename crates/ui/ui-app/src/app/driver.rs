@@ -2061,6 +2061,19 @@ impl Driver {
         targets
     }
 
+    /// The named controls of the tree and where each stands: what a widget is addressed by on
+    /// purpose, its test id and the named affordances it paints. A structural path names no
+    /// control a person reads, so none is listed.
+    #[must_use]
+    pub fn affordances(&self) -> HashMap<String, Rect> {
+        let mut out = HashMap::new();
+        let mut counts = HashMap::new();
+        for root in self.app.presentation_roots() {
+            crate::headless::collect_affordances(root, "", &mut counts, &mut out);
+        }
+        out
+    }
+
     /// Every addressable widget and its rect, by its path, its bare path and its id.
     #[must_use]
     pub fn targets(&self) -> HashMap<String, Rect> {

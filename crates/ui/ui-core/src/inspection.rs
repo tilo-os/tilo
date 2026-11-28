@@ -235,16 +235,32 @@ pub fn collect_targets(
     sibling_counts: &mut HashMap<String, usize>,
     out: &mut HashMap<String, Rect>,
 ) {
-    collect_targets_called(w, parent_path, None, sibling_counts, out);
+    collect_targets_called(w, parent_path, None, sibling_counts, out, true);
+}
+
+/// The named controls of a widget tree: what a widget is addressed by on purpose — its test id
+/// and the named affordances it paints — each where it stands. The structural path every
+/// laid-out widget has (`Kind[0]/…`) is no name a person, an agent or a screen reader reads, so
+/// nothing is listed under one.
+pub fn collect_affordances(
+    w: &dyn Widget,
+    parent_path: &str,
+    sibling_counts: &mut HashMap<String, usize>,
+    out: &mut HashMap<String, Rect>,
+) {
+    collect_targets_called(w, parent_path, None, sibling_counts, out, false);
 }
 
 /// [`collect_targets`] of a widget its parent calls `called` ([`Widget::child_path_name`]).
+/// `paths` adds every laid-out widget's structural path as well, for a caller that walks the tree
+/// by its shape.
 fn collect_targets_called(
     w: &dyn Widget,
     parent_path: &str,
     called: Option<String>,
     sibling_counts: &mut HashMap<String, usize>,
     out: &mut HashMap<String, Rect>,
+    paths: bool,
 ) {
     let Ok(_entry) = tilo_ui_base::widget::bound_nodes::enter_widget(w) else {
         return;
@@ -254,8 +270,10 @@ fn collect_targets_called(
     }
     let (name, path, my_index) =
         tilo_ui_base::widget::widget_path(w, parent_path, called, sibling_counts);
-    out.insert(path.clone(), w.get_rect());
-    if my_index == 0 {
+    if paths {
+        out.insert(path.clone(), w.get_rect());
+    }
+    if paths && my_index == 0 {
         let bare = if parent_path.is_empty() {
             name
         } else {
@@ -291,7 +309,9 @@ fn collect_targets_called(
         if rect.area() <= 0.0 {
             continue;
         }
-        out.entry(format!("{path}/{name}")).or_insert(rect);
+        if paths {
+            out.entry(format!("{path}/{name}")).or_insert(rect);
+        }
         out.entry(name).or_insert(rect);
     }
     let mut child_counts: HashMap<String, usize> = HashMap::new();
@@ -302,6 +322,7 @@ fn collect_targets_called(
             w.child_path_name(index),
             &mut child_counts,
             out,
+            paths,
         );
     }
 }
