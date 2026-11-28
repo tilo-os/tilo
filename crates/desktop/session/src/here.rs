@@ -18,11 +18,14 @@ impl Shared {
         let mut reading = self.layout.borrow().reading();
         // The workspace the shell started with stands only until the device's daemon says which
         // workspace is the person's: its layout is never theirs, so none of it is drawn, and a
-        // layout that may not be theirs never flashes before the one that is.
-        if self
-            .personal
-            .as_ref()
-            .is_some_and(|personal| personal.borrow().seed().is_some())
+        // layout that may not be theirs never flashes before the one that is. A session that
+        // reaches no daemon has nobody to answer, so the workspace it keeps is the person's and
+        // the layout is drawn: waiting would leave its bar and every place loading forever.
+        if self.view.is_some()
+            && self
+                .personal
+                .as_ref()
+                .is_some_and(|personal| personal.borrow().seed().is_some())
         {
             return tilo_session_core::shell::LayoutReading {
                 person: reading.person,
