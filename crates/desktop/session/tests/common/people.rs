@@ -2153,12 +2153,21 @@ impl Device {
             .cloned()
             .collect::<Vec<_>>()
             .join("\n");
+        // A device whose session does not run has no windows or notices to say: what failed then
+        // is what its log and its daemon say, never a second failure asking the session.
+        let (windows, told) = if UnixStream::connect(&self.control).is_ok() {
+            (
+                self.ask(&json!({"op": "windows"})).to_string(),
+                self.state()["state"]["notifications"].to_string(),
+            )
+        } else {
+            let none = "no session runs".to_owned();
+            (none.clone(), none)
+        };
         format!(
-            "windows: {}\nwhat it told: {}\nwhat its session warned:\n{}\n\
+            "windows: {windows}\nwhat it told: {told}\nwhat its session warned:\n{}\n\
              last lines of its log:\n{tail}\nwhat its apps said:\n{apps}\n\
              what its daemon's threads are in:\n{}",
-            self.ask(&json!({"op": "windows"})),
-            self.state()["state"]["notifications"],
             self.warnings(),
             threads_of(&self.native_socket()),
         )

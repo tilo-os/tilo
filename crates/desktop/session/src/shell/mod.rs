@@ -3088,4 +3088,42 @@ mod tests {
             "each app is told of the press, as a screen reader's activation is"
         );
     }
+
+    #[test]
+    fn deleting_the_persons_first_workspace_is_offered_as_unavailable() {
+        let own = tilo_desktop_model::WorkspaceId::from_u128(3);
+        let offered = |shown| {
+            let desktop = crate::platform::surfaces::desktop(shown, 7);
+            let chrome = super::chrome_surface(
+                desktop.with_policy(|policy| policy.handle().clone()),
+                shell_surfaces(),
+                std::rc::Rc::new(std::cell::RefCell::new(
+                    ui::shortcut_table::ShortcutConfig::default(),
+                )),
+                std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+                Some(own),
+            );
+            let resources =
+                tilo_session_core::surfaces::Published::resources(&mut *chrome.borrow_mut());
+            resources
+                .iter()
+                .flat_map(|resource| &resource.actions)
+                .find(|action| action.id == "delete-workspace")
+                .expect("the chrome offers deleting a workspace")
+                .contract
+                .availability
+                .clone()
+        };
+        assert_eq!(
+            offered(own),
+            tilo_actions::Availability::Unavailable {
+                code: "persons_workspace".to_owned(),
+                reason: tilo_session_core::desktop::i18n::t("workspace-settings-delete-own"),
+            }
+        );
+        assert_eq!(
+            offered(tilo_desktop_model::WorkspaceId::from_u128(4)),
+            tilo_actions::Availability::Available
+        );
+    }
 }

@@ -1129,6 +1129,38 @@ mod tests {
         DesktopHandle::new(tree, 7)
     }
 
+    /// What refuses deleting the person's first workspace: it stays.
+    struct Stays(WorkspaceId);
+
+    impl crate::desktop::host::contract::DesktopRules for Stays {
+        fn may(&self, _: &tilo_desktop_model::commands::DesktopCommand) -> Result<(), String> {
+            Ok(())
+        }
+        fn may_create_workspace(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn may_delete_workspace(&self, workspace: WorkspaceId) -> Result<(), String> {
+            if workspace == self.0 {
+                Err("it is yours for good".to_owned())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn the_persons_first_workspace_is_never_deleted() {
+        let own = WorkspaceId::from_u128(1);
+        let tree = crate::desktop::seed_tree(&mut IdMinter::new(7), own, "", Vec::new());
+        let handle = DesktopHandle::new(tree, 7);
+        handle.set_rules(Rc::new(Stays(own)));
+        assert_eq!(
+            handle.delete_workspace(Some(own), Some(true)),
+            Err("it is yours for good".to_owned())
+        );
+        assert_eq!(handle.read(|tree| tree.workspaces[0].id()), own, "it stays");
+    }
+
     /// The shell mints its ids under the device's range, and a tree kept beside the device's state file
     /// carries none of its own: installing the kept tree lays this device's changes in this shell's
     /// range, not in "nobody's".

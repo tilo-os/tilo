@@ -1,0 +1,81 @@
+use super::*;
+use collab_types::store::wire::Command;
+use tilo_action_policy::Answer;
+use tilo_peer_state::DeviceAnswer;
+use tilo_peer_state::join::Role;
+use tilo_user_identity::DeviceCapabilities;
+
+async fn read_by(workspaces: &Workspaces, workspace: &str, id: (&str, &str), who: &str) -> bool {
+    let Ok(state) = workspaces.workspace(workspace).await else {
+        return false;
+    };
+    let mut hosted = state.lock().await;
+    let store = workspaces.store_of(&mut hosted);
+    let get = Command::Get {
+        kind: id.0.to_owned(),
+        id: id.1.to_owned(),
+    };
+    matches!(
+        tilo_resource_store::wire::read(&store, &get, &tilo_resource_store::wire::reads_as(who)),
+        Some(collab_types::store::wire::Reply::Resource(Some(_)))
+    )
+}
+
+#[tokio::test]
+async fn a_later_member_reads_none_of_the_persons_own_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device_with(DeviceCapabilities::primary());
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces().clone();
+    let person = cert.user_public_key;
+    let own = person_workspace::found_named_by_the_fixture(&workspaces)
+        .await
+        .unwrap();
+    person_workspace::devices::keep(&workspaces, &cert)
+        .await
+        .unwrap();
+    person_workspace::apply(
+        &workspaces,
+        person_workspace::device_answers::DEVICE_ANSWERS,
+        person_workspace::device_answers::DeviceAnswers::answering(&DeviceAnswer {
+            device: hex::encode(cert.device_public_key),
+            app: "so.tilo.files".to_owned(),
+            cap: tilo_permissions::caps::DeviceCap::Camera,
+            answer: Answer::Allow,
+            lifetime: tilo_action_types::Lifetime::UntilRevoked,
+        }),
+    )
+    .await
+    .expect("the person's answer is kept");
+    let member = [9u8; 32];
+    workspaces
+        .add_member(
+            &own,
+            &cert,
+            AddMemberRequest {
+                request_id: [4; 32],
+                user_public_key: member,
+                place: MemberPlace::Role(Role::Viewer),
+                name: None,
+            },
+        )
+        .await
+        .expect("the owner adds a member");
+
+    let (theirs, other) = (hex::encode(person), hex::encode(member));
+    for id in [
+        ("tilo.devices", person_workspace::devices::DEVICES.1),
+        (
+            "tilo.device-answers",
+            person_workspace::device_answers::DEVICE_ANSWERS.1,
+        ),
+    ] {
+        assert!(read_by(&workspaces, &own, id, &theirs).await, "{}", id.0);
+        assert!(
+            !read_by(&workspaces, &own, id, &other).await,
+            "a member added later reads none of the person's {}",
+            id.0
+        );
+    }
+    server.shutdown().await;
+}

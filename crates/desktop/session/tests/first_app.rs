@@ -23,9 +23,6 @@ use crate::common::people::Person;
 /// is.
 const APP: &str = "so.tilo.passwords";
 
-/// The name a person's first workspace is founded under, which every surface names it by from the
-/// first frame.
-const WORKSPACE: &str = "Home";
 
 /// Whether the shell on `device` says `words` anywhere, as a screen reader reads it.
 fn says(device: &crate::common::people::Device, words: &str) -> bool {
@@ -61,10 +58,25 @@ fn a_let_in_devices_shell_waits_for_the_persons_workspace_that_arrives_late() {
     phone.install_passwords();
     took("letting the phone in");
     laptop.start();
-    let theirs = laptop
-        .showing()
-        .expect("a workspace in front on the laptop");
+    // The person's own workspace, which their first device's daemon founds: the one in front there,
+    // and the only one.
+    let theirs = tilo_test_env::wait_for("the daemon naming the person's own workspace", || {
+        let named = laptop.daemon_workspace();
+        (!named.is_empty()).then_some(named)
+    });
     laptop.wait_holding(&theirs);
+    assert_eq!(
+        laptop.showing(),
+        Some(theirs.clone()),
+        "the laptop shows the person's own workspace: {}",
+        laptop.diagnostic()
+    );
+    assert_eq!(
+        laptop.on_shell(),
+        vec![theirs.clone()],
+        "the laptop lists the person's own workspace, and no other: {}",
+        laptop.diagnostic()
+    );
     took("the laptop's start and its workspace");
     laptop.stop();
 
@@ -89,14 +101,14 @@ fn a_let_in_devices_shell_waits_for_the_persons_workspace_that_arrives_late() {
     );
     shot(&phone, "late-copy-waiting");
 
-    // The person opens an app while the phone waits: the open waits with the shell, and goes to
-    // their workspace once it stands, refused nowhere on the way.
-    let waiting = phone
-        .showing()
-        .expect("the waiting shell has a workspace in front to open in");
-    assert_ne!(
-        waiting, theirs,
-        "the phone opens before the person's workspace is here"
+    // The person opens an app while the phone waits: the shell already stands in their own
+    // workspace, whose copy is not here yet, and the open waits with it and goes there once the
+    // copy arrives, refused nowhere on the way.
+    assert_eq!(
+        phone.showing(),
+        Some(theirs.clone()),
+        "the waiting shell stands in the person's own workspace:\n{}",
+        phone.diagnostic()
     );
     let opening = phone.open_meanwhile(APP);
     laptop.start();
@@ -118,9 +130,9 @@ fn a_let_in_devices_shell_waits_for_the_persons_workspace_that_arrives_late() {
         .unwrap_or_default();
     assert_eq!(
         window["workspace"],
-        json!(WORKSPACE),
-        "{APP}, opened while the phone waited, is in the person's workspace, named as it was \
-         founded and never by its id: {windows}\n{}",
+        json!(ada.name),
+        "{APP}, opened while the phone waited, is in the person's workspace, named after them \
+         and never by its id: {windows}\n{}",
         phone.diagnostic()
     );
     assert!(
