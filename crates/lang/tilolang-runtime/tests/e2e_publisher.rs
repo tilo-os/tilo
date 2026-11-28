@@ -746,6 +746,32 @@ mod cases {
             );
         }
 
+        phase the_create_key_control_runs_the_action_it_is_bound_to;
+        {
+            let p = Publisher::new();
+            p.engine.set_key(NO_KEY);
+            p.act("open_key");
+            let mut window = p.window();
+            let create = of_kind(window.tree(), "ui.Button")
+                .into_iter()
+                .find(|node| prop(node, "label") == "Create key")
+                .expect("the window offers Create key")
+                .key
+                .clone();
+            p.engine.set_key(A_KEY);
+            let fired = window.fire(&create, "press");
+            window.poll_patches().expect("the window draws");
+            assert!(
+                p.engine
+                    .asks()
+                    .iter()
+                    .any(|(op, _)| op == "create"),
+                "the press runs the action: {fired:?}, asks={:?}",
+                p.engine.asks()
+            );
+            assert_eq!(p.text("key"), "present");
+        }
+
         phase an_unreadable_key_says_what_to_do;
         {
             let p = Publisher::new();
