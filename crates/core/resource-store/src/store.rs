@@ -247,8 +247,9 @@ pub struct Store {
     /// Kinds an open query watches, by its watch.
     watches: BTreeMap<u64, String>,
     changed: BTreeSet<u64>,
-    /// The resource types every app declared: what a peer's change is checked against.
-    schema: Schema,
+    /// The resource types every app declared: what a peer's change is checked against. Shared
+    /// with the copies a batch is judged in, which read it and change nothing of it.
+    schema: Arc<Schema>,
     /// The surface kind that declared each type, as [`Store::declare`] took it: a type's newer
     /// version is only compared with the one the same surface declared, since two apps' types of
     /// one name are unrelated.
@@ -344,7 +345,7 @@ impl Store {
             source: None,
             watches: BTreeMap::new(),
             changed: BTreeSet::new(),
-            schema: Schema::default(),
+            schema: Arc::default(),
             types_by: BTreeMap::new(),
             rules: BTreeMap::new(),
             reader: None,
@@ -432,7 +433,7 @@ impl Store {
             source: self.source.take(),
             // What a write is judged by: the types every app declared, the reader rules, and
             // the workspace's read decision.
-            schema: self.schema.clone(),
+            schema: Arc::clone(&self.schema),
             rules: self.rules.clone(),
             reader: self.reader.clone(),
             drafting: self.drafting.clone(),
@@ -2926,7 +2927,7 @@ impl Store {
 
     /// The types and verbs declared so far: what a peer's change is checked against.
     #[must_use]
-    pub const fn schema(&self) -> &Schema {
+    pub fn schema(&self) -> &Schema {
         &self.schema
     }
 
@@ -2960,7 +2961,11 @@ impl Store {
         // package): its owners are each of them, and the kind is judged against all a holder
         // knows.
         for (kind, apps) in schema.owners {
-            self.schema.owners.entry(kind).or_default().extend(apps);
+            Arc::make_mut(&mut self.schema)
+                .owners
+                .entry(kind)
+                .or_default()
+                .extend(apps);
         }
         for kind in ruled {
             for id in self.index.ids(&kind) {
@@ -2973,9 +2978,10 @@ impl Store {
             if was != ty.live {
                 live_kinds.push(ty.name.clone());
             }
-            self.schema.types.retain(|held| held.name != ty.name);
             self.types_by.insert(ty.name.clone(), schema.kind.clone());
-            self.schema.types.push(ty);
+            let held = Arc::make_mut(&mut self.schema);
+            held.types.retain(|held| held.name != ty.name);
+            held.types.push(ty);
         }
         // What the store held before a kind said when it is live is live from now on, and what
         // it held live under an earlier condition is read again.
@@ -2996,12 +3002,8 @@ impl Store {
         // A kind is one app's, so a verb's write-sets merge kind by kind: one app's verb of a
         // name writes that app's kinds, another's of the same name its own.
         for verb in schema.verbs {
-            match self
-                .schema
-                .verbs
-                .iter_mut()
-                .find(|known| known.name == verb.name)
-            {
+            let held = Arc::make_mut(&mut self.schema);
+            match held.verbs.iter_mut().find(|known| known.name == verb.name) {
                 Some(known) => {
                     known.writes.extend(verb.writes);
                     known.outside.extend(verb.outside);
@@ -3020,7 +3022,7 @@ impl Store {
                         }
                     }
                 }
-                None => self.schema.verbs.push(verb),
+                None => held.verbs.push(verb),
             }
         }
         Ok(())
@@ -3070,7 +3072,7 @@ impl Store {
         (kind, id): (&str, &str),
         received: &Received,
     ) -> Result<(), Refusal> {
-        let derived = std::iter::once(&self.schema)
+        let derived = std::iter::once(&*self.schema)
             .chain(schema)
             .find_map(|schema| schema.get(kind))
             .map(|ty| {
@@ -3103,7 +3105,7 @@ impl Store {
         named: Option<(u32, bool)>,
         received: &Received,
     ) -> Result<bool, Refusal> {
-        let ty = std::iter::once(&self.schema)
+        let ty = std::iter::once(&*self.schema)
             .chain(schema)
             .find_map(|schema| schema.get(kind));
         let version = ty.map_or(0, |ty| ty.version);
@@ -3233,7 +3235,7 @@ impl Store {
             return Ok(());
         }
         let index = &self.index;
-        for schema in std::iter::once(&self.schema).chain(schema) {
+        for schema in std::iter::once(&*self.schema).chain(schema) {
             crate::admit::declared(
                 schema,
                 &touched,
@@ -3278,7 +3280,7 @@ impl Store {
         touched: &collab_types::touch::Touched,
         stamp: Option<&Stamp>,
     ) -> Result<(), Refusal> {
-        let schemas: Vec<&Schema> = std::iter::once(&self.schema).chain(schema).collect();
+        let schemas: Vec<&Schema> = std::iter::once(&*self.schema).chain(schema).collect();
         crate::admit::owned_by_its_app(&schemas, touched, stamp).map_err(Refusal::Undeclared)
     }
 
