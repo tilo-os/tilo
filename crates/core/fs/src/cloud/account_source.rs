@@ -190,8 +190,20 @@ fn asked(
         None => Caller::local_person(""),
     };
     let request = InvokeRequest::plain(target, arguments);
-    let receipt = line
-        .invoke(&caller, request)
+    answer(line.invoke(&caller, request))
+}
+
+/// What a call to the daemon answered, waited for as long as one call waits: its value, or why
+/// there is none. What the daemon's own code asks of it in process reads its answer the same way.
+///
+/// # Errors
+/// The daemon did not answer in time ([`Asked::Offline`]), or refused or failed the call.
+pub fn answer(
+    pending: tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::InvocationReceipt, ActionCallError>,
+    >,
+) -> Result<Value, Asked> {
+    let receipt = pending
         .wait_timeout(ANSWER_WAIT)
         .ok()
         .flatten()

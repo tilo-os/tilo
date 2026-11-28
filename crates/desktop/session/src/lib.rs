@@ -180,8 +180,6 @@ mod config;
 #[cfg(target_os = "linux")]
 pub mod connectors;
 #[cfg(target_os = "linux")]
-mod contacts;
-#[cfg(target_os = "linux")]
 pub mod continuity;
 #[cfg(target_os = "linux")]
 pub mod controller_nav;
@@ -267,6 +265,8 @@ mod power_hold;
 mod session_state;
 #[cfg(target_os = "linux")]
 mod starting;
+#[cfg(target_os = "linux")]
+mod workspace_record;
 // What the session publishes for the quick settings to draw: the Devices section's rows, the
 // clipboard's copies and the notification centre.
 #[cfg(target_os = "linux")]

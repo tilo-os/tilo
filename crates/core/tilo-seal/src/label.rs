@@ -57,10 +57,17 @@ pub enum Label {
     /// The private half of a person's rollback floor key, sealed to their
     /// secret-sync key.
     RollbackFloorKey,
+    /// A workspace backup's chunks and run manifests on the place they are
+    /// kept, sealed under the backup's key and bound to the name each is
+    /// stored under.
+    WorkspaceBackup,
+    /// A workspace backup's key, sealed to one owner's secret-sync key, so
+    /// any device of any owner opens the backup.
+    WorkspaceBackupKey,
 }
 
 impl Label {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::ServerEnrollOffer,
         Self::ServerEnrollRequest,
         Self::ServerEnrollResponse,
@@ -90,6 +97,8 @@ impl Label {
         Self::SenderMediaKeys,
         Self::ReleasedPageText,
         Self::RollbackFloorKey,
+        Self::WorkspaceBackup,
+        Self::WorkspaceBackupKey,
     ];
 
     /// The stable byte string bound into the cryptography. Changing one of
@@ -125,6 +134,8 @@ impl Label {
             Self::SenderMediaKeys => "tilo-seal/v1/sender-media-keys",
             Self::ReleasedPageText => "tilo-seal/v1/released-page-text",
             Self::RollbackFloorKey => "tilo-seal/v1/rollback-floor-key",
+            Self::WorkspaceBackup => "tilo-seal/v1/workspace-backup",
+            Self::WorkspaceBackupKey => "tilo-seal/v1/workspace-backup-key",
         }
     }
 

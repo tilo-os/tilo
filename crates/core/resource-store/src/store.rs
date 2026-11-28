@@ -1878,6 +1878,15 @@ impl Store {
         Ok(self.docs.get_mut(doc).map(Arc::make_mut))
     }
 
+    /// The heads of the document `doc`, in memory or at the source; none for one never written.
+    pub fn heads_of(&mut self, doc: &str) -> Vec<ChangeHash> {
+        self.existing(doc)
+            .ok()
+            .flatten()
+            .map(|document| document.get_heads())
+            .unwrap_or_default()
+    }
+
     /// Whether the document `doc` holds the change `hash`.
     pub fn has_change(&mut self, doc: &str, hash: &ChangeHash) -> bool {
         self.existing(doc)

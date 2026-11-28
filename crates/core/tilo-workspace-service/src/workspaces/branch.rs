@@ -103,6 +103,48 @@ pub trait BranchContent: Send + Sync {
         let _ = branch;
         Ok(())
     }
+
+    /// Every item of `source`'s store that `records` name, or that is one of `also` (what the
+    /// records' rows name), and what each is made of, with its size: what a backup of the
+    /// records keeps beside them. An item `source` does not keep is left out, as [`Self::copy`]
+    /// leaves it.
+    ///
+    /// # Errors
+    ///
+    /// What a record names could not be read.
+    fn named(
+        &self,
+        source: &str,
+        records: &[((String, String), Vec<u8>)],
+        also: &[String],
+    ) -> Result<Vec<(String, u64)>, String> {
+        let _ = (source, records, also);
+        Ok(Vec::new())
+    }
+
+    /// The files the Files tree among `records` holds now, out of the trash: each by its path
+    /// (`/` between its parts), its size, whether it is a folder, and the content its bytes
+    /// are kept under (empty for a folder).
+    fn files(&self, records: &[((String, String), Vec<u8>)]) -> Vec<(String, u64, bool, String)> {
+        let _ = records;
+        Vec::new()
+    }
+
+    /// The bytes `source`'s store keeps under `address`, as [`Self::put`] takes them back.
+    fn open(&self, source: &str, address: &str) -> Option<Box<dyn std::io::Read + Send>> {
+        let _ = (source, address);
+        None
+    }
+
+    /// Keep what `bytes` reads in `workspace`'s store, answering the address it is kept under.
+    ///
+    /// # Errors
+    ///
+    /// It could not be kept.
+    fn put(&self, workspace: &str, bytes: &mut dyn std::io::Read) -> Result<String, String> {
+        let _ = (workspace, bytes);
+        Err("this host keeps no content".to_owned())
+    }
 }
 
 impl Workspaces {
@@ -120,7 +162,7 @@ impl Workspaces {
 }
 
 #[cfg(feature = "agents")]
-mod copy {
+pub(in crate::workspaces) mod copy {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
@@ -128,13 +170,48 @@ mod copy {
 
     use super::{BranchFileKeys, Branched, Workspaces};
     use crate::workspaces::WorkspaceSummary;
+    use key_group::ContentKeys;
     use tilo_lock::RwLockRecover as _;
 
     /// A record by its app and id.
     type Route = (String, String);
 
     /// The records a branch takes, each saved, with the kind of each.
-    type Forked = (Vec<(Route, Vec<u8>)>, BTreeMap<Route, String>);
+    pub(in crate::workspaces) type Forked = (Vec<(Route, Vec<u8>)>, BTreeMap<Route, String>);
+
+    /// Where a new workspace's records and content come from.
+    #[derive(Clone, Copy)]
+    pub(in crate::workspaces) enum Origin<'a> {
+        /// A workspace this host keeps, with its content and keys.
+        Workspace(&'a str),
+        /// A backup of a workspace: the content it kept, put into the store of the workspace id
+        /// `staging`, which no workspace is, and the keys the workspace sealed its files and its
+        /// vault under then.
+        Backup {
+            staging: &'a str,
+            files: Option<&'a ContentKeys>,
+            vault: Option<&'a ContentKeys>,
+        },
+    }
+
+    impl<'a> Origin<'a> {
+        /// The store the content is copied from.
+        const fn store(self) -> &'a str {
+            match self {
+                Self::Workspace(source) => source,
+                Self::Backup { staging, .. } => staging,
+            }
+        }
+    }
+
+    /// The route `workspace`'s Files tree travels on.
+    fn files_route(workspace: &str) -> tilo_peer_state::document_frame::DocumentRoute {
+        tilo_peer_state::document_frame::DocumentRoute {
+            app_id: tilo_app_id::apps::FILE_EXPLORER.to_owned(),
+            cluster_id: workspace.to_owned(),
+            document: collab_types::person_document_id(collab_types::FILES_TREE_KIND),
+        }
+    }
 
     /// What a branch could not take: the part of its source, in words the
     /// person reads, and why, which the host's log keeps.
@@ -189,7 +266,32 @@ mod copy {
                     .await
                     .map_err(NotMade::of("the new workspace"))?;
             }
-            let forked = self.forked(source).await?;
+            let forked = self.forked(source, false).await?;
+            let summary = self
+                .made_from(Origin::Workspace(source), forked, (branch, name), person)
+                .await?;
+            let _ = self.inner.branches.send(Branched {
+                source: source.to_owned(),
+                branch: branch.to_owned(),
+                person,
+            });
+            Ok(summary)
+        }
+
+        /// Make `branch` (a UUID), named `name`, the person `person`'s own, from `forked` and
+        /// the content they name in `origin`: all of it, or nothing of it stays.
+        ///
+        /// # Errors
+        ///
+        /// As [`Self::branch_own`].
+        pub(in crate::workspaces) async fn made_from(
+            &self,
+            origin: Origin<'_>,
+            forked: Forked,
+            (branch, name): (&str, &str),
+            person: [u8; 32],
+        ) -> Result<WorkspaceSummary, NotMade> {
+            let source = origin.store();
             // Marked before anything of it is made, and unmarked only once it
             // is its person's: until then a host that stops opens none of it.
             self.begin_branch(branch)
@@ -197,7 +299,7 @@ mod copy {
                 .map_err(NotMade::of("the new workspace"))?;
             let made = match self.create_workspace_keeping_its_apps(name, branch).await {
                 Ok(summary) => self
-                    .fill(source, branch, forked, person)
+                    .fill(origin, branch, forked, person)
                     .await
                     .map(|()| summary),
                 Err(why) => Err(NotMade::of("the new workspace")(why)),
@@ -212,16 +314,11 @@ mod copy {
             };
             match made {
                 Ok(summary) => {
-                    tracing::info!(%source, %branch, "a workspace was branched");
-                    let _ = self.inner.branches.send(Branched {
-                        source: source.to_owned(),
-                        branch: branch.to_owned(),
-                        person,
-                    });
+                    tracing::info!(%source, %branch, "a workspace was made from another's records");
                     Ok(summary)
                 }
                 Err(why) => {
-                    tracing::warn!(%source, %branch, part = %why.part, why = %why.why, "a branch did not take everything; it is discarded");
+                    tracing::warn!(%source, %branch, part = %why.part, why = %why.why, "a new workspace did not take everything; it is discarded");
                     // Never answered to anyone, so discarded rather than
                     // deleted: the same ask makes it again once it can. What a
                     // discard leaves, the next ask under this identity takes.
@@ -234,8 +331,12 @@ mod copy {
         }
 
         /// Every record of `source`'s store that comes along, read whole and saved, with the
-        /// kind of each.
-        async fn forked(&self, source: &str) -> Result<Forked, NotMade> {
+        /// kind of each: what a branch takes, and what a backup keeps.
+        pub(in crate::workspaces) async fn forked(
+            &self,
+            source: &str,
+            everything: bool,
+        ) -> Result<Forked, NotMade> {
             let state = self
                 .workspace(source)
                 .await
@@ -245,8 +346,11 @@ mod copy {
             drop(hosted);
             let (mut documents, mut kinds) = (Vec::new(), BTreeMap::new());
             for ((app, record), kind, read) in stored {
-                // A record whose app this device knows nothing of stays behind with it.
-                if app.is_empty() || tilo_desktop_model::branch::stays(&app, &record) {
+                // A record whose app this device knows nothing of stays behind with it; what a
+                // branch leaves behind comes along only when `everything` does, as in a backup.
+                if app.is_empty()
+                    || (!everything && tilo_desktop_model::branch::stays(&app, &record))
+                {
                     continue;
                 }
                 let (_, bytes) = read.map_err(|why| {
@@ -260,10 +364,11 @@ mod copy {
 
         async fn copy_branch_content(
             &self,
-            source: &str,
+            origin: Origin<'_>,
             branch: &str,
             forked: Vec<(Route, Vec<u8>)>,
         ) -> Result<Vec<(Route, Vec<u8>)>, NotMade> {
+            let source = origin.store();
             let Some(content) = self.inner.branch_content.read_recover().clone() else {
                 return Ok(forked);
             };
@@ -282,25 +387,26 @@ mod copy {
             let keys = if file_keys == BranchFileKeys::None {
                 None
             } else {
-                let route = |workspace: &str| tilo_peer_state::document_frame::DocumentRoute {
-                    app_id: tilo_app_id::apps::FILE_EXPLORER.to_owned(),
-                    cluster_id: workspace.to_owned(),
-                    document: collab_types::person_document_id(collab_types::FILES_TREE_KIND),
-                };
-                let source = if file_keys == BranchFileKeys::SourceAndDestination {
-                    Some(
-                        self.own_route_keys(&route(source), false)
+                let source = match (file_keys, origin) {
+                    (BranchFileKeys::SourceAndDestination, Origin::Workspace(source)) => Some(
+                        self.own_route_keys(&files_route(source), false)
                             .await
                             .ok_or_else(|| {
                                 files()("the source's Files keys are unavailable".to_owned())
                             })?
                             .map_err(files())?,
-                    )
-                } else {
-                    None
+                    ),
+                    (BranchFileKeys::SourceAndDestination, Origin::Backup { files: kept, .. }) => {
+                        Some(
+                            kept.cloned().ok_or_else(|| {
+                                files()("the backup kept no Files keys".to_owned())
+                            })?,
+                        )
+                    }
+                    _ => None,
                 };
                 let branch = self
-                    .own_route_keys(&route(branch), true)
+                    .own_route_keys(&files_route(branch), true)
                     .await
                     .ok_or_else(|| files()("the branch's Files keys are unavailable".to_owned()))?
                     .map_err(files())?;
@@ -326,17 +432,22 @@ mod copy {
         }
 
         /// Found each of `forked` in `branch`, copy the content they name from
-        /// `source`, and make the branch `person`'s own.
+        /// `origin`, and make the branch `person`'s own.
         async fn fill(
             &self,
-            source: &str,
+            origin: Origin<'_>,
             branch: &str,
             (forked, kinds): Forked,
             person: [u8; 32],
         ) -> Result<(), NotMade> {
-            let mut forked = self.copy_branch_content(source, branch, forked).await?;
+            let source = origin.store();
+            let mut forked = self.copy_branch_content(origin, branch, forked).await?;
+            let vault = match origin {
+                Origin::Workspace(_) => None,
+                Origin::Backup { vault, .. } => vault,
+            };
             for ((app, record), document) in &mut forked {
-                self.reseal_branched_vault((source, branch), (app, record), document)
+                self.reseal_branched_vault((source, branch), (app, record), document, vault)
                     .await
                     .map_err(NotMade::record(app, record))?;
             }
@@ -350,14 +461,28 @@ mod copy {
                     .await
                     .map_err(NotMade::record(app, record))?;
             }
-            self.branch_machine(source, branch)
-                .await
-                .map_err(NotMade::of("its Linux machine"))?;
+            // A backup keeps no Linux machine: the restored workspace starts without one.
+            if let Origin::Workspace(source) = origin {
+                self.branch_machine(source, branch)
+                    .await
+                    .map_err(NotMade::of("its Linux machine"))?;
+            }
             let ownership = || NotMade::of("its ownership");
-            let own = self.own().ok_or_else(|| {
-                ownership()("this host keeps no workspaces of people's own".to_owned())
-            })?;
-            own.record(&person, branch).map_err(ownership())?;
+            match self.own() {
+                Some(own) => own.record(&person, branch).map_err(ownership())?,
+                // A device of the person's own restores a backup into a workspace it made for
+                // them, which is theirs as it is made.
+                None if matches!(origin, Origin::Backup { .. })
+                    && person == self.device_cert().user_public_key =>
+                {
+                    return Ok(());
+                }
+                None => {
+                    return Err(ownership()(
+                        "this host keeps no workspaces of people's own".to_owned(),
+                    ));
+                }
+            }
             if let Ok(summary) = self.summary(branch).await {
                 self.list_for(&person, &summary.workspace, &summary.name)
                     .await;

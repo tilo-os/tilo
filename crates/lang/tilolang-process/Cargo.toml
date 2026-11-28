@@ -35,7 +35,6 @@ app-launch = [
     "dep:tilolang-music",
     "dep:tilolang-youtube",
     "tilolang-mail/engine",
-    "dep:tilo-backups-engine",
     "dep:tilolang-calendar",
     "dep:tilo-feeds",
     "dep:passwords-engine",
@@ -291,8 +290,6 @@ browser-continuity = { workspace = true, features = ["service-profiles"], option
 tilo-webview = { version = "0.1.0", path = "../../engines/tilo-webview", optional = true }
 
 [target.'cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
-# The Backups app's engine: the snapshots this device keeps of a folder, verified and restored.
-tilo-backups-engine = { version = "0.1.0", path = "../../engines/tilo-backups-engine", optional = true }
 # The Feeds app's engine: its feeds read away from the frame, and OPML read and written.
 tilo-feeds = { path = "../../engines/feeds", optional = true }
 # The Print Centre's printers and print jobs, through the system's print service.

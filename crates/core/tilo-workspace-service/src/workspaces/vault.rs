@@ -388,6 +388,9 @@ impl Workspaces {
     /// branch's vault opened to nothing. Who reads the branch's vault is the branch's policy, as
     /// for any of its documents. A record that is not the vault is left as it is.
     ///
+    /// The source's keys are `from` when given (those a backup kept of it), otherwise those
+    /// held here.
+    ///
     /// # Errors
     /// Either vault's keys are not held here, or an entry does not open with the source's.
     #[cfg(feature = "agents")]
@@ -396,22 +399,20 @@ impl Workspaces {
         (source, branch): (&str, &str),
         (app, record): (&str, &str),
         document: &mut Vec<u8>,
+        from: Option<&key_group::ContentKeys>,
     ) -> Result<(), String> {
         if (app, record) != (APP, VAULT_RECORD) {
             return Ok(());
         }
-        let keys = |workspace: &str, create: bool| {
-            let route = route(workspace);
-            async move {
-                Box::pin(self.own_route_keys(&route, create))
-                    .await
-                    .unwrap_or_else(|| Err("they are not held here".to_owned()))
-            }
+        let from = match from {
+            Some(from) => from.clone(),
+            None => self
+                .vault_keys(source, false)
+                .await
+                .map_err(|why| format!("the source's vault keys: {why}"))?,
         };
-        let from = keys(source, false)
-            .await
-            .map_err(|why| format!("the source's vault keys: {why}"))?;
-        let to = keys(branch, true)
+        let to = self
+            .vault_keys(branch, true)
             .await
             .map_err(|why| format!("the branch's vault keys: {why}"))?;
         // The host carries the vault over of itself: its changes name the person it acts for, as
@@ -440,6 +441,20 @@ impl Workspaces {
         apply_changes(&mut replica, &to, changes)?;
         *document = replica.doc_mut().save();
         Ok(())
+    }
+
+    /// The keys `workspace`'s vault is sealed under, made when `create` and there are none yet.
+    ///
+    /// # Errors
+    /// They are not held here.
+    pub async fn vault_keys(
+        &self,
+        workspace: &str,
+        create: bool,
+    ) -> Result<key_group::ContentKeys, String> {
+        Box::pin(self.own_route_keys(&route(workspace), create))
+            .await
+            .unwrap_or_else(|| Err("they are not held here".to_owned()))
     }
 
     /// Whether this service keeps `workspace`'s own copy, hosting it, rather than a member's.

@@ -503,6 +503,73 @@ impl Workspaces {
         documents
     }
 
+    /// Every resource of `workspace`'s store as its row holds it, by its app and id: its kind,
+    /// its reader set, parent, place and fields, and the heads of the document the row is kept
+    /// in. What a record holds besides its content document, which [`Self::stored_documents`]
+    /// reads.
+    ///
+    /// # Errors
+    /// The workspace is not held here.
+    pub(in crate::workspaces) async fn stored_rows(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<StoredRow>, String> {
+        let state = self
+            .workspace(workspace)
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut locked = state.lock().await;
+        let hosted = &mut *locked;
+        let apps: BTreeMap<String, String> = self
+            .inner
+            .host
+            .surfaces
+            .kinds()
+            .into_iter()
+            .map(|(app, kind)| (kind, app))
+            .collect();
+        let mut store = self.store_of(hosted);
+        let index = store.index();
+        let held: Vec<(String, String, collab_types::store::Indexed, String)> = index
+            .documents()
+            .flat_map(|doc| index.held(doc))
+            .map(|(kind, id)| (kind.to_owned(), id.to_owned()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|(kind, id)| {
+                let indexed = index.get(&kind, &id)?.clone();
+                let readers = index.readers(&indexed.doc).unwrap_or_default().to_owned();
+                Some((kind, id, indexed, readers))
+            })
+            .collect();
+        let mut rows = Vec::with_capacity(held.len());
+        for (kind, id, indexed, readers) in held {
+            let app = apps
+                .get(&kind)
+                .cloned()
+                .or_else(|| collab_types::app_surface::app_of_kind(&kind))
+                .unwrap_or_default();
+            if app.is_empty() {
+                continue;
+            }
+            let heads = store
+                .heads_of(&indexed.doc)
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            let resource = collab_types::store::Resource {
+                readers,
+                parent: indexed.parent,
+                order: indexed.order,
+                fields: indexed.fields,
+            };
+            rows.push(((app, id), kind, resource, heads));
+        }
+        drop(store);
+        drop(locked);
+        Ok(rows)
+    }
+
     /// Hand the pieces of content members send this host to `keeper`, beside
     /// whatever else this host keeps. The keeper is not held: whoever runs it
     /// owns it, and its pieces stop coming here when it goes.
@@ -1170,6 +1237,15 @@ pub(super) type StoredDocument = (
     (String, String),
     String,
     Result<([u8; 32], Vec<u8>), String>,
+);
+
+/// A resource of a workspace's store, by its app and id, with its kind, its row, and the heads
+/// of the document the row is kept in ([`Workspaces::stored_rows`]).
+pub(in crate::workspaces) type StoredRow = (
+    (String, String),
+    String,
+    collab_types::store::Resource,
+    Vec<String>,
 );
 
 impl WholeDocuments {

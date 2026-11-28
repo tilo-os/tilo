@@ -146,6 +146,71 @@ impl tilo_workspace_service::workspaces::BranchContent for StoresBranches {
     fn discard(&self, branch: &str) -> Result<(), String> {
         self.0.remove(branch)
     }
+
+    fn named(
+        &self,
+        source: &str,
+        records: &[((String, String), Vec<u8>)],
+        also: &[String],
+    ) -> Result<Vec<(String, u64)>, String> {
+        let from = self.0.get(source)?;
+        let mut named = super::named::named_by(records, &|address| from.read(address))?;
+        named.extend(also.iter().cloned());
+        Ok(named
+            .into_iter()
+            .filter_map(|address| from.size(&address).map(|size| (address, size)))
+            .collect())
+    }
+
+    fn files(&self, records: &[((String, String), Vec<u8>)]) -> Vec<(String, u64, bool, String)> {
+        use fs_protocol::files::FileNodeKind;
+        use fs_protocol::tree::{ROOT_ID, TRASH_ID, path_of};
+
+        let Some(tree) = tree_of(records) else {
+            return Vec::new();
+        };
+        let tree = tree.tree();
+        let in_trash = |start: &str| {
+            let mut id = start.to_owned();
+            while let Some(node) = tree.nodes.get(&id) {
+                match node.parent.as_deref() {
+                    Some(TRASH_ID) => return true,
+                    Some(parent) if parent != id && parent != ROOT_ID => id = parent.to_owned(),
+                    _ => return false,
+                }
+            }
+            false
+        };
+        tree.nodes
+            .iter()
+            .filter(|(id, _)| id.as_str() != ROOT_ID && id.as_str() != TRASH_ID && !in_trash(id))
+            .map(|(id, node)| {
+                let folder = node.kind != FileNodeKind::File;
+                (
+                    path_of(&tree, id),
+                    node.size,
+                    folder,
+                    if folder {
+                        String::new()
+                    } else {
+                        node.hash.clone().unwrap_or_default()
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn open(&self, source: &str, address: &str) -> Option<Box<dyn std::io::Read + Send>> {
+        let from = self.0.get(source).ok()?;
+        from.open(address)
+    }
+
+    fn put(&self, workspace: &str, bytes: &mut dyn std::io::Read) -> Result<String, String> {
+        let to = self.0.get(workspace)?;
+        to.put_reader(bytes, "application/octet-stream")
+            .map(|stored| stored.hash)
+            .map_err(|error| error.to_string())
+    }
 }
 
 fn copy_assets(

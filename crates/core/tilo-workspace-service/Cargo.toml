@@ -141,6 +141,9 @@ tempfile = { workspace = true, optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.
 workspace-hack = { version = "0.1" }
+# Backups of the workspaces, kept on any storage account they connect.
+tilo-workspace-backup = { path = "../workspace-backup" }
+cloud-source = { package = "tilo-cloud-source", version = "0.1.0", path = "../../integrations/cloud-source" }
 # The device's link, its files and its processes: what a page reaches through
 # its own host instead, and holds over its own durable store.
 iroh.workspace = true
@@ -205,6 +208,8 @@ tilo-formats = { path = "../../ui/tilo-formats" }
 rustix = { workspace = true, features = ["process"], optional = true }
 
 [dev-dependencies]
+# An in-memory storage account the backup tests keep their backups on.
+tilo-workspace-backup = { path = "../workspace-backup", features = ["memory"] }
 # Compiles the surface this crate publishes for the test that holds its file to it.
 tilo-surface-compile = { version = "0.1.0", path = "../../core/tilo-surface-compile" }
 # The launcher end of the handoffs the broker tests drive.

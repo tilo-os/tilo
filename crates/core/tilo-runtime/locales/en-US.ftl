@@ -230,3 +230,11 @@ approved-checks-run = Run an approved check
 seats-signed-in = An account signed in
 seats-left = An account left
 seats-certified = Certify my key here
+
+# A workspace backup this device runs: the account it is kept in, and what is told when a run fails.
+# $plan is the backup's name; $account the storage account's; $why the provider's own words.
+backups-app-name = Backups
+backups-failed-title = { $plan } was not backed up
+backups-place-gone = The account the backup is kept in is no longer connected to the workspace. Choose another place in Backups.
+backups-place-no-files = { $account } keeps no files for the workspace. Turn its files on in Settings, or choose another place in Backups.
+backups-place-unreachable = { $account } could not be reached: { $why }

@@ -67,6 +67,11 @@ pub const ACTIVITY_APP: &str = "so.tilo.history";
 /// Its own id, not the Contacts app's: the app is a tilolang package of that id, and a
 /// package a view imports is one id.
 pub const CONTACTS_APP: &str = "so.tilo.contacts.directory";
+/// The workspace's backup plans' package: `use so.tilo.backups.plans as plans`, then
+/// `plans.plans.plans`. One record of the workspace its devices run and its owner and
+/// administrators set (`tilo_workspace_service::workspaces::backups`); the Backups app is a
+/// tilolang package of its own id that reads it.
+pub const BACKUP_PLANS_APP: &str = "so.tilo.backups.plans";
 /// The settings sections' package: the person's and the device's settings as a view reads and
 /// sets them, apart from the Settings app that shows them.
 pub use tilo_actions::remote::settings_resources::SURFACE_APP as SECTIONS_APP;
@@ -308,6 +313,11 @@ const CONTACTS_ROOTS: &[(&str, &str, &str)] = &[(
     "contacts:tilo.contacts.identities",
 )];
 
+/// The workspace's backup plans, one record every member reads and its owner and
+/// administrators change, answered by the session's backups service.
+const BACKUP_PLANS_ROOTS: &[(&str, &str, &str)] =
+    &[("plans", "Plans", "backups:tilo.backups.plans")];
+
 /// What the settings provider publishes, as a view reads it: each section's resource with its
 /// fields and the verbs it declares, the service's readings (the agent model choice, the
 /// providers, the shortcuts table), and where each is published (written by the sections' own
@@ -499,6 +509,18 @@ const PUBLISHED: &[Published] = &[
         roots: CONTACTS_ROOTS,
         files: &[include_str!(
             "../../../core/tilo-contact-directory/surface.json"
+        )],
+        described: false,
+        listed: &[],
+    },
+    Published {
+        app: BACKUP_PLANS_APP,
+        title: "Backups",
+        kinds: &[],
+        roots: BACKUP_PLANS_ROOTS,
+        // What the plans read as, written beside the service that keeps them.
+        files: &[include_str!(
+            "../../../core/tilo-workspace-service/backups-surface.json"
         )],
         described: false,
         listed: &[],

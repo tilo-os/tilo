@@ -992,7 +992,6 @@ readers = [
   "crates/lang/tilolang-runtime/tests/e2e_canvas.rs",
   "crates/lang/tilolang-runtime/tests/e2e_video_editor.rs",
   "crates/lang/tilolang-runtime/tests/e2e_api_tester.rs",
-  "crates/lang/tilolang-runtime/tests/e2e_backups.rs",
   "crates/lang/tilolang-runtime/tests/e2e_browser.rs",
   "crates/lang/tilolang-runtime/tests/e2e_camera.rs",
   "crates/lang/tilolang-runtime/tests/e2e_chip_design.rs",
@@ -1054,6 +1053,7 @@ inputs = [
   "crates/sdk/tilo-app-window/locales/en-US.ftl",
   "crates/core/tilo-contact-directory/surface.json",
   "crates/core/tilo-workspace-service/workspace-surface.json",
+  "crates/core/tilo-workspace-service/backups-surface.json",
   "crates/core/environment/surface.json",
   # The runtime's version is keyed alike by the packing's shell helper and by the crate.
   "tools/apps/tilolang_packages.sh",
@@ -1070,7 +1070,6 @@ readers = [
   "crates/lang/tilolang-tilo/tests/agent_queries.rs",
   "crates/lang/tilolang-tilo/tests/activity.rs",
   "crates/lang/tilolang-tilo/tests/assistant.rs",
-  "crates/lang/tilolang-tilo/tests/backups.rs",
   "crates/lang/tilolang-tilo/tests/block_search.rs",
   "crates/lang/tilolang-tilo/tests/bundle.rs",
   "crates/lang/tilolang-tilo/tests/canvas.rs",

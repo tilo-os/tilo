@@ -214,6 +214,9 @@ pub use followed_record::{FollowedRecord, Saved};
 // dates in.
 mod readings;
 pub use readings::HeldCopy;
+// The workspace's backup plans, and the devices that run them.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod backups;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod region;
 #[cfg(test)]

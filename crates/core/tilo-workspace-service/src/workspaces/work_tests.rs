@@ -680,7 +680,12 @@ fn firing(cert: &DeviceCert, starter: [u8; 32], ago_ms: i64) -> Turn {
 }
 
 /// `device`'s claim on `lease` of `workspace`, written as that device would, now.
-async fn claim_as(workspaces: &Workspaces, workspace: &str, device: &DeviceCert, lease: &str) {
+pub(in crate::workspaces) async fn claim_as(
+    workspaces: &Workspaces,
+    workspace: &str,
+    device: &DeviceCert,
+    lease: &str,
+) {
     let key = workspaces.inner.host.key.clone();
     let now = system_time(tilo_clock::unix_now_ns());
     let copy = workspaces.workspace(workspace).await.unwrap();

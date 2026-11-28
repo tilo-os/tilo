@@ -1,0 +1,48 @@
+[package]
+name = "tilo-workspace-backup"
+version = "0.1.0"
+edition = "2024"
+publish = true
+license = "MIT"
+readme = "../../../docs/crates/supporting-crate.md"
+repository.workspace = true
+homepage.workspace = true
+description = "Workspace backups on any storage account: content-defined chunks sealed on the device, signed run manifests, verification, retention and restore reads over the cloud-source provider interface."
+
+[lib]
+name = "tilo_workspace_backup"
+path = "src/lib.rs"
+
+[features]
+# An in-memory place to keep backups, for the tests of the crates that run them.
+memory = []
+
+[dependencies]
+# The place a backup is kept: any storage account the workspace connects.
+cloud-source = { package = "tilo-cloud-source", version = "0.1.0", path = "../../integrations/cloud-source" }
+# The storage daemon's content-defined chunker and chunk hashes.
+fs-content = { package = "tilo-fs-content", version = "0.1.0", path = "../fs-content" }
+# Chunks and manifests sealed under the backup's key; the key sealed to each owner.
+tilo-seal = { version = "0.1.0", path = "../tilo-seal" }
+# Opaque chunk names, and the key's sub-keys.
+blake3.workspace = true
+# The device that wrote a run signs its manifest.
+ed25519-dalek.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# What a chunk opens to is wiped once read.
+zeroize.workspace = true
+
+[dev-dependencies]
+tilo-workspace-backup = { path = ".", features = ["memory"] }
+
+[package.metadata.cargo-machete]
+# The self dev-dependency only turns on `memory` for this crate's own tests.
+ignored = ["tilo-workspace-backup"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+workspace-hack = { version = "0.1" }
+
+[lints]
+workspace = true

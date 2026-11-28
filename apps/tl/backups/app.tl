@@ -1,933 +1,250 @@
 app so.tilo.backups "Backups" (
     icon: .archive,
     category: .system,
-    tagline: "Protects a folder with snapshots you can put back",
-    keywords: ["backup", "backups", "snapshot", "restore", "retention", "archive", "datensicherung", "sicherung", "wiederherstellen", "time machine", "deja dup", "déjà dup", "file history", "timeshift", "backup and restore", "back up"],
+    tagline: "Keeps your workspace in a place you choose, and brings it back",
+    keywords: ["backup", "backups", "snapshot", "restore", "retention", "archive", "datensicherung", "sicherung", "wiederherstellen", "time machine", "deja dup", "déjà dup", "file history", "timeshift", "backup and restore", "back up", "nextcloud", "webdav", "google drive", "dropbox", "onedrive", "icloud"],
     splash_budget: 250,
 )
 
-op "catalog"
-op "backup"
-op "verify"
-op "restore" changes device
-op "schedule" changes device
+use so.tilo.backups.plans as plans
+use tilo.accounts as accounts
+use tilo.workspace as workspace
+use so.tilo.session as session
 
-/// Was a snapshot taken by the schedule or by hand?
-enum Taken {
-    automatic
-    manual
-    unknown
-}
-
-/// The retention class a snapshot counts in.
-enum Kept {
-    hourly
-    daily
-    weekly
-    monthly
-    kept
-    unknown
-}
-
-/// Whether a stored snapshot is whole, being checked or known broken.
-enum Health {
-    complete
-    verifying
-    failed
-}
-
-/// What a source is, as much as its path says without naming it.
-enum Origin {
-    home
-    system
-    workspace
-    custom
-}
-
-/// When a source backs itself up.
-enum Cadence {
-    on_demand
-    hourly
-    daily
-    weekly
-}
-
-/// Why the last look went wrong.
-enum Trouble {
-    none
-    unreadable
-    missing
-}
-
-/// One entry of a snapshot's file index, as the restore preview shows it.
-type Entry (title: name) {
-    name: Text
-    /// Its path inside the snapshot: what a folder's contents are folded away by.
-    path: Text = ""
-    /// How deep in the snapshot it sits.
-    depth: Int
-    /// Its size in bytes; zero for a folder.
-    size: Int
-    folder: Bool
-}
-
-/// A folder of a snapshot's file index the person folded away.
-type Folded (title: path) {
-    /// The folder's path inside the snapshot.
+// ---------------------------------------------------------------------------
+// The window's own state: which plan and run it shows, and the setup sheet's answers. The plans
+// themselves are the workspace's record (`plans.plans`), which every device runs.
+// ---------------------------------------------------------------------------
+/// A record of a run the person ticked to put back.
+type Picked (title: path) {
+    /// The record, as `app/kind/id`.
     path: Text
 }
 
-/// One stored snapshot of the folder this device protects.
-type Snapshot (title: label, untitled: "Snapshot") {
-    /// The name a person gave it, when they gave one.
-    label: Text = ""
-    /// The second it was taken, counted from 1970.
-    at: Int
-    taken: Taken = .unknown
-    kept: Kept = .unknown
-    health: Health = .complete
-    size_bytes: Int
-    delta_bytes: Int
-    files_changed: Int
-    /// Why it failed, when it did.
-    failure: Text = ""
-    files: Collection<Entry>
-    /// The folders of its file index the person folded away.
-    folded: Collection<Folded>
-
-    search {
-        sort at newest
-        hide files
-        hide folded
-        hide failure
-    }
+/// A folder of a run's files the person folded away.
+type Folded (title: path) {
+    path: Text
 }
 
-type Policy {
-    /// Snapshots kept of each class.
-    hourly: Int (changed: "now keeps {after} hourly snapshots", changed_one: "now keeps one hourly snapshot") = 24
-    daily: Int (changed: "now keeps {after} daily snapshots", changed_one: "now keeps one daily snapshot") = 7
-    weekly: Int (changed: "now keeps {after} weekly snapshots", changed_one: "now keeps one weekly snapshot") = 4
-    monthly: Int (changed: "now keeps {after} monthly snapshots", changed_one: "now keeps one monthly snapshot") = 12
-}
-
-/// The workspace's Backups app: the folder this device protects, where its snapshots go, the
-/// snapshots it holds, and the retention policy that prunes them.
+/// The Backups window: the plan it shows, the run it opened, and the setup sheet.
 type Backups (untitled: "Backups") {
-    /// How many snapshots of each class a backup keeps.
-    policy: Policy
-    /// The folder this device protects; empty until a person picks one.
-    source: Text = ""
-    /// The folder snapshots are written to; empty until a person picks one.
-    destination: Text = ""
-    /// The time of day it backs itself up, as `18:00`; empty when it runs by hand.
-    source_at: Text = ""
-    /// The day a weekly schedule runs on.
-    source_weekday: Text = ""
-    /// What the person typed as the schedule's time, before it is used.
-    typed_at: Text = ""
-    /// The name the source folder goes by.
-    source_name: Text = ""
-    source_origin: Origin = .custom
-    source_cadence: Cadence = .on_demand
-    source_failing: Bool = false
-    /// When the next backup runs, counted from 1970; zero when nothing schedules one.
-    next_run: Int = 0
-    /// The name the destination folder goes by, and what it holds.
-    destination_name: Text = ""
-    used_bytes: Int = 0
-    /// The drive's capacity; zero when it does not say.
-    total_bytes: Int = 0
-    encrypted: Bool = false
-    destination_failing: Bool = false
-    /// The stored snapshots, newest first.
-    snapshots: Collection<Snapshot>
-    /// The place the sidebar shows: `all`, `source`, `destination` or `retention`.
-    place: Text = "all"
-    /// Whether the timeline lists the newest first.
+    /// The plan the window shows, by id; empty for the first one.
+    plan: Text = ""
+    /// The run whose sheet is open, by id.
+    run: Text = ""
+    /// Whether the timeline lists the newest run first.
     newest_first: Bool = true
-    /// The look at the repository went wrong, in the device's words.
+    /// The setup sheet: open, and the step it is on (`what`, `where`, `often`, `long`).
+    setting_up: Bool = false
+    step: Text = "what"
+    /// A plan the sheet changes the place of; empty for a new plan.
+    changing: Text = ""
+    /// The sheet's answers.
+    draft_name: Text = ""
+    draft_account: Text = ""
+    draft_folder: Text = ""
+    draft_every: Text = "daily"
+    draft_at: Text = "02:00"
+    draft_weekday: Int = 0
+    draft_hourly: Int = 24
+    draft_daily: Int = 7
+    draft_weekly: Int = 4
+    draft_monthly: Int = 12
+    /// What the person typed as a plan's time, before it is used.
+    typed_at: Text = ""
+    /// A name for the next run, and whether it is kept until removed.
+    typed_label: Text = ""
+    keep_run: Bool = false
+    /// The name of the workspace a whole restore makes.
+    restore_name: Text = ""
+    /// The records ticked to put back, and the folders folded away, of the open run.
+    picked: Collection<Picked>
+    folded: Collection<Folded>
+    /// What the window could not do, in the system's words.
     trouble: Text = ""
-    /// The work failed or was refused, in the device's words; a look does not clear it.
-    failure: Text = ""
-    /// One line under the list: what was done or stopped.
-    notice: Text = ""
-    /// The work under way on this device, by the job the device gave it.
-    job: Text = ""
-    /// Which work the job is: `backup`, `verify` or `restore`.
-    working: Text = ""
-    /// How far the work has got, in files and bytes.
-    progress: Text = ""
-    /// What a verification or a restore found, once it finished.
-    result: Text = ""
-    /// The snapshot being verified or restored, by its second.
-    subject: Int = 0
-    /// The folder a restore writes into, and whether it may replace what is there.
-    restore_into: Text = ""
-    overwrite: Bool = false
 }
 
 device root backups: Backups
 
 default view window for Backups
 
-/// Looks at the repository again: the source, the destination and the snapshots it holds.
 // ---------------------------------------------------------------------------
-// What a person can do
+// Time, as the plans keep it: milliseconds since 1970, in the zone of the person who set it
 // ---------------------------------------------------------------------------
-primary action refresh(b: Backups) uses time, files (icon: .refresh, label: "Look again") {
-    if b.source == "" or b.destination == "" {
-        return
-    }
-    match engine.call(
-        "catalog",
-        json.encode(CatalogAsk(source: b.source, destination: b.destination)),
-    ) {
-        .err(why) => {
-            b.trouble = why
-        }
-        .ok(text) => keep_catalog(b, text),
-    }
+fn epoch() -> Time {
+    Time("1970-01-01T00:00:00Z")
 }
 
-/// Keeps what the device answered about its repository, so the window and an agent read the
-/// same snapshots.
-action keep_catalog(b: Backups, answer: Text) uses time {
-    match json.parse(answer) {
-        .err(why) => {
-            b.trouble = why
-        }
-        .ok(catalog) => {
-            b.trouble = ""
-            b.source_name = ""
-            b.destination_name = ""
-            for source in entries(field(catalog, "sources")) {
-                b.source_name = text_at(source, "name")
-                b.source_origin = origin_of(text_at(source, "kind"))
-                b.source_cadence = cadence_of(text_at(source, "schedule"))
-                b.source_at = text_at(source, "at")
-                b.source_weekday = text_at(source, "weekday")
-                b.next_run = int_at(source, "next_run_unix_seconds")
-                b.source_failing = text_at(source, "health") == "warning"
-            }
-            for dest in entries(field(catalog, "destinations")) {
-                b.destination_name = text_at(dest, "name")
-                b.used_bytes = int_at(dest, "used_bytes")
-                b.total_bytes = int_at(dest, "total_bytes")
-                b.encrypted = flag_at(dest, "encrypted")
-                b.destination_failing = text_at(dest, "health") == "warning"
-            }
-            // A snapshot the repository still holds keeps its record, so the window's
-            // selection and every reference to it stay the ones a person and an agent hold.
-            let seen: List<Int> = b.snapshots.map(s -> s.at)
-            let listed = entries(field(catalog, "snapshots"))
-                .sort_by(s -> number_at(s, "taken_unix_seconds"), desc)
-            let stored_as: List<Int> = listed.map(s -> number_at(s, "taken_unix_seconds"))
-            let fresh = listed.any(s -> not seen.contains(number_at(s, "taken_unix_seconds")))
-            if fresh or not stored_as.contains(b.subject) {
-                if let first = listed.first() {
-                    b.subject = number_at(first, "taken_unix_seconds")
-                }
-            }
-            for old in b.snapshots {
-                if not stored_as.contains(old.at) { b.snapshots.remove(old) }
-            }
-            for stored in listed {
-                let at = number_at(stored, "taken_unix_seconds")
-                let snapshot = if let found = b.snapshots.find(s -> s.at == at) {
-                    found
-                } else {
-                    b.snapshots.insert(
-                        Snapshot(at: at, size_bytes: 0, delta_bytes: 0, files_changed: 0),
-                    )
-                }
-                snapshot.label = text_at(stored, "label")
-                snapshot.taken = taken_of(text_at(stored, "kind"))
-                snapshot.kept = kept_of(text_at(stored, "retention"))
-                snapshot.health = health_of(text_at(stored, "status"))
-                snapshot.size_bytes = int_at(stored, "size_bytes")
-                snapshot.delta_bytes = int_at(stored, "delta_bytes")
-                snapshot.files_changed = int_at(stored, "files_changed")
-                snapshot.failure = text_at(stored, "failure")
-                for old in snapshot.files {
-                    snapshot.files.remove(old)
-                }
-                for file in entries(field(stored, "files")) {
-                    snapshot.files.insert(
-                        Entry(
-                            name: text_at(file, "name"),
-                            path: text_at(file, "path"),
-                            depth: int_at(file, "depth"),
-                            size: int_at(file, "size"),
-                            folder: flag_at(file, "is_dir"),
-                        ),
-                    )
-                }
-            }
-            // The engine names when the next run is due; the app reads it as it is.
-        }
-    }
+/// `now`, in milliseconds since 1970.
+fn ms_of(now: Time) -> Int {
+    (now - epoch()).seconds() * 1000
 }
 
-/// The value at `key` of a JSON object, and nothing for anything else.
-fn field(value: json.Value, key: Text) -> Option<json.Value> {
-    match value {
-        .object(fields) => fields.get(key),
-        .array(items) => .none,
-        .string(text) => .none,
-        .number(number) => .none,
-        .bool(flag) => .none,
-        .null => .none,
-    }
+/// How far the person's clock is ahead of UTC at `now`, in minutes.
+fn zone_minutes(now: Time) -> Int {
+    let utc = (now - epoch()).seconds() % 86400
+    let local = now.time_of_day().seconds()
+    let ahead = (local - utc) / 60
+    if ahead > 840 { ahead - 1440 } else if ahead < -720 { ahead + 1440 } else { ahead }
 }
 
-/// The entries of a JSON list, and nothing for anything else.
-fn entries(value: Option<json.Value>) -> List<json.Value> {
-    match value {
-        .none => [],
-        .some(held) => match held {
-            .array(items) => items,
-            .object(fields) => [],
-            .string(text) => [],
-            .number(number) => [],
-            .bool(flag) => [],
-            .null => [],
-        },
-    }
+fn moment(ms: Int) -> Time {
+    epoch() + Duration(ms / 1000)
 }
 
-/// The text at `key`, and empty when it holds none.
-fn text_at(value: json.Value, key: Text) -> Text {
-    match field(value, key) {
-        .none => "",
-        .some(held) => match held {
-            .string(text) => text,
-            .object(fields) => "",
-            .array(items) => "",
-            .number(number) => "",
-            .bool(flag) => "",
-            .null => "",
-        },
-    }
+/// When something happened, said plainly: its day and its clock time.
+fn when(ms: Int) -> Text {
+    "{moment(ms).day()}, {moment(ms).clock()}"
 }
 
-/// The number at `key` as a whole count, and zero when it holds none.
-fn number_at(value: json.Value, key: Text) -> Int {
-    match field(value, key) {
-        .none => 0,
-        .some(held) => match held {
-            .number(number) => number.to_int(),
-            .object(fields) => 0,
-            .array(items) => 0,
-            .string(text) => 0,
-            .bool(flag) => 0,
-            .null => 0,
-        },
-    }
+/// A time of day written `18:05`, as minutes after midnight; `none` for anything else.
+fn minutes_of(at: Text) -> Option<Int> {
+    let parts = at.trim().split(":")
+    let hours = (parts.at(0) ?? "").trim().to_int() ?? -1
+    let minutes = (parts.at(1) ?? "").trim().to_int() ?? -1
+    if parts.len() == 2 and hours >= 0 and hours < 24 and minutes >= 0 and minutes < 60 {
+        .some(hours * 60 + minutes)
+    } else { .none }
 }
 
-fn int_at(value: json.Value, key: Text) -> Int {
-    number_at(value, key)
+/// Minutes after midnight, written `02:05`.
+fn clock_of(minutes: Int) -> Text {
+    let h = minutes / 60
+    let m = minutes % 60
+    "{if h < 10 { "0" } else { "" }}{h}:{if m < 10 { "0" } else { "" }}{m}"
 }
 
-/// The flag at `key`, and false when it holds none.
-fn flag_at(value: json.Value, key: Text) -> Bool {
-    match field(value, key) {
-        .none => false,
-        .some(held) => match held {
-            .bool(flag) => flag,
-            .object(fields) => false,
-            .array(items) => false,
-            .string(text) => false,
-            .number(number) => false,
-            .null => false,
-        },
-    }
+fn weekdays() -> List<Text> {
+    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 }
 
-/// Backs the folder up now, keeping what the retention policy keeps.
-action back_up_now(b: Backups) uses time, files (icon: .archive, label: "Back up now") {
-    require b.source != "" "Choose a folder to protect first"
-    require b.destination != "" "Choose where the snapshots go first"
-    require not busy(b) "One piece of work is running already"
-    start_work(
-        b,
-        "backup",
-        json.encode(
-            BackupAsk(
-                source: b.source,
-                destination: b.destination,
-                policy_hourly: b.policy.hourly,
-                policy_daily: b.policy.daily,
-                policy_weekly: b.policy.weekly,
-                policy_monthly: b.policy.monthly,
-            ),
-        ),
-    )
-}
-
-/// Checks that every file of a snapshot is still what the snapshot recorded.
-action verify(b: Backups, s: Snapshot) uses time, files (
-    icon: .shield_check,
-    label: "Verify the snapshot",
-) {
-    require not busy(b) "One piece of work is running already"
-    b.subject = s.at
-    start_work(
-        b,
-        "verify",
-        json.encode(SnapshotAsk(destination: b.destination, snapshot: id_of(s))),
-    )
-}
-
-/// Opens the sheet that asks where a snapshot goes back to.
-action ask_restore(b: Backups, s: Snapshot) (icon: .history, label: "Restore the snapshot") {
-    require not busy(b) "One piece of work is running already"
-    b.subject = s.at
-    b.restore_into = ""
-    b.overwrite = false
-    b.result = ""
-    b.notice = ""
-}
-
-/// Restores the snapshot into the folder the person chose.
-///
-/// What it writes over there is gone, and the workspace's undo cannot bring it back, so a press
-/// always asks first.
-destructive action restore_now(b: Backups, s: Snapshot) uses time, files (
-    icon: .history,
-    label: "Restore",
-) {
-    require b.restore_into != "" "Choose a folder to restore into"
-    require not busy(b) "One piece of work is running already"
-    work_begins(b)
-    let started = engine.start(
-        "restore",
-        json.encode(
-            RestoreAsk(
-                destination: b.destination,
-                snapshot: id_of(s),
-                target: b.restore_into,
-                overwrite: b.overwrite,
-            ),
-        ),
-        done: j -> work_ended(b, "restore", j),
-        progress: j -> work_moved(b, j),
-    )
-    match started {
-        .err(why) => {
-            b.failure = why
-        }
-        .ok(job) => {
-            b.job = job
-            b.working = "restore"
-        }
-    }
-}
-
-/// Stops the work under way; what it was writing goes.
-action stop_work(b: Backups) (icon: .square, label: "Stop the work") {
-    if b.job != "" { engine.cancel(b.job) }
-    b.job = ""
-    b.working = ""
-    b.progress = ""
-    b.notice = "The work was stopped. Nothing half-written stays behind."
-}
-
-/// The work moved on: how far it has got, in files and bytes.
-action work_moved(b: Backups, j: host.Job) {
-    if b.job != j.id {
-        return
-    }
-    match json.decode<WorkDetail>(j.detail) {
-        .ok(detail) => {
-            b.progress = detail.progress
-        }
-        .err(why) => {}
-    }
-}
-
-/// The work ended: the repository as it now stands, what a check found, or why it failed.
-action work_ended(b: Backups, kind: Text, j: host.Job) uses time {
-    if b.job != j.id {
-        return
-    }
-    b.job = ""
-    b.working = ""
-    b.progress = ""
-    match json.decode<WorkDetail>(j.detail) {
-        .err(why) => {
-            b.trouble = why
-        }
-        .ok(detail) => {
-            if j.state == .done {
-                if kind == "backup" {
-                    keep_catalog(b, detail.answer)
-                    b.notice = "The folder is backed up."
-                } else {
-                    match json.decode<Checked>(detail.answer) {
-                        .err(why) => {
-                            b.trouble = why
-                        }
-                        .ok(checked) => {
-                            b.result = "{files_text(checked.files)}, {size_text(checked.bytes)}"
-                            b.notice = if kind == "verify" {
-                                "The snapshot checks out."
-                            } else { "The snapshot is back." }
-                        }
-                    }
-                    refresh(b)
-                }
-            } else if j.state == .failed {
-                b.failure = if j.error == "" { "The work failed." } else { j.error }
-                if kind == "backup" { refresh(b) }
-            }
-        }
-    }
-}
-
-/// Shows one snapshot's sheet: what it holds and what can be done with it.
-action open_snapshot(b: Backups, s: Snapshot) (did: "opened a snapshot") {
-    b.subject = s.at
-    b.restore_into = ""
-    b.overwrite = false
-    b.result = ""
-}
-
-/// Lists the timeline newest first, or oldest first.
-action set_order(b: Backups, newest_first: Bool) (icon: .arrow_up_down, label: "Order") {
-    b.newest_first = newest_first
-}
-
-/// Shows one of the sidebar's places.
-action show_place(b: Backups, place: Text) (icon: .layout_dashboard, label: "Show the place") {
-    b.place = place
-}
-
-/// Keeps one more snapshot of a class.
-action keep_more(b: Backups, which: Text) (icon: .plus, label: "Keep one more") {
-    if which == "hourly" {
-        b.policy.hourly = bound(b.policy.hourly + 1)
-    }
-    if which == "daily" {
-        b.policy.daily = bound(b.policy.daily + 1)
-    }
-    if which == "weekly" {
-        b.policy.weekly = bound(b.policy.weekly + 1)
-    }
-    if which == "monthly" {
-        b.policy.monthly = bound(b.policy.monthly + 1)
-    }
-}
-
-/// Keeps one fewer snapshot of a class.
-action keep_fewer(b: Backups, which: Text) (icon: .minus, label: "Keep one fewer") {
-    if which == "hourly" {
-        b.policy.hourly = bound(b.policy.hourly - 1)
-    }
-    if which == "daily" {
-        b.policy.daily = bound(b.policy.daily - 1)
-    }
-    if which == "weekly" {
-        b.policy.weekly = bound(b.policy.weekly - 1)
-    }
-    if which == "monthly" {
-        b.policy.monthly = bound(b.policy.monthly - 1)
-    }
-}
-
-/// Sets when the source backs itself up: the engine keeps it and answers the repository, so
-/// the window and an agent read the same schedule.
-action write_schedule(b: Backups, kind: Text, at: Text, weekday: Int) uses time {
-    require b.source != "" "Choose a folder to protect first"
-    require b.destination != "" "Choose where snapshots go first"
-    match engine.call(
-        "schedule",
-        json.encode(
-            ScheduleAsk(
-                source: b.source,
-                destination: b.destination,
-                schedule_kind: kind,
-                schedule_at: at,
-                schedule_weekday: weekday,
-            ),
-        ),
-    ) {
-        .err(why) => {
-            b.trouble = why
-        }
-        .ok(answer) => { keep_catalog(b, answer) }
-    }
-}
-
-/// Dismisses the line under the list.
-action dismiss(b: Backups) {
-    b.notice = ""
-    b.trouble = ""
-    b.failure = ""
-    b.result = ""
+fn weekday_name(day: Int) -> Text {
+    weekdays().at(day) ?? "Monday"
 }
 
 // ---------------------------------------------------------------------------
-// The folders a person chooses: the system's chooser asks, and these take its answer
+// Readings of a plan
 // ---------------------------------------------------------------------------
-/// Protects `path` on this device, if it stands outside where the snapshots are written.
-action set_source(b: Backups, path: Text) uses time, files {
-    let chosen = if path == "" { "~" } else { path }
-    if b.destination != "" and (chosen == b.destination or chosen.starts_with(b.destination)) {
-        b.trouble = "Choose a folder outside the one your snapshots are written to"
-        return
-    }
-    b.source = chosen
-    b.source_name = name_of(chosen)
-    b.source_origin = .custom
-    b.trouble = ""
-    refresh(b)
+/// The plan the window shows: the one it chose, or the first.
+fn shown(b: Backups) -> Option<plans.Plan> {
+    if let chosen = plans.plans.plans.find(p -> p.id() == b.plan) {
+        .some(chosen)
+    } else { plans.plans.plans.first() }
 }
 
-/// Writes snapshots to `path`, if it stands outside the folder being protected.
-action set_destination(b: Backups, path: Text) uses time, files {
-    let chosen = if path == "" { "~" } else { path }
-    if b.source != "" and (chosen == b.source or chosen.starts_with(b.source)) {
-        b.trouble = "Choose a folder outside the one being protected"
-        return
-    }
-    b.destination = chosen
-    b.destination_name = name_of(chosen)
-    b.trouble = ""
-    refresh(b)
+/// The plan's runs, in the order the person reads them.
+fn runs_of(b: Backups, p: plans.Plan) -> List<plans.RunRow> {
+    if b.newest_first { p.runs.sort_by(r -> r.at_ms, desc) } else { p.runs.sort_by(r -> r.at_ms) }
 }
 
-/// Restores the snapshot into `path`.
-action set_restore_into(b: Backups, path: Text) {
-    b.restore_into = if path == "" { "~" } else { path }
+fn newest(p: plans.Plan) -> Option<plans.RunRow> {
+    p.runs.sort_by(r -> r.at_ms, desc).first()
 }
 
-/// What a folder is called: its own name, or the folder it stands at.
-fn name_of(path: Text) -> Text {
-    if path == "~" {
-        "Home"
-    } else if path == "/" {
-        "File system"
-    } else if let name = path.split("/").filter(part -> part != "").last() { name } else { path }
+fn busy(p: plans.Plan) -> Bool {
+    p.working != ""
 }
 
-// ---------------------------------------------------------------------------
-// The engine's words and the app's
-// ---------------------------------------------------------------------------
-type CatalogAsk {
-    source: Text
-    destination: Text
+fn damaged(p: plans.Plan) -> Int {
+    p.runs.count(r -> r.damaged)
 }
 
-type BackupAsk {
-    source: Text
-    destination: Text
-    policy_hourly: Int
-    policy_daily: Int
-    policy_weekly: Int
-    policy_monthly: Int
+/// Whether the plan needs a look: its last work failed, or a run is damaged.
+fn troubled(p: plans.Plan) -> Bool {
+    p.failure != "" or damaged(p) > 0 or not p.problems.is_empty()
 }
 
-type SnapshotAsk {
-    destination: Text
-    snapshot: Text
-}
-
-type RestoreAsk {
-    destination: Text
-    snapshot: Text
-    target: Text
-    overwrite: Bool
-}
-
-/// What the engine is asked to keep: when the source backs itself up.
-type ScheduleAsk {
-    source: Text
-    destination: Text
-    /// `on_demand`, `hourly`, `daily` or `weekly`.
-    schedule_kind: Text
-    /// The time of day as `18:00`; empty for a source that runs by hand.
-    schedule_at: Text
-    /// The day a weekly one runs on, Monday as zero.
-    schedule_weekday: Int
-}
-
-/// What the device says of a piece of work as it runs and when it ends. Its failure is the
-/// job's `error`; `answer` is the device's own JSON, read once `done`.
-type WorkDetail {
-    progress: Text = ""
-    answer: Text = ""
-}
-
-type Checked {
-    files: Int = 0
-    bytes: Int = 0
-}
-
-/// The id a stored snapshot goes by: the second it was taken.
-fn id_of(s: Snapshot) -> Text {
-    "{s.at}"
-}
-
-/// The snapshot the app holds whose second is `subject`.
-fn stored(b: Backups, s: Snapshot) -> Option<Snapshot> {
-    b.snapshots.find(item -> item.at == s.at)
-}
-
-fn origin_of(kind: Text) -> Origin {
-    if kind == "home" {
-        .home
-    } else if kind == "system" {
-        .system
-    } else if kind == "workspace" { .workspace } else { .custom }
-}
-
-fn cadence_of(schedule: Text) -> Cadence {
-    if schedule == "hourly" {
-        .hourly
-    } else if schedule == "daily" {
-        .daily
-    } else if schedule == "weekly" { .weekly } else { .on_demand }
-}
-
-fn taken_of(kind: Text) -> Taken {
-    if kind == "automatic" { .automatic } else if kind == "manual" { .manual } else { .unknown }
-}
-
-fn kept_of(retention: Text) -> Kept {
-    if retention == "hourly" {
-        .hourly
-    } else if retention == "daily" {
-        .daily
-    } else if retention == "weekly" {
-        .weekly
-    } else if retention == "monthly" {
-        .monthly
-    } else if retention == "keep" { .kept } else { .unknown }
-}
-
-fn health_of(status: Text) -> Health {
-    if status == "verifying" {
-        .verifying
-    } else if status == "failed" { .failed } else { .complete }
-}
-
-/// A policy count inside its bounds.
-fn bound(n: Int) -> Int {
-    if n < 0 { 0 } else if n > 999 { 999 } else { n }
-}
-
-/// The most snapshots the policy keeps per source.
-fn policy_total(p: Policy) -> Int {
-    p.hourly + p.daily + p.weekly + p.monthly
-}
-
-fn busy(b: Backups) -> Bool {
-    b.job != ""
-}
-
-/// Clears what the last piece of work said, as a new one begins.
-action work_begins(b: Backups) {
-    b.trouble = ""
-    b.failure = ""
-    b.notice = ""
-    b.result = ""
-    b.progress = ""
-}
-
-/// Starts a backup or a verification and keeps the job the device gave it.
-///
-/// A restore starts its own ([`restore_now`]): what it writes over cannot be taken back, so it
-/// is asked apart.
-action start_work(b: Backups, kind: Text, ask: Text) {
-    work_begins(b)
-    let started = if kind == "backup" {
-        engine.start(
-            "backup",
-            ask,
-            done: j -> work_ended(b, kind, j),
-            progress: j -> work_moved(b, j),
-        )
-    } else {
-        engine.start(
-            "verify",
-            ask,
-            done: j -> work_ended(b, kind, j),
-            progress: j -> work_moved(b, j),
-        )
-    }
-    match started {
-        .err(why) => {
-            b.failure = why
+/// How the plan stands, in one line.
+fn health_line(p: plans.Plan) -> Text {
+    if p.failure != "" {
+        std.say("The last backup failed: {p.failure}")
+    } else if not p.problems.is_empty() {
+        if p.problems.len() == 1 {
+            std.say("The last check found one problem")
+        } else {
+            std.say("The last check found {p.problems.len()} problems")
         }
-        .ok(job) => {
-            b.job = job
-            b.working = kind
+    } else if p.paused {
+        std.say("Paused: nothing runs until you resume it")
+    } else if p.runs.is_empty() {
+        std.say("No backup yet")
+    } else if p.verified_ms > 0 {
+        std.say("Everything checks out, last checked {when(p.verified_ms)}")
+    } else { std.say("No failed backups") }
+}
+
+/// When the plan runs, in the words a person reads.
+fn schedule_words(p: plans.Plan) -> Text {
+    if p.every == "hourly" {
+        if p.at_minute == 0 {
+            std.say("Every hour, on the hour")
+        } else {
+            std.say("Every hour at {p.at_minute} past")
         }
-    }
+    } else if p.every == "daily" {
+        std.say("Every day at {clock_of(p.at_minute)}")
+    } else if p.every == "weekly" {
+        std.say("Every {weekday_name(p.weekday)} at {clock_of(p.at_minute)}")
+    } else { std.say("When you back up") }
 }
 
-/// The instant a count of seconds names.
-// ---------------------------------------------------------------------------
-// Words and small readings
-// ---------------------------------------------------------------------------
-fn moment(at: Int) -> Time {
-    Time("1970-01-01T00:00:00Z") + Duration(at)
+fn next_run_line(p: plans.Plan) -> Text {
+    if p.paused {
+        "Paused"
+    } else if p.every == "" {
+        "By hand"
+    } else if p.next_ms == 0 { "Not known yet" } else { when(p.next_ms) }
 }
 
-/// When a snapshot was taken, said plainly: its day and its clock time.
-fn when(at: Int) -> Text {
-    "{moment(at).day()}, {moment(at).clock()}"
+fn last_run_line(p: plans.Plan) -> Text {
+    if let r = newest(p) { when(r.at_ms) } else { "Never" }
 }
 
-/// A byte count in the platform's units for stored data.
-fn size_text(bytes: Int) -> Text {
-    if bytes < 1000 {
-        "{bytes} B"
-    } else if bytes < 1000000 {
-        "{tenths(bytes, 1000)} kB"
-    } else if bytes < 1000000000 {
-        "{tenths(bytes, 1000000)} MB"
-    } else if bytes < 1000000000000 {
-        "{tenths(bytes, 1000000000)} GB"
-    } else { "{tenths(bytes, 1000000000000)} TB" }
+/// What the plan keeps, by the workspaces' names.
+fn sources_line(p: plans.Plan) -> Text {
+    let named = if let r = newest(p) { r.workspace_name } else { "" }
+    if named != "" {
+        named
+    } else if p.sources.contains(here_id()) {
+        here_name()
+    } else { std.say("{p.sources.len()} workspaces") }
 }
 
-/// `bytes` divided by `unit`, to one place, without a trailing zero.
-fn tenths(bytes: Int, unit: Int) -> Text {
-    let whole = bytes / unit
-    let part = bytes % unit * 10 / unit
-    if part == 0 { "{whole}" } else { "{whole}.{part}" }
+fn place_line(p: plans.Plan) -> Text {
+    if p.folder == "" { p.account_name } else { "{p.account_name}, {p.folder}" }
+}
+
+fn working_words(p: plans.Plan) -> Text {
+    if p.working == "backup" {
+        "Backing up"
+    } else if p.working == "verify" {
+        "Checking the backup"
+    } else if p.working == "restore" {
+        "Restoring"
+    } else if p.working == "browse" { "Reading the run back" } else { "Working" }
+}
+
+fn run_title(r: plans.RunRow) -> Text {
+    if r.label != "" { r.label } else { when(r.at_ms) }
 }
 
 fn files_text(n: Int) -> Text {
     if n == 1 { "1 file" } else { "{n} files" }
 }
 
-fn taken_words(t: Taken) -> Text {
-    if t == .automatic { "Automatic" } else if t == .manual { "Manual" } else { "Unknown" }
+fn records_text(n: Int) -> Text {
+    if n == 1 { "1 record" } else { "{n} records" }
 }
 
-fn kept_words(k: Kept) -> Text {
-    if k == .hourly {
-        "Hourly"
-    } else if k == .daily {
-        "Daily"
-    } else if k == .weekly {
-        "Weekly"
-    } else if k == .monthly { "Monthly" } else if k == .kept { "Until removed" } else { "Unknown" }
+/// The policy's most runs a plan keeps, besides the ones kept until removed.
+fn kept_total(p: plans.Plan) -> Int {
+    p.hourly + p.daily + p.weekly + p.monthly
 }
 
-fn health_words(h: Health) -> Text {
-    if h == .verifying { "Verifying" } else if h == .failed { "Failed" } else { "Complete" }
-}
-
-fn cadence_words(c: Cadence) -> Text {
-    if c == .hourly {
-        "Every hour"
-    } else if c == .daily { "Every day" } else if c == .weekly { "Every week" } else { "By hand" }
-}
-
-/// What the source's schedule says, in the words a person reads: when it backs itself up and
-/// at what time.
-fn schedule_words(b: Backups) -> Text {
-    if b.source_cadence == .on_demand {
-        std.say("When you back up")
-    } else if b.source_cadence == .hourly {
-        if minute_of(b.source_at) == 0 {
-            std.say("Every hour, on the hour")
-        } else {
-            std.say("Every hour at {minute_of(b.source_at)} past")
-        }
-    } else if b.source_cadence == .daily {
-        std.say("Every day at {b.source_at}")
-    } else {
-        std.say("Every {b.source_weekday} at {b.source_at}")
-    }
-}
-
-/// The minute of a time written `18:05`.
-fn minute_of(at: Text) -> Int {
-    if let minute = at.split(":").at(1) { minute.trim().to_int() ?? 0 } else { 0 }
-}
-
-/// The days a schedule may run on, Monday first.
-fn weekdays() -> List<Text> {
-    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-}
-
-/// Where `named` stands in the week, Monday as zero.
-fn weekday_index(named: Text) -> Int {
-    if named == "Tuesday" {
-        1
-    } else if named == "Wednesday" {
-        2
-    } else if named == "Thursday" {
-        3
-    } else if named == "Friday" {
-        4
-    } else if named == "Saturday" { 5 } else if named == "Sunday" { 6 } else { 0 }
-}
-
-/// The kind the engine names a cadence by.
-fn cadence_kind(c: Cadence) -> Text {
-    if c == .hourly {
-        "hourly"
-    } else if c == .daily { "daily" } else if c == .weekly { "weekly" } else { "on_demand" }
-}
-
-fn origin_words(o: Origin) -> Text {
-    if o == .home {
-        "Home folder"
-    } else if o == .system {
-        "System files"
-    } else if o == .workspace { "Workspace" } else { "Custom folder" }
-}
-
-/// The snapshots a place lists, newest first unless the person ordered them otherwise.
-fn listed(b: Backups) -> List<Snapshot> {
-    if b.newest_first {
-        b.snapshots.sort_by(s -> s.at, desc)
-    } else { b.snapshots.sort_by(s -> s.at) }
-}
-
-/// The newest snapshot, or nothing yet.
-fn latest(b: Backups) -> Option<Snapshot> {
-    b.snapshots.sort_by(s -> s.at, desc).first()
-}
-
-/// The newest snapshot that finished whole, or nothing yet.
-fn last_complete(b: Backups) -> Option<Snapshot> {
-    b.snapshots.filter(s -> s.health == .complete).sort_by(s -> s.at, desc).first()
-}
-
-/// How many seconds apart a cadence's runs are; zero when nothing runs them.
-fn cadence_seconds(c: Cadence) -> Int {
-    if c == .hourly {
-        3600
-    } else if c == .daily { 86400 } else if c == .weekly { 604800 } else { 0 }
-}
-
-fn failed_count(b: Backups) -> Int {
-    b.snapshots.count(s -> s.health == .failed)
-}
-
-/// How the snapshots stand: nothing failed, or how many need a look.
-fn health_line(b: Backups) -> Text {
-    let failed = failed_count(b)
-    if failed == 0 {
-        std.say("No failed backups")
-    } else if failed == 1 {
-        std.say("One backup needs attention")
-    } else {
-        std.say("{failed} backups need attention")
-    }
-}
-
-/// The period a snapshot taken at `at` counts in, for the retention class: 0 hourly, 1 daily,
-/// 2 weekly, 3 monthly.
-fn period_of(at: Int, class: Int) -> Int {
+/// The period a run made at `ms` counts in, for a retention class: 0 hourly, 1 daily, 2 weekly,
+/// 3 monthly. The devices prune by the same periods.
+fn period_of(ms: Int, class: Int) -> Int {
+    let at = ms / 1000
     let days = at / 86400
     if class == 0 {
         at / 3600
@@ -947,33 +264,31 @@ fn month_of(days: Int) -> Int {
     year * 12 + month
 }
 
-/// The second each snapshot the policy keeps was taken: the newest, the newest of each hour,
-/// day, week and month class, and the ones kept until removed.
-fn kept_seconds(b: Backups) -> List<Int> {
-    let newest_first = b.snapshots.sort_by(s -> s.at, desc)
+/// The runs the counts on screen keep: the newest, the ones kept until removed, and the newest
+/// of each hour, day, week and month the policy counts.
+fn kept_runs(p: plans.Plan) -> List<Int> {
+    let newest_first = p.runs.sort_by(r -> r.at_ms, desc)
     let kept: List<Int> = []
-    if let newest = newest_first.first() {
-        kept = kept + [newest.at]
+    if let first = newest_first.first() {
+        kept = kept + [first.at_ms]
     }
-    for s in newest_first {
-        if s.kept == .kept and not kept.contains(s.at) {
-            kept = kept + [s.at]
+    for r in newest_first {
+        if r.keep and not kept.contains(r.at_ms) {
+            kept = kept + [r.at_ms]
         }
     }
     for class in [0, 1, 2, 3] {
         let count = if class == 0 {
-            b.policy.hourly
-        } else if class == 1 {
-            b.policy.daily
-        } else if class == 2 { b.policy.weekly } else { b.policy.monthly }
+            p.hourly
+        } else if class == 1 { p.daily } else if class == 2 { p.weekly } else { p.monthly }
         let seen: List<Int> = []
-        for s in newest_first {
+        for r in newest_first {
             if seen.len() < count {
-                let period = period_of(s.at, class)
+                let period = period_of(r.at_ms, class)
                 if not seen.contains(period) {
                     seen = seen + [period]
-                    if not kept.contains(s.at) {
-                        kept = kept + [s.at]
+                    if not kept.contains(r.at_ms) {
+                        kept = kept + [r.at_ms]
                     }
                 }
             }
@@ -982,748 +297,934 @@ fn kept_seconds(b: Backups) -> List<Int> {
     kept
 }
 
-/// What the counts on screen would remove at the next backup, said as one sentence.
-fn removal_line(b: Backups) -> Text {
-    let kept = kept_seconds(b)
-    let doomed = b.snapshots.filter(s -> not kept.contains(s.at)).sort_by(s -> s.at, desc)
-    if doomed.is_empty() {
-        std.say("Nothing would be removed: the next backup keeps every snapshot.")
-    } else if doomed.len() == 1 {
-        if let one = doomed.first() {
-            std.say("The next backup would remove one snapshot, taken {when(one.at)}.")
+/// What the counts on screen let go at the next backup, said as one sentence.
+fn removal_line(p: plans.Plan) -> Text {
+    let kept = kept_runs(p)
+    let going = p.runs.filter(r -> not kept.contains(r.at_ms)).sort_by(r -> r.at_ms, desc)
+    if going.is_empty() {
+        std.say("Nothing would be removed: the next backup keeps every run.")
+    } else if going.len() == 1 {
+        if let one = going.first() {
+            std.say("The next backup would let one run go, made {when(one.at_ms)}.")
         } else { "" }
     } else {
         std.say(
-            "The next backup would remove {doomed.len()} snapshots: {doomed.map(s -> when(s.at)).join(", ")}.",
+            "The next backup would let {going.len()} runs go: {going.map(r -> when(r.at_ms)).join(", ")}.",
         )
     }
 }
 
-fn last_backup_line(b: Backups) -> Text {
-    if let s = latest(b) { when(s.at) } else { "Never" }
+/// The accounts a backup can be kept in: the workspace's connected storage.
+fn places() -> List<accounts.AccountView> {
+    accounts.accounts.accounts.filter(a -> a.services.files and a.enabled)
 }
 
-/// When the next backup is due, or that the person runs each one.
-fn next_run_line(b: Backups) -> Text {
-    if b.source_cadence == .on_demand {
-        "By hand"
-    } else if b.next_run == 0 { "Not known" } else { when(b.next_run) }
+fn place_name(id: Text) -> Text {
+    if let a = accounts.accounts.accounts.find(a -> a.id == id) {
+        if a.name != "" { a.name } else { a.address }
+    } else { "" }
 }
 
-fn protected_bytes(b: Backups) -> Int {
-    if let s = latest(b) { s.size_bytes } else { 0 }
+/// The workspace the window is in: the one a new plan keeps.
+fn here_id() -> Text {
+    if let one = workspace.access.workspaces.first() { one.id } else { "" }
 }
 
-/// How full the destination is, `0..=1`, when it says its capacity.
-fn used_fraction(b: Backups) -> Option<Float> {
-    if b.total_bytes <= 0 {
-        .none
-    } else {
-        .some((b.used_bytes.to_float() / b.total_bytes.to_float()).clamp(0.0, 1.0))
+fn here_name() -> Text {
+    if let one = workspace.access.workspaces.first() { one.name } else { "This workspace" }
+}
+
+/// The open run's records, read back from the place, when the plan holds them.
+fn listing_of(b: Backups, p: plans.Plan) -> List<plans.Shown> {
+    if p.browsed_run == b.run { p.listing.sort_by(s -> s.path) } else { [] }
+}
+
+/// Whether `entry` stands inside a folder the person folded away.
+fn folded_away(b: Backups, entry: plans.Shown) -> Bool {
+    b.folded.find(f -> entry.path != f.path and entry.path.starts_with("{f.path}/")) != .none
+}
+
+fn is_folded(b: Backups, path: Text) -> Bool {
+    b.folded.find(f -> f.path == path) != .none
+}
+
+fn depth_of(path: Text) -> Int {
+    path.split("/").len() - 1
+}
+
+// ---------------------------------------------------------------------------
+// What a person does: each a change to the workspace's plans, or to what the window shows
+// ---------------------------------------------------------------------------
+/// Opens the sheet that sets up a new backup.
+action new_plan(b: Backups) (icon: .plus, label: "New backup") {
+    b.setting_up = true
+    b.step = "what"
+    b.changing = ""
+    b.draft_name = here_name()
+    b.draft_account = if let first = places().first() { first.id } else { "" }
+    b.draft_folder = "Tilo backups/{here_name()}"
+    b.draft_every = "daily"
+    b.draft_at = "02:00"
+    b.draft_weekday = 0
+    b.draft_hourly = 24
+    b.draft_daily = 7
+    b.draft_weekly = 4
+    b.draft_monthly = 12
+    b.trouble = ""
+}
+
+/// Opens the sheet on the place of plan `p`, to keep it somewhere else.
+action change_place(b: Backups, p: plans.Plan) (
+    icon: .hard_drive,
+    label: "Change where it is kept",
+) {
+    b.setting_up = true
+    b.step = "where"
+    b.changing = p.id()
+    b.draft_account = p.account
+    b.draft_folder = p.folder
+    b.trouble = ""
+}
+
+action close_setup(b: Backups) {
+    b.setting_up = false
+    b.changing = ""
+}
+
+action go_to_step(b: Backups, step: Text) {
+    b.step = step
+}
+
+action choose_place(b: Backups, account: Text) {
+    b.draft_account = account
+}
+
+action choose_every(b: Backups, every: Text) {
+    b.draft_every = every
+}
+
+action choose_weekday(b: Backups, day: Int) {
+    b.draft_weekday = day
+}
+
+/// One more or one fewer run of a class, in the sheet.
+action draft_keep(b: Backups, class: Text, by: Int) {
+    if class == "hourly" {
+        b.draft_hourly = bound(b.draft_hourly + by)
+    }
+    if class == "daily" {
+        b.draft_daily = bound(b.draft_daily + by)
+    }
+    if class == "weekly" {
+        b.draft_weekly = bound(b.draft_weekly + by)
+    }
+    if class == "monthly" {
+        b.draft_monthly = bound(b.draft_monthly + by)
     }
 }
 
-fn used_line(b: Backups) -> Text {
-    if b.total_bytes <= 0 {
-        "{size_text(b.used_bytes)} used"
+fn bound(n: Int) -> Int {
+    if n < 0 { 0 } else if n > 999 { 999 } else { n }
+}
+
+/// Makes the plan the sheet describes, or moves the plan it changes to the place chosen.
+action finish_setup(b: Backups) uses time (icon: .check, label: "Set up the backup") {
+    require b.draft_account != "" "Choose where the backup is kept"
+    require b.changing != "" or here_id() != "" "This window is in no workspace"
+    if b.changing != "" {
+        plans.set_place(
+            plans.plans,
+            plan: b.changing,
+            account: b.draft_account,
+            account_name: place_name(b.draft_account),
+            folder: b.draft_folder.trim(),
+        )
+        b.plan = b.changing
     } else {
-        "{size_text(b.used_bytes)} of {size_text(b.total_bytes)}"
+        let minute = minutes_of(b.draft_at) ?? 120
+        let id = "plan-{ms_of(now)}"
+        plans.make_plan(
+            plans.plans,
+            id: id,
+            name: if b.draft_name.trim() == "" { here_name() } else { b.draft_name.trim() },
+            sources: [here_id()],
+            account: b.draft_account,
+            account_name: place_name(b.draft_account),
+            folder: b.draft_folder.trim(),
+            every: b.draft_every,
+            at_minute: if b.draft_every == "hourly" { minute % 60 } else { minute },
+            weekday: b.draft_weekday,
+            zone_minutes: zone_minutes(now),
+            hourly: b.draft_hourly,
+            daily: b.draft_daily,
+            weekly: b.draft_weekly,
+            monthly: b.draft_monthly,
+        )
+        b.plan = id
+    }
+    b.setting_up = false
+    b.changing = ""
+}
+
+/// Shows plan `p`.
+action show_plan(b: Backups, p: plans.Plan) {
+    b.plan = p.id()
+    b.run = ""
+}
+
+/// Backs the plan's workspaces up now, under the name typed, kept until removed when asked.
+action back_up_now(b: Backups, p: plans.Plan) uses time (icon: .archive, label: "Back up now") {
+    require not busy(p) "The backup is at work already"
+    plans.back_up_now(
+        plans.plans,
+        plan: p.id(),
+        asked_ms: ms_of(now),
+        label: b.typed_label.trim(),
+        keep: b.keep_run,
+    )
+    b.typed_label = ""
+    b.keep_run = false
+}
+
+/// Stops the work under way. What it sent stays unused, and the next backup collects it.
+action stop(b: Backups, p: plans.Plan) uses time (icon: .square, label: "Stop") {
+    plans.stop_work(plans.plans, plan: p.id(), asked_ms: ms_of(now))
+}
+
+/// Reads run `r` (the newest when none) back from the place and checks every piece of it.
+action verify(b: Backups, p: plans.Plan, run: Text) uses time (
+    icon: .shield_check,
+    label: "Check the backup",
+) {
+    require not busy(p) "The backup is at work already"
+    plans.verify_now(plans.plans, plan: p.id(), asked_ms: ms_of(now), run: run)
+}
+
+action pause(b: Backups, p: plans.Plan, paused: Bool) (icon: .pause, label: "Pause") {
+    plans.pause_plan(plans.plans, plan: p.id(), paused: paused)
+}
+
+/// Stops keeping this backup. What the place holds stays there.
+destructive action remove(b: Backups, p: plans.Plan) (icon: .trash, label: "Remove the backup") {
+    plans.remove_plan(plans.plans, plan: p.id())
+    b.plan = ""
+    b.run = ""
+}
+
+/// Runs the plan by itself: never, or every hour, day or week, at the time it keeps.
+action set_every(b: Backups, p: plans.Plan, every: Text) (
+    icon: .calendar_days,
+    label: "How often",
+) {
+    plans.set_schedule(
+        plans.plans,
+        plan: p.id(),
+        every: every,
+        at_minute: if every == "hourly" { p.at_minute % 60 } else { p.at_minute },
+        weekday: p.weekday,
+        zone_minutes: p.zone_minutes,
+    )
+}
+
+/// Runs the plan at the time typed.
+action set_time(b: Backups, p: plans.Plan) uses time (icon: .check, label: "Use this time") {
+    require minutes_of(b.typed_at) != .none "Write a time such as 02:00"
+    let minute = minutes_of(b.typed_at) ?? 0
+    plans.set_schedule(
+        plans.plans,
+        plan: p.id(),
+        every: p.every,
+        at_minute: if p.every == "hourly" { minute % 60 } else { minute },
+        weekday: p.weekday,
+        zone_minutes: zone_minutes(now),
+    )
+    b.typed_at = ""
+}
+
+action set_weekday(b: Backups, p: plans.Plan, day: Int) {
+    plans.set_schedule(
+        plans.plans,
+        plan: p.id(),
+        every: p.every,
+        at_minute: p.at_minute,
+        weekday: day,
+        zone_minutes: p.zone_minutes,
+    )
+}
+
+/// Keeps one more run of a class.
+action keep_more(b: Backups, p: plans.Plan, class: Text) (icon: .plus, label: "Keep one more") {
+    plans.keep_more(plans.plans, plan: p.id(), class: class)
+}
+
+/// Keeps one fewer run of a class.
+action keep_fewer(b: Backups, p: plans.Plan, class: Text) (icon: .minus, label: "Keep one fewer") {
+    plans.keep_fewer(plans.plans, plan: p.id(), class: class)
+}
+
+action set_order(b: Backups, newest_first: Bool) (icon: .arrow_up_down, label: "Order") {
+    b.newest_first = newest_first
+}
+
+/// Opens run `r`'s sheet: what it holds and what can be done with it.
+action open_run(b: Backups, r: plans.RunRow) uses time (did: "opened a run") {
+    b.run = r.id()
+    b.restore_name = "{r.workspace_name} ({when(r.at_ms)})"
+    for one in b.picked {
+        b.picked.remove(one)
+    }
+    for one in b.folded {
+        b.folded.remove(one)
     }
 }
 
-/// The snapshot the window shows beside the timeline, when the person picked one.
-fn chosen_snapshot(b: Backups) -> Option<Snapshot> {
-    b.snapshots.find(s -> s.at == b.subject)
+action close_run(b: Backups) {
+    b.run = ""
+}
+
+/// Reads the open run back from the place, to show what it holds.
+action look_inside(b: Backups, p: plans.Plan) uses time (icon: .folder_open, label: "Look inside") {
+    require b.run != "" "Open a run first"
+    require not busy(p) "The backup is at work already"
+    plans.browse_run(plans.plans, plan: p.id(), run: b.run, asked_ms: ms_of(now))
+}
+
+/// Ticks a record of the open run to put back, or unticks it.
+action pick(b: Backups, path: Text) {
+    if let held = b.picked.find(one -> one.path == path) {
+        b.picked.remove(held)
+    } else { b.picked.insert(Picked(path: path)) }
+}
+
+/// Folds a folder of the run's files away, or opens it again.
+action fold(b: Backups, path: Text) {
+    if let held = b.folded.find(f -> f.path == path) {
+        b.folded.remove(held)
+    } else { b.folded.insert(Folded(path: path)) }
+}
+
+/// Makes a new workspace from the open run, under the name typed.
+action restore_whole(b: Backups, p: plans.Plan) uses time (
+    icon: .history,
+    label: "Restore as a new workspace",
+) {
+    require b.run != "" "Open a run first"
+    require b.restore_name.trim() != "" "Name the new workspace"
+    require not busy(p) "The backup is at work already"
+    plans.restore_run(
+        plans.plans,
+        plan: p.id(),
+        run: b.run,
+        name: b.restore_name.trim(),
+        records: [],
+        asked_ms: ms_of(now),
+    )
+}
+
+/// Puts the ticked records back as they stood in the open run, in one step an undo takes back.
+action restore_picked(b: Backups, p: plans.Plan) uses time (
+    icon: .undo_2,
+    label: "Put the records back",
+) {
+    require b.run != "" "Open a run first"
+    require not b.picked.is_empty() "Tick the records to put back"
+    require not busy(p) "The backup is at work already"
+    plans.restore_run(
+        plans.plans,
+        plan: p.id(),
+        run: b.run,
+        name: "",
+        records: b.picked.map(one -> one.path),
+        asked_ms: ms_of(now),
+    )
+    for one in b.picked {
+        b.picked.remove(one)
+    }
+}
+
+/// Opens Settings where a storage account is connected.
+action connect_place(b: Backups) (icon: .link, label: "Connect an account") {
+    session.open_settings(link: "settings://accounts")
 }
 
 // ---------------------------------------------------------------------------
 // The window
 // ---------------------------------------------------------------------------
 view window(b: Backups) {
-    if b.source == "" or b.destination == "" {
-        setup(b)
-    } else {
-        shell(b)
+    if plans.plans.plans.is_empty() {
+        first_run(b)
+    } else if let p = shown(b) {
+        shell(b, p)
+    }
+    if b.setting_up {
+        setup_sheet(b)
     }
 }
 
-/// The first run: what the app needs before it can protect anything.
-view setup(b: Backups) {
+/// Before any backup: what one is, and the way to make it.
+view first_run(b: Backups) {
     std.page(b) {
         content: {
-            ui.ObjectHeader(
-                title: "Set up Backups",
-                caption: "Choose a folder to protect and where its snapshots go.",
+            ui.EmptyState(
+                "No backups yet",
+                message: "A backup keeps this workspace, with every change's history, in a place you choose: a cloud drive, a server or a disk. Only what changed is sent each time, sealed on this device.",
                 icon: .archive,
-            )
-            ui.Section(title: "The folder to protect") {
-                if b.source == "" {
-                    ui.EmptyState(
-                        "Nothing chosen yet",
-                        message: "Snapshots copy this folder as it is now.",
-                        icon: .folder_open,
-                        inline: true,
-                        action: "Choose the folder to protect",
+                action: "Set up a backup",
+            ) {
+                on act: new_plan(b)
+            }
+        }
+    }
+}
+
+view shell(b: Backups, p: plans.Plan) {
+    ui.NavShell(
+        content_kind: .page,
+        title: p.name,
+        sidebar_title: "Backups",
+        overview_title: "Backups",
+        overview_count: plans.plans.plans.len(),
+    ) {
+        sidebar: {
+            ui.NavList(selected: p.id()) {
+                for each in plans.plans.plans {
+                    ui.NavItem(
+                        each.id(),
+                        each.name,
+                        icon: if troubled(each) {
+                            .triangle_alert
+                        } else if busy(each) { .loader_circle } else { .archive },
+                        count: each.runs.len(),
+                        item: each,
                     ) {
-                        on act: file.choose_folder(set_source(b))
-                    }
-                } else {
-                    ui.PropertyList {
-                        ui.Property("Folder", b.source)
-                        ui.Property("Called", b.source_name)
-                        ui.Property("Kind", origin_words(b.source_origin))
-                    }
-                    ui.Button("Choose another folder", icon: .folder_open) {
-                        on press: file.choose_folder(set_source(b))
+                        on select: show_plan(b, each)
                     }
                 }
             }
-            ui.Section(title: "Where snapshots go") {
-                if b.destination == "" {
-                    ui.EmptyState(
-                        "Nothing chosen yet",
-                        message: "Each snapshot is written here, outside the folder it copies.",
-                        icon: .hard_drive,
-                        inline: true,
-                        action: "Choose where snapshots go",
-                    ) {
-                        on act: file.choose_folder(set_destination(b))
-                    }
+        }
+        actions: {
+            ui.Button("New backup", icon: .plus, role: .plain) {
+                on press: new_plan(b)
+            }
+            if busy(p) {
+                ui.Button("Stop", icon: .square) {
+                    on press: stop(b, p)
+                }
+            } else {
+                ui.Button("Back up now", icon: .archive, role: .primary) {
+                    on press: back_up_now(b, p)
+                }
+                ui.Button("Check", icon: .shield_check, role: .plain) {
+                    on press: verify(b, p, "")
+                }
+            }
+        }
+        content: {
+            std.document_page {
+                plan_page(b, p)
+            }
+        }
+    }
+    if b.run != "" {
+        if let r = p.runs.find(r -> r.id() == b.run) {
+            run_sheet(b, p, r)
+        }
+    }
+}
+
+/// One plan: how it stands, its runs, and what it keeps, where, how often and how long.
+view plan_page(b: Backups, p: plans.Plan) {
+    if busy(p) {
+        ui.Banner(working_words(p), message: p.working_on, kind: .info, action: "Stop") {
+            on act: stop(b, p)
+        }
+        ui.ProgressBar(label: working_words(p))
+    }
+    if p.failure != "" {
+        ui.Banner(
+            "The last backup failed",
+            message: "{p.failure} ({when(p.failed_ms)})",
+            kind: .error,
+            action: "Try again",
+        ) {
+            on act: back_up_now(b, p)
+        }
+    }
+    if p.restore_failure != "" and p.restore_ended_ms > 0 {
+        ui.Banner("The restore failed", message: p.restore_failure, kind: .error)
+    } else if p.restore_ended_ms > 0 and p.restored_into != "" {
+        ui.Banner(
+            if p.restore_steps.is_empty() {
+                "The run was restored as a new workspace"
+            } else {
+                "The records are back. Undo takes them back again."
+            },
+            kind: .success,
+        )
+    }
+    if b.trouble != "" {
+        ui.Banner("That could not be done", message: b.trouble, kind: .warning)
+    }
+    ui.StatGroup {
+        ui.StatTile("Last backup", last_run_line(p))
+        ui.StatTile("Next run", next_run_line(p))
+        ui.StatTile("Runs", "{p.runs.len()}")
+        ui.StatTile("Stored", std.size(p.stored_bytes))
+        if damaged(p) > 0 {
+            ui.StatTile("Need a look", "{damaged(p)}", tone: .warning)
+        }
+    }
+    if troubled(p) {
+        ui.StatusLine(health_line(p), status: .warning)
+    } else {
+        ui.Text(health_line(p), role: .caption, secondary: true)
+    }
+    if not p.problems.is_empty() {
+        ui.Section(title: "What the check found") {
+            for problem in p.problems {
+                ui.ListRow(title: problem, icon: .triangle_alert, dense: true)
+            }
+        }
+    }
+    ui.Section(title: "Runs") {
+        if p.runs.is_empty() {
+            ui.EmptyState(
+                "No runs yet",
+                message: if p.every == "" {
+                    "Back up now to make the first one."
                 } else {
-                    ui.PropertyList {
-                        ui.Property("Folder", b.destination)
-                        ui.Property("Used", used_line(b))
+                    "The first one runs {next_run_line(p)}, or back up now."
+                },
+                icon: .archive,
+                inline: true,
+            )
+        } else {
+            row(gap: .related, align: .center) {
+                ui.Button(
+                    if b.newest_first { "Newest first" } else { "Oldest first" },
+                    icon: .arrow_up_down,
+                ) {
+                    on press: set_order(b, not b.newest_first)
+                }
+            }
+            ui.VirtualList(selection_follows_focus: true, in_column: false) {
+                on activate(r: plans.RunRow): open_run(b, r)
+                for r in runs_of(b, p) {
+                    ui.ListItem(item: r) {
+                        run_row(b, r)
                     }
-                    ui.Button("Choose another folder", icon: .hard_drive) {
-                        on press: file.choose_folder(set_destination(b))
+                }
+            }
+        }
+        row(gap: .related, align: .center, wrap: true) {
+            ui.TextInput(bind: b.typed_label, placeholder: "Name the next run (optional)")
+            ui.Toggle(bind: b.keep_run, label: "Keep until removed")
+        }
+    }
+    ui.Section(title: "What it keeps") {
+        ui.PropertyList {
+            ui.Property("Workspaces", sources_line(p))
+            ui.Property("Kept in", place_line(p))
+            ui.Property(
+                "Sealed",
+                "On this device, before it leaves; the place sees only sealed pieces",
+            )
+        }
+        ui.Button("Change where it is kept", icon: .hard_drive) {
+            on press: change_place(b, p)
+        }
+    }
+    schedule_section(b, p)
+    retention_section(b, p)
+    row(gap: .related, wrap: true) {
+        ui.Button(
+            if p.paused { "Resume" } else { "Pause" },
+            icon: if p.paused { .play } else { .pause },
+        ) {
+            on press: pause(b, p, not p.paused)
+        }
+        ui.Button("Remove the backup", icon: .trash, role: .destructive) {
+            on press: remove(b, p)
+        }
+    }
+}
+
+/// One run of the timeline: when, what it kept, what it sent, and how it stands.
+view run_row(b: Backups, r: plans.RunRow) {
+    ui.ListRow(
+        title: run_title(r),
+        secondary: "{records_text(r.documents)}, {files_text(r.files)}, {std.size(r.bytes)}; {std.size(r.sent_bytes)} sent",
+        meta: if r.damaged {
+            "Damaged"
+        } else if r.keep {
+            "Kept until removed"
+        } else if r.by_hand { "By hand" } else { "Scheduled" },
+        meta_tone: if r.damaged { .danger } else { .success },
+        icon: if r.damaged { .triangle_alert } else { .archive },
+        selected: b.run == r.id(),
+    ) {
+        on activate: open_run(b, r)
+    }
+}
+
+view schedule_section(b: Backups, p: plans.Plan) {
+    ui.Section(title: "How often") {
+        ui.Text(schedule_words(p), role: .body)
+        row(gap: .tight, wrap: true) {
+            ui.Chip("When you back up", selected: p.every == "") {
+                on press: set_every(b, p, "")
+            }
+            ui.Chip("Every hour", selected: p.every == "hourly") {
+                on press: set_every(b, p, "hourly")
+            }
+            ui.Chip("Every day", selected: p.every == "daily") {
+                on press: set_every(b, p, "daily")
+            }
+            ui.Chip("Every week", selected: p.every == "weekly") {
+                on press: set_every(b, p, "weekly")
+            }
+        }
+        if p.every != "" {
+            row(gap: .related, align: .center) {
+                ui.Text("Time", role: .label)
+                ui.TextInput(bind: b.typed_at, placeholder: clock_of(p.at_minute))
+                ui.Button("Use this time", icon: .check) {
+                    on press: set_time(b, p)
+                }
+            }
+        }
+        if p.every == "weekly" {
+            row(gap: .tight, wrap: true) {
+                for day in [0, 1, 2, 3, 4, 5, 6] {
+                    ui.Chip(weekday_name(day), selected: p.weekday == day) {
+                        on press: set_weekday(b, p, day)
+                    }
+                }
+            }
+        }
+        ui.Text(
+            "An always-on server of the workspace runs it first; when none is on, the next device of yours that is catches up once.",
+            role: .caption,
+            secondary: true,
+        )
+    }
+}
+
+view retention_section(b: Backups, p: plans.Plan) {
+    ui.Section(title: "How long") {
+        keep_row(b, p, "hourly", "Hourly runs to keep", p.hourly)
+        keep_row(b, p, "daily", "Daily runs to keep", p.daily)
+        keep_row(b, p, "weekly", "Weekly runs to keep", p.weekly)
+        keep_row(b, p, "monthly", "Monthly runs to keep", p.monthly)
+        ui.Facts {
+            ui.Fact("It keeps at most {kept_total(p)} runs, plus the ones kept until removed")
+        }
+        ui.Text(removal_line(p), role: .body)
+    }
+}
+
+view keep_row(b: Backups, p: plans.Plan, class: Text, label: Text, kept: Int) {
+    row(gap: .related, align: .center) {
+        ui.Text(label, role: .body, fill: 1.0)
+        ui.Button("One fewer: {label}", icon: .minus, icon_only: true) {
+            on press: keep_fewer(b, p, class)
+        }
+        ui.Text("{kept}", role: .label)
+        ui.Button("One more: {label}", icon: .plus, icon_only: true) {
+            on press: keep_more(b, p, class)
+        }
+    }
+}
+
+/// One run: what it holds, and the ways to check it or bring it back.
+view run_sheet(b: Backups, p: plans.Plan, r: plans.RunRow) {
+    ui.ModalDialog(
+        title: run_title(r),
+        icon: .archive,
+        open: true,
+        primary: "Check",
+        secondary: .some("Look inside"),
+    ) {
+        on act_primary: verify(b, p, r.id())
+        on act_secondary: look_inside(b, p)
+        on dismiss: close_run(b)
+        body: {
+            ui.PropertyList {
+                ui.Property("Made", when(r.at_ms))
+                ui.Property("Workspace", r.workspace_name)
+                ui.Property("Kept in", place_line(p))
+                ui.Property("How", if r.by_hand { "By hand" } else { "On schedule" })
+                ui.Property("Kept", if r.keep { "Until removed" } else { "As the plan keeps runs" })
+                ui.Property(
+                    "Holds",
+                    "{records_text(r.documents)}, {files_text(r.files)}, {std.size(r.bytes)}",
+                )
+                ui.Property("Sent", std.size(r.sent_bytes))
+                ui.Property("State", if r.damaged { "Damaged" } else { "Complete" })
+            }
+            ui.Section(title: "Restore as a new workspace") {
+                ui.Text(
+                    "The whole run becomes a workspace of its own, with every record's history. This workspace stays as it is.",
+                    role: .caption,
+                    secondary: true,
+                )
+                row(gap: .related, align: .center) {
+                    ui.TextInput(bind: b.restore_name, placeholder: "The new workspace's name")
+                    ui.Button("Restore", icon: .history) {
+                        on press: restore_whole(b, p)
+                    }
+                }
+            }
+            ui.Section(title: "What it holds") {
+                if p.browsed_run != r.id() {
+                    ui.EmptyState(
+                        if p.working == "browse" {
+                            "Reading the run back…"
+                        } else { "Not read back yet" },
+                        message: "Look inside to list its records and files, then tick records to put back.",
+                        icon: .folder_open,
+                        inline: true,
+                        action: "Look inside",
+                    ) {
+                        on act: look_inside(b, p)
+                    }
+                } else if p.listing.is_empty() {
+                    ui.EmptyState("The run holds no records or files", inline: true)
+                } else {
+                    ui.VirtualList(in_column: true, name: "What the run holds") {
+                        for entry in listing_of(b, p) {
+                            if not folded_away(b, entry) {
+                                ui.ListItem(item: entry) {
+                                    shown_row(b, entry)
+                                }
+                            }
+                        }
+                    }
+                    if not b.picked.is_empty() {
+                        ui.Button(
+                            "Put back {records_text(b.picked.len())}",
+                            icon: .undo_2,
+                            role: .primary,
+                        ) {
+                            on press: restore_picked(b, p)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One thing a run holds: a record to tick, or a file or folder of the workspace's folder.
+view shown_row(b: Backups, entry: plans.Shown) {
+    if entry.kind == "record" {
+        ui.ListRow(
+            title: if entry.title != "" {
+                entry.title
+            } else {
+                entry.path.split("/").last() ?? entry.path
+            },
+            secondary: entry.app,
+            icon: if b.picked.find(one -> one.path == entry.path) != .none {
+                .circle_check
+            } else { .square },
+            meta: .some(std.size(entry.size)),
+            dense: true,
+        ) {
+            on activate: pick(b, entry.path)
+        }
+    } else if entry.kind == "folder" {
+        ui.ListRow(
+            title: entry.title,
+            prefix: if depth_of(entry.path) > 0 { "└" } else { "" },
+            icon: if is_folded(b, entry.path) { .folder } else { .folder_open },
+            dense: true,
+        ) {
+            on activate: fold(b, entry.path)
+        }
+    } else {
+        ui.ListRow(
+            title: entry.title,
+            prefix: if depth_of(entry.path) > 0 { "└" } else { "" },
+            icon: .file,
+            meta: .some(std.size(entry.size)),
+            dense: true,
+        )
+    }
+}
+
+/// Setting a backup up, in four steps: what, where, how often, how long.
+view setup_sheet(b: Backups) {
+    ui.ModalDialog(
+        title: if b.changing != "" { "Where the backup is kept" } else { "Set up a backup" },
+        icon: .archive,
+        open: true,
+        primary: if b.changing != "" or b.step == "long" { "Done" } else { "Next" },
+        secondary: .some("Cancel"),
+    ) {
+        on act_primary: if b.changing != "" or b.step == "long" {
+            finish_setup(b)
+        } else { go_to_step(b, next_step(b.step)) }
+        on act_secondary: close_setup(b)
+        on dismiss: close_setup(b)
+        body: {
+            if b.changing == "" {
+                ui.Stepper(
+                    steps: ["What", "Where", "How often", "How long"],
+                    current: .some(step_index(b.step)),
+                )
+            }
+            if b.step == "what" {
+                ui.Section(title: "What it keeps") {
+                    ui.ListRow(
+                        title: here_name(),
+                        secondary: "Every record with its whole history, its files, its members and its rules",
+                        icon: .circle_check,
+                    )
+                    row(gap: .related, align: .center) {
+                        ui.Text("Name", role: .label)
+                        ui.TextInput(bind: b.draft_name, placeholder: here_name())
+                    }
+                    ui.Text(
+                        "No keys of devices or people are ever in a backup.",
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
+            } else if b.step == "where" {
+                ui.Section(title: "Where it is kept") {
+                    if places().is_empty() {
+                        ui.EmptyState(
+                            "No storage connected yet",
+                            message: "Connect Nextcloud, a WebDAV server, Google Drive, Dropbox, OneDrive, iCloud or a server you reach over SFTP or SMB.",
+                            icon: .hard_drive,
+                            inline: true,
+                            action: "Connect an account",
+                        ) {
+                            on act: connect_place(b)
+                        }
+                    } else {
+                        for a in places() {
+                            ui.ListRow(
+                                title: if a.name != "" { a.name } else { a.address },
+                                secondary: a.provider,
+                                icon: if b.draft_account == a.id {
+                                    .circle_check
+                                } else { .circle },
+                            ) {
+                                on activate: choose_place(b, a.id)
+                            }
+                        }
+                        ui.Button("Connect another account", icon: .link, role: .plain) {
+                            on press: connect_place(b)
+                        }
+                        row(gap: .related, align: .center) {
+                            ui.Text("Folder", role: .label)
+                            ui.TextInput(bind: b.draft_folder, placeholder: "Tilo backups")
+                        }
+                        ui.Text(
+                            "Everything is sealed on this device first: the place holds only pieces it cannot read.",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
+                }
+            } else if b.step == "often" {
+                ui.Section(title: "How often") {
+                    row(gap: .tight, wrap: true) {
+                        ui.Chip("When you back up", selected: b.draft_every == "") {
+                            on press: choose_every(b, "")
+                        }
+                        ui.Chip("Every hour", selected: b.draft_every == "hourly") {
+                            on press: choose_every(b, "hourly")
+                        }
+                        ui.Chip("Every day", selected: b.draft_every == "daily") {
+                            on press: choose_every(b, "daily")
+                        }
+                        ui.Chip("Every week", selected: b.draft_every == "weekly") {
+                            on press: choose_every(b, "weekly")
+                        }
+                    }
+                    if b.draft_every != "" {
+                        row(gap: .related, align: .center) {
+                            ui.Text("Time", role: .label)
+                            ui.TextInput(bind: b.draft_at, placeholder: "02:00")
+                        }
+                    }
+                    if b.draft_every == "weekly" {
+                        row(gap: .tight, wrap: true) {
+                            for day in [0, 1, 2, 3, 4, 5, 6] {
+                                ui.Chip(weekday_name(day), selected: b.draft_weekday == day) {
+                                    on press: choose_weekday(b, day)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                ui.Section(title: "How long") {
+                    draft_row(b, "hourly", "Hourly runs to keep", b.draft_hourly)
+                    draft_row(b, "daily", "Daily runs to keep", b.draft_daily)
+                    draft_row(b, "weekly", "Weekly runs to keep", b.draft_weekly)
+                    draft_row(b, "monthly", "Monthly runs to keep", b.draft_monthly)
+                    ui.Facts {
+                        ui.Fact(
+                            "It keeps at most {b.draft_hourly + b.draft_daily + b.draft_weekly + b.draft_monthly} runs; older ones go, and what only they held is collected",
+                        )
                     }
                 }
             }
             if b.trouble != "" {
                 ui.Banner("That could not be done", message: b.trouble, kind: .warning)
             }
-            if b.source != "" and b.destination != "" {
-                ui.Button("Back up now", icon: .archive, role: .primary) {
-                    on press: back_up_now(b)
-                }
-            }
         }
     }
 }
 
-/// The window: the places down one side, the timeline or the chosen place beside them.
-view shell(b: Backups) {
-    ui.NavShell(
-        content_kind: .page,
-        title: page_title(b),
-        sidebar_title: "Backups",
-        overview_title: "All backups",
-        overview_count: b.snapshots.len(),
-    ) {
-        sidebar: {
-            ui.NavList(selected: b.place) {
-                ui.NavItem("source", "This device", icon: .hard_drive, live: failed_count(b)) {
-                    on select: show_place(b, "source")
-                }
-                ui.NavItem("destination", "Destination", icon: .archive) {
-                    on select: show_place(b, "destination")
-                }
-                ui.NavItem("retention", "Retention", icon: .hourglass) {
-                    on select: show_place(b, "retention")
-                }
-                ui.NavSection("Snapshots", collapsible: true) {
-                    for s in listed(b) {
-                        ui.NavItem(
-                            "snapshot:{s.at}",
-                            if s.label != "" {
-                                s.label
-                            } else if s.health == .failed {
-                                "Failed {when(s.at)}"
-                            } else { when(s.at) },
-                            icon: if s.health == .failed {
-                                .triangle_alert
-                            } else if s.health == .verifying { .loader_circle } else { .archive },
-                            count: s.files.len(),
-                            item: s,
-                        ) {
-                            on select: open_snapshot(b, s)
-                        }
-                    }
-                }
-            }
-        }
-        actions: {
-            if busy(b) {
-                ui.Button("Stop", icon: .square) {
-                    on press: stop_work(b)
-                }
-            } else {
-                ui.Button("Back up now", icon: .archive, role: .primary) {
-                    on press: back_up_now(b)
-                }
-            }
-            ui.Button("Look again", icon: .refresh, role: .plain) {
-                on press: refresh(b)
-            }
-        }
-        content: {
-            std.document_page {
-                if busy(b) {
-                    working_line(b)
-                }
-                if b.job != "" {
-                    ui.ProgressBar(label: "Work under way")
-                }
-                if b.trouble != "" {
-                    ui.Banner(
-                        "Something needs a look",
-                        message: b.trouble,
-                        kind: .error,
-                        action: "Dismiss",
-                    ) {
-                        on act: dismiss(b)
-                    }
-                }
-                if b.notice != "" or b.result != "" {
-                    ui.Banner(
-                        if b.notice != "" { b.notice } else { b.result },
-                        kind: .success,
-                        action: "Dismiss",
-                    ) {
-                        on act: dismiss(b)
-                    }
-                }
-                if b.place == "source" {
-                    source_page(b)
-                } else if b.place == "destination" {
-                    destination_page(b)
-                } else if b.place == "retention" {
-                    retention_page(b)
-                } else {
-                    timeline(b)
-                }
-            }
-        }
-    }
-    if let s = chosen_snapshot(b) {
-        if b.subject != 0 and b.place != "retention" {
-            snapshot_sheet(b, s)
-        }
-    }
-}
-
-fn page_title(b: Backups) -> Text {
-    if b.place == "source" {
-        if b.source_name != "" { b.source_name } else { "This device" }
-    } else if b.place == "destination" {
-        if b.destination_name != "" { b.destination_name } else { "Destination" }
-    } else if b.place == "retention" { "Retention" } else { "All backups" }
-}
-
-/// The work under way: what it is, how far it has got, and the way to stop it.
-view working_line(b: Backups) {
-    ui.Banner(
-        if b.working == "backup" {
-            "Backing up"
-        } else if b.working == "verify" {
-            "Verifying the snapshot"
-        } else { "Restoring the snapshot" },
-        message: b.progress,
-        kind: .info,
-        action: "Stop",
-    ) {
-        on act: stop_work(b)
-    }
-}
-
-/// The timeline: a week of snapshots worth of facts, the order to read them in, and the list.
-view timeline(b: Backups) {
-    ui.StatGroup {
-        ui.StatTile("Last backup", last_backup_line(b))
-        ui.StatTile("Next run", next_run_line(b))
-        ui.StatTile("Snapshots", "{b.snapshots.len()}")
-        ui.StatTile("Protected", size_text(protected_bytes(b)))
-        if failed_count(b) > 0 {
-            ui.StatTile("Need a look", "{failed_count(b)}", tone: .warning)
-        }
-    }
-    if failed_count(b) == 0 {
-        ui.Text(health_line(b), role: .caption, secondary: true)
-    } else {
-        ui.StatusLine(health_line(b), status: .warning)
-    }
-    row(gap: .related, align: .center) {
-        ui.Button(
-            if b.newest_first { "Newest first" } else { "Oldest first" },
-            icon: .arrow_up_down,
-        ) {
-            on press: set_order(b, not b.newest_first)
-        }
-        if let s = latest(b) {
-            ui.Text("Newest {when(s.at)}", role: .caption, secondary: true)
-        }
-    }
-    ui.Section(title: "Snapshots") {
-        if b.snapshots.is_empty() {
-            ui.EmptyState(
-                "No snapshots yet",
-                message: "Back up the folder to make the first one.",
-                icon: .archive,
-                inline: true,
-            )
-        } else {
-            ui.VirtualList(selection_follows_focus: true, in_column: false) {
-                on activate(s: Snapshot): open_snapshot(b, s)
-                for s in listed(b) {
-                    ui.ListItem(item: s) {
-                        snapshot_row(b, s)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// One row of the timeline: when, how big, how much changed, and how it stands.
-view snapshot_row(b: Backups, s: Snapshot) {
-    ui.ListRow(
-        title: if s.label != "" { s.label } else { when(s.at) },
-        secondary: "{size_text(s.size_bytes)}, {files_text(s.files_changed)} changed",
-        meta: health_words(s.health),
-        meta_tone: if s.health == .failed {
-            .danger
-        } else if s.health == .verifying { .info } else { .success },
-        icon: .archive,
-        selected: b.subject == s.at,
-    ) {
-        on activate: open_snapshot(b, s)
-    }
-}
-
-/// What one snapshot holds, and what can be done with it.
-view snapshot_sheet(b: Backups, s: Snapshot) {
-    ui.ModalDialog(
-        title: if s.label != "" { s.label } else { when(s.at) },
-        icon: .archive,
-        open: true,
-        primary: "Restore…",
-        secondary: .some("Verify"),
-    ) {
-        on act_primary: ask_restore(b, s)
-        on act_secondary: verify(b, s)
-        on dismiss: close_snapshot(b)
-        body: {
-            ui.PropertyList {
-                ui.Property("Taken", when(s.at))
-                ui.Property(
-                    "Stored on",
-                    if b.destination_name != "" { b.destination_name } else { b.destination },
-                )
-                ui.Property("How", taken_words(s.taken))
-                ui.Property("Kept as", kept_words(s.kept))
-                ui.Property("Size", size_text(s.size_bytes))
-                ui.Property("Changed", "{size_text(s.delta_bytes)}, {files_text(s.files_changed)}")
-                ui.Property("State", health_words(s.health))
-                if s.failure != "" {
-                    ui.Property("Why it failed", s.failure)
-                }
-            }
-            if b.result != "" {
-                ui.StatusLine(b.result, status: .active)
-            }
-            ui.Section(title: "Files") {
-                if s.files.is_empty() {
-                    ui.EmptyState("The snapshot holds no files", inline: true)
-                } else {
-                    ui.VirtualList(name: "The snapshot's files") {
-                        for entry in s.files {
-                            if not folded_away(s, entry) {
-                                ui.ListItem(item: entry) {
-                                    if entry.folder {
-                                        ui.ListRow(
-                                            title: entry.name,
-                                            prefix: if entry.depth > 0 { "└" } else { "" },
-                                            icon: if is_folded(s, entry.path) {
-                                                .folder
-                                            } else { .folder_open },
-                                            dense: true,
-                                        ) {
-                                            on activate: fold_folder(
-                                                b,
-                                                s,
-                                                entry.path,
-                                                not is_folded(s, entry.path),
-                                            )
-                                        }
-                                    } else {
-                                        file_row(entry)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if b.restore_into != "" {
-                ui.Banner(
-                    "Restore into {b.restore_into}",
-                    message: if b.overwrite {
-                        "What the folder holds is replaced by the snapshot."
-                    } else { "The folder must be new or empty." },
-                    kind: .info,
-                    action: "Restore here",
-                ) {
-                    on act: restore_now(b, s)
-                }
-                ui.Button("Choose another folder", icon: .folder_open) {
-                    on press: file.choose_folder(set_restore_into(b))
-                }
-            } else {
-                ui.Text(
-                    "The whole snapshot is restored into a new or empty folder you choose, and every file is checked. Nothing that already exists is replaced.",
-                    role: .caption,
-                    secondary: true,
-                )
-                ui.Button("Choose the folder to restore into", icon: .folder_open) {
-                    on press: file.choose_folder(set_restore_into(b))
-                }
-            }
-            if b.overwrite {
-                ui.Toggle(bind: b.overwrite, label: "Replace what the folder holds")
-            } else {
-                ui.Button("Replace what the folder holds", role: .plain) {
-                    on press: allow_overwrite(b)
-                }
-            }
-        }
-    }
-}
-
-action close_snapshot(b: Backups) {
-    b.subject = 0
-    b.restore_into = ""
-    b.overwrite = false
-    b.result = ""
-}
-
-action allow_overwrite(b: Backups) {
-    b.overwrite = true
-}
-
-/// One file of the snapshot's index, indented by how deep it sits.
-view file_row(entry: Entry) {
-    ui.ListRow(
-        title: entry.name,
-        prefix: if entry.depth > 0 { "└" } else { "" },
-        icon: if entry.folder { .folder } else { .file },
-        meta: if entry.folder { .none } else { .some(size_text(entry.size)) },
-        dense: true,
-    )
-}
-
-/// Folds a folder of the snapshot's file index away, or opens it again.
-action fold_folder(b: Backups, s: Snapshot, path: Text, folded: Bool) {
-    s.folded.remove_where(f -> f.path == path)
-    if folded and path != "" { s.folded.insert(Folded(path: path)) }
-}
-
-/// Whether the person folded `path` away.
-fn is_folded(s: Snapshot, path: Text) -> Bool {
-    s.folded.find(f -> f.path == path) != .none
-}
-
-/// Whether `entry` stands inside a folder the person folded away.
-fn folded_away(s: Snapshot, entry: Entry) -> Bool {
-    s.folded.find(
-        f -> f.path != "" and entry.path != f.path and entry.path.starts_with("{f.path}/"),
-    )
-        != .none
-}
-
-/// This device: the folder it protects and the snapshots of it.
-view source_page(b: Backups) {
-    ui.PropertyList {
-        ui.Property("Folder", b.source)
-        ui.Property("Called", b.source_name)
-        ui.Property("Kind", origin_words(b.source_origin))
-        ui.Property("Schedule", schedule_words(b))
-        ui.Property("State", if b.source_failing { "Needs a look" } else { "Fine" })
-    }
-    ui.Button("Choose another folder", icon: .folder_open) {
-        on press: file.choose_folder(set_source(b))
-    }
-    ui.Section(title: "When it backs up") {
-        row(gap: .tight, wrap: true) {
-            ui.Chip("When you back up", selected: b.source_cadence == .on_demand) {
-                on press: write_schedule(b, kind: "on_demand", at: "", weekday: 0)
-            }
-            ui.Chip("Every hour", selected: b.source_cadence == .hourly) {
-                on press: write_schedule(b, kind: "hourly", at: b.source_at, weekday: 0)
-            }
-            ui.Chip("Every day", selected: b.source_cadence == .daily) {
-                on press: write_schedule(b, kind: "daily", at: b.source_at, weekday: 0)
-            }
-            ui.Chip("Every week", selected: b.source_cadence == .weekly) {
-                on press: write_schedule(
-                    b,
-                    kind: "weekly",
-                    at: b.source_at,
-                    weekday: weekday_index(b.source_weekday),
-                )
-            }
-        }
-        if b.source_cadence != .on_demand {
-            row(gap: .related, align: .center) {
-                ui.Text("Time", role: .label)
-                ui.TextInput(bind: b.typed_at, placeholder: b.source_at)
-                ui.Button("Use this time", icon: .check) {
-                    on press: write_schedule(
-                        b,
-                        kind: cadence_kind(b.source_cadence),
-                        at: b.typed_at,
-                        weekday: weekday_index(b.source_weekday),
-                    )
-                }
-            }
-        }
-        if b.source_cadence == .weekly {
-            row(gap: .tight, wrap: true) {
-                for day in weekdays() {
-                    ui.Chip(day, selected: b.source_weekday == day) {
-                        on press: write_schedule(
-                            b,
-                            kind: "weekly",
-                            at: b.source_at,
-                            weekday: weekday_index(day),
-                        )
-                    }
-                }
-            }
-        }
-    }
-    ui.Section(title: "Its snapshots") {
-        for s in listed(b) {
-            snapshot_row(b, s)
-        }
-    }
-}
-
-/// Where snapshots go: what it holds, how full it is, and its snapshots.
-view destination_page(b: Backups) {
-    ui.PropertyList {
-        ui.Property("Folder", b.destination)
-        ui.Property("Called", b.destination_name)
-        ui.Property("Used", used_line(b))
-        if b.total_bytes > 0 {
-            ui.Property("Capacity", size_text(b.total_bytes))
-            ui.Property("Free", size_text(b.total_bytes - b.used_bytes))
-        }
-        ui.Property("Encrypted", if b.encrypted { "Yes" } else { "No" })
-        ui.Property("State", if b.destination_failing { "Needs a look" } else { "Fine" })
-    }
-    if let fraction = used_fraction(b) {
-        ui.ProgressBar(value: fraction, label: "Used")
-    }
-    ui.Button("Choose another folder", icon: .hard_drive) {
-        on press: file.choose_folder(set_destination(b))
-    }
-    ui.Section(title: "Its snapshots") {
-        for s in listed(b) {
-            snapshot_row(b, s)
-        }
-    }
-}
-
-/// The retention policy: how many snapshots of each class a backup keeps, and what the
-/// counts on screen would remove at the next backup.
-view retention_page(b: Backups) {
-    ui.Section(title: "Snapshots to keep") {
-        policy_row(b, "hourly", "Hourly snapshots to keep", b.policy.hourly)
-        policy_row(b, "daily", "Daily snapshots to keep", b.policy.daily)
-        policy_row(b, "weekly", "Weekly snapshots to keep", b.policy.weekly)
-        policy_row(b, "monthly", "Monthly snapshots to keep", b.policy.monthly)
-        ui.Facts {
-            ui.Fact(
-                "Each source keeps at most {policy_total(b.policy)} snapshots, plus the ones kept until removed",
-            )
-        }
-    }
-    ui.Text(removal_line(b), role: .body)
-}
-
-view policy_row(b: Backups, which: Text, label: Text, kept: Int) {
+view draft_row(b: Backups, class: Text, label: Text, kept: Int) {
     row(gap: .related, align: .center) {
         ui.Text(label, role: .body, fill: 1.0)
-        ui.Button("One fewer {label}", icon: .minus, icon_only: true) {
-            on press: keep_fewer(b, which)
+        ui.Button("One fewer: {label}", icon: .minus, icon_only: true) {
+            on press: draft_keep(b, class, -1)
         }
         ui.Text("{kept}", role: .label)
-        ui.Button("One more {label}", icon: .plus, icon_only: true) {
-            on press: keep_more(b, which)
+        ui.Button("One more: {label}", icon: .plus, icon_only: true) {
+            on press: draft_keep(b, class, 1)
         }
     }
 }
 
-/// The app before anything is chosen.
+fn next_step(step: Text) -> Text {
+    if step == "what" { "where" } else if step == "where" { "often" } else { "long" }
+}
+
+fn step_index(step: Text) -> Int {
+    if step == "what" { 0 } else if step == "where" { 1 } else if step == "often" { 2 } else { 3 }
+}
+
 // ---------------------------------------------------------------------------
 // Captures
 // ---------------------------------------------------------------------------
-scenario "nothing chosen yet" {
+/// The app before any backup is set up.
+scenario "nothing set up yet" {
 }
 
-/// A week of snapshots across one folder, newest first.
-scenario "a week of backups" {
+/// The setup sheet, on where the backup is kept.
+scenario "setting up a backup" {
     let b = root Backups
-    b.source = "/home/you/Documents"
-    b.source_name = "Documents"
-    b.destination = "/media/backup-drive"
-    b.destination_name = "backup-drive"
-    b.used_bytes = 312000000000
-    b.total_bytes = 500000000000
-    b.encrypted = true
-    let first = b.snapshots.insert(
-        Snapshot(
-            at: 1795080000,
-            taken: .automatic,
-            kept: .hourly,
-            health: .complete,
-            size_bytes: 9700000000,
-            delta_bytes: 240000000,
-            files_changed: 312,
-        ),
-    )
-    first.files.insert(Entry(name: "Documents", depth: 0, size: 0, folder: true))
-    first.files.insert(Entry(name: "Projects", depth: 1, size: 0, folder: true))
-    first.files.insert(Entry(name: "plan.md", depth: 2, size: 4200, folder: false))
-    first.files.insert(Entry(name: "Pictures", depth: 1, size: 0, folder: true))
-    first.files.insert(Entry(name: "Quarterly report.odt", depth: 2, size: 4200000, folder: false))
-    b.snapshots.insert(
-        Snapshot(
-            at: 1795076400,
-            taken: .automatic,
-            kept: .hourly,
-            health: .complete,
-            size_bytes: 9500000000,
-            delta_bytes: 180000000,
-            files_changed: 211,
-        ),
-    )
-    b.snapshots.insert(
-        Snapshot(
-            label: "Before the system upgrade",
-            at: 1795072800,
-            taken: .manual,
-            kept: .kept,
-            health: .complete,
-            size_bytes: 48200000000,
-            delta_bytes: 1100000000,
-            files_changed: 1840,
-        ),
-    )
-    b.snapshots.insert(
-        Snapshot(
-            at: 1795069200,
-            taken: .automatic,
-            kept: .hourly,
-            health: .complete,
-            size_bytes: 9300000000,
-            delta_bytes: 96000000,
-            files_changed: 142,
-        ),
-    )
-    b.snapshots.insert(
-        Snapshot(
-            at: 1794993600,
-            taken: .automatic,
-            kept: .daily,
-            health: .complete,
-            size_bytes: 9100000000,
-            delta_bytes: 150000000,
-            files_changed: 233,
-        ),
-    )
-    b.snapshots.insert(
-        Snapshot(
-            at: 1794907200,
-            taken: .automatic,
-            kept: .daily,
-            health: .complete,
-            size_bytes: 8900000000,
-            delta_bytes: 410000000,
-            files_changed: 402,
-        ),
-    )
+    b.setting_up = true
+    b.step = "where"
+    b.draft_name = "Studio"
+    b.draft_folder = "Tilo backups/Studio"
 }
 
-/// A backup under way, and how far it has got.
-scenario "backing up" {
+/// The setup sheet, on how long runs are kept.
+scenario "how long runs are kept" {
     let b = root Backups
-    b.source = "/home/you/Documents"
-    b.source_name = "Documents"
-    b.destination = "/media/backup-drive"
-    b.destination_name = "backup-drive"
-    b.job = "backup-1"
-    b.working = "backup"
-    b.progress = "1430 of 9218 files, 42.0 GB"
-}
-
-/// A snapshot a person is about to put back.
-scenario "restoring a snapshot" {
-    let b = root Backups
-    b.source = "/home/you/Documents"
-    b.source_name = "Documents"
-    b.destination = "/media/backup-drive"
-    b.destination_name = "backup-drive"
-    let snapshot = b.snapshots.insert(
-        Snapshot(
-            at: 1794993600,
-            taken: .manual,
-            kept: .kept,
-            health: .complete,
-            size_bytes: 48200000000,
-            delta_bytes: 1100000000,
-            files_changed: 1840,
-        ),
-    )
-    snapshot.files.insert(Entry(name: "Documents", depth: 0, size: 0, folder: true))
-    snapshot.files.insert(Entry(name: "plan.md", depth: 1, size: 4200, folder: false))
-    b.subject = snapshot.at
-    b.place = "all"
-}
-
-/// A snapshot that failed, and why.
-scenario "a failed backup" {
-    let b = root Backups
-    b.source = "/home/you/Documents"
-    b.source_name = "Documents"
-    b.destination = "/media/backup-drive"
-    b.destination_name = "backup-drive"
-    b.trouble = "Couldn’t read the saved backup folder: the drive is unavailable."
-    let snapshot = b.snapshots.insert(
-        Snapshot(
-            at: 1795076400,
-            taken: .automatic,
-            kept: .hourly,
-            health: .failed,
-            size_bytes: 0,
-            delta_bytes: 0,
-            files_changed: 0,
-            failure: "It was stopped before it finished.",
-        ),
-    )
-    snapshot.files.insert(Entry(name: "Documents", depth: 0, size: 0, folder: true))
-}
-
-/// The retention policy as a person set it.
-scenario "a retention policy" {
-    let b = root Backups
-    b.source = "/home/you/Documents"
-    b.source_name = "Documents"
-    b.destination = "/media/backup-drive"
-    b.destination_name = "backup-drive"
-    b.place = "retention"
-    b.policy.hourly = 48
-    b.policy.daily = 14
-    b.policy.weekly = 8
-    b.policy.monthly = 24
+    b.setting_up = true
+    b.step = "long"
+    b.draft_hourly = 48
+    b.draft_daily = 14
+    b.draft_weekly = 8
+    b.draft_monthly = 24
 }

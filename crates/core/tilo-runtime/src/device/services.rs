@@ -2934,6 +2934,9 @@ impl Daemon {
         if let Ok(processes) = apps.processes() {
             processes.serving_jobs(Arc::clone(&jobs));
         }
+        // The backups of the workspaces its person owns, each run as a job of this device.
+        #[cfg(target_os = "linux")]
+        super::backups::start(&workspaces, &jobs);
         // A server its person's ticket made tells the device its login entered where it answers.
         if let Some(login) = entered.clone().filter(|_| joined && keeping.is_some()) {
             let workspaces = Arc::clone(&workspaces);

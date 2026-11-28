@@ -16026,20 +16026,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tilo-backups-engine"
-version = "0.1.0"
-dependencies = [
- "hex",
- "host-fs",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tempfile",
- "walkdir",
- "workspace-hack",
-]
-
-[[package]]
 name = "tilo-bluetooth-address"
 version = "0.1.0"
 dependencies = [
@@ -23341,6 +23327,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tilo-workspace-backup"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "ed25519-dalek 3.0.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "tilo-cloud-source",
+ "tilo-fs-content",
+ "tilo-seal",
+ "tilo-workspace-backup",
+ "workspace-hack",
+ "zeroize",
+]
+
+[[package]]
 name = "tilo-workspace-directory"
 version = "0.1.0"
 dependencies = [
@@ -23505,6 +23508,7 @@ dependencies = [
  "tilo-broker-core",
  "tilo-browser-continuity-core",
  "tilo-clock",
+ "tilo-cloud-source",
  "tilo-collab-types",
  "tilo-collaboration",
  "tilo-contact-directory",
@@ -23554,6 +23558,7 @@ dependencies = [
  "tilo-ui-model",
  "tilo-user-identity",
  "tilo-workspace-agent",
+ "tilo-workspace-backup",
  "tilo-workspace-emoji",
  "tilo-workspace-keys",
  "tilo-workspace-records",
@@ -23823,7 +23828,6 @@ dependencies = [
  "tilo-app-window",
  "tilo-archive",
  "tilo-automerge-fork",
- "tilo-backups-engine",
  "tilo-canvas-engine",
  "tilo-clipboard",
  "tilo-clock",
@@ -29105,7 +29109,6 @@ dependencies = [
  "tilo-automerge",
  "tilo-automerge-fork",
  "tilo-automerge-isolate",
- "tilo-backups-engine",
  "tilo-bluetooth-address",
  "tilo-bluetooth-agent",
  "tilo-bluez",

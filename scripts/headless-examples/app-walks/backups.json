@@ -27,49 +27,79 @@
       ]
     },
     {
-      "id": "setup",
-      "said": "A first run asks for a folder to protect",
+      "id": "empty",
+      "said": "Backups starts empty and offers to set one up",
       "ops": {
         "tl": [
           {
-            "wait_for": "Set up Backups"
+            "wait_for": "No backups yet"
           }
         ]
       }
     },
     {
-      "id": "picker",
-      "said": "Choosing the folder opens the system folder chooser, and its answer protects the folder",
+      "id": "setup",
+      "said": "Setting one up opens one sheet, on what it keeps",
       "ops": {
         "tl": [
           {
             "press_any": [
-              "Choose the folder to protect"
+              "Set up a backup"
             ]
           },
           {
-            "wait_for": "Choose folder"
+            "wait_for": "What it keeps"
+          }
+        ]
+      }
+    },
+    {
+      "id": "place",
+      "said": "The sheet's next step asks where it is kept, from the connected accounts",
+      "ops": {
+        "tl": [
+          {
+            "press": "Next"
           },
           {
-            "press": "Choose folder"
-          },
-          {
-            "wait_for": "Set up Backups"
+            "wait_for": "Where it is kept"
           }
         ]
       }
     },
     {
       "id": "leave",
-      "said": "The setup keeps the folder it was given",
+      "said": "Cancel leaves nothing set up",
       "ops": {
         "tl": [
           {
+            "press": "Cancel"
+          },
+          {
             "must": {
               "see": [
-                "Set up Backups"
+                "No backups yet"
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "id": "dark",
+      "said": "The setup sheet in the dark theme",
+      "ops": {
+        "tl": [
+          {
+            "theme": true
+          },
+          {
+            "press_any": [
+              "Set up a backup"
+            ]
+          },
+          {
+            "wait_for": "What it keeps"
           }
         ]
       }

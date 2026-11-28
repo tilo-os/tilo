@@ -27,6 +27,9 @@ pub struct SystemRecord {
     /// Whether this device answers the actions of its typed resources
     /// (`resource_actions::Declared`).
     pub answers: bool,
+    /// Whether only the workspace's owner and its administrators act on it: what keeps all of
+    /// the workspace, such as its backups, is theirs to set.
+    pub governed: bool,
     /// What search reads of it; `None` for a record with no rows.
     pub rows: Option<&'static RowSpec>,
     /// How a row of it opens.
@@ -107,11 +110,19 @@ fn typed<R: Resource>(
         #[cfg(feature = "agents")]
         fixed,
         answers,
+        governed: false,
         rows,
         open,
         #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
         tree: false,
     }
+}
+
+/// `record`, which only the workspace's owner and its administrators act on.
+#[cfg(not(target_arch = "wasm32"))]
+const fn governed(mut record: SystemRecord) -> SystemRecord {
+    record.governed = true;
+    record
 }
 
 /// A record of `R` that answers search with the rows `$rows`, opened through `$open`.
@@ -250,6 +261,12 @@ fn kept_records() -> Vec<SystemRecord> {
             ACCOUNTS_ROWS,
             ACCOUNTS_OPEN
         ),
+        governed(kept!(
+            super::backups::BackupPlans,
+            super::backups::PLANS.0,
+            Some(super::backups::PLANS.1),
+            true
+        )),
         kept!(
             super::vault_entries::WorkspaceVaultEntries,
             super::vault::APP,
@@ -265,6 +282,7 @@ fn kept_records() -> Vec<SystemRecord> {
         #[cfg(feature = "agents")]
         fixed: None,
         answers: false,
+        governed: false,
         rows: None,
         open: Some(&FILES_OPEN),
         tree: true,

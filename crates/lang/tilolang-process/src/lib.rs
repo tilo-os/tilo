@@ -28,11 +28,6 @@
 #![cfg(any(unix, windows))]
 
 pub mod approved_checks;
-#[cfg(all(
-    feature = "app-launch",
-    any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))
-))]
-pub mod backups_engine;
 pub mod call;
 pub mod canvas;
 /// What a device kept of its apps before anyone signed in, carried into the workspace at sign-in.

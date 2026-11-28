@@ -62,7 +62,6 @@ pub fn register_all() {
             any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))
         ))]
         {
-            crate::backups_engine::register();
             crate::feed_engine::register();
         }
     });

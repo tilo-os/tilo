@@ -230,3 +230,11 @@ approved-checks-run = Eine freigegebene Prüfung ausführen
 seats-signed-in = Ein Konto hat sich angemeldet
 seats-left = Ein Konto ist gegangen
 seats-certified = Meinen Schlüssel hier zertifizieren
+
+# A workspace backup this device runs: the account it is kept in, and what is told when a run fails.
+# $plan is the backup's name; $account the storage account's; $why the provider's own words.
+backups-app-name = Datensicherung
+backups-failed-title = { $plan } wurde nicht gesichert
+backups-place-gone = Das Konto, in dem die Sicherung liegt, ist nicht mehr mit dem Arbeitsbereich verbunden. Wähle in der Datensicherung einen anderen Ort.
+backups-place-no-files = { $account } hält keine Dateien für den Arbeitsbereich. Schalte seine Dateien in den Einstellungen ein oder wähle in der Datensicherung einen anderen Ort.
+backups-place-unreachable = { $account } war nicht erreichbar: { $why }

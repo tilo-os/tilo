@@ -146,6 +146,8 @@ struct Declared {
     app: &'static str,
     id: String,
     kind: tilo_resource::ResourceKind,
+    /// Whether only the workspace's owner and its administrators act on it.
+    governed: bool,
 }
 
 impl Declared {
@@ -164,6 +166,7 @@ impl Declared {
                         str::to_owned,
                     ),
                     kind: kind.hosted_by(record.app, kind.label()),
+                    governed: record.governed,
                 }
             })
             .collect()
@@ -427,6 +430,13 @@ impl ResourceActions {
             .person_id()
             .ok_or_else(|| rejected(ActionCallError::NotPermitted))?
             .to_owned();
+        // What keeps all of the workspace is its owner's and its administrators' to set.
+        if declared.governed
+            && !policy.access.policy.is_owner(&person)
+            && !policy.access.policy.is_administrator(&person)
+        {
+            return Err(rejected(ActionCallError::NotPermitted));
+        }
         let member = tilo_actions::MemberId::person(person.clone());
         // Who the call is decided as: never the person alone where someone else asks.
         let decider = deciding_actor(

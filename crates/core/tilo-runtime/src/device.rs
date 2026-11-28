@@ -36,6 +36,9 @@ mod app_presence;
 pub(crate) mod approved_checks;
 mod asked;
 pub(crate) mod audio_output;
+/// The workspace backups this device runs, Files' cloud accounts being where they are kept.
+#[cfg(target_os = "linux")]
+mod backups;
 mod boot_unlock;
 #[cfg(test)]
 mod boot_unlock_tests;

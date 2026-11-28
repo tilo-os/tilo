@@ -1627,7 +1627,22 @@ impl Session {
         // a script whether or not Contacts is open.
         services
             .borrow_mut()
-            .add(Box::new(crate::contacts::Contacts::new(
+            .add(Box::new(crate::workspace_record::WorkspaceRecord::<
+                tilo_contact_directory::ContactDirectory,
+            >::new(
+                &crate::workspace_record::CONTACTS,
+                daemon.clone(),
+                handle.clone(),
+                &options.person,
+                options.wake.handle(),
+            )));
+        // The workspace's backup plans, which Backups shows and the workspace's devices run.
+        services
+            .borrow_mut()
+            .add(Box::new(crate::workspace_record::WorkspaceRecord::<
+                tilo_workspace_service::workspaces::backups::BackupPlans,
+            >::new(
+                &crate::workspace_record::BACKUP_PLANS,
                 daemon.clone(),
                 handle.clone(),
                 &options.person,

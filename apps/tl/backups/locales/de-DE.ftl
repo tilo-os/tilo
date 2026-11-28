@@ -3,733 +3,476 @@
 
 d-so-tilo-backups = Datensicherung
 
-d-so-tilo-backups-keywords = Sicherung, Datensicherung, Stand, Wiederherstellen, Aufbewahrung, Archiv, Backup
+d-so-tilo-backups-keywords = Sicherung, Datensicherung, Stand, Wiederherstellen, Aufbewahrung, Archiv, Backup, Time Machine, Déjà Dup, Dateiversionsverlauf, Timeshift, Nextcloud, WebDAV, Google Drive, Dropbox, OneDrive, iCloud
 
-d-lcjavy23 = Eintrag
-    .doc = Ein Eintrag im Dateiverzeichnis eines Stands, wie die Wiederherstellung ihn zeigt.
+d-gwgf7svu = Ausgewählt
+    .doc = Ein Eintrag eines Laufs, den du zum Zurückholen angehakt hast.
     .noun = { $count ->
-        [one] entry
-       *[other] entries
+        [one] ausgewählter Eintrag
+       *[other] ausgewählte Einträge
     }
 
-d-cvlieest = Name
-
-d-dssaufce = Pfad
-    .doc = Sein Pfad im Stand: woran sich ein Ordner von einem anderen gleichen Namens unterscheidet und wonach ein Fenster seine Inhalte einklappt.
-
-d-c2m5wzf4 = Tiefe
-    .doc = Wie tief der Eintrag im Stand liegt.
-
-d-pfl5jyx2 = Größe
-    .doc = Größe in Bytes; null für einen Ordner.
-
-d-tzyurmps = Ordner
-
-d-lcjavy23-filter-depth = Tiefe
-
-d-lcjavy23-filter-size = Größe
-
-d-lcjavy23-filter-folder = Ordner
+d-ceelzjb4 = Pfad
+    .doc = Der Eintrag, als `app/art/id`.
 
 d-cffyj3mc = Eingeklappt
-    .doc = Ein Ordner aus dem Dateiverzeichnis eines Stands, den die Person eingeklappt hat.
+    .doc = Ein Ordner der Dateien eines Laufs, den du eingeklappt hast.
     .noun = { $count ->
         [one] eingeklappter Ordner
        *[other] eingeklappte Ordner
     }
 
 d-yp5mxjwc = Pfad
-    .doc = Der Pfad des Ordners im Stand.
-
-d-euqtsjtw = Stand
-    .doc = Ein gespeicherter Stand des Ordners, den dieses Gerät schützt.
-    .noun = { $count ->
-        [one] snapshot
-       *[other] snapshots
-    }
-    .untitled = Stand
-
-d-dallfwqf = Bezeichnung
-    .doc = Der Name, den eine Person ihm gab, falls sie einen gab.
-
-d-ngqbekfc = Zeitpunkt
-    .doc = Die Sekunde, in der er entstand, gezählt ab 1970.
-
-d-hydekdnu = Art
-
-d-yffctwuv = Aufbewahrt
-
-d-6kvlgzq4 = Zustand
-
-d-ljb7imfg = Bytes
-
-d-vcgdjszb = Geänderte Bytes
-
-d-yr6zgb2x = Geänderte Dateien
-
-d-cyesgrji = Fehler
-    .doc = Warum es fehlschlug, falls es das tat.
-
-d-5nvgiivd = Dateien
-
-d-sikyuvd6 = Eingeklappt
-    .doc = Die Ordner seines Dateiverzeichnisses, die die Person eingeklappt hat.
-
-d-wzd6czrl = Aufbewahrung
-    .noun = { $count ->
-        [one] Aufbewahrungsregel
-       *[other] Aufbewahrungsregeln
-    }
-
-d-cyugw7lh = Stündlich
-    .doc = Behaltene Stände je Klasse.
-    .changed = behält jetzt { $new ->
-        [one] eine stündliche Momentaufnahme
-       *[other] { $new } stündliche Momentaufnahmen
-    }
-
-d-avot6p6r = Täglich
-    .changed = behält jetzt { $new ->
-        [one] eine tägliche Momentaufnahme
-       *[other] { $new } tägliche Momentaufnahmen
-    }
-
-d-ywba2jzd = Wöchentlich
-    .changed = behält jetzt { $new ->
-        [one] eine wöchentliche Momentaufnahme
-       *[other] { $new } wöchentliche Momentaufnahmen
-    }
-
-d-3miz6dsu = Monatlich
-    .changed = behält jetzt { $new ->
-        [one] eine monatliche Momentaufnahme
-       *[other] { $new } monatliche Momentaufnahmen
-    }
-
-d-wzd6czrl-filter-hourly = Stündlich
-
-d-wzd6czrl-filter-daily = Täglich
-
-d-wzd6czrl-filter-weekly = Wöchentlich
-
-d-wzd6czrl-filter-monthly = Monatlich
 
 d-igeecx5d = Datensicherung
-    .doc = Die Datensicherung des Arbeitsbereichs: der Ordner, den dieses Gerät schützt, wohin seine Stände gehen, die Stände darin und die Aufbewahrungsregel, die sie ausdünnt.
+    .doc = Das Fenster der Datensicherung: der Plan, den es zeigt, der geöffnete Lauf und das Einrichtungsblatt.
     .noun = { $count ->
-        [one] backup
-       *[other] backups
+        [one] Sicherung
+       *[other] Sicherungen
     }
     .untitled = Datensicherung
 
-d-p2imk5l5 = Aufbewahrung
-    .doc = Wie viele Stände je Klasse eine Sicherung behält.
+d-vqkg6lgn = Plan
+    .doc = Der Plan, den das Fenster zeigt, nach seiner Kennung; leer für den ersten.
 
-d-srrmxp5i = Quelle
-    .doc = Der Ordner, den dieses Gerät schützt; leer, bis eine Person einen wählt.
-
-d-6e5yqotr = Ziel
-    .doc = Der Ordner, in den Stände geschrieben werden; leer, bis eine Person einen wählt.
-
-d-cflircwr = Quellzeit
-    .doc = Die Tageszeit, zu der sie sich sichert, als `18:00`; leer, wenn sie von Hand läuft.
-
-d-grbmwjgb = Quellwochentag
-    .doc = Der Tag, an dem ein wöchentlicher Zeitplan läuft.
-
-d-5wqonrze = Eingetippte Zeit
-    .doc = Was die Person als Zeit des Zeitplans getippt hat, bevor sie verwendet wird.
-
-d-62wijgsn = Quellname
-    .doc = Der Name des Quellordners.
-
-d-x6ca2mpx = Quellherkunft
-
-d-gfsjtev7 = Quellrhythmus
-
-d-3wbouwis = Quelle gestört
-
-d-ymfvuwvo = Nächste Ausführung
-    .doc = Wann die nächste Sicherung läuft, gezählt ab 1970; null, wenn nichts sie plant.
-
-d-v3i3cihq = Zielname
-    .doc = Der Name des Zielordners und was er enthält.
-
-d-kqbve5pf = Belegte Bytes
-
-d-mdbssite = Gesamtbytes
-    .doc = Die Kapazität des Laufwerks; null, wenn sie nicht genannt wird.
-
-d-kz5xznku = Verschlüsselt
-
-d-hlhhrwm3 = Ziel gestört
-
-d-n7gmur3t = Stände
-    .doc = Die gespeicherten Stände, neueste zuerst.
-
-d-ik3j63rv = Ort
-    .doc = Der Ort, den die Seitenleiste zeigt: `all`, `source`, `destination` oder `retention`.
+d-qvhqiw2r = Lauf
+    .doc = Der Lauf, dessen Blatt offen ist, nach seiner Kennung.
 
 d-6fg5mkqa = Neueste zuerst
-    .doc = Ob der Verlauf die neuesten zuerst listet.
+    .doc = Ob der Verlauf den neuesten Lauf zuerst zeigt.
 
-d-sxzlbnam = Störung
-    .doc = Der Blick ins Depot ging schief, in den Worten des Geräts.
+d-uheete6e = Wird eingerichtet
+    .doc = Das Einrichtungsblatt: ob es offen ist und bei welchem Schritt (`what`, `where`, `often`, `long`).
 
-d-yelwker2 = Fehler
-    .doc = Die Arbeit schlug fehl oder wurde abgelehnt, in den Worten des Geräts; ein Blick ins Depot löscht das nicht.
+d-c6inr64f = Schritt
 
-d-6rkekawk = Hinweis
-    .doc = Eine Zeile unter der Liste: was getan oder beendet wurde.
+d-kfzisbdy = Wird geändert
+    .doc = Ein Plan, dessen Ort das Blatt ändert; leer für einen neuen Plan.
 
-d-bluheyea = Auftrag
-    .doc = Die laufende Arbeit auf diesem Gerät, nach dem Auftrag, den das Gerät gab.
+d-66mawx2o = Entwurf: Name
+    .doc = Die Antworten des Blatts.
 
-d-wmrb4vzi = Arbeit
-    .doc = Welche Arbeit der Auftrag ist: `backup`, `verify` oder `restore`.
+d-aooyuy4y = Entwurf: Konto
 
-d-v7lhpobw = Fortschritt
-    .doc = Wie weit die Arbeit ist, in Dateien und Bytes.
+d-yssqh2yp = Entwurf: Ordner
 
-d-xsai3dea = Ergebnis
-    .doc = Was eine Prüfung oder Wiederherstellung fand, als sie fertig war.
+d-d56bxw6n = Entwurf: Wie oft
 
-d-fihmdmmi = Betreff
-    .doc = Der Stand, der geprüft oder wiederhergestellt wird, nach seiner Sekunde.
+d-7r7ng3vg = Entwurf: Uhrzeit
 
-d-5dqejapv = Wiederherstellen nach
-    .doc = Der Ordner, in den eine Wiederherstellung schreibt, und ob sie ersetzen darf, was dort liegt.
+d-wcyccaez = Entwurf: Wochentag
 
-d-azcuku5y = Ersetzen
+d-eotix7e4 = Entwurf: stündlich
 
-d-igeecx5d-filter-policy = Aufbewahrung
+d-zn4gzmtl = Entwurf: täglich
 
-d-igeecx5d-filter-source_origin = Quellherkunft
+d-2hed7mnr = Entwurf: wöchentlich
 
-d-igeecx5d-filter-source_cadence = Quellrhythmus
+d-tsudk4n2 = Entwurf: monatlich
 
-d-igeecx5d-filter-source_failing = Quelle gestört
+d-5wqonrze = Eingegebene Uhrzeit
+    .doc = Was du als Uhrzeit eines Plans eingegeben hast, bevor sie gilt.
 
-d-igeecx5d-filter-next_run = Nächste Ausführung
+d-fq7k6yx7 = Eingegebener Name
+    .doc = Ein Name für den nächsten Lauf und ob er bleibt, bis du ihn entfernst.
 
-d-igeecx5d-filter-used_bytes = Belegte Bytes
+d-uvtxn3zk = Lauf behalten
 
-d-igeecx5d-filter-total_bytes = Gesamtbytes
+d-vpkt3v6q = Name der Wiederherstellung
+    .doc = Der Name des Arbeitsbereichs, den eine vollständige Wiederherstellung anlegt.
 
-d-igeecx5d-filter-encrypted = Verschlüsselt
+d-lex4zdsg = Ausgewählt
+    .doc = Die zum Zurückholen angehakten Einträge und die eingeklappten Ordner des offenen Laufs.
 
-d-igeecx5d-filter-destination_failing = Ziel gestört
+d-xqofzusk = Eingeklappt
+
+d-sxzlbnam = Problem
+    .doc = Was das Fenster nicht tun konnte, in den Worten des Systems.
 
 d-igeecx5d-filter-newest_first = Neueste zuerst
 
-d-igeecx5d-filter-subject = Betreff
+d-igeecx5d-filter-setting_up = Wird eingerichtet
 
-d-igeecx5d-filter-overwrite = Ersetzen
+d-igeecx5d-filter-draft_weekday = Entwurf: Wochentag
 
-d-v6ydjahg = Katalogauftrag
-    .noun = { $count ->
-        [one] catalog ask
-       *[other] catalog asks
-    }
+d-igeecx5d-filter-draft_hourly = Entwurf: stündlich
 
-d-gbluxeo3 = Quelle
+d-igeecx5d-filter-draft_daily = Entwurf: täglich
 
-d-ixnr6cnx = Ziel
+d-igeecx5d-filter-draft_weekly = Entwurf: wöchentlich
 
-d-zzjhdxbx = Sicherungsauftrag
-    .noun = { $count ->
-        [one] backup ask
-       *[other] backup asks
-    }
+d-igeecx5d-filter-draft_monthly = Entwurf: monatlich
 
-d-w7elqfbk = Quelle
+d-igeecx5d-filter-keep_run = Lauf behalten
 
-d-ebybhxkw = Ziel
+d-znrlwxok = Neue Sicherung
+    .doc = Öffnet das Blatt, das eine neue Sicherung einrichtet.
 
-d-qqrrtmrs = Aufbewahrung stündlich
+d-lsxjtrcj = Ändern, wo sie liegt
+    .doc = Öffnet das Blatt beim Ort von Plan `p`, um ihn anderswo aufzubewahren.
 
-d-qrbyjmwo = Aufbewahrung täglich
+d-lsxjtrcj-p = Plan
 
-d-jd3hqbyz = Aufbewahrung wöchentlich
+d-slrpszcf = Einrichtung schließen
 
-d-6z7komoa = Aufbewahrung monatlich
+d-7zbbfcm6 = Zum Schritt
 
-d-zzjhdxbx-filter-policy_hourly = Aufbewahrung stündlich
+d-7zbbfcm6-step = Schritt
 
-d-zzjhdxbx-filter-policy_daily = Aufbewahrung täglich
+d-cyada665 = Ort wählen
 
-d-zzjhdxbx-filter-policy_weekly = Aufbewahrung wöchentlich
+d-cyada665-account = Konto
 
-d-zzjhdxbx-filter-policy_monthly = Aufbewahrung monatlich
+d-ttwgxcf3 = Häufigkeit wählen
 
-d-kjitlism = Standauftrag
-    .noun = { $count ->
-        [one] snapshot ask
-       *[other] snapshot asks
-    }
+d-ttwgxcf3-every = Wie oft
 
-d-2stygd3d = Ziel
+d-2oixekuo = Wochentag wählen
 
-d-vfb2hw7j = Stand
+d-2oixekuo-day = Tag
 
-d-3pulbfdz = Wiederherstellungsauftrag
-    .noun = { $count ->
-        [one] restore ask
-       *[other] restore asks
-    }
+d-mlfdoa2a = Entwurf: behalten
+    .doc = Einen Lauf einer Art mehr oder weniger behalten, im Blatt.
 
-d-z2pcuhft = Ziel
+d-mlfdoa2a-class = Art
 
-d-qz4acm4a = Stand
+d-mlfdoa2a-by = Um
 
-d-3hxnk3mo = Ziel
+d-netzs62t = Sicherung einrichten
+    .doc = Legt den Plan an, den das Blatt beschreibt, oder bringt den Plan, den es ändert, an den gewählten Ort.
+    .w-choose-where-the-backup-is-kept = Wähle, wo die Sicherung liegt
+    .w-this-window-is-in-no-workspace = Dieses Fenster gehört zu keinem Arbeitsbereich
 
-d-lbwhdcbx = Ersetzen
+d-4bhzfsxh = Plan zeigen
+    .doc = Zeigt Plan `p`.
 
-d-3pulbfdz-filter-overwrite = Ersetzen
-
-d-ylkcsrzf = Zeitplanauftrag
-    .doc = Was die Engine behalten soll: wann die Quelle sich sichert.
-    .noun = { $count ->
-        [one] Zeitplanauftrag
-       *[other] Zeitplanaufträge
-    }
-
-d-gbbg7sps = Quelle
-
-d-tezmcqsr = Ziel
-
-d-qxyq3nbt = Zeitplanart
-    .doc = `on_demand`, `hourly`, `daily` oder `weekly`.
-
-d-jl5fmocj = Zeitplanzeit
-    .doc = Die Tageszeit als `18:00`; leer für eine Quelle, die von Hand läuft.
-
-d-xs3bnmyr = Zeitplanwochentag
-    .doc = Der Tag, an dem ein wöchentlicher Zeitplan läuft, Montag als null.
-
-d-ylkcsrzf-filter-schedule_weekday = Zeitplanwochentag
-
-d-xzbqloor = Arbeitsdetails
-    .doc = Was das Gerät über eine laufende Arbeit sagt und wenn sie endet.
-    .noun = { $count ->
-        [one] Arbeitsdetail
-       *[other] Arbeitsdetails
-    }
-
-d-m7xwwoxh = Fortschritt
-
-d-lwahnmcm = Antwort
-
-d-znoewa74 = Geprüft
-    .noun = { $count ->
-        [one] checked
-       *[other] checkeds
-    }
-
-d-lg6ud7lc = Dateien
-
-d-deudvrko = Bytes
-
-d-znoewa74-filter-files = Dateien
-
-d-znoewa74-filter-bytes = Bytes
-
-d-tfxlhxcp = Art
-    .doc = Wurde ein Stand vom Zeitplan oder von Hand angelegt?
-
-d-ijjeki2d = Automatisch
-
-d-yu3bengf = Von Hand
-
-d-dczpbrdi = Unbekannt
-
-d-4nziw5wl = Aufbewahrt
-    .doc = Die Aufbewahrungsklasse, in die ein Stand zählt.
-
-d-guchm5y3 = Stündlich
-
-d-7ehlxq37 = Täglich
-
-d-dbtfb3es = Wöchentlich
-
-d-gdrmnn2g = Monatlich
-
-d-ib2ogkjg = Aufbewahrt
-
-d-5ew2vbah = Unbekannt
-
-d-nyssh3ek = Zustand
-    .doc = Ob ein gespeicherter Stand vollständig, in Prüfung oder bekannt defekt ist.
-
-d-z5ipmi4c = Vollständig
-
-d-d57dpcpd = Prüfe
-
-d-cdszgdvi = Fehlgeschlagen
-
-d-y7yrr6jo = Herkunft
-    .doc = Was eine Quelle ist, so weit ihr Pfad es sagt, ohne ihn zu nennen.
-
-d-2owudtrn = Home
-
-d-cmidvqwr = Systemdateien
-
-d-wzgcvto4 = Arbeitsbereich
-
-d-z6vj6vhj = Eigener Ordner
-
-d-qxqolkzh = Rhythmus
-    .doc = Wann sich eine Quelle selbst sichert.
-
-d-wpyvyoau = Auf Abruf
-
-d-67d5hncl = Stündlich
-
-d-jjyafzb3 = Täglich
-
-d-fzew3dgc = Wöchentlich
-
-d-3fzr3jov = Störung
-    .doc = Warum der letzte Blick schiefging.
-
-d-d2scemnx = Keiner
-
-d-3ahku3ip = Unlesbar
-
-d-xazatgpx = Fehlend
-
-d-67y2enqb = Erneut nachsehen
-    .doc = Sieht im Depot erneut nach: die Quelle, das Ziel und die Stände darin.
-
-d-rvp6xxbz = Katalog behalten
-    .doc = Hält fest, was das Gerät über sein Depot geantwortet hat, damit Fenster und Agent dieselben Stände lesen.
-
-d-rvp6xxbz-answer = Antwort
+d-4bhzfsxh-p = Plan
 
 d-ekhujpxs = Jetzt sichern
-    .doc = Sichert den Ordner jetzt und behält, was die Aufbewahrungsregel behält.
-    .w-choose-a-folder-to-protect-first = Wähle zuerst einen Ordner zum Schützen
-    .w-choose-where-the-snapshots-go-first = Wähle zuerst, wohin die Stände gehen
-    .w-one-piece-of-work-is-running = Es läuft bereits eine Arbeit
+    .doc = Sichert die Arbeitsbereiche des Plans jetzt, unter dem eingegebenen Namen, auf Wunsch bis zum Entfernen behalten.
+    .w-the-backup-is-at-work-already = Die Sicherung arbeitet bereits
 
-d-fmzgim3f = Stand prüfen
-    .doc = Prüft, ob jede Datei eines Stands noch dem entspricht, was der Stand festhielt.
-    .w-one-piece-of-work-is-running = Es läuft bereits eine Arbeit
+d-ekhujpxs-p = Plan
 
-d-fmzgim3f-s = S
+d-ktq35mr6 = Anhalten
+    .doc = Hält die laufende Arbeit an.
 
-d-ttl3xkqx = Stand wiederherstellen
-    .doc = Öffnet das Blatt, das fragt, wohin ein Stand zurückgeht.
-    .w-one-piece-of-work-is-running = Es läuft bereits eine Arbeit
+d-ktq35mr6-p = Plan
 
-d-ttl3xkqx-s = S
+d-fmzgim3f = Sicherung prüfen
+    .doc = Liest Lauf `r` (ohne Angabe den neuesten) vom Ort zurück und prüft jedes Stück davon.
+    .w-the-backup-is-at-work-already = Die Sicherung arbeitet bereits
 
-d-v5ylljvo = Wiederherstellen
-    .doc = Stellt den Stand in dem Ordner wieder her, den die Person wählte.
-    .w-choose-a-folder-to-restore-into = Wähle einen Ordner zum Wiederherstellen
-    .w-one-piece-of-work-is-running = Es läuft bereits eine Arbeit
+d-fmzgim3f-p = Plan
 
-d-v5ylljvo-s = S
+d-fmzgim3f-run = Lauf
 
-d-pz4zxkew = Arbeit anhalten
-    .doc = Hält die laufende Arbeit an; was sie schrieb, wird entfernt.
+d-q4x3zk42 = Pausieren
 
-d-ijjf4th6 = Arbeit meldet Fortschritt
-    .doc = Die Arbeit ist weitergegangen: wie weit sie gekommen ist, in Dateien und Bytes.
+d-q4x3zk42-p = Plan
 
-d-ijjf4th6-j = J
+d-q4x3zk42-paused = Pausiert
 
-d-vxnmsby4 = Arbeit beendet
-    .doc = Die Arbeit ist beendet: das Repository, wie es jetzt steht, was eine Prüfung gefunden hat, oder warum sie fehlgeschlagen ist.
+d-od3lk3dh = Sicherung entfernen
+    .doc = Bewahrt diese Sicherung nicht mehr auf.
 
-d-vxnmsby4-kind = Art
+d-od3lk3dh-p = Plan
 
-d-vxnmsby4-j = J
+d-6ngjuddn = Wie oft
+    .doc = Lässt den Plan von selbst laufen: nie oder jede Stunde, jeden Tag oder jede Woche, zur gespeicherten Uhrzeit.
 
-d-nrshrfas = Stand öffnen
-    .doc = Zeigt das Blatt eines Stands: was er enthält und was damit möglich ist.
-    .did = hat einen Stand geöffnet
+d-6ngjuddn-p = Plan
 
-d-nrshrfas-s = S
+d-6ngjuddn-every = Wie oft
+
+d-tmlfpekz = Diese Uhrzeit verwenden
+    .doc = Lässt den Plan zur eingegebenen Uhrzeit laufen.
+    .w-write-a-time-such-as-02 = Gib eine Uhrzeit wie 02:00 ein
+
+d-tmlfpekz-p = Plan
+
+d-7ailvnvs = Wochentag festlegen
+
+d-7ailvnvs-p = Plan
+
+d-7ailvnvs-day = Tag
+
+d-vap65q73 = Einen mehr behalten
+    .doc = Behält einen Lauf einer Art mehr.
+
+d-vap65q73-p = Plan
+
+d-vap65q73-class = Art
+
+d-h6ethwbw = Einen weniger behalten
+    .doc = Behält einen Lauf einer Art weniger.
+
+d-h6ethwbw-p = Plan
+
+d-h6ethwbw-class = Art
 
 d-5gdsin6x = Reihenfolge
-    .doc = Listet den Verlauf neueste zuerst, oder älteste zuerst.
 
 d-5gdsin6x-newest_first = Neueste zuerst
 
-d-w7nn64aa = Ort anzeigen
-    .doc = Zeigt einen der Orte in der Seitenleiste.
+d-7mah7p2j = Lauf öffnen
+    .doc = Öffnet das Blatt von Lauf `r`: was er enthält und was du damit tun kannst.
+    .did = hat einen Lauf geöffnet
 
-d-w7nn64aa-place = Ort
+d-7mah7p2j-r = Lauf
 
-d-vap65q73 = Einen mehr behalten
-    .doc = Behält einen Stand einer Klasse mehr.
+d-3urfe4yz = Lauf schließen
 
-d-vap65q73-which = Welche
+d-if6xlrfd = Hineinschauen
+    .doc = Liest den offenen Lauf vom Ort zurück, um zu zeigen, was er enthält.
+    .w-open-a-run-first = Öffne zuerst einen Lauf
+    .w-the-backup-is-at-work-already = Die Sicherung arbeitet bereits
 
-d-h6ethwbw = Einen weniger behalten
-    .doc = Behält einen Stand einer Klasse weniger.
+d-if6xlrfd-p = Plan
 
-d-h6ethwbw-which = Welche
+d-kkieny3p = Auswählen
+    .doc = Hakt einen Eintrag des offenen Laufs zum Zurückholen an oder ab.
 
-d-pqix6wmj = Zeitplan setzen
-    .doc = Legt fest, wann die Quelle sich sichert: Die Engine behält es und antwortet mit dem Repository, sodass Fenster und Agent denselben Zeitplan lesen.
-    .w-choose-a-folder-to-protect-first = Wähle zuerst einen Ordner zum Schützen
-    .w-choose-where-snapshots-go-first = Wähle zuerst, wohin die Momentaufnahmen gehen
+d-kkieny3p-path = Pfad
 
-d-pqix6wmj-kind = Art
+d-vhpfpnxy = Einklappen
+    .doc = Klappt einen Ordner der Dateien des Laufs ein oder wieder auf.
 
-d-pqix6wmj-at = Zeit
+d-vhpfpnxy-path = Pfad
 
-d-pqix6wmj-weekday = Wochentag
+d-qfrvhssn = Als neuen Arbeitsbereich wiederherstellen
+    .doc = Legt aus dem offenen Lauf einen neuen Arbeitsbereich an, unter dem eingegebenen Namen.
+    .w-open-a-run-first = Öffne zuerst einen Lauf
+    .w-name-the-new-workspace = Gib dem neuen Arbeitsbereich einen Namen
+    .w-the-backup-is-at-work-already = Die Sicherung arbeitet bereits
 
-d-x5h6br5g = Ausblenden
-    .doc = Blendet die Zeile unter der Liste aus.
+d-qfrvhssn-p = Plan
 
-d-w4peltry = Quelle setzen
-    .doc = Schützt `path` auf diesem Gerät, wenn er außerhalb liegt, wohin die Momentaufnahmen geschrieben werden.
+d-745snktp = Einträge zurückholen
+    .doc = Holt die angehakten Einträge so zurück, wie sie im offenen Lauf standen, in einem Schritt, den Rückgängig wieder zurücknimmt.
+    .w-open-a-run-first = Öffne zuerst einen Lauf
+    .w-tick-the-records-to-put-back = Hake die Einträge an, die du zurückholen willst
+    .w-the-backup-is-at-work-already = Die Sicherung arbeitet bereits
 
-d-w4peltry-path = Pfad
+d-745snktp-p = Plan
 
-d-f4hzpl6v = Ziel setzen
-    .doc = Schreibt Momentaufnahmen nach `path`, wenn der Ordner außerhalb des geschützten liegt.
+d-6sunqvpp = Konto verbinden
+    .doc = Öffnet die Einstellungen dort, wo du ein Speicherkonto verbindest.
 
-d-f4hzpl6v-path = Pfad
+d-2khiocqs = Name des Wochentags
+    .w-monday = Montag
 
-d-my75cr27 = Wiederherstellungsziel setzen
-    .doc = Spielt die Momentaufnahme nach `path` zurück.
+d-mskukut2 = Zustand
+    .w-the-last-backup-failed = Die letzte Sicherung ist fehlgeschlagen: { $failure }
+    .w-the-last-check-found-one-problem = Die letzte Prüfung hat ein Problem gefunden
+    .w-the-last-check-found-problems = Die letzte Prüfung hat { $len } Probleme gefunden
+    .w-paused-nothing-runs-until-you-resume = Pausiert: Nichts läuft, bis du fortsetzt
+    .w-no-backup-yet = Noch keine Sicherung
+    .w-everything-checks-out-last-checked = Alles in Ordnung, zuletzt geprüft { $when }
+    .w-no-failed-backups = Keine fehlgeschlagenen Sicherungen
 
-d-my75cr27-path = Pfad
+d-tnno3myx = Zeitplan
+    .w-every-hour-on-the-hour = Jede Stunde, zur vollen Stunde
+    .w-every-hour-at-past = Jede Stunde, { $at_minute } nach
+    .w-every-day-at = Jeden Tag um { $clock_of }
+    .w-every-at = Jeden { $weekday_name } um { $clock_of }
+    .w-when-you-back-up = Wenn du sicherst
 
-d-e7w6p5gh = Arbeit beginnt
-    .doc = Leert, was die letzte Arbeit sagte, wenn eine neue beginnt.
+d-rnz74k4z = Nächster Lauf
+    .w-paused = Pausiert
+    .w-by-hand = Von Hand
+    .w-not-known-yet = Noch nicht bekannt
 
-d-ifgic4vt = Arbeit starten
-    .doc = Startet eine Sicherung oder Prüfung und merkt sich den Auftrag, den das Gerät gab.
+d-rkwbysgb = Letzter Lauf
+    .w-never = Nie
 
-d-ifgic4vt-kind = Art
+d-agls6e3i = Quellen
+    .w-workspaces = { $len } Arbeitsbereiche
 
-d-ifgic4vt-ask = Auftrag
+d-krztysfo = Laufende Arbeit
+    .w-backing-up = Wird gesichert
+    .w-checking-the-backup = Sicherung wird geprüft
+    .w-restoring = Wird wiederhergestellt
+    .w-reading-the-run-back = Lauf wird zurückgelesen
+    .w-working = Arbeitet
 
-d-vq7l4nar = Stand schließen
-
-d-apgumkkc = Ersetzen erlauben
-
-d-7rulekdp = Ordner einklappen
-    .doc = Klappt einen Ordner aus dem Dateiverzeichnis des Stands ein oder wieder aus.
-
-d-7rulekdp-s = Stand
-
-d-7rulekdp-path = Pfad
-
-d-7rulekdp-folded = Eingeklappt
-
-d-42zsjizr = Größe als Text
-    .w-b = { $bytes } B
-    .w-kb = { $tenths } kB
-    .w-mb = { $tenths } MB
-    .w-gb = { $tenths } GB
-    .w-tb = { $tenths } TB
-
-d-y33jk65h = Dateien als Text
+d-y33jk65h = Dateien
     .w-1-file = 1 Datei
     .w-files = { $n } Dateien
 
-d-fod4tqpx = Aufnahmewörter
-    .w-automatic = Automatisch
-    .w-manual = Manuell
-    .w-unknown = Unbekannt
+d-qqbij4tn = Einträge
+    .w-1-record = 1 Eintrag
+    .w-records = { $n } Einträge
 
-d-7dqa36tk = Aufbewahrungswörter
-    .w-hourly = Stündlich
-    .w-daily = Täglich
-    .w-weekly = Wöchentlich
-    .w-monthly = Monatlich
-    .w-until-removed = Bis entfernt
-    .w-unknown = Unbekannt
+d-tgaw76i6 = Was wegfällt
+    .w-nothing-would-be-removed-the-next = Nichts fällt weg: Die nächste Sicherung behält jeden Lauf.
+    .w-the-next-backup-would-let-one = Die nächste Sicherung würde einen Lauf von { $when } entfernen.
+    .w-the-next-backup-would-let-runs = Die nächste Sicherung würde { $len } Läufe entfernen: { $join }.
 
-d-ho6s7tjb = Gesundheitswörter
-    .w-verifying = Wird geprüft
-    .w-failed = Fehlgeschlagen
-    .w-complete = Vollständig
+d-yxdnm7eh = Name hier
+    .w-this-workspace = Dieser Arbeitsbereich
 
-d-tnno3myx = Zeitplanwörter
-    .w-when-you-back-up = Wenn du sicherst
-    .w-every-hour-on-the-hour = Jede Stunde zur vollen Stunde
-    .w-every-hour-at-past = Jede Stunde um { $minute_of } nach
-    .w-every-day-at = Jeden Tag um { $source_at }
-    .w-every-at = Jeden { $source_weekday } um { $source_at }
+d-iqtqclee = Einrichtung abschließen
 
-d-v7fwyqef = Herkunftswörter
-    .w-home-folder = Home-Ordner
-    .w-system-files = Systemdateien
-    .w-workspace = Arbeitsbereich
-    .w-custom-folder = Eigener Ordner
+d-t5f6lf3u = Jetzt sichern
 
-d-mskukut2 = Gesundheitszeile
-    .w-no-failed-backups = Keine fehlgeschlagenen Sicherungen
-    .w-one-backup-needs-attention = Eine Sicherung braucht Aufmerksamkeit
-    .w-backups-need-attention = { $failed } Sicherungen brauchen Aufmerksamkeit
+d-ngp7g7pa = Prüfen
 
-d-tgaw76i6 = Entfernungszeile
-    .w-nothing-would-be-removed-the-next = Nichts würde entfernt: Die nächste Sicherung behält jede Momentaufnahme.
-    .w-the-next-backup-would-remove-one = Die nächste Sicherung würde eine Momentaufnahme entfernen, aufgenommen { $when }.
-    .w-the-next-backup-would-remove-snapshots = Die nächste Sicherung würde { $len } Momentaufnahmen entfernen: { $join }.
+d-qe2rvpkl = Uhrzeit festlegen
 
-d-iadmcosj = Letzte Sicherung
-    .w-never = Nie
+d-dasp4nqt = Hineinschauen
 
-d-rnz74k4z = Zeile der nächsten Ausführung
-    .w-by-hand = Von Hand
-    .w-not-known = Nicht bekannt
+d-ooltuxlj = Ganz wiederherstellen
 
-d-4qyas4qh = Belegungszeile
-    .w-used = { $size_text } belegt
-    .w-of = { $size_text } von { $size_text2 }
-
-d-ucmdxqos = Seitentitel
-    .w-this-device = Dieses Gerät
-    .w-destination = Ziel
-    .w-retention = Aufbewahrung
-    .w-all-backups = Alle Sicherungen
-
-d-t5f6lf3u = Jetzt gesichert
-
-d-ngp7g7pa = Geprüft
-
-d-s2kwexka = Wiederherstellen angefragt
-
-d-4vnqjv4m = Wiederhergestellt
-
-d-gaktgwrl = Zeitplan setzen~present
+d-ihzcbttg = Ausgewählte zurückholen
 
 d-yeswuxpe = Fenster
 
-d-xpn57dne = Einrichtung
-    .w-set-up-backups = Datensicherung einrichten
-    .w-choose-a-folder-to-protect-and = Wähle einen Ordner zum Schützen und wohin seine Stände gehen.
-    .w-the-folder-to-protect = Der zu schützende Ordner
-    .w-nothing-chosen-yet = Noch nichts gewählt
-    .w-snapshots-copy-this-folder-as-it = Stände kopieren diesen Ordner, wie er jetzt ist.
-    .w-choose-the-folder-to-protect = Ordner zum Schützen wählen
-    .w-folder = Ordner
-    .w-called = Name
-    .w-kind = Art
-    .w-choose-another-folder = Anderen Ordner wählen
-    .w-where-snapshots-go = Wohin Stände gehen
-    .w-each-snapshot-is-written-here-outside = Jeder Stand wird hier geschrieben, außerhalb des kopierten Ordners.
-    .w-choose-where-snapshots-go = Wählen, wohin Stände gehen
-    .w-used = Belegt
-    .w-that-could-not-be-done = Das ließ sich nicht tun
-    .w-back-up-now = Jetzt sichern
+d-dpi6vobl = Erster Start
+    .w-no-backups-yet = Noch keine Sicherungen
+    .w-a-backup-keeps-this-workspace-with = Eine Sicherung bewahrt diesen Arbeitsbereich mit dem Verlauf jeder Änderung an einem Ort deiner Wahl auf: einem Cloud-Speicher, einem Server oder einer Festplatte. Jedes Mal geht nur, was sich geändert hat, versiegelt auf diesem Gerät.
+    .w-set-up-a-backup = Sicherung einrichten
 
-d-pvbigiav = Fenster
+d-pvbigiav = Oberfläche
     .w-backups = Datensicherung
-    .w-all-backups = Alle Sicherungen
-    .w-this-device = Dieses Gerät
-    .w-destination = Ziel
-    .w-retention = Aufbewahrung
-    .w-snapshots = Stände
-    .w-failed = Fehlgeschlagen { $when }
+    .w-new-backup = Neue Sicherung
     .w-stop = Anhalten
     .w-back-up-now = Jetzt sichern
-    .w-look-again = Erneut nachsehen
-    .w-work-under-way = Laufende Arbeit
-    .w-something-needs-a-look = Etwas braucht einen Blick
-    .w-dismiss = Ausblenden
+    .w-check = Prüfen
 
-d-sqdhwi4z = Arbeitszeile
-    .w-backing-up = Sichere
-    .w-verifying-the-snapshot = Prüfe den Stand
-    .w-restoring-the-snapshot = Stelle den Stand wieder her
+d-il4udwem = Planseite
     .w-stop = Anhalten
-
-d-anqvfopn = Verlauf
+    .w-the-last-backup-failed = Die letzte Sicherung ist fehlgeschlagen
+    .w-try-again = Erneut versuchen
+    .w-the-restore-failed = Die Wiederherstellung ist fehlgeschlagen
+    .w-the-run-was-restored-as-a = Der Lauf wurde als neuer Arbeitsbereich wiederhergestellt
+    .w-the-records-are-back-undo-takes = Die Einträge sind zurück. Rückgängig nimmt das wieder zurück.
+    .w-that-could-not-be-done = Das ging nicht
     .w-last-backup = Letzte Sicherung
-    .w-next-run = Nächste Ausführung
-    .w-snapshots = Stände
-    .w-protected = Geschützt
-    .w-need-a-look = Braucht einen Blick
+    .w-next-run = Nächster Lauf
+    .w-runs = Läufe
+    .w-stored = Gespeichert
+    .w-need-a-look = Brauchen einen Blick
+    .w-what-the-check-found = Was die Prüfung gefunden hat
+    .w-no-runs-yet = Noch keine Läufe
+    .w-back-up-now-to-make-the = Sichere jetzt, um den ersten anzulegen.
+    .w-the-first-one-runs-or-back = Der erste läuft { $next_run_line }, oder du sicherst jetzt.
     .w-newest-first = Neueste zuerst
     .w-oldest-first = Älteste zuerst
-    .w-newest = Neuester { $when }
-    .w-no-snapshots-yet = Noch keine Stände
-    .w-back-up-the-folder-to-make = Sichere den Ordner, um den ersten Stand anzulegen.
+    .w-name-the-next-run-optional = Name des nächsten Laufs (optional)
+    .w-keep-until-removed = Behalten, bis ich ihn entferne
+    .w-what-it-keeps = Was sie enthält
+    .w-workspaces = Arbeitsbereiche
+    .w-kept-in = Liegt in
+    .w-sealed = Versiegelt
+    .w-on-this-device-before-it-leaves = Auf diesem Gerät, bevor sie es verlässt; der Ort sieht nur versiegelte Stücke
+    .w-change-where-it-is-kept = Ändern, wo sie liegt
+    .w-resume = Fortsetzen
+    .w-pause = Pausieren
+    .w-remove-the-backup = Sicherung entfernen
 
-d-xm44zffk = Standzeile
-    .w-changed = { $size_text }, { $files_text } geändert
+d-xdwodzq3 = Laufzeile
+    .w-sent = { $records_text }, { $files_text }, { $size }; { $size2 } gesendet
+    .w-damaged = Beschädigt
+    .w-kept-until-removed = Bleibt bis zum Entfernen
+    .w-by-hand = Von Hand
+    .w-scheduled = Geplant
 
-d-qrinzowj = Standblatt
-    .w-restore = Wiederherstellen…
-    .w-verify = Prüfen
-    .w-taken = Art
-    .w-stored-on = Gespeichert auf
-    .w-how = Art
-    .w-kept-as = Aufbewahrt als
-    .w-size = Größe
-    .w-changed = Geändert
-    .w-state = Zustand
-    .w-why-it-failed = Warum es fehlschlug
-    .w-files = Dateien
-    .w-the-snapshot-holds-no-files = Der Stand enthält keine Dateien
-    .w-the-snapshot-s-files = Die Dateien des Stands
-    .w-restore-into = Wiederherstellen nach { $restore_into }
-    .w-what-the-folder-holds-is-replaced = Was der Ordner enthält, wird durch den Stand ersetzt.
-    .w-the-folder-must-be-new-or = Der Ordner muss neu oder leer sein.
-    .w-restore-here = Hierhin wiederherstellen
-    .w-choose-another-folder = Anderen Ordner wählen
-    .w-the-whole-snapshot-is-restored-into = Die ganze Momentaufnahme wird in einen neuen oder leeren Ordner deiner Wahl zurückgespielt, und jede Datei wird geprüft. Nichts, was schon existiert, wird ersetzt.
-    .w-choose-the-folder-to-restore-into = Ordner zum Wiederherstellen wählen
-    .w-replace-what-the-folder-holds = Ersetzen, was der Ordner enthält
-
-d-xs435fkb = Dateizeile
-
-d-nel5mdzq = Quellseite
-    .w-folder = Ordner
-    .w-called = Name
-    .w-kind = Art
-    .w-schedule = Zeitplan
-    .w-state = Zustand
-    .w-needs-a-look = Braucht einen Blick
-    .w-fine = In Ordnung
-    .w-choose-another-folder = Anderen Ordner wählen
-    .w-when-it-backs-up = Wann sie sich sichert
+d-63w4o77l = Zeitplanbereich
+    .w-how-often = Wie oft
     .w-when-you-back-up = Wenn du sicherst
     .w-every-hour = Jede Stunde
     .w-every-day = Jeden Tag
     .w-every-week = Jede Woche
-    .w-time = Zeit
-    .w-use-this-time = Diese Zeit verwenden
-    .w-its-snapshots = Seine Stände
+    .w-time = Uhrzeit
+    .w-use-this-time = Diese Uhrzeit verwenden
+    .w-an-always-on-server-of-the = Ein ständig laufender Server des Arbeitsbereichs führt sie zuerst aus; läuft keiner, holt das nächste deiner Geräte, das an ist, sie einmal nach.
 
-d-6lykvoui = Zielseite
-    .w-folder = Ordner
-    .w-called = Name
-    .w-used = Belegt
-    .w-capacity = Kapazität
-    .w-free = Frei
-    .w-encrypted = Verschlüsselt
-    .w-yes = Ja
-    .w-no = Nein
-    .w-state = Zustand
-    .w-needs-a-look = Braucht einen Blick
-    .w-fine = In Ordnung
-    .w-choose-another-folder = Anderen Ordner wählen
-    .w-its-snapshots = Seine Stände
-
-d-76vcytvk = Aufbewahrungsseite
-    .w-snapshots-to-keep = Aufzubewahrende Momentaufnahmen
+d-ybcqshcv = Aufbewahrungsbereich
+    .w-how-long = Wie lange
     .w-hourly = stündlich
-    .w-hourly-snapshots-to-keep = Stündliche Momentaufnahmen aufbewahren
+    .w-hourly-runs-to-keep = Stündliche Läufe behalten
     .w-daily = täglich
-    .w-daily-snapshots-to-keep = Tägliche Momentaufnahmen aufbewahren
+    .w-daily-runs-to-keep = Tägliche Läufe behalten
     .w-weekly = wöchentlich
-    .w-weekly-snapshots-to-keep = Wöchentliche Momentaufnahmen aufbewahren
+    .w-weekly-runs-to-keep = Wöchentliche Läufe behalten
     .w-monthly = monatlich
-    .w-monthly-snapshots-to-keep = Monatliche Momentaufnahmen aufbewahren
-    .w-each-source-keeps-at-most-snapshots = Jede Quelle behält höchstens { $policy_total } Momentaufnahmen, plus die bis zum Entfernen aufbewahrten
+    .w-monthly-runs-to-keep = Monatliche Läufe behalten
+    .w-it-keeps-at-most-runs-plus = Sie behält höchstens { $kept_total } Läufe, dazu die, die bis zum Entfernen bleiben
 
-d-lxppnx67 = Aufbewahrungszeile
-    .w-one-fewer = Einen { $label } weniger
-    .w-one-more = Einen { $label } mehr
+d-4z2sulxs = Behaltenzeile
+    .w-one-fewer = Einen weniger: { $label }
+    .w-one-more = Einen mehr: { $label }
+
+d-z2ruulob = Laufblatt
+    .w-check = Prüfen
+    .w-look-inside = Hineinschauen
+    .w-made = Angelegt
+    .w-workspace = Arbeitsbereich
+    .w-kept-in = Liegt in
+    .w-how = Wie
+    .w-by-hand = Von Hand
+    .w-on-schedule = Nach Zeitplan
+    .w-kept = Behalten
+    .w-until-removed = Bis zum Entfernen
+    .w-as-the-plan-keeps-runs = Wie der Plan Läufe behält
+    .w-holds = Enthält
+    .w-sent = Gesendet
+    .w-state = Zustand
+    .w-damaged = Beschädigt
+    .w-complete = Vollständig
+    .w-restore-as-a-new-workspace = Als neuen Arbeitsbereich wiederherstellen
+    .w-the-whole-run-becomes-a-workspace = Der ganze Lauf wird ein eigener Arbeitsbereich, mit dem Verlauf jedes Eintrags. Dieser Arbeitsbereich bleibt, wie er ist.
+    .w-the-new-workspace-s-name = Name des neuen Arbeitsbereichs
+    .w-restore = Wiederherstellen
+    .w-what-it-holds = Was er enthält
+    .w-reading-the-run-back = Lauf wird zurückgelesen …
+    .w-not-read-back-yet = Noch nicht zurückgelesen
+    .w-look-inside-to-list-its-records = Schau hinein, um seine Einträge und Dateien zu sehen, und hake dann Einträge zum Zurückholen an.
+    .w-the-run-holds-no-records-or = Der Lauf enthält keine Einträge oder Dateien
+    .w-what-the-run-holds = Was der Lauf enthält
+    .w-put-back = { $records_text } zurückholen
+
+d-egoopayr = Eintragszeile
+
+d-7lta4opr = Einrichtungsblatt
+    .w-where-the-backup-is-kept = Wo die Sicherung liegt
+    .w-set-up-a-backup = Sicherung einrichten
+    .w-done = Fertig
+    .w-next = Weiter
+    .w-cancel = Abbrechen
+    .w-what = Was
+    .w-where = Wo
+    .w-how-often = Wie oft
+    .w-how-long = Wie lange
+    .w-what-it-keeps = Was sie enthält
+    .w-every-record-with-its-whole-history = Jeden Eintrag mit seinem ganzen Verlauf, seine Dateien, seine Mitglieder und seine Regeln
+    .w-name = Name
+    .w-no-keys-of-devices-or-people = Schlüssel von Geräten oder Personen kommen nie in eine Sicherung.
+    .w-where-it-is-kept = Wo sie liegt
+    .w-no-storage-connected-yet = Noch kein Speicher verbunden
+    .w-connect-nextcloud-a-webdav-server-google = Verbinde Nextcloud, einen WebDAV-Server, Google Drive, Dropbox, OneDrive, iCloud oder einen Server, den du über SFTP oder SMB erreichst.
+    .w-connect-an-account = Konto verbinden
+    .w-connect-another-account = Weiteres Konto verbinden
+    .w-folder = Ordner
+    .w-tilo-backups = Tilo-Sicherungen
+    .w-everything-is-sealed-on-this-device = Alles wird zuerst auf diesem Gerät versiegelt: Der Ort enthält nur Stücke, die er nicht lesen kann.
+    .w-when-you-back-up = Wenn du sicherst
+    .w-every-hour = Jede Stunde
+    .w-every-day = Jeden Tag
+    .w-every-week = Jede Woche
+    .w-time = Uhrzeit
+    .w-hourly = stündlich
+    .w-hourly-runs-to-keep = Stündliche Läufe behalten
+    .w-daily = täglich
+    .w-daily-runs-to-keep = Tägliche Läufe behalten
+    .w-weekly = wöchentlich
+    .w-weekly-runs-to-keep = Wöchentliche Läufe behalten
+    .w-monthly = monatlich
+    .w-monthly-runs-to-keep = Monatliche Läufe behalten
+    .w-it-keeps-at-most-runs-older = Sie behält höchstens { $value } Läufe; ältere fallen weg, und was nur sie enthielten, wird eingesammelt
+    .w-that-could-not-be-done = Das ging nicht
+
+d-7z4uqamk = Entwurfszeile
+    .w-one-fewer = Einen weniger: { $label }
+    .w-one-more = Einen mehr: { $label }
