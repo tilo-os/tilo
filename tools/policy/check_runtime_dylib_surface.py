@@ -223,6 +223,7 @@ def links_keys() -> frozenset[str]:
 LAZY_EDGES = {
     ("tilo-ui", "tilo-highlight-grammars"): "lazy-highlight",
     ("tilo-ui-base", "tilo-highlight-grammars"): "lazy-highlight",
+    ("tilo-ui-controls", "tilo-highlight-grammars"): "lazy-highlight",
     ("tilo-webview", "tilo-content-blocker"): "lazy-adblock",
     ("tilo-ui", "tilo-theme-painter-wasm"): "lazy-painter",
     ("tilo-ui-base", "tilo-theme-painter-wasm"): "lazy-painter",
