@@ -3456,6 +3456,9 @@ name = "model-catalog-compiler"
 # Fetches the crates Cargo.lock pins, by their checksums.
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/release/local-model-catalog.sh compiler /target/model-catalog/bin"
+# Every catalog check requires x86_64 and runs this binary, including the one that catalogs the
+# aarch64 runtimes; built on an aarch64 worker it is a binary no consumer can run.
+requires = ["arch=x86_64"]
 outputs = ["/target/model-catalog/bin/tilo-model-catalog"]
 default = false
 
