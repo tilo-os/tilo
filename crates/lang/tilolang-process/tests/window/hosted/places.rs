@@ -243,31 +243,55 @@ fn the_database_client_opens_at_any_of_its_views() {
     assert_eq!(database_view(&app), "mj57ytfw", "at the query editor");
 }
 
-/// A place opens only on a resource the window publishes to its caller: an agent naming a
-/// calendar this workspace does not show it is refused, and the window it asked stays where its
-/// person left it.
+const PRIVATE: &str = "so.tilo.lang.private-places";
+
+/// What Ada writes on the shelf with the action labelled `label` (a note or a card) called
+/// `title`, by the id the shelf publishes it under once it holds it.
+fn written(ada: &mut Session, label: &str, title: &str) -> String {
+    let shelf = format!("tl:{PRIVATE}:{}", root_id(ada, PRIVATE));
+    let before: Vec<String> = flattened(&ada.harness().resources())
+        .into_iter()
+        .map(|published| published.id.as_str().to_owned())
+        .collect();
+    let add = action_id(ada, &shelf, label);
+    let mut named = Map::new();
+    named.insert("title".into(), title.into());
+    ada.invoke(None, None, &shelf, &add, &named)
+        .unwrap_or_else(|error| panic!("Ada writes {title}: {error}"));
+    settle(ada);
+    flattened(&ada.harness().resources())
+        .into_iter()
+        .find(|published| {
+            !before.contains(&published.id.as_str().to_owned())
+                && published.actions.iter().any(|a| a.id == "show-back")
+        })
+        .unwrap_or_else(|| panic!("{title} offers its places to Ada"))
+        .id
+        .as_str()
+        .to_owned()
+}
+
+/// A place opens only on a resource its caller reads: Ada's note is hers alone, so Bo naming it,
+/// at a place its window declares, is refused, though Ada opens it there herself. A card everyone
+/// reads opens there for Bo by the same action.
 #[test]
-fn a_place_of_a_resource_not_published_to_the_caller_is_refused() {
-    let mut app = Session::new(CALENDAR, "ada");
-    settle(&mut app);
-    open_at(&mut app, None, "show-tasks");
-    let (agent, ambient) = agent_session();
-    let elsewhere = format!("tl:{CALENDAR}:root-someone-elses");
-    let refused = app.invoke(
-        Some(agent),
-        Some(&ambient),
-        &elsewhere,
-        "show-week",
-        &Map::new(),
-    );
+fn a_place_of_a_record_private_to_another_member_is_refused() {
+    use tilolang_process::testing::Bus;
+    use ui::tilo_actions::MemberId;
+    let bus = std::rc::Rc::new(Bus::default());
+    bus.member(MemberId::person("ada"), "Ada");
+    bus.member(MemberId::person("bo"), "Bo");
+    let route = collaboration::RouteSpec::app(PRIVATE, uuid::Uuid::new_v4());
+    let mut ada = Session::on_bus(&bus, &route, super::spec_of(&route, "ada"));
+    let mut bo = Session::on_bus(&bus, &route, super::spec_of(&route, "bo"));
+    let note = written(&mut ada, "Add note…", "Diary");
+    let card = written(&mut ada, "Add card…", "Menu");
+    open_place(&mut ada, None, &note, "show-back");
+    settle(&mut bo);
+    open_place(&mut bo, None, &card, "show-back");
+    let refused = bo.invoke(None, None, &note, "show-back", &Map::new());
     assert!(
         refused.is_err(),
-        "a calendar the agent is not shown opens nowhere: {refused:?}"
-    );
-    settle(&mut app);
-    assert_eq!(
-        standing(&app).0,
-        Value::text("tasks"),
-        "the window stays at the place its person chose"
+        "Bo does not read Ada's note, so it opens nowhere for him: {refused:?}"
     );
 }

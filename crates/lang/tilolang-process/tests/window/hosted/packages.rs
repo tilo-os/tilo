@@ -95,6 +95,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         "so.tilo.lang.interaction" => "tests/window/interaction",
         "so.tilo.lang.mentions" => "tests/window/mentions",
         "so.tilo.lang.ticking" => "tests/window/ticking",
+        "so.tilo.lang.private-places" => "tests/window/private_places",
         "test.letters" => "../tilolang/tests/fixtures/letters",
         "t.totp" => "tests/window/secret",
         "so.tilo.poker" => "../../../apps/tl/poker",
