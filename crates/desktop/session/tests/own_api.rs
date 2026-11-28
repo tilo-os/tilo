@@ -891,3 +891,39 @@ fn a_launchers_run_of_a_program_gets_nothing_from_another_runs_yes() {
         "the run the person said yes to is still let in: {said}"
     );
 }
+
+/// A program the person said yes to acts as them but is never their own act: it sets their
+/// settings, and what only they may do (their model keys) refuses it. One that dialled the daemon
+/// is refused those before any provider is asked (`shell_link`).
+#[test]
+fn a_program_is_refused_the_persons_model_keys() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = crate::common::private_home();
+    let socket = root.path().join("api.sock");
+    let mut session = session_serving(root.path(), &socket, |_| {
+        vec![Box::new(settings_sections::service::SettingsService::new())]
+    });
+    served(&mut session, &socket);
+    let api = crate::common::Api::in_workspace(&socket, held_workspace(&mut session, &socket));
+    let appearance = tilo_app::framework::section_address("appearance", None);
+    crate::common::wait_for(&mut session, "the appearance at the API", |session| {
+        read_at_the_api(session, &api, &appearance, "mode")
+    });
+    // A section is the person's to let it set; their model keys never are.
+    for (path, action, refused) in [
+        (appearance.as_str(), "set-mode", None),
+        ("settings/models", "list", Some("choose the models")),
+    ] {
+        let args = refused.map_or_else(|| json!({"value": "light"}), |_| json!({}));
+        let answer = api.send(&format!("resources/{path}/actions/{action}"), Some(args));
+        let answer = answer.answer(&mut session);
+        assert!(
+            match (refused, &answer) {
+                (None, answer) => answer.is_ok(),
+                (Some(words), Err(why)) => why.contains(words),
+                (Some(_), Ok(_)) => false,
+            },
+            "a program the person said yes to at {path}#{action}: {answer:?}"
+        );
+    }
+}

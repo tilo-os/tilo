@@ -82,61 +82,19 @@ fn two_agents_each_run_four_transforms_and_a_fifth_is_refused_for_that_agent() {
 /// cancelled in the broker's own state.
 #[test]
 fn a_transform_cancelled_while_it_runs_stops_and_reads_cancelled() {
-    let dir = tempfile::tempdir().unwrap();
-    let (key, owner) = hosting_device();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .unwrap();
-    let (server, workspace) = runtime.block_on(async {
-        let server = test_host(dir.path(), &key, &owner).await;
-        let workspace = hosted(server.workspaces()).await;
-        server.workspaces().run_agents(Arc::new(ActsAs::EveryAgent));
-        tilo_person_services::PersonServices::of(server.workspaces())
-            .call_private_model_addresses(true);
-        tilo_person_services::PersonServices::of(server.workspaces())
-            .link_model_for(
-                &workspace,
-                &Linking {
-                    name: "Scripted",
-                    protocol: agent_provider_config::ProviderProtocol::OpenAiCompatible,
-                    endpoint: "https://models.example.com/v1",
-                    key: Some("sk-not-a-real-key"),
-                    models: &["listed-model"],
-                },
-                true,
-            )
-            .await
-            .expect("the workspace's one model is linked");
-        (server, workspace)
-    });
     // An answer long enough that the run is still writing when the caller cancels it.
     let long = "word ".repeat(200);
     let scripted =
         ScriptedProvider::answering([Reply::text(&long).pausing(Duration::from_millis(10))]);
-    tilo_person_services::PersonServices::of(server.workspaces())
-        .answer_models_with(scripted.clone());
-
-    // The broker names the workspace the service answers in, and its owner, and the device's
-    // own transforms are registered on this device.
-    let slot = ServiceSlot::default();
-    slot.install(server.shared());
-    let owner_hex = hex::encode(owner.user_public_key);
-    let mut ui_workspace = Workspace::new(WorkspaceId::parse(&workspace).unwrap(), "Transforms");
-    ui_workspace.policy.set_owner(owner_hex.clone());
-    let mut tree = WorkspaceTree::default();
-    tree.workspaces.push(ui_workspace);
-    let tree = tree.shared();
-    let providers = tilo_workspace_service::workspaces::providers::Providers::default();
-    Arc::new(Transforms::new(slot, runtime.handle().clone())).register(&providers);
-    let state = AppBrokerState::test_state_only(
-        Some(tree.authority()),
-        ProcessServices {
-            providers: Some(providers),
-            ..tree.services()
-        },
-    );
+    let Served {
+        _dir,
+        runtime,
+        server: _server,
+        workspace,
+        state,
+        owner_hex,
+        ..
+    } = served(&scripted);
     let person = Caller::local_person(owner_hex).in_workspace(workspace);
 
     let request = summarise_request().unwrap();
@@ -172,6 +130,153 @@ fn a_transform_cancelled_while_it_runs_stops_and_reads_cancelled() {
         scripted.asked().len(),
         1,
         "the run stopped on its first answer: no repair attempt was asked"
+    );
+}
+
+/// A device hosting one workspace whose model answers with `scripted`, and the broker that
+/// registers this device's transforms in it.
+struct Served {
+    _dir: tempfile::TempDir,
+    runtime: tokio::runtime::Runtime,
+    server: tilo_workspace_service::workspaces::fixtures::TestHost,
+    workspace: String,
+    state: Arc<AppBrokerState>,
+    owner_hex: String,
+    cert: tilo_user_identity::DeviceCert,
+}
+
+fn served(scripted: &Arc<ScriptedProvider>) -> Served {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (server, workspace) = runtime.block_on(async {
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspace = hosted(server.workspaces()).await;
+        server.workspaces().run_agents(Arc::new(ActsAs::EveryAgent));
+        tilo_person_services::PersonServices::of(server.workspaces())
+            .call_private_model_addresses(true);
+        tilo_person_services::PersonServices::of(server.workspaces())
+            .link_model_for(
+                &workspace,
+                &Linking {
+                    name: "Scripted",
+                    protocol: agent_provider_config::ProviderProtocol::OpenAiCompatible,
+                    endpoint: "https://models.example.com/v1",
+                    key: Some("sk-not-a-real-key"),
+                    models: &["listed-model"],
+                },
+                true,
+            )
+            .await
+            .expect("the workspace's one model is linked");
+        (server, workspace)
+    });
+    tilo_person_services::PersonServices::of(server.workspaces())
+        .answer_models_with(scripted.clone());
+
+    // The broker names the workspace the service answers in, and its owner, and the device's
+    // own transforms are registered on this device.
+    let slot = ServiceSlot::default();
+    slot.install(server.shared());
+    let owner_hex = hex::encode(owner.user_public_key);
+    let mut ui_workspace = Workspace::new(WorkspaceId::parse(&workspace).unwrap(), "Transforms");
+    ui_workspace.policy.set_owner(owner_hex.clone());
+    let mut tree = WorkspaceTree::default();
+    tree.workspaces.push(ui_workspace);
+    let tree = tree.shared();
+    let providers = tilo_workspace_service::workspaces::providers::Providers::default();
+    Arc::new(Transforms::new(slot, runtime.handle().clone())).register(&providers);
+    let state = AppBrokerState::test_state_only(
+        Some(tree.authority()),
+        ProcessServices {
+            providers: Some(providers),
+            ..tree.services()
+        },
+    );
+
+    Served {
+        _dir: dir,
+        runtime,
+        server,
+        workspace,
+        state,
+        owner_hex,
+        cert: owner,
+    }
+}
+
+/// A program the person said yes to runs a transform as them: what its model cost is charged to
+/// the person's assistant, as their own transform's is.
+#[test]
+fn a_programs_transform_is_charged_to_its_persons_assistant() {
+    let scripted =
+        ScriptedProvider::answering([
+            Reply::text(r#"{"result": "A transform, in short."}"#).costing(1_234)
+        ]);
+    let Served {
+        _dir,
+        runtime,
+        server,
+        workspace,
+        state,
+        owner_hex,
+        cert,
+    } = served(&scripted);
+    let workspaces = server.workspaces();
+    // The assistant made here takes no turn of its own, which would ask the model for the one
+    // answer the transform is scripted.
+    workspaces.run_agents(Arc::new(ActsAs::NoAgent));
+    let _agents = crate::agents::ServerAgents::on_device(
+        workspaces.clone(),
+        Arc::new(tilo_actions::remote::TestProvider::new()),
+        Arc::new(crate::agent_record_tests::Keyed),
+    );
+    let made = (
+        tilo_actions::remote::WORKSPACE_AGENT_CREATE,
+        json!({ "name": "Scout" }),
+    );
+    runtime
+        .block_on(tilo_workspace_service::workspaces::fixtures::ask_agents(
+            workspaces, &workspace, &cert, made,
+        ))
+        .expect("the person makes their assistant");
+    let program = Caller::local_person(owner_hex.clone())
+        .in_workspace(workspace.clone())
+        .from_program("/usr/bin/summarise");
+
+    let request = summarise_request().unwrap();
+    let receipt: Result<_, ActionCallError> = state
+        .action_invoke(&program, None, None, &request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("admission answers at once");
+    receipt.expect("the program's transform is admitted");
+    let update = terminal(&state, &program, &request);
+    assert!(
+        matches!(update, InvocationUpdate::Succeeded { .. }),
+        "{update:?}, the model asked: {:?}",
+        scripted
+            .asked()
+            .iter()
+            .map(|asked| serde_json::to_string(&asked.request.messages).unwrap_or_default())
+            .collect::<Vec<_>>()
+    );
+    let person = person_of(&owner_hex).unwrap();
+    let assistant = runtime
+        .block_on(crate::agents::assistant::assistant_of(
+            workspaces, &workspace, &person,
+        ))
+        .unwrap()
+        .expect("the person's assistant");
+    assert_eq!(
+        assistant.spent_on(&crate::agents::today()),
+        1_234,
+        "the program's transform is charged to the person it acts for"
     );
 }
 

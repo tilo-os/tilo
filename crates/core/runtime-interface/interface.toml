@@ -1049,6 +1049,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "KeptCaller.approved_as" = "#8 Option<String>"
 "KeptCaller.asked" = "#11 Option<String>"
 "KeptCaller.device_public_key" = "#2 Option<[u8; 32]>"
+"KeptCaller.program" = "#14 Option<String>"
 "KeptCaller.roster_created_at" = "#7 Option<i64>"
 "KeptCaller.session_delegated" = "#4 bool"
 "KeptCaller.shortcut_grant" = "#13 Option<Vec<Rule>>"

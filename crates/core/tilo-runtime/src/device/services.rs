@@ -6661,6 +6661,15 @@ impl AdmittedRuntimeSession {
             .unwrap_or_else(|| self.admission.caller())
     }
 
+    /// What a call of `caller` runs as: this session's run, from the program the call came from.
+    fn runs_as(&self, caller: &Caller) -> Caller {
+        let acting = self.acting().clone();
+        match caller.handed_program() {
+            Some(program) => acting.from_program(program),
+            None => acting,
+        }
+    }
+
     /// Whether this is a key's own run: the key its person approved, acting as the agent its
     /// certificate names, on the device that key itself is. An agent a device of the person's
     /// runs is another device's, so its acting key is never the admitted one.
@@ -7508,7 +7517,7 @@ impl RuntimeActionProvider {
         // answer, wherever the workspace is kept: a device asks it over the device action
         // service, as the person its transport certified, and never answers it here.
         if tilo_action_services::kept_by_workspace_host(&request.target.provider) {
-            return self.workspace_kept(session.acting(), request);
+            return self.workspace_kept(&session.runs_as(caller), request);
         }
         // The person's own act on the workspace's tree (adding to its vault, installing an
         // app), answered as this device ([`Self::workspace_tree`]) and recorded as theirs, so

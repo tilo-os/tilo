@@ -59,6 +59,8 @@ pub struct BrokerActor {
     /// The person on a plain connection to their own device's daemon, by peer credential: any
     /// program of theirs, which never answers what the workspace asks them.
     own_connection: bool,
+    /// The program the call came from (`Caller::handed_program`): never the person's own act.
+    program: Option<String>,
 }
 
 impl BrokerActor {
@@ -97,6 +99,7 @@ impl BrokerActor {
             session: None,
             ceiling: None,
             own_connection: false,
+            program: None,
         }
     }
 
@@ -117,6 +120,7 @@ impl BrokerActor {
         actor.bound = caller.granted();
         actor.shortcut = caller.shortcut_grant().map(<[_]>::to_vec);
         actor.own_connection = caller.is_own_connection();
+        actor.program = caller.handed_program().map(str::to_owned);
         actor
     }
 
@@ -376,11 +380,16 @@ impl BrokerActor {
         decide(&access.authority())
     }
 
-    /// Whether this actor is a person acting from their own device: the one
-    /// whose own gesture answers a grant that asks first. What an effect asks
-    /// for while it continues their invocation is not their gesture.
-    pub fn direct(&self) -> bool {
+    /// Whether a grant that asks first lets this actor on to be asked: the person acting from their
+    /// own device, or a program they said yes to. What an effect asks for while it continues their
+    /// invocation is not theirs to be asked.
+    pub fn reaches_asks(&self) -> bool {
         self.delegate().is_none() && !self.capped && self.ceiling.is_none()
+    }
+
+    /// Whether this is the person's own act: [`Self::reaches_asks`], and no program's call.
+    pub fn direct(&self) -> bool {
+        self.reaches_asks() && self.program.is_none()
     }
 
     /// Whether this is the person on their own device's daemon connection
@@ -402,7 +411,14 @@ impl BrokerActor {
     /// the only actor a host lets administer a workspace.
     #[must_use]
     pub fn direct_person(&self) -> Option<&str> {
-        self.direct()
+        self.direct().then(|| self.acts_as_person()).flatten()
+    }
+
+    /// The person this actor acts as, from their own device or through a program they said yes
+    /// to: whose events it changes and whose spend it is charged to.
+    #[must_use]
+    pub fn acts_as_person(&self) -> Option<&str> {
+        self.reaches_asks()
             .then(|| self.member_id().and_then(MemberId::person_id))
             .flatten()
     }
@@ -563,7 +579,7 @@ impl BrokerActor {
         now: u64,
     ) -> bool {
         self.answer_in(workspace, node, kind, now)
-            .admits(self.direct())
+            .admits(self.reaches_asks())
     }
 
     /// Whether this actor takes part in `workspace` at `now`: it may at

@@ -1204,6 +1204,7 @@ impl Caller {
                 asked: None,
                 system: false,
                 shortcut_grant: None,
+                program: None,
             };
         }
         KeptCaller {
@@ -1221,6 +1222,7 @@ impl Caller {
             asked: self.asked.clone(),
             system: self.system,
             shortcut_grant: self.shortcut_grant.clone(),
+            program: self.program.clone(),
         }
     }
 }
@@ -1251,6 +1253,9 @@ pub struct KeptCaller {
     /// as postcard, which names no fields, so one left out would leave its reader a field short.
     #[serde(default)]
     shortcut_grant: Option<Vec<tilo_action_policy::Rule>>,
+    /// The program its calls came from ([`Caller::handed_program`]): never the person's own act.
+    #[serde(default)]
+    program: Option<String>,
 }
 
 impl KeptCaller {
@@ -1305,9 +1310,7 @@ impl KeptCaller {
             // A kept call is asked again for what it was made for.
             consented: false,
             shortcut_grant,
-            // The ask it waits in names the program it came from
-            // ([`super::asked::AskedFacts::by`]).
-            program: None,
+            program: self.program,
         }
     }
 }

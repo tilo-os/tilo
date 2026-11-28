@@ -2272,6 +2272,55 @@ fn moment_ms(at: &str) -> u64 {
     u64::try_from(at.parse::<jiff::Timestamp>().unwrap().as_millisecond()).unwrap()
 }
 
+/// `event` renamed "Morning post" by a program `person` said yes to, through the events' own
+/// action: what the change answers.
+#[cfg(feature = "agents")]
+async fn renamed_by_program(
+    events: &crate::agents::events::WorkspaceEvents,
+    person: &str,
+    workspace: &str,
+    event: &serde_json::Value,
+) -> serde_json::Value {
+    use tilo_action_services::workspace_events;
+
+    let program = tilo_actions::remote::Caller::local_person(person.to_owned())
+        .in_workspace(workspace.to_owned())
+        .from_program("/usr/bin/mornings");
+    let change = tilo_actions::remote::InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation: tilo_actions::InvocationId::new(),
+        target: tilo_actions::remote::RemoteActionTarget {
+            provider: workspace_events::PROVIDER.into(),
+            address: tilo_actions::ActionAddress::new(
+                workspace_events::RESOURCE,
+                workspace_events::CHANGE,
+            ),
+        },
+        argument: tilo_actions::remote::InvokeArgument::Json(
+            json!({ "event": event, "name": "Morning post" })
+                .as_object()
+                .unwrap()
+                .clone(),
+        ),
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let changed = tilo_actions::remote::ActionProvider::invoke(events, &program, change).await;
+    let Some(Ok(tilo_actions::remote::InvocationReceipt {
+        status: tilo_actions::remote::ReceiptStatus::Completed { output },
+        ..
+    })) = changed
+    else {
+        panic!("a program the person said yes to changes their event: {changed:?}");
+    };
+    output.value.unwrap()
+}
+
 /// A person in Berlin asks their assistant for something every morning at 8. The assistant sets
 /// it up through the events' own action, naming no zone; the host that keeps it runs in UTC. It
 /// fires at 08:00 in Berlin, an hour apart in UTC across the night clocks go forward, and never
@@ -2340,6 +2389,10 @@ async fn an_agents_daily_event_fires_at_its_persons_eight_across_a_clock_change(
         json!(moment_ms("2027-03-27T07:00:00Z")),
         "its next time is 08:00 in Berlin: {set_up}"
     );
+
+    // A program the person said yes to changes their event, as they would.
+    let renamed = renamed_by_program(&events, &person, &workspace, &set_up["id"]).await;
+    assert_eq!(renamed["name"], "Morning post");
 
     let started = Arc::new(Started::default());
     let mut runner = Runner::new(

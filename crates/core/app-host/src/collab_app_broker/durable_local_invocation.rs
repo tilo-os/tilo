@@ -17,7 +17,7 @@ pub(super) fn authorize_action_in(
     // separately; this is the action's own grant.
     if !actor
         .action_answer_in(workspace, app, (resource_kind, resource, action), need, now)
-        .admits(actor.direct())
+        .admits(actor.reaches_asks())
     {
         return Err("caller no longer authorized for invocation".into());
     }

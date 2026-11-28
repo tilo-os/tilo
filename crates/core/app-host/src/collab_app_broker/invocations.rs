@@ -191,7 +191,7 @@ impl AppBrokerState {
                     .resource(record);
                 actor
                     .answer_in(workspace, &node, ActionKind::Read, now)
-                    .admits(actor.direct())
+                    .admits(actor.reaches_asks())
             }
             None => actor.reads_in(workspace, now),
         })

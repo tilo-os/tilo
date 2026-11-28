@@ -1210,7 +1210,7 @@ impl AppBrokerState {
     ) -> bool {
         actor
             .action_answer_in(workspace, app, target, &contract.need(), now)
-            .admits(actor.direct())
+            .admits(actor.reaches_asks())
     }
 
     /// Every live published surface, carrying its actions only where

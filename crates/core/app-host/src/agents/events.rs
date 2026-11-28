@@ -711,7 +711,7 @@ impl Asker {
             });
         }
         Some(Self {
-            person: actor.direct_person()?.to_owned(),
+            person: actor.acts_as_person()?.to_owned(),
             agent: None,
         })
     }

@@ -163,7 +163,7 @@ impl tilo_actions::remote::Admits for Transforms {
         let call = transform::bind_wire(&address.action, argument.as_deref(), &content)
             .map_err(|failure| failure.message)?;
         let person = actor
-            .direct_person()
+            .acts_as_person()
             .or_else(|| actor.acting_for())
             .and_then(|person| person_of(person).ok());
         let runtime = self.runtime.clone();

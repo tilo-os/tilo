@@ -322,6 +322,44 @@ tilo_test_env::scenario! {
         assert!(heard, "the app runs it");
     }
 
+    phase a_programs_call_on_a_rule_that_asks_first_waits_for_its_person;
+    // A program the person said yes to acts as them, and where their rule asks first its call
+    // waits for their answer, as an agent's does: it is never refused for not being them, and
+    // runs on their approve.
+    {
+        let owner = "a1".repeat(32);
+        let member = "b2".repeat(32);
+        let (state, owner_caller, mut app) = fixture_granting(Vec::new(), Vec::new(), |workspace| {
+            vec![tilo_action_policy::Grant::new(
+                "member-asks",
+                tilo_action_policy::Grantee::person(&member),
+                tilo_action_policy::TreePath::workspace(workspace),
+                tilo_action_types::KindSet::ALL,
+                tilo_action_policy::Answer::Ask,
+                tilo_action_policy::Grantee::person(&owner),
+            )]
+        });
+        let program = Caller::local_person(member)
+            .in_workspace(owner_caller.workspace().unwrap().to_owned())
+            .in_new_execution()
+            .from_program("/usr/bin/tool");
+        let invoke = request();
+        let waits = state.action_invoke(&program, None, None, &invoke).poll_ready();
+        assert!(
+            matches!(
+                waits,
+                PendingPoll::Ready(Err(ActionCallError::ConfirmationRequired { .. }))
+            ),
+            "the program's call waits for its person: {waits:?}"
+        );
+        assert!(app.try_recv().is_err(), "nothing runs while the person decides");
+        let ran = state
+            .action_invoke(&program, None, None, &asked_again(&invoke))
+            .poll_ready();
+        assert!(matches!(ran, PendingPoll::Ready(Ok(_))), "{ran:?}");
+        assert!(app.try_recv().is_ok(), "it runs on the person's approve");
+    }
+
     phase an_admitted_agent_acting_for_its_person_holds_only_its_own_grants;
     // An agent acting for the person who admitted it may do no more than the
     // workspace grants it: the owner's authority does not widen it, and it
