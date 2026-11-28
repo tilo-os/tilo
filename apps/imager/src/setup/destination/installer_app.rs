@@ -526,6 +526,8 @@ pub struct InstallerApp {
     storage_preflight_passed: bool,
     profile_completion: Option<ProfileCompletion>,
     internal_handoff: Option<crate::backend::destination::internal_handoff::Handoff>,
+    /// Why the disk this installer runs from no longer matches the staged installation.
+    staged_refusal: String,
     mailbox: Option<Mailbox>,
     power_probe: fn() -> Option<u8>,
     viewport_offset: Rc<Cell<(f32, f32)>>,
@@ -579,7 +581,10 @@ impl InstallerApp {
         self.internal_handoff = Some(handoff);
         if !self.bind_internal_handoff() {
             self.internal_handoff = None;
-            self.status = "Tilo Imager prepared an installation, but this disk no longer matches it. Installing onto the disk that holds this installer is unavailable; restart into your existing system and run Tilo Imager again.".to_string();
+            self.status = format!(
+                "Tilo Imager prepared an installation, but this disk no longer matches it: {}. Installing onto the disk that holds this installer is unavailable; restart into your existing system and run Tilo Imager again.",
+                self.staged_refusal
+            );
             return;
         }
         match profile {
@@ -605,8 +610,10 @@ impl InstallerApp {
         };
         let mut bound = Vec::new();
         for (index, disk) in self.disks.iter_mut().enumerate() {
-            if disk.apply_internal_handoff(&handoff).is_ok() {
-                bound.push(index);
+            match disk.apply_internal_handoff(&handoff) {
+                Ok(()) => bound.push(index),
+                Err(why) if disk.is_system => self.staged_refusal = format!("{}: {why}", disk.name),
+                Err(_) => {}
             }
         }
         if let [index] = bound.as_slice() {
@@ -700,6 +707,7 @@ impl InstallerApp {
             storage_preflight_passed: false,
             profile_completion: None,
             internal_handoff: None,
+            staged_refusal: "no installation is staged".into(),
             mailbox: None,
             power_probe: || None,
             viewport_offset: Rc::new(Cell::new((0.0, 0.0))),
@@ -747,10 +755,13 @@ impl InstallerApp {
         let disk = self
             .selected_disk_ref()
             .filter(|disk| self.internal_handoff.is_some() && disk.internal_plan.is_some())
-            .ok_or(
-                "The installer is not running from a staged installation this machine still \
-                 matches; restart into your existing system and stage it again",
-            )?;
+            .ok_or_else(|| {
+                format!(
+                    "The installer is not running from a staged installation this machine still \
+                     matches ({}); restart into your existing system and stage it again",
+                    self.staged_refusal
+                )
+            })?;
         // A serial or WWN is spelled by whatever read it: strip the prefixes
         // the kernel's identity links add before comparing.
         let same = |have: &str, want: &str| {

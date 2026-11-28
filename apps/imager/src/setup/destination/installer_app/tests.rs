@@ -975,7 +975,12 @@ tilo_test_env::scenario! {
             assert!(app.internal_host().is_none());
             assert_eq!(app.selected_disk, None);
             assert!(app.disks[0].blocks_install());
-            assert!(app.status.contains("no longer matches"));
+            // It says which disk differs, and how, rather than only that one does.
+            assert!(
+                app.status.contains("differs from the one Tilo Imager prepared"),
+                "{}",
+                app.status
+            );
             assert!(app.install_options().internal_handoff.is_empty());
             app.step = Step::Disk;
             let _ = build(&mut app);
