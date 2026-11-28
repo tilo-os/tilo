@@ -46,6 +46,12 @@
           "press": "Choose a folder"
         },
         {
+          "wait_for": "Choose"
+        },
+        {
+          "press": "Choose"
+        },
+        {
           "wait_for": "Choose folder"
         },
         {
