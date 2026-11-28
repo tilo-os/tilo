@@ -8334,7 +8334,6 @@ name = "lounge-apps"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/publish/lounge-apps.sh /target/publish/lounge/apps /target/tilolang-runtime /target/publish/lounge/fonts release"
 needs = ["tilolang-runtime", "lounge-fonts"]
-env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge/apps/**"]
 timeout_secs = 7200
@@ -8349,7 +8348,6 @@ name = "lounge-check-apps"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/publish/lounge-apps.sh /target/publish/lounge-check/apps /target/tilolang-runtime /target/publish/lounge/fonts lounge-check"
 needs = ["tilolang-runtime", "lounge-fonts"]
-env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge-check/apps/**"]
 timeout_secs = 7200

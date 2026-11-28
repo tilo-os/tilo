@@ -51,15 +51,22 @@ trap 'rm -f "$plan"' EXIT
 python3 tools/apps/app_release.py --collection default > "$plan"
 release=$(jq -er '[.catalog[].runtime] | unique | if length == 1 then .[0] else error("the apps name different runtimes") end | sub("^tilo-runtime/"; "")' < "$plan")
 
-# The launcher on a build of its own: its `dev-overrides` must not reach the
-# server. The tilolang command and the standard library compiler are the
+# The launcher on a build of its own where it has features: its `dev-overrides`
+# enables package-store's, which one build would unify into the server's
+# programs. The tilolang command and the standard library compiler are the
 # release's own build (dist/dev/nested-session-build.sh builds them the same
 # way), and the tilolang process beside the server is not a thin one.
-cargo build --locked --profile "$profile" -p launcher --bin tilo-launcher "${launcher_features[@]}"
-cargo build --locked --profile "$profile" -p install --bin tilo-install \
-  -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilolang-process --bin tilolang-process
-cargo build --locked --profile "$profile" -p tilolang-cli --bin tilolang \
-  -p tilolang --bin tilolang-std
+launcher_program=(-p launcher --bin tilo-launcher)
+if [ "${#launcher_features[@]}" -gt 0 ]; then
+  cargo build --locked --profile "$profile" "${launcher_program[@]}" "${launcher_features[@]}"
+  launcher_program=()
+fi
+# Everything else in one build: one graph, and every unit the job's width allows
+# compiled at once, where three builds in turn waited on each other.
+cargo build --locked --profile "$profile" "${launcher_program[@]}" \
+  -p install --bin tilo-install \
+  -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilolang-process --bin tilolang-process \
+  -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std
 built=$target/$profile
 
 rm -rf "$out"
