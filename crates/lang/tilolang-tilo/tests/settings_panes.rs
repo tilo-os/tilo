@@ -544,8 +544,29 @@ fn drawn_themes(tree: &tilolang_runtime::UiNode) -> Vec<Option<String>> {
 #[test]
 fn the_wallpapers_the_image_ships_are_offered_and_chosen_through_the_setting() {
     let (host, _) = settings();
+    shipped_pictures(&host);
+    invoke(&host, "open_pane", vec![Value::text("appearance")]);
+    let mut view = open_view(&host, "appearance_pane");
+    view.set_lazy_rows(false).expect("the pictures stand");
+    offered_pictures(&view);
+
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
+    let key = tile(&view, "Andromeda Galaxy").key.clone();
+    view.fire_answering(&host, &me(), &key, "activate")
+        .expect("the tile is chosen");
+    assert_eq!(
+        chosen_picture(&sent),
+        Some(Value::Opt(Some(Box::new(Value::text("andromeda"))))),
+        "the picture the person chose, as the optional the setting holds"
+    );
+}
+
+/// The pictures the image ships, as the session serves them: two catalogue entries, the first the
+/// one it ships.
+fn shipped_pictures(host: &Host) {
     wallpapers(
-        &host,
+        host,
         serde_json::json!({
             "picture": "",
             "shipped": "alps",
@@ -571,47 +592,48 @@ fn the_wallpapers_the_image_ships_are_offered_and_chosen_through_the_setting() {
             ],
         }),
     );
-    invoke(&host, "open_pane", vec![Value::text("appearance")]);
-    let mut view = open_view(&host, "appearance_pane");
-    view.set_lazy_rows(false).expect("the pictures stand");
-    // A tile's words are its title and the two lines under it.
-    let words_of = |node: &tilolang_runtime::UiNode| -> Vec<String> {
-        node.props
-            .values()
-            .flat_map(|value| match value {
-                Value::Text(text) => vec![text.clone()],
-                Value::List(items) => items
-                    .iter()
-                    .filter_map(|item| match item {
-                        Value::Text(text) => Some(text.clone()),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            })
-            .collect()
-    };
+}
+
+/// A tile's words: its title and the two lines under it.
+fn tile_words(node: &tilolang_runtime::UiNode) -> Vec<String> {
+    node.props
+        .values()
+        .flat_map(|value| match value {
+            Value::Text(text) => vec![text.clone()],
+            Value::List(items) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::Text(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// The pictures are a grid of tiles, each crediting its maker and licence, with the one the image
+/// ships chosen while the person has chosen none.
+fn offered_pictures(view: &ViewInstance) {
     for words in ["Andromeda Galaxy", "Brody Wesner", "CC0-1.0"] {
         assert!(
-            words_of(tile(&view, "Andromeda Galaxy")).contains(&words.to_owned()),
+            tile_words(tile(view, "Andromeda Galaxy")).contains(&words.to_owned()),
             "{words} shows on its tile"
         );
     }
-    // The picture the image ships is chosen while the person has chosen none.
     assert!(
-        chosen(tile(&view, "The Alps from Grenoble")),
+        chosen(tile(view, "The Alps from Grenoble")),
         "the shipped picture is the one in use"
     );
     assert!(
-        !chosen(tile(&view, "Andromeda Galaxy")),
+        !chosen(tile(view, "Andromeda Galaxy")),
         "a picture the person has not chosen is not the one in use"
     );
+}
 
-    let sent = Rc::new(RefCell::new(Vec::new()));
-    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
-    let key = tile(&view, "Andromeda Galaxy").key.clone();
-    view.fire_answering(&host, &me(), &key, "activate")
-        .expect("the tile is chosen");
+/// What the last chosen picture asked the appearance section's own `set-wallpaper` for, as the
+/// optional the setting holds.
+fn chosen_picture(sent: &RefCell<Vec<Invocation>>) -> Option<Value> {
     let sent = sent.borrow();
     let [
         Invocation::Action {
@@ -635,15 +657,9 @@ fn the_wallpapers_the_image_ships_are_offered_and_chosen_through_the_setting() {
         Some("settings/appearance"),
         "the setting the picture is chosen on"
     );
-    let value = args
-        .iter()
+    args.iter()
         .find(|(named, _)| named == "value")
-        .map(|(_, value)| value.clone());
-    assert_eq!(
-        value,
-        Some(Value::Opt(Some(Box::new(Value::text("andromeda"))))),
-        "the picture the person chose, as the optional the setting holds"
-    );
+        .map(|(_, value)| value.clone())
 }
 
 /// The pane previews the theme each mode shows, beside the one in use, and an edit to which theme
