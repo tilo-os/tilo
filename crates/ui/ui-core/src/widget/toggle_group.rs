@@ -21,7 +21,7 @@ use crate::color_compat::ColorCompat;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
-use tilo_ui_base::tokens::colors::ON_FILL_MIN_CONTRAST;
+use tilo_ui_base::tokens::colors::{NON_TEXT_MIN_CONTRAST, ON_FILL_MIN_CONTRAST};
 use tilo_ui_base::{chrome::SelectionState, chrome::SelectionTier, chrome::selection_tier_on};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 #[path = "toggle_group_component.rs"]
@@ -1195,12 +1195,24 @@ fn segment_tier(
     state: SelectionState,
 ) -> tilo_ui_base::chrome::SelectionTier {
     let ground = segment_ground(theme, style);
-    let palette = &theme.tokens.colors.palette;
+    let colors = &theme.tokens.colors;
     match style {
-        SegmentedStyle::Segmented if !palette.dark && !palette.high_contrast && state.active => {
+        // The chosen pill is the control's state, so it is found against its track by its
+        // boundary (3:1, WCAG 1.4.11) while its fill stays one light step off the track. The
+        // boundary is a step in lightness, so it shows where colour does not: in greyscale and
+        // on an icon-only strip, which has no bold label to tell its choice.
+        SegmentedStyle::Segmented if state.active => {
+            let tier = tilo_ui_base::chrome::selector_tier(theme, state, ground);
             SelectionTier {
-                fill: theme.tokens.colors.surfaces.overlay,
-                ..tilo_ui_base::chrome::selector_tier(theme, state, ground)
+                fill: if colors.palette.dark || colors.palette.high_contrast {
+                    tier.fill
+                } else {
+                    colors.surfaces.overlay
+                },
+                // The track's own colour stepped out only as far as the floor, so the boundary
+                // stays a quiet line rather than taking a label's ink.
+                border: Some(colors.ink_on(ground, ground, NON_TEXT_MIN_CONTRAST)),
+                ..tier
             }
         }
         SegmentedStyle::Segmented | SegmentedStyle::Tabs => {

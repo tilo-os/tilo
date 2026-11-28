@@ -122,3 +122,39 @@ fn icon_segments_are_named_and_square() {
     let node = g.accessibility().expect("semantics");
     assert_eq!(node.children[1].name.as_deref(), Some("Grid"));
 }
+
+/// The chosen segment is found by its boundary against the track (3:1, WCAG 1.4.11), in one
+/// choice and many, while its fill stays a light step off the track. The ratio is one of
+/// lightness, so the choice shows in greyscale and on a strip of icons with no bold label.
+#[test]
+fn the_chosen_pill_is_bounded_against_its_track_in_every_theme() {
+    use tilo_ui_base::a11y::contrast_ratio;
+    let mut failures = Vec::new();
+    for theme in tilo_ui_base::theme::ALL_PRESETS_FOR_TEST
+        .iter()
+        .map(|theme| theme())
+    {
+        let track = segment_ground(&theme, SegmentedStyle::Segmented);
+        let tier = segment_tier(
+            &theme,
+            SegmentedStyle::Segmented,
+            SelectionState::active(true),
+        );
+        let edge = tier.border.expect("the chosen pill draws its boundary");
+        let ratio = contrast_ratio(edge, track);
+        if ratio < NON_TEXT_MIN_CONTRAST {
+            failures.push(format!(
+                "{}: boundary {ratio:.2}:1 on its track",
+                theme.name
+            ));
+        }
+        let rest = segment_tier(&theme, SegmentedStyle::Segmented, SelectionState::default());
+        if rest.border.is_some() {
+            failures.push(format!(
+                "{}: an unchosen segment draws a boundary",
+                theme.name
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
