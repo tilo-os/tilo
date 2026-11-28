@@ -21,6 +21,8 @@ use tilo_resource_store::{Stamp, Store};
 use serde_json::json;
 use tilo_action_policy::roles::governance;
 use tilo_actions::remote::ActionCallError;
+use tilo_lock::MutexRecover as _;
+use tilo_server_protocol::WorkspaceId;
 
 use super::actions::{
     Args, GovernanceCall, IF_ABSENT, PIN_APP, UNDO_APPS, UNINSTALL_APP, UNPIN_APP,
@@ -29,6 +31,20 @@ use super::authority::WorkspaceOp;
 use super::collaboration::request_digest;
 use super::{HostedWorkspace, Workspaces, system_time};
 use tilo_peer_state::signed_actions::named_app;
+
+/// A root this device confirmed, by the release of the app it is the root of: what
+/// [`Workspaces::root_installed_apps`] remembers so each release is checked once.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct RootedRelease {
+    /// The workspace the root is of.
+    workspace: String,
+    /// The app whose root it is.
+    app: String,
+    /// The version the workspace runs and that version's package: a newer package's root types
+    /// are the newer package's to make.
+    version: String,
+    package: String,
+}
 
 impl HostedWorkspace {
     /// Read the apps the workspace runs from its store into its replica, and decide again every
@@ -204,7 +220,7 @@ impl Workspaces {
             .map_err(|e| refused(&e))?;
         self.tell_apps_written(&*state.lock().await);
         if installs_a_version {
-            self.root_installed(workspace, &app).await;
+            let _ = self.root_installed(workspace, &app).await;
         }
         let running = state.lock().await.peer().governance().app_version(&app);
         Ok(json!({ "generation": done.generation, "running": running, "invocation": invocation }))
@@ -212,14 +228,69 @@ impl Workspaces {
 
     /// Make the root of `app`, installed in `workspace`: the app's actions on its whole are
     /// offered from the install on, before anyone opened it. An app this build carries no package
-    /// of is rooted where a window of it opens.
-    pub(super) async fn root_installed(&self, workspace: &str, app: &str) {
-        if self
+    /// of is rooted where a window of it opens. Whether this build made the root: `false` for an
+    /// app it carries no package of, which is rooted where a window of it opens, and for one it
+    /// could not make.
+    pub(super) async fn root_installed(&self, workspace: &str, app: &str) -> bool {
+        if !self
             .tilolang()
             .is_some_and(|tilolang| tilolang.records.built_in(app))
-            && let Err(error) = self.root_app(workspace, app, None).await
         {
+            return false;
+        }
+        if let Err(error) = self.root_app(workspace, app, None).await {
             tracing::warn!(%workspace, app, %error, "an installed app's root is not made");
+            return false;
+        }
+        true
+    }
+
+    /// Make the root of each app `workspace` runs that has none, as installing the app makes one.
+    /// Reading the workspace's app list does this on the device that keeps it, so a workspace
+    /// whose apps were installed before a build made a root at their install has each root made
+    /// the next time that device reads what it runs: the app's actions on its whole (Clocks'
+    /// `add_world_clock`, Contacts' `new_contact`) are offered to an agent or a call again,
+    /// though no window of the app was opened.
+    ///
+    /// A device that does not keep `workspace` makes nothing: two devices making one root before
+    /// they sync would add what the app's first setup adds twice. Each release of an app is
+    /// confirmed once on this device, so the record is not opened again on every read.
+    pub async fn root_installed_apps(&self, workspace: &str) {
+        let Some(workspace_id) = WorkspaceId::parse(workspace) else {
+            return;
+        };
+        if !self.hosts_here(workspace_id).await {
+            return;
+        }
+        let Ok(versions) = self.app_versions(workspace).await else {
+            return;
+        };
+        for installed in versions {
+            let release = installed.release;
+            // An app the workspace names but runs no version of has nothing to root yet.
+            if release.pending.is_some() {
+                continue;
+            }
+            let release_rooted = RootedRelease {
+                workspace: workspace.to_owned(),
+                app: release.app.clone(),
+                version: release.version,
+                package: release.package,
+            };
+            if self
+                .inner
+                .roots_confirmed
+                .lock_recover()
+                .contains(&release_rooted)
+            {
+                continue;
+            }
+            if self.root_installed(workspace, &release_rooted.app).await {
+                self.inner
+                    .roots_confirmed
+                    .lock_recover()
+                    .insert(release_rooted);
+            }
         }
     }
 

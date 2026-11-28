@@ -1,12 +1,49 @@
 //! A built-in app's root, made on a device that writes its record with no window of the app
-//! open: the language runtime the daemon links makes it, through the package the build carries.
+//! open: the language runtime the daemon links makes it, through the package the build carries,
+//! and only on the device that keeps the workspace.
+
+use std::sync::Arc;
 
 use collab_types::store::{Cell, Resource, Value, wire::Command};
+use ed25519_dalek::SigningKey;
 use tilo_actions::MemberId;
 use tilo_actions::remote::CatalogueQuery;
 use tilo_resource_store::Stamp;
+use tilo_user_identity::DeviceCapabilities;
 use tilo_workspace_service::workspaces::fixtures::declare_app;
 use tilolang_workspace::records::{built_in, member, with_tl_record};
+
+/// Discussion: a built-in app a founding does not root, so a workspace founded here runs it with
+/// no first record once it is installed, as an older workspace's apps have none.
+const DISCUSSION: &str = "so.tilo.lang.discussion";
+
+/// Discussion's first action, `comment`, which its record offers on its root: the app also offers a
+/// `comment` of its own, so what only a root offers is the action on a resource named for one.
+const FIRST_ACTION: &str = "comment";
+
+/// Whether `workspaces`, a device's copy of `workspace`, offers Discussion's first action on its
+/// root: what a record with a root offers and one without does not.
+fn offered(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    person: &str,
+) -> bool {
+    let root = format!("tl:{DISCUSSION}:root-");
+    workspaces
+        .record_rows(
+            workspace,
+            &super::record_route(workspace, DISCUSSION),
+            person,
+        )
+        .is_some_and(|rows| {
+            rows.iter()
+                .filter_map(|row| row.action.as_ref())
+                .any(|action| {
+                    action.address.action == FIRST_ACTION
+                        && action.address.resource.starts_with(&root)
+                })
+        })
+}
 
 /// Tasks, the built-in app whose record this test roots.
 const APP: &str = "so.tilo.tasks";
@@ -118,4 +155,122 @@ async fn a_built_in_apps_root_is_made_where_the_workspace_runs_the_app() {
         "the record reads back once its root is made"
     );
     device.shutdown().await;
+}
+
+/// A device that holds a workspace as one that serves it makes none of its apps' roots as it
+/// reads the app list, though its copy runs the app: two devices making one root before they
+/// sync would add what the app's first setup adds twice. The device that keeps the workspace
+/// makes it, and the app's action on its whole is offered there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_does_not_keep_a_workspace_makes_none_of_its_apps_roots() {
+    use tilo_workspace_service::workspaces::PreAdmitRequest;
+    use tilo_workspace_service::workspaces::fixtures::{
+        TestGroupKeys, device_cert, hosting_device_with, install_app, invitation_text,
+        signed_pre_admission, test_host_holding_mounting, test_host_holding_mounting_as_member,
+    };
+
+    // The workspace is founded with no app this device's cache holds, and none a registry
+    // offers: the two apps come in below, as a workspace that ran no default app has them.
+    let apps = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.remove("TILO_APPS_SYSTEM_DIR")
+        .set("TILO_APPS_DATA_DIR", apps.path())
+        .set("TILO_STORE_CONFIG_DIR", config.path())
+        .set("TILO_WORKSPACE_REGISTRIES", r#"{"registries": []}"#);
+    let owner_dir = tempfile::tempdir().unwrap();
+    let member_dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(TestGroupKeys::default());
+    let (owner_key, owner_cert) = hosting_device_with(DeviceCapabilities::member());
+    let owner = test_host_holding_mounting(
+        owner_dir.path(),
+        &owner_key,
+        &owner_cert,
+        Arc::clone(&keys),
+        tilolang_workspace::host(),
+    )
+    .await;
+    let workspace = owner
+        .workspaces()
+        .create("Discussion")
+        .await
+        .unwrap()
+        .workspace;
+    let person = hex::encode(owner_cert.user_public_key);
+    // Installed as the workspace's install action records it, with no root.
+    install_app(owner.workspaces(), &workspace, DISCUSSION)
+        .await
+        .expect("the workspace runs the app");
+    assert!(
+        !offered(owner.workspaces(), &workspace, &person),
+        "{DISCUSSION} offers no action on its whole without a root"
+    );
+    // A second device of the person's joins: it takes part in the workspace without keeping it.
+    let (member_key, member_cert) = device_cert(
+        &SigningKey::from_bytes(&[41; 32]),
+        "member",
+        DeviceCapabilities::member(),
+    );
+    let invite = owner
+        .workspaces()
+        .pre_admit(
+            &owner_cert,
+            PreAdmitRequest {
+                request_id: [41; 32],
+                grant: signed_pre_admission(&workspace, b"record-reader"),
+                recipient_user_public_key: Some(member_cert.user_public_key),
+                inviter_name: None,
+            },
+        )
+        .await
+        .unwrap();
+    let member = test_host_holding_mounting_as_member(
+        member_dir.path(),
+        &member_key,
+        &member_cert,
+        keys,
+        tilolang_workspace::host(),
+    )
+    .await;
+    member
+        .workspaces()
+        .join_member(&invitation_text(&invite.signed_invitation))
+        .await
+        .expect("the second device joins the workspace");
+    // Its copy runs the app, so what keeps it from making a root is that it does not keep the
+    // workspace, not that it cannot read the app.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let runs = member
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .is_ok_and(|versions| {
+                versions
+                    .iter()
+                    .any(|installed| installed.release.app == DISCUSSION)
+            });
+        if runs {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the joining device never read that it runs {DISCUSSION}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // Reading the app list on the device that does not keep the workspace makes nothing.
+    member.workspaces().root_installed_apps(&workspace).await;
+    assert!(
+        !offered(member.workspaces(), &workspace, &person),
+        "a device that does not keep the workspace made {DISCUSSION}'s root"
+    );
+    // The device that keeps the workspace makes it as it reads the same list.
+    owner.workspaces().root_installed_apps(&workspace).await;
+    assert!(
+        offered(owner.workspaces(), &workspace, &person),
+        "the device that keeps the workspace made {DISCUSSION}'s root"
+    );
+    member.shutdown().await;
+    owner.shutdown().await;
 }

@@ -7,6 +7,10 @@ use serde_json::json;
 
 use std::time::Duration;
 
+use tilo_actions::ActionAddress;
+use tilo_actions::remote::RemoteActionTarget;
+use tilo_workspace_service::workspaces::fixtures::install_app;
+
 use crate::language::files_support::person_files;
 use crate::language::host;
 
@@ -29,6 +33,37 @@ const ROOTED: &[&str] = &[
     "so.tilo.clocks",
     "so.tilo.contacts",
 ];
+
+/// Clocks and Contacts: the two apps whose whole an agent's first action reaches, refused while
+/// the record has no root (`add_world_clock`, `new_contact`).
+const CLOCKS: &str = "so.tilo.clocks";
+const CONTACTS: &str = "so.tilo.contacts";
+
+/// The action `app` offers on its whole, with the arguments it takes.
+fn first_action(app: &str) -> (&'static str, serde_json::Value) {
+    match app {
+        CLOCKS => (
+            "add_world_clock",
+            json!({"city": "Kyiv", "zone": "Europe/Kyiv"}),
+        ),
+        CONTACTS => ("new_contact", json!({"name": "Ada Lovelace"})),
+        other => panic!("{other} offers no first action here"),
+    }
+}
+
+/// The address `app` offers its first action at on the person's own dispatch now, or `None` while
+/// the record has no root to offer it on.
+async fn first_offered(host: &host::Host, app: &str) -> Option<ActionAddress> {
+    let (action, _) = first_action(app);
+    host::listed(host, app)
+        .await
+        .ok()?
+        .rows
+        .into_iter()
+        .filter_map(|row| row.action)
+        .map(|offered| offered.address)
+        .find(|address| address.action == action)
+}
 
 #[test]
 fn a_founded_workspace_takes_the_first_write_of_each_installed_default_app() {
@@ -184,5 +219,59 @@ fn an_app_started_as_its_own_process_makes_its_root() {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         panic!("Terminal's root never stood in the workspace: {read:?}");
+    });
+}
+
+/// A workspace that runs Clocks and Contacts with no first record of either, as one whose apps
+/// were installed before a build made a root at their install has it: the device that keeps it
+/// makes each root when it reads the workspace's app list, so an agent's or a call's first action
+/// in either app runs again without anyone opening a window of it.
+#[test]
+fn a_workspace_whose_apps_have_no_root_heals_as_the_keeping_device_reads_its_app_list() {
+    host::run_deciding(&[], |host| async move {
+        let workspace = host.workspace().to_owned();
+        {
+            let daemon = host.daemon();
+            let workspaces = daemon.workspaces();
+            // Both apps are installed as the workspace's install action records them, with no
+            // root: what a workspace founded before roots were made at install holds.
+            for app in [CLOCKS, CONTACTS] {
+                install_app(workspaces, &workspace, app)
+                    .await
+                    .expect("the workspace runs the app");
+            }
+            for app in [CLOCKS, CONTACTS] {
+                assert!(
+                    first_offered(&host, app).await.is_none(),
+                    "{app} offers no action on its whole without a root"
+                );
+            }
+        }
+        // The device that keeps the workspace reads its app list, as its start does.
+        host.restart().await;
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        for app in [CLOCKS, CONTACTS] {
+            while first_offered(&host, app).await.is_none() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{app}'s root was never made as the app list was read"
+                );
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+        // The first action in each app runs through the person's own dispatch: what an agent or
+        // the API asks, on a root nobody opened a window of the app to make.
+        for app in [CLOCKS, CONTACTS] {
+            let address = first_offered(&host, app)
+                .await
+                .expect("the app offers its first action");
+            let target = RemoteActionTarget {
+                provider: app.to_owned(),
+                address,
+            };
+            host::output(&host, target, first_action(app).1)
+                .await
+                .unwrap_or_else(|error| panic!("{app}'s first action did not run: {error:?}"));
+        }
     });
 }

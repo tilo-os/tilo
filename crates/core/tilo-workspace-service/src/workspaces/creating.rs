@@ -272,7 +272,7 @@ impl super::Workspaces {
         self.bring_apps_over(&summary.workspace).await?;
         // Each default app has its root from the founding on, as installing it makes one.
         for release in &defaults {
-            self.root_installed(&summary.workspace, &release.app).await;
+            let _ = self.root_installed(&summary.workspace, &release.app).await;
         }
         self.keep_reading(&workspace).await;
         tracing::info!(workspace = %summary.workspace, workspace_id = %summary.workspace_id, "hosted workspace created");
