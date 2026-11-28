@@ -876,6 +876,9 @@ pub enum ChromeEffect {
         /// Only the changes to the tree item at this path: one file's history.
         #[param("Show only this file or folder's changes")]
         path: Option<String>,
+        /// One change, selected as the view opens: its history's own id, as a row names it.
+        #[param("Open this change")]
+        entry: Option<String>,
     },
 
     /// Close the workspace's history
@@ -1208,7 +1211,13 @@ pub enum Admitted {
     History(RouteIds, HistoryDirection),
     /// Open the workspace's history at a view, showing only what the named person did when one is
     /// named, and only one tree item's changes when a path is.
-    Activity(WorkspaceId, ActivityView, Option<String>, Option<String>),
+    Activity(
+        WorkspaceId,
+        ActivityView,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ),
     CloseActivity(WorkspaceId),
     /// Open or close the notification centre.
     NotificationCenter(bool),
@@ -1382,11 +1391,12 @@ fn admit_activity(
     view: ActivityView,
     author: Option<String>,
     path: Option<String>,
+    entry: Option<String>,
     capabilities: &Capabilities,
 ) -> Result<Admitted, String> {
     match view.unavailable(capabilities) {
         Some(reason) => Err(reason.into()),
-        None => Ok(Admitted::Activity(workspace, view, author, path)),
+        None => Ok(Admitted::Activity(workspace, view, author, path, entry)),
     }
 }
 
@@ -1583,11 +1593,13 @@ fn admit_chrome(
             view,
             author,
             path,
+            entry,
         } => admit_activity(
             active_workspace(tree, w)?,
             *view,
             author.clone(),
             path.clone(),
+            entry.clone(),
             capabilities,
         ),
         ChromeEffect::CloseActivity { workspace: w } => {
@@ -2597,6 +2609,7 @@ mod tests {
                 Ok(Admitted::Activity(
                     WorkspaceId::from_u128(u128::MAX),
                     view,
+                    None,
                     None,
                     None
                 ))

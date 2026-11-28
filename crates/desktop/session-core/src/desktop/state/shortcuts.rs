@@ -162,6 +162,7 @@ impl DesktopHandle {
                         view,
                         author: None,
                         path: None,
+                        entry: None,
                     });
                 }
             }

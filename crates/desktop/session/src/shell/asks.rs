@@ -272,6 +272,7 @@ impl Shared {
                         view: tilo_session_core::desktop::navigation::ActivityView::CatchUp,
                         author: None,
                         path: None,
+                        entry: None,
                     })
                 {
                     tracing::warn!(%error, "the workspace's history did not open");

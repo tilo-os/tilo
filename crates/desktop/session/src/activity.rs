@@ -1718,6 +1718,7 @@ mod tests {
                     view: ActivityView::Explore,
                     author: None,
                     path: None,
+                    entry: None,
                 })
                 .expect("the history is admitted");
             self.frame();
