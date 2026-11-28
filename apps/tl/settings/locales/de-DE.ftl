@@ -2241,6 +2241,7 @@ d-w6qsucia = Kontrast jetzt prüfen
 d-w6qsucia-theme = Thema
 
 d-laci57k4 = Permissions pane
+    .w-given-by = Erteilt von { $granted_by }
     .w-this-device = Dieses Gerät
     .w-these-permissions-belong-to-this-device = Diese Berechtigungen gehören zu diesem Gerät. Sie ändern nicht, was ein anderer Arbeitsbereich erlaubt.
     .w-this-device-s-privacy-can-t = Die Privatsphäre dieses Geräts ist hier nicht lesbar; diese Angaben sind unbekannt und nicht etwa ungenutzt.
@@ -2646,9 +2647,6 @@ d-m7zme2k3 = Geltungswörter
     .w-until = bis { $moment_text }
     .w-until-it-lapses = bis es abläuft
 
-d-c7nx7kj5 = Erteilungswörter
-    .w-given-by = { $allows }, { $expiry }, erteilt von { $granted_by }
-
 d-vjrdgx4p = Bereichstitel
     .w-network = Netzwerk
     .w-bluetooth = Bluetooth
@@ -2924,6 +2922,7 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-keep-it = Behalten
     .w-delete-it-everywhere = Überall löschen
     .w-it-is-yours-alone-and-on = Er gehört dir allein und liegt nur auf diesem Gerät, also löscht Löschen hier ihn überall. Was er hält, geht mit.
+    .w-given-by = Erteilt von { $granted_by }
     .w-people = Personen
     .w-their-role-says-what-they-may = Ihre Rolle sagt, was sie hier tun dürfen. Der Arbeitsbereich gehört dem Eigentümer; seine Rolle ist eine Tatsache, keine Wahl.
     .w-their-role-says-what-they-may-2 = Ihre Rolle sagt, was sie hier tun dürfen. Sie zu ändern gehört dem, der diesen Arbeitsbereich verwaltet.

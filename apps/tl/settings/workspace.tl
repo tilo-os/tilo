@@ -354,9 +354,13 @@ view workspace_pane(s: Settings) {
             )
         }
         for grant in shown {
-            ui.ListRow(grant.holder, secondary: grant_words(grant), icon: .shield) {
+            ui.ListRow(grant.holder, secondary: grant.allows, icon: .shield) {
                 trailing: {
                     row(gap: .tight, align: .center, wrap: true) {
+                        ui.Text(grant.expiry, role: .caption, secondary: true)
+                        if grant.granted_by != "" {
+                            ui.Text("Given by {grant.granted_by}", role: .caption, secondary: true)
+                        }
                         ui.Chip(grant.section, tone: .neutral)
                         if grant.can_revoke {
                             ui.Button("Take it back", icon: .x, role: .destructive, size: .small) {

@@ -211,7 +211,7 @@ fn permissions_and_default_apps_change_through_the_workspaces_verbs() {
     let sent = Sent::new();
     host.runtime().set_invoker(sent.clone());
     let shown = texts(&view);
-    for words in ["Permissions", "given by Bo", "Files"] {
+    for words in ["Permissions", "Given by Bo", "Files"] {
         assert!(
             shown.iter().any(|text| text.contains(words)),
             "{words} shows under Permissions: {shown:?}"

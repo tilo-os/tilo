@@ -185,9 +185,19 @@ view permissions_pane() {
                 role: .label,
             )
             for grant in granted_in.grants {
-                ui.ListRow(grant.holder, secondary: grant_words(grant), icon: .shield) {
+                ui.ListRow(grant.holder, secondary: grant.allows, icon: .shield) {
                     trailing: {
-                        ui.Chip(grant.section, tone: .neutral)
+                        row(gap: .tight, align: .center, wrap: true) {
+                            ui.Text(grant.expiry, role: .caption, secondary: true)
+                            if grant.granted_by != "" {
+                                ui.Text(
+                                    "Given by {grant.granted_by}",
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                            }
+                            ui.Chip(grant.section, tone: .neutral)
+                        }
                     }
                 }
             }
@@ -282,15 +292,6 @@ fn standing_words(answered: device.Answer) -> Text {
 /// The instant a count of Unix seconds names, as a clock reads it.
 fn moment_text(at: Int) -> Text {
     (Time("1970-01-01T00:00:00Z") + Duration(at)).clock()
-}
-
-/// One grant a workspace gave, said with what it allows and how long it lasts.
-fn grant_words(grant: workspace.AccessEntry) -> Text {
-    if grant.granted_by == "" {
-        "{grant.allows} · {grant.expiry}"
-    } else {
-        "{grant.allows}, {grant.expiry}, given by {grant.granted_by}"
-    }
 }
 
 /// What an application of the saved secrets keeps and how often it used them.
