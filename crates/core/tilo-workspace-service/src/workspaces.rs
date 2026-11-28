@@ -1094,7 +1094,8 @@ pub enum OwnReaders {
 }
 
 /// Starts an app (its id) with no window on a record of a workspace (`app`, `workspace`,
-/// `record`), answering once its process holds the record or why it could not start.
+/// `record`), answering why should it end before it took a call. A start that runs may answer
+/// `Ok` or nothing at all: whoever waits on the record looks for the process that holds it.
 pub type AppStarts = Arc<
     dyn Fn(
             &str,

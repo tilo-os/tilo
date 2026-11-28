@@ -18,6 +18,11 @@ pub(crate) struct RecordAction<'a> {
     pub arguments: serde_json::Map<String, serde_json::Value>,
 }
 
+/// How long the app has to take the call and answer it.
+const APP_ACTION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How often a call the app took is looked at again.
+const APP_ACTION_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
 impl Workspaces {
     /// Whether this host administers `workspace`'s applications: of the devices
     /// keeping it, the one its governance names to make the compacted base,
@@ -56,11 +61,6 @@ impl Workspaces {
     ) -> Result<tilo_actions::ActionOutput, tilo_actions::remote::ActionCallError> {
         use tilo_actions::remote::{ActionCallError, InvokeArgument, InvokeRequest, ReceiptStatus};
 
-        /// How long the app has to take the call and answer it.
-        const APP_ACTION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-        /// How often a call the app took is looked at again.
-        const APP_ACTION_POLL: std::time::Duration = std::time::Duration::from_millis(20);
-
         let RecordAction {
             app,
             record,
@@ -90,32 +90,13 @@ impl Workspaces {
         };
         let invocation = request.invocation;
         let providers = self.providers();
-        let answer = if let Some(answer) = providers.invoke(caller, request.clone()) {
-            answer
-        } else {
-            // No process holds the record: its app starts with no window on it, and takes the
-            // call once it does.
-            let starts = self.app_starts().ok_or_else(|| ActionCallError::Refused {
-                reason: format!("no app process runs {app}'s {record} here"),
-            })?;
-            starts(app, workspace, record).await.map_err(|reason| {
-                ActionCallError::Unavailable {
-                    reason: format!("{app} did not start for {record}: {reason}"),
-                }
-            })?;
-            let deadline = tilo_clock::now()
-                .checked_add(APP_ACTION_WAIT)
-                .unwrap_or_else(tilo_clock::now);
-            loop {
-                if let Some(answer) = providers.invoke(caller, request.clone()) {
-                    break answer;
-                }
-                if tilo_clock::now() >= deadline {
-                    return Err(ActionCallError::Unavailable {
-                        reason: format!("{app} started and never took the call on {record}"),
-                    });
-                }
-                tokio::time::sleep(APP_ACTION_POLL).await;
+        let answer = match providers.invoke(caller, request.clone()) {
+            Some(answer) => answer,
+            None => {
+                self.taken_once_started((app, workspace, record), || {
+                    providers.invoke(caller, request.clone())
+                })
+                .await?
             }
         };
         let receipt = tokio::task::spawn_blocking(move || answer.wait_timeout(APP_ACTION_WAIT))
@@ -158,6 +139,49 @@ impl Workspaces {
             ReceiptStatus::Cancelled { message } => Err(ActionCallError::Refused {
                 reason: message.unwrap_or_else(|| "the app cancelled the call".into()),
             }),
+        }
+    }
+
+    /// Start `app` with no window on `record` of `workspace`, where no process holds the record,
+    /// and answer what `taken` answers once the app took the call. The call is looked for while
+    /// the app starts: a tilolang app's start answers only should it end first, so it is no sign
+    /// the call can be taken.
+    async fn taken_once_started<T>(
+        &self,
+        (app, workspace, record): (&str, &str, &str),
+        mut taken: impl FnMut() -> Option<T>,
+    ) -> Result<T, tilo_actions::remote::ActionCallError> {
+        use tilo_actions::remote::ActionCallError;
+
+        let starts = self.app_starts().ok_or_else(|| ActionCallError::Refused {
+            reason: format!("no app process runs {app}'s {record} here"),
+        })?;
+        let mut starting = Some(starts(app, workspace, record));
+        let deadline = tilo_clock::now()
+            .checked_add(APP_ACTION_WAIT)
+            .unwrap_or_else(tilo_clock::now);
+        loop {
+            if let Some(answer) = taken() {
+                return Ok(answer);
+            }
+            if tilo_clock::now() >= deadline {
+                return Err(ActionCallError::Unavailable {
+                    reason: format!("{app} started and never took the call on {record}"),
+                });
+            }
+            let poll = tokio::time::sleep(APP_ACTION_POLL);
+            match starting.as_mut() {
+                Some(start) => tokio::select! {
+                    started = start => {
+                        starting = None;
+                        started.map_err(|reason| ActionCallError::Unavailable {
+                            reason: format!("{app} did not start for {record}: {reason}"),
+                        })?;
+                    }
+                    () = poll => {}
+                },
+                None => poll.await,
+            }
         }
     }
 }
