@@ -49,6 +49,8 @@ mod menus;
 #[path = "hosted/availability.rs"]
 mod availability;
 
+#[path = "hosted/blank.rs"]
+mod blank;
 #[path = "hosted/packages.rs"]
 mod packages;
 #[path = "hosted/place_switch.rs"]

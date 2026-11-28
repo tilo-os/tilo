@@ -596,7 +596,15 @@ fn page_once_from(node: &UiNode, inside: bool, rows: bool) -> UiNode {
 
 /// How a child is sized in its container: `fill`, `min:`, `max:` bound its inline size.
 pub(crate) fn fit_of(node: &UiNode) -> Fit {
-    let mut fit = fill_weight(node).map_or_else(Fit::hug, Fit::fill);
+    // A list that is its column's scroller fills that column: its rows are as wide as it is, so
+    // it has no width of its own to hug beside another control in a row.
+    let in_column = tilo_render_protocol::patch::is_virtual_list(&node.kind)
+        && !matches!(node.props.get("in_column"), Some(Value::Bool(false)));
+    let mut fit = match fill_weight(node) {
+        Some(weight) => Fit::fill(weight),
+        None if in_column => Fit::fill(1.0),
+        None => Fit::hug(),
+    };
     // A grid's `min` is its columns' least width, not its own: it takes the width it is given and
     // holds as many such columns as fit, one where none does.
     if node.kind != "grid" {
