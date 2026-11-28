@@ -148,6 +148,7 @@ fn a_document_read_over_its_last_read_reads_as_its_whole_history_does() {
                 dev: false,
                 pinned: false,
                 payload: crate::workspace_membership::AppPayload::Tapp,
+                pending: None,
             },
             installed_by: hex::encode(f.owner.verifying_key().to_bytes()),
             installed_at_ns: 1,

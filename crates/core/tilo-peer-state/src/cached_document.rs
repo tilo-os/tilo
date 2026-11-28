@@ -1190,6 +1190,7 @@ mod tests {
                     dev: true,
                     pinned: false,
                     payload: crate::workspace_membership::AppPayload::Tapp,
+                    pending: None,
                 },
                 installed_by: hex::encode([1; 32]),
                 installed_at_ns: 0,
