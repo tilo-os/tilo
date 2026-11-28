@@ -271,6 +271,7 @@ ActionRequest = "accesskit::ActionRequest: one assistive action a client takes o
 "FloatingSurfaceHostMessage::appearance" = "struct"
 "FloatingSurfaceHostMessage::appearance.corner_radius" = "Option<f32> optional"
 "FloatingSurfaceHostMessage::appearance.network_status" = "Option<HostNetworkStatus> optional"
+"FloatingSurfaceHostMessage::appearance.reduce_transparency" = "bool optional"
 "FloatingSurfaceHostMessage::appearance.theme" = "Option<Value> optional"
 "FloatingSurfaceHostMessage::appearance.theme_bundle" = "Option<String> optional"
 "FloatingSurfaceHostMessage::appearance.workspace_hue" = "Option<f32> optional"

@@ -651,6 +651,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::file_book" = "i -> i"
 "IMPORTS::file_book_cover" = "i -> i"
 "IMPORTS::file_book_info" = "i -> i"
+"IMPORTS::file_chunk" = "ill -> i"
 "IMPORTS::file_comments" = "i -> i"
 "IMPORTS::file_compress" = "ii -> i"
 "IMPORTS::file_copy" = "ii -> i"
