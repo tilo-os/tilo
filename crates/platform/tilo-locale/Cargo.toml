@@ -11,7 +11,7 @@ description = "The person's region and formats: currency, date and time styles, 
 
 [dependencies]
 serde.workspace = true
-ui = { package = "tilo-ui-app", version = "0.1.0", path = "../../ui/ui-app", default-features = false, features = ["model"] }
+ui = { package = "tilo-ui", version = "0.1.0", path = "../../ui/ui-core", default-features = false, features = ["model"] }
 tilo-resource = { version = "0.1.0", path = "../../core/tilo-resource" }
 settings-model = { package = "tilo-settings-model", version = "0.1.0", path = "../../sdk/settings-model" }
 # The currency table every formatter shares, without the toolkit; `Locale` keeps these types as
@@ -20,6 +20,8 @@ tilo-formats = { version = "0.1.0", path = "../../ui/tilo-formats", features = [
 
 [dev-dependencies]
 serde_json.workspace = true
+# Where a person's settings sections are kept, which the locale section is read from.
+tilo-ui-controls = { version = "0.1.0", path = "../../ui/ui-controls", default-features = false, features = ["model"] }
 tempfile.workspace = true
 
 [lints]

@@ -136,7 +136,7 @@ mod tests {
     #[test]
     fn an_unreadable_key_reads_as_its_default() {
         let profile = tempfile::tempdir().unwrap();
-        ui::storage::SettingsSection::named("locale")
+        tilo_ui_controls::storage::SettingsSection::named("locale")
             .in_profile(profile.path())
             .update(
                 serde_json::json!({"currency":"XXX","date_format":"US","time_format":"H24","measurement":"Metric"})
@@ -145,7 +145,7 @@ mod tests {
                     .clone(),
             )
             .unwrap();
-        let locale = ui::storage::Settings::<Locale>::shared()
+        let locale = tilo_ui_controls::storage::Settings::<Locale>::shared()
             .in_profile(profile.path())
             .get();
         assert_eq!(locale.currency, Currency::USD);
