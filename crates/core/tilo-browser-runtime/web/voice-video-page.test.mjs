@@ -74,10 +74,18 @@ const decoder = createPictureDecoder({
 });
 await new Promise(done => {
   let fed = 0;
+  const started = performance.now();
+  // The camera keeps its own clock whatever the page's thread is doing: a tick that ran late
+  // delivers every picture whose time has come, and the next waits for the next one's time.
+  // Timing the feed off the previous tick instead would make a busy page slow the camera down
+  // and measure the thread's load as the decoder's rate.
+  const due = () => started + (fed * 1000) / FPS;
   const next = () => {
+    while (fed < objects.length && performance.now() >= due()) {
+      decoder.admit({person: PERSON, source: 'camera', stream: 'device/1', object: objects[fed++]});
+    }
     if (fed >= objects.length) { done(); return; }
-    decoder.admit({person: PERSON, source: 'camera', stream: 'device/1', object: objects[fed++]});
-    setTimeout(next, 1000 / FPS);
+    setTimeout(next, Math.max(0, due() - performance.now()));
   };
   next();
 });
