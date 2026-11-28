@@ -120,16 +120,6 @@ d-a6bx5sr3 = Prüfantwort
 
 d-pon234hn = Gültig
 
-d-a6bx5sr3-filter-ok = Gültig
-
-        [one] Kontoliste
-       *[other] Kontolisten
-    }
-
-        [one] Kontoeintrag
-       *[other] Kontoeinträge
-    }
-
 d-zxlss5cc = Konten auflisten
     .doc = Die Konten, die der Arbeitsbereich hält, in der Reihenfolge des Fensters: wonach ein Skript, ein Agent oder eine andere App fragt.
 

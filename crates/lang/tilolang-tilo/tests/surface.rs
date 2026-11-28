@@ -1110,6 +1110,8 @@ fn a_description_declares_each_action_once_for_its_resource() {
 /// waits on nothing.
 const WAITING: &str = r#"app so.tilo.lang.waiting "Waiting" (icon: .hash, category: .utility)
 
+op "page.paint"
+
 type Page {
     painted: Text = ""
 }
