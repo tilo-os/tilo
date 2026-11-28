@@ -9,11 +9,8 @@
 //! The serial is kept per thread: the window's events, and the controls that answer them, are
 //! that thread's.
 
-use std::cell::Cell;
-
-thread_local! {
-    static NEWEST: Cell<Option<u32>> = const { Cell::new(None) };
-}
+pub use tilo_actions::remote::press_points::current;
+use tilo_actions::remote::press_points::pressing;
 
 /// The window is handling a press delivered with `serial`: an invocation made while it handles
 /// it names it. Every other event leaves the press it follows where it was.
@@ -26,21 +23,14 @@ pub fn note_event(event: &winit::event::WindowEvent, serial: u32) {
         _ => false,
     };
     if press {
-        NEWEST.with(|newest| newest.set(Some(serial)));
+        pressing(Some(serial));
     }
-}
-
-/// The serial of the newest input this thread's window handled, while it handled one: what an
-/// invocation made now names as the press it followed.
-#[must_use]
-pub fn current() -> Option<u32> {
-    NEWEST.with(Cell::get)
 }
 
 /// The window is handling the press of `serial`: what the host that delivers the person's input
 /// with it says, and what an invocation made now names.
 pub fn note(serial: u32) {
-    NEWEST.with(|newest| newest.set(Some(serial)));
+    pressing(Some(serial));
 }
 
 /// The press this window is handling answered the control standing at `rect` in it (in the
@@ -88,7 +78,7 @@ pub fn control() -> Option<crate::kurbo::Rect> {
 
 /// Forget the newest input, so a test's press does not outlive it on a reused thread.
 pub fn forget() {
-    NEWEST.with(|newest| newest.set(None));
+    pressing(None);
 }
 
 #[cfg(test)]

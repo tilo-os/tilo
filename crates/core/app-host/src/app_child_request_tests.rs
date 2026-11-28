@@ -383,6 +383,16 @@ async fn a_call_continuing_the_persons_press_is_theirs_and_an_app_cannot_make_on
             delivered(unpressed).await;
             let forged = app_asks(&app, new_note(Some(unpressed))).await;
             assert!(refused(&forged), "{forged:?}");
+            // Nor does a serial the window was never handed, or one that proved its call already.
+            for (serial, own) in [(8, id(0xc4c3)), (7, id(0xc4c4))] {
+                use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
+                let own_call = RemoteActionMessage::Invoke(durable_request(own));
+                let frame = RemoteActionFrame::new(own_call).pressed(Some(serial));
+                app.remote_action(&frame.encode().unwrap()).await.unwrap();
+                delivered(own).await;
+                let forged = app_asks(&app, new_note(Some(own))).await;
+                assert!(refused(&forged), "serial {serial}: {forged:?}");
+            }
             assert!(notes.try_recv().is_err(), "nothing more reached Notes");
             rig.stop().await;
         })

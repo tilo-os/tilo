@@ -2179,6 +2179,10 @@ impl Instance {
                 }
             }
             ToApp::Redo => self.history.push(HistoryAsk::Redo),
+            ToApp::Back if self.window_history.is_some() => self.close_history(),
+            ToApp::Back => self.close_detail(),
+            // The press the next event came with: a call it makes names it.
+            ToApp::Pressed(serial) => tilo_actions::remote::press_points::pressing(Some(serial)),
             ToApp::Desktop { layout } => {
                 // Counted as the window counts it: a press it waits on.
                 self.fired = self.fired.saturating_add(1);
@@ -2303,14 +2307,6 @@ impl Instance {
     /// takes the action it applied, what that returned and what it was run on, when it ran one.
     fn carry_out(&mut self, message: ToApp, ran: &mut Option<Ran>) -> Result<(), Words> {
         match message {
-            ToApp::Back => {
-                if self.window_history.is_some() {
-                    self.close_history();
-                } else {
-                    self.close_detail();
-                }
-                Ok(())
-            }
             ToApp::History { open } => {
                 self.show_history(open);
                 Ok(())
@@ -2384,11 +2380,13 @@ impl Instance {
                 }
                 Ok(())
             }
-            told @ (ToApp::Undo
+            told @ (ToApp::Back
+            | ToApp::Undo
             | ToApp::Redo
             | ToApp::Focus { .. }
             | ToApp::Composing(_)
             | ToApp::Held(_)
+            | ToApp::Pressed(_)
             | ToApp::SaveAgain
             | ToApp::Space { .. }
             | ToApp::Serving { .. }

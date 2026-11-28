@@ -23,6 +23,21 @@ const KEPT: usize = 16;
 
 static POINTS: Mutex<VecDeque<(u32, PressRect)>> = Mutex::new(VecDeque::new());
 
+thread_local! {
+    static NEWEST: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// This thread handles the press of `serial` (none once it forgot it): a call made now names it.
+pub fn pressing(serial: Option<u32>) {
+    NEWEST.with(|newest| newest.set(serial));
+}
+
+/// The newest press this thread handled: what a call made now names as the press it followed.
+#[must_use]
+pub fn current() -> Option<u32> {
+    NEWEST.with(std::cell::Cell::get)
+}
+
 /// The press of `serial` answered the control standing at `at` in its window.
 pub fn note(serial: u32, at: PressRect) {
     let mut points = POINTS

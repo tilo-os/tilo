@@ -770,6 +770,7 @@ impl<'a> Validator<'a> {
             | ToApp::Redo
             | ToApp::Composing(_)
             | ToApp::Held(_)
+            | ToApp::Pressed(_)
             | ToApp::SaveAgain
             | ToApp::Resend
             | ToApp::History { .. }

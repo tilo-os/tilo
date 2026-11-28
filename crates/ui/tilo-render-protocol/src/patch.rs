@@ -960,6 +960,10 @@ pub enum ToApp {
     /// lists' rows and its bound values. Patches are made against what the app last sent, so a
     /// window that left one out can only come back by taking the whole view anew.
     Resend,
+    /// The input serial of the person's press, sent before the event it came with when it
+    /// changed: a call the app makes for that event names it, and the host admits it as the
+    /// person's own only where its compositor issued that serial to this window, once.
+    Pressed(u32),
 }
 
 /// Largest batch either side sends or accepts.

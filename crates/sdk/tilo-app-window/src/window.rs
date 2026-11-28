@@ -363,6 +363,8 @@ pub struct AppWindow {
     held: wire::Held,
     /// The modifier keys held, as last sent with a press.
     held_sent: wire::Held,
+    /// The serial of the person's press, as last sent with one.
+    press_sent: Option<u32>,
     /// How often the app asked for the window to come forward since the window last did.
     activations: u32,
     /// The page this window shows, the same one its views read their events from: the app's
@@ -598,6 +600,7 @@ impl AppWindow {
             focus_binding: None,
             held: wire::Held::default(),
             held_sent: wire::Held::default(),
+            press_sent: None,
             activations: 0,
             shown_runs: Vec::new(),
             desktop: ShownDesktop::default(),
@@ -2373,6 +2376,11 @@ impl AppWindow {
             if self.held != self.held_sent {
                 self.held_sent = self.held;
                 self.out.push(ToApp::Held(self.held));
+            }
+            let serial = tilo_ui_base::press::current();
+            if serial != self.press_sent {
+                self.press_sent = serial;
+                self.out.extend(serial.map(ToApp::Pressed));
             }
         }
         let message = match event {

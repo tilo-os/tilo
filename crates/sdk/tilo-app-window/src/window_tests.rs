@@ -471,6 +471,25 @@ fn typing_is_sent_as_splices_and_what_the_app_sent_before_it_saw_them_is_not_sho
     assert_eq!(window.bound_value("title"), Some(Value::text("Q3 plans")));
 }
 
+/// A press reaches the app after its compositor's serial, said once while it stays the same.
+#[test]
+fn a_press_tells_the_app_its_serial_before_it_once() {
+    let (mut app, mut window) = window();
+    send(&mut app, &titled_page());
+    window.receive();
+    tilo_ui_base::press::note(7);
+    window.act(UiEvent::Press("new".to_owned()));
+    window.act(UiEvent::Press("new".to_owned()));
+    window.flush();
+    let told: Vec<_> = sent(&mut app)
+        .into_iter()
+        .filter(|told| matches!(told, ToApp::Pressed(_) | ToApp::Fire { .. }))
+        .collect();
+    let [ToApp::Pressed(7), ToApp::Fire { .. }, ToApp::Fire { .. }] = &told[..] else {
+        panic!("{told:?}");
+    };
+}
+
 #[test]
 fn typing_after_a_press_goes_to_the_field_as_the_press_left_it_once_the_app_ran_it() {
     let (mut app, mut window) = window();
