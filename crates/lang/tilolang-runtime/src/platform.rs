@@ -1077,12 +1077,13 @@ impl Core {
     }
 
     /// Whose what the version `v` of `of` made is to a check of who may change it: whoever made
-    /// it ([`Core::made_by`]), except that a Shortcut's run writes for its person, so what an
-    /// automation made for someone is theirs. The run itself owns nothing it wrote, and an agent
-    /// owns what it wrote, as history names them both.
+    /// it ([`Core::made_by`]), except that a Shortcut's run writes for its person, and an app's
+    /// own process writes a record only its author reads for the person it is for (a draft made
+    /// as a conversation opens), so what either made for someone is theirs. The run and the app
+    /// own nothing they wrote, and an agent owns what it wrote, as history names them all.
     pub(crate) fn owner(&self, v: &crate::store::Version, of: &ResourceRef) -> Actor {
         match (&v.who, v.acted_for.as_deref()) {
-            (Some(Actor::Automation(_)), Some(person)) => {
+            (Some(Actor::Automation(_) | Actor::App(_)), Some(person)) => {
                 Actor::from(crate::ids::MemberId::person(person))
             }
             _ => self.made_by(v, of),

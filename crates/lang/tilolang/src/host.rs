@@ -373,7 +373,8 @@ pub const VALUE_TYPES: &[ValueType] = &[
                 "Actor",
                 "Whose what it made is, which a check of who may change it compares with \
                  `invoker`: whoever made it, except that a Shortcut's run writes for its person, \
-                 so what its run made is that person's. `who` still names the run.",
+                 and an app writes a record only its author reads for its person, so what either \
+                 made is that person's. `who` still names the run or the app.",
             ),
         ],
     },

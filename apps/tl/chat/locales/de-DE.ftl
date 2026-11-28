@@ -580,7 +580,8 @@ d-lhl5rxcq = Entwurf
 d-5shwuvrs = Unterhaltung
     .doc = Die Unterhaltung, in der er geschrieben wird: ein Kanal, ein Thread oder eine Direktunterhaltung.
 
-d-rxmavdj2 = Text
+d-rxmavdj2 = Nachricht
+    .doc = Was die Person schreibt: das Feld, in dem sie die Nachricht verfasst, die daraus wird.
 
 d-fp7zx7jn = Fähigkeit
     .noun = { $count ->

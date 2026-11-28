@@ -284,7 +284,8 @@ type Direct (readers: people) {
 type Draft (readers: author) {
     /// The conversation it is written in: a channel, a thread or a direct conversation.
     conversation: TextChannel | Thread | Direct
-    body: RichText
+    /// What the person is writing: the composer's field, read out as the message it becomes.
+    body: RichText (label: "Message")
     /// The files it will carry, in the order they were chosen: the system's chooser adds them,
     /// the composer draws them, and the send that makes the message takes them onto it.
     files: List<File>
@@ -823,11 +824,18 @@ fn made_before(x: host.Resource, y: host.Resource) -> Bool {
     } else { false }
 }
 
+/// Whether `d` is the draft `me` writes in: theirs, whether they made it or Chat made it for them
+/// as the conversation opened. Only its author reads a draft, so Chat's own process writes the
+/// one an opening makes for its person, and the draft is theirs though Chat made it.
+fn writes_in(d: Draft, me: Actor) -> Bool {
+    if let made = created(d) { made.owner == me } else { false }
+}
+
 /// Opening a channel makes the draft its person writes in, when they have none: a press away and
 /// back finds what they typed, on every device of theirs, and nobody else reads it.
 opened action open_channel(c: TextChannel) {
     let all = root Conversations
-    if not all.drafts.any(d -> d.conversation == c and (created(d)?.mine ?? false)) {
+    if not all.drafts.any(d -> d.conversation == c and writes_in(d, invoker)) {
         all.drafts.insert(Draft(conversation: c, body: RichText("")))
     }
 }
@@ -835,7 +843,7 @@ opened action open_channel(c: TextChannel) {
 /// [`open_channel`] for a direct conversation.
 opened action open_direct(c: Direct) {
     let all = root Conversations
-    if not all.drafts.any(d -> d.conversation == c and (created(d)?.mine ?? false)) {
+    if not all.drafts.any(d -> d.conversation == c and writes_in(d, invoker)) {
         all.drafts.insert(Draft(conversation: c, body: RichText("")))
     }
 }
@@ -843,7 +851,7 @@ opened action open_direct(c: Direct) {
 /// [`open_channel`] for a thread.
 opened action open_thread(t: Thread) {
     let all = root Conversations
-    if not all.drafts.any(d -> d.conversation == t and (created(d)?.mine ?? false)) {
+    if not all.drafts.any(d -> d.conversation == t and writes_in(d, invoker)) {
         all.drafts.insert(Draft(conversation: t, body: RichText("")))
     }
 }
@@ -1981,7 +1989,7 @@ view sidebar(all: Conversations) {
     // What the person is writing and has not sent, read once: each conversation's row says the
     // first line of its draft, so a half-written message is found again rather than lost in a
     // composer the person has to remember to open.
-    let writing = all.drafts.filter(d -> created(d)?.mine ?? false)
+    let writing = all.drafts.filter(d -> writes_in(d, invoker))
     // Choosing a person makes their conversation and shows it here: the window opens what the
     // action made as a conversation of its own.
     on show(d: Direct): open(d)
@@ -2367,7 +2375,7 @@ view channel(c: TextChannel) {
                     }
                 }
             }
-            if let d = all.drafts.find(x -> x.conversation == c and (created(x)?.mine ?? false)) {
+            if let d = all.drafts.find(x -> x.conversation == c and writes_in(x, invoker)) {
                 composer(c, c.messages, d, replying, "Message #{c.name}")
             }
         }
@@ -2390,9 +2398,7 @@ view direct(d: Direct) {
                     model_switcher(d.messages)
                 }
             }
-            if let writing = all.drafts.find(
-                    x -> x.conversation == d and (created(x)?.mine ?? false),
-                ) {
+            if let writing = all.drafts.find(x -> x.conversation == d and writes_in(x, invoker)) {
                 composer(
                     d,
                     d.messages,
@@ -2874,7 +2880,7 @@ view thread(t: Thread) {
                     on press: archive_thread(t, archived: not t.archived)
                 }
             }
-            if let d = all.drafts.find(x -> x.conversation == t and (created(x)?.mine ?? false)) {
+            if let d = all.drafts.find(x -> x.conversation == t and writes_in(x, invoker)) {
                 composer(t, t.messages, d, replying, "Message {t.name}")
             }
         }

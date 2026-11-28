@@ -1737,6 +1737,110 @@ fn messages(
     }
 }
 
+/// The workspace's store as Chat's own process writes into it: a write made outside a press the
+/// app serves is the app's own, and one of a record only its author reads names the person it is
+/// for beside it, as the workspace stamps an app process's write.
+struct AsAppProcess(tilo_resource_store::LocalPort);
+
+impl AsAppProcess {
+    fn stamp(command: &mut collab_types::store::wire::Command) {
+        use collab_types::store::wire::Command;
+        match command {
+            Command::Put { stamp, .. }
+            | Command::Remove { stamp, .. }
+            | Command::Edit { stamp, .. }
+            | Command::Checkpoint { stamp, .. } => {
+                if stamp.acted_for.is_some() {
+                    stamp.invoker = tilo_resource_store::Stamp::by(&Actor::App(APP.into()));
+                }
+            }
+            Command::Batch(commands) => commands.iter_mut().for_each(Self::stamp),
+            _ => {}
+        }
+    }
+}
+
+impl tilo_resource_store::Port for AsAppProcess {
+    fn command(
+        &self,
+        mut command: collab_types::store::wire::Command,
+    ) -> Result<collab_types::store::wire::Reply, String> {
+        Self::stamp(&mut command);
+        tilo_resource_store::Port::command(&self.0, command)
+    }
+
+    fn declare(&self, schema: tilo_resource_store::Schema) {
+        tilo_resource_store::Port::declare(&self.0, schema);
+    }
+
+    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
+        tilo_resource_store::Port::set_record_reader(&self.0, reader);
+    }
+
+    fn held(&self, document: &str) -> Option<Vec<(String, String)>> {
+        tilo_resource_store::Port::held(&self.0, document)
+    }
+}
+
+/// Opening a channel makes the person's draft from Chat's own process, so the workspace stamps
+/// it as Chat's, made for them: it is still theirs, the composer stands over it, and what they
+/// type and send is said in the channel.
+#[test]
+fn a_draft_chat_made_as_the_channel_opened_is_the_persons_to_write_and_send() {
+    let port = std::rc::Rc::new(AsAppProcess(tilo_resource_store::LocalPort::in_memory()));
+    let store = tilolang_tilo::resources::ResourceStore::new(port);
+    let ada = Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"));
+    let host = tilolang_tilo::host::Host::open(store, ada, None, || None).unwrap();
+    host.load_builtin(CHAT, CHAT_IDS).unwrap();
+    let ada_at = Replica::with_host("ada", Workspace::new(), host);
+    ada_at.commit();
+    let sidebar = ada_at.view(APP);
+    let new_channel = button(sidebar.tree(), "New channel").expect("the bar's New channel");
+    assert!(matches!(
+        sidebar.press(&new_channel).unwrap(),
+        InvokeOutcome::Done(_)
+    ));
+    ada_at.commit();
+    let channel = channels(&ada_at)[0].clone();
+
+    let view = open(&ada_at, &channel);
+    ada_at.commit();
+    let opened = drafts(&ada_at);
+    let [draft] = opened.as_slice() else {
+        panic!("opening the channel made one draft: {opened:?}");
+    };
+    let versions = ada_at.versions(draft);
+    assert_eq!(
+        versions.first().and_then(|version| version.who.clone()),
+        Some(Actor::App(APP.into())),
+        "the workspace names Chat as the draft's maker, as it does an app process's write"
+    );
+
+    let view = {
+        drop(view);
+        open(&ada_at, &channel)
+    };
+    ada_at.commit();
+    assert_eq!(
+        drafts(&ada_at),
+        std::slice::from_ref(draft),
+        "opening the channel again keeps the one draft, which is the person's"
+    );
+    post(&ada_at, &view, "Hello team");
+    let said: Vec<String> = messages(&ada_at, &channel)
+        .iter()
+        .map(|m| match ada_at.read(m, "body") {
+            Value::Rich(rich) => rich.written_text(),
+            other => panic!("a message's body: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        said,
+        ["Hello team"],
+        "what the person typed is said in the channel"
+    );
+}
+
 tilo_test_env::scenario! {
     fn a_channel_made_at_the_window_takes_a_message_that_is_answered_reacted_edited_and_pinned;
 

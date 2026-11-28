@@ -112,7 +112,7 @@
           {
             "click_any": [
               {
-                "prefix": "Message #"
+                "prefix": "Message"
               }
             ]
           },
@@ -155,7 +155,7 @@
           {
             "click_any": [
               {
-                "prefix": "Message #"
+                "prefix": "Message"
               }
             ]
           },
