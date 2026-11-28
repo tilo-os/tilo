@@ -176,7 +176,7 @@ impl Writer {
         ));
         let person = tilo_actions::PersonId::from_root(signer.cert.user_public_key);
         let agent = tilo_actions::ActionInvoker::admitted(
-            &tilo_actions::Acting::agent(id, "ada").agent_of(person),
+            &tilo_actions::Acting::agent(id, person.clone()).agent_of(person),
         )
         .named(Some(format!("Agent {}", n % 3)));
         let mut context = tilo_actions::ActionContext::default().with_invoker(agent);
