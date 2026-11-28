@@ -2004,7 +2004,7 @@ mod tests {
 
 #[cfg(test)]
 mod list_asks {
-    //! A desktop is told about the person's workspaces; it does not ask again on every pass.
+    //! A desktop is told about the person's workspaces; it does not ask on every pass.
 
     use std::time::Duration;
 
@@ -2012,17 +2012,20 @@ mod list_asks {
 
     use crate::daemon_fixture::TestDaemon;
 
-    /// The workspace-list actions a session asked its daemon for, in order: `account/workspaces`'s.
-    fn list_asks(daemon: &TestDaemon) -> Vec<String> {
+    /// What a session asked its daemon of the person's workspaces, in order: of their list's
+    /// records, and of the daemon's view of them.
+    fn list_asks(daemon: &TestDaemon) -> Vec<(String, String)> {
         daemon
             .asks()
             .into_iter()
-            .filter(|(resource, _)| resource == tilo_peer_state::workspace_view::LIST)
-            .map(|(_, action)| action)
+            .filter(|(resource, _)| {
+                resource == tilo_peer_state::workspace_view::LIST
+                    || resource == tilo_user_identity::workspace_list::KIND
+            })
             .collect()
     }
 
-    /// Step `session` until the calls of the workspace list stood still for eight passes, and
+    /// Step `session` until its calls of the person's workspaces stood still for eight passes, and
     /// answer how many there were: what the daemon publishes arrives as a burst of readings, and
     /// nothing more is asked once they have all come.
     fn settled(session: &mut crate::Session, daemon: &TestDaemon) -> usize {
@@ -2042,9 +2045,23 @@ mod list_asks {
         count
     }
 
-    /// A desktop on a daemon that does not say which workspace the person starts in asks it once,
-    /// not on every pass: a refusal is asked again only when the daemon publishes something new,
-    /// which is what the follow is told, and nothing is asked while it publishes nothing.
+    /// Step `session` twenty passes and assert it asked its daemon nothing more than `asked`.
+    fn stays_still(session: &mut crate::Session, daemon: &TestDaemon, asked: usize, what: &str) {
+        for _ in 0..20 {
+            session.step(Duration::from_millis(10)).expect("a pass");
+        }
+        assert_eq!(
+            list_asks(daemon).len(),
+            asked,
+            "{what}: {:?}",
+            list_asks(daemon)
+        );
+    }
+
+    /// A desktop is told the person's workspaces by what the daemon publishes and never asks for
+    /// them on a pass: nothing is asked while the daemon publishes nothing, and its news asks
+    /// nothing more once it is read. The shell founds none of them: the person's own is the
+    /// daemon's to found.
     #[test]
     fn an_idle_desktop_asks_for_the_person_s_workspaces_once() {
         let mut home = tilo_test_env::TestHome::new().expect("a home");
@@ -2066,42 +2083,23 @@ mod list_asks {
         .expect("a session");
         let asked = settled(&mut session, &daemon);
         assert!(
-            asked > 0,
-            "the daemon is asked which workspace the person starts in: {:?}",
+            !list_asks(&daemon).iter().any(|(resource, action)| resource
+                == tilo_peer_state::workspace_view::LIST
+                && action == tilo_peer_state::workspace_view::FIRST),
+            "the shell asks the daemon to found nothing: {:?}",
             daemon.asks()
         );
-        assert!(
-            list_asks(&daemon).iter().all(|action| action == "first"),
-            "only by the one action that answers it: {:?}",
-            daemon.asks()
-        );
-        for _ in 0..20 {
-            session.step(Duration::from_millis(10)).expect("a pass");
-        }
-        assert_eq!(
-            list_asks(&daemon).len(),
+        stays_still(
+            &mut session,
+            &daemon,
             asked,
-            "an idle desktop asks nothing more: {:?}",
-            daemon.asks()
+            "an idle desktop asks nothing more",
         );
 
-        // The daemon publishes a workspace of the person's: that is what the follow is told, so
-        // the list is read again then, and only then.
+        // The daemon publishes a workspace of the person's: the follow is told, and once that is
+        // read nothing more is asked.
         daemon.found(WorkspaceId::new(), "Elsewhere");
         let told = settled(&mut session, &daemon);
-        assert!(
-            told > asked,
-            "the daemon's news is read: {:?}",
-            daemon.asks()
-        );
-        for _ in 0..20 {
-            session.step(Duration::from_millis(10)).expect("a pass");
-        }
-        assert_eq!(
-            list_asks(&daemon).len(),
-            told,
-            "and nothing more after that: {:?}",
-            daemon.asks()
-        );
+        stays_still(&mut session, &daemon, told, "and nothing more after that");
     }
 }

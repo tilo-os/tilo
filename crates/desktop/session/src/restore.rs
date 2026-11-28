@@ -1282,7 +1282,7 @@ mod tests {
             super::admits(&after.workspaces[0], "so.tilo.notes"),
             super::Admits::NoOwnerYet
         );
-        let desktop = crate::platform::surfaces::desktop(7);
+        let desktop = crate::platform::surfaces::desktop(tilo_desktop_model::WorkspaceId::new(), 7);
         desktop.with_policy(|policy| policy.handle().replace_tree(after.clone()));
         let mut restore = Restore::default();
         restore.begin();

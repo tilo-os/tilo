@@ -184,11 +184,11 @@ struct State {
     /// The window links of the apps this session starts, once it lent them: one process per app per
     /// workspace opens that app's later windows itself.
     links: Option<Rc<Links>>,
-    /// The workspace the shell started with while it stands for the person's own
-    /// ([`crate::Shared::seed_workspace`]): no device holds it, so a launch into it waits.
-    seed_workspace: Option<tilo_desktop_model::WorkspaceId>,
-    /// The launches held while their workspace is the one the shell started with, in the order they were asked:
-    /// each starts, in the tab the shell held for it, once a device holds the workspace in front.
+    /// The person's own workspace while no device here holds it yet
+    /// ([`crate::Shared::awaited_workspace`]): a launch into it waits.
+    awaited_workspace: Option<tilo_desktop_model::WorkspaceId>,
+    /// The launches held while their workspace has no copy here yet, in the order they were asked:
+    /// each starts, in the tab the shell held for it, once a device holds the workspace.
     deferred: Vec<tilo_desktop_policy::LaunchAsk>,
     /// This session, while the links are lent: a window that must start a process of its own starts
     /// it here.
@@ -441,7 +441,7 @@ impl Apps {
                 software: false,
                 launches: None,
                 links: None,
-                seed_workspace: None,
+                awaited_workspace: None,
                 deferred: Vec::new(),
                 me: Weak::new(),
                 held: BTreeMap::new(),
@@ -951,15 +951,15 @@ impl Apps {
         self.state.borrow_mut().view = Some(view);
     }
 
-    /// The workspace the shell started with while it stands for the person's own
-    /// ([`crate::Shared::seed_workspace`]), as the pass last read it: a launch into that workspace waits
-    /// in the tab the shell held for it, and starts once the person's own takes its place. `None`
-    /// once it stands, when the person's own is named or founded.
-    pub(crate) fn follow_seed_workspace(
+    /// The person's own workspace while no device here holds it yet
+    /// ([`crate::Shared::awaited_workspace`]), as the pass last read it: a launch into that
+    /// workspace waits in the tab the shell held for it, and starts once its copy arrives. `None`
+    /// once it is held.
+    pub(crate) fn follow_awaited_workspace(
         &self,
-        seed_workspace: Option<tilo_desktop_model::WorkspaceId>,
+        awaited_workspace: Option<tilo_desktop_model::WorkspaceId>,
     ) {
-        self.state.borrow_mut().seed_workspace = seed_workspace;
+        self.state.borrow_mut().awaited_workspace = awaited_workspace;
     }
 
     /// What the person gave `app` a choice on in `workspace`: the workspace file nodes its grants
@@ -1368,13 +1368,12 @@ impl Apps {
             return;
         }
         for asked in asked {
-            // A launch into the workspace the shell started with, while it stands for the
-            // person's own: no device holds it, and the tab the shell held for this window moves
-            // to the person's own when the daemon names it. The open waits for that one pass
-            // rather than starting the app in a workspace that refuses it.
-            let seed_workspace = self.state.borrow().seed_workspace;
-            if seed_workspace.is_some_and(|seed_workspace| {
-                self.workspace_of(asked.tab).id == seed_workspace.to_string()
+            // A launch into the person's own workspace before its copy arrived here: no device
+            // holds it yet. The open waits in the tab the shell held for it rather than starting
+            // the app in a workspace that refuses it.
+            let awaited_workspace = self.state.borrow().awaited_workspace;
+            if awaited_workspace.is_some_and(|awaited_workspace| {
+                self.workspace_of(asked.tab).id == awaited_workspace.to_string()
             }) {
                 self.state.borrow_mut().deferred.push(asked);
                 continue;

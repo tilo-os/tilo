@@ -840,7 +840,9 @@ async fn a_device_that_lets_a_workspace_go_takes_its_address_off_the_list() {
     );
     let laptop_host = own_host(&alice, &laptop).await;
     let workspaces = laptop_host.host.workspaces();
-    person_workspace::found(workspaces).await.unwrap();
+    person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .unwrap();
     let nas_host = crate::keep::common::serve_on(&alice, &nas, WorkSetting::own_person()).await;
     join_person_workspace(&laptop_host, &nas, &nas_host).await;
     let own = person_workspace_id(&alice.user_pk);

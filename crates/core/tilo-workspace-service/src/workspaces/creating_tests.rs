@@ -16,7 +16,7 @@ use crate::workspaces::person_workspace::devices::{DEVICES, Devices};
 async fn desk(state: &std::path::Path) -> TestHost {
     let (key, cert) = hosting_device_with(DeviceCapabilities::primary());
     let host = test_host(state, &key, &cert).await;
-    person_workspace::found(host.workspaces())
+    person_workspace::found_named_by_the_fixture(host.workspaces())
         .await
         .expect("the person's own workspace is founded here");
     host

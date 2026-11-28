@@ -3508,9 +3508,10 @@ async fn a_run_asked_for_as_the_login_enters_waits_for_its_workspace() {
     } = studio(&root, state.path()).await;
     // The person's own workspace, which the laptop's login names: its copy comes from the server
     // as the laptop enters.
-    let workspace = tilo_workspace_service::workspaces::person_workspace::found(&hosted)
-        .await
-        .expect("the person's own workspace is on their server");
+    let workspace =
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(&hosted)
+            .await
+            .expect("the person's own workspace is on their server");
     let login = login_to(&server, &workspace, (&laptop_cert, &server_cert));
     let copies = super::workspaces::ServiceWorkspaces::open_for_test(
         &state.path().join("laptop-service"),

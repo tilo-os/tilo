@@ -324,7 +324,7 @@ impl Session {
         // turn's frame instead of after another pass of the loop.
         self.shared.desktop.apply_queued();
         if let Some(launch) = &self.shared.launch {
-            launch.follow_seed_workspace(self.shared.seed_workspace());
+            launch.follow_awaited_workspace(self.shared.awaited_workspace());
             launch.start_asked_now();
         }
         self.follow_part_views()?;
@@ -444,7 +444,7 @@ impl Session {
         let launch = self.shared.launch.clone();
         if let Some(launch) = &launch {
             launch.follow_render_node(|| self.compositor.render_node(), !self.life.starting());
-            launch.follow_seed_workspace(self.shared.seed_workspace());
+            launch.follow_awaited_workspace(self.shared.awaited_workspace());
             launch.start_asked_now();
             self.follow_windows_identities(launch);
         }

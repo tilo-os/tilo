@@ -648,13 +648,6 @@ impl Activity {
         self.0.shown.applied(tree)
     }
 
-    /// Whether this device kept no workspace to show, so the shell shows only the one it started
-    /// with. The shell is the Linux session's ([`crate::platform::session`]).
-    #[cfg(target_os = "linux")]
-    pub(crate) fn keeps_no_workspace(&self) -> bool {
-        self.0.shown.keeps_no_workspace()
-    }
-
     /// Keep what `tree` shows of this device: the workspace `front` in front, which a device holds
     /// ([`crate::Shared::workspace_in_front`]), and the displays' partition. Read at `revision` of
     /// the session, so a session that did not move is not read.
@@ -1675,7 +1668,9 @@ mod tests {
 
     impl Session {
         fn new() -> Self {
-            Self::seeded(|minter, notes| seed_tree(minter, "Studio", vec![notes]))
+            Self::seeded(|minter, notes| {
+                seed_tree(minter, WorkspaceId::new(), "Studio", vec![notes])
+            })
         }
 
         /// A session seeded by `seed` , given its minter and the Notes window it shows.
@@ -1838,7 +1833,7 @@ mod tests {
     /// its own.
     fn seeded(workspace: &str) -> Session {
         Session::seeded(|minter, notes| {
-            tilo_session_core::desktop::seed_tree_in(
+            tilo_session_core::desktop::seed_tree(
                 minter,
                 WorkspaceId::parse(workspace).expect("a workspace id"),
                 "Workspace",

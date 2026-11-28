@@ -1,7 +1,6 @@
-//! What a person does in the moment before their daemon names the workspace they start in: the
-//! shell shows a workspace of its own until then, which no device holds. An open and a look at the
-//! history in that moment wait for the person's own workspace to take its place, and act and read
-//! there.
+//! What a person does in the moment before their own workspace's copy arrives on this device: the
+//! shell already shows that workspace, which no device here holds yet. An open and a look at the
+//! history in that moment wait for the copy, and act and read there.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -40,8 +39,7 @@ fn session(root: &std::path::Path) -> Session {
     )
 }
 
-/// The workspace the shell shows, as the shell keeps it: the workspace it started with until the
-/// daemon names the person's own.
+/// The workspace the shell shows, as the shell keeps it: the person's own, held here or not.
 fn shown(session: &Session) -> String {
     session
         .handle()
@@ -62,11 +60,10 @@ fn place_in(session: &Session, app: &str, name: &str) -> Option<String> {
     crate::common::strip(session, place.strip.parse().ok()?).map(|strip| strip.workspace)
 }
 
-/// An app the person opens before their daemon names the workspace they start in is held in its
-/// tab until the person's own workspace takes the place of the one the shell started with, and its
-/// window stands there: never in the workspace no device holds.
+/// An app the person opens before their own workspace's copy arrives is held in its tab until a
+/// device holds that workspace, and its window stands there: the workspace they pressed in.
 #[test]
-fn an_app_opened_before_the_daemon_names_the_workspace_opens_in_the_one_it_holds() {
+fn an_app_opened_before_the_persons_workspace_arrives_opens_in_it() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let mut session = session(root.path());
@@ -81,9 +78,9 @@ fn an_app_opened_before_the_daemon_names_the_workspace_opens_in_the_one_it_holds
     let held = crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
         session.workspace_in_front()
     });
-    assert_ne!(
+    assert_eq!(
         pressed_in, held,
-        "the press came before the daemon named the workspace"
+        "the app opens in the workspace the person pressed in"
     );
     let notes =
         crate::common::wait_for(&mut session, "Notes' window in that workspace", |session| {
@@ -92,11 +89,10 @@ fn an_app_opened_before_the_daemon_names_the_workspace_opens_in_the_one_it_holds
     assert_eq!(notes, held);
 }
 
-/// The history opened before the daemon names the workspace the person starts in reads it once the
-/// person's own workspace takes the place of the one the shell started with: the view stays open,
-/// and its reading is a workspace's history, never nothing.
+/// The history opened before the person's own workspace's copy arrives reads it once a device
+/// holds it: the view stays open, and its reading is a workspace's history, never nothing.
 #[test]
-fn a_history_opened_before_the_daemon_names_the_workspace_reads_it_after() {
+fn a_history_opened_before_the_persons_workspace_arrives_reads_it_after() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let mut session = session(root.path());
@@ -113,9 +109,9 @@ fn a_history_opened_before_the_daemon_names_the_workspace_reads_it_after() {
     let held = crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
         session.workspace_in_front()
     });
-    assert_ne!(
+    assert_eq!(
         pressed_in, held,
-        "the history opened before the daemon named the workspace"
+        "the history reads the workspace it was opened in"
     );
     let read = crate::common::wait_for(&mut session, "the history to read", |session| {
         session.settle_services();
@@ -127,8 +123,8 @@ fn a_history_opened_before_the_daemon_names_the_workspace_reads_it_after() {
         read["feed"]["total"].is_number(),
         "the history reads the workspace's changes: {read}"
     );
-    // The view a person sees stands in the workspace that took the shell's own place, as its
-    // reading is that workspace's history.
+    // The view a person sees stands in the person's own workspace, as its reading is that
+    // workspace's history.
     let history =
         crate::common::wait_for(&mut session, "the history in that workspace", |session| {
             place_in(session, ACTIVITY_APP, "Activity").filter(|workspace| *workspace == held)

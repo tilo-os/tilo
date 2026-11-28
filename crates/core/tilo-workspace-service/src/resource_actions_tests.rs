@@ -178,7 +178,9 @@ async fn a_record_is_called_by_its_app_and_the_path_it_publishes() {
     let server = test_host(dir.path(), &key, &cert).await;
     let workspaces = server.workspaces();
     super::register(workspaces);
-    let own = person_workspace::found(workspaces).await.unwrap();
+    let own = person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .unwrap();
     person_workspace::apply_when_held(workspaces, DEVICES, Devices::keeping(&cert).unwrap())
         .await
         .unwrap();
@@ -315,7 +317,9 @@ async fn a_record_lists_and_answers_its_read() {
     let server = test_host(dir.path(), &key, &cert).await;
     let workspaces = server.workspaces();
     super::register(workspaces);
-    let own = person_workspace::found(workspaces).await.unwrap();
+    let own = person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .unwrap();
     person_workspace::apply_when_held(workspaces, DEVICES, Devices::keeping(&cert).unwrap())
         .await
         .unwrap();
@@ -370,7 +374,7 @@ async fn a_record_its_app_answers_lists_and_answers_its_read_alone() {
     let server = test_host(dir.path(), &key, &cert).await;
     let workspaces = server.workspaces();
     super::register(workspaces);
-    let own = crate::workspaces::person_workspace::found(workspaces)
+    let own = crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .unwrap();
     let person =

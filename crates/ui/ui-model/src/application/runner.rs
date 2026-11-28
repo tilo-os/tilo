@@ -2057,7 +2057,7 @@ mod native_process_tests {
                 assert!(!first.workspace_scoped());
                 assert_eq!(
                     first.host.views.workspace_id(),
-                    tilo_action_policy::roles::person_workspace_id(&root),
+                    collab_types::person_workspace(&root).to_string(),
                     "a launch that names no workspace runs in the person's own"
                 );
                 drop(first);

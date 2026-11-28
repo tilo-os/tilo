@@ -43,8 +43,7 @@ pub(crate) struct ShownWorkspace {
 
 impl Shown {
     /// What `tree` shows, with `front` in front: the workspace the shell shows there when a device
-    /// holds it, and none while it shows the one it started with
-    /// ([`crate::Shared::workspace_in_front`]).
+    /// holds it, and none before its copy arrived ([`crate::Shared::workspace_in_front`]).
     pub(crate) fn of(tree: &Layout, front: Option<WorkspaceId>) -> Self {
         Self {
             workspaces: tree
@@ -220,13 +219,13 @@ mod tests {
         }
     }
 
-    /// The workspace the shell started with is shown, but it is no workspace in front while no
-    /// device holds it: what is kept names none, until the person's own stands in its place.
+    /// The person's workspace is shown before its copy arrived, but it is no workspace in front
+    /// while no device holds it: what is kept names none until it is held.
     #[test]
     fn a_workspace_no_device_holds_is_not_kept_in_front() {
         let state = DeviceState::default();
-        let seed = session(1);
-        assert!(state.keep(Some(1), None, || seed.clone()));
+        let own = session(1);
+        assert!(state.keep(Some(1), None, || own.clone()));
         assert!(
             state.kept.borrow().active.is_nil(),
             "a workspace no device holds is none in front"
@@ -234,13 +233,13 @@ mod tests {
         assert_eq!(
             state.kept.borrow().workspaces.len(),
             1,
-            "the shell still shows the workspace it started with"
+            "the shell still shows the person's workspace"
         );
         assert!(
-            state.keep(Some(2), Some(seed.active), || seed.clone()),
-            "the person's own in its place is a change"
+            state.keep(Some(2), Some(own.active), || own.clone()),
+            "the workspace held is a change"
         );
-        assert_eq!(state.kept.borrow().active, seed.active);
+        assert_eq!(state.kept.borrow().active, own.active);
     }
 
     /// The workspaces the session showed and the one in front are kept, and a session opened again shows

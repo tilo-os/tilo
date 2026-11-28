@@ -287,7 +287,6 @@ fn listed_ids(list: &WorkspaceList) -> Vec<String> {
         .collect()
 }
 
-(feat(shell): a person has one workspace, and it is theirs)
 /// What the device's daemon publishes of the person's workspaces on a host is what the session takes
 /// them from: one its list names with the host's signed address is listed and entered there, as a
 /// device restored from the person's root learns of their workspaces; and once the workspace names

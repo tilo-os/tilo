@@ -1646,7 +1646,7 @@ mod tests {
         let server = test_host(dir.path(), &key, &owner).await;
         let workspaces = server.workspaces();
         let person = SigningKey::from_bytes(&[1; 32]);
-        let own = crate::workspaces::person_workspace::found(workspaces)
+        let own = crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
             .await
             .expect("the person's own workspace is founded on their server");
         let (phone_key, phone) = device_of(&person, DeviceCapabilities::member());

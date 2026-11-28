@@ -2812,8 +2812,8 @@ impl Session {
         &self.shared.handle
     }
 
-    /// The workspace in front, as its id, when a device holds it: none while the shell shows the
-    /// workspace it started with, which no device holds until the person's own takes its place.
+    /// The workspace in front, as its id, when a device holds it: none before the person's
+    /// workspace's copy arrived here.
     #[must_use]
     pub fn workspace_in_front(&self) -> Option<String> {
         self.shared

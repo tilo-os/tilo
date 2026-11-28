@@ -319,34 +319,33 @@ impl Shared {
             .unwrap_or_default()
     }
 
-    /// The workspace in front, when it is one a device holds: the shell shows a workspace of its
-    /// own until the daemon names the one the person starts in, and that workspace is no workspace
-    /// to act in. `None` while it stands, and when no workspace is in front.
+    /// The workspace in front, when it is one a device holds: the person's own before its copy
+    /// arrived here is no workspace to act in yet. `None` then, and when no workspace is in front.
     pub(crate) fn workspace_in_front(&self) -> Option<tilo_desktop_model::WorkspaceId> {
         let active = self.handle.read(|tree| {
             tree.active_workspace()
                 .map(tilo_desktop_model::Workspace::id)
         })?;
-        if active.is_nil() || self.seed_workspace() == Some(active) {
+        if active.is_nil() {
             return None;
         }
         let held = self.view.as_ref().is_none_or(|view| view.holds(active));
         held.then_some(active)
     }
 
-    /// The workspace the shell started with while it stands for the person's own
-    /// ([`crate::workspaces::Personal::seed`]): no device holds it until the person's own takes
-    /// its place.
+    /// The person's own workspace while no device here holds it yet: a launch into it waits in the
+    /// tab the shell held for it until its copy arrives. `None` once it is held, and before the
+    /// session reads the person's workspaces.
     #[cfg(target_os = "linux")]
-    pub(crate) fn seed_workspace(&self) -> Option<tilo_desktop_model::WorkspaceId> {
-        self.personal
-            .as_ref()
-            .and_then(|personal| personal.borrow().seed())
+    pub(crate) fn awaited_workspace(&self) -> Option<tilo_desktop_model::WorkspaceId> {
+        let own = crate::identity::persons_workspace(&self.person)?;
+        let view = self.view.as_ref()?;
+        (!view.holds(own)).then_some(own)
     }
 
-    /// A page keeps no workspaces of its own, so it shows none that stands in for one.
+    /// A page keeps no workspaces of its own, so it waits for none.
     #[cfg(not(target_os = "linux"))]
-    pub(crate) fn seed_workspace(&self) -> Option<tilo_desktop_model::WorkspaceId> {
+    pub(crate) fn awaited_workspace(&self) -> Option<tilo_desktop_model::WorkspaceId> {
         None
     }
 

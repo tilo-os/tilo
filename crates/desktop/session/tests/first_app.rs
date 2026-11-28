@@ -23,7 +23,6 @@ use crate::common::people::Person;
 /// is.
 const APP: &str = "so.tilo.passwords";
 
-
 /// Whether the shell on `device` says `words` anywhere, as a screen reader reads it.
 fn says(device: &crate::common::people::Device, words: &str) -> bool {
     let answer = device.ask(&json!({"op": "says", "text": words}));

@@ -400,7 +400,7 @@ fn a_window_stays_in_its_well_through_a_theme_switch_input_and_a_move() {
     use tilo_session_core::surface::Placement;
 
     let _settled = tilo_ui_base::motion::testing::settled();
-    let mut policy = desktop(7).well_policy();
+    let mut policy = desktop(tilo_desktop_model::WorkspaceId::new(), 7).well_policy();
     let outputs = output();
     let (window, key) = mapped(&mut policy, 43, "org.example.App");
     let frame: Element = Box::new(

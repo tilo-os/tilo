@@ -533,7 +533,7 @@ mod tests {
         let (issuer, directory, issuer_key, issuer_cert, _daemon) =
             crate::device::workspaces::ServiceWorkspaces::test_of_person().await;
         let person = issuer_cert.user_public_key;
-        person_workspace::found(issuer.copies())
+        person_workspace::found_named_by_the_fixture(issuer.copies())
             .await
             .expect("the person's own workspace is founded");
         let root = (super::super::super::ticket_tests::root_in(directory.path().to_path_buf()))()
