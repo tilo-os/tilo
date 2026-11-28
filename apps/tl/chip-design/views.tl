@@ -8,6 +8,7 @@ view window(p: Project) {
     state subject: Text = ""
     state stage: Text = ""
     state macro: Text = ""
+    state node: Text = ""
     on show graph "Operator graph" (icon: .git_branch): set(selected, "graph")
         .then(set(subject, ""))
         .then(set(stage, ""))
@@ -33,6 +34,7 @@ view window(p: Project) {
         .then(set(stage, stage_key_of_macro(project, m.slot)))
         .then(set(macro, m.slot))
     on show(op: Operator): set(selected, "graph")
+        .then(set(node, op.node))
         .then(set(subject, ""))
         .then(set(stage, ""))
         .then(set(macro, ""))
@@ -81,7 +83,7 @@ view window(p: Project) {
                     }
                 }
                 if selected == "graph" {
-                    graph_body(p)
+                    graph_body(p, node)
                 } else if let r = shown_receipt(p, subject) {
                     receipt_body(p, r, stage, macro)
                 } else if let r = shown_report(p, subject) {
@@ -103,7 +105,7 @@ view window(p: Project) {
         }
         inspector: {
             if selected == "graph" {
-                if let op = chosen_operator(p) {
+                if let op = chosen_operator(p, node) {
                     // The inspector holds one view: the operator's facts stack as one page.
                     stack(gap: .group) {
                         operator_body(p, op)
@@ -229,12 +231,8 @@ fn macro_slot_at(s: Stage, index: Int) -> Text {
     if let m = s.macros.sort_by(m -> m.name).at(index - 1) { m.slot } else { "" }
 }
 
-fn chosen_operator(p: Project) -> Option<Operator> {
-    if p.node == "" {
-        .none
-    } else {
-        p.operators.find(op -> op.node == p.node)
-    }
+fn chosen_operator(p: Project, node: Text) -> Option<Operator> {
+    if node == "" { .none } else { p.operators.find(op -> op.node == node) }
 }
 
 /// The stage of `r` the window holds open, when the person opened one.

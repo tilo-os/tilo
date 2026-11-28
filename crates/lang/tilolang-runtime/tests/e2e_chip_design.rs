@@ -1051,11 +1051,8 @@ mod cases {
             c.connect("x", "value", "rms", "value");
             c.connect("rms", "result", "silu", "value");
             let asked = c.engine.asked().len();
-            let rms = c.operator("rms");
-            c.done(
-                "inspect_operator",
-                vec![Value::resource(&c.root), Value::resource(&rms)],
-            );
+            let mut window = c.shown(&c.operator("rms"));
+            assert!(holds(window.tree(), "Node identity"));
             let before = c.changes();
 
             let rms = c.operator("rms");
@@ -1076,7 +1073,11 @@ mod cases {
 
             assert_eq!(c.operator_nodes(), ["x", "silu"]);
             assert!(c.records(&c.root, "connections").is_empty());
-            assert_eq!(c.text(&c.root, "node"), "", "the removed operator closes");
+            window.poll_patches().unwrap();
+            assert!(
+                !holds(window.tree(), "Node identity"),
+                "the removed operator closes"
+            );
             assert_eq!(c.text(&c.root, "failure"), "");
 
             // Every change the removal made, in the project and in the items it held, is one
@@ -1214,9 +1215,14 @@ mod cases {
             assert_eq!(c.number(&c.root, "zoom"), 100);
 
             // The first shape of the canvas is the first operator's box.
-            c.done("tap_graph", vec![Value::resource(&c.root), Value::Int(0)]);
-            assert_eq!(c.text(&c.root, "node"), "rms");
-            let window = c.on_graph();
+            // It opens in the window that was tapped: the project keeps no open operator.
+            let Value::Ref(tapped) =
+                c.done("tap_graph", vec![Value::resource(&c.root), Value::Int(0)])
+            else {
+                panic!("a tap on an operator says which one to open");
+            };
+            assert_eq!(c.text(&tapped.target, "node"), "rms");
+            let window = c.shown(&tapped.target);
             assert!(holds(window.tree(), "Node identity"));
             assert!(holds(window.tree(), "Apply shape"));
         }
@@ -1330,7 +1336,6 @@ mod cases {
                 "open_subflow",
                 "zoom_graph",
                 "select_output",
-                "inspect_operator",
             ] {
                 assert!(
                     c.app.meta().action_named(action).is_some(),

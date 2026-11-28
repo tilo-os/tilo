@@ -756,9 +756,6 @@ d-qajzmqsz = Operatoren
 
 d-ij6pw4z7 = Verbindungen
 
-d-u7dhnpij = Knoten
-    .doc = Der Operator, dessen eigene Fakten das Fenster zeigt.
-
 d-mppe3c5h = Ausgangsknoten
     .doc = Der Ausgang, von dem aus eine Person verbindet.
 
@@ -1049,13 +1046,6 @@ d-xgsghcqx-port = Port
 
 d-mfra3i5f = Ausgang abwählen
     .doc = Verlässt den Graphen ohne gewählten Ausgang.
-
-d-2nj2oywc = Operator prüfen
-    .doc = Zeigt die eigenen Fakten eines Operators, oder schließt sie.
-
-d-2nj2oywc-op = Operator
-
-d-hhgkdr2m = Operator schließen
 
 d-vlxtsdsp = Operator hinzufügen
     .did = fügte einen Operator hinzu

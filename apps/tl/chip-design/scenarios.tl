@@ -7,7 +7,6 @@ scenario "nothing in this project yet" {
 /// A structural design: an RMS-norm block wired into a gated multiply.
 scenario "the operator graph" -> Operator {
     let p = root Project
-    p.node = "rms"
     let x = p.operators.insert(
         Operator(node: "input", kind: .input, shape: [4, 8], normalization_width: 8, x: 0, y: 0),
     )

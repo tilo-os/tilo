@@ -2,7 +2,7 @@
 /// the connections that hold. A person picks an output and then an input; the device refuses a
 /// connection whose types differ, whose input another connection holds, or that would close a
 /// cycle, and says why.
-view graph_body(p: Project) {
+view graph_body(p: Project, node: Text) {
     // What the dragging pointer has done since it went down, so the canvas pans with it.
     state held_x: Float = 0.0
     state held_y: Float = 0.0
@@ -61,7 +61,7 @@ view graph_body(p: Project) {
             )
         } else {
             ui.Drawing(
-                graph_shapes(p, pan_x, pan_y),
+                graph_shapes(p, node, pan_x, pan_y),
                 meaning: .decoration,
                 label: .some("The structural operator design"),
                 height: .some(560.0),
@@ -155,11 +155,11 @@ fn output_type(p: Project) -> Text {
 
 /// The shapes of the graph: the connections under their operators, then each operator with its
 /// title and its ports. The order is `graph_targets`'s, shape for shape.
-fn graph_shapes(p: Project, pan_x: Float, pan_y: Float) -> List<ui.Shape> {
+fn graph_shapes(p: Project, node: Text, pan_x: Float, pan_y: Float) -> List<ui.Shape> {
     let edges = p.connections.filter(c -> c.active).map(c -> connection_line(p, c, pan_x, pan_y))
     let nodes = p.operators
         .sort_by(op -> op.node)
-        .flat_map(op -> operator_shapes(p, op, pan_x, pan_y))
+        .flat_map(op -> operator_shapes(p, op, node == op.node, pan_x, pan_y))
     edges + nodes
 }
 
@@ -207,12 +207,17 @@ fn connection_line(p: Project, c: Connection, pan_x: Float, pan_y: Float) -> ui.
     ui.Shape.line(x1: x1, y1: y1, x2: x2, y2: y2, stroke: .muted, weight: .regular)
 }
 
-fn operator_shapes(p: Project, op: Operator, pan_x: Float, pan_y: Float) -> List<ui.Shape> {
+fn operator_shapes(
+    p: Project,
+    op: Operator,
+    chosen: Bool,
+    pan_x: Float,
+    pan_y: Float,
+) -> List<ui.Shape> {
     let x = box_x(p, op, pan_x)
     let y = box_y(p, op, pan_y)
     let w = node_width() * graph_scale(p)
     let h = node_height() * graph_scale(p)
-    let chosen = p.node == op.node
     let box = [
         ui.Shape.rect(
             x: x,
@@ -298,15 +303,17 @@ fn operator_shapes(p: Project, op: Operator, pan_x: Float, pan_y: Float) -> List
 // ---------------------------------------------------------------------------
 // Choosing what a press on the canvas means
 // ---------------------------------------------------------------------------
-action tap_graph(p: Project, index: Int) {
+action tap_graph(p: Project, index: Int) -> host.Resource {
     let targets = graph_targets(p)
     if index < 0 or index >= targets.len() {
-        return
+        return p
     }
     let parts = (targets.at(index) ?? "").split(":")
     let kind = parts.at(0) ?? ""
     if kind == "node" {
-        if let op = p.operators.find(o -> o.node == (parts.at(1) ?? "")) { inspect_operator(p, op) }
+        if let op = p.operators.find(o -> o.node == (parts.at(1) ?? "")) {
+            return op
+        }
     } else if kind == "out" {
         if let op = p.operators.find(o -> o.node == (parts.at(1) ?? "")) {
             select_output(p, op, parts.at(2) ?? "")
@@ -320,6 +327,9 @@ action tap_graph(p: Project, index: Int) {
                     connect(p, from, p.output_port, to, port)
                 }
             }
-        } else if let to = p.operators.find(o -> o.node == node) { inspect_operator(p, to) }
+        } else if let to = p.operators.find(o -> o.node == node) {
+            return to
+        }
     }
+    p
 }

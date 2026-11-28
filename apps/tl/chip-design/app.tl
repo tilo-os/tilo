@@ -465,7 +465,6 @@ type Project (untitled: "Chip Design") {
     operators: Collection<Operator>
     connections: Collection<Connection>
     /// The operator whose own facts the window shows.
-    node: Text = ""
     /// The output a person chose to connect from.
     output_node: Text = ""
     output_port: Text = ""
@@ -1167,14 +1166,6 @@ action clear_output(p: Project) {
 }
 
 /// Shows one operator's own facts, or closes them.
-action inspect_operator(p: Project, op: Operator) (icon: .cpu, label: "Inspect operator") {
-    p.node = op.node
-}
-
-action close_operator(p: Project) {
-    p.node = ""
-}
-
 /// Adds an operator of `kind` after the ones already in the graph, on a four-wide grid.
 // ---------------------------------------------------------------------------
 // Building the structural design
@@ -1378,9 +1369,6 @@ action remove_operator(p: Project, op: Operator) (
                 p.connections.remove(held)
             }
             p.operators.remove_where(held -> held.node == node)
-            if p.node == node {
-                p.node = ""
-            }
             apply_graph(p, answer)
         }
     }
