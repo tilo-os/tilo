@@ -644,7 +644,6 @@ pub mod test_support {
     use taffy::{AvailableSpace, Size};
     use tilo_ui::composition::Composed;
     use tilo_ui::kurbo::*;
-    use tilo_ui::testing::Dispatch;
     use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
@@ -658,6 +657,9 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
+    use tilo_ui_controls::testing::Dispatch;
+    use tilo_ui_controls::widget::*;
+    use tilo_ui_controls::*;
     use winit::event::*;
     use winit::keyboard::*;
     pub fn item(index: usize, d: Date, start_min: i64, end_min: i64) -> TimelineItem {

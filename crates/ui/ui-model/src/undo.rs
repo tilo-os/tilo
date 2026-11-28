@@ -211,7 +211,7 @@ mod tests {
             "NativeHistoryProbe"
         }
         tilo_ui_base::provides!(dyn LocalUndo);
-        tilo_ui::testing::inert_widget_methods!(leaf_layout);
+        tilo_ui_controls::testing::inert_widget_methods!(leaf_layout);
     }
 
     tilo_test_env::scenario! {

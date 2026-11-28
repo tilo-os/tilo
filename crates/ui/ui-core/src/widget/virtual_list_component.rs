@@ -21,7 +21,7 @@ use crate::widget::section_divider::SectionDivider;
 use crate::{
     widget::Attachments, widget::Avatar, widget::ContextMenuArea, widget::ListRow,
     widget::ListRowProps, widget::MenuEntry, widget::MenuPart, widget::RowBuild,
-    widget::SwipeActionProps, widget::Text,
+    widget::SwipeActionProps,
 };
 use tilo_ui_base::selection::KeySelection;
 use tilo_ui_base::widget::Length;
@@ -35,6 +35,7 @@ use tilo_ui_base::{
     widget::AvatarSize, widget::Decorator, widget::Element, widget::Spacer, widget::Tone,
     widget::Widget,
 };
+use tilo_ui_controls::widget::Text;
 
 use super::{ListModel, TreeMarks, VirtualList};
 use crate::widget::ChangeMarkProps;
@@ -1407,7 +1408,7 @@ pub fn strike_row(view: &mut dyn Widget) -> bool {
     view.children_mut().into_iter().any(strike_row)
 }
 
-fn with_mark(row: Element, mark: Option<crate::widget::Chip>, align: Align) -> Element {
+fn with_mark(row: Element, mark: Option<tilo_ui_controls::widget::Chip>, align: Align) -> Element {
     match mark {
         Some(mark) => {
             let mut row = Part::new(row);
@@ -1579,7 +1580,7 @@ fn read_faces(key: &str, read: Vec<Person>) -> Element {
         .collect::<Vec<_>>()
         .join(", ");
     Box::new(
-        crate::widget::Container::new()
+        tilo_ui_controls::widget::Container::new()
             .with_no_padding()
             .landmark(
                 tilo_ui_base::i18n::widget_format(

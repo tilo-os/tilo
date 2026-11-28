@@ -1734,7 +1734,7 @@ mod tests {
             id,
         })
     }
-    use crate::testing::dispatch;
+    use tilo_ui_controls::testing::dispatch;
 
     #[test]
     fn a_german_shell_names_the_close_and_the_move_hint_in_german() {

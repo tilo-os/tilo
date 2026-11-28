@@ -10,13 +10,13 @@ use vello::peniko::Fill;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::widget::control_size::ControlSize;
-use crate::{widget::Button, widget::ButtonFace, widget::ButtonRole};
 use tilo_ui_base::text_metrics::centered_text_top;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::control_size::ControlSize;
+use tilo_ui_controls::{widget::Button, widget::ButtonFace, widget::ButtonRole};
 
 pub const PROMPT_HEIGHT: f64 = 80.0;
 const PADDING_X: f64 = 16.0;
@@ -848,7 +848,7 @@ mod tests {
             let overlay = tree.leaf_node(Style::default());
             let (mut handled, mut focus) = (false, Some(field));
             for event in [cursor_at(prompt.allow_rect().center()), mouse_press()] {
-                let sent = crate::testing::Dispatch::new()
+                let sent = tilo_ui_controls::testing::Dispatch::new()
                     .doc(&mut doc)
                     .handled(handled)
                     .focus_target(focus)
@@ -1055,8 +1055,8 @@ mod tests {
         tilo_ui_base::synthetic_input::cursor_moved(p.x, p.y)
     }
 
-    use crate::testing::dispatch;
     use tilo_ui_base::synthetic_input::mouse_press;
+    use tilo_ui_controls::testing::dispatch;
 
     /// 600x80 with computed button rects; `is_owner` is the only
     /// knob, every other field is fixed.

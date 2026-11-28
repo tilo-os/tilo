@@ -1,7 +1,7 @@
 use super::*;
 use automerge::AutoCommit;
 use std::fs;
-use tilo_ui::testing::{Dispatch, dispatch};
+use tilo_ui_controls::{testing::Dispatch, testing::dispatch};
 use winit::event::ElementState;
 
 fn cursor_at(p: Point) -> WindowEvent {

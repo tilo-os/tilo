@@ -9,7 +9,7 @@ use super::test_support::{ProbeRow, lay_out};
 use super::*;
 use tilo_ui_base::collection_transition::ListModelChange;
 
-use crate::testing::Dispatch;
+use tilo_ui_controls::testing::Dispatch;
 
 tilo_test_env::scenario! {
     fn an_item_opens_closes_and_tells_its_host;

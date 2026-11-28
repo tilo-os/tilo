@@ -10,10 +10,10 @@ use tilo_actions::{ActionBinding, ActionSpec, ControlInvocation, OperationKind, 
 use super::edit::EDIT_RESOURCE;
 use tilo_ui::history_api::HISTORY_RESOURCE;
 use tilo_ui::history_api::encode_entry;
-use tilo_ui::widget::search_request::SEARCH_RESOURCE;
 use tilo_ui_base::i18n::I18nManager;
 use tilo_ui_base::widget::HistoryEntryId;
 use tilo_ui_base::{platform::HostShortcut, platform::PlatformConventions, platform::Shortcut};
+use tilo_ui_controls::widget::search_request::SEARCH_RESOURCE;
 
 /// How many recent changes a History menu lists.
 pub const RECENT_CHANGES: usize = 8;

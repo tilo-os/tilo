@@ -11,12 +11,12 @@ use vello::kurbo::{Affine, BezPath, Point, Rect};
 use vello::peniko::Color;
 use winit::event::{DeviceId, WindowEvent};
 
-use crate::widget::Button;
 use tilo_theme_sdk::wire;
 use tilo_ui_base::part_paint::wasm;
 use tilo_ui_base::part_paint::*;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::Button;
 
 /// `bytes` as a WAT data string.
 fn data(bytes: &[u8]) -> String {
@@ -70,7 +70,7 @@ fn triangle_module() -> Vec<u8> {
 }
 
 fn moved_to(button: &mut Button, at: (f64, f64)) -> bool {
-    crate::testing::Dispatch::new().send(
+    tilo_ui_controls::testing::Dispatch::new().send(
         button,
         &WindowEvent::CursorMoved {
             device_id: DeviceId::dummy(),

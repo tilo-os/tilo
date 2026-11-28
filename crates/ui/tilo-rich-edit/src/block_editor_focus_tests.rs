@@ -4,7 +4,7 @@
 use super::*;
 use automerge::AutoCommit;
 use tilo_ui_base::component::Described;
-use ui::testing::Dispatch;
+use tilo_ui_controls::testing::Dispatch;
 
 /// An editor the view bound to a field, as a slide's text box is.
 fn bound_editor(focus: bool) -> BlockEditor {

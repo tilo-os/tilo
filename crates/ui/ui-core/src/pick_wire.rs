@@ -17,7 +17,7 @@ pub const MAX_PARTS: usize = 64;
 /// Most parts one capture is asked for.
 pub const MAX_CAPTURES: usize = 16;
 /// Most recent actions a capture carries.
-pub const MAX_RECENT: usize = crate::pick::RECENT_INVOCATIONS;
+pub const MAX_RECENT: usize = tilo_ui_controls::pick::RECENT_INVOCATIONS;
 
 /// What the shell asks a window while a person picks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -122,7 +122,7 @@ pub fn rect_of(coords: [f64; 4]) -> Option<Rect> {
     crate::floating_surface::protocol_rect(coords).ok()
 }
 
-fn part(target: crate::pick::PickTarget) -> PickedPart {
+fn part(target: tilo_ui_controls::pick::PickTarget) -> PickedPart {
     PickedPart {
         role: target.role_name(),
         kind: target.kind.clone(),
@@ -132,7 +132,7 @@ fn part(target: crate::pick::PickTarget) -> PickedPart {
     }
 }
 
-fn text(text: crate::pick::PickedText) -> CapturedText {
+fn text(text: tilo_ui_controls::pick::PickedText) -> CapturedText {
     CapturedText {
         text: text.text,
         interface: text.interface,
@@ -147,7 +147,7 @@ pub fn answer(root: &dyn Widget, query: &PickQuery) -> PickAnswer {
         PickQuery::At { point } => {
             let point = Point::new(point[0], point[1]);
             let parts = if point.x.is_finite() && point.y.is_finite() {
-                crate::pick::targets_at(root, point)
+                tilo_ui_controls::pick::targets_at(root, point)
                     .into_iter()
                     .take(MAX_PARTS)
                     .map(part)
@@ -160,7 +160,7 @@ pub fn answer(root: &dyn Widget, query: &PickQuery) -> PickAnswer {
         PickQuery::Within { area, limit } => {
             let limit = usize::try_from(*limit).unwrap_or(MAX_PARTS).min(MAX_PARTS);
             let parts = rect_of(*area).map_or_else(Vec::new, |area| {
-                crate::pick::targets_within(root, area, limit)
+                tilo_ui_controls::pick::targets_within(root, area, limit)
                     .into_iter()
                     .take(limit)
                     .map(part)
@@ -174,21 +174,21 @@ pub fn answer(root: &dyn Widget, query: &PickQuery) -> PickAnswer {
                 .take(MAX_CAPTURES)
                 .filter_map(|asked| {
                     let whole = rect_of(asked.rect)?;
-                    let captured = crate::pick::capture(root, &asked.path)?;
+                    let captured = tilo_ui_controls::pick::capture(root, &asked.path)?;
                     Some(CapturedPart {
                         path: asked.path.clone(),
-                        role: captured.role.map(crate::pick::role_name),
+                        role: captured.role.map(tilo_ui_controls::pick::role_name),
                         kind: captured.kind,
                         label: captured.label.map(text),
                         texts: captured.texts.into_iter().map(text).collect(),
-                        masked: crate::pick::sensitive_areas(root, &asked.path, whole)
+                        masked: tilo_ui_controls::pick::sensitive_areas(root, &asked.path, whole)
                             .into_iter()
                             .map(rect_array)
                             .collect(),
                     })
                 })
                 .collect();
-            let recent = crate::pick::recent_invocations()
+            let recent = tilo_ui_controls::pick::recent_invocations()
                 .into_iter()
                 .rev()
                 .take(MAX_RECENT)

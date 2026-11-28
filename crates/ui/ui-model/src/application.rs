@@ -122,8 +122,11 @@ pub struct ProcessContext {
     construction: Rc<()>,
     lifetime_id: uuid::Uuid,
     queued_controls: Rc<RefCell<std::collections::VecDeque<tilo_actions::ControlInvocation>>>,
-    search_requests:
-        Rc<RefCell<std::collections::VecDeque<tilo_ui::widget::search_request::SearchRequest>>>,
+    search_requests: Rc<
+        RefCell<
+            std::collections::VecDeque<tilo_ui_controls::widget::search_request::SearchRequest>,
+        >,
+    >,
     control_domain: tilo_ui_base::ControlDomain,
     closing: Rc<Cell<bool>>,
     services: tilo_ui::process::ProcessServices,
@@ -136,13 +139,13 @@ pub struct ProcessContext {
     /// What answers the window's questions in place of its device, in a harness that runs none
     /// ([`Self::provide_harness_device`]).
     harness_device: Option<ShownDevice>,
-    settings: tilo_ui::storage::SettingsDocument,
+    settings: tilo_ui_controls::storage::SettingsDocument,
     /// Where the app opens the records every app of the workspace opens, when the host keeps them
     /// ([`Self::provide_workspace_resources`]).
     workspace: Option<crate::resource::workspace::WorkspaceResources>,
     /// The file areas the host gave it ([`Self::provide_files`]); the
     /// person otherwise.
-    files: Option<tilo_ui::storage::AppFiles>,
+    files: Option<tilo_ui_controls::storage::AppFiles>,
     /// The component the app built to show another record in this one's place, waiting for the host to
     /// swap it in ([`Reopener`]).
     replacement: Rc<RefCell<Option<PendingReplacement>>>,
@@ -399,9 +402,9 @@ pub struct Reopener {
     writes_as_author: bool,
     services: tilo_ui::process::ProcessServices,
     content: Option<tilo_content::ContentStore>,
-    settings: tilo_ui::storage::SettingsDocument,
+    settings: tilo_ui_controls::storage::SettingsDocument,
     workspace: Option<crate::resource::workspace::WorkspaceResources>,
-    files: Option<tilo_ui::storage::AppFiles>,
+    files: Option<tilo_ui_controls::storage::AppFiles>,
     private: bool,
     embedded: bool,
     replacement: Rc<RefCell<Option<PendingReplacement>>>,
@@ -669,7 +672,7 @@ impl ProcessContext {
             open_file: None,
             capture: None,
             harness_device: None,
-            settings: tilo_ui::storage::SettingsDocument::Session,
+            settings: tilo_ui_controls::storage::SettingsDocument::Session,
             workspace: None,
             files: None,
             replacement: Rc::default(),
@@ -878,30 +881,36 @@ impl ProcessContext {
     }
     /// This app's private file areas (data, config, cache, state): the per-user directories natively,
     /// the origin-private file system in a page.
-    pub fn files(&self) -> tilo_ui::storage::AppFiles {
+    pub fn files(&self) -> tilo_ui_controls::storage::AppFiles {
         self.files
             .clone()
-            .unwrap_or_else(|| tilo_ui::storage::AppFiles::for_app(&self.app_id))
+            .unwrap_or_else(|| tilo_ui_controls::storage::AppFiles::for_app(&self.app_id))
     }
     /// This app's typed settings of type `T`, in the settings document the host gave it
     /// ([`Self::provide_settings`]); `T` declares how far they travel.
-    pub fn settings<T: settings_model::SettingsSchema>(&self) -> tilo_ui::storage::Settings<T> {
+    pub fn settings<T: settings_model::SettingsSchema>(
+        &self,
+    ) -> tilo_ui_controls::storage::Settings<T> {
         self.storage().settings()
     }
     /// This app's files, secrets and settings in one handle, as framework views and surfaces receive
     /// them.
-    pub fn storage(&self) -> tilo_ui::storage::AppStorage {
-        tilo_ui::storage::AppStorage::new(&self.app_id, self.secrets(), self.settings.clone())
-            .with_files(self.files())
+    pub fn storage(&self) -> tilo_ui_controls::storage::AppStorage {
+        tilo_ui_controls::storage::AppStorage::new(
+            &self.app_id,
+            self.secrets(),
+            self.settings.clone(),
+        )
+        .with_files(self.files())
     }
     /// Give the component this settings document instead of the person's session document: a test or
     /// capture profile.
-    pub fn provide_settings(&mut self, document: tilo_ui::storage::SettingsDocument) {
+    pub fn provide_settings(&mut self, document: tilo_ui_controls::storage::SettingsDocument) {
         self.settings = document;
     }
     /// Give the component these file areas instead of the person's: a test or capture profile, so
     /// nothing it writes reaches theirs.
-    pub fn provide_files(&mut self, files: tilo_ui::storage::AppFiles) {
+    pub fn provide_files(&mut self, files: tilo_ui_controls::storage::AppFiles) {
         self.files = Some(files);
     }
     /// Give the component the records every app of its workspace opens ([`crate::resource::workspace`]),
@@ -1276,7 +1285,7 @@ impl AppComponent {
     }
 
     /// The settings document the app was given; a capture stores the look it draws in there.
-    pub fn settings_document(&self) -> tilo_ui::storage::SettingsDocument {
+    pub fn settings_document(&self) -> tilo_ui_controls::storage::SettingsDocument {
         self.context.settings.clone()
     }
 
@@ -2165,7 +2174,7 @@ impl crate::search::SearchProvider for ComponentProvider {
     fn open_action(&self) -> Option<tilo_actions::ActionAddress> {
         self.invoke(|provider| provider.open_action()).flatten()
     }
-    fn search_scopes(&self) -> Vec<tilo_ui::widget::search_request::ScopeDecl> {
+    fn search_scopes(&self) -> Vec<tilo_ui_controls::widget::search_request::ScopeDecl> {
         self.invoke(|provider| provider.search_scopes())
             .unwrap_or_default()
     }
@@ -2366,8 +2375,8 @@ mod cleanup_tests {
 mod bound_lifetime_tests {
     use super::*;
     use tilo_ui::widget::AppKind;
-    use tilo_ui::widget::Column;
     use tilo_ui_base::widget::Widget;
+    use tilo_ui_controls::widget::Column;
 
     use taffy::{NodeId, TaffyTree};
     struct Root(Column);
@@ -2835,7 +2844,7 @@ mod host_tests {
             let mut component =
                 probe::instantiate_probe(&host, 7, LaunchTarget::New, RestoreInput::None).unwrap();
             let checkout = {
-                let _loop = tilo_ui::storage::waiting::forbid_strictly_on_this_thread();
+                let _loop = tilo_ui_controls::storage::waiting::forbid_strictly_on_this_thread();
                 let checkout = component.record().clone();
                 assert_eq!(component.checkpoint_for_close(), Vec::<String>::new());
                 let report = component.close();

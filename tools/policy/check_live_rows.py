@@ -86,6 +86,7 @@ FRAMEWORK = (
     "crates/ui/ui-nav",
     "crates/ui/ui-map",
     "crates/ui/ui-model",
+    "crates/ui/ui-controls",
     "crates/ui/ui-math",
     # The app runner, which left ui-core with the toolkit framework it was part of.
     "crates/ui/ui-app",

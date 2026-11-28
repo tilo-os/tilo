@@ -9,7 +9,7 @@ struct Node {
 }
 
 impl Widget for Node {
-    crate::testing::inert_widget_methods!(leaf_layout, name_field);
+    tilo_ui_controls::testing::inert_widget_methods!(leaf_layout, name_field);
     fn get_rect(&self) -> Rect {
         self.rect
     }

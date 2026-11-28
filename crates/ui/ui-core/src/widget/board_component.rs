@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::{
     widget::Card, widget::CardBody, widget::CardProps, widget::ContextMenuArea, widget::MenuEntry,
-    widget::MenuItemProps, widget::SectionHeader,
+    widget::SectionHeader,
 };
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{
@@ -15,6 +15,7 @@ use tilo_ui_base::{
 use tilo_ui_base::{
     widget::Element, widget::Press, widget::Widget, widget::capability::capability_mut,
 };
+use tilo_ui_controls::widget::MenuItemProps;
 
 use super::{Board, BoardDrop};
 
@@ -310,9 +311,9 @@ fn lists_of(lists: Vec<BoardListProps>) -> Lists {
             let label = action?;
             // Quiet under the cards: what adds to a list is always there, so it never
             // outweighs the cards it adds to.
-            let button = crate::widget::Button::new(&format!("{list_key}-act"), &label)
+            let button = tilo_ui_controls::widget::Button::new(&format!("{list_key}-act"), &label)
                 .with_icon(Icon::Plus)
-                .role(crate::widget::ButtonRole::Plain);
+                .role(tilo_ui_controls::widget::ButtonRole::Plain);
             let button = match act {
                 Event::None => button,
                 Event::Action(binding) => button.on_action(binding),
@@ -408,7 +409,7 @@ mod tests {
     )]
 
     use super::*;
-    use crate::widget::Text;
+    use tilo_ui_controls::widget::Text;
 
     fn published(resource: &str, action: &str) -> tilo_actions::ActionBinding<()> {
         let mut spec = tilo_actions::ResourceSpec::new(resource, "test.card", "Card");
@@ -439,7 +440,7 @@ mod tests {
                 vec![Box::new(Text::new("body"))],
                 Some(ResourceId("res-a".into())),
                 false,
-                Event::Action(crate::Bind::bound(bound)),
+                Event::Action(tilo_ui_controls::Bind::bound(bound)),
             );
             let mut doc = automerge::AutoCommit::new();
             let mut state = tilo_ui_base::widget::Edits::lend(&mut doc);
@@ -474,7 +475,7 @@ mod tests {
                             key: "a".into(),
                             item: Some(ResourceId("res-a".into())),
                             body: vec![Box::new(Text::new("body"))],
-                            activate: Event::Action(crate::Bind::bound(bound)),
+                            activate: Event::Action(tilo_ui_controls::Bind::bound(bound)),
                             ..BoardCardProps::default()
                         }],
                         ..BoardListProps::default()

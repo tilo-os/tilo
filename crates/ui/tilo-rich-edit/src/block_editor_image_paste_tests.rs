@@ -4,7 +4,7 @@
 use super::*;
 use automerge::ROOT;
 use tilo_ui_base::component::Described as _;
-use ui::testing::Dispatch;
+use tilo_ui_controls::testing::Dispatch;
 use winit::keyboard::ModifiersState;
 
 fn ctrl_v(editor: &mut BlockEditor, doc: &mut AutoCommit) -> bool {
@@ -157,7 +157,7 @@ fn a_host_that_keeps_pictures_gets_the_picture_at_the_caret() {
         editor.focus_block(0, CursorPlacement::End);
         editor.set_image_inserter(Some(Box::new(kept)));
         let doc = AutoCommit::new();
-        let handled = ui::testing::dispatch(
+        let handled = tilo_ui_controls::testing::dispatch(
             &mut editor,
             &winit::event::WindowEvent::DroppedFile("/tmp/fox.png".into()),
         );

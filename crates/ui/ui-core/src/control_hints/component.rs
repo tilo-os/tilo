@@ -18,13 +18,13 @@ use super::performed::{self, Performed};
 use super::shell::{HINTS, Signal};
 use super::{Gesture, HintLayer, HintLook, HintPlace, HintSpec, Learned, Quiet};
 use crate::time::{Duration, Instant};
-use crate::widget::floating_surface::PopoverSide;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::{
     component::Component, component::Described, component::Event, component::Value,
 };
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::floating_surface::PopoverSide;
 
 /// How long after search closes a window that appears counts as opened from it.
 const OPENED_FROM_SEARCH: Duration = Duration::from_secs(3);

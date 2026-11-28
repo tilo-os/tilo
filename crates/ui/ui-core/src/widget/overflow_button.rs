@@ -11,11 +11,11 @@ use winit::event::WindowEvent;
 
 use tilo_ui_base::icons::Icon;
 
-use crate::widget::Button;
-use crate::widget::context_menu::{ContextMenu, MenuItem};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::Button;
+use tilo_ui_controls::{widget::context_menu::ContextMenu, widget::context_menu::MenuItem};
 
 /// The toolkit's one overflow rule: which of a row's `count` items give way to its button.
 pub(crate) fn give_way(
@@ -81,7 +81,7 @@ pub struct OverflowButton {
     chosen: Option<usize>,
     /// What each row of the open menu stands for: a command, or the run of commands a group
     /// row opens (`MenuItem::fold_numbered`).
-    picks: Vec<crate::widget::MenuPick>,
+    picks: Vec<tilo_ui_controls::widget::MenuPick>,
     rect: Rect,
     viewport: Rect,
     /// Some items did not fit: the button stands in the row. Otherwise it is
@@ -212,8 +212,10 @@ impl OverflowButton {
     /// `nested` for a row that opened a run.
     fn pick_of(&self, row: usize, nested: usize) -> Option<usize> {
         match self.picks.get(row) {
-            Some(crate::widget::MenuPick::One(index)) => Some(*index),
-            Some(crate::widget::MenuPick::Group(indices)) => indices.get(nested).copied(),
+            Some(tilo_ui_controls::widget::MenuPick::One(index)) => Some(*index),
+            Some(tilo_ui_controls::widget::MenuPick::Group(indices)) => {
+                indices.get(nested).copied()
+            }
             None => Some(row),
         }
     }

@@ -8,8 +8,8 @@
 
 use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ReadDoc, Value};
 
-use tilo_ui::widget::TextInput;
 use tilo_ui_base::{widget::AppModel, widget::EventCtx, widget::ModelPath, widget::Widget as _};
+use tilo_ui_controls::widget::TextInput;
 
 /// A [`TextInput`] whose edits its owner writes to the string under `key`.
 pub struct OwnedText {

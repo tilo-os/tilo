@@ -17,7 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
-use tilo_ui::widget::{Button, ButtonRole, Column, Row, Toggle};
+use tilo_ui::widget::Toggle;
 use tilo_ui_base::offscreen::OffscreenRenderer;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::tokens::SurfaceRole;
@@ -27,6 +27,7 @@ use tilo_ui_base::{
     part_paint::backdrop::fill_role, part_paint::backdrop::layer_scene,
 };
 use tilo_ui_base::{theme::Theme, theme::ThemeDocument};
+use tilo_ui_controls::{widget::Button, widget::ButtonRole, widget::Column, widget::Row};
 use vello::Scene;
 use vello::kurbo::{Affine, Circle, Rect, RoundedRect};
 use vello::peniko::{Color, Fill};

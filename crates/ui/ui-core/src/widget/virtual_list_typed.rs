@@ -12,12 +12,13 @@ use std::rc::Rc;
 use vello::kurbo::{Point, Rect};
 
 use super::{ListModel, RowBuild, TreeMarks, TreeRow, VecListModel, VirtualRows};
-use crate::{widget::MenuItem, widget::RowGroup};
+use crate::widget::RowGroup;
 use tilo_ui_base::arriving::Arrival;
 use tilo_ui_base::collection_transition::ListModelChange;
 use tilo_ui_base::selection::KeySelection;
 use tilo_ui_base::{reorder::DropPlacement, reorder::DropTarget, reorder::ReorderDrop};
 use tilo_ui_base::{widget::Element, widget::Widget};
+use tilo_ui_controls::widget::MenuItem;
 
 trait KeyValue {
     fn as_any(&self) -> &dyn Any;
@@ -787,7 +788,7 @@ where
             estimated_row_height,
             move |model, index, key| {
                 model.item(index).map_or_else(
-                    || Box::new(crate::widget::Text::new("")) as Element,
+                    || Box::new(tilo_ui_controls::widget::Text::new("")) as Element,
                     |item| row(item, index, key),
                 )
             },

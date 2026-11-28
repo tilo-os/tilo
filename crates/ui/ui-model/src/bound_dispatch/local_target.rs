@@ -66,18 +66,19 @@ fn owned_resources_at<W: Widget + ?Sized>(
     resources: &mut Vec<ResourceSpec>,
 ) {
     let presence = crate::invocation_scope::current_presence();
-    let mut local = tilo_ui::widget::resources::resources_for(widget, presence.as_ref(), doc);
+    let mut local =
+        tilo_ui_controls::widget::resources::resources_for(widget, presence.as_ref(), doc);
     if owner == Some(false) {
         local = local
             .into_iter()
-            .map(tilo_ui::widget::resources::outside_document)
+            .map(tilo_ui_controls::widget::resources::outside_document)
             .collect();
     }
     let eager_claim = address.is_some_and(|address| claims(&local, address) != 0);
     resources.extend(local);
     if let Some(address) = address
         && !eager_claim
-        && let Some(resource) = tilo_ui::widget::resources::resource_for(
+        && let Some(resource) = tilo_ui_controls::widget::resources::resource_for(
             widget,
             presence.as_ref(),
             doc,
@@ -85,7 +86,7 @@ fn owned_resources_at<W: Widget + ?Sized>(
         )
     {
         resources.push(if owner == Some(false) {
-            tilo_ui::widget::resources::resolved_outside_document(resource)
+            tilo_ui_controls::widget::resources::resolved_outside_document(resource)
         } else {
             resource
         });
@@ -155,7 +156,7 @@ fn provider_at<W: Widget + ?Sized>(
             if owner {
                 resource
             } else {
-                tilo_ui::widget::resources::resolved_outside_document(resource)
+                tilo_ui_controls::widget::resources::resolved_outside_document(resource)
             }
         });
     widget.for_each_child(&mut |child| {

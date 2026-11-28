@@ -12,13 +12,12 @@ use crate::color_compat::ColorCompat as _;
 use tilo_ui_base::dnd::DRAG_START_THRESHOLD_PX;
 
 use crate::widget::virtual_list::ListModel as _;
-use crate::{
-    widget::CardWidth, widget::Column, widget::Container, widget::Row, widget::Scrollable,
-};
+use crate::{widget::CardWidth, widget::Scrollable};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::Rhythm;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{widget::Element, widget::EventCtx, widget::Widget};
+use tilo_ui_controls::{widget::Column, widget::Container, widget::Row};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardDrop {
@@ -299,7 +298,7 @@ impl Board {
     #[must_use]
     pub fn on_drop_binding(mut self, binding: tilo_actions::ActionBinding<BoardDrop>) -> Self {
         self.drops = Some(tilo_ui_base::widget::ActionEmitter::new(
-            crate::Bind::bound(binding),
+            tilo_ui_controls::Bind::bound(binding),
         ));
         self
     }

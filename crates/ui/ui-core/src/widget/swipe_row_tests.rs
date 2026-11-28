@@ -50,7 +50,7 @@ struct Laid {
 
 impl Laid {
     fn send(&mut self, event: &WindowEvent) -> bool {
-        crate::testing::Dispatch::new()
+        tilo_ui_controls::testing::Dispatch::new()
             .layout(&self.taffy, self.node)
             .send(&mut self.row, event)
             .handled

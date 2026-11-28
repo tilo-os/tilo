@@ -4,11 +4,11 @@ use automerge::AutoCommit;
 use collab_types::ArtifactKind;
 use std::cell::RefCell;
 use std::rc::Rc;
-use tilo_ui::testing::dispatch;
 use tilo_ui::time::Duration;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{synthetic_input::cursor_moved, synthetic_input::mouse_press};
+use tilo_ui_controls::testing::dispatch;
 use winit::event::ElementState;
 
 fn entry(op: EntryKind, author: &str, ts: u64, id: u8) -> HistoryEntry {
@@ -71,7 +71,7 @@ fn placed_timeline(theme: &Theme) -> ActivityTimeline {
 }
 
 fn lay_out(t: &mut ActivityTimeline, theme: &Theme) {
-    tilo_ui::testing::lay_out_in(t, 620.0, 560.0, theme).expect("the pane lays out");
+    tilo_ui_controls::testing::lay_out_in(t, 620.0, 560.0, theme).expect("the pane lays out");
 }
 
 fn click(t: &mut ActivityTimeline, p: Point) {

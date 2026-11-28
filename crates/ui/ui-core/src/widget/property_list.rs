@@ -813,7 +813,9 @@ impl Property {
             self.actions.push(PropertyAction::Bound {
                 icon,
                 label: label.into(),
-                action: tilo_ui_base::widget::ActionEmitter::new(crate::Bind::bound(binding)),
+                action: tilo_ui_base::widget::ActionEmitter::new(tilo_ui_controls::Bind::bound(
+                    binding,
+                )),
             });
         }
         self
@@ -866,7 +868,7 @@ pub struct PropertyList {
     layout: ListLayout,
     cursor: Point,
     hovered_action: Option<(usize, usize)>,
-    pressed_action: crate::pointer_replay::HeldPress<(usize, usize)>,
+    pressed_action: tilo_ui_controls::pointer_replay::HeldPress<(usize, usize)>,
     /// Whether the window has the person's focus: a secret value sent while it has none stays
     /// hidden.
     window_focused: bool,
@@ -902,7 +904,7 @@ impl PropertyList {
             layout: ListLayout::empty(),
             cursor: Point::ZERO,
             hovered_action: None,
-            pressed_action: crate::pointer_replay::HeldPress::default(),
+            pressed_action: tilo_ui_controls::pointer_replay::HeldPress::default(),
             window_focused: true,
             hidden_event: tilo_ui_base::component::Event::None,
             rect: Rect::ZERO,
@@ -1153,7 +1155,7 @@ impl Widget for PropertyList {
                 button: MouseButton::Left,
                 ..
             } => {
-                use crate::pointer_replay::{PressAt, Release};
+                use tilo_ui_controls::{pointer_replay::PressAt, pointer_replay::Release};
                 let over = targets(&self.layout)
                     .into_iter()
                     .find(|(_, r)| r.contains(self.cursor));
@@ -1437,7 +1439,7 @@ pub struct PropertyValue {
     rect: Rect,
     copy_rect: Option<Rect>,
     hovered: bool,
-    pressed: crate::pointer_replay::HeldPress,
+    pressed: tilo_ui_controls::pointer_replay::HeldPress,
     metrics: Option<ListMetrics>,
 
     /// Input or a new document value changed what this widget paints: it
@@ -1461,7 +1463,7 @@ impl PropertyValue {
             rect: Rect::ZERO,
             copy_rect: None,
             hovered: false,
-            pressed: crate::pointer_replay::HeldPress::default(),
+            pressed: tilo_ui_controls::pointer_replay::HeldPress::default(),
             metrics: None,
             layout_dirty: true,
         }
@@ -1667,7 +1669,7 @@ impl Widget for PropertyValue {
                 button: MouseButton::Left,
                 ..
             } => {
-                use crate::pointer_replay::{PressAt, Release};
+                use tilo_ui_controls::{pointer_replay::PressAt, pointer_replay::Release};
                 let key = format!(
                     "property-value:{}",
                     self.accessible_name.as_deref().unwrap_or(&self.value)

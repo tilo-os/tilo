@@ -1,6 +1,6 @@
 use super::*;
 use automerge::transaction::Transactable as _;
-use ui::testing::{Dispatch, dispatch};
+use tilo_ui_controls::{testing::Dispatch, testing::dispatch};
 
 #[path = "block_editor_marker_tests.rs"]
 mod marker_tests;

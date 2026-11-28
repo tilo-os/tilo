@@ -1,13 +1,12 @@
-use super::bool_control::{
-    BoolControl, bool_control_api, bool_control_capabilities, bool_control_widget_methods,
-};
-use crate::widget::Interaction;
 use taffy::{NodeId, Size, Style, TaffyTree};
 use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
+use tilo_ui_controls::widget::Interaction;
+use tilo_ui_controls::widget::bool_control::BoolControl;
+use tilo_ui_controls::{bool_control_api, bool_control_capabilities, bool_control_widget_methods};
 
 #[path = "toggle_component.rs"]
 mod component;
@@ -645,7 +644,7 @@ impl Toggle {
         let track_shape = RoundedRect::from_rect(face.rect, radius);
         let dim = face.interact.disabled;
         if dim {
-            crate::widget::paint_disabled(scene, transform, &track_shape);
+            tilo_ui_controls::widget::paint_disabled(scene, transform, &track_shape);
         }
         scene.fill(
             vello::peniko::Fill::NonZero,
@@ -1020,7 +1019,6 @@ pub mod test_support {
     use std::time::*;
     use taffy::{AvailableSpace, Size};
     use tilo_ui::kurbo::*;
-    use tilo_ui::testing::Dispatch;
     use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
@@ -1034,6 +1032,7 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
+    use tilo_ui_controls::testing::Dispatch;
     use winit::event::*;
     use winit::keyboard::*;
     /// A switch laid out at the origin: a 44×24 pill in a 44×32 target,

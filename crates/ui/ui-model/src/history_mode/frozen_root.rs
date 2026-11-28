@@ -206,7 +206,9 @@ fn outline_root(doc: &AutoCommit) -> Box<dyn Widget> {
     let mut lines = Vec::new();
     walk(doc, &automerge::ROOT, "", &mut lines);
     let outline = lines.join("\n");
-    Box::new(tilo_ui::widget::Text::dynamic(move || outline.clone()).with_id("history-outline"))
+    Box::new(
+        tilo_ui_controls::widget::Text::dynamic(move || outline.clone()).with_id("history-outline"),
+    )
 }
 
 #[cfg(test)]

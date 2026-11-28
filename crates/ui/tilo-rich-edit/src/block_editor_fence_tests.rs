@@ -1,6 +1,6 @@
 use super::*;
 use automerge::ROOT;
-use ui::testing::Dispatch;
+use tilo_ui_controls::testing::Dispatch;
 
 fn send(editor: &mut BlockEditor, doc: &mut AutoCommit, key: Key) {
     let event = tilo_ui_base::synthetic_input::key_event(

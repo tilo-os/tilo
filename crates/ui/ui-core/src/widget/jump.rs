@@ -3,11 +3,11 @@
 
 use vello::kurbo::Rect;
 
-use crate::widget::{Button, ButtonFace, ButtonRole};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
+use tilo_ui_controls::{widget::Button, widget::ButtonFace, widget::ButtonRole};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Jump {

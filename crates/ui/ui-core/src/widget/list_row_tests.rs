@@ -12,7 +12,7 @@ fn geometry(face: &ListRowFace<'_>, rect: Rect) -> RowGeometry {
 
 /// `row` laid out alone in a window `size` big, as the window's root.
 fn laid_out(mut row: ListRow, (width, height): (u32, u32), theme: &Theme) -> ListRow {
-    crate::testing::lay_out_in(&mut row, width as f32, height as f32, theme)
+    tilo_ui_controls::testing::lay_out_in(&mut row, width as f32, height as f32, theme)
         .expect("the row lays out");
     row
 }
@@ -394,8 +394,8 @@ fn a_part_below_stands_in_the_texts_column_under_the_text() {
     for with_control in [false, true] {
         let wave = || {
             Box::new(
-                crate::widget::Button::new("wave", "Wave")
-                    .control_size(crate::widget::ControlSize::Small),
+                tilo_ui_controls::widget::Button::new("wave", "Wave")
+                    .control_size(tilo_ui_controls::widget::ControlSize::Small),
             ) as Element
         };
         let plain = if with_control {
@@ -406,7 +406,7 @@ fn a_part_below_stands_in_the_texts_column_under_the_text() {
         let plain = laid_out(plain, (720, 200), &theme);
         let plain = &plain;
         let alone = plain.with_face(|face| face.height(&mut text, &theme));
-        let row = person().below(Box::new(crate::widget::Text::new(
+        let row = person().below(Box::new(tilo_ui_controls::widget::Text::new(
             "Keeps their place private",
         )));
         let row = if with_control {
@@ -468,8 +468,8 @@ fn a_note_too_long_for_its_column_stands_whole_under_the_row() {
             .note(doing)
             .icon(Icon::User)
             .trailing(Box::new(
-                crate::widget::Button::new("follow", "Follow")
-                    .control_size(crate::widget::ControlSize::Small),
+                tilo_ui_controls::widget::Button::new("follow", "Follow")
+                    .control_size(tilo_ui_controls::widget::ControlSize::Small),
             ))
     };
     // Wherever the note stands, it is because of the room the drawn face leaves it: a note that

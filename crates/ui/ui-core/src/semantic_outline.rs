@@ -445,8 +445,8 @@ fn write_line(node: &OutlineNode, depth: usize, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widget::Column;
     use tilo_ui_base::a11y::Role;
+    use tilo_ui_controls::widget::Column;
 
     /// A document stating its paragraphs as nodes of its own, as an editor does.
     struct Document {

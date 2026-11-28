@@ -77,13 +77,16 @@ use winit::keyboard::{Key, NamedKey};
 
 use tilo_ui::color_compat::ColorCompat as _;
 use tilo_ui::widget::data_table::{text_band, type_line_height};
-use tilo_ui::widget::floating_list::{FloatingList, FloatingMetrics, FloatingRow, RowState};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::{
+    widget::floating_list::FloatingList, widget::floating_list::FloatingMetrics,
+    widget::floating_list::FloatingRow, widget::floating_list::RowState,
+};
 use tilo_ui_model::search::{
     ActivationModifier, CommandRow, PREVIEW_BODY_LINES, PREVIEW_LINES, SearchGroup, SearchPreview,
     SearchResult, SearchRow,
@@ -385,7 +388,7 @@ fn draw_result(
     let theme = ctx.theme;
     let transform = ctx.transform;
     let colors = &theme.tokens.colors;
-    let (armed_fill, selected_ink) = tilo_ui::widget::floating_surface::armed_row(theme);
+    let (armed_fill, selected_ink) = tilo_ui_controls::widget::floating_surface::armed_row(theme);
     let lift = RoundedRect::from_rect(
         rect.inflate(0.0, -ROW_LIFT_INSET),
         f64::from(theme.tokens.radii.detail),
@@ -1370,7 +1373,7 @@ impl SearchResultsView {
 
 /// A media row's 16:9 thumbnail: as tall as a large control.
 fn thumbnail_size(theme: &Theme) -> (f64, f64) {
-    let height = tilo_ui::widget::ControlSize::Large.height(theme);
+    let height = tilo_ui_controls::widget::ControlSize::Large.height(theme);
     (height * 16.0 / 9.0, height)
 }
 
@@ -1952,8 +1955,8 @@ impl Widget for SearchResultsView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tilo_ui::testing::dispatch;
     use tilo_ui_base::presence::PresenceCtx;
+    use tilo_ui_controls::testing::dispatch;
     use tilo_ui_model::search::SearchRegistry;
 
     fn lum_at(rgba: &[u8], w: u32, x: f64, y: f64) -> f64 {

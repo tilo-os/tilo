@@ -13,10 +13,11 @@ use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::{arriving::Arrival, arriving::ArrivalClock, arriving::Source, arriving::Step};
 
 use crate::time::Instant;
-use crate::{widget::ArrivalFace, widget::Showing, widget::SkeletonFace};
+use crate::{widget::Showing, widget::SkeletonFace};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::{widget::Element, widget::SkeletonShape, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::ArrivalFace;
 
 #[derive(Clone, Debug)]
 struct RowArrival {

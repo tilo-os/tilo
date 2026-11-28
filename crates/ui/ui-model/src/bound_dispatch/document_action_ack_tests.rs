@@ -53,7 +53,7 @@ impl Widget for Owner {
     );
 
     fn sync(&mut self, _: &AppModel, _: &ModelPath) {}
-    tilo_ui::testing::inert_widget_methods!(
+    tilo_ui_controls::testing::inert_widget_methods!(
         unregistered_leaf_layout,
         name = "Acknowledgment owner"
     );

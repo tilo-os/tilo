@@ -721,8 +721,8 @@ impl From<SearchOffer> for crate::widget::InPlace {
     }
 }
 
-impl From<crate::widget::FilterCount> for SearchCount {
-    fn from(count: crate::widget::FilterCount) -> Self {
+impl From<tilo_ui_controls::widget::FilterCount> for SearchCount {
+    fn from(count: tilo_ui_controls::widget::FilterCount) -> Self {
         let clamp = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         Self {
             shown: clamp(count.shown),
@@ -731,7 +731,7 @@ impl From<crate::widget::FilterCount> for SearchCount {
     }
 }
 
-impl From<SearchCount> for crate::widget::FilterCount {
+impl From<SearchCount> for tilo_ui_controls::widget::FilterCount {
     fn from(count: SearchCount) -> Self {
         Self::new(count.shown as usize, count.total as usize)
     }
@@ -1734,8 +1734,8 @@ mod tests {
                 "an app with nothing to offer sends nothing but the frame"
             );
             assert_eq!(
-                crate::widget::FilterCount::from(offer.count.unwrap()),
-                crate::widget::FilterCount::new(12, 40)
+                tilo_ui_controls::widget::FilterCount::from(offer.count.unwrap()),
+                tilo_ui_controls::widget::FilterCount::new(12, 40)
             );
             assert_eq!(take_search_request(), None);
             open_search(SearchOpening::Find);

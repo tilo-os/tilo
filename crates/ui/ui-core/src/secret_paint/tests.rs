@@ -1,15 +1,15 @@
-use crate::{widget::Column, widget::Row};
 use tilo_ui_base::secret_paint::*;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::{widget::Column, widget::Row};
 use vello::Scene;
 use vello::kurbo::Affine;
 
 struct SettledSecret;
 
 impl Widget for SettledSecret {
-    crate::testing::inert_widget_methods!(leaf_layout, name = "settled-secret");
+    tilo_ui_controls::testing::inert_widget_methods!(leaf_layout, name = "settled-secret");
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         #[allow(
             unused_variables,

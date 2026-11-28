@@ -1029,8 +1029,9 @@ impl SidebarDrawer {
             SidebarSide::Right => tilo_ui_base::icons::Icon::PanelRight,
         };
         let name = self.toggle_name();
-        let face = crate::widget::ButtonFace::icon_only(rect, icon, &name).hovered(hovered);
-        crate::widget::Button::paint(scene, transform, text_renderer, theme, &face);
+        let face =
+            tilo_ui_controls::widget::ButtonFace::icon_only(rect, icon, &name).hovered(hovered);
+        tilo_ui_controls::widget::Button::paint(scene, transform, text_renderer, theme, &face);
     }
 }
 

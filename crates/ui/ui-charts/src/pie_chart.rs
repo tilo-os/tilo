@@ -1048,7 +1048,8 @@ mod tests {
             PieSlice::new("other", "Other", 4.0, Color::WHITE),
         ])
         .with_legend();
-        tilo_ui::testing::lay_out_in(&mut chart, 640.0, 300.0, theme).expect("the chart lays out");
+        tilo_ui_controls::testing::lay_out_in(&mut chart, 640.0, 300.0, theme)
+            .expect("the chart lays out");
         chart
     }
 }

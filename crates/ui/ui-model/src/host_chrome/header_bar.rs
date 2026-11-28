@@ -16,16 +16,16 @@ use super::model::{CommandGroup, HostCommand};
 use tilo_ui_base::i18n::I18nManager;
 use tilo_ui_base::icons::Icon;
 
-use tilo_ui::widget::Button;
-use tilo_ui::widget::ContextMenu;
-use tilo_ui::widget::ControlSize;
-use tilo_ui::widget::MenuItem;
-use tilo_ui::widget::Row;
-use tilo_ui::widget::Text;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{widget::Spacer, widget::Widget};
+use tilo_ui_controls::widget::Button;
+use tilo_ui_controls::widget::ContextMenu;
+use tilo_ui_controls::widget::ControlSize;
+use tilo_ui_controls::widget::MenuItem;
+use tilo_ui_controls::widget::Row;
+use tilo_ui_controls::widget::Text;
 
 /// What the person asked of the window or the app through the bar.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,7 +109,7 @@ impl HeaderBar {
             }
             previous = Some(command.group);
             let press = tilo_ui_base::widget::Press::of(tilo_ui_base::component::Event::Action(
-                tilo_ui::Bind::bound(command.binding.clone()),
+                tilo_ui_controls::Bind::bound(command.binding.clone()),
             ));
             menu.push(MenuItem::bound(command.label.clone(), press).with_enabled(command.enabled));
         }
@@ -392,7 +392,11 @@ impl Widget for HeaderBar {
         // from the app's tree, so it answers the press here, before the
         // menu it asks for opens.
         let path = ctx.path;
-        tilo_ui::widget::resources::start_pending_control_invocations(self, &mut ctx.edits(), path);
+        tilo_ui_controls::widget::resources::start_pending_control_invocations(
+            self,
+            &mut ctx.edits(),
+            path,
+        );
         self.take_menu_request();
         if !*ctx.handled
             && matches!(

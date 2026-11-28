@@ -1,6 +1,6 @@
 //! The mention picker a rich text field opens at an `@`: the members it offers, following the caret,
 //! and what a key does to it. What a query is and how members rank is the toolkit's
-//! (`ui::widget::mention_picker`), which the plain text completion shares.
+//! (`tilo_ui_controls::widget::mention_picker`), which the plain text completion shares.
 
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
@@ -9,8 +9,11 @@ use winit::keyboard::{Key, NamedKey};
 
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
-use ui::widget::autocomplete::SuggestionList;
-use ui::widget::mention_picker::{MentionCandidate, query_at_caret, rank, suggestion};
+use tilo_ui_controls::widget::autocomplete::SuggestionList;
+use tilo_ui_controls::{
+    widget::mention_picker::MentionCandidate, widget::mention_picker::query_at_caret,
+    widget::mention_picker::rank, widget::mention_picker::suggestion,
+};
 
 /// What a key did to an open picker.
 #[derive(Clone, Debug, PartialEq, Eq)]

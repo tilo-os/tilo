@@ -94,7 +94,7 @@ impl WindowShows {
             ..saved
         };
         // The window's frames never wait on the disk: the store commits what it shows.
-        let _started_only = tilo_ui::storage::waiting::forbid_on_this_thread();
+        let _started_only = tilo_ui_controls::storage::waiting::forbid_on_this_thread();
         if let Err(error) = self.views.save(&saved) {
             tracing::warn!(%error, "what the window shows is not remembered");
         }
@@ -117,7 +117,7 @@ impl WindowShows {
             ..saved
         };
         // The window's frames never wait on the disk: the store commits its view.
-        let _started_only = tilo_ui::storage::waiting::forbid_on_this_thread();
+        let _started_only = tilo_ui_controls::storage::waiting::forbid_on_this_thread();
         if let Err(error) = self.views.save(&saved) {
             tracing::warn!(%error, "the window's view is not remembered");
         }

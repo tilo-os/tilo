@@ -518,7 +518,7 @@ impl Slider {
 
     #[must_use]
     pub fn on_action(mut self, binding: tilo_actions::ActionBinding<f64>) -> Self {
-        self.action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
+        self.action = Some(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)));
         self.on_change = None;
         self
     }
@@ -887,7 +887,7 @@ impl Slider {
     /// widget and any immediate-mode caller, so the two cannot drift apart.
     pub fn paint(scene: &mut Scene, transform: Affine, theme: &Theme, face: &SliderFace) {
         if face.disabled {
-            crate::widget::paint_disabled(scene, transform, &face.paint_bounds());
+            tilo_ui_controls::widget::paint_disabled(scene, transform, &face.paint_bounds());
         }
         let track_rect = face.track_rect();
         let track_radius = track_rect.height() / 2.0;
@@ -1252,12 +1252,13 @@ impl Widget for Slider {
         }
         let now = tilo_ui_base::motion::frame_now();
         self.drawing = Some(self.painted_now());
-        let shown = crate::widget::shown::interaction(crate::widget::Interaction {
-            hovered: self.is_hovered,
-            pressed: self.is_dragging,
-            focused: self.is_focused,
-            disabled: !self.effectively_enabled(),
-        });
+        let shown =
+            tilo_ui_controls::widget::shown::interaction(tilo_ui_controls::widget::Interaction {
+                hovered: self.is_hovered,
+                pressed: self.is_dragging,
+                focused: self.is_focused,
+                disabled: !self.effectively_enabled(),
+            });
         let face = SliderFace::new(self.track_rect(), self.thumb.get(now))
             .hovered(shown.hovered)
             .dragging(shown.pressed)
@@ -1588,7 +1589,6 @@ pub mod test_support {
     use std::time::*;
     use taffy::{AvailableSpace, Size};
     use tilo_ui::kurbo::*;
-    use tilo_ui::testing::Dispatch;
     use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
@@ -1602,6 +1602,7 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
+    use tilo_ui_controls::testing::Dispatch;
     use winit::event::*;
     use winit::keyboard::*;
     /// Build a slider with a known rect so we don't need a full taffy pass.

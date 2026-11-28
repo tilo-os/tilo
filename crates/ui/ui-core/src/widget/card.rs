@@ -13,13 +13,16 @@ use winit::keyboard::{Key, NamedKey};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::widget::composition_parts::Parts;
 
-use crate::widget::activation::{Activation, Interaction, activation_controls};
-use crate::{widget::Button, widget::Text};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{widget::Element, widget::TaffyTreeExt, widget::Tone, widget::Widget};
+use tilo_ui_controls::{widget::Button, widget::Text};
+use tilo_ui_controls::{
+    widget::activation::Activation, widget::activation::Interaction,
+    widget::activation::activation_controls,
+};
 
 /// How many columns of at least `min_card_w` fit in `avail_w` with `gap`
 /// between them. Always at least 1.
@@ -121,7 +124,7 @@ pub(crate) fn paint_surface(
         ctx.scene.pop_layer();
     }
     if interaction.focused && !interaction.disabled {
-        crate::widget::paint_focus_ring(ctx.scene, ctx.transform, rect, m.radius, theme);
+        tilo_ui_controls::widget::paint_focus_ring(ctx.scene, ctx.transform, rect, m.radius, theme);
     }
 }
 
@@ -1310,7 +1313,13 @@ impl Widget for CardGrid {
                 .and_then(|cursor| self.cards.get(cursor))
                 .map(|card| card.get_rect())
         {
-            crate::widget::paint_focus_ring(scene, transform, rect, theme.radius_standard, theme);
+            tilo_ui_controls::widget::paint_focus_ring(
+                scene,
+                transform,
+                rect,
+                theme.radius_standard,
+                theme,
+            );
         }
     }
 

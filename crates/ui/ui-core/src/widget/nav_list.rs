@@ -10,10 +10,7 @@ use vello::peniko::Color;
 
 use self::nav_row::{NavCount, nav_row_height};
 use crate::widget::attached::MenuPart;
-use crate::{
-    widget::FilterCount, widget::Filterable, widget::ListModel, widget::RowStatus,
-    widget::VirtualList,
-};
+use crate::{widget::ListModel, widget::RowStatus, widget::VirtualList};
 use model::{NavModel, NavRowData, NavRowKind, NavState};
 use row::{NavPaint, NavRow};
 use tilo_ui_base::LocalState;
@@ -22,6 +19,7 @@ use tilo_ui_base::local_state::LocalBinding;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{reorder::DropPlacement, reorder::DropTarget, reorder::ReorderDrop};
 use tilo_ui_base::{widget::AppModel, widget::ModelPath, widget::Theme, widget::Tone};
+use tilo_ui_controls::{widget::FilterCount, widget::Filterable};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
@@ -1011,7 +1009,9 @@ impl NavList {
             .map(|(id, binding)| {
                 (
                     id,
-                    tilo_ui_base::widget::ActionEmitter::new(crate::Bind::bound(binding)),
+                    tilo_ui_base::widget::ActionEmitter::new(tilo_ui_controls::Bind::bound(
+                        binding,
+                    )),
                 )
             })
             .collect();
@@ -1072,7 +1072,9 @@ impl NavList {
             if let tilo_ui_base::component::Event::Action(binding) = event {
                 shared.selection_actions.insert(
                     key.clone(),
-                    tilo_ui_base::widget::ActionEmitter::new(crate::Bind::bound(binding.clone())),
+                    tilo_ui_base::widget::ActionEmitter::new(tilo_ui_controls::Bind::bound(
+                        binding.clone(),
+                    )),
                 );
                 shared.component_places.insert(key.clone());
             }
@@ -1084,7 +1086,9 @@ impl NavList {
             if let tilo_ui_base::component::Event::Action(binding) = event {
                 shared.section_add_actions.insert(
                     format!("section:{key}"),
-                    tilo_ui_base::widget::ActionEmitter::new(crate::Bind::bound(binding.clone())),
+                    tilo_ui_base::widget::ActionEmitter::new(tilo_ui_controls::Bind::bound(
+                        binding.clone(),
+                    )),
                 );
                 shared.component_adds.insert(format!("section:{key}"));
             }

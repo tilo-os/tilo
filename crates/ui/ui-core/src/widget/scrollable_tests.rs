@@ -3,8 +3,6 @@
 use super::test_support::*;
 
 use super::*;
-use crate::testing::TestLeaf;
-use crate::testing::{Dispatch, dispatch};
 use std::cell::Cell;
 use std::rc::Rc;
 use taffy::{NodeId, Size, Style, TaffyTree};
@@ -12,6 +10,8 @@ use tilo_ui_base::synthetic_input::cursor_moved;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::{widget::Element, widget::Widget};
+use tilo_ui_controls::testing::TestLeaf;
+use tilo_ui_controls::{testing::Dispatch, testing::dispatch};
 use vello::kurbo::{Point, Rect};
 use winit::event::{ElementState, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::NamedKey;
@@ -343,7 +343,7 @@ tilo_test_env::scenario! {
         }
 
         {
-            use crate::widget::TextInput;
+            use tilo_ui_controls::widget::TextInput;
             use tilo_ui_base::LocalState;
             let mut input = TextInput::from_state(&LocalState::new(String::new())).with_id("last");
             input.set_focus(true);
@@ -406,7 +406,8 @@ tilo_test_env::scenario! {
 
     phase a_section_receives_same_position_motion_after_pointer_reentry;
     {
-        use crate::widget::{Section, SectionHeader, Text};
+        use crate::{widget::Section, widget::SectionHeader};
+        use tilo_ui_controls::widget::Text;
 
         let opened = Rc::new(Cell::new(None));
         let seen = Rc::clone(&opened);
@@ -463,7 +464,8 @@ tilo_test_env::scenario! {
     phase a_scrolled_disclosure_gets_motion_after_leaving_a_text_field;
     {
         use tilo_ui_base::LocalState;
-        use crate::{widget::Column, widget::Section, widget::SectionHeader, widget::Text, widget::TextInput};
+        use tilo_ui_controls::{widget::Column, widget::Text, widget::TextInput};
+        use crate::{widget::Section, widget::SectionHeader};
         use tilo_ui_base::widget::Spacer;
 
         for scale in [1.0, 2.0] {
@@ -882,8 +884,8 @@ tilo_test_env::scenario! {
 
 }
 
-use crate::widget::{Column, Text};
 use std::collections::HashMap;
+use tilo_ui_controls::{widget::Column, widget::Text};
 
 use tilo_ui_base::synthetic_input::named_key;
 
@@ -892,7 +894,7 @@ use tilo_ui_base::synthetic_input::named_key;
 /// panned there, and a second layout with the same name leaves it where it is.
 #[test]
 fn a_scroll_keeps_the_named_descendant_in_view() {
-    let mut row = crate::widget::Row::new().no_wrap();
+    let mut row = tilo_ui_controls::widget::Row::new().no_wrap();
     for index in 0..8 {
         row = row.push(Box::new(Kept {
             rect: Rect::ZERO,
@@ -933,15 +935,15 @@ fn a_scroll_keeps_the_named_descendant_in_view() {
 #[test]
 fn a_wheel_a_scroll_refuses_reaches_the_row_above_it() {
     let block = |width: f32, height: f32| {
-        Box::new(crate::testing::TestLeaf::sized(width, height)) as Element
+        Box::new(tilo_ui_controls::testing::TestLeaf::sized(width, height)) as Element
     };
     let inner = Scrollable::new_vertical()
         .with_cursor(Point::new(50.0, 50.0))
         .with_child(block(200.0, 1600.0));
-    let column = crate::widget::Container::new()
+    let column = tilo_ui_controls::widget::Container::new()
         .with_size(200.0, 300.0)
         .with_child(Box::new(inner));
-    let mut strip = crate::widget::Row::new().no_wrap();
+    let mut strip = tilo_ui_controls::widget::Row::new().no_wrap();
     strip = strip.push(Box::new(column)).push(block(800.0, 300.0));
     let mut row = Scrollable::new_horizontal()
         .with_cursor(Point::new(50.0, 50.0))

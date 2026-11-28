@@ -18,9 +18,9 @@ use tilo_ui_base::{
     component::Person, component::Value,
 };
 use tilo_ui_base::{widget::Decorator, widget::EventCtx, widget::Widget};
-use ui::widget::completion::{CompletionSource, Tier};
+use tilo_ui_controls::{widget::completion::CompletionSource, widget::completion::Tier};
+use tilo_ui_controls::{widget::mention_picker, widget::mention_picker::MentionCandidate};
 use ui::widget::marks::{Mark, MarkSpan};
-use ui::widget::mention_picker::{self, MentionCandidate};
 
 /// A field that types rich text, bound to what it edits: a reference a completion picks is
 /// written as a reference, which each reader renders as an inline view of what it names.
@@ -174,7 +174,7 @@ impl RichInput {
         let inner = line.inner_mut();
         inner.set_plain_chrome(false);
         inner.set_placeholder(placeholder);
-        inner.set_completion(ui::widget::TextCompletion::ALL);
+        inner.set_completion(tilo_ui_controls::widget::TextCompletion::ALL);
         let mut input = Self {
             line,
             value,

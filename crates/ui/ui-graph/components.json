@@ -85,133 +85,6 @@
       }
     },
     {
-      "name": "Autocomplete",
-      "doc": "A field that suggests completions under it as it is typed into: a search over a site's catalogue, a mention, a command.",
-      "props": [
-        {
-          "name": "placeholder",
-          "doc": "What to type, shown while it is empty, and what names it to assistive technology.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "max_visible",
-          "doc": "How many suggestion rows show before the list scrolls.",
-          "type": {
-            "option": "int"
-          }
-        },
-        {
-          "name": "enabled",
-          "doc": "Whether it can be typed into now.",
-          "type": "bool"
-        },
-        {
-          "name": "autofocus",
-          "doc": "It takes the keyboard as soon as it is in the window, once: a palette that opens to be typed into.",
-          "type": "bool"
-        },
-        {
-          "name": "open_list",
-          "doc": "The rows stand open whenever there are any, instead of opening as the person types or walks them: a palette whose empty field already lists everything.",
-          "type": "bool"
-        },
-        {
-          "name": "tab_groups",
-          "doc": "Tab and Shift+Tab move the highlight to the next group's first row, instead of completing the field to the highlighted row: a palette whose rows are grouped.",
-          "type": "bool"
-        },
-        {
-          "name": "filter",
-          "doc": "The rows narrow to what is typed. Off, the rows are shown as they are offered: a host that already computed them for what is typed, or whose ranking is fuzzier than a substring.",
-          "type": "bool"
-        },
-        {
-          "name": "kinds",
-          "doc": "The kinds of result the rows can be narrowed to, in the order their chips stand over them (a kind's name, as the rows are grouped by it). Empty offers no chips.",
-          "type": {
-            "list": "text"
-          }
-        },
-        {
-          "name": "chosen",
-          "doc": "The kinds whose chips are chosen. Empty narrows nothing.",
-          "type": {
-            "list": "text"
-          }
-        },
-        {
-          "name": "selected",
-          "doc": "The row a host moved the selection to, by the value it carries: a search an agent or a script stepped, whose row the person sees armed. The same value again moves nothing.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "status",
-          "doc": "A line shown under the field while there are no rows (\"Searching…\", \"Nothing matches\").",
-          "type": {
-            "option": "text"
-          }
-        }
-      ],
-      "parts": [
-        {
-          "name": "suggestions",
-          "doc": "The completions to offer, in order.",
-          "accepts": {
-            "component": "Suggestion"
-          },
-          "many": true,
-          "default": true
-        }
-      ],
-      "events": [
-        {
-          "name": "change",
-          "doc": "The field's text after each edit: what the host reads as the person types. Carries the text alone; taking a row or the text is [`Self::accept`].",
-          "value": "text"
-        },
-        {
-          "name": "accept",
-          "doc": "The person took a suggestion, or the text they typed: carries what the field holds now.",
-          "value": "text"
-        },
-        {
-          "name": "alternate",
-          "doc": "The person took a row with a modifier held: the row's value, and the way they opened it (`here` for Shift, `beside` for Ctrl, `more` for Alt), as `\"<way>\\t<value>\"`.",
-          "value": "text"
-        },
-        {
-          "name": "filter_kind",
-          "doc": "The person pressed the chip of a kind: carries the kind's name.",
-          "value": "text"
-        },
-        {
-          "name": "adjust",
-          "doc": "The person stepped the selected row's value: the step (`1` up, `-1` down) and the row's value, as `\"<delta>\\t<value>\"`. Left and Right step a row its host marks adjustable while it is selected.",
-          "value": "text"
-        },
-        {
-          "name": "cancel",
-          "doc": "The person dismissed the list, keeping nothing."
-        }
-      ],
-      "bindings": [
-        {
-          "name": "value",
-          "doc": "The text typed, and where the edit of it goes.",
-          "type": "text",
-          "merge": "splice"
-        }
-      ],
-      "semantics": {
-        "role": "ComboBox",
-        "label": "placeholder"
-      }
-    },
-    {
       "name": "Avatar",
       "doc": "Who someone is, at a glance: their picture, or their initials on their own colour.",
       "props": [
@@ -316,74 +189,6 @@
       "semantics": {
         "role": "Image",
         "label": "label"
-      }
-    },
-    {
-      "name": "Badge",
-      "doc": "A small pill on another element: how many new things there are, a dot for something new, a short status (\"Owner\", \"Beta\"), or the mark of unsaved changes.",
-      "props": [
-        {
-          "name": "text",
-          "doc": "A short status in a word: \"Owner\", \"Beta\".",
-          "type": {
-            "option": "text"
-          },
-          "positional": true
-        },
-        {
-          "name": "count",
-          "doc": "How many new things there are, in your colour: nothing at 0, \"99+\" past 99.",
-          "type": {
-            "option": "int"
-          }
-        },
-        {
-          "name": "dot",
-          "doc": "Something new, without a number: a dot in your colour.",
-          "type": "bool"
-        },
-        {
-          "name": "modified",
-          "doc": "Unsaved changes: a dot in the primary ink, which is nobody's and not new.",
-          "type": "bool"
-        },
-        {
-          "name": "tone",
-          "doc": "A status the pill means, washed into it.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "Tone",
-                "cases": [
-                  "neutral",
-                  "success",
-                  "warning",
-                  "danger",
-                  "info"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "name": "motion",
-          "doc": "The pace a changed count plays at: the theme's unless it says otherwise.",
-          "type": {
-            "choice": {
-              "name": "Motion",
-              "cases": [
-                "standard",
-                "brisk",
-                "calm",
-                "still"
-              ]
-            }
-          }
-        }
-      ],
-      "semantics": {
-        "role": "StaticText",
-        "label": "text"
       }
     },
     {
@@ -537,185 +342,6 @@
       ],
       "semantics": {
         "role": "Group"
-      }
-    },
-    {
-      "name": "Button",
-      "doc": "A button: pressing it does one thing.",
-      "props": [
-        {
-          "name": "label",
-          "doc": "What pressing it does, in a word or two.",
-          "type": "text",
-          "required": true,
-          "positional": true
-        },
-        {
-          "name": "accessible_name",
-          "doc": "How assistive technology names it, where that says more than the label shows: the charge reads \"61%\" beside its charging glyph and is named \"61%, charging\".",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "icon",
-          "doc": "A glyph before the label, or instead of it when `icon_only`.",
-          "type": {
-            "option": "icon"
-          }
-        },
-        {
-          "name": "icon_only",
-          "doc": "Show only the icon, the label naming the button to assistive technology.",
-          "type": "bool"
-        },
-        {
-          "name": "faces",
-          "doc": "Who is here, as their faces: up to three faces, then a face counting the rest, and nothing else on the button at any width. Each is the member, so their face wears the picture they set.",
-          "type": {
-            "list": "actor"
-          }
-        },
-        {
-          "name": "follows_you",
-          "doc": "The first of `faces` follows the person looking: their face wears the follower's mark — a disc in their colour with an eye, on the face's own edge — beside nothing else, never a count's dot, which says something new is behind a control.",
-          "type": "bool"
-        },
-        {
-          "name": "role",
-          "doc": "What kind of action it is: `secondary` unless said, `plain` for an icon-only one.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "ButtonRole",
-                "cases": [
-                  "primary",
-                  "secondary",
-                  "destructive",
-                  "plain",
-                  "key",
-                  "bar"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "name": "toggled",
-          "doc": "A toggle button, and whether it is on: on, it stands on a lift of its ground and is announced as pressed.",
-          "type": {
-            "option": "bool"
-          }
-        },
-        {
-          "name": "size",
-          "doc": "How prominent it is: `regular` unless said.",
-          "type": {
-            "choice": {
-              "name": "ControlSize",
-              "cases": [
-                "small",
-                "regular",
-                "large"
-              ]
-            }
-          }
-        },
-        {
-          "name": "enabled",
-          "doc": "Whether it can be pressed now.",
-          "type": "bool"
-        },
-        {
-          "name": "opens",
-          "doc": "The moment it can first be pressed, where a rule opens it after a wait: until then it stands dimmed with the time left on its face, and it opens by itself then. A view has no clock, so the button keeps it.",
-          "type": {
-            "option": "time"
-          }
-        },
-        {
-          "name": "default_focus",
-          "doc": "Whether it is the answer the surface it stands in starts on: an ask that opens puts the keyboard here, so Enter gives this answer. A view marks the answer its surface opens on, and leaves it off for every other control beside it.",
-          "type": "bool"
-        },
-        {
-          "name": "description",
-          "doc": "Why it cannot be pressed now, where the label does not say: the requirement an action does not meet.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "live",
-          "doc": "What it says is news: a screen reader announces it when it appears or changes, without the person moving focus — `polite` waits for a pause, `assertive` speaks at once.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "Politeness",
-                "cases": [
-                  "polite",
-                  "assertive"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "name": "key",
-          "doc": "The plain key that presses it while its window has the keyboard (and, on a row's action, while that row is selected), as the app declared it (`key: \"e\"`): the host answers it beside the pressed control's own event. A control of the view's own press shows it beside the label as the keyboard in use spells it; a button for an action keeps its face, its key shown where the action is listed.",
-          "type": {
-            "option": "text"
-          },
-          "data": true
-        },
-        {
-          "name": "keys",
-          "doc": "The plain keys that press it while its window has the keyboard, each as the app declared it (`keys: [\"Right\", \"Space\"]`): every one answers the same press. `key` is the one its keys show; a control that names several usually names none.",
-          "type": {
-            "list": "text"
-          },
-          "data": true
-        },
-        {
-          "name": "count",
-          "doc": "How many new things wait behind it (unread notifications, new mail), on an icon-only button: a count on its icon's top-trailing corner, as an app icon's does, and nothing at 0.",
-          "type": {
-            "option": "int"
-          }
-        },
-        {
-          "name": "dot",
-          "doc": "Something new behind it without a number: a dot on its icon's corner.",
-          "type": "bool"
-        },
-        {
-          "name": "alert",
-          "doc": "It needs the person: the count or the dot in the warning tone, not in your colour.",
-          "type": "bool"
-        },
-        {
-          "name": "in_menu",
-          "doc": "It belongs in its header's menu rather than in the row ([`crate::widget::Button::in_menu`]).",
-          "type": "bool"
-        },
-        {
-          "name": "group",
-          "doc": "The run of its owner's actions it stands in (`group: \"Due\"`), as the app names it: the header's menu shows rows of one run together, under the run's own row.",
-          "type": {
-            "option": "text"
-          }
-        }
-      ],
-      "events": [
-        {
-          "name": "press",
-          "doc": "It was pressed (a click, Enter or Space, an assistive technology).",
-          "press": true
-        }
-      ],
-      "semantics": {
-        "role": "Button",
-        "label": "label"
       }
     },
     {
@@ -1183,157 +809,6 @@
       }
     },
     {
-      "name": "Checkbox",
-      "doc": "A box that is marked or not, bound to what it edits (whether to be told of a reply, which rows a bulk action takes).",
-      "props": [
-        {
-          "name": "label",
-          "doc": "What it is for, beside the box: the whole row chooses it.",
-          "type": {
-            "option": "text"
-          },
-          "positional": true
-        },
-        {
-          "name": "indeterminate",
-          "doc": "Some of what it stands for is chosen: a mixed mark.",
-          "type": "bool"
-        },
-        {
-          "name": "enabled",
-          "doc": "Whether it can be chosen now.",
-          "type": "bool"
-        },
-        {
-          "name": "motion",
-          "doc": "The pace its mark plays at: the theme's unless it says otherwise.",
-          "type": {
-            "choice": {
-              "name": "Motion",
-              "cases": [
-                "standard",
-                "brisk",
-                "calm",
-                "still"
-              ]
-            }
-          }
-        }
-      ],
-      "events": [
-        {
-          "name": "check",
-          "doc": "It was pressed: what a mark is, in the app's words.",
-          "press": true
-        }
-      ],
-      "bindings": [
-        {
-          "name": "value",
-          "doc": "Whether it is marked, and where a mark made in it goes.",
-          "type": "bool",
-          "merge": "register"
-        }
-      ],
-      "semantics": {
-        "role": "Checkbox",
-        "label": "label"
-      }
-    },
-    {
-      "name": "Chip",
-      "doc": "A compact pill for a tag, a filter or a token: what a note is tagged with, a recipient, an applied filter.",
-      "props": [
-        {
-          "name": "label",
-          "doc": "What it names, in a word or two.",
-          "type": "text",
-          "required": true,
-          "positional": true
-        },
-        {
-          "name": "icon",
-          "doc": "A glyph before the label, for a chip that names an action rather than a value.",
-          "type": {
-            "option": "icon"
-          }
-        },
-        {
-          "name": "faces",
-          "doc": "Who it names, as their face before the label: the member, so their face wears the picture they set, as the bar's faces do. The first is the one shown.",
-          "type": {
-            "list": "actor"
-          }
-        },
-        {
-          "name": "tone",
-          "doc": "The tone the chip reads in: what it names is a status (a priority, a state of an item), and its pill is washed in that tone.",
-          "type": {
-            "choice": {
-              "name": "Tone",
-              "cases": [
-                "neutral",
-                "success",
-                "warning",
-                "danger",
-                "info"
-              ]
-            }
-          }
-        },
-        {
-          "name": "selected",
-          "doc": "Whether the filter it stands for is on; without it the chip is no filter.",
-          "type": {
-            "option": "bool"
-          }
-        },
-        {
-          "name": "enabled",
-          "doc": "Whether it can be pressed now.",
-          "type": "bool"
-        },
-        {
-          "name": "description",
-          "doc": "Why it cannot be pressed now, where the label does not say (an action whose requirement does not hold): spoken as its description beside the name, and shown on hover.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "live",
-          "doc": "What it says is news: a screen reader announces it when it appears or changes, without the person moving focus — `polite` waits for a pause, `assertive` speaks at once.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "Politeness",
-                "cases": [
-                  "polite",
-                  "assertive"
-                ]
-              }
-            }
-          }
-        }
-      ],
-      "events": [
-        {
-          "name": "press",
-          "doc": "It was pressed: open or apply what it names.",
-          "press": true
-        },
-        {
-          "name": "remove",
-          "doc": "Its remove button was pressed: take it away.",
-          "press": true
-        }
-      ],
-      "semantics": {
-        "role": "Button",
-        "label": "label"
-      }
-    },
-    {
       "name": "Chrome",
       "doc": "A bar or a dock's body: the theme's bar finish behind what the body holds.",
       "props": [
@@ -1460,104 +935,6 @@
       }
     },
     {
-      "name": "CodeEditor",
-      "doc": "Code to read or write, with line numbers and its language's colouring.",
-      "props": [
-        {
-          "name": "placeholder",
-          "doc": "What to type, shown while it is empty.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "language",
-          "doc": "The language it colours (the language's own name, `rust`, `json`); plain text unless said.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "Language",
-                "cases": [
-                  "plain_text",
-                  "rust",
-                  "typst",
-                  "sql",
-                  "json",
-                  "shell",
-                  "git",
-                  "python",
-                  "javascript",
-                  "typescript",
-                  "yaml",
-                  "markdown",
-                  "html",
-                  "css",
-                  "toml",
-                  "dockerfile",
-                  "c",
-                  "cpp",
-                  "go",
-                  "verilog",
-                  "system_verilog",
-                  "tilolang"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "name": "min_lines",
-          "doc": "The fewest lines it is tall for.",
-          "type": {
-            "option": "int"
-          }
-        },
-        {
-          "name": "max_lines",
-          "doc": "The most lines it is tall for; past them it scrolls.",
-          "type": {
-            "option": "int"
-          }
-        },
-        {
-          "name": "gutter",
-          "doc": "The line numbers show.",
-          "type": "bool"
-        },
-        {
-          "name": "read_only",
-          "doc": "It is read and copied, never edited.",
-          "type": "bool"
-        },
-        {
-          "name": "reveal",
-          "doc": "The place to show, written `line` or `line:column` counted from 1; the same place asked for again needs a count after it (`3:1:2`), so a person's own scrolling is left alone.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "zoom",
-          "doc": "How large the code reads, as a factor of its size (`1.25`): the editor's own text zoom, kept by whoever shows it, beside the window's scale rather than instead of it.",
-          "type": {
-            "option": "float"
-          }
-        }
-      ],
-      "bindings": [
-        {
-          "name": "value",
-          "doc": "The text it edits.",
-          "type": "text",
-          "merge": "splice"
-        }
-      ],
-      "semantics": {
-        "role": "TextInput",
-        "label": "placeholder"
-      }
-    },
-    {
       "name": "ColorPicker",
       "doc": "A colour, picked from a saturation and value field, a hue strip, the red, green and blue sliders, or a hex field; a palette of quick picks sits under them when given.",
       "props": [
@@ -1646,103 +1023,6 @@
       ],
       "semantics": {
         "role": "Group",
-        "label": "label"
-      }
-    },
-    {
-      "name": "MenuButton",
-      "doc": "A button that opens a menu of commands under it: a header's More button, a sort menu.",
-      "props": [
-        {
-          "name": "label",
-          "doc": "What the menu holds, in a word or two. An icon-only button is still named by it.",
-          "type": "text",
-          "required": true,
-          "positional": true
-        },
-        {
-          "name": "icon",
-          "doc": "A glyph before the label, or instead of it when `icon_only`.",
-          "type": {
-            "option": "icon"
-          }
-        },
-        {
-          "name": "icon_only",
-          "doc": "Show only the icon, the label naming the button to assistive technology.",
-          "type": "bool"
-        },
-        {
-          "name": "faces",
-          "doc": "Whose menu it is, as their faces in place of the label and icon: the person's own menu on a bar is their face, one person's at an avatar's full size, wearing the picture they set. The label names it to assistive technology.",
-          "type": {
-            "list": "actor"
-          }
-        },
-        {
-          "name": "role",
-          "doc": "What kind of button it is: `secondary` unless said, `plain` for an icon-only one.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "ButtonRole",
-                "cases": [
-                  "primary",
-                  "secondary",
-                  "destructive",
-                  "plain",
-                  "key",
-                  "bar"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "name": "size",
-          "doc": "How big the button is: `regular` unless said. A bar's button takes the bar's size, so the whole bar grows and shrinks with its setting.",
-          "type": {
-            "choice": {
-              "name": "ControlSize",
-              "cases": [
-                "small",
-                "regular",
-                "large"
-              ]
-            }
-          }
-        },
-        {
-          "name": "actions",
-          "doc": "Actions offered on something (`actions(r)`), each a command after `items`.",
-          "type": {
-            "list": "action"
-          }
-        },
-        {
-          "name": "target",
-          "doc": "The resource whose published actions this menu lists, which the host fills: a bar that lists the window in front's commands names the window and leaves the commands to it.",
-          "type": {
-            "option": "resource"
-          }
-        }
-      ],
-      "parts": [
-        {
-          "name": "items",
-          "doc": "The commands, in order.",
-          "accepts": {
-            "one_of": [
-              "MenuItem",
-              "MenuSeparator"
-            ]
-          },
-          "many": true,
-          "default": true
-        }
-      ],
-      "semantics": {
-        "role": "Button",
         "label": "label"
       }
     },
@@ -3135,131 +2415,6 @@
         "role": "Group",
         "label": "name",
         "not_in_gallery": "presenting it fills the audience's screen with the view it shows, over the window the gallery is read in, so a gallery page cannot show it without taking that window over"
-      }
-    },
-    {
-      "name": "BarGauge",
-      "doc": "A labelled level as a bar: a disk's use, a quota, a battery.",
-      "props": [
-        {
-          "name": "value",
-          "doc": "How full it is, from 0 to 1.",
-          "type": "float",
-          "required": true,
-          "positional": true
-        },
-        {
-          "name": "label",
-          "doc": "What it measures: \"Storage\", \"Memory\".",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "readout",
-          "doc": "The reading over the track's end: \"412 GB of 512 GB\".",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "neutral",
-          "doc": "A share with no status (storage by kind, a quota not yet full): the plain fill, never a status colour.",
-          "type": "bool"
-        },
-        {
-          "name": "warning",
-          "doc": "Where the fill turns warning, from 0 to 1: 0.6 unless said.",
-          "type": {
-            "option": "float"
-          }
-        },
-        {
-          "name": "danger",
-          "doc": "Where the fill turns danger, from 0 to 1: 0.85 unless said.",
-          "type": {
-            "option": "float"
-          }
-        },
-        {
-          "name": "compact",
-          "doc": "Smaller label and readout, for a dense grid of gauges.",
-          "type": "bool"
-        }
-      ],
-      "semantics": {
-        "role": "ProgressBar",
-        "label": "label"
-      }
-    },
-    {
-      "name": "ProgressRing",
-      "doc": "How full something is, as a ring: a countdown, a download, the one hero reading of a screen (a speed test).",
-      "props": [
-        {
-          "name": "value",
-          "doc": "How full it is, from 0 to 1.",
-          "type": "float",
-          "required": true,
-          "positional": true
-        },
-        {
-          "name": "readout",
-          "doc": "The readout inside the ring: \"42%\", \"23\".",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "caption",
-          "doc": "What the readout measures, under it: \"seconds\", \"downloaded\".",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "size",
-          "doc": "How large it is: `regular` unless said, `small` inline beside text without a readout, `large` for the one hero reading of a screen.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "ProgressRingSize",
-                "cases": [
-                  "small",
-                  "regular",
-                  "large"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "name": "tone",
-          "doc": "A status the fill means: a failed transfer stays danger.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "Tone",
-                "cases": [
-                  "neutral",
-                  "success",
-                  "warning",
-                  "danger",
-                  "info"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "name": "level",
-          "doc": "A measured level rather than progress: the fill turns warning, then danger, as it fills.",
-          "type": "bool"
-        }
-      ],
-      "semantics": {
-        "role": "ProgressBar",
-        "label": "caption"
       }
     },
     {
@@ -5718,75 +4873,6 @@
       }
     },
     {
-      "name": "ProgressBar",
-      "doc": "How far something is (a transfer, an import, a sync): without a value a segment slides across the track with no known end, and a measured level (a disk, a quota) turns warning then danger as it fills.",
-      "props": [
-        {
-          "name": "value",
-          "doc": "The share done, from 0 to 1; without it the bar has no known end.",
-          "type": {
-            "option": "float"
-          },
-          "positional": true
-        },
-        {
-          "name": "label",
-          "doc": "What is under way (\"Uploading\"), shown over the track; a named bar announces its progress without taking focus.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "accessible_name",
-          "doc": "How assistive technology names it where no label shows: a step track under a heading that already says the step is named by the whole stage (\"Identity setup, step 2 of 4: Protect\") without repeating it over the track. A shown label names it otherwise.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "tone",
-          "doc": "A status the fill means: a failed transfer stays danger.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "Tone",
-                "cases": [
-                  "neutral",
-                  "success",
-                  "warning",
-                  "danger",
-                  "info"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "name": "level",
-          "doc": "A measured level instead of progress: the fill turns warning, then danger, as it fills.",
-          "type": "bool"
-        },
-        {
-          "name": "warning",
-          "doc": "Where a level turns warning, from 0 to 1: 0.6 unless said.",
-          "type": {
-            "option": "float"
-          }
-        },
-        {
-          "name": "danger",
-          "doc": "Where a level turns danger, from 0 to 1: 0.85 unless said.",
-          "type": {
-            "option": "float"
-          }
-        }
-      ],
-      "semantics": {
-        "role": "ProgressBar",
-        "label": "label"
-      }
-    },
-    {
       "name": "PropertyList",
       "doc": "Facts about one thing, a label beside each value: a contact's details, a file's.",
       "props": [
@@ -6472,39 +5558,6 @@
       }
     },
     {
-      "name": "InState",
-      "doc": "A control as it looks in one state of interaction (hovered, pressed, focused), held still and taking no input: the states of a button or a field side by side, as a style guide or a page of documentation shows them. Disabled, checked, chosen and invalid are the control's own props; this shows what only a pointer or the keyboard otherwise gives it. Assistive technology skips it: the control it shows is a picture of one, not one to use.",
-      "props": [
-        {
-          "name": "state",
-          "doc": "The state its content is shown in.",
-          "type": {
-            "choice": {
-              "name": "InteractionState",
-              "cases": [
-                "rest",
-                "hovered",
-                "pressed",
-                "focused"
-              ]
-            }
-          },
-          "positional": true
-        }
-      ],
-      "parts": [
-        {
-          "name": "content",
-          "doc": "The control shown.",
-          "accepts": "view",
-          "default": true
-        }
-      ],
-      "semantics": {
-        "role": "Group"
-      }
-    },
-    {
       "name": "SignalMeter",
       "doc": "How strong a radio signal is (a Wi-Fi network, a mobile network), as four bars one icon square in size, naming itself by its level: \"Strong signal\".",
       "props": [
@@ -6714,47 +5767,6 @@
       "semantics": {
         "role": "Image",
         "label": "alt"
-      }
-    },
-    {
-      "name": "Spinner",
-      "doc": "Something under way whose length is not known, four dots turning and holding still under reduced motion; a progress bar or ring says how far when the share is known.",
-      "props": [
-        {
-          "name": "label",
-          "doc": "What is under way (\"Loading messages\"), as assistive technology names it.",
-          "type": {
-            "option": "text"
-          },
-          "positional": true
-        },
-        {
-          "name": "beside",
-          "doc": "Size it to one line of this text, for a spinner beside a status line; alone at its full size unless said.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "TextRole",
-                "cases": [
-                  "display",
-                  "large_title",
-                  "title",
-                  "heading",
-                  "subheading",
-                  "body",
-                  "label",
-                  "caption",
-                  "reading",
-                  "code"
-                ]
-              }
-            }
-          }
-        }
-      ],
-      "semantics": {
-        "role": "Spinner",
-        "label": "label"
       }
     },
     {
@@ -7199,245 +6211,6 @@
         "role": "Terminal",
         "label": "label",
         "not_in_gallery": "a terminal shows a shell session the window's host runs, and the gallery's window runs none"
-      }
-    },
-    {
-      "name": "Text",
-      "doc": "Words on the page, set in one of the design system's text roles. What it says is content, never looked up as interface copy.",
-      "props": [
-        {
-          "name": "value",
-          "doc": "What it says.",
-          "type": "text",
-          "required": true,
-          "positional": true
-        },
-        {
-          "name": "role",
-          "doc": "What the text is, which sets its size, weight and face: `body` unless said.",
-          "type": {
-            "choice": {
-              "name": "TextRole",
-              "cases": [
-                "display",
-                "large_title",
-                "title",
-                "heading",
-                "subheading",
-                "body",
-                "label",
-                "caption",
-                "reading",
-                "code"
-              ]
-            }
-          }
-        },
-        {
-          "name": "numeric",
-          "doc": "A number that changes: tabular figures, so it does not jitter as it changes.",
-          "type": "bool"
-        },
-        {
-          "name": "secondary",
-          "doc": "What it says stands beside the content it is about, in secondary ink: \"edited\" after a message, \"Pinned\" over it.",
-          "type": "bool"
-        },
-        {
-          "name": "lines",
-          "doc": "How many lines it takes: what does not fit is elided at the last of them, so a clamp holds however long the words are. Unset, it wraps to as many lines as its width needs.",
-          "type": {
-            "option": "int"
-          }
-        },
-        {
-          "name": "truncate",
-          "doc": "It elides at the width it is given rather than wrapping wider, so its box may shrink to nothing and what does not fit ends in an ellipsis: a title in a narrow card.",
-          "type": "bool"
-        },
-        {
-          "name": "live",
-          "doc": "What it says is announced when it changes instead of only read on the way past: a line a person is told without looking (a notice passing, a status that moved). `polite` waits for a pause, `assertive` interrupts; unset, it is read without announcing.",
-          "type": {
-            "option": {
-              "choice": {
-                "name": "Politeness",
-                "cases": [
-                  "polite",
-                  "assertive"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "name": "align",
-          "doc": "Where its lines sit across the width it is given: `start` unless said, `center` for a short message standing alone in the middle of a page.",
-          "type": {
-            "choice": {
-              "name": "TextAlign",
-              "cases": [
-                "start",
-                "center",
-                "end",
-                "justified"
-              ]
-            }
-          }
-        },
-        {
-          "name": "secret",
-          "doc": "The words are a secret the app shows (a revealed one-time code, a revealed password): the window hides them behind dots when it loses the person's focus, and shows them again only when the app sends a value it has not sent before.",
-          "type": "bool"
-        }
-      ],
-      "events": [
-        {
-          "name": "hidden",
-          "doc": "A secret hid itself: the window lost the person's focus (or the app sent one it could not show). The view clears the reveal it made, so its control reads \"Reveal\" again."
-        }
-      ],
-      "semantics": {
-        "role": "Label",
-        "label": "value"
-      }
-    },
-    {
-      "name": "TextInput",
-      "doc": "A field to type text into, bound to the text it edits. Each edit is spliced into that text, never written over it, so people typing in the same text at once all keep what they typed.",
-      "props": [
-        {
-          "name": "text",
-          "doc": "Text it shows when it binds nothing: read and copied, never edited (a message body, a log). A field given one is read-only; what it reports of its selection is still [`Self::select`].",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "read_only",
-          "doc": "Whether it is read and copied but never edited, even when it binds a field: a value shown for reading.",
-          "type": "bool"
-        },
-        {
-          "name": "placeholder",
-          "doc": "What to type, shown while it is empty.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "lines",
-          "doc": "Area for this many lines: the field wraps and grows with what is typed.",
-          "type": {
-            "option": "int"
-          }
-        },
-        {
-          "name": "title",
-          "doc": "The title of the document the window is for, edited in place as its large title.",
-          "type": "bool"
-        },
-        {
-          "name": "enabled",
-          "doc": "Whether it can be typed into now.",
-          "type": "bool"
-        },
-        {
-          "name": "autofocus",
-          "doc": "It is where the person types next (an entry a command just opened): it takes the keyboard as soon as it is in the window, once.",
-          "type": "bool"
-        },
-        {
-          "name": "changed_by",
-          "doc": "Someone else changed the text and the person has not seen it yet: hovering the field says who. The app's runtime sets it, from what the field is bound to (task-legibility §3).",
-          "type": {
-            "option": "actor"
-          }
-        },
-        {
-          "name": "previous",
-          "doc": "What the text was before that change, said when the field is hovered.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "entry",
-          "doc": "The entry at the end of a list: what is typed makes an item when Enter or leaving the field commits it, and the field clears; nothing typed leaves nothing (Escape, or leaving it empty). Its own draft, not a record: the item exists once it is committed.",
-          "type": "bool"
-        },
-        {
-          "name": "key",
-          "doc": "The plain key that focuses this control while its window has the keyboard, as the app declared it (`key: \"Ctrl+N\"`): a window's primary action brings the person to the list's entry rather than making an empty item. Never drawn here.",
-          "type": {
-            "option": "text"
-          },
-          "data": true
-        },
-        {
-          "name": "caret",
-          "doc": "A caret on a surface rather than a field in a form: no well and no fill, only as wide as what it holds, growing as the words are typed. The canvas's caret.",
-          "type": "bool"
-        },
-        {
-          "name": "secret",
-          "doc": "A secret: the field masks what it holds, never speaks or shows it in a screenshot, refuses Copy and Cut, and hands its value over only through the action it fires. For an API key or a password, where the app never reads the value back.",
-          "type": "bool"
-        },
-        {
-          "name": "verbatim",
-          "doc": "Typed exactly as it is, in the monospace face: nothing checks its spelling or corrects it. For words that must stay as written (a recovery key's, a code).",
-          "type": "bool"
-        },
-        {
-          "name": "mistakes",
-          "doc": "The runs of the text that what checks it judges wrong, underlined as a misspelling is: the start and end of each run in turn, as byte offsets into the text (a word outside the list a recovery key's words come from). A run that does not fit the text marks nothing.",
-          "type": {
-            "list": "int"
-          }
-        }
-      ],
-      "events": [
-        {
-          "name": "submit",
-          "doc": "Enter was pressed: what was typed is done (a list's entry), carried with it. With it, Enter ends the text rather than breaking its line; Shift+Enter still breaks a wrapping field's line.",
-          "value": "text"
-        },
-        {
-          "name": "select",
-          "doc": "The selection settled (a drag let go, a double click, a select all, shift and an arrow key): carries the run selected as `<start>:<end>`, byte offsets into the text, or nothing when the selection collapsed. A read-only field reports it so what reads it — a message answered on just the words someone chose — can act on the run; a field being typed in keeps its selection private.",
-          "value": "text"
-        },
-        {
-          "name": "cancel",
-          "doc": "Escape let go of what was being typed: the field clears, and what it stands in goes (a caret on the canvas)."
-        },
-        {
-          "name": "begin",
-          "doc": "The field's text went from empty to non-empty: the first change, carrying the text it holds now. An entry makes the item it names here, from the first keystroke.",
-          "value": "text"
-        },
-        {
-          "name": "changed",
-          "doc": "The text changed as the person typed: carries what the field holds now. Told for every change the person makes (a key, a paste, a cut), never for what the field binds.",
-          "value": "text"
-        },
-        {
-          "name": "blur",
-          "doc": "The field lost the keyboard: an entry left empty is taken away by what listens."
-        }
-      ],
-      "bindings": [
-        {
-          "name": "value",
-          "doc": "The text it edits.",
-          "type": "text",
-          "merge": "splice"
-        }
-      ],
-      "semantics": {
-        "role": "TextInput",
-        "label": "placeholder"
       }
     },
     {
@@ -8318,6 +7091,1233 @@
         "role": "Group",
         "label": "place",
         "not_in_gallery": "a well draws nothing: the place's own window is composited there, so a gallery window has no well to show"
+      }
+    },
+    {
+      "name": "Autocomplete",
+      "doc": "A field that suggests completions under it as it is typed into: a search over a site's catalogue, a mention, a command.",
+      "props": [
+        {
+          "name": "placeholder",
+          "doc": "What to type, shown while it is empty, and what names it to assistive technology.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "max_visible",
+          "doc": "How many suggestion rows show before the list scrolls.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "enabled",
+          "doc": "Whether it can be typed into now.",
+          "type": "bool"
+        },
+        {
+          "name": "autofocus",
+          "doc": "It takes the keyboard as soon as it is in the window, once: a palette that opens to be typed into.",
+          "type": "bool"
+        },
+        {
+          "name": "open_list",
+          "doc": "The rows stand open whenever there are any, instead of opening as the person types or walks them: a palette whose empty field already lists everything.",
+          "type": "bool"
+        },
+        {
+          "name": "tab_groups",
+          "doc": "Tab and Shift+Tab move the highlight to the next group's first row, instead of completing the field to the highlighted row: a palette whose rows are grouped.",
+          "type": "bool"
+        },
+        {
+          "name": "filter",
+          "doc": "The rows narrow to what is typed. Off, the rows are shown as they are offered: a host that already computed them for what is typed, or whose ranking is fuzzier than a substring.",
+          "type": "bool"
+        },
+        {
+          "name": "kinds",
+          "doc": "The kinds of result the rows can be narrowed to, in the order their chips stand over them (a kind's name, as the rows are grouped by it). Empty offers no chips.",
+          "type": {
+            "list": "text"
+          }
+        },
+        {
+          "name": "chosen",
+          "doc": "The kinds whose chips are chosen. Empty narrows nothing.",
+          "type": {
+            "list": "text"
+          }
+        },
+        {
+          "name": "selected",
+          "doc": "The row a host moved the selection to, by the value it carries: a search an agent or a script stepped, whose row the person sees armed. The same value again moves nothing.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "status",
+          "doc": "A line shown under the field while there are no rows (\"Searching…\", \"Nothing matches\").",
+          "type": {
+            "option": "text"
+          }
+        }
+      ],
+      "parts": [
+        {
+          "name": "suggestions",
+          "doc": "The completions to offer, in order.",
+          "accepts": {
+            "component": "Suggestion"
+          },
+          "many": true,
+          "default": true
+        }
+      ],
+      "events": [
+        {
+          "name": "change",
+          "doc": "The field's text after each edit: what the host reads as the person types. Carries the text alone; taking a row or the text is [`Self::accept`].",
+          "value": "text"
+        },
+        {
+          "name": "accept",
+          "doc": "The person took a suggestion, or the text they typed: carries what the field holds now.",
+          "value": "text"
+        },
+        {
+          "name": "alternate",
+          "doc": "The person took a row with a modifier held: the row's value, and the way they opened it (`here` for Shift, `beside` for Ctrl, `more` for Alt), as `\"<way>\\t<value>\"`.",
+          "value": "text"
+        },
+        {
+          "name": "filter_kind",
+          "doc": "The person pressed the chip of a kind: carries the kind's name.",
+          "value": "text"
+        },
+        {
+          "name": "adjust",
+          "doc": "The person stepped the selected row's value: the step (`1` up, `-1` down) and the row's value, as `\"<delta>\\t<value>\"`. Left and Right step a row its host marks adjustable while it is selected.",
+          "value": "text"
+        },
+        {
+          "name": "cancel",
+          "doc": "The person dismissed the list, keeping nothing."
+        }
+      ],
+      "bindings": [
+        {
+          "name": "value",
+          "doc": "The text typed, and where the edit of it goes.",
+          "type": "text",
+          "merge": "splice"
+        }
+      ],
+      "semantics": {
+        "role": "ComboBox",
+        "label": "placeholder"
+      }
+    },
+    {
+      "name": "Badge",
+      "doc": "A small pill on another element: how many new things there are, a dot for something new, a short status (\"Owner\", \"Beta\"), or the mark of unsaved changes.",
+      "props": [
+        {
+          "name": "text",
+          "doc": "A short status in a word: \"Owner\", \"Beta\".",
+          "type": {
+            "option": "text"
+          },
+          "positional": true
+        },
+        {
+          "name": "count",
+          "doc": "How many new things there are, in your colour: nothing at 0, \"99+\" past 99.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "dot",
+          "doc": "Something new, without a number: a dot in your colour.",
+          "type": "bool"
+        },
+        {
+          "name": "modified",
+          "doc": "Unsaved changes: a dot in the primary ink, which is nobody's and not new.",
+          "type": "bool"
+        },
+        {
+          "name": "tone",
+          "doc": "A status the pill means, washed into it.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "Tone",
+                "cases": [
+                  "neutral",
+                  "success",
+                  "warning",
+                  "danger",
+                  "info"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "motion",
+          "doc": "The pace a changed count plays at: the theme's unless it says otherwise.",
+          "type": {
+            "choice": {
+              "name": "Motion",
+              "cases": [
+                "standard",
+                "brisk",
+                "calm",
+                "still"
+              ]
+            }
+          }
+        }
+      ],
+      "semantics": {
+        "role": "StaticText",
+        "label": "text"
+      }
+    },
+    {
+      "name": "Button",
+      "doc": "A button: pressing it does one thing.",
+      "props": [
+        {
+          "name": "label",
+          "doc": "What pressing it does, in a word or two.",
+          "type": "text",
+          "required": true,
+          "positional": true
+        },
+        {
+          "name": "accessible_name",
+          "doc": "How assistive technology names it, where that says more than the label shows: the charge reads \"61%\" beside its charging glyph and is named \"61%, charging\".",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "icon",
+          "doc": "A glyph before the label, or instead of it when `icon_only`.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
+          "name": "icon_only",
+          "doc": "Show only the icon, the label naming the button to assistive technology.",
+          "type": "bool"
+        },
+        {
+          "name": "faces",
+          "doc": "Who is here, as their faces: up to three faces, then a face counting the rest, and nothing else on the button at any width. Each is the member, so their face wears the picture they set.",
+          "type": {
+            "list": "actor"
+          }
+        },
+        {
+          "name": "follows_you",
+          "doc": "The first of `faces` follows the person looking: their face wears the follower's mark — a disc in their colour with an eye, on the face's own edge — beside nothing else, never a count's dot, which says something new is behind a control.",
+          "type": "bool"
+        },
+        {
+          "name": "role",
+          "doc": "What kind of action it is: `secondary` unless said, `plain` for an icon-only one.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "ButtonRole",
+                "cases": [
+                  "primary",
+                  "secondary",
+                  "destructive",
+                  "plain",
+                  "key",
+                  "bar"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "toggled",
+          "doc": "A toggle button, and whether it is on: on, it stands on a lift of its ground and is announced as pressed.",
+          "type": {
+            "option": "bool"
+          }
+        },
+        {
+          "name": "size",
+          "doc": "How prominent it is: `regular` unless said.",
+          "type": {
+            "choice": {
+              "name": "ControlSize",
+              "cases": [
+                "small",
+                "regular",
+                "large"
+              ]
+            }
+          }
+        },
+        {
+          "name": "enabled",
+          "doc": "Whether it can be pressed now.",
+          "type": "bool"
+        },
+        {
+          "name": "opens",
+          "doc": "The moment it can first be pressed, where a rule opens it after a wait: until then it stands dimmed with the time left on its face, and it opens by itself then. A view has no clock, so the button keeps it.",
+          "type": {
+            "option": "time"
+          }
+        },
+        {
+          "name": "default_focus",
+          "doc": "Whether it is the answer the surface it stands in starts on: an ask that opens puts the keyboard here, so Enter gives this answer. A view marks the answer its surface opens on, and leaves it off for every other control beside it.",
+          "type": "bool"
+        },
+        {
+          "name": "description",
+          "doc": "Why it cannot be pressed now, where the label does not say: the requirement an action does not meet.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "live",
+          "doc": "What it says is news: a screen reader announces it when it appears or changes, without the person moving focus — `polite` waits for a pause, `assertive` speaks at once.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "Politeness",
+                "cases": [
+                  "polite",
+                  "assertive"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "key",
+          "doc": "The plain key that presses it while its window has the keyboard (and, on a row's action, while that row is selected), as the app declared it (`key: \"e\"`): the host answers it beside the pressed control's own event. A control of the view's own press shows it beside the label as the keyboard in use spells it; a button for an action keeps its face, its key shown where the action is listed.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
+        },
+        {
+          "name": "keys",
+          "doc": "The plain keys that press it while its window has the keyboard, each as the app declared it (`keys: [\"Right\", \"Space\"]`): every one answers the same press. `key` is the one its keys show; a control that names several usually names none.",
+          "type": {
+            "list": "text"
+          },
+          "data": true
+        },
+        {
+          "name": "count",
+          "doc": "How many new things wait behind it (unread notifications, new mail), on an icon-only button: a count on its icon's top-trailing corner, as an app icon's does, and nothing at 0.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "dot",
+          "doc": "Something new behind it without a number: a dot on its icon's corner.",
+          "type": "bool"
+        },
+        {
+          "name": "alert",
+          "doc": "It needs the person: the count or the dot in the warning tone, not in your colour.",
+          "type": "bool"
+        },
+        {
+          "name": "in_menu",
+          "doc": "It belongs in its header's menu rather than in the row ([`crate::widget::Button::in_menu`]).",
+          "type": "bool"
+        },
+        {
+          "name": "group",
+          "doc": "The run of its owner's actions it stands in (`group: \"Due\"`), as the app names it: the header's menu shows rows of one run together, under the run's own row.",
+          "type": {
+            "option": "text"
+          }
+        }
+      ],
+      "events": [
+        {
+          "name": "press",
+          "doc": "It was pressed (a click, Enter or Space, an assistive technology).",
+          "press": true
+        }
+      ],
+      "semantics": {
+        "role": "Button",
+        "label": "label"
+      }
+    },
+    {
+      "name": "Checkbox",
+      "doc": "A box that is marked or not, bound to what it edits (whether to be told of a reply, which rows a bulk action takes).",
+      "props": [
+        {
+          "name": "label",
+          "doc": "What it is for, beside the box: the whole row chooses it.",
+          "type": {
+            "option": "text"
+          },
+          "positional": true
+        },
+        {
+          "name": "indeterminate",
+          "doc": "Some of what it stands for is chosen: a mixed mark.",
+          "type": "bool"
+        },
+        {
+          "name": "enabled",
+          "doc": "Whether it can be chosen now.",
+          "type": "bool"
+        },
+        {
+          "name": "motion",
+          "doc": "The pace its mark plays at: the theme's unless it says otherwise.",
+          "type": {
+            "choice": {
+              "name": "Motion",
+              "cases": [
+                "standard",
+                "brisk",
+                "calm",
+                "still"
+              ]
+            }
+          }
+        }
+      ],
+      "events": [
+        {
+          "name": "check",
+          "doc": "It was pressed: what a mark is, in the app's words.",
+          "press": true
+        }
+      ],
+      "bindings": [
+        {
+          "name": "value",
+          "doc": "Whether it is marked, and where a mark made in it goes.",
+          "type": "bool",
+          "merge": "register"
+        }
+      ],
+      "semantics": {
+        "role": "Checkbox",
+        "label": "label"
+      }
+    },
+    {
+      "name": "Chip",
+      "doc": "A compact pill for a tag, a filter or a token: what a note is tagged with, a recipient, an applied filter.",
+      "props": [
+        {
+          "name": "label",
+          "doc": "What it names, in a word or two.",
+          "type": "text",
+          "required": true,
+          "positional": true
+        },
+        {
+          "name": "icon",
+          "doc": "A glyph before the label, for a chip that names an action rather than a value.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
+          "name": "faces",
+          "doc": "Who it names, as their face before the label: the member, so their face wears the picture they set, as the bar's faces do. The first is the one shown.",
+          "type": {
+            "list": "actor"
+          }
+        },
+        {
+          "name": "tone",
+          "doc": "The tone the chip reads in: what it names is a status (a priority, a state of an item), and its pill is washed in that tone.",
+          "type": {
+            "choice": {
+              "name": "Tone",
+              "cases": [
+                "neutral",
+                "success",
+                "warning",
+                "danger",
+                "info"
+              ]
+            }
+          }
+        },
+        {
+          "name": "selected",
+          "doc": "Whether the filter it stands for is on; without it the chip is no filter.",
+          "type": {
+            "option": "bool"
+          }
+        },
+        {
+          "name": "enabled",
+          "doc": "Whether it can be pressed now.",
+          "type": "bool"
+        },
+        {
+          "name": "description",
+          "doc": "Why it cannot be pressed now, where the label does not say (an action whose requirement does not hold): spoken as its description beside the name, and shown on hover.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "live",
+          "doc": "What it says is news: a screen reader announces it when it appears or changes, without the person moving focus — `polite` waits for a pause, `assertive` speaks at once.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "Politeness",
+                "cases": [
+                  "polite",
+                  "assertive"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "events": [
+        {
+          "name": "press",
+          "doc": "It was pressed: open or apply what it names.",
+          "press": true
+        },
+        {
+          "name": "remove",
+          "doc": "Its remove button was pressed: take it away.",
+          "press": true
+        }
+      ],
+      "semantics": {
+        "role": "Button",
+        "label": "label"
+      }
+    },
+    {
+      "name": "CodeEditor",
+      "doc": "Code to read or write, with line numbers and its language's colouring.",
+      "props": [
+        {
+          "name": "placeholder",
+          "doc": "What to type, shown while it is empty.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "language",
+          "doc": "The language it colours (the language's own name, `rust`, `json`); plain text unless said.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "Language",
+                "cases": [
+                  "plain_text",
+                  "rust",
+                  "typst",
+                  "sql",
+                  "json",
+                  "shell",
+                  "git",
+                  "python",
+                  "javascript",
+                  "typescript",
+                  "yaml",
+                  "markdown",
+                  "html",
+                  "css",
+                  "toml",
+                  "dockerfile",
+                  "c",
+                  "cpp",
+                  "go",
+                  "verilog",
+                  "system_verilog",
+                  "tilolang"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "min_lines",
+          "doc": "The fewest lines it is tall for.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "max_lines",
+          "doc": "The most lines it is tall for; past them it scrolls.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "gutter",
+          "doc": "The line numbers show.",
+          "type": "bool"
+        },
+        {
+          "name": "read_only",
+          "doc": "It is read and copied, never edited.",
+          "type": "bool"
+        },
+        {
+          "name": "reveal",
+          "doc": "The place to show, written `line` or `line:column` counted from 1; the same place asked for again needs a count after it (`3:1:2`), so a person's own scrolling is left alone.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "zoom",
+          "doc": "How large the code reads, as a factor of its size (`1.25`): the editor's own text zoom, kept by whoever shows it, beside the window's scale rather than instead of it.",
+          "type": {
+            "option": "float"
+          }
+        }
+      ],
+      "bindings": [
+        {
+          "name": "value",
+          "doc": "The text it edits.",
+          "type": "text",
+          "merge": "splice"
+        }
+      ],
+      "semantics": {
+        "role": "TextInput",
+        "label": "placeholder"
+      }
+    },
+    {
+      "name": "MenuButton",
+      "doc": "A button that opens a menu of commands under it: a header's More button, a sort menu.",
+      "props": [
+        {
+          "name": "label",
+          "doc": "What the menu holds, in a word or two. An icon-only button is still named by it.",
+          "type": "text",
+          "required": true,
+          "positional": true
+        },
+        {
+          "name": "icon",
+          "doc": "A glyph before the label, or instead of it when `icon_only`.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
+          "name": "icon_only",
+          "doc": "Show only the icon, the label naming the button to assistive technology.",
+          "type": "bool"
+        },
+        {
+          "name": "faces",
+          "doc": "Whose menu it is, as their faces in place of the label and icon: the person's own menu on a bar is their face, one person's at an avatar's full size, wearing the picture they set. The label names it to assistive technology.",
+          "type": {
+            "list": "actor"
+          }
+        },
+        {
+          "name": "role",
+          "doc": "What kind of button it is: `secondary` unless said, `plain` for an icon-only one.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "ButtonRole",
+                "cases": [
+                  "primary",
+                  "secondary",
+                  "destructive",
+                  "plain",
+                  "key",
+                  "bar"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "size",
+          "doc": "How big the button is: `regular` unless said. A bar's button takes the bar's size, so the whole bar grows and shrinks with its setting.",
+          "type": {
+            "choice": {
+              "name": "ControlSize",
+              "cases": [
+                "small",
+                "regular",
+                "large"
+              ]
+            }
+          }
+        },
+        {
+          "name": "actions",
+          "doc": "Actions offered on something (`actions(r)`), each a command after `items`.",
+          "type": {
+            "list": "action"
+          }
+        },
+        {
+          "name": "target",
+          "doc": "The resource whose published actions this menu lists, which the host fills: a bar that lists the window in front's commands names the window and leaves the commands to it.",
+          "type": {
+            "option": "resource"
+          }
+        }
+      ],
+      "parts": [
+        {
+          "name": "items",
+          "doc": "The commands, in order.",
+          "accepts": {
+            "one_of": [
+              "MenuItem",
+              "MenuSeparator"
+            ]
+          },
+          "many": true,
+          "default": true
+        }
+      ],
+      "semantics": {
+        "role": "Button",
+        "label": "label"
+      }
+    },
+    {
+      "name": "BarGauge",
+      "doc": "A labelled level as a bar: a disk's use, a quota, a battery.",
+      "props": [
+        {
+          "name": "value",
+          "doc": "How full it is, from 0 to 1.",
+          "type": "float",
+          "required": true,
+          "positional": true
+        },
+        {
+          "name": "label",
+          "doc": "What it measures: \"Storage\", \"Memory\".",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "readout",
+          "doc": "The reading over the track's end: \"412 GB of 512 GB\".",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "neutral",
+          "doc": "A share with no status (storage by kind, a quota not yet full): the plain fill, never a status colour.",
+          "type": "bool"
+        },
+        {
+          "name": "warning",
+          "doc": "Where the fill turns warning, from 0 to 1: 0.6 unless said.",
+          "type": {
+            "option": "float"
+          }
+        },
+        {
+          "name": "danger",
+          "doc": "Where the fill turns danger, from 0 to 1: 0.85 unless said.",
+          "type": {
+            "option": "float"
+          }
+        },
+        {
+          "name": "compact",
+          "doc": "Smaller label and readout, for a dense grid of gauges.",
+          "type": "bool"
+        }
+      ],
+      "semantics": {
+        "role": "ProgressBar",
+        "label": "label"
+      }
+    },
+    {
+      "name": "ProgressRing",
+      "doc": "How full something is, as a ring: a countdown, a download, the one hero reading of a screen (a speed test).",
+      "props": [
+        {
+          "name": "value",
+          "doc": "How full it is, from 0 to 1.",
+          "type": "float",
+          "required": true,
+          "positional": true
+        },
+        {
+          "name": "readout",
+          "doc": "The readout inside the ring: \"42%\", \"23\".",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "caption",
+          "doc": "What the readout measures, under it: \"seconds\", \"downloaded\".",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "size",
+          "doc": "How large it is: `regular` unless said, `small` inline beside text without a readout, `large` for the one hero reading of a screen.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "ProgressRingSize",
+                "cases": [
+                  "small",
+                  "regular",
+                  "large"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "tone",
+          "doc": "A status the fill means: a failed transfer stays danger.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "Tone",
+                "cases": [
+                  "neutral",
+                  "success",
+                  "warning",
+                  "danger",
+                  "info"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "level",
+          "doc": "A measured level rather than progress: the fill turns warning, then danger, as it fills.",
+          "type": "bool"
+        }
+      ],
+      "semantics": {
+        "role": "ProgressBar",
+        "label": "caption"
+      }
+    },
+    {
+      "name": "ProgressBar",
+      "doc": "How far something is (a transfer, an import, a sync): without a value a segment slides across the track with no known end, and a measured level (a disk, a quota) turns warning then danger as it fills.",
+      "props": [
+        {
+          "name": "value",
+          "doc": "The share done, from 0 to 1; without it the bar has no known end.",
+          "type": {
+            "option": "float"
+          },
+          "positional": true
+        },
+        {
+          "name": "label",
+          "doc": "What is under way (\"Uploading\"), shown over the track; a named bar announces its progress without taking focus.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "accessible_name",
+          "doc": "How assistive technology names it where no label shows: a step track under a heading that already says the step is named by the whole stage (\"Identity setup, step 2 of 4: Protect\") without repeating it over the track. A shown label names it otherwise.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "tone",
+          "doc": "A status the fill means: a failed transfer stays danger.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "Tone",
+                "cases": [
+                  "neutral",
+                  "success",
+                  "warning",
+                  "danger",
+                  "info"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "level",
+          "doc": "A measured level instead of progress: the fill turns warning, then danger, as it fills.",
+          "type": "bool"
+        },
+        {
+          "name": "warning",
+          "doc": "Where a level turns warning, from 0 to 1: 0.6 unless said.",
+          "type": {
+            "option": "float"
+          }
+        },
+        {
+          "name": "danger",
+          "doc": "Where a level turns danger, from 0 to 1: 0.85 unless said.",
+          "type": {
+            "option": "float"
+          }
+        }
+      ],
+      "semantics": {
+        "role": "ProgressBar",
+        "label": "label"
+      }
+    },
+    {
+      "name": "InState",
+      "doc": "A control as it looks in one state of interaction (hovered, pressed, focused), held still and taking no input: the states of a button or a field side by side, as a style guide or a page of documentation shows them. Disabled, checked, chosen and invalid are the control's own props; this shows what only a pointer or the keyboard otherwise gives it. Assistive technology skips it: the control it shows is a picture of one, not one to use.",
+      "props": [
+        {
+          "name": "state",
+          "doc": "The state its content is shown in.",
+          "type": {
+            "choice": {
+              "name": "InteractionState",
+              "cases": [
+                "rest",
+                "hovered",
+                "pressed",
+                "focused"
+              ]
+            }
+          },
+          "positional": true
+        }
+      ],
+      "parts": [
+        {
+          "name": "content",
+          "doc": "The control shown.",
+          "accepts": "view",
+          "default": true
+        }
+      ],
+      "semantics": {
+        "role": "Group"
+      }
+    },
+    {
+      "name": "Spinner",
+      "doc": "Something under way whose length is not known, four dots turning and holding still under reduced motion; a progress bar or ring says how far when the share is known.",
+      "props": [
+        {
+          "name": "label",
+          "doc": "What is under way (\"Loading messages\"), as assistive technology names it.",
+          "type": {
+            "option": "text"
+          },
+          "positional": true
+        },
+        {
+          "name": "beside",
+          "doc": "Size it to one line of this text, for a spinner beside a status line; alone at its full size unless said.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "TextRole",
+                "cases": [
+                  "display",
+                  "large_title",
+                  "title",
+                  "heading",
+                  "subheading",
+                  "body",
+                  "label",
+                  "caption",
+                  "reading",
+                  "code"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "semantics": {
+        "role": "Spinner",
+        "label": "label"
+      }
+    },
+    {
+      "name": "Text",
+      "doc": "Words on the page, set in one of the design system's text roles. What it says is content, never looked up as interface copy.",
+      "props": [
+        {
+          "name": "value",
+          "doc": "What it says.",
+          "type": "text",
+          "required": true,
+          "positional": true
+        },
+        {
+          "name": "role",
+          "doc": "What the text is, which sets its size, weight and face: `body` unless said.",
+          "type": {
+            "choice": {
+              "name": "TextRole",
+              "cases": [
+                "display",
+                "large_title",
+                "title",
+                "heading",
+                "subheading",
+                "body",
+                "label",
+                "caption",
+                "reading",
+                "code"
+              ]
+            }
+          }
+        },
+        {
+          "name": "numeric",
+          "doc": "A number that changes: tabular figures, so it does not jitter as it changes.",
+          "type": "bool"
+        },
+        {
+          "name": "secondary",
+          "doc": "What it says stands beside the content it is about, in secondary ink: \"edited\" after a message, \"Pinned\" over it.",
+          "type": "bool"
+        },
+        {
+          "name": "lines",
+          "doc": "How many lines it takes: what does not fit is elided at the last of them, so a clamp holds however long the words are. Unset, it wraps to as many lines as its width needs.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "truncate",
+          "doc": "It elides at the width it is given rather than wrapping wider, so its box may shrink to nothing and what does not fit ends in an ellipsis: a title in a narrow card.",
+          "type": "bool"
+        },
+        {
+          "name": "live",
+          "doc": "What it says is announced when it changes instead of only read on the way past: a line a person is told without looking (a notice passing, a status that moved). `polite` waits for a pause, `assertive` interrupts; unset, it is read without announcing.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "Politeness",
+                "cases": [
+                  "polite",
+                  "assertive"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "align",
+          "doc": "Where its lines sit across the width it is given: `start` unless said, `center` for a short message standing alone in the middle of a page.",
+          "type": {
+            "choice": {
+              "name": "TextAlign",
+              "cases": [
+                "start",
+                "center",
+                "end",
+                "justified"
+              ]
+            }
+          }
+        },
+        {
+          "name": "secret",
+          "doc": "The words are a secret the app shows (a revealed one-time code, a revealed password): the window hides them behind dots when it loses the person's focus, and shows them again only when the app sends a value it has not sent before.",
+          "type": "bool"
+        }
+      ],
+      "events": [
+        {
+          "name": "hidden",
+          "doc": "A secret hid itself: the window lost the person's focus (or the app sent one it could not show). The view clears the reveal it made, so its control reads \"Reveal\" again."
+        }
+      ],
+      "semantics": {
+        "role": "Label",
+        "label": "value"
+      }
+    },
+    {
+      "name": "TextInput",
+      "doc": "A field to type text into, bound to the text it edits. Each edit is spliced into that text, never written over it, so people typing in the same text at once all keep what they typed.",
+      "props": [
+        {
+          "name": "text",
+          "doc": "Text it shows when it binds nothing: read and copied, never edited (a message body, a log). A field given one is read-only; what it reports of its selection is still [`Self::select`].",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "read_only",
+          "doc": "Whether it is read and copied but never edited, even when it binds a field: a value shown for reading.",
+          "type": "bool"
+        },
+        {
+          "name": "placeholder",
+          "doc": "What to type, shown while it is empty.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "lines",
+          "doc": "Area for this many lines: the field wraps and grows with what is typed.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "title",
+          "doc": "The title of the document the window is for, edited in place as its large title.",
+          "type": "bool"
+        },
+        {
+          "name": "enabled",
+          "doc": "Whether it can be typed into now.",
+          "type": "bool"
+        },
+        {
+          "name": "autofocus",
+          "doc": "It is where the person types next (an entry a command just opened): it takes the keyboard as soon as it is in the window, once.",
+          "type": "bool"
+        },
+        {
+          "name": "changed_by",
+          "doc": "Someone else changed the text and the person has not seen it yet: hovering the field says who. The app's runtime sets it, from what the field is bound to (task-legibility §3).",
+          "type": {
+            "option": "actor"
+          }
+        },
+        {
+          "name": "previous",
+          "doc": "What the text was before that change, said when the field is hovered.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "entry",
+          "doc": "The entry at the end of a list: what is typed makes an item when Enter or leaving the field commits it, and the field clears; nothing typed leaves nothing (Escape, or leaving it empty). Its own draft, not a record: the item exists once it is committed.",
+          "type": "bool"
+        },
+        {
+          "name": "key",
+          "doc": "The plain key that focuses this control while its window has the keyboard, as the app declared it (`key: \"Ctrl+N\"`): a window's primary action brings the person to the list's entry rather than making an empty item. Never drawn here.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
+        },
+        {
+          "name": "caret",
+          "doc": "A caret on a surface rather than a field in a form: no well and no fill, only as wide as what it holds, growing as the words are typed. The canvas's caret.",
+          "type": "bool"
+        },
+        {
+          "name": "secret",
+          "doc": "A secret: the field masks what it holds, never speaks or shows it in a screenshot, refuses Copy and Cut, and hands its value over only through the action it fires. For an API key or a password, where the app never reads the value back.",
+          "type": "bool"
+        },
+        {
+          "name": "verbatim",
+          "doc": "Typed exactly as it is, in the monospace face: nothing checks its spelling or corrects it. For words that must stay as written (a recovery key's, a code).",
+          "type": "bool"
+        },
+        {
+          "name": "mistakes",
+          "doc": "The runs of the text that what checks it judges wrong, underlined as a misspelling is: the start and end of each run in turn, as byte offsets into the text (a word outside the list a recovery key's words come from). A run that does not fit the text marks nothing.",
+          "type": {
+            "list": "int"
+          }
+        }
+      ],
+      "events": [
+        {
+          "name": "submit",
+          "doc": "Enter was pressed: what was typed is done (a list's entry), carried with it. With it, Enter ends the text rather than breaking its line; Shift+Enter still breaks a wrapping field's line.",
+          "value": "text"
+        },
+        {
+          "name": "select",
+          "doc": "The selection settled (a drag let go, a double click, a select all, shift and an arrow key): carries the run selected as `<start>:<end>`, byte offsets into the text, or nothing when the selection collapsed. A read-only field reports it so what reads it — a message answered on just the words someone chose — can act on the run; a field being typed in keeps its selection private.",
+          "value": "text"
+        },
+        {
+          "name": "cancel",
+          "doc": "Escape let go of what was being typed: the field clears, and what it stands in goes (a caret on the canvas)."
+        },
+        {
+          "name": "begin",
+          "doc": "The field's text went from empty to non-empty: the first change, carrying the text it holds now. An entry makes the item it names here, from the first keystroke.",
+          "value": "text"
+        },
+        {
+          "name": "changed",
+          "doc": "The text changed as the person typed: carries what the field holds now. Told for every change the person makes (a key, a paste, a cut), never for what the field binds.",
+          "value": "text"
+        },
+        {
+          "name": "blur",
+          "doc": "The field lost the keyboard: an entry left empty is taken away by what listens."
+        }
+      ],
+      "bindings": [
+        {
+          "name": "value",
+          "doc": "The text it edits.",
+          "type": "text",
+          "merge": "splice"
+        }
+      ],
+      "semantics": {
+        "role": "TextInput",
+        "label": "placeholder"
       }
     },
     {
@@ -11082,69 +11082,6 @@
       }
     },
     {
-      "name": "Suggestion",
-      "doc": "One completion an [`Autocomplete`] offers.",
-      "props": [
-        {
-          "name": "value",
-          "doc": "What taking it puts in the field.",
-          "type": "text",
-          "required": true,
-          "positional": true,
-          "data": true
-        },
-        {
-          "name": "label",
-          "doc": "What its row says; the value unless said.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "header",
-          "doc": "The row is the heading of the rows under it, never armed or chosen: a group's title.",
-          "type": "bool"
-        },
-        {
-          "name": "detail",
-          "doc": "Dim text at its trailing end: a kind, a count.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "subtitle",
-          "doc": "A dim line under the label: a page's address under its title.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "icon",
-          "doc": "A glyph before it.",
-          "type": {
-            "option": "icon"
-          }
-        },
-        {
-          "name": "who",
-          "doc": "The person it names, shown as their avatar.",
-          "type": {
-            "option": "actor"
-          }
-        },
-        {
-          "name": "adjustable",
-          "doc": "Its value can be stepped in place (a level, a volume): Left and Right on the selected row report the step through the field's `adjust`.",
-          "type": "bool"
-        }
-      ],
-      "semantics": {
-        "role": "ListItem",
-        "label": "label"
-      }
-    },
-    {
       "name": "BoardList",
       "doc": "One list of a board: a heading and its cards, in order.",
       "props": [
@@ -11348,104 +11285,6 @@
         "role": "ListItem",
         "label": "title",
         "presents": "item"
-      }
-    },
-    {
-      "name": "MenuItem",
-      "doc": "One command of a menu: what it shows, and what choosing it does.",
-      "props": [
-        {
-          "name": "label",
-          "doc": "What choosing it does, in a word or two.",
-          "type": "text",
-          "required": true,
-          "positional": true
-        },
-        {
-          "name": "icon",
-          "doc": "A glyph before the label, for recognition; the label stays its name.",
-          "type": {
-            "option": "icon"
-          }
-        },
-        {
-          "name": "sample",
-          "doc": "The face the label is set in, as a family's name: a font picker sets each row in the family it offers, so a person chooses by reading it. Empty is the interface's own sans.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "destructive",
-          "doc": "It takes something away: drawn as destructive, and undone rather than confirmed.",
-          "type": "bool"
-        },
-        {
-          "name": "checked",
-          "doc": "Whether it is the one chosen now, in a menu of choices (a sort order).",
-          "type": {
-            "option": "bool"
-          }
-        },
-        {
-          "name": "disabled",
-          "doc": "It cannot run now (a `require` of its action does not hold). It is listed all the same, drawn as unavailable, and says `description`.",
-          "type": "bool"
-        },
-        {
-          "name": "description",
-          "doc": "Why it cannot run now, in the person's words (`require`'s own): read with the row, and kept beside the label so a person sees what it waits on. The name is the one every control gives the reason it cannot be pressed now.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "group",
-          "doc": "The run of commands it stands in (`group: \"Due\"`), as the app names it: consecutive rows of one run fold into one row that opens them.",
-          "type": {
-            "option": "text"
-          }
-        },
-        {
-          "name": "key",
-          "doc": "The plain key that runs it while the window it belongs to has the keyboard, as the app's action declared it (`key: \"e\"`), shown at the row's trailing edge as the keyboard in use spells it.",
-          "type": {
-            "option": "text"
-          },
-          "data": true
-        },
-        {
-          "name": "separator",
-          "doc": "A rule between groups of commands, which chooses nothing: a menu's `ui.MenuSeparator`. Its label and the rest say nothing while it is set.",
-          "type": "bool",
-          "data": true
-        },
-        {
-          "name": "link",
-          "doc": "The address it leads to, when it is a way to a page rather than a command: choosing it opens the address as a `ui.Link` does.",
-          "type": {
-            "option": "text"
-          }
-        }
-      ],
-      "events": [
-        {
-          "name": "choose",
-          "doc": "It was chosen.",
-          "press": true
-        }
-      ],
-      "bindings": [
-        {
-          "name": "value",
-          "doc": "A setting it turns on and off (`bind: prefs.copy_on_select`): the row is checked while it is on, and choosing it flips it, as a checkbox bound to it would.",
-          "type": "bool",
-          "merge": "register"
-        }
-      ],
-      "semantics": {
-        "role": "MenuItem",
-        "label": "label"
       }
     },
     {
@@ -13041,6 +12880,167 @@
       "semantics": {
         "role": "ListItem",
         "presents": "item"
+      }
+    },
+    {
+      "name": "Suggestion",
+      "doc": "One completion an [`Autocomplete`] offers.",
+      "props": [
+        {
+          "name": "value",
+          "doc": "What taking it puts in the field.",
+          "type": "text",
+          "required": true,
+          "positional": true,
+          "data": true
+        },
+        {
+          "name": "label",
+          "doc": "What its row says; the value unless said.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "header",
+          "doc": "The row is the heading of the rows under it, never armed or chosen: a group's title.",
+          "type": "bool"
+        },
+        {
+          "name": "detail",
+          "doc": "Dim text at its trailing end: a kind, a count.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "subtitle",
+          "doc": "A dim line under the label: a page's address under its title.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "icon",
+          "doc": "A glyph before it.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
+          "name": "who",
+          "doc": "The person it names, shown as their avatar.",
+          "type": {
+            "option": "actor"
+          }
+        },
+        {
+          "name": "adjustable",
+          "doc": "Its value can be stepped in place (a level, a volume): Left and Right on the selected row report the step through the field's `adjust`.",
+          "type": "bool"
+        }
+      ],
+      "semantics": {
+        "role": "ListItem",
+        "label": "label"
+      }
+    },
+    {
+      "name": "MenuItem",
+      "doc": "One command of a menu: what it shows, and what choosing it does.",
+      "props": [
+        {
+          "name": "label",
+          "doc": "What choosing it does, in a word or two.",
+          "type": "text",
+          "required": true,
+          "positional": true
+        },
+        {
+          "name": "icon",
+          "doc": "A glyph before the label, for recognition; the label stays its name.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
+          "name": "sample",
+          "doc": "The face the label is set in, as a family's name: a font picker sets each row in the family it offers, so a person chooses by reading it. Empty is the interface's own sans.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "destructive",
+          "doc": "It takes something away: drawn as destructive, and undone rather than confirmed.",
+          "type": "bool"
+        },
+        {
+          "name": "checked",
+          "doc": "Whether it is the one chosen now, in a menu of choices (a sort order).",
+          "type": {
+            "option": "bool"
+          }
+        },
+        {
+          "name": "disabled",
+          "doc": "It cannot run now (a `require` of its action does not hold). It is listed all the same, drawn as unavailable, and says `description`.",
+          "type": "bool"
+        },
+        {
+          "name": "description",
+          "doc": "Why it cannot run now, in the person's words (`require`'s own): read with the row, and kept beside the label so a person sees what it waits on. The name is the one every control gives the reason it cannot be pressed now.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "group",
+          "doc": "The run of commands it stands in (`group: \"Due\"`), as the app names it: consecutive rows of one run fold into one row that opens them.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "key",
+          "doc": "The plain key that runs it while the window it belongs to has the keyboard, as the app's action declared it (`key: \"e\"`), shown at the row's trailing edge as the keyboard in use spells it.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
+        },
+        {
+          "name": "separator",
+          "doc": "A rule between groups of commands, which chooses nothing: a menu's `ui.MenuSeparator`. Its label and the rest say nothing while it is set.",
+          "type": "bool",
+          "data": true
+        },
+        {
+          "name": "link",
+          "doc": "The address it leads to, when it is a way to a page rather than a command: choosing it opens the address as a `ui.Link` does.",
+          "type": {
+            "option": "text"
+          }
+        }
+      ],
+      "events": [
+        {
+          "name": "choose",
+          "doc": "It was chosen.",
+          "press": true
+        }
+      ],
+      "bindings": [
+        {
+          "name": "value",
+          "doc": "A setting it turns on and off (`bind: prefs.copy_on_select`): the row is checked while it is on, and choosing it flips it, as a checkbox bound to it would.",
+          "type": "bool",
+          "merge": "register"
+        }
+      ],
+      "semantics": {
+        "role": "MenuItem",
+        "label": "label"
       }
     },
     {

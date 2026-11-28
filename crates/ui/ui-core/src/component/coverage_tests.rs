@@ -1,4 +1,4 @@
-//! Every public widget of the toolkit is a described component, which tilolang reaches as `ui.<Name>`
+//! Every public widget of the toolkit and of the controls under it is a described component, which tilolang reaches as `ui.<Name>`
 //! the day it is written, or says where it is declared why it is not (`#[not_a_component(kind,
 //! "why")]`).
 
@@ -6,11 +6,22 @@ use std::path::Path;
 
 use tilo_component_scan as component_scan;
 
+use tilo_ui_base::component::Set;
+
 use crate::component_catalogue::TOOLKIT;
 
-fn scan() -> component_scan::Scan {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    component_scan::scan(&src).expect("the toolkit's sources read")
+/// Each crate's sources as scanned, with the set of described components generated from them:
+/// the toolkit's, and the controls' it is built on.
+fn scans() -> [(component_scan::Scan, &'static Set); 2] {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |src: &Path| component_scan::scan(src).expect("the toolkit's sources read");
+    [
+        (read(&manifest.join("src")), &TOOLKIT),
+        (
+            read(&manifest.join("../ui-controls/src")),
+            &tilo_ui_controls::COMPONENTS,
+        ),
+    ]
 }
 
 /// Widgets written before the registry was generated that are not described yet. The list only
@@ -33,7 +44,7 @@ fn owed() -> Vec<(String, String)> {
 
 #[test]
 fn every_public_widget_is_a_component_or_says_why_not() {
-    let scan = scan();
+    let scans = scans();
     let owed = owed();
     assert!(
         owed.iter().all(|(_, why)| !why.is_empty()),
@@ -43,10 +54,11 @@ fn every_public_widget_is_a_component_or_says_why_not() {
         .iter()
         .map(|(name, _)| name)
         .filter(|name| {
-            !scan
-                .widgets
-                .iter()
-                .any(|w| w.name == **name && w.exempt.is_none() && !scan.is_described(name))
+            !scans.iter().any(|(scan, _)| {
+                scan.widgets
+                    .iter()
+                    .any(|w| w.name == **name && w.exempt.is_none() && !scan.is_described(name))
+            })
         })
         .collect();
     assert!(
@@ -58,10 +70,13 @@ fn every_public_widget_is_a_component_or_says_why_not() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let missing: Vec<String> = scan
-        .widgets
+    let missing: Vec<String> = scans
         .iter()
-        .filter(|w| w.exempt.is_none() && !scan.is_described(&w.name))
+        .flat_map(|(scan, _)| {
+            scan.widgets
+                .iter()
+                .filter(|w| w.exempt.is_none() && !scan.is_described(&w.name))
+        })
         .filter(|w| !owed.iter().any(|(name, _)| name == &w.name))
         .map(|w| format!("  {} ({})", w.name, w.file.display()))
         .collect();
@@ -80,7 +95,7 @@ tilo_test_env::scenario! {
 
     phase a_described_widget_does_not_also_say_it_is_not_one;
     {
-        let scan = scan();
+        for (scan, _) in &scans() {
         for w in &scan.widgets {
             if let Some((kind, reason)) = &w.exempt {
                 assert!(
@@ -95,19 +110,21 @@ tilo_test_env::scenario! {
                 );
             }
         }
+        }
     }
 
     phase the_scan_finds_the_toolkits_declarations;
     {
-        let scan = scan();
+        let scans = scans();
         for name in ["Button", "Card", "WindowFrame", "Toggle", "Slider"] {
             assert!(
-                scan.widgets.iter().any(|w| w.name == name),
+                scans.iter().any(|(scan, _)| scan.widgets.iter().any(|w| w.name == name)),
                 "{name} is found as a public widget"
             );
         }
-        assert!(scan.is_described("Button"));
-        let catalogue = tilo_ui_base::component::Registry::of(&[&TOOLKIT]).catalogue();
+        assert!(scans.iter().any(|(scan, _)| scan.is_described("Button")));
+        for (scan, set) in &scans {
+        let catalogue = tilo_ui_base::component::Registry::of(&[*set]).catalogue();
         let mut generated: Vec<&str> = catalogue.names();
         generated.sort_unstable();
         let mut declared: Vec<String> = scan
@@ -123,5 +140,6 @@ tilo_test_env::scenario! {
             generated.len(),
             "the catalogue holds one component per declared props: {declared:?} against {generated:?}"
         );
+        }
     }
 }

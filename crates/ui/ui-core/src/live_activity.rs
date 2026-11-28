@@ -154,8 +154,8 @@ impl Control {
     /// What this control does in a media transport, when it is one of the transport's three: read from
     /// its glyph first, so play and pause say what the player does now, then from its id.
     #[must_use]
-    pub fn transport(&self) -> Option<crate::widget::TransportControl> {
-        use crate::widget::TransportControl;
+    pub fn transport(&self) -> Option<tilo_ui_controls::widget::TransportControl> {
+        use tilo_ui_controls::widget::TransportControl;
         match self.icon.as_str() {
             "skip-back" | "skip-backward" | "rewind" => Some(TransportControl::Previous),
             "skip-forward" | "forward" => Some(TransportControl::Next),
@@ -434,7 +434,7 @@ impl Summary {
     /// — previous, play/pause, next: the card then paints them the one way every media surface paints a
     /// transport, by id.
     #[must_use]
-    pub fn transport(&self) -> Option<Vec<(&str, crate::widget::TransportControl)>> {
+    pub fn transport(&self) -> Option<Vec<(&str, tilo_ui_controls::widget::TransportControl)>> {
         let controls = self.action_controls();
         if controls.is_empty() {
             return None;

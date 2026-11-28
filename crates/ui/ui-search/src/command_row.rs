@@ -25,7 +25,7 @@ pub(super) struct RowState<'a> {
 
 fn row_ground(theme: &Theme, selected: bool) -> Color {
     if selected {
-        tilo_ui::widget::floating_surface::armed_row(theme).0
+        tilo_ui_controls::widget::floating_surface::armed_row(theme).0
     } else {
         tilo_ui_base::chrome::panel_ground(theme)
     }
@@ -76,7 +76,7 @@ pub(super) fn draw(
         SMALL_TEXT_MIN_CONTRAST,
     );
     let label_ink = if selected {
-        tilo_ui::widget::floating_surface::armed_row(theme).1
+        tilo_ui_controls::widget::floating_surface::armed_row(theme).1
     } else {
         colors.text_primary
     };
@@ -220,8 +220,8 @@ fn draw_trailing(
     let cy = f64::midpoint(rect.y0, rect.y1);
     let mut right = rect.x1 - 8.0;
     if let Some(outcome) = row.outcome.as_deref() {
-        use tilo_ui::widget::ControlSize;
-        use tilo_ui::widget::{Button, ButtonFace, ButtonRole};
+        use tilo_ui_controls::widget::ControlSize;
+        use tilo_ui_controls::{widget::Button, widget::ButtonFace, widget::ButtonRole};
         let probe = ButtonFace::new(Rect::ZERO, outcome).control_size(ControlSize::Small);
         let width = probe.intrinsic_width(text_renderer, theme);
         let height = ButtonFace::height(ControlSize::Small, theme);

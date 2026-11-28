@@ -12,14 +12,14 @@ pub(super) type RenameCallback<K> = Box<dyn FnMut(K, String)>;
 
 pub(super) struct RenameField<K> {
     pub(super) key: K,
-    pub(super) input: crate::widget::TextInput,
+    pub(super) input: tilo_ui_controls::widget::TextInput,
 }
 
 #[derive(PartialEq)]
 pub(super) struct RenameStamp {
     text: String,
     bounds: Rect,
-    state: crate::widget::text_input::TextAccessibilityState,
+    state: tilo_ui_controls::widget::text_input::TextAccessibilityState,
 }
 
 impl<K> RenameField<K> {
@@ -75,7 +75,7 @@ impl VirtualRows {
         };
         let placed = self.rename_rect(index, key);
         let role = placed.map_or(tilo_ui_base::tokens::TextRole::Body, |(_, role)| role);
-        let mut input = crate::widget::TextInput::local()
+        let mut input = tilo_ui_controls::widget::TextInput::local()
             .with_plain_chrome()
             .with_text_role(role)
             .with_initial_value(&label);
@@ -97,7 +97,7 @@ impl VirtualRows {
     }
 
     #[must_use]
-    pub fn rename_field(&self) -> Option<&crate::widget::TextInput> {
+    pub fn rename_field(&self) -> Option<&tilo_ui_controls::widget::TextInput> {
         self.rename.as_ref().map(|field| &field.input)
     }
 

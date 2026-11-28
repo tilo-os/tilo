@@ -578,10 +578,10 @@ fn holds_controls(widget: &dyn Widget) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::open::first_page_title;
-    use crate::widget::Text;
     use crate::widget::arrange::Row;
     use tilo_ui_base::tokens::TextRole;
     use tilo_ui_base::widget::Element;
+    use tilo_ui_controls::widget::Text;
 
     #[test]
     fn a_documents_title_is_the_title_it_states() {
@@ -601,7 +601,7 @@ mod tests {
     fn a_row_of_several_views_reads_each_of_them() {
         let view = crate::widget::arrange::Stack::stack()
             .push(Box::new(crate::widget::ListRow::new("ada", "Ada")))
-            .push(Box::new(crate::widget::Text::new(
+            .push(Box::new(tilo_ui_controls::widget::Text::new(
                 "Keeps their place private",
             )));
         assert_eq!(
@@ -620,7 +620,7 @@ mod tests {
             "a row alone is read whole by its own node"
         );
         let row = crate::widget::ListRow::new("ada", "Ada").below(Box::new(
-            crate::widget::Text::new("Keeps their place private"),
+            tilo_ui_controls::widget::Text::new("Keeps their place private"),
         ));
         let held: Vec<Option<String>> = tilo_ui_base::a11y::beside_stated(&row)
             .into_iter()

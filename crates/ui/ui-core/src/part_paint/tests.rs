@@ -7,12 +7,12 @@ use vello::peniko::Color;
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 
 use crate::time::Duration;
-use crate::widget::Button;
 use tilo_ui_base::part_paint::*;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::SurfaceRole;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::Button;
 
 /// A painter set that draws a button as a triangle pointing up, counts its calls, springs between
 /// states and leaves every other part alone.
@@ -92,7 +92,7 @@ fn draw(button: &mut Button, theme: &Theme) -> Scene {
 }
 
 fn moved_to(button: &mut Button, at: (f64, f64)) -> bool {
-    crate::testing::Dispatch::new().send(
+    tilo_ui_controls::testing::Dispatch::new().send(
         button,
         &WindowEvent::CursorMoved {
             device_id: DeviceId::dummy(),
@@ -126,7 +126,7 @@ fn a_triangle_button_takes_the_pointer_inside_its_triangle_only() {
     assert!(!moved_to(&mut button, (216.0, 54.0)));
     let mut click = |at: (f64, f64)| {
         moved_to(&mut button, at);
-        let mut dispatch = crate::testing::Dispatch::new();
+        let mut dispatch = tilo_ui_controls::testing::Dispatch::new();
         for state in [ElementState::Pressed, ElementState::Released] {
             dispatch.send(
                 &mut button,
@@ -142,7 +142,7 @@ fn a_triangle_button_takes_the_pointer_inside_its_triangle_only() {
     assert_eq!(fired.load(Ordering::Relaxed), 0);
     click((160.0, 80.0));
     assert_eq!(fired.load(Ordering::Relaxed), 1);
-    let face = crate::widget::ButtonFace::new(Rect::new(100.0, 50.0, 220.0, 90.0), "Go");
+    let face = tilo_ui_controls::widget::ButtonFace::new(Rect::new(100.0, 50.0, 220.0, 90.0), "Go");
     assert!(face.contains(&theme, Point::new(160.0, 60.0)));
     assert!(!face.contains(&theme, Point::new(104.0, 54.0)));
     let mut plain = Button::new("go", "Go");

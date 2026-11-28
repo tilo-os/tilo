@@ -1135,7 +1135,7 @@ impl Widget for ScreenshotMarkup {
         if let Some(on) = self.keyboard_control()
             && let Some((_, rect)) = self.controls().into_iter().find(|(id, _)| *id == on)
         {
-            tilo_ui::widget::activation::paint_focus_ring(
+            tilo_ui_controls::widget::activation::paint_focus_ring(
                 scene,
                 transform,
                 rect,

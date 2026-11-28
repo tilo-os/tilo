@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use settings_model::{Scope, SettingsSchema};
-use tilo_ui::storage::Settings;
+use tilo_ui_controls::storage::Settings;
 
 /// The sidebar widths an app's shells were dragged to, authored at 1×,
 /// keyed by the shell's id ([`super::NavShell::with_id`]).

@@ -106,12 +106,8 @@
 pub mod settings_device;
 pub mod shot_frame;
 pub mod surface_services;
-
-mod bind;
-pub use bind::Bind;
 pub use floating_surface::PaintedActionMarker;
 pub mod author;
-pub mod content_zoom;
 pub mod control_hints;
 pub mod control_notice;
 /// What is running: one cancellable job with a body, which the whole system can see and which outlives
@@ -150,13 +146,10 @@ pub mod activity_wire;
 pub mod component_catalogue;
 pub mod composition;
 pub mod content;
-pub mod edge_slots;
 pub mod element_pictures;
 pub mod files;
 pub mod floating_layer;
 pub mod floating_surface;
-#[cfg(any(test, feature = "test-support"))]
-pub mod frame_probe;
 pub mod history_api;
 #[cfg(not(all(windows, feature = "native")))]
 #[path = "host_notifications_unsupported.rs"]
@@ -177,15 +170,9 @@ pub mod operation_target;
 #[cfg(all(feature = "local-daemons", feature = "model"))]
 pub mod own_photo;
 pub mod passcode_keyboard;
-pub mod personal_dictionary;
-pub mod pick;
 pub mod pick_wire;
 pub mod pictures;
-pub mod pointer_replay;
-pub mod published;
 pub mod served_content;
-pub use tilo_ui_paint::raster;
-pub mod storage;
 /// Where each settings section is kept, and so published: `settings/<section>` for the person's,
 /// `devices/<device>/settings/<section>` for the device's.
 #[cfg(feature = "model")]
@@ -193,6 +180,7 @@ pub use settings_store::placement as settings_placement;
 /// The verb a setting is set by, `set-<field>`: each field of a settings section has its own.
 #[cfg(feature = "model")]
 pub use settings_store::workspace::verb as setting_verb;
+pub use tilo_ui_paint::raster;
 /// The shell's keyboard shortcut table (actions, their chords and the defaults) as the settings
 /// document keeps it: what every shell host resolves a key press through, the native shell and a
 /// browser page alike.
@@ -215,20 +203,16 @@ pub mod widgets {
 pub use tilo_lock::deferred;
 pub mod reader_hud;
 pub mod retained_present;
-pub mod text_assistance;
 /// Rich text as a component shows it: paragraphs with their marks, and how each reference in them reads
 /// (`ui.BlockEditor`'s value), the one model the runtime sends and the window draws.
 pub use tilo_ui_graph::rich;
 pub mod part_row;
-pub mod shared_selection;
 pub mod shell_cards;
 pub mod shell_tabs;
 /// The actions socket a session hands a surface app is a descriptor of a native process: a browser page
 /// is no surface, and no session places its window.
 #[cfg(all(feature = "native", feature = "model", feature = "local-daemons"))]
 pub mod surface_peer;
-#[cfg(any(test, feature = "test-support"))]
-pub mod testing;
 pub mod ui_graph;
 pub mod window_link;
 pub mod window_name;
@@ -340,8 +324,6 @@ pub use physical_input_trace::Trace as NativePhysicalInputTrace;
 pub mod semantic_outline;
 
 pub mod retained_widgets;
-
-pub mod focus_navigation;
 
 pub use {
     widget::KeyboardMap, widget::KeyboardMapInput, widget::KeyboardMapKey,

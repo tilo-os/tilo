@@ -25,7 +25,7 @@ default = ["native"]
 # history and undo, presence, search and the resource-backed views. Without
 # it the crate is a UI toolkit that knows nothing about Tilo. `tilo-app` turns
 # it on.
-model = ["dep:tilo-permissions", "dep:runtime-collab", "dep:collaboration", "dep:settings-store", "dep:collab-types", "dep:tilo-resource", "dep:tilo-automerge", "tilo-doc/model", "dep:tilo-desktop-model", "dep:fs-protocol", "dep:tilo-reference", "settings-model/model", "tilo-process-services/models", "tilo-actions/document-read", "tilo-ui-base/model"]
+model = ["dep:tilo-permissions", "dep:runtime-collab", "dep:collaboration", "dep:settings-store", "dep:collab-types", "dep:tilo-resource", "dep:tilo-automerge", "tilo-doc/model", "dep:tilo-desktop-model", "dep:fs-protocol", "dep:tilo-reference", "settings-model/model", "tilo-process-services/models", "tilo-actions/document-read", "tilo-ui-base/model", "tilo-ui-controls/model"]
 # The native runner and its services: the winit event loop with its
 # AccessKit adapter, the Wayland clipboard, the OS URI handler, startup
 # warmup, the system appearance a standalone app follows, and the
@@ -51,7 +51,7 @@ syntax-definitions = ["tilo-highlight-grammars/syntax-definitions", "tilo-ui-bas
 # library's own build (crates/engines/loadable/highlight) turns this on, so the
 # shared runtime every app maps leaves syntect and the grammars out; any
 # other build links them.
-lazy-highlight = ["dep:tilo-engine-loader", "tilo-ui-base/lazy-highlight"]
+lazy-highlight = ["dep:tilo-engine-loader", "tilo-ui-base/lazy-highlight", "tilo-ui-controls/lazy-highlight"]
 # The interpreter a theme's painter sets run on is not linked: `part_paint`
 # opens it from libtilo_theme_painter_engine.so the first time a theme names
 # a set. The engine library's own build (crates/engines/loadable/theme-painter)
@@ -76,11 +76,11 @@ local-daemons = ["dep:runtime-portal", "dep:tilo-identity-client", "collaboratio
 # client on a worker thread (`collaboration::broker`). Without it the
 # manager is driven only through `CollaborationManager::with_transport`, and
 # `CollaborationManager::new` starts disabled.
-broker-transport = ["local-daemons", "collaboration?/broker-transport", "runtime-collab?/client", "tilo-ui-base/broker-transport"]
+broker-transport = ["local-daemons", "collaboration?/broker-transport", "runtime-collab?/client", "tilo-ui-base/broker-transport", "tilo-ui-controls/broker-transport"]
 # An integration test links the library once, without its `cfg(test)`: the
 # fixtures a test draws with ([`headless::Driver::mount`], the pinned font
 # catalogue) come with it.
-test-support = ["tilo-process-services/test-support", "collaboration?/test-support", "dep:tilo-test-env", "runtime-collab?/settings-host", "tilo-ui-base/test-support"]
+test-support = ["tilo-process-services/test-support", "collaboration?/test-support", "dep:tilo-test-env", "runtime-collab?/settings-host", "tilo-ui-base/test-support", "tilo-ui-controls/test-support"]
 # Push-mode decode in `VideoPlayer` (`feed_frame` / `feed_encoded`) through
 # `media`'s GStreamer real-time decoder. Apps that stream video enable
 # `media/realtime` themselves; this feature exists so the widget's own tests
@@ -124,6 +124,8 @@ host-portals = ["tilo-process-services/host-portals"]
 tilo-permissions = { workspace = true, optional = true }
 tilo-member-types.workspace = true
 tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false }
+# The controls every widget here is built from: buttons, text fields, menus, popovers, lists.
+tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
 # The frame pipeline: the render worker, retained raster targets, layered strips, GPU video, dma-buf
 # import and the pipeline caches the toolkit draws through.
 tilo-ui-render = { version = "0.1.0", path = "../ui-render", default-features = false }

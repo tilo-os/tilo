@@ -5,7 +5,7 @@ use tilo_ui_base::widget::{Widget, keyboard_entry_rank};
 struct Editor;
 
 impl Widget for Editor {
-    crate::testing::inert_widget_methods!(leaf_layout, name = "Editor");
+    tilo_ui_controls::testing::inert_widget_methods!(leaf_layout, name = "Editor");
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         panic!("reading the keyboard entry built the editor's whole subtree")
     }

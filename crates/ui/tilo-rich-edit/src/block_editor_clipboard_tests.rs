@@ -4,7 +4,7 @@
 
 use super::*;
 use automerge::ROOT;
-use ui::testing::Dispatch;
+use tilo_ui_controls::testing::Dispatch;
 use ui::widget::marks::{Mark, MarkSpan};
 use winit::keyboard::ModifiersState;
 
@@ -309,15 +309,14 @@ impl WithKind for BlockContent {
 #[test]
 fn a_click_on_send_to_opens_the_box_in_the_text_menus_place() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    ui::shared_selection::set_send_host_available(true);
+    tilo_ui_controls::shared_selection::set_send_host_available(true);
     let mut editor = editing(&[para("plan for friday", Vec::new())]);
     editor.blocks[0]
         .line
         .apply_layout_external(Rect::new(0.0, 0.0, 300.0, 24.0));
-    ui::widget::context_menu::note_input(&tilo_ui_base::synthetic_input::mouse_input(
-        ElementState::Pressed,
-        MouseButton::Right,
-    ));
+    tilo_ui_controls::widget::context_menu::note_input(
+        &tilo_ui_base::synthetic_input::mouse_input(ElementState::Pressed, MouseButton::Right),
+    );
     assert!(editor.open_text_menu(Point::new(10.0, 12.0)));
     let menu = editor.text_menu().expect("the menu is open");
     let send = menu.items().len() - 1;
@@ -337,7 +336,7 @@ fn a_click_on_send_to_opens_the_box_in_the_text_menus_place() {
     ] {
         Dispatch::new().doc(&mut doc).send(&mut editor, &event);
     }
-    ui::shared_selection::set_send_host_available(false);
+    tilo_ui_controls::shared_selection::set_send_host_available(false);
     let menu = editor.text_menu().expect("the box stands");
     let box_ = menu.send_to();
     assert!(box_.is_open(), "the box opened, typing");

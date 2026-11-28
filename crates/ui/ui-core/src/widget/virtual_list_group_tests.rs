@@ -2,9 +2,9 @@ use super::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::testing::Dispatch;
 use crate::widget::section::band_height;
 use tilo_ui_base::theme::Theme;
+use tilo_ui_controls::testing::Dispatch;
 
 struct Grouped {
     groups: Vec<Option<RowGroup>>,

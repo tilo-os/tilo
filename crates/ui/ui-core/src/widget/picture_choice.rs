@@ -194,7 +194,7 @@ impl PictureChoice {
     /// the value the action writes, not the press.
     #[must_use]
     pub fn on_action(mut self, binding: crate::tilo_actions::ActionBinding<usize>) -> Self {
-        self.action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
+        self.action = Some(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)));
         self
     }
 
@@ -336,7 +336,9 @@ impl PictureChoice {
             }
         }
         if self.focused && self.cursor == index && self.enabled {
-            crate::widget::activation::paint_focus_ring(scene, transform, area, radius, theme);
+            tilo_ui_controls::widget::activation::paint_focus_ring(
+                scene, transform, area, radius, theme,
+            );
         }
         let caption = theme.text(TextRole::Caption);
         let style = if chosen { caption.strong() } else { caption };

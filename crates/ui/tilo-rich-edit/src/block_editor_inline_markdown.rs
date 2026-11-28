@@ -399,7 +399,7 @@ mod tests {
 
     use super::super::{Block, BlockEditor, CursorPlacement};
     use tilo_ui_base::widget::Widget;
-    use ui::testing::Dispatch;
+    use tilo_ui_controls::testing::Dispatch;
     use ui::widget::marks::{Mark, MarkSpan};
 
     fn press(editor: &mut BlockEditor, doc: &mut AutoCommit, key: Key) {

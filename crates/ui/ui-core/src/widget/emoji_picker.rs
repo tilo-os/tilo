@@ -15,16 +15,14 @@ use tilo_ui_base::{emoji_catalogue, emoji_catalogue::CatalogueGroup};
 use tilo_ui_base::{num::f32_of_f64, num::f64_of_usize, num::usize_of_f64};
 
 use crate::time::{Duration, Instant};
-use crate::{
-    widget::ControlSize, widget::ScrollRegion, widget::SearchField, widget::SegmentedFace,
-    widget::SegmentedStyle, widget::ToggleGroup,
-};
+use crate::{widget::SegmentedFace, widget::SegmentedStyle, widget::ToggleGroup};
 use tilo_ui_base::text_render::TextWeight;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::workspace_emoji::Adding;
 use tilo_ui_base::{widget::EventCtx, widget::ModelPath, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::{widget::ControlSize, widget::ScrollRegion, widget::SearchField};
 
 /// Matches listed for a query at most.
 const SEARCH_RESULTS: usize = 96;
@@ -959,7 +957,7 @@ impl EmojiPicker {
         let glyph = Rect::new(footer.x0, footer.y0, footer.x0 + footer.height(), footer.y1);
         if let Some(text) = announced {
             let caption = ctx.theme.text(TextRole::Caption);
-            crate::widget::emoji_glyph::paint_emoji(
+            tilo_ui_controls::widget::emoji_glyph::paint_emoji(
                 ctx,
                 glyph.inset(-2.0),
                 text,
@@ -1047,7 +1045,7 @@ impl EmojiPicker {
             }
             let shape = RoundedRect::from_rect(cell.inset(-2.0), radius);
             if i == self.selected {
-                let (lift, _) = crate::widget::floating_surface::armed_row(theme);
+                let (lift, _) = tilo_ui_controls::widget::floating_surface::armed_row(theme);
                 ctx.scene.fill(Fill::NonZero, content, lift, None, &shape);
             } else if self.hover == Some(Hit::Item(i)) {
                 let lift = theme
@@ -1074,7 +1072,7 @@ impl EmojiPicker {
                             f32_of_f64(cell.width() - 4.0),
                             &caption,
                         );
-                        crate::widget::emoji_glyph::paint_emoji(
+                        tilo_ui_controls::widget::emoji_glyph::paint_emoji(
                             &mut c,
                             cell,
                             &shown,
@@ -1082,7 +1080,7 @@ impl EmojiPicker {
                             theme.text_dim,
                         );
                     } else {
-                        crate::widget::emoji_glyph::paint_emoji(
+                        tilo_ui_controls::widget::emoji_glyph::paint_emoji(
                             &mut c,
                             glyph,
                             text,
@@ -1154,7 +1152,7 @@ impl EmojiPicker {
             if i == tones.selected {
                 let lift = colors.lift_on(
                     colors.surfaces.raised,
-                    crate::widget::floating_surface::OVERLAY_LIFT,
+                    tilo_ui_controls::widget::floating_surface::OVERLAY_LIFT,
                 );
                 ctx.scene.fill(
                     Fill::NonZero,
@@ -1165,7 +1163,7 @@ impl EmojiPicker {
                 );
             }
             let side = cell.height() * 0.66;
-            crate::widget::emoji_glyph::paint_emoji(
+            tilo_ui_controls::widget::emoji_glyph::paint_emoji(
                 ctx,
                 Rect::from_center_size(cell.center(), (side, side)),
                 text,
@@ -1307,7 +1305,8 @@ fn geometry_of(
     let edge = f64::from(spacing.s4);
     // The search field is a target: at least the minimum the input it is used with asks for
     // (48 on touch), so a finger types in the row it sees.
-    let field_h = super::ButtonFace::height(ControlSize::Regular, theme).max(minimum_target);
+    let field_h = tilo_ui_controls::widget::ButtonFace::height(ControlSize::Regular, theme)
+        .max(minimum_target);
     let tab_height = SegmentedFace::height(ControlSize::Regular, theme);
     let hint_h = f64::from(metrics.selector_height);
     let wanted = f64::from(if sheet {
@@ -1512,7 +1511,7 @@ impl Widget for EmojiPicker {
         }
         let local;
         let theme = if self.framed {
-            crate::widget::floating_surface::paint(scene, transform, self.rect, theme);
+            tilo_ui_controls::widget::floating_surface::paint(scene, transform, self.rect, theme);
             local = theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
             &local
         } else {

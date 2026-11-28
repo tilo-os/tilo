@@ -34,9 +34,9 @@ use tilo_ui_base::{
     text_selection::clipboard_paste,
 };
 use tilo_ui_base::{widget::EventCtx, widget::Remount, widget::StructureChange, widget::Widget};
+use tilo_ui_controls::widget::Button;
+use tilo_ui_controls::{widget::code_editor::SyntaxHighlighter, widget::code_editor::TokenKind};
 use ui::color_compat::ColorCompat;
-use ui::widget::Button;
-use ui::widget::code_editor::{SyntaxHighlighter, TokenKind};
 use ui::widget::link_popover::{LinkPopover, PageEntry};
 use ui::widget::marks::{Mark, MarkSpan, PageId};
 
@@ -726,8 +726,8 @@ pub struct BlockEditor {
     slash_anchor_caret: Option<(usize, usize)>,
     link_anchor_caret: Option<(usize, usize)>,
     mention_picker: crate::mention_picker::MentionPicker,
-    mention_roster: Vec<ui::widget::MentionCandidate>,
-    mention_extra: Vec<ui::widget::MentionCandidate>,
+    mention_roster: Vec<tilo_ui_controls::widget::MentionCandidate>,
+    mention_extra: Vec<tilo_ui_controls::widget::MentionCandidate>,
     /// Whether the owner painted the popovers itself this frame
     /// ([`Self::draw_overlay`]), so the window's overlay pass leaves them.
     popovers_painted: bool,
@@ -1920,7 +1920,7 @@ impl BlockEditor {
         self.popover_bounds = bounds;
     }
 
-    pub fn set_mention_people(&mut self, people: Vec<ui::widget::MentionCandidate>) {
+    pub fn set_mention_people(&mut self, people: Vec<tilo_ui_controls::widget::MentionCandidate>) {
         self.mention_extra = people;
     }
 
@@ -3307,7 +3307,7 @@ impl BlockEditor {
         }
     }
 
-    fn commit_mention(&mut self, who: &ui::widget::MentionCandidate) {
+    fn commit_mention(&mut self, who: &tilo_ui_controls::widget::MentionCandidate) {
         let typed = self.mention_picker.typed();
         self.mention_picker.close();
         self.select_before_caret(typed);
@@ -5826,11 +5826,11 @@ pub struct RowControl<'a> {
 }
 
 struct TableModeControl {
-    button: ui::widget::Button,
+    button: tilo_ui_controls::widget::Button,
     requested: std::rc::Rc<std::cell::Cell<bool>>,
     visual: bool,
-    add_row: ui::widget::Button,
-    add_column: ui::widget::Button,
+    add_row: tilo_ui_controls::widget::Button,
+    add_column: tilo_ui_controls::widget::Button,
     structure: std::rc::Rc<std::cell::Cell<Option<bool>>>,
 }
 
@@ -5838,7 +5838,7 @@ impl TableModeControl {
     fn new(id: &str, visual: bool) -> Self {
         let requested = std::rc::Rc::new(std::cell::Cell::new(false));
         let clicked = requested.clone();
-        let button = ui::widget::Button::new(
+        let button = tilo_ui_controls::widget::Button::new(
             &format!("notes.table-mode:{id}"),
             if visual {
                 "table-edit-source"
@@ -5850,12 +5850,16 @@ impl TableModeControl {
         let structure = std::rc::Rc::new(std::cell::Cell::new(None));
         let row_request = structure.clone();
         let column_request = structure.clone();
-        let add_row =
-            ui::widget::Button::new(&format!("notes.table-add-row:{id}"), "table-add-row")
-                .on_open(move || row_request.set(Some(true)));
-        let add_column =
-            ui::widget::Button::new(&format!("notes.table-add-column:{id}"), "table-add-column")
-                .on_open(move || column_request.set(Some(false)));
+        let add_row = tilo_ui_controls::widget::Button::new(
+            &format!("notes.table-add-row:{id}"),
+            "table-add-row",
+        )
+        .on_open(move || row_request.set(Some(true)));
+        let add_column = tilo_ui_controls::widget::Button::new(
+            &format!("notes.table-add-column:{id}"),
+            "table-add-column",
+        )
+        .on_open(move || column_request.set(Some(false)));
         Self {
             button,
             requested,
@@ -8195,11 +8199,11 @@ fn resource_link_action_target(href: &str) -> String {
 }
 
 fn draw_checklist_prefix(done: bool, box_rect: Rect, ctx: &mut BlockDrawCtx<'_>) {
-    ui::widget::Checkbox::paint(
+    tilo_ui_controls::widget::Checkbox::paint(
         ctx.scene,
         ctx.transform,
         ctx.theme,
-        &ui::widget::CheckboxFace::new(box_rect, done),
+        &tilo_ui_controls::widget::CheckboxFace::new(box_rect, done),
     );
 }
 
@@ -9991,11 +9995,14 @@ impl Widget for BlockEditor {
         let fallback_presence = tilo_ui_base::presence::PresenceCtx::default();
         let presence = env.presence.unwrap_or(&fallback_presence);
         #[cfg(test)]
-        let setup_probe = ui::frame_probe::span("block_setup");
+        let setup_probe = tilo_ui_controls::frame_probe::span("block_setup");
         self.paint_references(theme);
         self.popovers_painted = false;
         if self.is_focused && !self.read_only {
-            let roster = ui::widget::mention_picker::merged_roster(presence, &self.mention_extra);
+            let roster = tilo_ui_controls::widget::mention_picker::merged_roster(
+                presence,
+                &self.mention_extra,
+            );
             if roster != self.mention_roster {
                 self.mention_roster = roster;
                 self.follow_mention_caret();
@@ -10288,7 +10295,7 @@ impl Widget for BlockEditor {
         #[cfg(test)]
         drop(setup_probe);
         #[cfg(test)]
-        let blocks_probe = ui::frame_probe::span("block_paint");
+        let blocks_probe = tilo_ui_controls::frame_probe::span("block_paint");
         for (idx, b) in self.blocks.iter_mut().enumerate() {
             if !painted[idx] {
                 continue;
@@ -10670,7 +10677,7 @@ impl Widget for BlockEditor {
         #[cfg(test)]
         drop(blocks_probe);
         #[cfg(test)]
-        let suffix_probe = ui::frame_probe::span("block_suffix");
+        let suffix_probe = tilo_ui_controls::frame_probe::span("block_suffix");
         if let (Some(_), Some((preview, bounds))) = (active_drag, dragged_scene) {
             // Clamp against the actual preview, not the full-width text row:
             // short paragraphs must still follow horizontal pointer movement.
@@ -10835,7 +10842,7 @@ impl Widget for BlockEditor {
             );
         }
         #[cfg(test)]
-        let links_probe = ui::frame_probe::span("block_link_hits");
+        let links_probe = tilo_ui_controls::frame_probe::span("block_link_hits");
         // Where the comments' markers stand, for a press to open one.
         self.references.comment_markers = comment_markers;
         self.refresh_live_link_hits(theme, &painted);
@@ -11814,8 +11821,8 @@ impl tilo_ui_base::presence::capability::PublishesPresence for BlockEditor {
     /// block's part). Otherwise the blocks are no resource items, and the
     /// selected text travels without a place. Either way the excerpt is the
     /// whole selected text, every block of it.
-    fn shared_selection(&self) -> Option<ui::shared_selection::SharedSelection> {
-        use ui::shared_selection::SharedSelection;
+    fn shared_selection(&self) -> Option<tilo_ui_controls::shared_selection::SharedSelection> {
+        use tilo_ui_controls::shared_selection::SharedSelection;
         let idx = self.focused?;
         let block = self.blocks.get(idx)?;
         if !block.line.is_focused() {
@@ -11922,8 +11929,8 @@ impl BlockEditor {
     /// of the whole selected text rather than only the caret's line.
     fn drawn_at(
         &self,
-        selection: ui::shared_selection::SharedSelection,
-    ) -> ui::shared_selection::SharedSelection {
+        selection: tilo_ui_controls::shared_selection::SharedSelection,
+    ) -> tilo_ui_controls::shared_selection::SharedSelection {
         let (first, last) = match self.document_selection {
             Some(across) => {
                 let (start, end) = across.ordered();
@@ -13317,7 +13324,7 @@ impl BlockEditor {
                 &mut control.add_row,
                 &mut control.add_column,
             ] {
-                tilo_ui::widget::resources::start_pending_control_invocations(
+                tilo_ui_controls::widget::resources::start_pending_control_invocations(
                     button,
                     &mut ctx.edits(),
                     path,

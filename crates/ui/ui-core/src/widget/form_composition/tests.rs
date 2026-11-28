@@ -1,7 +1,7 @@
 use super::*;
-use crate::widget::ButtonRole;
-use crate::widget::TextInput;
 use tilo_ui_base::theme::Theme;
+use tilo_ui_controls::widget::ButtonRole;
+use tilo_ui_controls::widget::TextInput;
 
 fn long_form() -> Form {
     Form::new().section(FormSection::new("Profile")
@@ -10,10 +10,10 @@ fn long_form() -> Form {
             .field(Field::new("Email address for account recovery", TextInput::local().with_id("email"))
                 .with_help("We use this address to help you sign in and send important account notifications.")
                 .with_error("Enter a valid email address, including the domain after the at sign.")))
-            .section(FormSection::new("Preferences").content(Box::new(super::super::Checkbox::bound("updates", "updates")
+            .section(FormSection::new("Preferences").content(Box::new(tilo_ui_controls::widget::Checkbox::bound("updates", "updates")
                 .with_label("Send me occasional product updates and tips for working with my team."))))
-            .with_actions(Actions::new(super::super::Button::new("save", "Save account changes").role(ButtonRole::Primary))
-                .secondary(super::super::Button::new("cancel", "Cancel")))
+            .with_actions(Actions::new(tilo_ui_controls::widget::Button::new("save", "Save account changes").role(ButtonRole::Primary))
+                .secondary(tilo_ui_controls::widget::Button::new("cancel", "Cancel")))
 }
 #[test]
 fn a_one_question_forms_field_stands_without_a_label() {

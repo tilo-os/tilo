@@ -72,7 +72,7 @@ fn someone_typing_reads_as_typing_until_they_send_or_stop() {
 
 /// A field whose Enter sends what it holds into the channel, as a native app builds its
 /// composer, or into an effect of the device's, as a search box or a setting does.
-fn field(kind: tilo_actions::OperationKind) -> crate::widget::TextInput {
+fn field(kind: tilo_actions::OperationKind) -> tilo_ui_controls::widget::TextInput {
     use tilo_actions::{ActionBinding, ActionSpec, ResourceSpec};
     let send = match kind {
         tilo_actions::OperationKind::Document => ActionSpec::prompted_param(
@@ -92,7 +92,7 @@ fn field(kind: tilo_actions::OperationKind) -> crate::widget::TextInput {
         serde_json::Map::from_iter([("text".to_owned(), text.into())])
     })
     .expect("the channel publishes send");
-    let mut field = crate::widget::TextInput::new(Vec::new()).on_submit_action(binding);
+    let mut field = tilo_ui_controls::widget::TextInput::new(Vec::new()).on_submit_action(binding);
     tilo_ui_base::widget::Widget::set_focus(&mut field, true);
     field
 }

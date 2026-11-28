@@ -24,21 +24,21 @@ use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::Decorator;
 use tilo_ui_base::widget::Widget;
 
-use super::Button;
-use super::ButtonRole;
-use super::Container;
-use super::ControlSize;
-use super::MenuButton;
-use super::MenuItem;
-use super::PanelAlign;
-use super::Row;
-use super::Text;
-use super::TextInput;
 use super::find_bar::FindAbilities;
 use super::find_bar::FindMode;
 use super::find_bar::FindOptions;
-use super::search_field::FilterCount;
 use super::window_search::InPlace;
+use tilo_ui_controls::widget::Button;
+use tilo_ui_controls::widget::ButtonRole;
+use tilo_ui_controls::widget::Container;
+use tilo_ui_controls::widget::ControlSize;
+use tilo_ui_controls::widget::MenuButton;
+use tilo_ui_controls::widget::MenuItem;
+use tilo_ui_controls::widget::PanelAlign;
+use tilo_ui_controls::widget::Row;
+use tilo_ui_controls::widget::Text;
+use tilo_ui_controls::widget::TextInput;
+use tilo_ui_controls::widget::search_field::FilterCount;
 
 fn tr(key: &str) -> String {
     tilo_ui_base::i18n::widget_format(key, &[])

@@ -1,10 +1,13 @@
 //! The search launcher as a described component.
 
-use tilo_ui::widget::Button;
 use tilo_ui_base::widget::Decorator;
 use tilo_ui_base::{component::Component, component::Described, component::ResourceId};
+use tilo_ui_controls::widget::Button;
 
-use tilo_ui::widget::search_request::{ScopeDecl, SearchRequest, search_button};
+use tilo_ui_controls::{
+    widget::search_request::ScopeDecl, widget::search_request::SearchRequest,
+    widget::search_request::search_button,
+};
 
 /// The one search affordance an app puts in its chrome: an icon button that opens the
 /// platform search over the whole app, or — given the `item` it shows — over that one resource

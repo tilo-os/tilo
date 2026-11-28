@@ -277,7 +277,7 @@ impl<'a> StepperFace<'a> {
                 );
             }
             if self.focused == Some(index) {
-                crate::widget::paint_focus_ring(
+                tilo_ui_controls::widget::paint_focus_ring(
                     ctx.scene,
                     ctx.transform,
                     station,

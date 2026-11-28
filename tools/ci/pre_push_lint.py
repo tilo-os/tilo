@@ -886,6 +886,7 @@ CATALOGUE_INPUTS = (
     "crates/ui/ui-nav/src/",
     "crates/ui/ui-map/src/",
     "crates/ui/ui-model/src/",
+    "crates/ui/ui-controls/src/",
     "crates/sdk/tilo-app-window/",
     "crates/ui/ui-graph/",
 )

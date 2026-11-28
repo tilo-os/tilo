@@ -29,13 +29,13 @@ use tilo_ui_base::icons::Icon;
 use tilo_ui_base::local_state::LocalBinding;
 use tilo_ui_base::paint::PaintCtx;
 
-use crate::widget::control_size::ControlSize;
-use crate::{widget::Button, widget::ButtonFace, widget::ButtonRole};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget, widget::layout_rect};
+use tilo_ui_controls::widget::control_size::ControlSize;
+use tilo_ui_controls::{widget::Button, widget::ButtonFace, widget::ButtonRole};
 
 mod component;
 pub use component::BannerProps;
@@ -507,7 +507,13 @@ fn paint_banner(
             let face = action_face(face_rect, label, primary);
             let hovered = face.contains(&on_well, hover);
             let face = face.hovered(hovered);
-            crate::widget::Button::paint(ctx.scene, ctx.transform, ctx.text, &on_well, &face);
+            tilo_ui_controls::widget::Button::paint(
+                ctx.scene,
+                ctx.transform,
+                ctx.text,
+                &on_well,
+                &face,
+            );
             if primary {
                 hit.action = Some(face_rect);
             } else {
@@ -521,7 +527,13 @@ fn paint_banner(
         let face = ButtonFace::icon_only(dismiss, Icon::X, &name)
             .control_size(ControlSize::Small)
             .hovered(dismiss.contains(hover));
-        crate::widget::Button::paint(ctx.scene, ctx.transform, ctx.text, &on_well, &face);
+        tilo_ui_controls::widget::Button::paint(
+            ctx.scene,
+            ctx.transform,
+            ctx.text,
+            &on_well,
+            &face,
+        );
         hit.dismiss = Some(dismiss);
     }
     hit

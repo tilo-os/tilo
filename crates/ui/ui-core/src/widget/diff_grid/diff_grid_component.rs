@@ -3,8 +3,8 @@
 
 use tilo_ui_base::{component::Component, component::Described, component::Event};
 
-use super::super::code_editor::Language;
 use super::{DiffGrid, DiffSide};
+use tilo_ui_controls::widget::code_editor::Language;
 
 tilo_ui_base::choice!(DiffSide, "DiffSide", {
     Both => "both",

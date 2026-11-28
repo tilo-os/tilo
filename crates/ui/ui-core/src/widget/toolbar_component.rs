@@ -1,11 +1,11 @@
 //! [`Toolbar`] and its parts as described components.
 
-use crate::widget::MenuItemProps;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{
     component::Accepts, component::Component, component::Described, component::Event,
     component::PartItem, component::Source,
 };
+use tilo_ui_controls::widget::MenuItemProps;
 
 use super::{Orientation, Toolbar, ToolbarItem};
 

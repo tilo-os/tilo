@@ -7,10 +7,10 @@ use tilo_actions::{
     ActionBinding, ActionParam, ActionSpec, EncodedAction, OperationKind, ParamType, ResourceSpec,
 };
 
-use crate::widget::Button;
 use crate::widget::window_header::HistoryControl;
 use tilo_ui_base::i18n::I18nManager;
 use tilo_ui_base::widget::HistoryEntryId;
+use tilo_ui_controls::widget::Button;
 
 pub const HISTORY_OPERATION: &str = "tilo.host.history.view";
 pub const HISTORY_RESOURCE: &str = "tilo.host:history";

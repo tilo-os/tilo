@@ -3949,7 +3949,6 @@ pub mod test_support {
     use std::time::*;
     use taffy::{AvailableSpace, Size};
     use tilo_ui::kurbo::*;
-    use tilo_ui::testing::Dispatch;
     use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
@@ -3963,6 +3962,9 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
+    use tilo_ui_controls::testing::Dispatch;
+    use tilo_ui_controls::widget::*;
+    use tilo_ui_controls::*;
     use winit::event::*;
     use winit::keyboard::*;
     pub fn theme() -> Theme {
@@ -3985,7 +3987,7 @@ pub mod test_support {
         }
     }
     pub fn words(body: &str) -> Element {
-        Box::new(tilo_ui::widget::Text::new(body))
+        Box::new(tilo_ui_controls::widget::Text::new(body))
     }
     pub fn lay_out(map: &mut Map) {
         let mut text = tilo_ui_base::font_catalog::fixture_renderer();
@@ -4025,9 +4027,9 @@ pub mod test_support {
         Box::new(
             tilo_ui::widget::VirtualList::new(model, 40.0, |_, index, _| {
                 Box::new(
-                    tilo_ui::widget::Container::new()
+                    tilo_ui_controls::widget::Container::new()
                         .with_height(40.0)
-                        .with_child(Box::new(tilo_ui::widget::Text::new(&format!(
+                        .with_child(Box::new(tilo_ui_controls::widget::Text::new(&format!(
                             "Conversation {index}"
                         )))),
                 )

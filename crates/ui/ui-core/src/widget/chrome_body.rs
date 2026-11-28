@@ -7,12 +7,12 @@ use vello::peniko::Color;
 
 use tilo_ui_base::{component::Component, component::Described, component::PartViews};
 
-use crate::widget::Container;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{tokens::ChromeMaterial, tokens::Rhythm, tokens::SurfaceRole};
 use tilo_ui_base::{widget::Decorator, widget::Element, widget::Widget};
+use tilo_ui_controls::widget::Container;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChromeShape {

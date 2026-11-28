@@ -22,7 +22,7 @@ fn an_unresolved_tile_only_refuses_events_meant_for_it() {
     let mut node_map = std::collections::HashMap::new();
     let node = host.build_layout(&mut taffy, &Theme::default(), &mut node_map);
     let send = |host: &mut TileHost, event: &WindowEvent| {
-        tilo_ui::testing::Dispatch::new()
+        tilo_ui_controls::testing::Dispatch::new()
             .layout(&taffy, node)
             .send(host, event)
             .handled

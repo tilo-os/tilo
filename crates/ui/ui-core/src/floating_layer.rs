@@ -355,7 +355,7 @@ pub fn card_parts(card: Rect, summary: &Summary) -> Parts {
     let mut controls = Vec::with_capacity(shown.len());
     if let Some(controls_row) = controls_row {
         if let Some(steps) = &transport {
-            let side = |step: &crate::widget::TransportControl| {
+            let side = |step: &tilo_ui_controls::widget::TransportControl| {
                 if step.is_play() {
                     CARD_TRANSPORT
                 } else {

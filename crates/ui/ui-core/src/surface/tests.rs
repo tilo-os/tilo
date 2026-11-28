@@ -214,7 +214,7 @@ tilo_test_env::scenario! {
 
         {
             for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
-                let quiet = crate::widget::ChipStyle::Neutral.colors(
+                let quiet = tilo_ui_controls::widget::ChipStyle::Neutral.colors(
                     &theme,
                     theme.tokens.colors.surfaces.content,
                     false,

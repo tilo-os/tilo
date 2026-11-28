@@ -26,7 +26,7 @@ tilo_test_env::scenario! {
                 outbox
                     .emit(request(if *key == 0 { "B0" } else { "B1" }))
                     .unwrap();
-                Box::new(tilo_ui::widget::Text::new("passive"))
+                Box::new(tilo_ui_controls::widget::Text::new("passive"))
             },
         );
         tilo_ui_base::widget::controls::attach_controls(

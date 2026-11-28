@@ -19,7 +19,7 @@ use tilo_ui_base::theme::Theme;
 #[derive(Debug, Default)]
 pub(super) struct Edge {
     pub(super) touch: Option<u64>,
-    memory: Option<tilo_ui::storage::Settings<super::memory::NavShellMemory>>,
+    memory: Option<tilo_ui_controls::storage::Settings<super::memory::NavShellMemory>>,
 }
 
 impl Metrics {

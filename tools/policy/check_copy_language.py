@@ -762,6 +762,7 @@ LIBRARY_SKIP += (
     "crates/ui/ui-nav/",
     "crates/ui/ui-map/",
     "crates/ui/ui-model/",
+    "crates/ui/ui-controls/",
     "crates/ui/ui-core/",
     "crates/ui/ui-render/",
     "crates/ui/ui-math/",

@@ -5,9 +5,10 @@ use taffy::style_helpers::{auto, fr, length, minmax, percent};
 use taffy::{AvailableSpace, NodeId, Size, Style, TaffyTree};
 use vello::kurbo::{Point, Rect};
 
-use super::{Actions, FormControl, Scrollable, Text};
+use super::{Actions, FormControl, Scrollable};
 use taffy::style_helpers::{line, span};
 use tilo_ui_base::{widget::Element, widget::Widget};
+use tilo_ui_controls::widget::Text;
 
 use tilo_ui_base::widget::composition_parts::Parts;
 mod label;
@@ -175,7 +176,7 @@ impl FormSection {
     /// badge, an "Add" button) on its trailing edge.
     pub fn with_action(title: impl Into<String>, action: Element) -> Self {
         let mut section = Self::untitled();
-        let header = super::Row::new()
+        let header = tilo_ui_controls::widget::Row::new()
             .no_wrap()
             .with_align_items(taffy::AlignItems::Center)
             .push(Box::new(
@@ -1076,8 +1077,10 @@ impl Widget for Field {
         // A beside label sits on the control's first line: a one-line
         // control is at most a large control high, so a taller one (a
         // multi-line entry, a list) keeps its label on its first line.
-        self.first_line = tilo_ui_base::num::f32_of_f64(super::ControlSize::Large.height(theme))
-            .max(self.least_target);
+        self.first_line = tilo_ui_base::num::f32_of_f64(
+            tilo_ui_controls::widget::ControlSize::Large.height(theme),
+        )
+        .max(self.least_target);
         self.comfortable_control = theme.tokens.metrics.chooser_width
             * tilo_ui_base::tokens::Metrics::text_growth(theme.text_scale);
         let placement = self.label_placement.map_or_else(

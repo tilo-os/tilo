@@ -240,12 +240,12 @@ impl TabBar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::dispatch;
     use crate::widget::TabDescriptor;
     use tilo_ui_base::{
         synthetic_input::char_key, synthetic_input::cursor_moved, synthetic_input::mouse_press,
         synthetic_input::mouse_release, synthetic_input::named_key,
     };
+    use tilo_ui_controls::testing::dispatch;
     use winit::keyboard::NamedKey;
 
     /// Two tabs of 200px each, laid out by hand.

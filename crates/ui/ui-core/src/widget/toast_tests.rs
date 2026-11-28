@@ -433,7 +433,7 @@ tilo_test_env::scenario! {
             let window = (relative_luminance(colors.surfaces.raised)
                 - relative_luminance(colors.surfaces.content))
             .abs();
-            let ground = crate::widget::floating_surface::card_ground(&theme);
+            let ground = tilo_ui_controls::widget::floating_surface::card_ground(&theme);
             let (fill, _, _) = ButtonFace::new(Rect::ZERO, "Open card").colors(&on_card(&theme));
             let card = (relative_luminance(fill) - relative_luminance(ground)).abs();
             assert!(

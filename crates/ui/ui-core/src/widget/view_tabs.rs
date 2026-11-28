@@ -1,7 +1,7 @@
 //! Switching what a window's content shows: [`ViewTabs`].
 use super::toggle_group::{Segment, SegmentedStyle, ToggleGroup};
-use crate::widget::ControlSize;
 use tilo_ui_base::{a11y::AccessNode, a11y::Role};
+use tilo_ui_controls::widget::ControlSize;
 
 /// Tabs that switch the view of a window's content.
 ///
@@ -233,7 +233,7 @@ mod tests {
                     _ => NamedKey::Home,
                 });
                 assert!(
-                    crate::testing::dispatch(&mut tabs, &press),
+                    tilo_ui_controls::testing::dispatch(&mut tabs, &press),
                     "{key} is the tab list's"
                 );
                 assert_eq!(chosen.get(), Some(shown), "{key} asks for tab {shown}");

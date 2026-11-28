@@ -7,11 +7,14 @@ use std::cell::RefCell;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
+use tilo_ui_controls::{
+    widget::code_editor::Highlighter as _, widget::code_editor::TilolangHighlighter,
+    widget::code_editor::TokenKind,
+};
 use tilolang::{Compiled, IdsLock, SeededEntropy, compile_package_with};
 use tilolang_runtime::ids::MemberId;
 use tilolang_runtime::{Actor, AmStore, InvokeOutcome, ResourceRef, Runtime, Value, ViewInstance};
 use tilolang_tilo::authority::TiloAuthority;
-use ui::widget::code_editor::{Highlighter as _, TilolangHighlighter, TokenKind};
 use wasm_bindgen::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

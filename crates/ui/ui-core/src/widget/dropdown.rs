@@ -1,12 +1,12 @@
 //! [`Dropdown`] — a reusable, CRDT-backed single-select control.
 
-use crate::widget::autocomplete::{Suggestion, SuggestionList};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::num::f32_of_f64;
 use tilo_ui_base::{widget::AppModel, widget::EventCtx, widget::ModelPath};
+use tilo_ui_controls::{widget::autocomplete::Suggestion, widget::autocomplete::SuggestionList};
 
 #[path = "dropdown_component.rs"]
 mod component;
@@ -78,7 +78,7 @@ pub struct Dropdown {
     outer: Rect,
     caption: Option<String>,
     caption_height: f64,
-    control_size: crate::widget::ControlSize,
+    control_size: tilo_ui_controls::widget::ControlSize,
     is_focused: bool,
     is_hovered: bool,
     last_cursor: Point,
@@ -244,7 +244,7 @@ impl Dropdown {
             outer: Rect::ZERO,
             caption: None,
             caption_height: 0.0,
-            control_size: crate::widget::ControlSize::Regular,
+            control_size: tilo_ui_controls::widget::ControlSize::Regular,
             is_focused: false,
             is_hovered: false,
             last_cursor: Point::ZERO,
@@ -316,7 +316,7 @@ impl Dropdown {
     /// Route every committed selection through an exported resource action.
     #[must_use]
     pub fn on_action(mut self, binding: tilo_actions::ActionBinding<String>) -> Self {
-        self.action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
+        self.action = Some(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)));
         self.chosen = None;
         self
     }
@@ -598,7 +598,7 @@ impl Dropdown {
 
     /// The field's height and label role.
     #[must_use]
-    pub fn control_size(mut self, size: crate::widget::ControlSize) -> Self {
+    pub fn control_size(mut self, size: tilo_ui_controls::widget::ControlSize) -> Self {
         self.control_size = size;
         self.layout_dirty = true;
         self
@@ -741,9 +741,9 @@ impl Dropdown {
         self.list
             .set_min_width(if menu { menu_min_width() } else { 0.0 });
         self.list.set_align(if menu {
-            crate::widget::PanelAlign::Trailing
+            tilo_ui_controls::widget::PanelAlign::Trailing
         } else {
-            crate::widget::PanelAlign::Leading
+            tilo_ui_controls::widget::PanelAlign::Leading
         });
     }
 
@@ -889,14 +889,14 @@ impl Dropdown {
         icon: tilo_ui_base::icons::Icon,
     ) {
         let name = self.accessible_name.as_deref().unwrap_or_default();
-        let face = crate::widget::ButtonFace::icon_only(self.rect, icon, name)
-            .role(crate::widget::ButtonRole::Plain)
+        let face = tilo_ui_controls::widget::ButtonFace::icon_only(self.rect, icon, name)
+            .role(tilo_ui_controls::widget::ButtonRole::Plain)
             .control_size(self.control_size)
             .toggled(self.open)
             .hovered(self.is_hovered)
             .focused(self.is_focused && !self.open)
             .disabled(!self.effectively_enabled());
-        crate::widget::Button::paint(scene, transform, text_renderer, theme, &face);
+        tilo_ui_controls::widget::Button::paint(scene, transform, text_renderer, theme, &face);
     }
 
     /// Close the options overlay without changing its selected value.
@@ -1307,12 +1307,13 @@ impl Widget for Dropdown {
         } else {
             (self.placeholder.clone(), true)
         };
-        let shown = crate::widget::shown::interaction(crate::widget::Interaction {
-            hovered: self.is_hovered,
-            pressed: false,
-            focused: self.is_focused,
-            disabled,
-        });
+        let shown =
+            tilo_ui_controls::widget::shown::interaction(tilo_ui_controls::widget::Interaction {
+                hovered: self.is_hovered,
+                pressed: false,
+                focused: self.is_focused,
+                disabled,
+            });
         paint_face(
             &mut PaintCtx::new(scene, transform, text_renderer, theme),
             &FacePaint {
@@ -1367,7 +1368,7 @@ impl Widget for Dropdown {
         let list = self.list_rect();
         let pose = self.appear.pose(list, self.rect.center());
         self.list_pose = pose;
-        let bounds = crate::widget::floating_surface::painted_bounds(list, theme);
+        let bounds = tilo_ui_controls::widget::floating_surface::painted_bounds(list, theme);
         pose.paint(scene, transform, bounds, |scene, transform| {
             self.list.paint(scene, transform, text_renderer, theme);
         });
@@ -1745,7 +1746,7 @@ struct FacePaint<'a> {
     caption: Option<&'a str>,
     icon: Option<tilo_ui_base::icons::Icon>,
     label: Option<(&'a str, bool)>,
-    size: crate::widget::ControlSize,
+    size: tilo_ui_controls::widget::ControlSize,
     open: bool,
     /// How far the chevron has turned toward open, `0..=1`: it turns with the list's arrival.
     turn: f64,
@@ -1880,7 +1881,7 @@ pub struct DropdownFace<'a> {
     placeholder: &'a str,
     caption: Option<&'a str>,
     icon: Option<tilo_ui_base::icons::Icon>,
-    size: crate::widget::ControlSize,
+    size: tilo_ui_controls::widget::ControlSize,
     open: bool,
     hovered: bool,
     focused: bool,
@@ -1897,7 +1898,7 @@ impl<'a> DropdownFace<'a> {
             placeholder: "",
             caption: None,
             icon: None,
-            size: crate::widget::ControlSize::Regular,
+            size: tilo_ui_controls::widget::ControlSize::Regular,
             open: false,
             hovered: false,
             focused: false,
@@ -1924,7 +1925,7 @@ impl<'a> DropdownFace<'a> {
     }
     /// The field's height and label role.
     #[must_use]
-    pub fn control_size(mut self, size: crate::widget::ControlSize) -> Self {
+    pub fn control_size(mut self, size: tilo_ui_controls::widget::ControlSize) -> Self {
         self.size = size;
         self
     }
@@ -1951,7 +1952,7 @@ impl<'a> DropdownFace<'a> {
     }
 
     #[must_use]
-    pub fn height(size: crate::widget::ControlSize, theme: &Theme) -> f64 {
+    pub fn height(size: tilo_ui_controls::widget::ControlSize, theme: &Theme) -> f64 {
         size.height(theme)
     }
 

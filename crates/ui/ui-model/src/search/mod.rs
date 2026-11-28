@@ -6,13 +6,13 @@
 //!   [`SearchPage::pending`] and finishes through [`SearchProvider::poll_page`].
 //! - **Rows.** A hit says what it is with a [`SearchRow`]; the generic row is the fallback.
 //! - **Opening search.**
-//!   [`search_button`](tilo_ui::widget::search_request::search_button) /
-//!   [`open_search_binding`](tilo_ui::widget::search_request::open_search_binding) open the one
+//!   [`search_button`](tilo_ui_controls::widget::search_request::search_button) /
+//!   [`open_search_binding`](tilo_ui_controls::widget::search_request::open_search_binding) open the one
 //!   platform palette narrowed to the app or one of its parts
-//!   ([`SearchRequest`](tilo_ui::widget::search_request::SearchRequest),
-//!   [`ScopeDecl`](tilo_ui::widget::search_request::ScopeDecl)); `/` and Ctrl+K do the same.
-//! - **In-content narrowing** is a [`SearchField`](tilo_ui::widget::SearchField) bound to a
-//!   [`Filterable`](tilo_ui::widget::Filterable) list, and **find in a document** is the
+//!   ([`SearchRequest`](tilo_ui_controls::widget::search_request::SearchRequest),
+//!   [`ScopeDecl`](tilo_ui_controls::widget::search_request::ScopeDecl)); `/` and Ctrl+K do the same.
+//! - **In-content narrowing** is a [`SearchField`](tilo_ui_controls::widget::SearchField) bound to a
+//!   [`Filterable`](tilo_ui_controls::widget::Filterable) list, and **find in a document** is the
 //!   [`FindBar`](tilo_ui::widget::FindBar) over a [`Findable`](tilo_ui::widget::Findable) view;
 //!   neither searches the app.
 //!

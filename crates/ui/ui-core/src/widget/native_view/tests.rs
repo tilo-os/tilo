@@ -119,7 +119,7 @@ tilo_test_env::scenario! {
                     fail_mount: true,
                 },
             )
-            .with_fallback(Box::new(crate::widget::Text::new("Portable picker")));
+            .with_fallback(Box::new(tilo_ui_controls::widget::Text::new("Portable picker")));
             view.mount_native_view(&NativeViewHost::headless(
                 PlatformConventions::default(),
                 1.0,

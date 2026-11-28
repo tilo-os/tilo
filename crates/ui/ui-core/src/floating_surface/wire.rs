@@ -296,7 +296,7 @@ pub enum FloatingSurfaceClientMessage {
     /// Ctrl+K, a search button, or one of its actions whose arguments the search asks for.
     OpenAppSearch {
         instance: Option<u64>,
-        request: crate::widget::search_request::SearchRequest,
+        request: tilo_ui_controls::widget::search_request::SearchRequest,
     },
     /// This app answers [`FloatingSurfaceHostMessage::ShareSelection`] and
     /// [`FloatingSurfaceHostMessage::PointAt`] (sent once). An app that never

@@ -9,13 +9,14 @@ use vello::Scene;
 use vello::kurbo::{Affine, Circle, Rect, RoundedRect, Stroke, Vec2};
 use vello::peniko::{Color, Fill};
 
-use crate::{widget::BadgeFace, widget::ChipStyle, widget::RowStatus};
+use crate::widget::RowStatus;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{chrome::shell::SelectionState, chrome::shell::paint_row_selection};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{widget::AvatarFace, widget::Tone};
+use tilo_ui_controls::{widget::BadgeFace, widget::ChipStyle};
 
 /// How many items a navigation row is, beside its label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +99,7 @@ pub struct NavRowFace<'a> {
     pub checked: Option<bool>,
     /// Where that checkbox's fill and mark are this frame ([`crate::widget::FaceMotions::check`]); at
     /// rest on `checked` when unset.
-    pub check_pose: Option<crate::widget::CheckPose>,
+    pub check_pose: Option<tilo_ui_controls::widget::CheckPose>,
     /// A usage bar under the text, `0.0..=1.0`.
     pub level: Option<f32>,
     /// The people on this row's place, by identity, each a mark in their presence colour.
@@ -931,13 +932,13 @@ pub fn paint_nav_row(
         colors.text_dim
     };
     if let (Some(checked), Some(rect)) = (face.checked, layout.check) {
-        crate::widget::Checkbox::paint(
+        tilo_ui_controls::widget::Checkbox::paint(
             scene,
             transform,
             theme,
             &match face.check_pose {
-                Some(pose) => crate::widget::CheckboxFace::new(rect, checked).pose(pose),
-                None => crate::widget::CheckboxFace::new(rect, checked),
+                Some(pose) => tilo_ui_controls::widget::CheckboxFace::new(rect, checked).pose(pose),
+                None => tilo_ui_controls::widget::CheckboxFace::new(rect, checked),
             }
             .hovered(face.state.hover),
         );
@@ -1011,7 +1012,7 @@ pub fn paint_nav_row(
         );
     }
     if let (Some(fraction), Some(track)) = (face.level, layout.level) {
-        crate::widget::ProgressBarFace::new(fraction).paint(
+        tilo_ui_controls::widget::ProgressBarFace::new(fraction).paint(
             &mut tilo_ui_base::paint::PaintCtx::new(scene, transform, text_renderer, theme),
             track,
         );

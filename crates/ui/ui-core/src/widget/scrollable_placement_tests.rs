@@ -18,9 +18,10 @@ use taffy::{NodeId, Size, Style, TaffyTree};
 use vello::kurbo::{Point, Rect};
 use winit::event::WindowEvent;
 
-use crate::{widget::Column, widget::Scrollable};
+use crate::widget::Scrollable;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{widget::TaffyTreeExt as _, widget::Widget};
+use tilo_ui_controls::widget::Column;
 
 const ROW: f32 = 20.0;
 const VIEW: f32 = 400.0;
@@ -192,7 +193,7 @@ tilo_test_env::scenario! {
         // Row 500 was never near the view: it keeps the box of the first
         // placement, which no walk and no pointer meets.
         assert_eq!(rows.row(500).y0, 10_000.0);
-        crate::testing::dispatch(
+        tilo_ui_controls::testing::dispatch(
             &mut rows.scroll,
             &tilo_ui_base::synthetic_input::cursor_moved(10.0, 10.0),
         );

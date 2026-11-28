@@ -4,12 +4,13 @@
 //! the view it stands in. A layout runs the menu a view places in it, around the whole layout
 //! ([`crate::widget::ContextMenuArea`]); a list item runs its row's menu, toolbar and swipe.
 
-use crate::{widget::MenuEntry, widget::MenuItemProps, widget::SwipeActionProps};
+use crate::{widget::MenuEntry, widget::SwipeActionProps};
 use tilo_ui_base::widget::Element;
 use tilo_ui_base::{
     component::Accepts, component::Component, component::Event, component::PartItem,
     component::PartType, component::Source,
 };
+use tilo_ui_controls::widget::MenuItemProps;
 
 /// A rule between groups of a menu's commands.
 #[derive(Component, Default)]

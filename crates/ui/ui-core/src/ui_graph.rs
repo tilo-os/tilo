@@ -2,11 +2,7 @@
 //! a source format, not a second rendering system.
 
 use crate::time::SystemTime;
-use crate::{
-    widget::Button, widget::ButtonRole, widget::Checkbox, widget::Column, widget::Container,
-    widget::Row, widget::Scrollable, widget::Text, widget::TextInput, widget::Toggle,
-    widget::labeled_check, widget::labeled_field,
-};
+use crate::{widget::Scrollable, widget::Toggle, widget::labeled_check, widget::labeled_field};
 use automerge::{AutoCommit, ObjId};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,6 +17,10 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 use tilo_ui_base::{widget::Element, widget::Spacer, widget::Widget};
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonRole, widget::Checkbox, widget::Column, widget::Container,
+    widget::Row, widget::Text, widget::TextInput,
+};
 use vello::kurbo::Rect;
 
 /// Directory of live `*.json` screen graphs.
@@ -253,14 +253,13 @@ impl UiBuildContext {
     }
 }
 
-impl From<UiButtonRole> for ButtonRole {
-    fn from(value: UiButtonRole) -> Self {
-        match value {
-            UiButtonRole::Primary => Self::Primary,
-            UiButtonRole::Secondary => Self::Secondary,
-            UiButtonRole::Destructive => Self::Destructive,
-            UiButtonRole::Plain => Self::Plain,
-        }
+/// The button role a graph's button names.
+fn button_role(value: UiButtonRole) -> ButtonRole {
+    match value {
+        UiButtonRole::Primary => ButtonRole::Primary,
+        UiButtonRole::Secondary => ButtonRole::Secondary,
+        UiButtonRole::Destructive => ButtonRole::Destructive,
+        UiButtonRole::Plain => ButtonRole::Plain,
     }
 }
 
@@ -398,7 +397,7 @@ fn build_node(node: &UiNode, context: &UiBuildContext) -> Result<Element, UiGrap
             });
             let mut button = Button::new(id, label)
                 .with_enabled(*enabled && (navigation_bound || on_click_path.is_some()))
-                .role((*role).into());
+                .role(button_role(*role));
             if let Some(name) = accessible_name {
                 button = button.with_accessible_name(name);
             }
@@ -1404,7 +1403,7 @@ fn filling() -> Style {
 
 impl Widget for LiveUi {
     tilo_ui_base::provides!(
-        dyn crate::widget::resources::PublishesResources,
+        dyn tilo_ui_controls::widget::resources::PublishesResources,
         dyn tilo_ui_base::widget::ResourceOperations
     );
 
@@ -1484,9 +1483,10 @@ impl tilo_ui_base::widget::ResourceOperations for LiveUi {
     }
 }
 
-impl crate::widget::resources::PublishesResources for LiveUi {
+impl tilo_ui_controls::widget::resources::PublishesResources for LiveUi {
     fn resources(&self, doc: &AutoCommit) -> Vec<crate::tilo_actions::ResourceSpec> {
-        let mut resources = crate::widget::resources::resources(self.child.as_ref(), doc);
+        let mut resources =
+            tilo_ui_controls::widget::resources::resources(self.child.as_ref(), doc);
         resources.push(self.graph_resource());
         resources
     }

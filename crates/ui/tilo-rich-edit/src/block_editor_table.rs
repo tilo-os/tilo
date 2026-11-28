@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
-use ui::widget::document_line::DocumentLine as _;
 
 use automerge::{ObjId, ObjType};
 use taffy::style_helpers::length;
@@ -26,7 +25,7 @@ use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::Widget;
-use ui::widget::TextInput;
+use tilo_ui_controls::widget::TextInput;
 
 const LEFT_GUTTER: f64 = 24.0;
 const TOP_GUTTER: f64 = 24.0;
@@ -1359,7 +1358,7 @@ mod tests {
     use automerge::{AutoCommit, ROOT, transaction::Transactable};
     use std::collections::HashMap;
     use taffy::{AvailableSpace, Size as TSize};
-    use ui::testing::Dispatch;
+    use tilo_ui_controls::testing::Dispatch;
 
     use winit::event::Modifiers;
 

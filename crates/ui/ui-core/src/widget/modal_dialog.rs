@@ -43,9 +43,6 @@ use vello::peniko::{BlendMode, Color, Fill};
 use winit::event::{ElementState, KeyEvent, Modifiers, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::widget::button::{Button, ButtonFace, ButtonRole};
-use crate::widget::control_size::ControlSize;
-use crate::widget::floating_surface;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::interaction::InteractionEnvironment;
 use tilo_ui_base::text_render::TextRenderer;
@@ -54,6 +51,11 @@ use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{platform::DialogActionOrder, platform::PlatformConventions};
+use tilo_ui_controls::widget::control_size::ControlSize;
+use tilo_ui_controls::widget::floating_surface;
+use tilo_ui_controls::{
+    widget::button::Button, widget::button::ButtonFace, widget::button::ButtonRole,
+};
 
 pub const MODAL_MAX_WIDTH: f64 = 520.0;
 /// Narrowest a modal sheet is drawn, in design pixels, before it elides.
@@ -858,7 +860,7 @@ pub struct ModalDialog<C: Widget + ?Sized> {
     quiet_footer: bool,
     primary_enabled: bool,
     primary_check: Option<Box<dyn Fn(&dyn Widget) -> bool>>,
-    dismiss: Option<super::dismissal::Dismissal>,
+    dismiss: Option<tilo_ui_controls::widget::dismissal::Dismissal>,
     destructive: bool,
     max_width: f64,
     window: Rect,
@@ -1717,7 +1719,7 @@ impl ModalDialog<dyn Widget> {
         }
         let gutter = f64::from(theme.tokens.metrics.scrollbar_gutter);
         let track = Rect::new(card.x1 - gutter, body.y0, card.x1, body.y1);
-        crate::widget::scrollbar::Scrollbar::vertical().draw(
+        tilo_ui_controls::widget::scrollbar::Scrollbar::vertical().draw(
             scene,
             transform,
             track,

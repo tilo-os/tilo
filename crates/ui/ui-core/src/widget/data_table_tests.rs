@@ -2,12 +2,12 @@
 //! and paint paths.
 
 use super::*;
-use crate::testing::Dispatch;
 use crate::time::Duration;
-use crate::widget::Button;
 use automerge::AutoCommit;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use tilo_ui_controls::testing::Dispatch;
+use tilo_ui_controls::widget::Button;
 
 #[derive(Clone)]
 pub(super) struct R {

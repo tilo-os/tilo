@@ -10,7 +10,7 @@ use taffy::{NodeId, TaffyTree};
 use tilo_ui_base::{widget::Widget, widget::bound_nodes::BoundNodeMap};
 use winit::event::{ElementState, WindowEvent};
 
-use tilo_ui::focus_navigation::FocusRestrictions;
+use tilo_ui_controls::focus_navigation::FocusRestrictions;
 
 /// What focus may reach in `root`: everything but what the surfaces laid over its apps deny.
 pub fn focus_restrictions(root: &dyn Widget, tree: &TaffyTree<()>) -> FocusRestrictions {

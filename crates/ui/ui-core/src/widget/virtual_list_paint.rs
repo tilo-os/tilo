@@ -21,7 +21,7 @@ impl VirtualRows {
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         self.painted_lifts.clear();
         self.painted_chevrons.clear();
-        self.corners = crate::widget::scrollbar::SurfaceCorners::seen(theme, transform);
+        self.corners = tilo_ui_controls::widget::scrollbar::SurfaceCorners::seen(theme, transform);
         self.reduce_motion = theme.reduce_motion;
         if self.reduce_motion {
             self.scroll.momentum.stop();
@@ -190,7 +190,7 @@ impl VirtualRows {
             }
             if self.is_focused && self.focused_key.as_ref() == Some(&row.key) {
                 let radius = f64::from(theme.tokens.radii.item);
-                crate::widget::paint_focus_ring(
+                tilo_ui_controls::widget::paint_focus_ring(
                     scene,
                     transform,
                     row_rect.inset(-2.0),
@@ -313,7 +313,7 @@ impl VirtualRows {
             scene.fill(
                 vello::peniko::Fill::NonZero,
                 transform,
-                crate::widget::scrollbar::track_color(theme),
+                tilo_ui_controls::widget::scrollbar::track_color(theme),
                 None,
                 &RoundedRect::from_rect(track, track.width() / 2.0),
             );

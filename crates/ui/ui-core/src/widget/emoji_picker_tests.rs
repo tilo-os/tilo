@@ -189,11 +189,11 @@ fn opened(theme: &Theme) -> EmojiPicker {
 }
 
 fn press(picker: &mut EmojiPicker, event: &WindowEvent) {
-    crate::testing::dispatch(picker, event);
+    tilo_ui_controls::testing::dispatch(picker, event);
 }
 
 fn shift(picker: &mut EmojiPicker, key: NamedKey) {
-    crate::testing::Dispatch::new()
+    tilo_ui_controls::testing::Dispatch::new()
         .modifiers(ModifiersState::SHIFT)
         .send(picker, &named_key(key));
 }

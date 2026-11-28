@@ -14,7 +14,7 @@ impl<C: Widget + 'static> ModalDialog<C> {
 
     /// [`Self::on_dismiss`] after construction; `None` takes the close control away.
     pub fn set_on_dismiss(&mut self, f: Option<Box<dyn FnMut()>>) {
-        self.dismiss = f.map(crate::widget::dismissal::Dismissal::own);
+        self.dismiss = f.map(tilo_ui_controls::widget::dismissal::Dismissal::own);
         self.laid_out_for = None;
     }
 
@@ -22,7 +22,9 @@ impl<C: Widget + 'static> ModalDialog<C> {
     /// editing", "Cancel"), instead of a close control of the dialog's own.
     #[must_use]
     pub fn dismiss_action(mut self, binding: tilo_actions::ActionBinding<()>) -> Self {
-        self.dismiss = Some(crate::widget::dismissal::Dismissal::through(binding));
+        self.dismiss = Some(tilo_ui_controls::widget::dismissal::Dismissal::through(
+            binding,
+        ));
         self.laid_out_for = None;
         self
     }
@@ -45,7 +47,7 @@ impl ModalDialog<dyn Widget> {
     fn take_dismissal_invocation(&mut self) -> Option<tilo_actions::ControlInvocation> {
         self.dismiss
             .as_mut()
-            .and_then(crate::widget::dismissal::Dismissal::take)
+            .and_then(tilo_ui_controls::widget::dismissal::Dismissal::take)
             .or_else(|| {
                 self.children_mut()
                     .into_iter()

@@ -1,6 +1,6 @@
 use super::*;
-use crate::widget::ButtonRole;
-use crate::widget::Container;
+use tilo_ui_controls::widget::ButtonRole;
+use tilo_ui_controls::widget::Container;
 
 fn text_card(text: &str) -> Element {
     Box::new(Card::new(Box::new(Text::new(text))))

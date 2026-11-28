@@ -1,6 +1,6 @@
 use super::*;
-use crate::testing::dispatch;
 use automerge::AutoCommit;
+use tilo_ui_controls::testing::dispatch;
 use vello::Scene;
 
 fn lay_out(w: &mut dyn Widget, vw: f32, vh: f32) {

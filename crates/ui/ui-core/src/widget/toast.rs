@@ -6,13 +6,13 @@ use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect};
 use vello::peniko::{BlendMode, Fill};
 
-use crate::widget::ButtonRole;
-use crate::widget::text_input::FieldFace;
-use crate::widget::{Button, ButtonFace, ControlSize};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
+use tilo_ui_controls::widget::ButtonRole;
+use tilo_ui_controls::widget::text_input::FieldFace;
+use tilo_ui_controls::{widget::Button, widget::ButtonFace, widget::ControlSize};
 
 /// Toast cards have a fixed height and therefore paint each text field on a
 /// single baseline. Collapse all Unicode whitespace before measuring or
@@ -399,7 +399,7 @@ impl Dwell {
 /// palette and a menu never disagree about their corners.
 #[must_use]
 pub fn card_radius(theme: &Theme) -> f64 {
-    crate::widget::floating_surface::radius(theme)
+    tilo_ui_controls::widget::floating_surface::radius(theme)
 }
 
 fn card_pad(theme: &Theme) -> (f64, f64) {
@@ -710,7 +710,7 @@ pub fn minimum_card_height(
         }
     })
     .sum();
-    let control_height = ButtonFace::height(crate::widget::ControlSize::Small, theme);
+    let control_height = ButtonFace::height(tilo_ui_controls::widget::ControlSize::Small, theme);
     let mut height = text_height
         .max(leading_side(theme, card).unwrap_or(f64::from(theme.tokens.metrics.icon_md)))
         .max(if card.closable || card.single_action() {
@@ -785,7 +785,7 @@ pub fn card_height(
         return compact;
     }
     let (pad_x, pad_y) = card_pad(theme);
-    let control_height = ButtonFace::height(crate::widget::ControlSize::Small, theme);
+    let control_height = ButtonFace::height(tilo_ui_controls::widget::ControlSize::Small, theme);
     let choices = !card.secondary_action.is_empty() && !card.primary_action.is_empty();
     let inline_action =
         card.single_action() && single_action_inline(text_renderer, theme, card, width);
@@ -971,13 +971,13 @@ pub fn paint_card(
             text_x0 + pad_x,
             y0,
             text_right,
-            y0 + crate::widget::ProgressBarFace::height(theme),
+            y0 + tilo_ui_controls::widget::ProgressBarFace::height(theme),
         );
         let faded = a < 0.999;
         if faded {
             scene.push_layer(Fill::NonZero, BlendMode::default(), a, transform, &bar);
         }
-        crate::widget::ProgressBarFace::new(progress).paint(
+        tilo_ui_controls::widget::ProgressBarFace::new(progress).paint(
             &mut PaintCtx::new(scene, transform, text_renderer, theme),
             bar,
         );
@@ -1203,7 +1203,7 @@ fn paint_card_actions(
         );
     }
     let mut secondary_face = ButtonFace::new(secondary, card.secondary_action)
-        .control_size(crate::widget::ControlSize::Small)
+        .control_size(tilo_ui_controls::widget::ControlSize::Small)
         .hovered(card.secondary_action_hovered)
         .pressed(card.secondary_action_pressed);
     if let Some(icon) = card.secondary_action_icon {
@@ -1212,7 +1212,7 @@ fn paint_card_actions(
     Button::paint(scene, transform, text_renderer, theme, &secondary_face);
     let mut primary_face = ButtonFace::new(primary, card.primary_action)
         .role(ButtonRole::Primary)
-        .control_size(crate::widget::ControlSize::Small)
+        .control_size(tilo_ui_controls::widget::ControlSize::Small)
         .hovered(card.primary_action_hovered)
         .pressed(card.primary_action_pressed);
     if let Some(icon) = card.primary_action_icon {
@@ -1226,7 +1226,7 @@ fn paint_card_actions(
 }
 
 pub fn choice_height(theme: &Theme) -> f64 {
-    ButtonFace::height(crate::widget::ControlSize::Small, theme)
+    ButtonFace::height(tilo_ui_controls::widget::ControlSize::Small, theme)
 }
 
 pub fn choice_lead(theme: &Theme) -> f64 {
@@ -1249,8 +1249,8 @@ pub fn choice_width(
     label: &str,
     icon: Option<tilo_ui_base::icons::Icon>,
 ) -> f64 {
-    let mut face =
-        ButtonFace::new(Rect::ZERO, label).control_size(crate::widget::ControlSize::Small);
+    let mut face = ButtonFace::new(Rect::ZERO, label)
+        .control_size(tilo_ui_controls::widget::ControlSize::Small);
     if let Some(icon) = icon {
         face = face.icon(icon);
     }
@@ -1291,10 +1291,10 @@ pub fn paint_card_surface(
             BlendMode::default(),
             alpha,
             transform,
-            &crate::widget::floating_surface::painted_bounds(rect, theme),
+            &tilo_ui_controls::widget::floating_surface::painted_bounds(rect, theme),
         );
     }
-    crate::widget::floating_surface::paint_card(scene, transform, rect, theme);
+    tilo_ui_controls::widget::floating_surface::paint_card(scene, transform, rect, theme);
     if faded {
         scene.pop_layer();
     }
@@ -1303,7 +1303,7 @@ pub fn paint_card_surface(
 #[must_use]
 pub fn card_ground(theme: &Theme) -> (vello::peniko::Color, vello::peniko::Color) {
     (
-        crate::widget::floating_surface::card_ground(theme),
+        tilo_ui_controls::widget::floating_surface::card_ground(theme),
         tilo_ui_base::chrome::panel_border(theme),
     )
 }
@@ -1322,7 +1322,7 @@ fn single_action_inline(
     let (pad_x, _) = card_pad(theme);
     let trailing = if card.closable {
         f64::from(theme.tokens.spacing.s2)
-            + ButtonFace::height(crate::widget::ControlSize::Small, theme)
+            + ButtonFace::height(tilo_ui_controls::widget::ControlSize::Small, theme)
             + f64::from(theme.tokens.spacing.s1)
     } else {
         pad_x
@@ -1341,7 +1341,7 @@ fn single_action_inline(
 
 fn single_action_width(text_renderer: &mut TextRenderer, theme: &Theme, label: &str) -> f64 {
     ButtonFace::new(Rect::ZERO, label)
-        .control_size(crate::widget::ControlSize::Small)
+        .control_size(tilo_ui_controls::widget::ControlSize::Small)
         .intrinsic_width(text_renderer, theme)
 }
 
@@ -1356,7 +1356,7 @@ fn paint_single_action(
 ) -> Rect {
     let theme = &on_card(theme);
     let width = single_action_width(text_renderer, theme, card.primary_action);
-    let height = ButtonFace::height(crate::widget::ControlSize::Small, theme);
+    let height = ButtonFace::height(tilo_ui_controls::widget::ControlSize::Small, theme);
     let x1 = if card.closable {
         row.x1
     } else {
@@ -1378,7 +1378,7 @@ fn paint_single_action(
         text_renderer,
         theme,
         &ButtonFace::new(rect, card.primary_action)
-            .control_size(crate::widget::ControlSize::Small)
+            .control_size(tilo_ui_controls::widget::ControlSize::Small)
             .hovered(card.primary_action_hovered)
             .pressed(card.primary_action_pressed),
     );
@@ -1389,12 +1389,15 @@ fn paint_single_action(
 }
 
 fn on_card(theme: &Theme) -> Theme {
-    theme.on_ground(crate::widget::floating_surface::card_ground(theme))
+    theme.on_ground(tilo_ui_controls::widget::floating_surface::card_ground(
+        theme,
+    ))
 }
 
 fn progress_reserve(theme: &Theme, card: &ToastCard<'_>) -> f64 {
     if card.progress.is_some() {
-        f64::from(theme.tokens.spacing.s2) + crate::widget::ProgressBarFace::height(theme)
+        f64::from(theme.tokens.spacing.s2)
+            + tilo_ui_controls::widget::ProgressBarFace::height(theme)
     } else {
         0.0
     }
@@ -1403,7 +1406,7 @@ fn progress_reserve(theme: &Theme, card: &ToastCard<'_>) -> f64 {
 const DISMISS_GLYPH_SCALE: f64 = 0.8;
 
 fn dismiss_rect(card: Rect, theme: &Theme) -> Rect {
-    let side = ButtonFace::height(crate::widget::ControlSize::Small, theme);
+    let side = ButtonFace::height(tilo_ui_controls::widget::ControlSize::Small, theme);
     let inset = f64::from(theme.tokens.spacing.s2);
     let cx1 = card.x1 - inset;
     let cy0 = (card.y0 + inset).min(card.center().y - side / 2.0);
@@ -1446,7 +1449,7 @@ fn paint_dismiss_button(
             &ButtonFace::new(close_rect, "")
                 .role(ButtonRole::Plain)
                 .icon(tilo_ui_base::icons::Icon::X)
-                .control_size(crate::widget::control_size::ControlSize::Small)
+                .control_size(tilo_ui_controls::widget::control_size::ControlSize::Small)
                 .hovered(card.close_hovered)
                 .pressed(card.close_pressed)
                 .accessible_name(&tilo_ui_base::i18n::widget_format("widget-dismiss", &[])),
@@ -1745,7 +1748,7 @@ impl NoticeLayer {
                 BlendMode::default(),
                 alpha,
                 transform,
-                &crate::widget::floating_surface::painted_bounds(rect, theme),
+                &tilo_ui_controls::widget::floating_surface::painted_bounds(rect, theme),
             );
         }
         tilo_ui_base::surface::shadow(

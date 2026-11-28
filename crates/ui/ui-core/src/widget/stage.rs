@@ -27,7 +27,6 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::widget::MenuPart;
-use crate::widget::context_menu::{ContextMenu, MenuItem};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::composition_parts::Parts;
 use tilo_ui_base::{
@@ -38,6 +37,7 @@ use tilo_ui_base::{
     widget::DrawChild, widget::Element, widget::Manual, widget::MeasureConstraint, widget::Widget,
     widget::WidgetLayoutError,
 };
+use tilo_ui_controls::{widget::context_menu::ContextMenu, widget::context_menu::MenuItem};
 
 /// How close to a place's trailing or bottom edge a press grabs it, in logical pixels: the same
 /// reach a canvas's places keep, so the pips of a slide are as easy to hit as a window's edge.
@@ -473,8 +473,8 @@ impl Stage {
         let fitted = self.fitted_scale(box_rect);
         self.chosen_zoom.map_or(fitted, |zoom| {
             zoom.clamp(
-                f64::from(crate::content_zoom::MIN),
-                f64::from(crate::content_zoom::MAX),
+                f64::from(tilo_ui_controls::content_zoom::MIN),
+                f64::from(tilo_ui_controls::content_zoom::MAX),
             )
         })
     }
@@ -537,8 +537,8 @@ impl Stage {
     fn zoom_about(&mut self, factor: f64) {
         let now = self.effective_scale(self.rect);
         let scale = (now * factor).clamp(
-            f64::from(crate::content_zoom::MIN),
-            f64::from(crate::content_zoom::MAX),
+            f64::from(tilo_ui_controls::content_zoom::MIN),
+            f64::from(tilo_ui_controls::content_zoom::MAX),
         );
         if (scale - now).abs() <= f64::EPSILON {
             return;
@@ -1570,7 +1570,10 @@ impl Widget for Stage {
         }
         // The Menu key and Shift+F10 open the chosen place's menu where it stands.
         let keyboard_menu = self.focused
-            && crate::widget::context_menu::opens_from_keyboard(event, ctx.modifiers.state());
+            && tilo_ui_controls::widget::context_menu::opens_from_keyboard(
+                event,
+                ctx.modifiers.state(),
+            );
         // The page's own view: a wheel moves it, the command modifier and a wheel (or a
         // pinch) zoom it about the pointer, and the keys that zoom it reach it while it holds
         // the keyboard. A fitted page has nowhere to move, so its wheel is the view's.
@@ -1683,21 +1686,21 @@ impl Widget for Stage {
                         _ => {}
                     }
                 }
-                let step = crate::content_zoom::ZoomStep::from_key(
+                let step = tilo_ui_controls::content_zoom::ZoomStep::from_key(
                     self.platform,
                     ctx.modifiers.state(),
                     &event.logical_key,
                 );
                 if let Some(step) = step {
                     match step {
-                        crate::content_zoom::ZoomStep::Reset => {
+                        tilo_ui_controls::content_zoom::ZoomStep::Reset => {
                             self.chosen_zoom = None;
                             self.chosen_pan = Vec2::ZERO;
                         }
                         step => {
                             let fitted = self.fitted_scale(self.rect);
                             let scale = f64::from(step.apply_in(
-                                &crate::content_zoom::LEVELS,
+                                &tilo_ui_controls::content_zoom::LEVELS,
                                 fitted as f32,
                                 self.effective_scale(self.rect) as f32,
                             ));
@@ -1959,7 +1962,7 @@ fn f32_of(v: f64) -> f32 {
 impl Stage {
     /// The menu it opens on a place.
     #[must_use]
-    pub fn test_menu(&mut self) -> &mut crate::widget::ContextMenu {
+    pub fn test_menu(&mut self) -> &mut tilo_ui_controls::widget::ContextMenu {
         &mut self.menu
     }
 

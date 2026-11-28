@@ -20,14 +20,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use taffy::{NodeId, TaffyTree};
-use tilo_ui::widget::Button;
-use tilo_ui::widget::Column;
-use tilo_ui::widget::Text;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::ActionEmitter;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::widget::{AppModel, ModelPath};
+use tilo_ui_controls::widget::Button;
+use tilo_ui_controls::widget::Column;
+use tilo_ui_controls::widget::Text;
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 use winit::event::WindowEvent;
@@ -181,7 +181,7 @@ impl FrameworkHistoryTopology for FocusHistoryRoot {
 
 impl Widget for FocusHistoryRoot {
     tilo_ui_base::provides!(dyn FrameworkHistoryTopology);
-    tilo_ui::testing::inert_widget_methods!(name = "History focus probe");
+    tilo_ui_controls::testing::inert_widget_methods!(name = "History focus probe");
 
     fn build_layout(
         &mut self,
@@ -388,7 +388,7 @@ impl Widget for LiveOwner {
         dyn tilo_ui_base::widget::undo_access::UndoControl,
         dyn tilo_ui_base::widget::undo_access::LocalUndo,
         dyn tilo_ui_base::widget::controls::ActionControls,
-        dyn tilo_ui::widget::resources::PublishesResources,
+        dyn tilo_ui_controls::widget::resources::PublishesResources,
         dyn tilo_ui_base::widget::ResourceOperations
     );
 
@@ -484,7 +484,7 @@ impl tilo_ui_base::widget::ResourceOperations for LiveOwner {
     }
 }
 
-impl tilo_ui::widget::resources::PublishesResources for LiveOwner {
+impl tilo_ui_controls::widget::resources::PublishesResources for LiveOwner {
     fn resources(&self, _: &AutoCommit) -> Vec<tilo_actions::ResourceSpec> {
         if let Some(identity) = &self.mutable_identity {
             return mutable_identity_resources(self.resource_id, self.type_id, identity);
@@ -542,9 +542,11 @@ pub fn native_effect_probe_parts(id: &'static str, operation: &'static str) -> E
     let starts = Rc::new(Cell::new(0));
     let finish = Rc::new(Cell::new(false));
     let completions = Rc::new(Cell::new(0));
-    let emitter = Rc::new(RefCell::new(ActionEmitter::new(tilo_ui::Bind::bound(
-        tilo_actions::ActionBinding::unit_for(&resource_for(id, operation), "export").unwrap(),
-    ))));
+    let emitter = Rc::new(RefCell::new(ActionEmitter::new(
+        tilo_ui_controls::Bind::bound(
+            tilo_actions::ActionBinding::unit_for(&resource_for(id, operation), "export").unwrap(),
+        ),
+    )));
     let collab_events = Rc::new(Cell::new(0));
     let collab_wake_handles = Rc::new(RefCell::new(Vec::new()));
     let root = Box::new(LiveOwner {
@@ -596,9 +598,11 @@ pub fn retained_identity_root(
     let starts = Rc::new(Cell::new(0));
     let resource =
         mutable_identity_resources("mutable-owner", "fixture.mutable-export", &identity).remove(0);
-    let emitter = Rc::new(RefCell::new(ActionEmitter::new(tilo_ui::Bind::bound(
-        tilo_actions::ActionBinding::unit_for(&resource, "export").unwrap(),
-    ))));
+    let emitter = Rc::new(RefCell::new(ActionEmitter::new(
+        tilo_ui_controls::Bind::bound(
+            tilo_actions::ActionBinding::unit_for(&resource, "export").unwrap(),
+        ),
+    )));
     let owner = LiveOwner {
         resource_id: "mutable-owner",
         type_id: "fixture.mutable-export",

@@ -574,7 +574,7 @@ impl BottomSheet {
         );
         if self.focused {
             let ring = Rect::new(c.x - w, grip.y0 + h, c.x + w, grip.y1 - h);
-            crate::widget::paint_focus_ring(scene, transform, ring, 2.0, &local);
+            tilo_ui_controls::widget::paint_focus_ring(scene, transform, ring, 2.0, &local);
         }
         local
     }

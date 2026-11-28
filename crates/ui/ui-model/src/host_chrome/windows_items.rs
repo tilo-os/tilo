@@ -7,8 +7,8 @@ use tilo_actions::{ActionAddress, ControlInvocation};
 
 use super::model::{CommandGroup, HostCommand};
 use tilo_ui::history_api::HISTORY_RESOURCE;
-use tilo_ui::widget::search_request::SEARCH_RESOURCE;
 use tilo_ui_base::platform::PlatformConventions;
+use tilo_ui_controls::widget::search_request::SEARCH_RESOURCE;
 
 /// The launch option a Jump List task passes its invocation in.
 pub const LAUNCH_OPTION: &str = "--host-command";

@@ -617,7 +617,7 @@ struct ProbeRoot {
 impl Widget for ProbeRoot {
     tilo_ui_base::provides!(
         dyn tilo_ui_base::widget::NativeViewLifecycle,
-        dyn tilo_ui::widget::resources::PublishesResources,
+        dyn tilo_ui_controls::widget::resources::PublishesResources,
         dyn tilo_ui_model::search::capability::SearchSource,
         dyn tilo_ui_model::view::capability::ViewState,
         dyn tilo_ui_base::widget::undo_points::UndoPoints,
@@ -781,7 +781,7 @@ impl tilo_ui_model::search::capability::SearchSource for ProbeRoot {
     }
 }
 
-impl tilo_ui::widget::resources::PublishesResources for ProbeRoot {
+impl tilo_ui_controls::widget::resources::PublishesResources for ProbeRoot {
     #[allow(
         clippy::too_many_lines,
         reason = "one shared resource declares the runner action matrix"

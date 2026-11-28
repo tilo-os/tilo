@@ -1,7 +1,7 @@
 //! [`NumberInput`] as a described component.
 
-use crate::widget::ControlSize;
 use tilo_ui_base::{component::Bound, component::Component, component::Described};
+use tilo_ui_controls::widget::ControlSize;
 
 use super::NumberInput;
 

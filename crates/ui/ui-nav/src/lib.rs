@@ -82,9 +82,7 @@ use tilo_ui::time::Instant;
 use tilo_ui::widget::flap::{FlapState, SplitLayout};
 use tilo_ui::widget::window_header::header_row::HeaderRowMetrics;
 use tilo_ui::widget::window_header::{HistoryControl, WindowHeader};
-use tilo_ui::{
-    widget::Button, widget::ButtonRole, widget::DescribedList, widget::NavList, widget::SearchField,
-};
+use tilo_ui::{widget::DescribedList, widget::NavList};
 use tilo_ui_base::LocalState;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::local_state::LocalBinding;
@@ -99,6 +97,7 @@ use tilo_ui_base::{
 use tilo_ui_base::{
     widget::manual::ManualContext, widget::manual::ManualInvalidation, widget::manual::ManualPolicy,
 };
+use tilo_ui_controls::{widget::Button, widget::ButtonRole, widget::SearchField};
 
 mod back;
 mod band;
@@ -1286,7 +1285,7 @@ impl NavShell {
         self
     }
 
-    /// The window's search narrows the sidebar's list ([`tilo_ui::widget::Filterable`]) wherever
+    /// The window's search narrows the sidebar's list ([`tilo_ui_controls::widget::Filterable`]) wherever
     /// it stands: also while a narrow window shows the content screen, whose content may then
     /// show what the list's filter finds.
     #[must_use]
@@ -2264,8 +2263,9 @@ impl NavShell {
                         .as_ref()
                         .and_then(|node| node.name.clone())
                         .unwrap_or_default();
-                    let mut item = tilo_ui::widget::context_menu::MenuItem::selection(name)
-                        .with_enabled(node.as_ref().is_none_or(|node| !node.state.disabled));
+                    let mut item =
+                        tilo_ui_controls::widget::context_menu::MenuItem::selection(name)
+                            .with_enabled(node.as_ref().is_none_or(|node| !node.state.disabled));
                     if let Some(checked) = node.as_ref().and_then(|node| node.state.checked) {
                         item = item.with_checked(checked);
                     }
@@ -2282,7 +2282,7 @@ impl NavShell {
                         item = item.with_description(why);
                     }
                     let item = item.with_destructive(
-                        button.kind() == tilo_ui::widget::ButtonRole::Destructive,
+                        button.kind() == tilo_ui_controls::widget::ButtonRole::Destructive,
                     );
                     let item = match button.menu_group() {
                         Some(group) => item.with_group(group),
@@ -2342,7 +2342,7 @@ impl NavShell {
             Column::Inspector => self.inspector.as_deref_mut(),
         };
         if let (Some(field), Some(target)) = (self.filter.as_deref_mut(), target) {
-            tilo_ui::widget::sync_filter(field, target);
+            tilo_ui_controls::widget::sync_filter(field, target);
         }
     }
 
@@ -2799,7 +2799,13 @@ impl NavShell {
         }
         self.paint_rules(f.scene, f.transform, f.theme, &g);
         if self.resize_focused && self.sidebar_resize_handle().is_some() {
-            tilo_ui::widget::paint_focus_ring(f.scene, f.transform, g.resize_handle, 2.0, f.theme);
+            tilo_ui_controls::widget::paint_focus_ring(
+                f.scene,
+                f.transform,
+                g.resize_handle,
+                2.0,
+                f.theme,
+            );
         }
 
         if g.open_drawer().is_some() {
@@ -3056,12 +3062,12 @@ impl Widget for NavShell {
             request.provide::<dyn tilo_ui_base::widget::controls::ActionControls>(self);
         } else if request.wants::<dyn WindowHeader>() {
             request.provide::<dyn WindowHeader>(self);
-        } else if request.wants::<dyn tilo_ui::widget::resources::PublishesResources>() {
-            request.provide::<dyn tilo_ui::widget::resources::PublishesResources>(self);
+        } else if request.wants::<dyn tilo_ui_controls::widget::resources::PublishesResources>() {
+            request.provide::<dyn tilo_ui_controls::widget::resources::PublishesResources>(self);
         } else if request.wants::<dyn tilo_ui_base::widget::ResourceOperations>() {
             request.provide::<dyn tilo_ui_base::widget::ResourceOperations>(self);
         } else if self.sidebar_search
-            && request.wants::<dyn tilo_ui::widget::Filterable>()
+            && request.wants::<dyn tilo_ui_controls::widget::Filterable>()
             && let Some(sidebar) = &self.sidebar
         {
             sidebar.provide(request);
@@ -3078,12 +3084,12 @@ impl Widget for NavShell {
             request.provide::<dyn tilo_ui_base::widget::controls::ActionControls>(self);
         } else if request.wants::<dyn WindowHeader>() {
             request.provide::<dyn WindowHeader>(self);
-        } else if request.wants::<dyn tilo_ui::widget::resources::PublishesResources>() {
-            request.provide::<dyn tilo_ui::widget::resources::PublishesResources>(self);
+        } else if request.wants::<dyn tilo_ui_controls::widget::resources::PublishesResources>() {
+            request.provide::<dyn tilo_ui_controls::widget::resources::PublishesResources>(self);
         } else if request.wants::<dyn tilo_ui_base::widget::ResourceOperations>() {
             request.provide::<dyn tilo_ui_base::widget::ResourceOperations>(self);
         } else if self.sidebar_search
-            && request.wants::<dyn tilo_ui::widget::Filterable>()
+            && request.wants::<dyn tilo_ui_controls::widget::Filterable>()
             && let Some(sidebar) = &mut self.sidebar
         {
             sidebar.provide_mut(request);
@@ -3900,7 +3906,7 @@ fn button_mut(action: &mut dyn Widget) -> Option<*mut Button> {
 
 /// Whether `action` is the button that opens the app's search, which the window's bar replaces.
 fn is_app_search(action: &dyn Widget) -> bool {
-    action.test_id() == Some(tilo_ui::widget::search_request::APP_SEARCH_BUTTON_ID)
+    action.test_id() == Some(tilo_ui_controls::widget::search_request::APP_SEARCH_BUTTON_ID)
 }
 
 /// Whether `body` shows, inside `region`, a text of its own that is the page's title and says
@@ -3959,7 +3965,7 @@ fn same_words(a: &str, b: &str) -> bool {
 /// Controls in a column the shell is not showing (a hidden sidebar, a closed drawer, a
 /// pushed-away screen) still belong to the window: ownership, invocations and availability reach
 /// every part the shell owns.
-impl tilo_ui::widget::resources::PublishesResources for NavShell {}
+impl tilo_ui_controls::widget::resources::PublishesResources for NavShell {}
 
 impl tilo_ui_base::widget::ResourceOperations for NavShell {}
 

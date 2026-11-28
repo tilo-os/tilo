@@ -1864,7 +1864,7 @@ impl Widget for TileHost {
             );
         }
         if let Some(step) = self.arrival_step(tilo_ui::time::now()) {
-            let face = tilo_ui::widget::ArrivalFace::at_step(
+            let face = tilo_ui_controls::widget::ArrivalFace::at_step(
                 tilo_ui::widget::SkeletonFace::silhouette(self.arrival_shape()),
                 step,
             )
@@ -2589,7 +2589,7 @@ impl TileHost {
     ) {
         let margin = f64::from(theme.tokens.spacing.rhythm.group);
         let page = self.rect.inset(-margin);
-        tilo_ui::widget::ArrivalFace::at_step(
+        tilo_ui_controls::widget::ArrivalFace::at_step(
             tilo_ui::widget::SkeletonFace::silhouette(self.arrival_shape()),
             step,
         )

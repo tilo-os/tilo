@@ -1,8 +1,9 @@
 //! [`ControlRow`] as a described component.
 
-use crate::{widget::ControlRow, widget::Row};
+use crate::widget::ControlRow;
 use tilo_ui_base::widget::Element;
 use tilo_ui_base::{component::Component, component::Described, component::Event};
+use tilo_ui_controls::widget::Row;
 
 /// A selectable row of a short list whose items carry their own controls.
 #[derive(Component, Default)]

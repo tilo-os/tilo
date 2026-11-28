@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use taffy::{NodeId, TaffyTree};
 
 use super::Scrollable;
-use crate::{widget::Column, widget::Text};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::{widget::Column, widget::Text};
 
 /// A parent sizing itself to its content lays the view out in a box other than the one it gets.
 #[test]

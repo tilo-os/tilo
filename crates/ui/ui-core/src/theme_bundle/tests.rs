@@ -11,12 +11,12 @@ use tilo_theme_sdk::wire;
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};
 
-use crate::{widget::Button, widget::ButtonRole};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme_bundle::*;
 use tilo_ui_base::tokens::SurfaceRole;
 use tilo_ui_base::widget::Widget as _;
 use tilo_ui_base::{part_paint::PainterSet, part_paint::PartPainter as _};
+use tilo_ui_controls::{widget::Button, widget::ButtonRole};
 
 const BAUHAUS: &str = include_str!("../../../themes/bauhaus/theme.json");
 
@@ -125,7 +125,7 @@ fn the_bauhaus_theme_is_legible_and_draws_through_the_host() {
         tilo_ui_base::presence::PresenceCtx::default().draw_env(),
     ));
     let at = (218.0, 88.0);
-    crate::testing::Dispatch::new().send(
+    tilo_ui_controls::testing::Dispatch::new().send(
         &mut button,
         &winit::event::WindowEvent::CursorMoved {
             device_id: winit::event::DeviceId::dummy(),

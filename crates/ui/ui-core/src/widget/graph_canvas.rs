@@ -145,8 +145,8 @@ impl GraphCanvas {
     #[must_use]
     pub fn with_title(mut self, title: Option<String>) -> Self {
         if let Some(title) = &title {
-            let heading =
-                super::Text::new(title).with_role(tilo_ui_base::tokens::TextRole::Heading);
+            let heading = tilo_ui_controls::widget::Text::new(title)
+                .with_role(tilo_ui_base::tokens::TextRole::Heading);
             self.parts.children.insert(0, Box::new(heading));
         }
         self.title = title;

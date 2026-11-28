@@ -12,7 +12,7 @@ struct Rows {
 }
 
 impl Widget for Rows {
-    tilo_ui::testing::inert_widget_methods!(leaf_layout, name_field);
+    tilo_ui_controls::testing::inert_widget_methods!(leaf_layout, name_field);
     fn accessibility(&self) -> Option<AccessNode> {
         Some(
             AccessNode::new(Role::List)

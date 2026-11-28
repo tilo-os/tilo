@@ -31,7 +31,8 @@ use tilo_ui_base::widget::{Effective, Element, LayoutInfo, LayoutOrigin, PageLay
 
 use crate::widget::form_composition::column_style;
 use crate::widget::stepper::Stepper;
-use crate::widget::{Column, ProgressBar, Row, Scrollable, Spacer, Text};
+use crate::{widget::Scrollable, widget::Spacer};
+use tilo_ui_controls::{widget::Column, widget::ProgressBar, widget::Row, widget::Text};
 
 /// Where a person is in a short sequence, the page that step shows, and the ways forward under
 /// it: a stepper or a progress track, a body that scrolls, an optional notice and the page's

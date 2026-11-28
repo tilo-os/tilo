@@ -1,4 +1,3 @@
-use crate::widget::{Column, Row, Text};
 use taffy::NodeId;
 use taffy::TaffyTree;
 use taffy::style_helpers::length;
@@ -8,6 +7,7 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::SpacingStep;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::widget::spacer::*;
+use tilo_ui_controls::{widget::Column, widget::Row, widget::Text};
 use vello::kurbo::Point;
 use vello::kurbo::Rect;
 

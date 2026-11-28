@@ -346,7 +346,7 @@ impl<'a> BarChipFace<'a> {
             );
         }
         if self.focused {
-            crate::widget::paint_focus_ring(
+            tilo_ui_controls::widget::paint_focus_ring(
                 ctx.scene,
                 ctx.transform,
                 rect,

@@ -6,12 +6,15 @@ use vello::peniko::Fill;
 
 use super::{ListRow, ListRowFace, RowLeading, RowMetrics, RowValue};
 use crate::widget::MediaArt;
-use crate::widget::arrival_face::{LAST_LINE_SHARE, TITLE_SHARE, paint_bar};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::AvatarFace;
 use tilo_ui_base::{widget::RowLeadingShape, widget::RowShape};
+use tilo_ui_controls::{
+    widget::arrival_face::LAST_LINE_SHARE, widget::arrival_face::TITLE_SHARE,
+    widget::arrival_face::paint_bar,
+};
 
 /// What a row of a kind shows, as a list row's face.
 pub trait RowShapeFace {
@@ -95,7 +98,7 @@ impl ListRowFace<'_> {
         }
         let theme = ctx.theme;
         let m = RowMetrics::new(theme);
-        let tone = crate::widget::skeleton_tone(theme.tokens.colors.surfaces.content);
+        let tone = tilo_ui_controls::widget::skeleton_tone(theme.tokens.colors.surfaces.content);
         let geo = self.geometry(rect, &m, ctx.text, theme);
         let radius = f64::from(theme.tokens.radii.detail);
         if self.leading.is_some() {

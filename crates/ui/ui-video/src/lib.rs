@@ -1451,7 +1451,7 @@ impl VideoPlayer {
         if bar.width() <= 0.0 || bar.height() <= 0.0 {
             return;
         }
-        tilo_ui::widget::floating_surface::paint(scene, transform, bar, theme);
+        tilo_ui_controls::widget::floating_surface::paint(scene, transform, bar, theme);
         let panel_theme = theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
         let theme = &panel_theme;
         let on_panel = theme.on_surface(theme.tokens.colors.surfaces.content);
@@ -2136,7 +2136,7 @@ impl VideoPlayer {
         let y0 = y1 - panel_h;
         let panel_rect = Rect::new(x0, y0, x1, y1);
 
-        tilo_ui::widget::floating_surface::paint(scene, transform, panel_rect, theme);
+        tilo_ui_controls::widget::floating_surface::paint(scene, transform, panel_rect, theme);
 
         let mut y = y0 + pad * 0.5;
         if let Some(t) = &panel.title {

@@ -6,7 +6,7 @@ use super::tests::{
     bar_with_laid_out_rects, browser_parts, holder, lay_out_at_width_with, move_to,
 };
 use super::*;
-use crate::testing::dispatch;
+use tilo_ui_controls::testing::dispatch;
 use winit::event::{ElementState, MouseButton};
 
 tilo_test_env::scenario! {

@@ -6,11 +6,6 @@
     reason = "the base's widget contract, for the widgets declared here"
 )]
 pub use tilo_ui_base::widget::*;
-
-#[cfg(any(test, feature = "test-support"))]
-mod test_controls;
-#[cfg(any(test, feature = "test-support"))]
-pub use {test_controls::Unattached, test_controls::test_value_action_binding};
 #[cfg(feature = "model")]
 pub mod action_proposal;
 #[cfg(feature = "model")]
@@ -24,37 +19,15 @@ pub use {
     action_proposal::ProposalTarget,
 };
 mod composed;
-/// What a widget publishes as resources, and the walk that runs a control's queued intent
-/// against them.
-pub mod resources;
-pub use resources::ActionDirectoryResourcePage;
-pub mod search_request;
 pub use composed::Composed;
 pub mod decorator;
 pub mod document_offers;
 pub use {document_offers::DocumentOffer, document_offers::PaintedOffers};
-pub mod button;
-#[cfg(any(test, feature = "test-support"))]
-pub mod replaced_tripwire;
-pub use {
-    button::Button, button::ButtonFace, button::ButtonProps, button::ButtonRole,
-    button::REST_BORDER_WIDTH, button::face_colors, button::focus_ring_reach,
-};
-pub mod control_size;
-pub use control_size::ControlSize;
-mod bool_control;
-pub(crate) use bool_control::BoolAction;
-mod checkbox;
-pub use {
-    checkbox::CheckGlyph, checkbox::CheckMotion, checkbox::CheckPose, checkbox::Checkbox,
-    checkbox::CheckboxFace, checkbox::CheckboxProps,
-};
-mod column;
-pub use column::Column;
 mod composition;
-mod flow;
 mod form;
 mod form_composition;
+#[cfg(any(test, feature = "test-support"))]
+pub mod replaced_tripwire;
 pub use {
     form::CheckControl, form::FormControl, form::Labelled, form::LabelledProps,
     form::labeled_check, form::labeled_field,
@@ -65,8 +38,6 @@ pub use {
 };
 mod embedded;
 pub use embedded::Embedded;
-mod row;
-pub use row::Row;
 mod face_motions;
 pub use face_motions::FaceMotions;
 mod toggle;
@@ -77,8 +48,6 @@ pub use {
 };
 mod stack;
 pub use stack::Stack;
-mod container;
-pub use container::Container;
 mod document_view;
 pub use document_view::ModelView;
 mod divider;
@@ -137,8 +106,6 @@ pub use {
     floating_window::FloatingWindow, floating_window::MIN_HEIGHT, floating_window::MIN_WIDTH,
     floating_window::TITLE_BAR_HEIGHT,
 };
-pub mod text;
-pub use {text::Text, text::TextProps};
 mod relative_time;
 pub use {
     relative_time::RelativeTime, relative_time::TimeProps, relative_time::clock_text,
@@ -179,37 +146,10 @@ pub use {
     slider::Slider, slider::SliderFace, slider::SliderProps, slider::SliderTouch,
     slider::SliderTouchStep, slider::paint_held_readout,
 };
-mod text_input;
-pub use {
-    text_input::AccessoryAction, text_input::FieldFace, text_input::PlaceholderFit,
-    text_input::PromptFit, text_input::SpanHighlighter, text_input::SpellingMenu,
-    text_input::TextActionRequest, text_input::TextActionResult, text_input::TextInput,
-    text_input::TextInputKind, text_input::TextInputProps, text_input::paint_invalid_edge,
-    text_input::paint_preedit_underline,
-};
-pub mod code_editor;
-pub use {
-    code_editor::CodeEditor, code_editor::CodeEditorProps, code_editor::Highlighter,
-    code_editor::HlState, code_editor::Language, code_editor::LineSpans, code_editor::Span,
-    code_editor::TokenKind,
-};
 mod editable_label;
 pub use {
     editable_label::EditOutcome, editable_label::EditableLabel, editable_label::EditableLabelProps,
 };
-pub mod autocomplete;
-pub mod filter_chip;
-pub use {
-    autocomplete::Autocomplete, autocomplete::AutocompleteOutcome, autocomplete::AutocompleteProps,
-    autocomplete::CheckColumn, autocomplete::Suggester, autocomplete::Suggestion,
-    autocomplete::SuggestionList, autocomplete::SuggestionProps,
-};
-pub mod mention_picker;
-pub use {mention_picker::MentionCandidate, mention_picker::MentionQuery};
-pub mod completion;
-pub(crate) mod completion_card;
-pub mod text_completion;
-pub use {text_completion::EmojiQuery, text_completion::TextCompletion};
 mod number_input;
 pub use {
     number_input::NumberInput, number_input::NumberInputProps, number_input::NumberStepperFace,
@@ -240,8 +180,6 @@ pub use {
     tabs::TabDescriptor, tabs::TabFaceSpec, tabs::TabHolder, tabs::TabItemProps, tabs::TabMark,
     tabs::TabStrip, tabs::TabStripProps, tabs::draw_app_mark, tabs::pack_point, tabs::unpack_point,
 };
-pub mod scrollbar;
-pub use {scrollbar::PressOutcome, scrollbar::Scrollbar, scrollbar::TrackMark};
 pub mod board;
 pub use {
     board::Board, board::BoardCardProps, board::BoardDrop, board::BoardListProps, board::BoardProps,
@@ -264,9 +202,6 @@ pub use {
 };
 mod scrollable;
 pub use {scrollable::ScrollProps, scrollable::Scrollable};
-pub mod scroll_region;
-pub use scroll_region::ScrollRegion;
-pub use scrollbar::BarFade;
 mod overlay_scrollbar;
 pub use overlay_scrollbar::OverlayScrollbar;
 
@@ -279,19 +214,7 @@ pub use {
 pub mod canvas_navigation_hint;
 pub use {canvas_navigation_hint::CanvasNavigation, canvas_navigation_hint::CanvasNavigationHint};
 pub use {shortcut_recorder::ShortcutRecorder, shortcut_recorder::ShortcutRecorderProps};
-pub mod context_menu;
-pub mod floating_list;
-pub use {
-    floating_list::FloatingList, floating_list::FloatingMetrics, floating_list::FloatingRow,
-    floating_list::RowState,
-};
-pub mod floating_surface;
 pub mod primitives;
-pub use {
-    context_menu::ContextMenu, context_menu::MenuButton, context_menu::MenuButtonProps,
-    context_menu::MenuItem, context_menu::MenuItemProps, context_menu::MenuPick,
-    context_menu::note_shift, context_menu::shift_held, context_menu::shift_skips_confirmation,
-};
 mod row_menu;
 pub use chrome_body::paint_bar_body;
 pub use row_menu::RowMenu;
@@ -320,8 +243,6 @@ pub use {
 };
 pub mod context_menu_area;
 pub use {context_menu_area::ContextMenuArea, context_menu_area::MenuEntry};
-pub mod send_to;
-pub use {send_to::SendToBox, send_to::SendToFocus};
 pub mod attached;
 mod hover_toolbar;
 pub use hover_toolbar::HoverToolbar;
@@ -386,14 +307,8 @@ pub use {
     permission_prompt::PromptChoice,
 };
 pub mod file_table;
-pub mod progress_bar;
-pub use {
-    progress_bar::ProgressBar, progress_bar::ProgressBarFace, progress_bar::ProgressBarProps,
-};
 pub mod page_preview;
 pub use {page_preview::PagePreview, page_preview::PagePreviewProps};
-pub mod spinner;
-pub use {spinner::Spinner, spinner::SpinnerProps};
 pub mod date_field;
 pub mod date_picker;
 pub mod enum_field;
@@ -432,14 +347,6 @@ pub use {
     radio_group::RadioGroup, radio_group::RadioGroupProps, radio_group::RadioOption,
     radio_group::RadioProps,
 };
-pub mod shown;
-pub use {shown::InState, shown::InStateProps};
-pub mod popover;
-pub use {
-    popover::PanelAlign, popover::Popover, popover::PopoverButton, popover::PopoverPrompt,
-    popover::PopoverSide,
-};
-pub mod emoji_glyph;
 pub mod emoji_picker;
 pub use {emoji_picker::EmojiPicker, emoji_picker::PickerEvent};
 mod emoji_pane_component;
@@ -466,8 +373,6 @@ pub mod breadcrumb;
 pub use {breadcrumb::Breadcrumb, breadcrumb::BreadcrumbProps, breadcrumb::BreadcrumbSegmentProps};
 pub mod avatar;
 pub use {avatar::Avatar, avatar::AvatarProps};
-pub mod badge;
-pub use {badge::Badge, badge::BadgeContent, badge::BadgeFace, badge::BadgeProps};
 pub mod icon;
 pub use {icon::IconProps, icon::IconSize, icon::IconWidget};
 pub mod signal_meter;
@@ -496,12 +401,6 @@ pub mod diff_grid;
 pub use {diff_grid::DiffGrid, diff_grid::DiffGridProps, diff_grid::DiffSide};
 pub mod paint_surface;
 pub use {paint_surface::PaintSurface, paint_surface::PaintSurfaceProps};
-pub mod gauge;
-pub use {
-    gauge::BarGauge, gauge::BarGaugeProps, gauge::GaugeReading, gauge::GaugeStyle,
-    gauge::GaugeThresholds, gauge::ProgressRing, gauge::ProgressRingFace, gauge::ProgressRingProps,
-    gauge::ProgressRingSize, gauge::RingReading,
-};
 pub mod split_handle;
 pub use {split_handle::SplitHandle, split_handle::SplitOrientation, split_handle::SplitRatio};
 pub mod terminal;
@@ -533,14 +432,6 @@ pub use {
     virtual_list::TreeRow, virtual_list::VecListModel, virtual_list::VirtualList,
     virtual_list::VirtualListProps, virtual_list::VirtualRows, virtual_list::row_content_box,
 };
-/// What makes a composite one pressable target: its press, its bound action and the controls it
-/// publishes, for a widget above the toolkit as for the toolkit's own rows and cards.
-pub mod activation;
-mod dismissal;
-#[cfg(feature = "model")]
-#[cfg(feature = "model")]
-pub use activation::take_presses;
-pub use {activation::Interaction, activation::paint_disabled, activation::paint_focus_ring};
 pub mod media_card;
 mod media_grid_component;
 pub use {
@@ -559,8 +450,6 @@ pub use {
     call_tile::CallSource, call_tile::CallTile, call_tile::CallTileProps, call_tile::call_address,
     call_tile::call_slot,
 };
-pub mod transport;
-pub use {transport::TransportControl, transport::TransportFace};
 pub mod media_transport;
 mod media_transport_component;
 pub use {
@@ -586,8 +475,6 @@ pub mod backdrop;
 pub use {backdrop::Backdrop, backdrop::BackdropProps, backdrop::Ground as BackdropGround};
 pub mod arrival_failure;
 pub use {arrival_failure::WindowFailure, arrival_failure::arrival_failure};
-pub mod arrival_face;
-pub use {arrival_face::ArrivalFace, arrival_face::skeleton_tone};
 pub mod arriving_rows;
 pub mod arriving_view;
 pub use {arriving_rows::ArrivingRows, arriving_rows::RowFade};
@@ -662,12 +549,6 @@ pub use {
 };
 pub mod find_controls;
 pub use {find_controls::FindControls, find_controls::FindControlsProps};
-pub mod search_field;
-pub use {
-    search_field::FilterCount, search_field::Filterable, search_field::Filtered,
-    search_field::SearchField, search_field::apply_filter, search_field::sync_filter,
-    search_field::with_filterable,
-};
 pub mod window_search;
 pub use {
     window_search::InPlace, window_search::QueryView, window_search::Queryable,
@@ -682,11 +563,6 @@ pub use {
 };
 mod disclosure_band;
 pub use {disclosure_band::DisclosureBand, disclosure_band::DisclosureBandProps};
-pub mod chip;
-pub use {
-    chip::Chip, chip::ChipColors, chip::ChipFace, chip::ChipLead, chip::ChipProps, chip::ChipStyle,
-    chip::REFERENCE_LEAD,
-};
 pub mod change_mark;
 pub use {change_mark::ChangeMark, change_mark::ChangeMarkProps};
 pub mod jump;
@@ -749,9 +625,6 @@ pub mod internals {
         pub use crate::widget::primitives::surfaces_component::*;
         pub use crate::widget::primitives::*;
     }
-    pub mod scroll_region {
-        pub use crate::widget::scroll_region::*;
-    }
     pub mod canvas_place {
         pub use crate::widget::canvas_place::*;
     }
@@ -790,9 +663,6 @@ pub mod internals {
     pub mod stage {
         pub use crate::widget::stage::*;
     }
-    pub mod text_input {
-        pub use crate::widget::text_input::*;
-    }
     pub mod toggle {
         pub use crate::widget::toggle::*;
     }
@@ -802,14 +672,8 @@ pub mod internals {
     pub mod virtual_list {
         pub use crate::widget::virtual_list::*;
     }
-    pub mod chip {
-        pub use crate::widget::chip::*;
-    }
     pub mod virtual_list_component {
         pub use crate::widget::virtual_list::component::*;
-    }
-    pub mod text {
-        pub use crate::widget::text::assert_glyph_run_centred_in_band;
     }
     pub mod tree_component {
         pub use crate::widget::tree_component::*;

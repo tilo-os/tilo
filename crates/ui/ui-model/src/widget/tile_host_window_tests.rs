@@ -8,7 +8,7 @@ use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 
 struct DialogApp {
-    dialog: tilo_ui::widget::ModalDialog<tilo_ui::widget::Text>,
+    dialog: tilo_ui::widget::ModalDialog<tilo_ui_controls::widget::Text>,
     seen: std::rc::Rc<std::cell::Cell<Rect>>,
 }
 
@@ -87,7 +87,7 @@ fn an_apps_dialog_centres_inside_its_window_not_the_screen() {
     let seen = std::rc::Rc::new(std::cell::Cell::new(Rect::ZERO));
     let dialog = tilo_ui::widget::ModalDialog::new(
         "Back up vault",
-        tilo_ui::widget::Text::new("A backup keeps every item."),
+        tilo_ui_controls::widget::Text::new("A backup keeps every item."),
     )
     .open(true);
     let mut host = TileHost::new(TileContent::App(Box::new(DialogApp {
@@ -163,7 +163,7 @@ struct WindowProbe {
 
 impl Widget for WindowProbe {
     tilo_ui_base::provides!(dyn crate::bound_dispatch::BoundTraversal);
-    tilo_ui::testing::inert_widget_methods!(unregistered_leaf_layout);
+    tilo_ui_controls::testing::inert_widget_methods!(unregistered_leaf_layout);
     fn name(&self) -> &'static str {
         "WindowProbe"
     }

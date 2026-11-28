@@ -5,7 +5,6 @@ use vello::kurbo::{Point, Rect};
 use vello::peniko::Fill;
 
 use crate::{
-    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
     widget::EmptyState, widget::EmptyStateContent, widget::ListRowFace, widget::RowLeading,
     widget::SectionHeaderFace,
 };
@@ -14,6 +13,9 @@ use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole as Role;
 use tilo_ui_base::widget::Tone;
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotificationListControl {
@@ -208,7 +210,7 @@ impl<'a> NotificationListView<'a> {
                     header.paint(
                         ctx,
                         row_rect,
-                        crate::widget::Interaction {
+                        tilo_ui_controls::widget::Interaction {
                             hovered: hovered(row_rect),
                             pressed: false,
                             focused: self.action_focus
@@ -236,7 +238,7 @@ impl<'a> NotificationListView<'a> {
                         .meta(age)
                         .nested(*grouped)
                         .secondary(body)
-                        .interaction(crate::widget::Interaction {
+                        .interaction(tilo_ui_controls::widget::Interaction {
                             hovered: hovered(Rect::new(rect.x0, y, rect.x1, y + 52.0)),
                             pressed: false,
                             focused: self.focused == Some(index),

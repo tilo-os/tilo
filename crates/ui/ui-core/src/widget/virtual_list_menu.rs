@@ -14,8 +14,8 @@ use super::Choosing;
 use super::{AnyModel, ListKey, VirtualRows};
 use tilo_ui_base::a11y::AccessNode;
 
-use crate::widget::context_menu::{ContextMenu, MenuItem};
 use tilo_ui_base::{widget::Edits, widget::Widget};
+use tilo_ui_controls::{widget::context_menu::ContextMenu, widget::context_menu::MenuItem};
 
 /// The prefix a list's menu targets carry, namespacing them into the list's own semantics.
 pub(super) const MENU_TARGET: &str = "menu:";

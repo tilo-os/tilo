@@ -10,7 +10,6 @@ use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase,
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 
 use crate::terminal::{GridPos, Line, Modes, Placement, Screen, Session, SessionEvent};
-use crate::testing::Dispatch;
 use crate::{widget::GridEvents, widget::Terminal, widget::TerminalProps};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
@@ -21,6 +20,7 @@ use tilo_ui_base::{
 use tilo_ui_base::{
     key_input::Button, key_input::Held, key_input::Key, key_input::Keys, key_input::Named,
 };
+use tilo_ui_controls::testing::Dispatch;
 
 /// What a session was asked, and the grid it answers with.
 #[derive(Default)]

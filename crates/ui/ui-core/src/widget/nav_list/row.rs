@@ -291,7 +291,7 @@ struct NavPose {
     /// The pointer's tint this frame, as bits so a settled row compares exactly.
     hover: u32,
     /// Its box's mark, when the row has one.
-    check: Option<crate::widget::CheckPose>,
+    check: Option<tilo_ui_controls::widget::CheckPose>,
 }
 
 impl NavPose {
@@ -396,7 +396,7 @@ impl NavRow {
             paint.faces.check(
                 &self.row.key,
                 checked,
-                crate::widget::CheckGlyph::Check,
+                tilo_ui_controls::widget::CheckGlyph::Check,
                 theme.motion(),
             )
         });
@@ -802,7 +802,7 @@ fn paint_nav_pending(
 ) {
     let face = NavRowFace::new(row, "").icon(Icon::HardDrive);
     let layout = nav_row_layout(theme, text_renderer, &face);
-    let tone = crate::widget::skeleton_tone(theme.tokens.colors.surfaces.content);
+    let tone = tilo_ui_controls::widget::skeleton_tone(theme.tokens.colors.surfaces.content);
     let radius = f64::from(theme.tokens.radii.detail);
     let fill = |scene: &mut Scene, rect: Rect| {
         scene.fill(

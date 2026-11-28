@@ -10,11 +10,7 @@ use vello::peniko::Fill;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::widget::search_field::FilterCount;
-use crate::{
-    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
-    widget::SearchField, widget::SegmentedFace, widget::ToggleGroup,
-};
+use crate::{widget::SegmentedFace, widget::ToggleGroup};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::platform::PlatformConventions;
 use tilo_ui_base::text_render::TextRenderer;
@@ -23,6 +19,11 @@ use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::capability::capability_mut;
 use tilo_ui_base::{
     widget::AppModel, widget::Element, widget::ModelPath, widget::TaffyTreeExt, widget::Widget,
+};
+use tilo_ui_controls::widget::search_field::FilterCount;
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
+    widget::SearchField,
 };
 
 #[derive(
@@ -1720,7 +1721,7 @@ impl Widget for FindScope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Dispatch;
+    use tilo_ui_controls::testing::Dispatch;
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -2073,8 +2074,8 @@ mod tests {
 #[cfg(test)]
 mod host_driven_tests {
     use super::*;
-    use crate::testing::Dispatch;
     use tilo_ui_base::presence::PresenceCtx;
+    use tilo_ui_controls::testing::Dispatch;
 
     #[derive(Default)]
     struct Log {

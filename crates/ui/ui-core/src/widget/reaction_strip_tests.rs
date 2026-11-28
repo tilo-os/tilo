@@ -40,12 +40,12 @@ fn lay_out_and_draw(widget: &mut ReactionStripWidget, width: f32, theme: &Theme)
 }
 
 fn click(widget: &mut ReactionStripWidget, at: Point) {
-    crate::testing::dispatch(
+    tilo_ui_controls::testing::dispatch(
         widget,
         &tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y),
     );
-    crate::testing::dispatch(widget, &tilo_ui_base::synthetic_input::mouse_press());
-    crate::testing::dispatch(widget, &tilo_ui_base::synthetic_input::mouse_release());
+    tilo_ui_controls::testing::dispatch(widget, &tilo_ui_base::synthetic_input::mouse_press());
+    tilo_ui_controls::testing::dispatch(widget, &tilo_ui_base::synthetic_input::mouse_release());
 }
 
 fn reactor(by: &str) -> Reactor {
@@ -368,17 +368,17 @@ fn the_widget_toggles_your_reaction_from_a_click_and_the_keyboard() {
     assert_eq!(widget.take_add_request(), Some(add));
     assert_eq!(widget.take_toggles().len(), 2);
     assert!(widget.is_picking(), "the add button opens the picker");
-    crate::testing::dispatch(
+    tilo_ui_controls::testing::dispatch(
         &mut widget,
         &tilo_ui_base::synthetic_input::named_key(NamedKey::Escape),
     );
     assert!(!widget.is_picking(), "Escape closes it without a pick");
     widget.set_focus(true);
-    crate::testing::dispatch(
+    tilo_ui_controls::testing::dispatch(
         &mut widget,
         &tilo_ui_base::synthetic_input::named_key(NamedKey::Home),
     );
-    crate::testing::dispatch(
+    tilo_ui_controls::testing::dispatch(
         &mut widget,
         &tilo_ui_base::synthetic_input::named_key(NamedKey::Enter),
     );
@@ -410,7 +410,7 @@ fn the_widget_toggles_your_reaction_from_a_click_and_the_keyboard() {
         tree.children.iter().any(|node| node.role == Role::Dialog),
         "the open picker is part of the strip's tree"
     );
-    crate::testing::dispatch(
+    tilo_ui_controls::testing::dispatch(
         &mut widget,
         &tilo_ui_base::synthetic_input::named_key(NamedKey::Enter),
     );

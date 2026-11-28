@@ -3,9 +3,9 @@ use std::rc::Rc;
 
 use super::Pacer;
 use crate::time::{Duration, Instant};
-use crate::widget::Container;
 use tilo_ui_base::LocalState;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::Container;
 
 const BEAT: Duration = Duration::from_millis(850);
 

@@ -20,7 +20,7 @@ impl crate::history_mode::capability::PresentsHistoryEntries for Opens {
 
 impl Widget for Opens {
     tilo_ui_base::provides!(dyn crate::history_mode::capability::PresentsHistoryEntries);
-    tilo_ui::testing::inert_widget_methods!(name = "opens history entries");
+    tilo_ui_controls::testing::inert_widget_methods!(name = "opens history entries");
 
     fn build_layout(
         &mut self,

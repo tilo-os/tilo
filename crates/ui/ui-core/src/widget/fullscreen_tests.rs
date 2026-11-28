@@ -87,7 +87,7 @@ impl Laid {
 
     fn send(&mut self, event: &WindowEvent) {
         let mut doc = automerge::AutoCommit::new();
-        crate::testing::Dispatch::new()
+        tilo_ui_controls::testing::Dispatch::new()
             .doc(&mut doc)
             .layout(&self.taffy, self.node)
             .send(self.widget.as_mut(), event);

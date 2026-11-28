@@ -5,9 +5,9 @@
 use vello::kurbo::{Point, Rect};
 
 use super::{ListRowFace, RowGeometry, RowLeading, RowMetrics, RowValue};
-use crate::widget::BadgeFace;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
+use tilo_ui_controls::widget::BadgeFace;
 
 /// Where a row led by a mark — a glyph or a face — starts its text, past the left edge of
 /// its rect: the content edge, the mark's slot and the gap to the text.
@@ -299,9 +299,11 @@ impl ListRowFace<'_> {
         let face = RowMetrics::avatar(theme, false);
         let name = f64::from(text.measure_style(author.person, None, &m.author).0);
         let chip = author.writer.map_or(0.0, |writer| {
-            crate::widget::ChipFace::intrinsic_width(
+            tilo_ui_controls::widget::ChipFace::intrinsic_width(
                 writer.label,
-                crate::widget::ChipLead::Agent(theme.tokens.colors.presence.hue(writer.hue)),
+                tilo_ui_controls::widget::ChipLead::Agent(
+                    theme.tokens.colors.presence.hue(writer.hue),
+                ),
                 false,
                 text,
                 theme,
@@ -311,7 +313,7 @@ impl ListRowFace<'_> {
         let mut height = face;
         if chip > 0.0 {
             width += m.tag_gap + chip;
-            height = height.max(crate::widget::ChipFace::height(theme));
+            height = height.max(tilo_ui_controls::widget::ChipFace::height(theme));
         }
         Some((width, height))
     }

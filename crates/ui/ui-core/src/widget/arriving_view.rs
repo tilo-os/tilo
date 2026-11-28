@@ -11,21 +11,20 @@ use vello::kurbo::Rect;
 use tilo_ui_base::motion::CrossFade;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::{
-    arriving::Arrival, arriving::ArrivalClock, arriving::Arriving, arriving::Progress,
-    arriving::Source, arriving::Step,
+    arriving::Arrival, arriving::ArrivalClock, arriving::Arriving, arriving::Source, arriving::Step,
 };
 
 use crate::time::Instant;
-use crate::widget::arrival_face::ArrivalFace;
-use crate::{widget::Button, widget::ModelView, widget::SkeletonFace};
+use crate::{widget::ModelView, widget::SkeletonFace};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
-use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{
     widget::AppModel, widget::Element, widget::ModelPath, widget::SkeletonShape,
     widget::TaffyTreeExt, widget::Widget,
 };
+use tilo_ui_controls::widget::Button;
+use tilo_ui_controls::widget::arrival_face::ArrivalFace;
 
 /// The box a widget fills when it is the answer of a read: what an [`ArrivingView`] showing it must
 /// have reserved.
@@ -463,7 +462,7 @@ fn failure(read: &Rc<dyn ArrivalRead>, message: String, shape: SkeletonShape) ->
         }
         if let Some(retry) = retry {
             row = row.trailing(Box::new(
-                retry.control_size(crate::widget::ControlSize::Small),
+                retry.control_size(tilo_ui_controls::widget::ControlSize::Small),
             ));
         }
         return Box::new(row);

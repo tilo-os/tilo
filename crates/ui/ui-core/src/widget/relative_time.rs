@@ -6,10 +6,10 @@ use std::cell::Cell;
 use jiff::civil::DateTime;
 
 use crate::time::{Duration, Instant};
-use crate::widget::Text;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{component::Component, component::Described, component::Moment};
 use tilo_ui_base::{widget::AppModel, widget::Decorator, widget::ModelPath, widget::Widget};
+use tilo_ui_controls::widget::Text;
 
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;

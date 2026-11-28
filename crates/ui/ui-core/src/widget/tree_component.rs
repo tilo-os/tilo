@@ -24,9 +24,8 @@ use std::rc::Rc;
 
 use crate::widget::nav_list::NavigationSource;
 use crate::{
-    widget::Button, widget::ButtonProps, widget::ChangeMarkProps, widget::HoverToolbar,
-    widget::ListModel, widget::ListRow, widget::MenuItem, widget::MenuItemProps, widget::TreeMarks,
-    widget::TreeRow, widget::VirtualList,
+    widget::ChangeMarkProps, widget::HoverToolbar, widget::ListModel, widget::ListRow,
+    widget::TreeMarks, widget::TreeRow, widget::VirtualList,
 };
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::selection::KeySelection;
@@ -37,6 +36,9 @@ use tilo_ui_base::{
 };
 use tilo_ui_base::{reorder::DropPlacement, reorder::DropTarget, reorder::ReorderDrop};
 use tilo_ui_base::{widget::Decorator, widget::Element, widget::Press, widget::Widget};
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonProps, widget::MenuItem, widget::MenuItemProps,
+};
 
 use crate::widget::virtual_list::by_hand;
 
@@ -153,7 +155,6 @@ pub struct TreeViewNodeProps {
 
 tilo_ui_base::part_type!(TreeViewNodeProps);
 tilo_ui_base::part_type!(TreeViewRowProps);
-tilo_ui_base::part_type!(ButtonProps);
 
 impl TreeViewRows {
     /// The nodes the view gave whole, as it wrote them.

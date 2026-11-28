@@ -6,12 +6,12 @@ use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 
 use super::{AnyModel, ListKey, VirtualRows};
-use crate::widget::Interaction;
 use crate::widget::section::{SectionHeaderFace, band_height, heading_count};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Tone;
+use tilo_ui_controls::widget::Interaction;
 
 pub(super) const HEADING_TARGET: &str = "group:";
 
@@ -457,7 +457,7 @@ impl VirtualRows {
                 let rect = self.band_rect(band.top);
                 // Inside the band, where the ring's own 1 px reach cannot fall past the
                 // list's edge and be clipped away.
-                crate::widget::paint_focus_ring(
+                tilo_ui_controls::widget::paint_focus_ring(
                     scene,
                     transform,
                     rect.inflate(-2.0, -2.0),

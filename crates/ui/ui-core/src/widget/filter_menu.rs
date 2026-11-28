@@ -13,7 +13,6 @@ use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::widget::autocomplete::{Suggestion, SuggestionList};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
@@ -28,6 +27,7 @@ use tilo_ui_base::{
     query_text::QueryView,
 };
 use tilo_ui_base::{text_match::FieldWeight, text_match::ListIndex};
+use tilo_ui_controls::{widget::autocomplete::Suggestion, widget::autocomplete::SuggestionList};
 
 const FILTER_HEIGHT: f64 = 32.0;
 const FILTER_GAP: f64 = 4.0;
@@ -441,7 +441,7 @@ impl<T: Clone> FilterMenu<T> {
         let anchor = self.list.anchor().center();
         let pose = self.appear.pose(rect, anchor);
         self.drawn = pose;
-        let bounds = crate::widget::floating_surface::painted_bounds(rect, theme);
+        let bounds = tilo_ui_controls::widget::floating_surface::painted_bounds(rect, theme);
         if let Some(transform) = pose.begin(scene, transform, bounds) {
             self.list.paint(scene, transform, text_renderer, theme);
             self.draw_filter(scene, transform, text_renderer, theme);

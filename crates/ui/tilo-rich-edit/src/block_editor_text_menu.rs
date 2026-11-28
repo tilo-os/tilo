@@ -9,7 +9,10 @@ use super::{BlockEditor, BlockKind, CursorPlacement, DocumentPosition};
 use tilo_ui_base::platform::Shortcut;
 use tilo_ui_base::text_selection::word_boundaries;
 use tilo_ui_base::{widget::EventCtx, widget::Widget};
-use ui::widget::context_menu::{ContextMenu, EditingCommand, MenuItem};
+use tilo_ui_controls::{
+    widget::context_menu::ContextMenu, widget::context_menu::EditingCommand,
+    widget::context_menu::MenuItem,
+};
 use ui::widget::marks::Mark;
 
 const TEXT_MENU_TARGET: &str = "editor.text-menu:";
@@ -134,7 +137,10 @@ impl BlockEditor {
             self.dirty = true;
             return true;
         }
-        let menu_key = ui::widget::context_menu::opens_from_keyboard(event, ctx.modifiers.state());
+        let menu_key = tilo_ui_controls::widget::context_menu::opens_from_keyboard(
+            event,
+            ctx.modifiers.state(),
+        );
         let opened = if secondary_press {
             self.open_text_menu(self.last_mouse_pos)
         } else if menu_key && self.is_focused {

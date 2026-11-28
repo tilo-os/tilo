@@ -103,7 +103,7 @@ impl ShortcutRecorder {
     /// Offer every recorded chord, and a reset to the default, to `binding`.
     #[must_use]
     pub fn on_action(mut self, binding: tilo_actions::ActionBinding<String>) -> Self {
-        self.action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
+        self.action = Some(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)));
         self
     }
 
@@ -239,10 +239,10 @@ impl Widget for ShortcutRecorder {
         theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        self.height = crate::widget::ControlSize::Regular
+        self.height = tilo_ui_controls::widget::ControlSize::Regular
             .height(theme)
             .max(f64::from(self.interaction.minimum_target()));
-        self.reset_edge = crate::widget::ControlSize::Small.height(theme);
+        self.reset_edge = tilo_ui_controls::widget::ControlSize::Small.height(theme);
         self.gap = f64::from(theme.tokens.spacing.s2);
         self.layout_theme = Some(theme.clone());
         let style = Style {
@@ -353,17 +353,17 @@ impl Widget for ShortcutRecorder {
         }
         if let Some(reset) = self.reset_rect() {
             let hovered = self.pointer.is_some_and(|p| reset.contains(p));
-            crate::widget::Button::paint(
+            tilo_ui_controls::widget::Button::paint(
                 scene,
                 transform,
                 text,
                 theme,
-                &crate::widget::ButtonFace::icon_only(
+                &tilo_ui_controls::widget::ButtonFace::icon_only(
                     reset,
                     tilo_ui_base::icons::Icon::RotateCcw,
                     &tilo_ui_base::i18n::widget_format("widget-shortcut-reset", &[]),
                 )
-                .control_size(crate::widget::ControlSize::Small)
+                .control_size(tilo_ui_controls::widget::ControlSize::Small)
                 .hovered(hovered),
             );
         }
@@ -628,7 +628,6 @@ pub mod test_support {
     use std::time::*;
     use taffy::{AvailableSpace, Size};
     use tilo_ui::kurbo::*;
-    use tilo_ui::testing::Dispatch;
     use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
@@ -642,6 +641,7 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
+    use tilo_ui_controls::testing::Dispatch;
     use winit::event::*;
     use winit::keyboard::*;
     pub fn recorder(value: &str, default: &str) -> ShortcutRecorder {

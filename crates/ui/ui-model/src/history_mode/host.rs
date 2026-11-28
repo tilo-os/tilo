@@ -17,13 +17,13 @@ use std::{
     rc::Rc,
 };
 use taffy::{Dimension, FlexDirection, NodeId, Size, Style, TaffyTree};
-use tilo_ui::widget::Button;
-use tilo_ui::widget::ButtonRole;
-use tilo_ui::widget::Column;
-use tilo_ui::widget::Row;
-use tilo_ui::widget::Text;
-use tilo_ui::widget::TextInput;
 use tilo_ui_base::{i18n::I18nManager, theme::Theme, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::Button;
+use tilo_ui_controls::widget::ButtonRole;
+use tilo_ui_controls::widget::Column;
+use tilo_ui_controls::widget::Row;
+use tilo_ui_controls::widget::Text;
+use tilo_ui_controls::widget::TextInput;
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 use winit::event::WindowEvent;
@@ -209,7 +209,7 @@ pub struct HistoryHost {
     painting: Option<Scene>,
     painted: Option<Scene>,
 }
-impl tilo_ui::focus_navigation::FocusSurface for HistoryHost {
+impl tilo_ui_controls::focus_navigation::FocusSurface for HistoryHost {
     fn owned_nodes(&self, taffy: &TaffyTree<()>) -> HashSet<NodeId> {
         Self::owned_nodes(self, taffy)
     }
@@ -1011,7 +1011,7 @@ impl HistoryHost {
         doc: &mut tilo_ui_base::widget::Edits<'_>,
         path: &automerge::ObjId,
     ) -> usize {
-        tilo_ui::widget::resources::start_pending_control_invocations(self, doc, path)
+        tilo_ui_controls::widget::resources::start_pending_control_invocations(self, doc, path)
     }
     /// The changes the timeline shows selected.
     pub fn timeline_selection(&self) -> Vec<tilo_ui_base::HistoryEntryId> {
@@ -1656,7 +1656,7 @@ impl HistoryHost {
             let button = self.command_button(id, label, command);
             let button = if small {
                 button
-                    .control_size(tilo_ui::widget::ControlSize::Small)
+                    .control_size(tilo_ui_controls::widget::ControlSize::Small)
                     .toggled(self.side == side)
             } else if self.side == side {
                 button.role(ButtonRole::Primary)
@@ -2036,7 +2036,7 @@ impl HistoryHost {
         let row = Row::new()
             .with_justify(taffy::JustifyContent::FlexEnd)
             .with_align_items(taffy::AlignItems::Center)
-            .with_min_height(tilo_ui::widget::ControlSize::Regular);
+            .with_min_height(tilo_ui_controls::widget::ControlSize::Regular);
         match control {
             Some(control) => row.push(Box::new(control)),
             None => row,
@@ -2097,7 +2097,7 @@ impl HistoryHost {
             } else {
                 footer = footer.push(Box::new(
                     self.command_button("history-name", "history-panel-name", Command::Name)
-                        .control_size(tilo_ui::widget::ControlSize::Small),
+                        .control_size(tilo_ui_controls::widget::ControlSize::Small),
                 ));
             }
         }

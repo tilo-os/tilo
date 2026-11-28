@@ -113,12 +113,8 @@ use winit::keyboard::{Key, NamedKey};
 use zeroize::Zeroizing;
 
 use tilo_ui::passcode_keyboard::{PasscodeInput, PasscodeKey, PasscodeKeyboard};
-use tilo_ui::widget::ControlSize;
+use tilo_ui::widget::ModalDialog;
 use tilo_ui::widget::modal_dialog::{self, ModalAction, ModalLayout, ModalSpec};
-use tilo_ui::{
-    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ModalDialog, widget::TextInput,
-    widget::TextInputKind,
-};
 use tilo_ui_base::caps_lock::CapsLockEstimate;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::presence::PresenceCtx;
@@ -131,6 +127,11 @@ use tilo_ui_base::{
     interaction::InputModality, interaction::InteractionEnvironment, interaction::PointerPrecision,
 };
 use tilo_ui_base::{widget::EventCtx, widget::ModelPath, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::ControlSize;
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::TextInput,
+    widget::TextInputKind,
+};
 
 const NOTICE_MAX_LINES: usize = 3;
 
@@ -2149,11 +2150,11 @@ impl SecretPrompt {
                 rect.x0 + side,
                 rect.center().y + side / 2.0,
             );
-            tilo_ui::widget::Checkbox::paint(
+            tilo_ui_controls::widget::Checkbox::paint(
                 scene,
                 transform,
                 theme,
-                &tilo_ui::widget::CheckboxFace::new(check, *checked)
+                &tilo_ui_controls::widget::CheckboxFace::new(check, *checked)
                     .hovered(self.cursor.is_some_and(|point| rect.contains(point)))
                     .focused(self.has_focus && self.focus == Stop::Option),
             );

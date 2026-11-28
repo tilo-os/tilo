@@ -6,8 +6,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tilo_ui_base::collection_transition::ListModelChange;
 
-use crate::testing::Dispatch;
-use crate::widget::context_menu::MenuItem;
+use tilo_ui_controls::testing::Dispatch;
+use tilo_ui_controls::widget::context_menu::MenuItem;
 
 tilo_test_env::scenario! {
     fn a_lists_model_and_delegates_keep_stable_keys;
@@ -374,7 +374,7 @@ tilo_test_env::scenario! {
             40.0,
             |item| *item,
             |item, _, _| {
-                let row = Box::new(crate::widget::Text::new(&format!("row {item}"))) as Element;
+                let row = Box::new(tilo_ui_controls::widget::Text::new(&format!("row {item}"))) as Element;
                 Box::new(crate::widget::SwipeRow::new(row, None, None)) as Element
             },
         )
@@ -767,7 +767,7 @@ tilo_test_env::scenario! {
                 keys: Rc::clone(&keys),
             },
             40.0,
-            |_, _, key| Box::new(crate::widget::Text::new(&format!("row {key}"))) as Element,
+            |_, _, key| Box::new(tilo_ui_controls::widget::Text::new(&format!("row {key}"))) as Element,
         )
         .reveal_when(&shown)
         .with_viewport_height(200.0);
@@ -826,7 +826,7 @@ fn a_frame_places_each_row_under_the_box_it_measured() {
         (0..6u32).collect::<Vec<_>>(),
         40.0,
         |item| *item,
-        move |_, _, _| Box::new(crate::widget::Text::new(words)) as Element,
+        move |_, _, _| Box::new(tilo_ui_controls::widget::Text::new(words)) as Element,
     )
     .expect("a list of text rows")
     .with_viewport_height(80.0);
@@ -924,7 +924,7 @@ fn a_reveal_a_click_asked_for_glides_and_the_wheel_takes_over() {
 
 #[test]
 fn a_rows_send_box_takes_the_typing_and_the_pointer() {
-    crate::shared_selection::set_send_host_available(true);
+    tilo_ui_controls::shared_selection::set_send_host_available(true);
     let mut list = plain_rows(10).with_context_menu(
         |_: &VecListModel<u32, u32>, _| vec![MenuItem::action("Open", || {})],
         |_, _| {},
@@ -967,7 +967,7 @@ fn a_rows_send_box_takes_the_typing_and_the_pointer() {
         .text()
         .to_owned();
     assert_eq!(text, "a note!", "the box takes the typing");
-    crate::shared_selection::set_send_host_available(false);
+    tilo_ui_controls::shared_selection::set_send_host_available(false);
 }
 
 tilo_test_env::scenario! {
@@ -1142,7 +1142,7 @@ tilo_test_env::scenario! {
 
 #[test]
 fn a_right_click_opened_rows_menu_offers_to_send_after_the_release() {
-    use crate::shared_selection::set_send_host_available;
+    use tilo_ui_controls::shared_selection::set_send_host_available;
 
     set_send_host_available(true);
     let mut list = plain_rows(10).with_context_menu(

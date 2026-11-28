@@ -20,9 +20,9 @@ use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::{widget::binding::BoxedBinding, widget::binding::Pulled};
 #[path = "date_picker_component.rs"]
 mod component;
-use crate::widget::text::centered_text_top;
 pub use component::DatePickerProps;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::text::centered_text_top;
 
 /// Six rows covers every possible month layout — a 31-day month starting
 /// on Sunday is the worst case, needing 6 rows to fit the spill-in/out

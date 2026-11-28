@@ -472,7 +472,7 @@ impl FormPage {
     }
     /// One action beside the title ("Add account", "Reset"), on its trailing edge.
     #[must_use]
-    pub fn with_header_action(mut self, action: super::super::Button) -> Self {
+    pub fn with_header_action(mut self, action: tilo_ui_controls::widget::Button) -> Self {
         let Some(title) = self.title.clone() else {
             return self;
         };
@@ -480,7 +480,7 @@ impl FormPage {
             && let Some(slot) = body.parts.children.first_mut()
         {
             *slot = Box::new(
-                super::super::Row::new()
+                tilo_ui_controls::widget::Row::new()
                     .no_wrap()
                     .with_justify(taffy::JustifyContent::SpaceBetween)
                     .with_rhythm(Rhythm::Related)

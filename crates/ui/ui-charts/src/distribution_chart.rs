@@ -741,7 +741,7 @@ mod tests {
         for width in [342.0_f32, 900.0] {
             let mut chart =
                 DistributionChart::new(series()).titled("The same week, from a cold cache");
-            tilo_ui::testing::lay_out_in(&mut chart, width, 1600.0, &theme)
+            tilo_ui_controls::testing::lay_out_in(&mut chart, width, 1600.0, &theme)
                 .expect("a distribution chart lays out in a page");
             let rect = chart.get_rect();
             assert!(

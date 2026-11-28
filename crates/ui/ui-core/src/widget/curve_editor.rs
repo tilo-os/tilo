@@ -525,8 +525,8 @@ impl Widget for CurveEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::dispatch;
     use tilo_ui_base::{component::Fired, component::Intent};
+    use tilo_ui_controls::testing::dispatch;
 
     use tilo_ui_base::{
         synthetic_input::cursor_moved, synthetic_input::mouse_press, synthetic_input::mouse_release,

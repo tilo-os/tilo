@@ -247,7 +247,7 @@ impl Widget for BarChip {
         // A chip that cannot be pressed now is its rest face under the shared disabled veil.
         let disabled = !self.props.enabled;
         if disabled {
-            crate::widget::paint_disabled(scene, transform, &self.rect);
+            tilo_ui_controls::widget::paint_disabled(scene, transform, &self.rect);
         }
         let _ = self.face(theme, &faces).paint(
             &mut PaintCtx::new(scene, transform, text_renderer, theme),

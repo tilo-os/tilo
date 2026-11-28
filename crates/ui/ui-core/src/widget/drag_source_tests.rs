@@ -46,7 +46,7 @@ impl Laid {
 
     fn send(&mut self, event: &winit::event::WindowEvent) {
         let mut doc = automerge::AutoCommit::new();
-        crate::testing::Dispatch::new()
+        tilo_ui_controls::testing::Dispatch::new()
             .doc(&mut doc)
             .layout(&self.taffy, self.node)
             .send(self.widget.as_mut(), event);
@@ -236,7 +236,7 @@ fn a_press_on_a_scrolls_own_bar_still_drags_the_bar() {
 fn a_press_outside_a_source_is_not_the_sources_and_leaves_the_release_to_what_was_pressed() {
     let clicks = std::rc::Rc::new(std::cell::Cell::new(0_u32));
     let counted = std::rc::Rc::clone(&clicks);
-    let button = crate::widget::Button::new("bar", "Bar").on_click(move || {
+    let button = tilo_ui_controls::widget::Button::new("bar", "Bar").on_click(move || {
         counted.set(counted.get().saturating_add(1));
     });
     // The button stands in the column's top part, the source under it: the stack asks its
@@ -254,7 +254,7 @@ fn a_press_outside_a_source_is_not_the_sources_and_leaves_the_release_to_what_wa
         300.0,
     );
     // The press lands on the button, under the source.
-    let button_at = laid.centre_of::<crate::widget::Button>();
+    let button_at = laid.centre_of::<tilo_ui_controls::widget::Button>();
     laid.send(&tilo_ui_base::synthetic_input::cursor_moved(
         button_at.x,
         button_at.y,

@@ -77,14 +77,14 @@ fn arriving_row(
 ) -> Element {
     match state {
         MountedRowState::Failed(message, retries) => {
-            let reason = crate::widget::Text::new(message).dimmed();
+            let reason = tilo_ui_controls::widget::Text::new(message).dimmed();
             if !retries {
                 return Box::new(reason);
             }
             let asked = Rc::clone(retry_asked);
-            Box::new(crate::row![
+            Box::new(tilo_ui_controls::row![
                 reason,
-                crate::widget::Button::new("arriving.retry", "arriving-retry")
+                tilo_ui_controls::widget::Button::new("arriving.retry", "arriving-retry")
                     .on_open(move || asked.set(Some(index))),
             ])
         }

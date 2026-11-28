@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use tilo_sort::CompactSort as _;
 use tilo_ui::time::SystemTime;
-use tilo_ui::widget::ChipLead;
 use tilo_ui_base::num::f64_of_usize;
 use tilo_ui_base::{i18n::widget_format, i18n::widget_text};
+use tilo_ui_controls::widget::ChipLead;
 
 use taffy::NodeId;
 use vello::Scene;
@@ -1307,7 +1307,7 @@ impl ActivityTimeline {
         if viewport <= 0.0 {
             return;
         }
-        let scroll = tilo_ui::widget::scroll_region::reveal_offset(
+        let scroll = tilo_ui_controls::widget::scroll_region::reveal_offset(
             self.scroll_y,
             viewport,
             top..bottom,
@@ -2140,7 +2140,7 @@ struct BandHeader<'a> {
 struct StripChip {
     target: StripTarget,
     label: String,
-    lead: tilo_ui::widget::ChipLead,
+    lead: tilo_ui_controls::widget::ChipLead,
     painted: Rect,
     hit: Rect,
     selected: bool,
@@ -3223,7 +3223,7 @@ impl ActivityTimeline {
         // The filter chips are the shared chip: quiet at rest, a lift when
         // chosen (HIG §9.5).
         for chip in &self.strip_chips {
-            tilo_ui::widget::ChipFace::new(chip.painted, &chip.label)
+            tilo_ui_controls::widget::ChipFace::new(chip.painted, &chip.label)
                 .lead(chip.lead)
                 .selected(chip.selected)
                 .paint(scene, transform, text_renderer, theme);
@@ -3232,7 +3232,7 @@ impl ActivityTimeline {
         if pill.is_zero_area() {
             return;
         }
-        tilo_ui::widget::ChipFace::new(pill, &self.author_pill_label())
+        tilo_ui_controls::widget::ChipFace::new(pill, &self.author_pill_label())
             .selected(!self.author_query.is_empty())
             .paint(scene, transform, text_renderer, theme);
     }
@@ -3251,9 +3251,9 @@ impl ActivityTimeline {
         if !self.show_author_pill {
             return 0.0;
         }
-        tilo_ui::widget::ChipFace::intrinsic_width(
+        tilo_ui_controls::widget::ChipFace::intrinsic_width(
             &self.author_pill_label(),
-            tilo_ui::widget::ChipLead::None,
+            tilo_ui_controls::widget::ChipLead::None,
             false,
             tr,
             theme,
@@ -3274,7 +3274,7 @@ impl ActivityTimeline {
             0.0
         };
         self.author_pill_painted = if shown {
-            let h = tilo_ui::widget::ChipFace::height(theme).min(strip.height());
+            let h = tilo_ui_controls::widget::ChipFace::height(theme).min(strip.height());
             let cy = f64::midpoint(strip.y0, strip.y1);
             Rect::new(strip.x1 - width, cy - h / 2.0, strip.x1, cy + h / 2.0)
         } else {
@@ -3294,7 +3294,7 @@ impl ActivityTimeline {
     /// rather than squeezed, and a chip left out has no place to press.
     fn place_strip_chips(&mut self, tr: &mut TextRenderer, theme: &Theme) {
         let strip = self.filter_strip_rect();
-        let chip_h = tilo_ui::widget::ChipFace::height(theme).min(strip.height());
+        let chip_h = tilo_ui_controls::widget::ChipFace::height(theme).min(strip.height());
         let cy = f64::midpoint(strip.y0, strip.y1);
         let mut chips: Vec<StripChip> = Vec::new();
         let mut x = strip.x0;
@@ -3304,17 +3304,18 @@ impl ActivityTimeline {
                 (_, Some(writer)) => StripTarget::Writer(writer.clone()),
                 (author, None) => StripTarget::Person(author.cloned()),
             };
-            let mut offered: Vec<(StripTarget, String, tilo_ui::widget::ChipLead)> = vec![(
-                StripTarget::Person(None),
-                widget_text("history-chip-all"),
-                tilo_ui::widget::ChipLead::None,
-            )];
+            let mut offered: Vec<(StripTarget, String, tilo_ui_controls::widget::ChipLead)> =
+                vec![(
+                    StripTarget::Person(None),
+                    widget_text("history-chip-all"),
+                    tilo_ui_controls::widget::ChipLead::None,
+                )];
             for author in self.people() {
                 let lead = if author.relation == crate::widget::history::AuthorRelation::Software {
-                    tilo_ui::widget::ChipLead::Glyph(tilo_ui_base::icons::Icon::Bot)
+                    tilo_ui_controls::widget::ChipLead::Glyph(tilo_ui_base::icons::Icon::Bot)
                 } else {
                     let (r, g, b) = author.rgb();
-                    tilo_ui::widget::ChipLead::Face(Color::from_rgb8(r, g, b))
+                    tilo_ui_controls::widget::ChipLead::Face(Color::from_rgb8(r, g, b))
                 };
                 let label = author.name.clone();
                 offered.push((StripTarget::Person(Some(author.name.clone())), label, lead));
@@ -3325,12 +3326,13 @@ impl ActivityTimeline {
                 offered.push((
                     StripTarget::Writer(writer.clone()),
                     writer,
-                    tilo_ui::widget::ChipLead::Glyph(tilo_ui_base::icons::Icon::Bot),
+                    tilo_ui_controls::widget::ChipLead::Glyph(tilo_ui_base::icons::Icon::Bot),
                 ));
             }
             for (target, label, lead) in offered {
-                let chip_w =
-                    tilo_ui::widget::ChipFace::intrinsic_width(&label, lead, false, tr, theme);
+                let chip_w = tilo_ui_controls::widget::ChipFace::intrinsic_width(
+                    &label, lead, false, tr, theme,
+                );
                 if x + chip_w > strip.x1 && !chips.is_empty() {
                     break;
                 }
@@ -3356,9 +3358,9 @@ impl ActivityTimeline {
         };
         let mut run = 0.0;
         for chip in ChipKind::ALL {
-            run += tilo_ui::widget::ChipFace::intrinsic_width(
+            run += tilo_ui_controls::widget::ChipFace::intrinsic_width(
                 &chip.label(),
-                tilo_ui::widget::ChipLead::None,
+                tilo_ui_controls::widget::ChipLead::None,
                 false,
                 tr,
                 theme,
@@ -3371,9 +3373,9 @@ impl ActivityTimeline {
             } else {
                 chip.label()
             };
-            let chip_w = tilo_ui::widget::ChipFace::intrinsic_width(
+            let chip_w = tilo_ui_controls::widget::ChipFace::intrinsic_width(
                 &label,
-                tilo_ui::widget::ChipLead::None,
+                tilo_ui_controls::widget::ChipLead::None,
                 false,
                 tr,
                 theme,
@@ -3388,7 +3390,7 @@ impl ActivityTimeline {
                 selected: self.active_chip == chip,
                 target: StripTarget::Class(chip),
                 label,
-                lead: tilo_ui::widget::ChipLead::None,
+                lead: tilo_ui_controls::widget::ChipLead::None,
                 painted,
                 hit: self.hit_rect_within(painted, strip),
             });

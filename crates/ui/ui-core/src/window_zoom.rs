@@ -3,8 +3,10 @@
 
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use crate::content_zoom::{MAX, MIN, ZoomGesture, ZoomStep};
 use crate::time::Instant;
+use tilo_ui_controls::{
+    content_zoom::MAX, content_zoom::MIN, content_zoom::ZoomGesture, content_zoom::ZoomStep,
+};
 
 const PINCH_STEP: f64 = 0.12;
 
@@ -27,7 +29,7 @@ impl settings_model::SettingsSchema for ZoomPrefs {
 #[derive(Debug)]
 pub struct WindowZoom {
     factor: f32,
-    settings: Option<crate::storage::Settings<ZoomPrefs>>,
+    settings: Option<tilo_ui_controls::storage::Settings<ZoomPrefs>>,
     /// The level, said in the window's bar for a while after it changed.
     level: crate::widget::toast::Transient<String>,
     pinch: f64,
@@ -56,11 +58,14 @@ impl WindowZoom {
     /// Remember the factor in `app_id`'s settings on this device, and take
     /// up the one stored there. Returns whether the factor changed.
     pub fn restore_for_app(&mut self, app_id: &str) -> bool {
-        self.restore_from(crate::storage::Settings::for_app(app_id))
+        self.restore_from(tilo_ui_controls::storage::Settings::for_app(app_id))
     }
 
     /// [`Self::restore_for_app`], with the factor kept in `settings`.
-    pub fn restore_from(&mut self, settings: crate::storage::Settings<ZoomPrefs>) -> bool {
+    pub fn restore_from(
+        &mut self,
+        settings: tilo_ui_controls::storage::Settings<ZoomPrefs>,
+    ) -> bool {
         let stored = settings
             .get()
             .content_zoom

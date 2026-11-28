@@ -8,13 +8,13 @@ use std::rc::Rc;
 
 use winit::event::WindowEvent;
 
-use crate::{widget::Button, widget::ControlSize, widget::MenuButton, widget::MenuItem};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::widget::controls::ActionControls;
 use tilo_ui_base::{
     widget::ActionEmitter, widget::ControlBindingMetadata, widget::EventCtx, widget::ModelPath,
     widget::Widget,
 };
+use tilo_ui_controls::{widget::Button, widget::ControlSize, widget::MenuButton, widget::MenuItem};
 
 struct Entry {
     label: String,
@@ -42,7 +42,7 @@ impl RowMenu {
             menu: Button::icon_only(&id, Icon::MoreHorizontal, name)
                 .control_size(ControlSize::Small)
                 .with_menu(Vec::new())
-                .aligned(crate::widget::floating_surface::PanelAlign::Trailing),
+                .aligned(tilo_ui_controls::widget::floating_surface::PanelAlign::Trailing),
             id,
             entries: Vec::new(),
             chosen: Rc::new(Cell::new(None)),
@@ -94,7 +94,8 @@ impl RowMenu {
         self.entries.push(Entry {
             label,
             destructive,
-            emitter: binding.map(|binding| ActionEmitter::new(crate::Bind::bound(binding))),
+            emitter: binding
+                .map(|binding| ActionEmitter::new(tilo_ui_controls::Bind::bound(binding))),
         });
         self.rebuild_items();
         self

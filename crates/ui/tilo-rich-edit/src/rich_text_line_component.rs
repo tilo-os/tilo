@@ -8,7 +8,7 @@ use tilo_ui_base::{
 
 use super::{LineSignal, RichTextLine};
 use tilo_ui_base::widget::DrawChild;
-use ui::widget::TextInput;
+use tilo_ui_controls::widget::TextInput;
 
 /// One line of text edited in place (a block editor's cell, a composer's message), with its
 /// inline marks, reporting the keys that end or break it so a host can split or join lines.
@@ -101,7 +101,7 @@ fn build(
     let mut inner = TextInput::from_state(&value.state)
         .with_presence_path(value.path.clone())
         .with_plain_chrome()
-        .with_completion(ui::widget::TextCompletion::EMOJI)
+        .with_completion(tilo_ui_controls::widget::TextCompletion::EMOJI)
         .on_change(move |text| edits.edited(Value::Text(text.to_owned())));
     if let Some(placeholder) = placeholder {
         inner = inner.with_placeholder(placeholder);

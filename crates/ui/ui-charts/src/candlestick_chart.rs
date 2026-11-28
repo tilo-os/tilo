@@ -551,7 +551,7 @@ mod tests {
             for (width, whole_name) in [(358.0, false), (1000.0, true)] {
                 let mut chart =
                     CandlestickChart::new(two_weeks()).titled("Closing price, last two weeks");
-                tilo_ui::testing::lay_out_in(&mut chart, width, 160.0, &theme)
+                tilo_ui_controls::testing::lay_out_in(&mut chart, width, 160.0, &theme)
                     .expect("the chart lays out");
                 let labels = tilo_ui_base::text_render::with_layout_renderer(&theme, |tr| {
                     chart.marks.axis_labels(tr, &theme)

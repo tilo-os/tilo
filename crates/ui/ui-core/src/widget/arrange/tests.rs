@@ -463,7 +463,7 @@ tilo_test_env::scenario! {
     // inside one, and a fact that does not fit the line moves down to the next whole.
     {
         use tilo_ui_base::tokens::TextRole;
-        use crate::widget::Text;
+        use tilo_ui_controls::widget::Text;
         use taffy::{AvailableSpace, Size};
 
         let theme = Theme::dark();
@@ -554,7 +554,7 @@ tilo_test_env::scenario! {
     // width it stands at the theme's least width for a field, never 0 — hugging or filling, with
     // the show/hide control or without, beside a button — at a phone's widths and a computer's.
     {
-        use crate::widget::{Button, TextInput};
+        use tilo_ui_controls::{widget::Button, widget::TextInput};
         let theme = Theme::dark();
         let least = f64::from(TextInput::own_width_in(&theme));
         assert!(least > 0.0, "a field's own width is never 0");
@@ -731,7 +731,7 @@ tilo_test_env::scenario! {
 
     phase a_page_is_as_tall_as_its_text_wraps_at_its_measure;
     {
-        use crate::widget::Text;
+        use tilo_ui_controls::widget::Text;
         // Paragraphs that wrap at the page's readable measure and would not at the window's width.
         let body = "The fifth works for the beta. I would move the release to the fourteenth so the \
                 docs can catch up, and the help pages with them.";
@@ -850,7 +850,8 @@ tilo_test_env::scenario! {
     // is. A part asking for no aspect gets no derived height, so nothing about a ratio may reach
     // it — the same rule for a row inside a virtual list as for any other part.
     {
-        use crate::widget::{Button, VecListModel, VirtualList};
+        use tilo_ui_controls::widget::Button;
+        use crate::{widget::VecListModel, widget::VirtualList};
         let theme = Theme::dark();
         for rows in [1_usize, 12] {
             let items: Vec<u32> = (0..rows as u32).collect();

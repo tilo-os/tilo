@@ -3,7 +3,7 @@
 
 use super::*;
 use automerge::ROOT;
-use ui::testing::Dispatch;
+use tilo_ui_controls::testing::Dispatch;
 use winit::keyboard::{Key, ModifiersState};
 
 fn chord(

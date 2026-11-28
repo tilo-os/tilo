@@ -5,12 +5,10 @@
 use super::*;
 use crate::shot_frame::ShotFrame;
 use crate::time::{Duration, testing::with_monotonic_time};
-use crate::{
-    widget::Column, widget::ListRow, widget::MediaCard, widget::MediaGrid, widget::MediaSource,
-    widget::Text,
-};
+use crate::{widget::ListRow, widget::MediaCard, widget::MediaGrid, widget::MediaSource};
 use tilo_ui_base::arriving::GRACE;
 use tilo_ui_base::widget::RowShape;
+use tilo_ui_controls::{widget::Column, widget::Text};
 
 /// A wait long past the skeleton's first frame.
 const LATE: Duration = Duration::from_secs(2);

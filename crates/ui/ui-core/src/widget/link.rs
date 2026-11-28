@@ -72,7 +72,7 @@ impl Link {
         let mut link = Self::new("");
         link.label = label.to_string();
         link.action = Some(tilo_ui_base::widget::ActionEmitter::new(
-            crate::Bind::bound(binding),
+            tilo_ui_controls::Bind::bound(binding),
         ));
         link
     }
@@ -81,7 +81,7 @@ impl Link {
     #[must_use]
     pub fn on_action(mut self, binding: tilo_actions::ActionBinding<()>) -> Self {
         self.action = Some(tilo_ui_base::widget::ActionEmitter::new(
-            crate::Bind::bound(binding),
+            tilo_ui_controls::Bind::bound(binding),
         ));
         self
     }
@@ -341,7 +341,7 @@ impl Widget for Link {
         if self.is_focused && tilo_ui_base::focus_visible::shown() {
             // The ring every control wears, round the words.
             let pad = 2.0;
-            crate::widget::paint_focus_ring(
+            tilo_ui_controls::widget::paint_focus_ring(
                 scene,
                 transform,
                 Rect::new(x0 - pad, y0 - pad, x0 + tw + pad, y0 + th + pad),

@@ -10,8 +10,8 @@ use vello::kurbo::{Affine, Point, Rect};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use super::context_menu::{ContextMenu, MenuItem};
 use tilo_ui_base::widget::DrawChild;
+use tilo_ui_controls::{widget::context_menu::ContextMenu, widget::context_menu::MenuItem};
 
 #[path = "toolbar_component.rs"]
 mod component;
@@ -153,7 +153,7 @@ pub struct Toolbar {
     activated: Option<usize>,
     layout_dirty: bool,
     measured_scale: Option<f32>,
-    detached: Vec<Option<super::floating_surface::DetachedContent>>,
+    detached: Vec<Option<tilo_ui_controls::widget::floating_surface::DetachedContent>>,
     theme: Theme,
     interaction: tilo_ui_base::interaction::InteractionEnvironment,
     shown: tilo_ui_base::scroll_copy::ShownFrames<damage::BarShown>,
@@ -276,10 +276,10 @@ impl Toolbar {
     /// Bind the last pushed command to the same admitted action in the row
     /// and overflow menu. The callback is not run for a bound command.
     #[must_use]
-    pub fn with_action(mut self, binding: impl crate::Bind<()>) -> Self {
+    pub fn with_action(mut self, binding: impl tilo_ui_controls::Bind<()>) -> Self {
         if let Some(command) = self.last_command() {
             command.action = Some(tilo_ui_base::widget::ActionEmitter::new(
-                crate::Bind::bound(binding),
+                tilo_ui_controls::Bind::bound(binding),
             ));
         }
         self
@@ -844,7 +844,7 @@ impl Toolbar {
             let ToolbarItem::Element(element) = item else {
                 continue;
             };
-            let content = super::floating_surface::DetachedContent::lay_out(
+            let content = tilo_ui_controls::widget::floating_surface::DetachedContent::lay_out(
                 element.as_mut(),
                 theme,
                 available,
@@ -2142,20 +2142,20 @@ impl Toolbar {
         };
         let theme = ctx.theme;
         let face = match icon {
-            Some(icon) => crate::widget::ButtonFace::icon_only(rect, icon, label),
-            None => crate::widget::ButtonFace::new(rect, label),
+            Some(icon) => tilo_ui_controls::widget::ButtonFace::icon_only(rect, icon, label),
+            None => tilo_ui_controls::widget::ButtonFace::new(rect, label),
         };
         let face = match name {
             Some(name) => face.accessible_name(name),
             None => face,
         }
-        .role(crate::widget::ButtonRole::Plain)
+        .role(tilo_ui_controls::widget::ButtonRole::Plain)
         .toggled(active)
         .disabled(!enabled)
         .hovered(enabled && self.hovered == Some(target))
         .pressed(enabled && self.pressed == Some(target))
         .focused(self.focused && self.focus == Some(target) && !self.menu.is_open());
-        crate::widget::Button::paint(ctx.scene, ctx.transform, ctx.text, theme, &face);
+        tilo_ui_controls::widget::Button::paint(ctx.scene, ctx.transform, ctx.text, theme, &face);
     }
 }
 
@@ -2385,7 +2385,7 @@ mod lifecycle_tests {
     }
 
     fn dispatch(tb: &mut Toolbar, event: WindowEvent) -> bool {
-        crate::testing::dispatch(tb, &event)
+        tilo_ui_controls::testing::dispatch(tb, &event)
     }
     fn cursor(tb: &mut Toolbar, p: Point) {
         dispatch(
@@ -2670,7 +2670,7 @@ mod lifecycle_tests {
                 for button in [MouseButton::Right, MouseButton::Middle] {
                     let (toolbar, _) = counted(8);
                     let (sibling, count) = counted(1);
-                    let mut host = crate::widget::Row::new()
+                    let mut host = tilo_ui_controls::widget::Row::new()
                         .no_wrap()
                         .push(Box::new(toolbar))
                         .push(Box::new(sibling));
@@ -2716,8 +2716,8 @@ mod lifecycle_tests {
                         &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
                         &automerge::ROOT
                     ));
-                    let send = |host: &mut crate::widget::Row, event: WindowEvent| {
-                        crate::testing::Dispatch::new()
+                    let send = |host: &mut tilo_ui_controls::widget::Row, event: WindowEvent| {
+                        tilo_ui_controls::testing::Dispatch::new()
                             .layout(&tree, node)
                             .send(host, &event);
                     };
@@ -2760,11 +2760,11 @@ mod lifecycle_tests {
 #[cfg(test)]
 mod command_state_tests {
     use super::*;
-    use crate::testing::dispatch;
     use std::cell::Cell;
     use std::rc::Rc;
     use tilo_ui_base::icons::Icon;
     use tilo_ui_base::presence::PresenceCtx;
+    use tilo_ui_controls::testing::dispatch;
     use winit::event::DeviceId;
 
     fn lay(tb: &mut Toolbar, width: f64) {

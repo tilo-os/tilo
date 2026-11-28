@@ -612,7 +612,7 @@ tilo_test_env::scenario! {
             ),
             (
                 crate::widget::ListRow::new("name", "Device name").trailing(Box::new(
-                    crate::widget::TextInput::new(Vec::new())
+                    tilo_ui_controls::widget::TextInput::new(Vec::new())
                         .with_accessible_name("Name shown to others"),
                 )),
                 AkRole::TextInput,
@@ -633,7 +633,7 @@ tilo_test_env::scenario! {
                     .secondary("How bright standard content is")
                     .description("How bright standard content is")
                     .trailing(Box::new(
-                        crate::widget::Container::new()
+                        tilo_ui_controls::widget::Container::new()
                             .with_no_padding()
                             .with_child(Box::new(crate::widget::Slider::new("sdr", "sdr"))),
                     )),

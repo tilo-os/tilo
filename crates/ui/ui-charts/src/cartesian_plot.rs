@@ -3395,7 +3395,7 @@ mod tests {
                         .labelled("Capacity floor"),
                     CartesianAnnotation::x_band("migration", 5.0, 7.0, Color::WHITE).labelled(long),
                 ]);
-                tilo_ui::testing::lay_out_in(&mut chart, width, 300.0, &theme)
+                tilo_ui_controls::testing::lay_out_in(&mut chart, width, 300.0, &theme)
                     .expect("the plot lays out");
                 let plot = chart.marks.plot_rect();
                 let xd = chart.marks.domain(&chart.marks.style.x_axis, true);
@@ -3465,7 +3465,7 @@ mod tests {
             let theme = Theme::dark();
             let (mut laid_out, mut painted) = (band_plot(), band_plot());
             for chart in [&mut laid_out, &mut painted] {
-                tilo_ui::testing::lay_out_in(chart, 360.0, 300.0, &theme).expect("the plot lays out");
+                tilo_ui_controls::testing::lay_out_in(chart, 360.0, 300.0, &theme).expect("the plot lays out");
             }
             draw_once(&mut painted, &theme);
             assert_eq!(
@@ -3499,7 +3499,7 @@ mod tests {
         {
             let theme = Theme::dark();
             let mut chart = band_plot();
-            tilo_ui::testing::lay_out_in(&mut chart, 360.0, 300.0, &theme).expect("the plot lays out");
+            tilo_ui_controls::testing::lay_out_in(&mut chart, 360.0, 300.0, &theme).expect("the plot lays out");
             let ids: Vec<String> = chart.marks.series.iter().map(|s| s.id.clone()).collect();
             for id in ids {
                 let entry = chart
@@ -3519,7 +3519,7 @@ mod tests {
         {
             let theme = Theme::dark();
             let mut chart = band_plot();
-            tilo_ui::testing::lay_out_in(&mut chart, 360.0, 300.0, &theme).expect("the plot lays out");
+            tilo_ui_controls::testing::lay_out_in(&mut chart, 360.0, 300.0, &theme).expect("the plot lays out");
             Widget::layout_measured(&mut chart);
             assert!(!Widget::is_layout_dirty(&chart));
             let before = chart.marks.toggles.entry("series-0").expect("placed");
@@ -3539,7 +3539,7 @@ mod tests {
                 Widget::is_layout_dirty(&chart),
                 "new data re-places the legend"
             );
-            tilo_ui::testing::lay_out_in(&mut chart, 360.0, 300.0, &theme).expect("the plot lays out");
+            tilo_ui_controls::testing::lay_out_in(&mut chart, 360.0, 300.0, &theme).expect("the plot lays out");
             let after = chart.marks.toggles.entry("series-0").expect("placed again");
             assert!(
                 after.width() >= before.width(),
@@ -3727,7 +3727,7 @@ mod tests {
                 )
                 .bins(12)
                 .build();
-                tilo_ui::testing::lay_out_in(&mut chart, 342.0, 300.0, &theme)
+                tilo_ui_controls::testing::lay_out_in(&mut chart, 342.0, 300.0, &theme)
                     .expect("the histogram lays out");
                 let bars = chart.marks.bars_of("histogram");
                 assert_eq!(

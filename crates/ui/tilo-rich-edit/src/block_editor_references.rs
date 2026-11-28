@@ -1092,7 +1092,7 @@ mod tests {
             } else {
                 tilo_ui_base::synthetic_input::char_key(&typed)
             };
-            ui::testing::dispatch(editor, &event);
+            tilo_ui_controls::testing::dispatch(editor, &event);
         }
     }
 
@@ -1227,11 +1227,11 @@ mod tests {
                 .find(|(_, reference)| reference == PLAN)
                 .map(|(rect, _)| rect.center())
                 .expect("the note it names, painted");
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::cursor_moved(plan.x, plan.y),
             );
-            assert!(ui::testing::dispatch(
+            assert!(tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::mouse_release()
             ));
@@ -1254,11 +1254,11 @@ mod tests {
                     .any(|(rect, _)| rect.contains(at)),
                 "a spot on the card that is not one of its links"
             );
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y),
             );
-            assert!(ui::testing::dispatch(
+            assert!(tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::mouse_release()
             ));
@@ -1336,11 +1336,11 @@ mod tests {
 
             let card = card.bounds.expect("where the card is").to_rect();
             let at = Point::new(card.x0 + 4.0, card.y0 + 3.0);
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y),
             );
-            assert!(ui::testing::dispatch(
+            assert!(tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::mouse_release()
             ));
@@ -1417,7 +1417,7 @@ mod tests {
             editor.focus_block(0, CursorPlacement::End);
             type_keys(&mut editor, "![[pl");
             assert!(editor.link_popover().is_visible());
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::key_press(Key::Named(NamedKey::Enter), None),
             );
@@ -1434,7 +1434,7 @@ mod tests {
             let mut editor = editor_of();
             editor.focus_block(0, CursorPlacement::End);
             type_keys(&mut editor, " /embed");
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::key_press(Key::Named(NamedKey::Enter), None),
             );
@@ -1442,7 +1442,7 @@ mod tests {
                 editor.link_popover().is_visible(),
                 "the picker offers the records"
             );
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::key_press(Key::Named(NamedKey::Enter), None),
             );
@@ -1517,11 +1517,11 @@ mod tests {
                 Some(winit::window::CursorIcon::Pointer)
             );
 
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::cursor_moved(task.center().x, task.center().y),
             );
-            assert!(ui::testing::dispatch(
+            assert!(tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::mouse_release()
             ));
@@ -1535,8 +1535,8 @@ mod tests {
                 }],
                 "a click opens the reference, by the reference"
             );
-            ui::testing::dispatch(&mut editor, &tilo_ui_base::synthetic_input::cursor_moved(1.0, 1.0));
-            ui::testing::dispatch(&mut editor, &tilo_ui_base::synthetic_input::mouse_release());
+            tilo_ui_controls::testing::dispatch(&mut editor, &tilo_ui_base::synthetic_input::cursor_moved(1.0, 1.0));
+            tilo_ui_controls::testing::dispatch(&mut editor, &tilo_ui_base::synthetic_input::mouse_release());
             assert!(
                 queue.take().is_empty(),
                 "a click beside a reference opens nothing"
@@ -1573,7 +1573,7 @@ mod tests {
                 Some("Plan"),
                 "the record the view named, by the title it reads as now"
             );
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::key_press(
                     winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
@@ -1682,7 +1682,7 @@ mod tests {
             );
 
             // Closing tells it the picker is shut, so a view reading a collection stops.
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::key_press(
                     winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
@@ -1756,7 +1756,7 @@ mod tests {
             editor.focus_block(0, crate::CursorPlacement::End);
             type_keys(&mut editor, " /link");
             let _ = fired.take();
-            ui::testing::dispatch(
+            tilo_ui_controls::testing::dispatch(
                 &mut editor,
                 &tilo_ui_base::synthetic_input::key_press(
                     winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),

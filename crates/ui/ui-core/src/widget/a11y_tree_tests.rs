@@ -192,7 +192,7 @@ tilo_test_env::scenario! {
     phase gauges_and_filter_menu_expose_meters_and_menu_visibility;
     {
         fn ring_gauge_exposes_a_named_percentage_meter() {
-            use super::gauge::ProgressRing;
+            use tilo_ui_controls::widget::gauge::ProgressRing;
             let mut g = ProgressRing::new(0.42).caption("CPU");
             let nodes = access_nodes(&mut g);
             let bar = by_label(&nodes, AkRole::ProgressIndicator, "CPU");
@@ -200,7 +200,7 @@ tilo_test_env::scenario! {
         }
 
         fn bar_gauge_prefers_the_caller_value_readout() {
-            use super::gauge::BarGauge;
+            use tilo_ui_controls::widget::gauge::BarGauge;
             let mut g = BarGauge::new(0.6).with_label("Memory", "3.2 GB");
             let nodes = access_nodes(&mut g);
             let bar = by_label(&nodes, AkRole::ProgressIndicator, "Memory");

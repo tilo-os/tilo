@@ -3,14 +3,16 @@
 use std::collections::HashMap;
 
 use crate::widget::RowShapeFace;
-use crate::widget::arrival_face::{
-    LAST_LINE_SHARE, Silhouette, TITLE_SHARE, TextLines, paint_bar, skeleton_tone,
+use tilo_ui_controls::{
+    widget::arrival_face::LAST_LINE_SHARE, widget::arrival_face::Silhouette,
+    widget::arrival_face::TITLE_SHARE, widget::arrival_face::TextLines,
+    widget::arrival_face::paint_bar, widget::arrival_face::skeleton_tone,
 };
 
 use taffy::style_helpers::{auto, length, percent};
 use taffy::{NodeId, Size, Style, TaffyTree};
-use vello::kurbo::{Point, Rect, RoundedRect};
-use vello::peniko::{Color, Fill};
+use vello::kurbo::{Rect, RoundedRect};
+use vello::peniko::Fill;
 
 use tilo_ui_base::paint::PaintCtx;
 
@@ -59,7 +61,7 @@ impl SkeletonFace {
                     .meta(" ")
                     .height(text, theme, width)
             }
-            SkeletonShape::Chip => crate::widget::ChipFace::height(theme),
+            SkeletonShape::Chip => tilo_ui_controls::widget::ChipFace::height(theme),
             SkeletonShape::Block { height } => height.max(0.0),
         }
     }
@@ -137,7 +139,9 @@ impl SkeletonFace {
                 &RoundedRect::from_rect(rect, f64::from(theme.tokens.radii.control)),
             ),
             SkeletonShape::Chip => {
-                let h = rect.height().min(crate::widget::ChipFace::height(theme));
+                let h = rect
+                    .height()
+                    .min(tilo_ui_controls::widget::ChipFace::height(theme));
                 let w = rect.width().min(f64::from(CHIP_WIDTH_IN_LINES) * body);
                 let pill = Rect::new(rect.x0, rect.y0, rect.x0 + w, rect.y0 + h);
                 ctx.scene.fill(

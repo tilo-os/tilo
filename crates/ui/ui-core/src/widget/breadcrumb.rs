@@ -4,13 +4,13 @@ use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use vello::kurbo::{Point, Rect};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
-use crate::widget::text::centered_text_top;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::text::centered_text_top;
 
 #[path = "breadcrumb_component.rs"]
 mod component;
@@ -574,9 +574,9 @@ impl Widget for Breadcrumb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::dispatch;
     use std::cell::RefCell;
     use std::rc::Rc;
+    use tilo_ui_controls::testing::dispatch;
     use vello::Scene;
     use vello::kurbo::Affine;
 
@@ -628,7 +628,7 @@ mod tests {
                 );
                 let style = theme.text(TextRole::Caption);
                 for (index, text) in ["home", "docs"].into_iter().enumerate() {
-                    crate::widget::text::assert_glyph_run_centred_in_band(
+                    tilo_ui_controls::widget::text::assert_glyph_run_centred_in_band(
                         &scene,
                         index,
                         text,

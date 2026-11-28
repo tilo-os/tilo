@@ -322,7 +322,7 @@ pub(super) fn paint_parts(
                 .toggled(lifted.on)
                 .disabled(!lifted.enabled);
             posed(scene, transform, pose, (&part, *rect), |scene, at| {
-                crate::widget::Button::paint(scene, at, tr, theme, &face);
+                tilo_ui_controls::widget::Button::paint(scene, at, tr, theme, &face);
             });
             continue;
         }
@@ -416,7 +416,7 @@ pub(super) fn paint_parts(
                 .toggled(lifted.on)
                 .disabled(!lifted.enabled);
             posed(scene, transform, pose, (&part, *rect), |scene, at| {
-                crate::widget::Button::paint(scene, at, tr, theme, &face);
+                tilo_ui_controls::widget::Button::paint(scene, at, tr, theme, &face);
             });
             continue;
         }
@@ -461,7 +461,7 @@ pub(super) fn paint_parts(
                 .pressed(lifted.pressed && lifted.enabled)
                 .disabled(!lifted.enabled);
             posed(scene, transform, pose, (&part, *rect), |scene, at| {
-                crate::widget::Button::paint(scene, at, tr, theme, &face);
+                tilo_ui_controls::widget::Button::paint(scene, at, tr, theme, &face);
             });
         } else if let Some(icon) = Icon::from_name(&action.icon) {
             posed(scene, transform, pose, (&part, *rect), |scene, at| {
@@ -625,14 +625,14 @@ pub(crate) fn labelled_face(
     rect: Rect,
     name: &str,
     primary: bool,
-) -> crate::widget::ButtonFace<'_> {
-    crate::widget::ButtonFace::new(rect, name)
+) -> tilo_ui_controls::widget::ButtonFace<'_> {
+    tilo_ui_controls::widget::ButtonFace::new(rect, name)
         .role(if primary {
-            crate::widget::ButtonRole::Primary
+            tilo_ui_controls::widget::ButtonRole::Primary
         } else {
-            crate::widget::ButtonRole::Plain
+            tilo_ui_controls::widget::ButtonRole::Plain
         })
-        .control_size(crate::widget::ControlSize::Small)
+        .control_size(tilo_ui_controls::widget::ControlSize::Small)
 }
 
 pub(crate) fn picker_width(label_w: f64, theme: &Theme) -> f64 {
@@ -688,13 +688,13 @@ pub(crate) fn paint_picker(
         (rect.x0 + pad * 2.0 + label_w + gap + LOCATION_ICON_PX).min(rect.x1),
         rect.y1,
     );
-    let face = crate::widget::ButtonFace::new(face_rect, "")
-        .role(crate::widget::ButtonRole::Plain)
-        .control_size(crate::widget::ControlSize::Small)
+    let face = tilo_ui_controls::widget::ButtonFace::new(face_rect, "")
+        .role(tilo_ui_controls::widget::ButtonRole::Plain)
+        .control_size(tilo_ui_controls::widget::ControlSize::Small)
         .hovered(lift.hovered)
         .pressed(lift.pressed)
         .focused(lift.focused);
-    crate::widget::Button::paint(scene, transform, tr, theme, &face);
+    tilo_ui_controls::widget::Button::paint(scene, transform, tr, theme, &face);
     let y = rect.center().y - label.height / 2.0;
     label.paint(
         scene,

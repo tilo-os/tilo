@@ -21,7 +21,6 @@ use taffy::{AvailableSpace, NodeId, Size, TaffyTree};
 use vello::kurbo::{Point, Rect};
 use winit::event::WindowEvent;
 
-use crate::{widget::Button, widget::ButtonRole, widget::ControlSize};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_base::widget::identity::concrete::Decorator;
@@ -35,6 +34,7 @@ use tilo_ui_base::{
     widget::AudiencePresentationProvider, widget::DrawChild, widget::Element, widget::EventCtx,
     widget::FullscreenProvider, widget::TaffyTreeExt, widget::Widget, widget::layout_rect,
 };
+use tilo_ui_controls::{widget::Button, widget::ButtonRole, widget::ControlSize};
 
 /// Which screen the window fills while the view is presented.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

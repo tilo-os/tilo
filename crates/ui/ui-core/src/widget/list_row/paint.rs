@@ -9,7 +9,7 @@ use vello::peniko::{Color, Fill};
 use super::{
     ListRowFace, RowGeometry, RowLeading, RowMark, RowMetrics, RowValue, SwipeAction, found_spans,
 };
-use crate::{widget::BadgeFace, widget::MediaArt};
+use crate::widget::MediaArt;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
@@ -19,6 +19,7 @@ use tilo_ui_base::{chrome::RowJoin, chrome::SelectionState, chrome::paint_row_se
 use tilo_ui_base::{
     tokens::colors::NON_TEXT_MIN_CONTRAST, tokens::colors::SMALL_TEXT_MIN_CONTRAST,
 };
+use tilo_ui_controls::widget::BadgeFace;
 
 /// Where a row's words stand ([`ListRowFace::text_frame`]).
 pub(super) struct TextFrame {
@@ -226,7 +227,7 @@ impl ListRowFace<'_> {
                         &RoundedRect::from_rect(*r, m.radius),
                     );
                     if self.interaction.focused {
-                        crate::widget::activation::paint_focus_ring(
+                        tilo_ui_controls::widget::activation::paint_focus_ring(
                             ctx.scene,
                             ctx.transform,
                             r.inset(-2.0),
@@ -467,7 +468,7 @@ impl ListRowFace<'_> {
             && self.hovered_action.is_none()
             && !self.card
         {
-            crate::widget::activation::paint_focus_ring(
+            tilo_ui_controls::widget::activation::paint_focus_ring(
                 ctx.scene,
                 ctx.transform,
                 frame_row.inset(-2.0),
@@ -677,8 +678,10 @@ impl ListRowFace<'_> {
         // mark alone, then the chip goes, rather than drawing over the face or the title.
         let room = (slot.x1 - x).max(0.0);
         let chip = author.writer.and_then(|writer| {
-            let lead = crate::widget::ChipLead::Agent(theme.tokens.colors.presence.hue(writer.hue));
-            let named = crate::widget::ChipFace::intrinsic_width(
+            let lead = tilo_ui_controls::widget::ChipLead::Agent(
+                theme.tokens.colors.presence.hue(writer.hue),
+            );
+            let named = tilo_ui_controls::widget::ChipFace::intrinsic_width(
                 writer.label,
                 lead,
                 false,
@@ -688,7 +691,9 @@ impl ListRowFace<'_> {
             if named <= room {
                 return Some((writer.label, lead, named));
             }
-            let mark = crate::widget::ChipFace::intrinsic_width("", lead, false, ctx.text, theme);
+            let mark = tilo_ui_controls::widget::ChipFace::intrinsic_width(
+                "", lead, false, ctx.text, theme,
+            );
             (mark <= room).then_some(("", lead, mark))
         });
         let chip_w = chip.as_ref().map_or(0.0, |(.., width)| *width);
@@ -708,16 +713,16 @@ impl ListRowFace<'_> {
             None,
         );
         if let (Some((label, lead, width)), Some(writer)) = (chip, author.writer) {
-            let height = crate::widget::ChipFace::height(theme);
+            let height = tilo_ui_controls::widget::ChipFace::height(theme);
             let pill = Rect::new(
                 slot.x1 - width,
                 line_cy - height / 2.0,
                 slot.x1,
                 line_cy + height / 2.0,
             );
-            crate::widget::ChipFace::new(pill, label)
+            tilo_ui_controls::widget::ChipFace::new(pill, label)
                 .lead(lead)
-                .style(crate::widget::ChipStyle::Identity(
+                .style(tilo_ui_controls::widget::ChipStyle::Identity(
                     theme.tokens.colors.presence.hue(writer.hue),
                 ))
                 .bare()
@@ -839,7 +844,8 @@ impl ListRowFace<'_> {
                         theme.text_primary,
                     );
                 }
-                let mut face = crate::widget::checkbox::CheckboxFace::new(boxed, checked);
+                let mut face =
+                    tilo_ui_controls::widget::checkbox::CheckboxFace::new(boxed, checked);
                 if self.mark_tone != Tone::Neutral {
                     face = face.ring(theme.tokens.colors.ink_on_any(
                         &[under],
@@ -850,7 +856,7 @@ impl ListRowFace<'_> {
                 if let Some(pose) = self.check_pose {
                     face = face.pose(pose);
                 }
-                crate::widget::Checkbox::paint(ctx.scene, ctx.transform, theme, &face);
+                tilo_ui_controls::widget::Checkbox::paint(ctx.scene, ctx.transform, theme, &face);
             }
             RowLeading::Swatch(colour) => {
                 let r = Rect::from_center_size(slot.center(), (m.icon, m.icon));

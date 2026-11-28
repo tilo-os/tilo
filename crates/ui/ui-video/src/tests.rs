@@ -6,8 +6,8 @@ use tilo_ui_base::theme::Theme;
 
 use tilo_ui_base::synthetic_input::cursor_moved;
 
-use tilo_ui::testing::dispatch;
 use tilo_ui_base::synthetic_input::mouse_press;
+use tilo_ui_controls::testing::dispatch;
 use winit::keyboard::{Key, NamedKey};
 
 tilo_test_env::scenario! {

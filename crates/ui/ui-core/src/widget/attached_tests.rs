@@ -21,7 +21,7 @@ fn message_actions(on: &str) -> tilo_actions::ResourceSpec {
 }
 
 fn bound(on: &str, action: &str) -> Event {
-    Event::Action(crate::Bind::bound(
+    Event::Action(tilo_ui_controls::Bind::bound(
         tilo_actions::ActionBinding::unit_for(&message_actions(on), action)
             .expect("the message publishes it"),
     ))
@@ -294,7 +294,7 @@ tilo_test_env::scenario! {
         let queue = tilo_ui_base::Intents::default();
         let (attached, _) = message(&queue);
         let entries = menu_entries(attached.menu);
-        let mut menu = crate::widget::ContextMenu::new();
+        let mut menu = tilo_ui_controls::widget::ContextMenu::new();
         let mut runs = Vec::new();
         for entry in entries {
             runs.push(entry.run_for_tests());
@@ -302,11 +302,11 @@ tilo_test_env::scenario! {
         }
         menu.open_at([10.0, 10.0]);
         menu.focus_item(0);
-        crate::testing::dispatch(
+        tilo_ui_controls::testing::dispatch(
             &mut menu,
             &tilo_ui_base::synthetic_input::named_key(winit::keyboard::NamedKey::ArrowRight),
         );
-        crate::testing::dispatch(
+        tilo_ui_controls::testing::dispatch(
             &mut menu,
             &tilo_ui_base::synthetic_input::named_key(winit::keyboard::NamedKey::Enter),
         );

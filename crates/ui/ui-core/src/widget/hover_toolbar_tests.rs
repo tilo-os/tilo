@@ -7,7 +7,7 @@ use taffy::TaffyTree;
 use vello::kurbo::Point;
 
 use super::*;
-use crate::widget::Button;
+use tilo_ui_controls::widget::Button;
 
 fn laid_out(bar: &mut HoverToolbar) -> (TaffyTree<()>, taffy::NodeId) {
     let mut taffy = TaffyTree::<()>::new();
@@ -50,7 +50,7 @@ struct Laid {
 
 impl Laid {
     fn send(&mut self, event: &WindowEvent) {
-        crate::testing::Dispatch::new()
+        tilo_ui_controls::testing::Dispatch::new()
             .layout(&self.taffy, self.node)
             .send(&mut self.bar, event);
     }
@@ -58,7 +58,7 @@ impl Laid {
 
 fn message() -> Laid {
     let row = Box::new(
-        crate::widget::Container::new()
+        tilo_ui_controls::widget::Container::new()
             .with_no_padding()
             .with_width(560.0)
             .with_child(Box::new(tilo_ui_base::widget::Spacer::fixed(64.0))),
@@ -136,7 +136,7 @@ fn focus_first(widget: &mut dyn Widget, done: &mut bool) {
 /// one control.
 fn place() -> Laid {
     let content = Box::new(
-        crate::widget::Container::new()
+        tilo_ui_controls::widget::Container::new()
             .with_no_padding()
             .with_width(560.0)
             .with_child(Box::new(Button::new("inside", "Inside the place"))),

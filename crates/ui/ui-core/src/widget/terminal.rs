@@ -18,13 +18,13 @@ use crate::terminal::{
     SessionHandle, Style,
 };
 use crate::widget::OverlayScrollbar;
-use crate::widget::scrollbar::PressOutcome;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::ScrollMetrics;
 use tilo_ui_base::{key_input, key_input::Button, key_input::Held, key_input::Keys};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle, text_render::TextWeight};
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::scrollbar::PressOutcome;
 
 /// The height a grid takes where nothing bounds it, as on a page that scrolls: a screenful of
 /// rows at the body text's size.
@@ -1141,8 +1141,12 @@ impl Widget for Terminal {
                 // Ctrl+Shift+T are the desktop's tab chords, with no bytes of their own. Ctrl+T
                 // and Ctrl+W stay the shell's.
                 let conventions = tilo_ui_base::platform::PlatformConventions::default();
-                if crate::content_zoom::ZoomStep::from_key(conventions, modifiers, &key.logical_key)
-                    .is_some()
+                if tilo_ui_controls::content_zoom::ZoomStep::from_key(
+                    conventions,
+                    modifiers,
+                    &key.logical_key,
+                )
+                .is_some()
                     || matches!(
                         crate::shell_tabs::chord_request(
                             &key.logical_key,
@@ -1211,7 +1215,7 @@ impl Widget for Terminal {
                 }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                if crate::content_zoom::is_zoom_scroll(event, ctx.modifiers) {
+                if tilo_ui_controls::content_zoom::is_zoom_scroll(event, ctx.modifiers) {
                     return;
                 }
                 let step = self.glide.wheel(delta, *phase, self.reduce_motion);

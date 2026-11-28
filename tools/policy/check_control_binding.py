@@ -4,7 +4,7 @@
 A control runs a ``BoundAction`` (``crates/ui/ui-base``): the action's address
 and how the control's value becomes the action's arguments. ``tilo-ui`` makes
 every one from the ``ActionBinding`` a resource exports, which checks each value
-against the action's declared parameters (``crates/ui/ui-core/src/bind.rs``).
+against the action's declared parameters (``crates/ui/ui-controls/src/bind.rs``).
 A crate that made one itself would bind a control to an address and arguments
 of its own making, past that check.
 
@@ -25,7 +25,7 @@ SCANNED = (Path("crates"), Path("apps"), Path("tools"), Path("sdk"))
 CONSTRUCTOR = "from_tilo_ui_binding"
 ALLOWED = (
     Path("crates/ui/ui-base/src/widget/action_emitter.rs"),
-    Path("crates/ui/ui-core/src/bind.rs"),
+    Path("crates/ui/ui-controls/src/bind.rs"),
 )
 
 

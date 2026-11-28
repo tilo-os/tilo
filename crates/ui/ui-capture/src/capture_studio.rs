@@ -12,15 +12,16 @@
 use automerge::ObjId;
 use std::collections::HashMap;
 use tilo_ui::{
-    widget::Button, widget::ButtonFace, widget::CaptureButtonFace, widget::CaptureKind,
-    widget::ControlSize, widget::IconButton, widget::selection_handles::Handle,
-    widget::selection_handles::SelectionHandles, widget::toggle_group::Segment,
-    widget::toggle_group::SegmentedFace, widget::toggle_group::SegmentedStyle,
+    widget::CaptureButtonFace, widget::CaptureKind, widget::IconButton,
+    widget::selection_handles::Handle, widget::selection_handles::SelectionHandles,
+    widget::toggle_group::Segment, widget::toggle_group::SegmentedFace,
+    widget::toggle_group::SegmentedStyle,
 };
 use tilo_ui_base::{
     icons::Icon, paint::PaintCtx, presence::PresenceCtx, text_render::TextRenderer, theme::Theme,
     widget::TaffyTreeExt, widget::Widget,
 };
+use tilo_ui_controls::{widget::Button, widget::ButtonFace, widget::ControlSize};
 
 use taffy::{Dimension, NodeId, Size as TaffySize, Style, TaffyTree};
 use tilo_ui::time::{Duration, Instant};
@@ -429,10 +430,10 @@ pub struct CaptureStudio {
     /// Online devices "Send…" may offer, refreshed by the shell.
     send_devices: Vec<ScreenshotSendDevice>,
     /// The open "Send…" target picker and the target behind each row.
-    send_menu: Option<tilo_ui::widget::context_menu::ContextMenu>,
+    send_menu: Option<tilo_ui_controls::widget::context_menu::ContextMenu>,
     send_menu_targets: Vec<Option<ScreenshotSendTarget>>,
     /// The open options popover and what each of its rows does.
-    options_menu: Option<tilo_ui::widget::context_menu::ContextMenu>,
+    options_menu: Option<tilo_ui_controls::widget::context_menu::ContextMenu>,
     options_choices: Vec<Option<OptionChoice>>,
     delay_seconds: u8,
     armed_capture: Option<ArmedCapture>,
@@ -883,7 +884,7 @@ impl CaptureStudio {
     /// Open the target picker under the receipt's Send button: the workspace
     /// first (always available), then each online device.
     fn open_send_menu(&mut self, anchor: Rect) {
-        use tilo_ui::widget::context_menu::{ContextMenu, MenuItem};
+        use tilo_ui_controls::{widget::context_menu::ContextMenu, widget::context_menu::MenuItem};
         let mut menu = ContextMenu::new();
         let mut targets = Vec::new();
         menu.push(MenuItem::icon_action(
@@ -1411,7 +1412,7 @@ impl CaptureStudio {
     }
 
     fn open_options_menu(&mut self, anchor: Rect) {
-        use tilo_ui::widget::context_menu::{ContextMenu, MenuItem};
+        use tilo_ui_controls::{widget::context_menu::ContextMenu, widget::context_menu::MenuItem};
         let sections = self.option_sections();
         if sections.is_empty() {
             return;
@@ -2235,7 +2236,7 @@ struct MenuOutcome {
 }
 
 fn drive_menu(
-    menu: &mut tilo_ui::widget::context_menu::ContextMenu,
+    menu: &mut tilo_ui_controls::widget::context_menu::ContextMenu,
     cursor: Point,
     e: &WindowEvent,
     (scale, modifiers): (f64, winit::event::Modifiers),

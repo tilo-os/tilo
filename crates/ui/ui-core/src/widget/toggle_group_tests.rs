@@ -1,7 +1,7 @@
 use super::test_support::*;
 use super::*;
-use crate::testing::dispatch;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::testing::dispatch;
 
 use tilo_ui_base::synthetic_input::cursor_moved;
 

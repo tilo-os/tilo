@@ -13,7 +13,6 @@ use vello::peniko::Fill;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::pointer_replay::{PressAt, Release};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::widget::composition_parts::Parts;
@@ -21,17 +20,18 @@ use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
 use tilo_ui_base::{
     chrome::RowJoin, chrome::SelectionState, chrome::paint_row_selection, chrome::row_bleed,
 };
+use tilo_ui_controls::{pointer_replay::PressAt, pointer_replay::Release};
 
 use crate::widget::list_row::RowStatus;
-use crate::{
-    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
-    widget::Interaction, widget::Text,
-};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{
     widget::AvatarFace, widget::Element, widget::TaffyTreeExt, widget::Tone, widget::Widget,
+};
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
+    widget::Interaction, widget::Text,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -672,7 +672,7 @@ struct Disclosure {
     on_toggle: Option<Box<dyn FnMut(bool)>>,
     interaction: Interaction,
     /// The press on the header; `interaction.pressed` mirrors it.
-    press: crate::pointer_replay::HeldPress,
+    press: tilo_ui_controls::pointer_replay::HeldPress,
     cursor: Point,
     toggled: bool,
 }
@@ -1007,7 +1007,7 @@ impl Widget for HeaderRow {
                 theme,
             );
             if state.focused {
-                crate::widget::paint_focus_ring(
+                tilo_ui_controls::widget::paint_focus_ring(
                     scene,
                     transform,
                     self.parts.rect.inflate(row_bleed(theme) - 2.0, -2.0),
@@ -1198,7 +1198,7 @@ impl Section {
             expanded: Rc::clone(expanded),
             on_toggle: None,
             interaction: Interaction::default(),
-            press: crate::pointer_replay::HeldPress::default(),
+            press: tilo_ui_controls::pointer_replay::HeldPress::default(),
             cursor: Point::ZERO,
             toggled: false,
         });
@@ -1263,7 +1263,7 @@ impl Section {
                 expanded: Rc::clone(&state),
                 on_toggle,
                 interaction: Interaction::default(),
-                press: crate::pointer_replay::HeldPress::default(),
+                press: tilo_ui_controls::pointer_replay::HeldPress::default(),
                 cursor: Point::ZERO,
                 toggled: false,
             });

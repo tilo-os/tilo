@@ -107,7 +107,7 @@ tilo_test_env::scenario! {
         }
 
         fn manual_allocation_at(scale: f64) -> Rect {
-            use crate::widget::Button;
+            use tilo_ui_controls::widget::Button;
             use tilo_ui_base::widget::Manual;
             let mut widget = Manual::new(|ctx| {
                 ctx.place(0, Rect::new(10.25, 20.75, 130.75, 61.0))?;
@@ -170,7 +170,7 @@ tilo_test_env::scenario! {
         }
 
         fn pixel_rounding_at(scale: f64) -> Rect {
-            let mut widget = crate::widget::Container::new()
+            let mut widget = tilo_ui_controls::widget::Container::new()
                 .with_no_padding()
                 .with_size(100.25, 40.25);
             let _grid = enter_device_scale(scale);
@@ -217,7 +217,7 @@ tilo_test_env::scenario! {
 
     phase focus_captured_across_a_rebuild_builds_no_accessibility_node_for_a_named_target;
     {
-        use crate::widget::Column;
+        use tilo_ui_controls::widget::Column;
         let built = std::rc::Rc::new(std::cell::Cell::new(0));
         let list = |focused: Option<Option<&'static str>>| {
             let mut column = Column::new();
@@ -285,7 +285,7 @@ tilo_test_env::scenario! {
         }
 
         fn current_focus_refuses_unadmitted_disabled_excluded_and_unrelated_siblings() {
-            use crate::widget::Column;
+            use tilo_ui_controls::widget::Column;
             let mut one = AnonymousFocusProbe::new("one");
             let mut tree = TaffyTree::new();
             let mut nodes = HashMap::new();
@@ -315,7 +315,7 @@ tilo_test_env::scenario! {
         }
 
         fn focus_never_uses_an_ordinal_or_an_ambiguous_semantic_key() {
-            use crate::widget::{Button, Column};
+            use tilo_ui_controls::{widget::Button, widget::Column};
             for target_keys in [
                 ["other", "target"],
                 ["target", "target"],
@@ -355,7 +355,7 @@ tilo_test_env::scenario! {
         }
 
         fn duplicate_source_key_cannot_transfer_focus_to_the_surviving_other_control() {
-            use crate::widget::{Button, Column};
+            use tilo_ui_controls::{widget::Button, widget::Column};
             let mut old = Column::new()
                 .push(Box::new(Button::new("duplicate", "Removed")))
                 .push(Box::new(Button::new("duplicate", "Survivor")));
@@ -383,7 +383,7 @@ tilo_test_env::scenario! {
         }
 
         fn review_disabled_duplicate_target_does_not_transfer_focus_to_enabled_other() {
-            use crate::widget::{Button, Column};
+            use tilo_ui_controls::{widget::Button, widget::Column};
             let mut old = Button::new("target", "Original");
             let mut tree = TaffyTree::new();
             let mut nodes = HashMap::new();
@@ -422,14 +422,14 @@ tilo_test_env::scenario! {
         /// whose first line takes its focus, laid out as one unnamed measured leaf under its
         /// own node.
         struct Lines {
-            lines: Vec<crate::widget::TextInput>,
+            lines: Vec<tilo_ui_controls::widget::TextInput>,
             leaf: tilo_ui_base::widget::Spacer,
         }
         impl Lines {
             fn new(count: usize) -> Self {
                 Self {
                     lines: (0..count)
-                        .map(|_| crate::widget::TextInput::new(Vec::new()))
+                        .map(|_| tilo_ui_controls::widget::TextInput::new(Vec::new()))
                         .collect(),
                     leaf: tilo_ui_base::widget::Spacer::new(),
                 }
@@ -535,7 +535,7 @@ tilo_test_env::scenario! {
         }
 
         fn duplicate_named_editor_or_removed_editor_cannot_receive_focus() {
-            use crate::widget::Column;
+            use tilo_ui_controls::widget::Column;
             for duplicate in [false, true] {
                 let mut old = Lines::new(1);
                 old.set_focus(true);
@@ -614,10 +614,8 @@ tilo_test_env::scenario! {
 
     phase canonical_tab_focus_survives_reorder_but_never_transfers_to_a_remaining_peer;
     {
-        use crate::widget::{
-            Column,
-            tabs::{TabBar, TabDescriptor},
-        };
+        use tilo_ui_controls::widget::Column;
+        use crate::{widget::tabs::TabBar, widget::tabs::TabDescriptor};
         let bar = |id| {
             Box::new(TabBar::new(
                 &format!("g{id}"),

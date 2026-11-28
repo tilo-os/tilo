@@ -2,8 +2,9 @@
 //! included, without the app telling it.
 
 use automerge::{ROOT, ReadDoc, ScalarValue, Value, transaction::Transactable};
-use tilo_ui::widget::{ModelView, Text};
+use tilo_ui::widget::ModelView;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::Text;
 
 fn string(doc: &automerge::AutoCommit, key: &str) -> String {
     match doc.get(&ROOT, key) {

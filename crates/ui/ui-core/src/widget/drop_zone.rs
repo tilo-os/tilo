@@ -13,7 +13,6 @@ use winit::event::WindowEvent;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
 
-use crate::widget::Button;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
@@ -21,6 +20,7 @@ use tilo_ui_base::{
     text_render::ParagraphAlign, text_render::TextRenderer, text_render::TextStyle,
 };
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::Button;
 
 #[derive(Clone, Debug)]
 struct ZoneMetrics {

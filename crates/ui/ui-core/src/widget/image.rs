@@ -1213,7 +1213,7 @@ mod tests {
         {
             let heard = std::sync::Arc::new(Heard::default());
             tilo_ui_base::key_input::provide("remote-screen", heard.clone());
-            use crate::widget::Container;
+            use tilo_ui_controls::widget::Container;
             let heard = std::sync::Arc::new(Heard::default());
             tilo_ui_base::key_input::provide("remote-screen", heard.clone());
             let picture = Image::from_rgba(Arc::from(vec![0u8; 16 * 16 * 4]), 16, 16)

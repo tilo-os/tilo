@@ -12,8 +12,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use tilo_ui::widget::Button;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::Button;
 
 /// What [`sends`] shows: its button, the resource it publishes and what a send runs.
 struct Sends {
@@ -71,7 +71,7 @@ pub fn sends_through<I: 'static>(
         binding: Rc::new(bound),
         content: Box::new(Sends {
             child: Box::new(
-                tilo_ui::widget::Column::new()
+                tilo_ui_controls::widget::Column::new()
                     .with_no_padding()
                     .with_intrinsic_height()
                     .push(control(binding)),
@@ -144,7 +144,7 @@ impl Widget for BoundSends {
         dyn crate::bound_dispatch::BoundTraversal,
         dyn tilo_ui_base::widget::controls::ActionControls
     );
-    tilo_ui::testing::delegate_widget_methods!(
+    tilo_ui_controls::testing::delegate_widget_methods!(
         content: sync,
         build_layout,
         apply_layout,
@@ -218,11 +218,11 @@ impl tilo_ui_base::widget::controls::ActionControls for BoundSends {
 impl Widget for Sends {
     tilo_ui_base::provides!(
         dyn tilo_ui_base::widget::controls::ActionControls,
-        dyn tilo_ui::widget::resources::PublishesResources,
+        dyn tilo_ui_controls::widget::resources::PublishesResources,
         dyn tilo_ui_base::widget::ResourceOperations
     );
 
-    tilo_ui::testing::delegate_widget_methods!(
+    tilo_ui_controls::testing::delegate_widget_methods!(
         child: sync,
         build_layout,
         apply_layout,
@@ -264,7 +264,7 @@ impl tilo_ui_base::widget::ResourceOperations for Sends {
     }
 }
 
-impl tilo_ui::widget::resources::PublishesResources for Sends {
+impl tilo_ui_controls::widget::resources::PublishesResources for Sends {
     fn resources(&self, _: &automerge::AutoCommit) -> Vec<tilo_actions::ResourceSpec> {
         vec![self.resource.clone()]
     }

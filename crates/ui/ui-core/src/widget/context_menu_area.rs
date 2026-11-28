@@ -15,15 +15,15 @@ use std::rc::Rc;
 use vello::kurbo::{Point, Rect};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
-use super::{ContextMenu, MenuItem};
 use tilo_ui_base::{widget::Element, widget::EventCtx, widget::Widget};
+use tilo_ui_controls::{widget::ContextMenu, widget::MenuItem};
 
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 
 /// A menu's command as an entry of a context menu.
-impl From<crate::widget::MenuItemProps> for MenuEntry {
-    fn from(mut props: crate::widget::MenuItemProps) -> Self {
+impl From<tilo_ui_controls::widget::MenuItemProps> for MenuEntry {
+    fn from(mut props: tilo_ui_controls::widget::MenuItemProps) -> Self {
         if props.separator {
             return MenuEntry::separator();
         }
@@ -240,8 +240,8 @@ impl MenuEntry {
     #[must_use]
     pub fn fold_numbered(
         rows: Vec<(usize, MenuEntry)>,
-    ) -> (Vec<MenuEntry>, Vec<crate::widget::MenuPick>) {
-        use crate::widget::MenuPick;
+    ) -> (Vec<MenuEntry>, Vec<tilo_ui_controls::widget::MenuPick>) {
+        use tilo_ui_controls::widget::MenuPick;
         let mut folded: Vec<MenuEntry> = Vec::with_capacity(rows.len());
         let mut picks: Vec<MenuPick> = Vec::with_capacity(rows.len());
         let mut rest = rows.into_iter().peekable();
@@ -290,7 +290,7 @@ impl MenuEntry {
         let more = more.then(|| {
             Rc::new(move || {
                 *wants_more.borrow_mut() = Some(Chosen::More);
-            }) as super::context_menu::MenuAction
+            }) as tilo_ui_controls::widget::context_menu::MenuAction
         });
         let item = MenuItem::emoji_row(
             emoji,
@@ -665,10 +665,10 @@ impl ContextMenuArea {
         // names what is under the pointer, else the window
         // (`shared_selection::pointed_selection`, the one subject rule).
         #[cfg(feature = "model")]
-        let focused = crate::shared_selection::subtree_selection(self.content.as_ref());
+        let focused = tilo_ui_controls::shared_selection::subtree_selection(self.content.as_ref());
         #[cfg(not(feature = "model"))]
         let focused = None;
-        menu.set_about(crate::shared_selection::pointed_selection(
+        menu.set_about(tilo_ui_controls::shared_selection::pointed_selection(
             focused, at_pointer,
         ));
         menu.set_interaction_environment(self.environment);
@@ -810,8 +810,10 @@ impl ContextMenuArea {
                 let at = self.cursor;
                 Some((Rect::new(at.x, at.y, at.x, at.y), Some(at)))
             }
-            _ if super::context_menu::opens_from_keyboard(event, ctx.modifiers.state())
-                && focus_within(self.content.as_ref()) =>
+            _ if tilo_ui_controls::widget::context_menu::opens_from_keyboard(
+                event,
+                ctx.modifiers.state(),
+            ) && focus_within(self.content.as_ref()) =>
             {
                 // The item that has the keyboard, as every platform opens a
                 // context menu from it; the focused widget itself where the
@@ -1292,10 +1294,10 @@ mod tests {
         let Some(row) = area.menu().item_rect(1) else {
             panic!("the second action must have a hit target");
         };
-        crate::testing::dispatch(&mut area, &moved(row.center()));
-        crate::testing::dispatch(&mut area, &right_release());
+        tilo_ui_controls::testing::dispatch(&mut area, &moved(row.center()));
+        tilo_ui_controls::testing::dispatch(&mut area, &right_release());
         assert_eq!(area.menu().hovered(), Some(1));
-        crate::testing::dispatch(&mut area, &named_key(NamedKey::Enter));
+        tilo_ui_controls::testing::dispatch(&mut area, &named_key(NamedKey::Enter));
         assert_eq!(chosen_action(&mut area).as_deref(), Some("action-2"));
     }
 
@@ -1304,12 +1306,12 @@ mod tests {
         // Motion reads at its end: this test checks the resting frame.
         let _settled = tilo_ui_base::motion::testing::settled();
         let (mut area, at) = opening_menu();
-        crate::testing::dispatch(&mut area, &named_key(NamedKey::ArrowDown));
+        tilo_ui_controls::testing::dispatch(&mut area, &named_key(NamedKey::ArrowDown));
         assert_eq!(area.menu().hovered(), Some(1));
-        crate::testing::dispatch(&mut area, &moved(at));
-        crate::testing::dispatch(&mut area, &right_release());
+        tilo_ui_controls::testing::dispatch(&mut area, &moved(at));
+        tilo_ui_controls::testing::dispatch(&mut area, &right_release());
         assert_eq!(area.menu().hovered(), Some(1));
-        crate::testing::dispatch(&mut area, &named_key(NamedKey::Enter));
+        tilo_ui_controls::testing::dispatch(&mut area, &named_key(NamedKey::Enter));
         assert_eq!(chosen_action(&mut area).as_deref(), Some("action-2"));
     }
 
@@ -1321,7 +1323,7 @@ mod tests {
                 let named = content.test_id().unwrap_or_default().to_owned();
                 vec![MenuEntry::bound(
                     format!("{named} {}", at.is_some()),
-                    crate::testing::bound_press("test:menu", "rows"),
+                    tilo_ui_controls::testing::bound_press("test:menu", "rows"),
                 )]
             },
         );
@@ -1345,7 +1347,7 @@ mod tests {
                 vec![
                     MenuEntry::bound(
                         format!("Take {n}"),
-                        crate::testing::bound_press("test:menu", &format!("take-{n}")),
+                        tilo_ui_controls::testing::bound_press("test:menu", &format!("take-{n}")),
                     )
                     .with_shortcut("Ctrl+T"),
                     MenuEntry::separator(),
@@ -1480,7 +1482,6 @@ pub mod test_support {
     use tilo_ui::automerge::*;
     use tilo_ui::kurbo::{Affine, Point, Rect};
     use tilo_ui::retained_present::*;
-    use tilo_ui::testing::*;
     use tilo_ui::vello::Scene;
     use tilo_ui::widget::*;
     use tilo_ui_base::a11y::*;
@@ -1493,6 +1494,7 @@ pub mod test_support {
     use tilo_ui_base::theme::Theme;
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
+    use tilo_ui_controls::testing::*;
     use winit::event::*;
     use winit::keyboard::*;
     pub fn moved(at: Point) -> WindowEvent {
@@ -1513,13 +1515,16 @@ pub mod test_support {
                 .map(|index| {
                     MenuEntry::bound(
                         format!("Action {index}"),
-                        crate::testing::bound_press("test:menu", &format!("action-{index}")),
+                        tilo_ui_controls::testing::bound_press(
+                            "test:menu",
+                            &format!("action-{index}"),
+                        ),
                     )
                 })
                 .collect()
         });
         let at = Point::new(20.0, 20.0);
-        crate::testing::dispatch(&mut area, &moved(at));
+        tilo_ui_controls::testing::dispatch(&mut area, &moved(at));
         assert!(area.open_at(at, true));
         (area, at)
     }
@@ -1588,9 +1593,9 @@ pub mod test_support {
     #[test]
     fn a_separator_command_is_a_separator_entry() {
         assert!(matches!(
-            MenuEntry::from(crate::widget::MenuItemProps {
+            MenuEntry::from(tilo_ui_controls::widget::MenuItemProps {
                 separator: true,
-                ..crate::widget::MenuItemProps::default()
+                ..tilo_ui_controls::widget::MenuItemProps::default()
             })
             .item(),
             MenuItem::Separator

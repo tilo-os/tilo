@@ -684,7 +684,13 @@ impl DisclosureRow {
             * Affine::translate(-centre.to_vec2());
         Icon::ChevronRight.draw(ctx.scene, rotated, chevron, colors.text_dim);
         if self.focused {
-            crate::widget::paint_focus_ring(ctx.scene, ctx.transform, outer, radius, theme);
+            tilo_ui_controls::widget::paint_focus_ring(
+                ctx.scene,
+                ctx.transform,
+                outer,
+                radius,
+                theme,
+            );
         }
     }
 

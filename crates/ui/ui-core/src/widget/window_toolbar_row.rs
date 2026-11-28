@@ -9,15 +9,18 @@ use vello::kurbo::{Affine, Point, Rect};
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use super::autocomplete::{Suggestion, SuggestionList};
 use super::breadcrumb::Breadcrumb;
-use super::context_menu::{ContextMenu, MenuItem};
-use super::text_input::{AccessoryAction, FieldFace, TextInput};
 use super::toggle_group::{SegmentedFace, ToggleGroup};
 use super::window_controls::{ButtonFace, CONTROL_GAP, CONTROL_PX, paint_icon_button};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::motion::CrossFade;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::{widget::autocomplete::Suggestion, widget::autocomplete::SuggestionList};
+use tilo_ui_controls::{widget::context_menu::ContextMenu, widget::context_menu::MenuItem};
+use tilo_ui_controls::{
+    widget::text_input::AccessoryAction, widget::text_input::FieldFace,
+    widget::text_input::TextInput,
+};
 
 use crate::time::Instant;
 use crate::window_toolbar::{ToolbarEvent, WindowToolbar};
@@ -59,7 +62,8 @@ pub const VIEW_TARGET_PREFIX: &str = "window-toolbar-view:";
 pub const VIEWS_MENU_TARGET: &str = "window-toolbar-views";
 pub const NOTICE_TARGET_PREFIX: &str = "window-toolbar-notice:";
 
-const VIEWS_SIZE: super::ControlSize = super::ControlSize::Small;
+const VIEWS_SIZE: tilo_ui_controls::widget::ControlSize =
+    tilo_ui_controls::widget::ControlSize::Small;
 
 const SECTION_GAP: f64 = tilo_ui_base::tokens::Spacing::BASE.s2 as f64;
 pub(crate) const LOCATION_ICON_PX: f64 = tilo_ui_base::tokens::Metrics::BASE.icon_control as f64;
@@ -698,7 +702,8 @@ impl ToolbarRow {
             return false;
         }
         self.menu.set_items(items);
-        self.menu.set_align(super::PanelAlign::Leading);
+        self.menu
+            .set_align(tilo_ui_controls::widget::PanelAlign::Leading);
         self.menu.open_anchored(anchor, self.popup_area);
         self.menu_entries = rows;
         self.menu_part = Some(Part::Location);
@@ -1027,7 +1032,7 @@ impl ToolbarRow {
             entries,
             Part::Overflow,
             self.parts.overflow,
-            super::PanelAlign::Trailing,
+            tilo_ui_controls::widget::PanelAlign::Trailing,
         );
         true
     }
@@ -1103,7 +1108,7 @@ impl ToolbarRow {
             entries,
             Part::ViewsMenu,
             anchor,
-            super::PanelAlign::Trailing,
+            tilo_ui_controls::widget::PanelAlign::Trailing,
         );
         true
     }
@@ -1121,9 +1126,9 @@ impl ToolbarRow {
             return false;
         };
         let align = if matches!(part, Part::Leading(_)) {
-            super::PanelAlign::Leading
+            tilo_ui_controls::widget::PanelAlign::Leading
         } else {
-            super::PanelAlign::Trailing
+            tilo_ui_controls::widget::PanelAlign::Trailing
         };
         self.open_menu(items, entries, part.clone(), anchor, align);
         self.menu_action = Some(id);
@@ -1136,7 +1141,7 @@ impl ToolbarRow {
         entries: Vec<Option<MenuEntry>>,
         part: Part,
         anchor: Rect,
-        align: super::PanelAlign,
+        align: tilo_ui_controls::widget::PanelAlign,
     ) {
         self.menu.set_items(items);
         self.menu.set_align(align);

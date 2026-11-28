@@ -519,9 +519,12 @@ pub fn paint_history_control(
         return;
     }
     let name = tilo_ui_base::i18n::I18nManager::lookup_plain("history-mode-title");
-    let face =
-        crate::widget::ButtonFace::icon_only(rect, tilo_ui_base::icons::Icon::History, &name)
-            .toggled(control.is_open())
-            .hovered(hovered);
-    crate::widget::Button::paint(scene, transform, text, theme, &face);
+    let face = tilo_ui_controls::widget::ButtonFace::icon_only(
+        rect,
+        tilo_ui_base::icons::Icon::History,
+        &name,
+    )
+    .toggled(control.is_open())
+    .hovered(hovered);
+    tilo_ui_controls::widget::Button::paint(scene, transform, text, theme, &face);
 }

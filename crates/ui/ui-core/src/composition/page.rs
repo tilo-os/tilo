@@ -1656,7 +1656,7 @@ pub fn theme_css(theme: &tilo_ui_base::Theme) -> String {
     // height, the panel's inset round the rows (the armed row's too), what is left of the row's
     // content inset inside that, the glyph's size and the air after it.
     let tokens = &theme.tokens;
-    let inset = crate::widget::floating_surface::menu_inset(theme);
+    let inset = tilo_ui_controls::widget::floating_surface::menu_inset(theme);
     let line = f64::from(theme.text(TextRole::Body).line_height_px());
     // A floating panel's edge is the theme's own (`chrome::panel_border`), and a danger row's ink
     // is the danger colour made legible on the panel, as the app paints them.
@@ -1668,10 +1668,10 @@ pub fn theme_css(theme: &tilo_ui_base::Theme) -> String {
     // A button's face is the app's own: its edge (high contrast's hairline, else none) and the
     // fill it is held at while the menu it opens stands open.
     let face = |pressed| {
-        crate::widget::face_colors(
+        tilo_ui_controls::widget::face_colors(
             theme,
-            crate::widget::ButtonRole::Secondary,
-            crate::widget::Interaction {
+            tilo_ui_controls::widget::ButtonRole::Secondary,
+            tilo_ui_controls::widget::Interaction {
                 pressed,
                 ..Default::default()
             },
@@ -1706,7 +1706,7 @@ pub fn theme_css(theme: &tilo_ui_base::Theme) -> String {
     let floating = format!(
         "--tilo-floating-ground:{};--tilo-floating-radius:{}px;--tilo-menu-rule:{};--tilo-icon-stroke:{}px;--tilo-floating-lift:{lift};",
         rgba(ground),
-        crate::widget::floating_surface::radius(theme),
+        tilo_ui_controls::widget::floating_surface::radius(theme),
         rgba(tilo_ui_base::surface::edge_on(ground)),
         theme.tokens.icon_stroke_px,
     );
@@ -1715,7 +1715,7 @@ pub fn theme_css(theme: &tilo_ui_base::Theme) -> String {
         face_edge.map_or_else(|| "transparent".to_owned(), rgba),
         rgba(held),
         (line + f64::from(tokens.spacing.s2)).max(f64::from(tokens.metrics.menu_row_height)),
-        crate::widget::context_menu::label_inset(theme) - inset,
+        tilo_ui_controls::widget::context_menu::label_inset(theme) - inset,
         tokens.metrics.icon_sm,
         tokens.spacing.s2,
         rgba(tilo_ui_base::chrome::panel_border(theme)),

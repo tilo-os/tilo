@@ -423,7 +423,7 @@ impl SplitHandle {
         };
         scene.fill(vello::peniko::Fill::NonZero, transform, colour, None, &line);
         if self.focused {
-            crate::widget::paint_focus_ring(scene, transform, self.divider, 2.0, theme);
+            tilo_ui_controls::widget::paint_focus_ring(scene, transform, self.divider, 2.0, theme);
         }
     }
 

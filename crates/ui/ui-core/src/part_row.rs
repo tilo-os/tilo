@@ -8,7 +8,6 @@ use taffy::{NodeId, TaffyTree};
 use vello::kurbo::{Point, Rect};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
-use crate::widget::search_request::SearchRequest;
 use crate::widget::tabs::TOOLBAR_ROW_HEIGHT;
 use crate::widget::window_controls::{
     CONTROL_GAP, CONTROL_PX, ControlsState, WindowControl, WindowControls,
@@ -21,6 +20,7 @@ use crate::{
 use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::search_request::SearchRequest;
 
 /// What a press on the window's own part of the bar asked of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -863,9 +863,9 @@ fn search_area(rect: Rect, limit: f64) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widget::Column;
     use tilo_ui_base::theme::Theme;
     use tilo_ui_base::{platform::Platform, platform::PlatformConventions};
+    use tilo_ui_controls::widget::Column;
 
     struct NoApp {
         root: Column,

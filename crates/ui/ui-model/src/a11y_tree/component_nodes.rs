@@ -19,9 +19,9 @@ use super::TreeDelta;
 use crate::bound_dispatch::{
     BoundActionAddress, BoundActionTarget, BoundResourceSnapshot, CallbackBinding,
 };
-use tilo_ui::published::Change;
-use tilo_ui::published::SharedChildren;
-use tilo_ui::published::SharedResource;
+use tilo_ui_controls::published::Change;
+use tilo_ui_controls::published::SharedChildren;
+use tilo_ui_controls::published::SharedResource;
 
 pub(super) type BoundActions = HashMap<(SemanticId, String), BoundActionTarget>;
 
@@ -158,7 +158,7 @@ impl ComponentNodes {
         let mut added = Vec::new();
         let mut heads = Vec::new();
         let mut roots_changed = false;
-        tilo_ui::published::diff(&last, next, &mut |change| match change {
+        tilo_ui_controls::published::diff(&last, next, &mut |change| match change {
             Change::Removed(subtree) => removed.push(subtree),
             Change::Added(subtree) => added.push(subtree),
             Change::Head { last, next } => heads.push((last, next)),

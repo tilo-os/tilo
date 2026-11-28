@@ -192,14 +192,16 @@ pub fn paint_floating_window_card(
     theme: &Theme,
     content: impl FnOnce(&mut Scene, &Theme),
 ) -> Theme {
-    let fill = crate::widget::floating_surface::card_ground(theme);
+    let fill = tilo_ui_controls::widget::floating_surface::card_ground(theme);
     let on = theme.on_ground(fill);
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return on;
     }
-    let radius = crate::widget::floating_surface::card_radius(rect, theme);
-    crate::widget::floating_surface::paint_card_shadow(scene, transform, rect, 1.0, theme);
-    crate::widget::floating_surface::paint_card_body(scene, transform, rect, theme);
+    let radius = tilo_ui_controls::widget::floating_surface::card_radius(rect, theme);
+    tilo_ui_controls::widget::floating_surface::paint_card_shadow(
+        scene, transform, rect, 1.0, theme,
+    );
+    tilo_ui_controls::widget::floating_surface::paint_card_body(scene, transform, rect, theme);
     let shape = RoundedRect::from_rect(rect, radius);
     scene.push_layer(
         Fill::NonZero,
@@ -210,7 +212,7 @@ pub fn paint_floating_window_card(
     );
     content(scene, &on);
     scene.pop_layer();
-    crate::widget::floating_surface::paint_card_edge(scene, transform, rect, theme);
+    tilo_ui_controls::widget::floating_surface::paint_card_edge(scene, transform, rect, theme);
     on
 }
 

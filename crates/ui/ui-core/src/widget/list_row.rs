@@ -20,23 +20,24 @@ use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
 use tilo_ui_base::{chrome::RowJoin, chrome::SelectionState};
 
-use crate::widget::activation::{Activation, Interaction};
 use taffy::style_helpers::{auto, length, percent};
 use taffy::{NodeId, Style, TaffyTree};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::tokens::colors::PresenceHue;
 use tilo_ui_base::{text_render::FontChoice, text_render::TextRenderer};
+use tilo_ui_controls::{widget::activation::Activation, widget::activation::Interaction};
 use vello::kurbo::{Point, Rect};
 use vello::peniko::{Color, ImageData};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
-use crate::{widget::ChipStyle, widget::Fact, widget::MediaArt, widget::MediaSource};
+use crate::{widget::Fact, widget::MediaArt, widget::MediaSource};
 use tilo_ui_base::widget::avatar_face::AvatarFace;
 use tilo_ui_base::{
     widget::ActionEmitter, widget::DrawChild, widget::Element, widget::MediaAspect,
     widget::TaffyTreeExt, widget::Tone, widget::Widget,
 };
+use tilo_ui_controls::widget::ChipStyle;
 
 /// Who made what a row shows, as the fields the row paints: the person's face and
 /// their name, then what wrote for them — an agent, an app, a program — as a chip
@@ -285,7 +286,7 @@ pub struct ListRowFace<'a> {
     /// (`interaction::InteractionEnvironment::minimum_target`), so a finger on a box is never a
     /// press on the row. Zero where nothing leads with a box.
     check_target: f64,
-    check_pose: Option<crate::widget::checkbox::CheckPose>,
+    check_pose: Option<tilo_ui_controls::widget::checkbox::CheckPose>,
     card: bool,
     dense: bool,
     /// Stands as a row of an outline ([`Self::outline`]).
@@ -433,7 +434,7 @@ impl<'a> ListRowFace<'a> {
     /// Draw the leading checkbox where its motion is this frame rather than at rest on its
     /// value ([`crate::widget::checkbox::CheckMotion::pose`]).
     #[must_use]
-    pub fn check_pose(mut self, pose: crate::widget::checkbox::CheckPose) -> Self {
+    pub fn check_pose(mut self, pose: tilo_ui_controls::widget::checkbox::CheckPose) -> Self {
         self.check_pose = Some(pose);
         self
     }
@@ -1184,7 +1185,7 @@ pub struct ListRow {
     hovered_action: Option<usize>,
     armed_action: Option<usize>,
     tooltips_suppressed: bool,
-    pressed_part: crate::pointer_replay::HeldPress<RowPart>,
+    pressed_part: tilo_ui_controls::pointer_replay::HeldPress<RowPart>,
     shortcuts: Vec<(tilo_ui_base::platform::Shortcut, std::rc::Rc<dyn Fn()>)>,
     swipe: Option<OwnedSwipe>,
     swipe_origin: Option<(u64, f64)>,
@@ -1205,8 +1206,8 @@ pub struct ListRow {
     rect: Rect,
     dirty: bool,
     feel: tilo_ui_base::motion::Feel,
-    check: crate::widget::checkbox::CheckMotion,
-    check_pose: Option<crate::widget::checkbox::CheckPose>,
+    check: tilo_ui_controls::widget::checkbox::CheckMotion,
+    check_pose: Option<tilo_ui_controls::widget::checkbox::CheckPose>,
     hand_on: tilo_ui_base::motion::HandOn<KeptRow>,
     card: bool,
     card_lines: u8,
@@ -1276,7 +1277,7 @@ impl ListRow {
             hovered_action: None,
             armed_action: None,
             tooltips_suppressed: false,
-            pressed_part: crate::pointer_replay::HeldPress::default(),
+            pressed_part: tilo_ui_controls::pointer_replay::HeldPress::default(),
             shortcuts: Vec::new(),
             swipe: None,
             swipe_origin: None,
@@ -1295,7 +1296,7 @@ impl ListRow {
             rect: Rect::ZERO,
             dirty: true,
             feel: tilo_ui_base::motion::Feel::Standard,
-            check: crate::widget::checkbox::CheckMotion::default(),
+            check: tilo_ui_controls::widget::checkbox::CheckMotion::default(),
             check_pose: None,
             hand_on: tilo_ui_base::motion::HandOn::default(),
             card: false,
@@ -2004,7 +2005,9 @@ impl ListRow {
         self.actions.push(OwnedAction {
             icon,
             label: label.into(),
-            handler: ActionHandler::Bound(ActionEmitter::new(crate::Bind::bound(binding))),
+            handler: ActionHandler::Bound(ActionEmitter::new(tilo_ui_controls::Bind::bound(
+                binding,
+            ))),
         });
         self
     }
@@ -2045,7 +2048,7 @@ impl ListRow {
             destructive,
             on_activate: None,
             press: tilo_ui_base::widget::Press::of(tilo_ui_base::component::Event::Action(
-                crate::Bind::bound(binding),
+                tilo_ui_controls::Bind::bound(binding),
             )),
         });
         self
@@ -3098,7 +3101,7 @@ impl Widget for ListRow {
             let now = tilo_ui_base::motion::frame_now();
             self.check.follow_input(
                 checked,
-                crate::widget::checkbox::CheckGlyph::Check,
+                tilo_ui_controls::widget::checkbox::CheckGlyph::Check,
                 self.feel.over(theme.motion()),
                 now,
             );
@@ -3202,7 +3205,7 @@ impl Widget for ListRow {
             ..
         } = event
         {
-            use crate::pointer_replay::{PressAt, Release};
+            use tilo_ui_controls::{pointer_replay::PressAt, pointer_replay::Release};
             let cursor = self.activation.cursor();
             let rects = self.action_rects();
             let over = rects

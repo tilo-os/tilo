@@ -1,10 +1,10 @@
 //! [`ToggleGroup`] and [`ViewTabs`] as described components.
 
-use crate::widget::ControlSize;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{
     component::Component, component::Described, component::Event, component::Value,
 };
+use tilo_ui_controls::widget::ControlSize;
 
 use super::{Press, Segment, ToggleGroup};
 use crate::widget::ViewTabs;

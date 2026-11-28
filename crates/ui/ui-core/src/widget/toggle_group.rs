@@ -26,11 +26,11 @@ use tilo_ui_base::{chrome::SelectionState, chrome::SelectionTier, chrome::select
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 #[path = "toggle_group_component.rs"]
 mod component;
-use crate::widget::ControlSize;
 pub use component::{SegmentProps, ToggleGroupProps, ViewTabsProps};
 use tilo_ui_base::{
     widget::ActionEmitter, widget::ControlBindingMetadata, widget::TaffyTreeExt, widget::Widget,
 };
+use tilo_ui_controls::widget::ControlSize;
 
 #[path = "toggle_group_fold.rs"]
 mod fold;
@@ -63,7 +63,7 @@ impl Press {
         match event {
             tilo_ui_base::component::Event::None => Self::Nothing,
             tilo_ui_base::component::Event::Action(binding) => {
-                Self::Action(ActionEmitter::new(crate::Bind::bound(binding)))
+                Self::Action(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)))
             }
             tilo_ui_base::component::Event::View(intent) => Self::View(Box::new(intent.sender())),
         }
@@ -394,7 +394,7 @@ pub struct ToggleGroup {
     /// view drew none of it.
     drew: bool,
     folded: bool,
-    menu: crate::widget::ContextMenu,
+    menu: tilo_ui_controls::widget::ContextMenu,
     viewport: Option<Rect>,
     interaction: tilo_ui_base::interaction::InteractionEnvironment,
     in_window_bar: bool,
@@ -633,7 +633,7 @@ impl ToggleGroup {
         mut self,
         binding: crate::tilo_actions::ActionBinding<Vec<usize>>,
     ) -> Self {
-        self.chosen_action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
+        self.chosen_action = Some(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)));
         self.chosen_state = None;
         self
     }
@@ -688,7 +688,7 @@ impl ToggleGroup {
 
     #[must_use]
     pub fn on_action(mut self, binding: crate::tilo_actions::ActionBinding<usize>) -> Self {
-        self.action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
+        self.action = Some(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)));
         self.viewed = None;
         self
     }
@@ -1532,7 +1532,7 @@ impl ToggleGroup {
             |acc, seg| acc.union(*seg),
         );
         if face.disabled {
-            crate::widget::paint_disabled(scene, transform, &outer);
+            tilo_ui_controls::widget::paint_disabled(scene, transform, &outer);
         }
         let hovered = face.hovered.filter(|index| {
             !face.disabled && face.items.get(*index).is_some_and(|item| !item.disabled)
@@ -2704,7 +2704,6 @@ pub mod test_support {
     use std::time::*;
     use taffy::{AvailableSpace, Size};
     use tilo_ui::kurbo::*;
-    use tilo_ui::testing::Dispatch;
     use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
@@ -2718,6 +2717,7 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
+    use tilo_ui_controls::testing::Dispatch;
     use winit::event::*;
     use winit::keyboard::*;
     /// The appearance setting's choose action, which a strip of its cases runs.

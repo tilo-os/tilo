@@ -309,8 +309,8 @@ impl Widget for ImageViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::dispatch;
     use std::sync::Arc;
+    use tilo_ui_controls::testing::dispatch;
     use vello::peniko::{Blob, ImageData as Image};
     use winit::dpi::PhysicalPosition;
     use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};

@@ -259,8 +259,8 @@ impl Decorator for Fitted {
 mod tests {
 
     use super::*;
-    use crate::{widget::Column, widget::Row, widget::Text};
     use tilo_ui_base::widget::Spacer;
+    use tilo_ui_controls::{widget::Column, widget::Row, widget::Text};
 
     fn solve(root: &mut dyn Widget, width: f32) {
         let theme = Theme::dark();
@@ -337,7 +337,7 @@ mod tests {
                 .with_no_padding()
                 .with_gap(8.0)
                 .push(line("a"))
-                .push(Box::new(crate::widget::Popover::new()))
+                .push(Box::new(tilo_ui_controls::widget::Popover::new()))
                 .push(Box::new(crate::widget::ModalDialog::new(
                     "Rename",
                     Text::new("Body"),

@@ -15,12 +15,12 @@ use taffy::Size;
 use taffy::Style;
 use taffy::TaffyTree;
 use tilo_permissions::MemberId;
-use tilo_ui::widget::Text;
 use tilo_ui_base::Theme;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::widget::bound_nodes::BoundNodeMap;
 use tilo_ui_base::widget::composition_parts::Parts;
 use tilo_ui_base::widget::manual::*;
+use tilo_ui_controls::widget::Text;
 use vello::kurbo::Rect;
 struct BoundRoot {
     parts: Parts,

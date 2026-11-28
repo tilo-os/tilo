@@ -4,12 +4,12 @@ use std::rc::Rc;
 
 use vello::kurbo::Point;
 
-use crate::widget::Interaction;
 use tilo_ui_base::widget::Element;
 use tilo_ui_base::{
     component::Component, component::Described, component::Event, component::PartViews,
     component::Value,
 };
+use tilo_ui_controls::widget::Interaction;
 
 use super::Section;
 
@@ -91,7 +91,7 @@ impl Described for Section {
                             expanded: Rc::clone(state),
                             on_toggle: None,
                             interaction: Interaction::default(),
-                            press: crate::pointer_replay::HeldPress::default(),
+                            press: tilo_ui_controls::pointer_replay::HeldPress::default(),
                             cursor: Point::ZERO,
                             toggled: false,
                         }),
@@ -166,7 +166,7 @@ impl Section {
             .children
             .first_mut()
             .and_then(|child| child.as_any_mut())
-            .and_then(|any| any.downcast_mut::<crate::widget::Text>())
+            .and_then(|any| any.downcast_mut::<tilo_ui_controls::widget::Text>())
         else {
             return false;
         };

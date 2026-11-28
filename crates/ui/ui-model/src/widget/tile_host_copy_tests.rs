@@ -34,9 +34,9 @@ struct List {
 
 impl List {
     fn new(scroll: Rc<Cell<f32>>) -> Self {
-        let mut column = tilo_ui::widget::Column::new().with_intrinsic_height();
+        let mut column = tilo_ui_controls::widget::Column::new().with_intrinsic_height();
         for row in 0..160 {
-            column = column.push(Box::new(tilo_ui::widget::Text::new(&format!(
+            column = column.push(Box::new(tilo_ui_controls::widget::Text::new(&format!(
                 "Row {row}: the quick brown fox jumps over the lazy dog"
             ))));
         }
@@ -48,7 +48,7 @@ impl List {
 }
 
 impl Widget for List {
-    tilo_ui::testing::delegate_widget_methods!(inner: build_layout, draw, get_rect);
+    tilo_ui_controls::testing::delegate_widget_methods!(inner: build_layout, draw, get_rect);
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         let step = self.scroll.replace(0.0);

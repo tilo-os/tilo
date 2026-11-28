@@ -250,8 +250,8 @@ impl StackStyle {
             min_button: f64::from(theme.tokens.metrics.min_pointer_target),
             glyph: if inline { glyph } else { glyph * 2.0 },
             details_lines: details::Style::new(theme),
-            details_toggle: crate::widget::ButtonFace::height(
-                crate::widget::ControlSize::Small,
+            details_toggle: tilo_ui_controls::widget::ButtonFace::height(
+                tilo_ui_controls::widget::ControlSize::Small,
                 theme,
             ),
             details_gap: f64::from(theme.tokens.spacing.s2),
@@ -431,10 +431,10 @@ fn quote_layout(
     (best, best_h)
 }
 
-fn details_face(toggle: Rect, open: bool) -> crate::widget::ButtonFace<'static> {
-    crate::widget::ButtonFace::new(toggle, "empty-state-details")
-        .role(crate::widget::ButtonRole::Plain)
-        .control_size(crate::widget::ControlSize::Small)
+fn details_face(toggle: Rect, open: bool) -> tilo_ui_controls::widget::ButtonFace<'static> {
+    tilo_ui_controls::widget::ButtonFace::new(toggle, "empty-state-details")
+        .role(tilo_ui_controls::widget::ButtonRole::Plain)
+        .control_size(tilo_ui_controls::widget::ControlSize::Small)
         .icon(if open {
             Icon::ChevronDown
         } else {
@@ -712,7 +712,7 @@ fn paint_empty_state(
     action_focused: bool,
     hint_focused: bool,
     inline: bool,
-    spinner: Option<&mut crate::widget::Spinner>,
+    spinner: Option<&mut tilo_ui_controls::widget::Spinner>,
 ) -> PaintedStack {
     let mut painted = PaintedStack::default();
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
@@ -733,7 +733,7 @@ fn paint_empty_state(
             (0, None)
         };
         waiting_step = Some((step, next));
-        waiting_spinner = Some(crate::widget::Spinner::started_at(since));
+        waiting_spinner = Some(tilo_ui_controls::widget::Spinner::started_at(since));
     }
     let content = shown_content(content, waiting.as_ref());
     let content = &content;
@@ -831,11 +831,11 @@ fn paint_empty_state(
     }
 
     if let (Some(label), Some(action_rect)) = (content.action_label, action) {
-        let face = crate::widget::ButtonFace::new(action_rect, label)
-            .role(crate::widget::ButtonRole::Primary)
+        let face = tilo_ui_controls::widget::ButtonFace::new(action_rect, label)
+            .role(tilo_ui_controls::widget::ButtonRole::Primary)
             .hovered(action_rect.contains(hover))
             .focused(action_focused);
-        crate::widget::Button::paint(ctx.scene, transform, ctx.text, theme, &face);
+        tilo_ui_controls::widget::Button::paint(ctx.scene, transform, ctx.text, theme, &face);
         note_painted_action(
             content,
             transform.transform_rect_bbox(rect),
@@ -844,7 +844,7 @@ fn paint_empty_state(
         // An empty-state action is often the only route out of a first-use
         // screen: keep the normal, high-visibility focus treatment.
         if action_focused {
-            crate::widget::paint_focus_ring(
+            tilo_ui_controls::widget::paint_focus_ring(
                 ctx.scene,
                 transform,
                 action_rect,
@@ -874,7 +874,7 @@ fn paint_empty_state(
             Some(metrics.inner_width),
         );
         if hint_focused {
-            crate::widget::paint_focus_ring(
+            tilo_ui_controls::widget::paint_focus_ring(
                 ctx.scene,
                 transform,
                 rect,
@@ -1135,12 +1135,12 @@ pub struct EmptyState {
     action_id: Option<String>,
     action_enabled: bool,
     handler: Option<Handler>,
-    engine: Option<crate::widget::Button>,
+    engine: Option<tilo_ui_controls::widget::Button>,
     /// A quieter line under the action, and how to run it when it is a route of its own.
     hint: Option<String>,
     hint_resolved: Option<String>,
     hint_handler: Option<Handler>,
-    hint_engine: Option<crate::widget::Button>,
+    hint_engine: Option<tilo_ui_controls::widget::Button>,
     hint_rect: Rect,
     hint_focused: bool,
     rect: Rect,
@@ -1153,7 +1153,7 @@ pub struct EmptyState {
     layout_theme: Theme,
     scroll_content: bool,
     inline: bool,
-    spinner: Option<crate::widget::Spinner>,
+    spinner: Option<tilo_ui_controls::widget::Spinner>,
     busy: bool,
     resolved: (String, Option<String>, Option<String>),
     i18n_revision: u64,
@@ -1384,9 +1384,9 @@ impl EmptyState {
         let face = details_face(toggle, self.details_open)
             .hovered(toggle.contains(self.last_cursor))
             .focused(self.details_focused);
-        crate::widget::Button::paint(ctx.scene, ctx.transform, ctx.text, theme, &face);
+        tilo_ui_controls::widget::Button::paint(ctx.scene, ctx.transform, ctx.text, theme, &face);
         if self.details_focused {
-            crate::widget::paint_focus_ring(
+            tilo_ui_controls::widget::paint_focus_ring(
                 ctx.scene,
                 ctx.transform,
                 toggle,
@@ -1485,7 +1485,7 @@ impl EmptyState {
     /// keeps itself moving.
     #[must_use]
     pub fn busy(mut self) -> Self {
-        self.spinner = Some(crate::widget::Spinner::new());
+        self.spinner = Some(tilo_ui_controls::widget::Spinner::new());
         self.busy = true;
         self.layout_dirty = true;
         self
@@ -1494,7 +1494,7 @@ impl EmptyState {
     /// Show or hide the spinner.
     pub fn set_busy(&mut self, busy: bool) {
         if busy != self.spinner.is_some() {
-            self.spinner = busy.then(crate::widget::Spinner::new);
+            self.spinner = busy.then(tilo_ui_controls::widget::Spinner::new);
             self.busy = busy;
             self.layout_dirty = true;
             self.drawn = None;
@@ -1566,8 +1566,8 @@ impl EmptyState {
     /// Route pointer, keyboard and accessibility activation through an exported resource
     /// action.
     #[must_use]
-    pub fn on_action(mut self, binding: impl crate::Bind<()>) -> Self {
-        self.handler = Some(Handler::Binding(crate::Bind::bound(binding)));
+    pub fn on_action(mut self, binding: impl tilo_ui_controls::Bind<()>) -> Self {
+        self.handler = Some(Handler::Binding(tilo_ui_controls::Bind::bound(binding)));
         self.rebuild_engine();
         self
     }
@@ -1607,8 +1607,8 @@ impl EmptyState {
 
     /// Run the hint's route when the line is pressed or activated.
     #[must_use]
-    pub fn on_hint_action(mut self, binding: impl crate::Bind<()>) -> Self {
-        self.hint_handler = Some(Handler::Binding(crate::Bind::bound(binding)));
+    pub fn on_hint_action(mut self, binding: impl tilo_ui_controls::Bind<()>) -> Self {
+        self.hint_handler = Some(Handler::Binding(tilo_ui_controls::Bind::bound(binding)));
         self.rebuild_hint_engine();
         self
     }
@@ -1635,8 +1635,8 @@ impl EmptyState {
             return;
         };
         let id = self.action_control_id();
-        let button = crate::widget::Button::new(&id, &label)
-            .role(crate::widget::ButtonRole::Primary)
+        let button = tilo_ui_controls::widget::Button::new(&id, &label)
+            .role(tilo_ui_controls::widget::ButtonRole::Primary)
             .with_enabled(self.action_enabled);
         self.engine = Some(match handler {
             Handler::Binding(binding) => button.on_action(binding),
@@ -1651,8 +1651,8 @@ impl EmptyState {
             return;
         };
         let id = self.hint_control_id();
-        let button = crate::widget::Button::new(&id, &label)
-            .role(crate::widget::ButtonRole::Plain)
+        let button = tilo_ui_controls::widget::Button::new(&id, &label)
+            .role(tilo_ui_controls::widget::ButtonRole::Plain)
             .with_enabled(self.action_enabled);
         self.hint_engine = Some(match handler {
             Handler::Binding(binding) => button.on_action(binding),

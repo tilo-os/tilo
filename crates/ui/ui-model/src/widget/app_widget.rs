@@ -27,7 +27,7 @@ pub enum AppProcessIntent {
     /// `runtime_collab::task_run_group`), listed as one unit with Undo for each step and for the run.
     ShowTaskRun { group: String },
     /// Open the platform search scoped to this app (or one part of it), with the query already typed.
-    OpenSearch(tilo_ui::widget::search_request::SearchRequest),
+    OpenSearch(tilo_ui_controls::widget::search_request::SearchRequest),
     /// Terminal asks for the device's own shell, which the person has not allowed on this device yet.
     AllowHostShell {
         reply: Weak<RefCell<HostShellAllow>>,
@@ -308,7 +308,6 @@ mod component_adapter {
     use crate::widget::IconDescriptor;
     use tilo_ui::floating_surface::{FloatingSurfaceProvider, FloatingSurfaceWidgetExt};
     use tilo_ui::time::Instant;
-    use tilo_ui::widget::ActionDirectoryResourcePage;
     use tilo_ui::widget::AppKind;
     use tilo_ui_base::widget::DrawChild;
     use tilo_ui_base::widget::Widget;
@@ -321,6 +320,7 @@ mod component_adapter {
         widget::Scene, widget::TaffyTree, widget::TaffyTreeExt, widget::TextRenderer,
         widget::Theme, widget::WindowEvent,
     };
+    use tilo_ui_controls::widget::ActionDirectoryResourcePage;
 
     #[tilo_ui_base::component::not_a_component(
         part,
@@ -1029,7 +1029,7 @@ mod component_adapter {
             dyn tilo_ui_base::widget::undo_access::LocalUndo,
             dyn crate::history_mode::capability::DocumentHistory,
             dyn tilo_ui_base::widget::controls::ActionControls,
-            dyn tilo_ui::widget::resources::PublishesResources,
+            dyn tilo_ui_controls::widget::resources::PublishesResources,
             dyn crate::search::capability::SearchSource,
             dyn tilo_ui_base::presence::capability::PublishesPresence,
             dyn crate::resource::capability::ResourceScoped,
@@ -1983,7 +1983,7 @@ mod component_adapter {
         }
     }
 
-    impl tilo_ui::widget::resources::PublishesResources for BoundAppWidget {
+    impl tilo_ui_controls::widget::resources::PublishesResources for BoundAppWidget {
         fn resources(&self, doc: &AutoCommit) -> Vec<tilo_actions::ResourceSpec> {
             let binding = self.component.callback_binding();
             binding
@@ -1991,7 +1991,7 @@ mod component_adapter {
                     let Some(root) = self.component.root.as_deref() else {
                         return Vec::new();
                     };
-                    tilo_ui::widget::resources::resources(root, document)
+                    tilo_ui_controls::widget::resources::resources(root, document)
                 })
                 .unwrap_or_else(|_| Vec::new())
         }
@@ -2005,7 +2005,7 @@ mod component_adapter {
             binding
                 .read_document(doc, |document, _resource_root| {
                     let root = self.component.root.as_deref()?;
-                    tilo_ui::widget::resources::action_directory_resource_page(
+                    tilo_ui_controls::widget::resources::action_directory_resource_page(
                         root,
                         document,
                         cursor,
@@ -2019,7 +2019,7 @@ mod component_adapter {
             binding
                 .read_document(doc, |document, _resource_root| {
                     let root = self.component.root.as_deref()?;
-                    tilo_ui::widget::resources::action_directory_revision(root, document)
+                    tilo_ui_controls::widget::resources::action_directory_revision(root, document)
                 })
                 .unwrap_or(None)
         }
@@ -2034,7 +2034,7 @@ mod component_adapter {
                         .root
                         .as_deref()
                         .map(|root| {
-                            tilo_ui::widget::resources::action_directory_invocation_domain(
+                            tilo_ui_controls::widget::resources::action_directory_invocation_domain(
                                 root, document,
                             )
                         })
@@ -2047,7 +2047,7 @@ mod component_adapter {
             binding
                 .read_document(doc, |document, _resource_root| {
                     let root = self.component.root.as_deref()?;
-                    tilo_ui::widget::resources::resource(root, document, id)
+                    tilo_ui_controls::widget::resources::resource(root, document, id)
                 })
                 .unwrap_or(None)
         }
@@ -2065,7 +2065,7 @@ mod component_adapter {
                     let Some(root) = self.component.root.as_deref() else {
                         return Vec::new();
                     };
-                    tilo_ui::widget::resources::resources_for(root, presence, document)
+                    tilo_ui_controls::widget::resources::resources_for(root, presence, document)
                 })
                 .unwrap_or_else(|_| Vec::new())
         }
@@ -2079,7 +2079,7 @@ mod component_adapter {
             binding
                 .read_document(doc, |document, _resource_root| {
                     let root = self.component.root.as_deref()?;
-                    tilo_ui::widget::resources::resource_for(root, presence, document, id)
+                    tilo_ui_controls::widget::resources::resource_for(root, presence, document, id)
                 })
                 .unwrap_or(None)
         }
@@ -2092,7 +2092,7 @@ mod component_adapter {
             binding
                 .read_document(doc, |document, _resource_root| {
                     let root = self.component.root.as_deref()?;
-                    tilo_ui::widget::resources::action_directory_visibility(
+                    tilo_ui_controls::widget::resources::action_directory_visibility(
                         root,
                         document,
                         resource_id,

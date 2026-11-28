@@ -11,12 +11,12 @@ use vello::peniko::{Blob, Fill, ImageData as PenikoImage};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key as WKey, NamedKey as WNamedKey};
 
-use tilo_ui::widget::control_size::ControlSize;
 use tilo_ui_base::gesture::NavDirection;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::control_size::ControlSize;
 use tilo_webview::{
     KeyInput, KeyModifiers, MouseButton, NamedKey, SharedEngine, WebViewCommand, WebViewEvent,
 };
@@ -1383,7 +1383,7 @@ impl Widget for WebView {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 if !self.rect.contains(self.last_mouse)
-                    || tilo_ui::content_zoom::is_zoom_scroll(event, ctx.modifiers)
+                    || tilo_ui_controls::content_zoom::is_zoom_scroll(event, ctx.modifiers)
                 {
                     return;
                 }
@@ -1606,8 +1606,8 @@ mod tests {
     use super::*;
     use automerge::AutoCommit;
     use std::sync::Arc;
-    use tilo_ui::testing::Dispatch;
     use tilo_ui_base::presence::PresenceCtx;
+    use tilo_ui_controls::testing::Dispatch;
     use tilo_webview::WebViewEngine; // send()/commands() on the concrete TestEngine
     use tilo_webview::test_engine::TestEngine;
     use winit::event::{ElementState, WindowEvent};

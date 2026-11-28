@@ -1209,8 +1209,8 @@ fn mark_range(entry: &str) -> Option<(usize, usize, usize, Color)> {
 #[cfg(test)]
 mod tests {
     use tilo_ui_base::{component::Fired, component::Intent};
+    use tilo_ui_controls::{testing::dispatch, testing::lay_out};
     use tilo_ui_graph::rich::{Block as WireBlock, RichText};
-    use ui::testing::{dispatch, lay_out};
     use winit::keyboard::NamedKey;
 
     use super::*;

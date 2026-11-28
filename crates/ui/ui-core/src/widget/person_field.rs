@@ -3,11 +3,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::widget::When;
 use crate::widget::arrange::Stack;
-use crate::{
-    widget::Button, widget::ButtonRole, widget::PopoverButton, widget::Text, widget::TextInput,
-    widget::When,
-};
 use tilo_actions::Actor;
 use tilo_ui_base::LocalState;
 use tilo_ui_base::component::Person;
@@ -16,6 +13,9 @@ use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{widget::AppModel, widget::Decorator, widget::ModelPath, widget::Widget};
 use tilo_ui_base::{
     widget::binding::BoxedBinding, widget::binding::Pulled, widget::binding::derived,
+};
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonRole, widget::PopoverButton, widget::Text, widget::TextInput,
 };
 
 #[path = "person_field_component.rs"]

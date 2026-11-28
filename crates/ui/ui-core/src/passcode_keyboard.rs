@@ -7,12 +7,15 @@ use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke, Vec2};
 use vello::peniko::Fill;
 
-use crate::widget::{ButtonRole, Interaction, REST_BORDER_WIDTH, face_colors, paint_disabled};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{surface::control_face, surface::edge_outline};
+use tilo_ui_controls::{
+    widget::ButtonRole, widget::Interaction, widget::REST_BORDER_WIDTH, widget::face_colors,
+    widget::paint_disabled,
+};
 
 /// What a key shows: its character, or the icon of what it does.
 #[derive(Clone, Debug, PartialEq, Eq)]

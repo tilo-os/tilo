@@ -19,13 +19,13 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::color_compat::ColorCompat;
 
-use crate::widget::scrollbar::{PressOutcome, Scrollbar};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::ScrollMetrics;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::{widget::Element, widget::Widget};
+use tilo_ui_controls::{widget::scrollbar::PressOutcome, widget::scrollbar::Scrollbar};
 
 pub const DEFAULT_MIN_ZOOM: f64 = 0.25;
 pub const DEFAULT_MAX_ZOOM: f64 = 6.0;
@@ -1123,7 +1123,7 @@ fn content_extent(w: &dyn Widget) -> (f64, f64) {
 }
 
 impl Widget for DocumentViewport {
-    tilo_ui_base::provides!(dyn crate::content_zoom::ContentZoom);
+    tilo_ui_base::provides!(dyn tilo_ui_controls::content_zoom::ContentZoom);
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
@@ -1387,14 +1387,17 @@ impl Widget for DocumentViewport {
 /// Zooms into the content as a host's zoom control would.
 #[cfg(any(test, feature = "test-support"))]
 impl DocumentViewport {
-    pub fn zoom_content_for_tests(&mut self, step: crate::content_zoom::ZoomStep) -> Option<f32> {
-        crate::content_zoom::ContentZoom::zoom_content(self, step)
+    pub fn zoom_content_for_tests(
+        &mut self,
+        step: tilo_ui_controls::content_zoom::ZoomStep,
+    ) -> Option<f32> {
+        tilo_ui_controls::content_zoom::ContentZoom::zoom_content(self, step)
     }
 }
 
-impl crate::content_zoom::ContentZoom for DocumentViewport {
-    fn zoom_content(&mut self, step: crate::content_zoom::ZoomStep) -> Option<f32> {
-        use crate::content_zoom::ZoomStep;
+impl tilo_ui_controls::content_zoom::ContentZoom for DocumentViewport {
+    fn zoom_content(&mut self, step: tilo_ui_controls::content_zoom::ZoomStep) -> Option<f32> {
+        use tilo_ui_controls::content_zoom::ZoomStep;
         match step {
             ZoomStep::In => self.state.zoom_by(1.15),
             ZoomStep::Out => self.state.zoom_by(1.0 / 1.15),

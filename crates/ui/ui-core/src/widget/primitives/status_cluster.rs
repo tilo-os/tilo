@@ -4,12 +4,13 @@
 use vello::kurbo::{Point, Rect};
 use vello::peniko::Color;
 
-use crate::widget::{BadgeFace, BarControlFace, ChipStyle};
+use crate::widget::BarControlFace;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{icons, icons::Icon, icons::LUCIDE_DEFAULT_STROKE_PX};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle, text_render::TextWeight};
+use tilo_ui_controls::{widget::BadgeFace, widget::ChipStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StatusPart {
@@ -462,7 +463,7 @@ impl<'a> StatusClusterFace<'a> {
             }
         }
         if self.focused {
-            crate::widget::paint_focus_ring(
+            tilo_ui_controls::widget::paint_focus_ring(
                 ctx.scene,
                 ctx.transform,
                 rect,

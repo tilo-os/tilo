@@ -1,6 +1,6 @@
 use super::*;
 use automerge::ROOT;
-use ui::testing::Dispatch;
+use tilo_ui_controls::testing::Dispatch;
 
 fn type_text(editor: &mut BlockEditor, doc: &mut AutoCommit, text: &str) {
     for character in text.chars() {

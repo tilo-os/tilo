@@ -3,12 +3,12 @@
 use vello::kurbo::{Point, Rect, RoundedRect};
 use vello::peniko::{Color, Fill};
 
-use crate::widget::{Button, ButtonRole, ControlSize};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
+use tilo_ui_controls::{widget::Button, widget::ButtonRole, widget::ControlSize};
 
 #[derive(Clone, Copy, Debug)]
 pub struct BarControlFace<'a> {
@@ -220,7 +220,13 @@ impl<'a> BarControlFace<'a> {
             }
         }
         if self.focused {
-            crate::widget::paint_focus_ring(ctx.scene, ctx.transform, rect, radius, theme);
+            tilo_ui_controls::widget::paint_focus_ring(
+                ctx.scene,
+                ctx.transform,
+                rect,
+                radius,
+                theme,
+            );
         }
     }
 
@@ -286,8 +292,8 @@ impl IconButton {
     }
 
     #[must_use]
-    pub fn face(rect: Rect, icon: Icon, name: &str) -> crate::widget::ButtonFace<'_> {
-        crate::widget::ButtonFace::icon_only(rect, icon, name).role(ButtonRole::Plain)
+    pub fn face(rect: Rect, icon: Icon, name: &str) -> tilo_ui_controls::widget::ButtonFace<'_> {
+        tilo_ui_controls::widget::ButtonFace::icon_only(rect, icon, name).role(ButtonRole::Plain)
     }
 
     /// The square an icon button of `size` takes with its top-left at

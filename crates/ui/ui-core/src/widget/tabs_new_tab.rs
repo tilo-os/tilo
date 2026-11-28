@@ -37,8 +37,8 @@ pub(crate) fn paint_new_tab(
     hovered: bool,
 ) {
     let name = new_tab_name();
-    let face = crate::widget::ButtonFace::icon_only(rect, icons::Icon::Plus, &name)
-        .control_size(crate::widget::ControlSize::Small)
+    let face = tilo_ui_controls::widget::ButtonFace::icon_only(rect, icons::Icon::Plus, &name)
+        .control_size(tilo_ui_controls::widget::ControlSize::Small)
         .hovered(hovered);
-    crate::widget::Button::paint(scene, transform, tr, theme, &face);
+    tilo_ui_controls::widget::Button::paint(scene, transform, tr, theme, &face);
 }

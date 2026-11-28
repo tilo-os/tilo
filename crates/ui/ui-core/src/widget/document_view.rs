@@ -7,11 +7,11 @@ use vello::kurbo::Rect;
 
 use tilo_ui_base::theme::Theme;
 
-use super::Text;
 use tilo_ui_base::{
     widget::Element, widget::FullscreenProvider, widget::FullscreenWidgetExt as _,
     widget::TaffyTreeExt, widget::Widget,
 };
+use tilo_ui_controls::widget::Text;
 
 /// The style of the boundary node a [`ModelView`] puts around its child.
 ///
@@ -279,7 +279,7 @@ where
         dyn tilo_ui_base::widget::FullscreenProvider,
         dyn tilo_ui_base::widget::undo_access::CommittedActions,
         dyn tilo_ui_base::widget::controls::ActionControls,
-        dyn crate::widget::resources::PublishesResources;
+        dyn tilo_ui_controls::widget::resources::PublishesResources;
         inner = child
     );
 
@@ -371,7 +371,7 @@ where
     }
 }
 
-impl<K> crate::widget::resources::PublishesResources for ModelView<K>
+impl<K> tilo_ui_controls::widget::resources::PublishesResources for ModelView<K>
 where
     K: PartialEq + 'static,
 {
@@ -381,7 +381,12 @@ where
         address: &tilo_actions::ActionAddress,
         changes: &[automerge::Patch],
     ) -> Option<serde_json::Value> {
-        crate::widget::resources::document_action_result(self.child.as_ref(), doc, address, changes)
+        tilo_ui_controls::widget::resources::document_action_result(
+            self.child.as_ref(),
+            doc,
+            address,
+            changes,
+        )
     }
 }
 
@@ -441,7 +446,8 @@ mod tests {
 
         phase the_boundary_passes_percent_height_and_growth_through;
         {
-            use crate::{widget::Column, widget::Scrollable};
+            use tilo_ui_controls::widget::Column;
+            use crate::widget::Scrollable;
             use tilo_ui_base::widget::Spacer;
             let page = || -> Element {
                 Box::new(

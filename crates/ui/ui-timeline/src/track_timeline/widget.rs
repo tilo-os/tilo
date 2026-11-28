@@ -13,7 +13,6 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use tilo_ui::widget::Ink;
-use tilo_ui::widget::scrollbar::{PressOutcome, Scrollbar};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
@@ -24,6 +23,7 @@ use tilo_ui_base::{motion::Direction, motion::MotionValue};
 use tilo_ui_base::{paint::PaintCtx, paint::with_alpha_scaled};
 use tilo_ui_base::{tokens::MotionSource, tokens::TextRole};
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::{widget::scrollbar::PressOutcome, widget::scrollbar::Scrollbar};
 
 use super::{EDGE_GRAB, Geom, SNAP_REACH, on_grid, snap_target, tick_steps, timecode};
 

@@ -1,8 +1,8 @@
 use super::test_support::*;
 use super::*;
-use crate::testing::Dispatch;
 use automerge::{AutoCommit, ReadDoc, transaction::Transactable};
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::testing::Dispatch;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
 tilo_test_env::scenario! {
@@ -194,7 +194,9 @@ fn toggle_bindings_route_activation_unless_disabled() {
 
     {
         let mut toggle = Toggle::bound("native", "on").on_action(
-            crate::widget::test_value_action_binding::<bool>(tilo_actions::ParamType::Boolean),
+            tilo_ui_controls::widget::test_value_action_binding::<bool>(
+                tilo_actions::ParamType::Boolean,
+            ),
         );
         let mut doc = AutoCommit::new();
         tilo_ui_base::widget::controls::refresh_control_action_availability(
@@ -242,7 +244,9 @@ fn a_switch_given_its_state_reads_it_and_an_empty_document_path_is_rejected() {
     );
 
     let mut action_switch = Toggle::given("wifi", false).on_action(
-        crate::widget::test_value_action_binding::<bool>(tilo_actions::ParamType::Boolean),
+        tilo_ui_controls::widget::test_value_action_binding::<bool>(
+            tilo_actions::ParamType::Boolean,
+        ),
     );
     tilo_ui_base::widget::controls::refresh_control_action_availability(
         &mut action_switch,
@@ -307,11 +311,11 @@ fn a_key_an_assistive_action_or_a_sync_lands_the_switch_at_once() {
 
 #[test]
 fn a_dragged_knob_follows_the_hand_one_to_one_and_settles_on_the_nearer_side() {
-    use crate::testing::dispatch;
     use crate::time::testing::with_monotonic_time;
     use tilo_ui_base::{
         synthetic_input::cursor_moved, synthetic_input::mouse_press, synthetic_input::mouse_release,
     };
+    use tilo_ui_controls::testing::dispatch;
     let theme = Theme::dark();
     let state = tilo_ui_base::LocalState::new(false);
     let (mut t, changes) = counted(&state);
@@ -381,12 +385,12 @@ fn a_dragged_knob_follows_the_hand_one_to_one_and_settles_on_the_nearer_side() {
 
 #[test]
 fn a_click_slides_the_knob_and_a_second_click_reverses_it_mid_flight() {
-    use crate::testing::dispatch;
     use crate::time::testing::with_monotonic_time;
     use tilo_ui_base::tokens::MotionSource;
     use tilo_ui_base::{
         synthetic_input::cursor_moved, synthetic_input::mouse_press, synthetic_input::mouse_release,
     };
+    use tilo_ui_controls::testing::dispatch;
     let theme = Theme::dark();
     let state = tilo_ui_base::LocalState::new(false);
     let mut t = Toggle::from_state(&state);
@@ -434,11 +438,11 @@ fn a_click_slides_the_knob_and_a_second_click_reverses_it_mid_flight() {
 
 #[test]
 fn reduced_motion_lands_the_knob_and_cross_fades_the_tint() {
-    use crate::testing::dispatch;
     use crate::time::testing::with_monotonic_time;
     use tilo_ui_base::{
         synthetic_input::cursor_moved, synthetic_input::mouse_press, synthetic_input::mouse_release,
     };
+    use tilo_ui_controls::testing::dispatch;
     let theme = Theme::dark().with_reduce_motion(true);
     let state = tilo_ui_base::LocalState::new(false);
     let mut t = Toggle::from_state(&state);

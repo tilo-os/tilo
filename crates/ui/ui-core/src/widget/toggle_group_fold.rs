@@ -5,15 +5,15 @@
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};
 
-use super::super::context_menu::{ContextMenu, MenuItem};
 use super::super::window_toolbar_row::{LocationLift, PickerText, paint_picker};
 use super::{
     NONE_CHOSEN, Orientation, Segment, SegmentedFace, SegmentedStyle, StripMetrics, ToggleGroup,
 };
-use crate::widget::ControlSize;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::ControlSize;
+use tilo_ui_controls::widget::context_menu::{ContextMenu, MenuItem};
 
 pub(super) fn labels_fit(width: f64, naturals: &[(f64, f64)]) -> bool {
     let needed: f64 = naturals.iter().map(|(full, short)| full.min(*short)).sum();
@@ -260,7 +260,8 @@ impl ToggleGroup {
             })
             .collect();
         self.menu.set_items(items);
-        self.menu.set_align(super::super::PanelAlign::Leading);
+        self.menu
+            .set_align(tilo_ui_controls::widget::PanelAlign::Leading);
         let viewport = self.viewport.unwrap_or(self.outer);
         self.menu.open_anchored(self.rect, viewport);
         self.cache_dirty = true;
@@ -325,10 +326,10 @@ mod tests {
 
     use super::super::Segment;
     use super::*;
-    use crate::testing::dispatch;
     use tilo_ui_base::{
         synthetic_input::cursor_moved, synthetic_input::mouse_press, synthetic_input::mouse_release,
     };
+    use tilo_ui_controls::testing::dispatch;
 
     const LABELS: [&str; 5] = ["Cut", "Dissolve", "Fade", "Dip to black", "Wipe"];
 

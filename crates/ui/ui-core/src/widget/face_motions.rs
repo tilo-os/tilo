@@ -2,7 +2,6 @@
 //! [`super::CheckboxFace`]), so a painted switch slides and a painted box fades exactly as
 //! the retained [`super::Toggle`] and [`super::Checkbox`] do.
 
-use super::checkbox::{CheckGlyph, CheckMotion, CheckPose};
 use super::toggle::{SwitchMotion, SwitchPose};
 use crate::time::Instant;
 use std::cell::{Cell, RefCell};
@@ -10,6 +9,9 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use tilo_ui_base::motion::Presence;
 use tilo_ui_base::{tokens::EffectiveMotion, tokens::MotionSource};
+use tilo_ui_controls::{
+    widget::checkbox::CheckGlyph, widget::checkbox::CheckMotion, widget::checkbox::CheckPose,
+};
 
 /// The motions of a host's painted switches and checkboxes, by key.
 #[derive(Debug, Default)]

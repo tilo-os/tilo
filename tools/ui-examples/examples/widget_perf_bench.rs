@@ -13,9 +13,8 @@ use taffy::{AvailableSpace, NodeId, Size, TaffyTree};
 use tilo_ui::widget::toggle_group::Segment;
 use tilo_ui::widget::toolbar::Orientation as ToolbarOrientation;
 use tilo_ui::{
-    widget::Avatar, widget::Badge, widget::Breadcrumb, widget::ColorPicker, widget::Column,
-    widget::DatePicker, widget::DescribedTreeView, widget::ProgressBar, widget::Row,
-    widget::Scrollable, widget::Spinner, widget::Text, widget::TimePicker, widget::ToggleGroup,
+    widget::Avatar, widget::Breadcrumb, widget::ColorPicker, widget::DatePicker,
+    widget::DescribedTreeView, widget::Scrollable, widget::TimePicker, widget::ToggleGroup,
     widget::Toolbar, widget::TreeViewNodeProps, widget::TreeViewProps,
 };
 use tilo_ui_base::i18n::I18nManager;
@@ -26,6 +25,9 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{component::Described, component::ResourceId};
 use tilo_ui_base::{widget::ScrollAxis, widget::Widget};
+use tilo_ui_controls::{
+    widget::Badge, widget::Column, widget::ProgressBar, widget::Row, widget::Spinner, widget::Text,
+};
 use vello::Scene;
 use vello::kurbo::{Affine, Point};
 use vello::peniko::{Color, ImageData as PenikoImage};
@@ -89,12 +91,16 @@ fn build_tree() -> Box<dyn Widget> {
                 .push(caption("row_basics"))
                 .push(Box::new(
                     Row::new()
-                        .push(Box::new(tilo_ui::widget::Button::new("btn", "btn_save")))
+                        .push(Box::new(tilo_ui_controls::widget::Button::new(
+                            "btn", "btn_save",
+                        )))
                         .push(Box::new(tilo_ui::widget::Toggle::bound("tog", "toggle_1")))
-                        .push(Box::new(tilo_ui::widget::Checkbox::bound("chk", "check_1")))
+                        .push(Box::new(tilo_ui_controls::widget::Checkbox::bound(
+                            "chk", "check_1",
+                        )))
                         .push(Box::new(tilo_ui::widget::Slider::new("sld", "slider_1")))
                         .push(Box::new(
-                            tilo_ui::widget::TextInput::local()
+                            tilo_ui_controls::widget::TextInput::local()
                                 .with_initial_value("Edit me")
                                 .with_id("txt"),
                         )),

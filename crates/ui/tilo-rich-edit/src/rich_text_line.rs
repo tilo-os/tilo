@@ -23,8 +23,8 @@ use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
-use ui::widget::TextInput;
-use ui::widget::code_editor::TokenKind;
+use tilo_ui_controls::widget::TextInput;
+use tilo_ui_controls::widget::code_editor::TokenKind;
 use ui::widget::markdown_input;
 use ui::widget::marks::{self, Mark, MarkSegment, MarkSpan, PageId};
 
@@ -319,7 +319,7 @@ impl RichTextLine {
         // inline completion cannot.
         let mut inner = TextInput::local()
             .with_plain_chrome()
-            .with_completion(ui::widget::TextCompletion::EMOJI);
+            .with_completion(tilo_ui_controls::widget::TextCompletion::EMOJI);
         inner.set_document_inset(true);
         inner.set_deferred_autocorrection(true);
         Self {
@@ -1291,13 +1291,13 @@ impl RichTextLine {
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         #[cfg(test)]
-        let attributes_probe = ui::frame_probe::span("line_attributes");
+        let attributes_probe = tilo_ui_controls::frame_probe::span("line_attributes");
         self.prepare_attributes(theme);
         self.sync_wrapped_spans(theme);
         #[cfg(test)]
         drop(attributes_probe);
         #[cfg(test)]
-        let input_probe = ui::frame_probe::span("text_input_draw");
+        let input_probe = tilo_ui_controls::frame_probe::span("text_input_draw");
         self.inner
             .draw_child(scene, transform, text_renderer, theme, &env);
         #[cfg(test)]
@@ -2059,7 +2059,7 @@ fn mark_kind(segment: &MarkSegment) -> Option<tilo_ui_base::text_render::TextKin
 mod tests {
     use super::*;
     use tilo_ui_base::presence::PresenceCtx;
-    use ui::testing::{Dispatch, dispatch};
+    use tilo_ui_controls::{testing::Dispatch, testing::dispatch};
     use ui::widget::marks::Mark;
     use winit::keyboard::{ModifiersState, NamedKey};
 

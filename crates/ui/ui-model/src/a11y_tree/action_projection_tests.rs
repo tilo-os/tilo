@@ -15,11 +15,11 @@ impl tilo_ui_base::widget::Decorator for ProjectionBranch {
     }
 }
 struct ProjectionLeaf {
-    inner: tilo_ui::widget::Text,
+    inner: tilo_ui_controls::widget::Text,
     calls: std::rc::Rc<std::cell::Cell<usize>>,
 }
 impl tilo_ui_base::widget::Decorator for ProjectionLeaf {
-    type Inner = tilo_ui::widget::Text;
+    type Inner = tilo_ui_controls::widget::Text;
     fn inner(&self) -> &Self::Inner {
         &self.inner
     }
@@ -70,7 +70,7 @@ tilo_test_env::scenario! {
         let calls = std::rc::Rc::new(std::cell::Cell::new(0));
         let branch = ProjectionBranch {
             inner: Column::new().push(Box::new(ProjectionLeaf {
-                inner: tilo_ui::widget::Text::new("Prose"),
+                inner: tilo_ui_controls::widget::Text::new("Prose"),
                 calls: std::rc::Rc::clone(&calls),
             })),
             root: AccessNode::new(Role::Group),
@@ -113,7 +113,7 @@ tilo_test_env::scenario! {
         let calls = std::rc::Rc::new(std::cell::Cell::new(0));
         let pruned = ProjectionBranch {
             inner: Column::new().push(Box::new(ProjectionLeaf {
-                inner: tilo_ui::widget::Text::new("Prose"),
+                inner: tilo_ui_controls::widget::Text::new("Prose"),
                 calls: std::rc::Rc::clone(&calls),
             })),
             root: AccessNode::new(Role::Group),

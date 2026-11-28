@@ -398,7 +398,7 @@ pub fn paint_icon_button(
     (rect, icon): (Rect, icons::Icon),
     face: ButtonFace,
 ) {
-    crate::widget::Button::paint(
+    tilo_ui_controls::widget::Button::paint(
         scene,
         transform,
         text,
@@ -412,17 +412,17 @@ pub fn icon_button_face(
     rect: Rect,
     icon: icons::Icon,
     face: ButtonFace,
-) -> crate::widget::ButtonFace<'static> {
+) -> tilo_ui_controls::widget::ButtonFace<'static> {
     let role = if face.destructive {
-        crate::widget::ButtonRole::Destructive
+        tilo_ui_controls::widget::ButtonRole::Destructive
     } else if face.primary {
-        crate::widget::ButtonRole::Primary
+        tilo_ui_controls::widget::ButtonRole::Primary
     } else {
-        crate::widget::ButtonRole::Plain
+        tilo_ui_controls::widget::ButtonRole::Plain
     };
-    crate::widget::ButtonFace::icon_only(rect, icon, "")
+    tilo_ui_controls::widget::ButtonFace::icon_only(rect, icon, "")
         .role(role)
-        .control_size(crate::widget::ControlSize::Small)
+        .control_size(tilo_ui_controls::widget::ControlSize::Small)
         .hovered(face.hovered && face.enabled)
         .pressed(face.pressed && face.enabled)
         .toggled(face.on)

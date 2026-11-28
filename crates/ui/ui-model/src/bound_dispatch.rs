@@ -59,12 +59,12 @@ use std::rc::Rc;
 #[cfg(feature = "native")]
 use taffy::NodeId;
 use tilo_permissions::SharedPermissions;
-use tilo_ui::published::SharedResource;
 use tilo_ui::wake::{WakeHandle, WakeScopeGuard};
 use tilo_ui_base::permissions::MemberId;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::widget::bound_nodes::BoundNodeMap;
 use tilo_ui_base::widget::component_walk::has_separate_document_owner;
+use tilo_ui_controls::published::SharedResource;
 
 mod action_part;
 pub use action_part::ToolkitPart;
@@ -272,7 +272,7 @@ pub fn refresh_bound_controls(
                      _: &tilo_actions::ActionRegistry| {
         let owner = crate::history_mode::HistoryOwner::component(binding.clone());
         let mut addresses = host_apis.clone();
-        addresses.insert(tilo_ui::widget::search_request::search_address());
+        addresses.insert(tilo_ui_controls::widget::search_request::search_address());
         addresses.extend(
             tile_apis
                 .iter()
@@ -369,19 +369,23 @@ impl ControlAvailability {
         let last = std::mem::replace(&mut self.forest, Rc::clone(next));
         let allowed = Rc::make_mut(&mut self.allowed);
         let (counts, addresses) = (&mut self.counts, &self.addresses);
-        tilo_ui::published::diff(&last, next, &mut |change| match change {
-            tilo_ui::published::Change::Removed(subtree) => visit_subtree(subtree, &mut |node| {
-                count_addresses(binding, node, false, counts, allowed, addresses);
-            }),
-            tilo_ui::published::Change::Added(subtree) => visit_subtree(subtree, &mut |node| {
-                count_addresses(binding, node, true, counts, allowed, addresses);
-            }),
-            tilo_ui::published::Change::Head { last, next } if same_offer(last, next) => {}
-            tilo_ui::published::Change::Head { last, next } => {
+        tilo_ui_controls::published::diff(&last, next, &mut |change| match change {
+            tilo_ui_controls::published::Change::Removed(subtree) => {
+                visit_subtree(subtree, &mut |node| {
+                    count_addresses(binding, node, false, counts, allowed, addresses);
+                })
+            }
+            tilo_ui_controls::published::Change::Added(subtree) => {
+                visit_subtree(subtree, &mut |node| {
+                    count_addresses(binding, node, true, counts, allowed, addresses);
+                })
+            }
+            tilo_ui_controls::published::Change::Head { last, next } if same_offer(last, next) => {}
+            tilo_ui_controls::published::Change::Head { last, next } => {
                 count_addresses(binding, last, false, counts, allowed, addresses);
                 count_addresses(binding, next, true, counts, allowed, addresses);
             }
-            tilo_ui::published::Change::Roots => {}
+            tilo_ui_controls::published::Change::Roots => {}
         });
     }
 }
@@ -729,7 +733,7 @@ impl BoundResourceSnapshot {
     /// forest.
     pub fn resources(&self) -> &Rc<Vec<ResourceSpec>> {
         self.forest.plain.get_or_init(|| {
-            Rc::new(tilo_ui::published::to_resources(
+            Rc::new(tilo_ui_controls::published::to_resources(
                 self.forest.shared.get().map_or(&[][..], |forest| forest),
             ))
         })
@@ -1218,12 +1222,14 @@ pub fn publication_visibility(
             let found = if let Some(binding) = &binding {
                 binding
                     .read_document(doc, |doc, _| {
-                        tilo_ui::widget::resources::action_directory_visibility(widget, doc, id)
+                        tilo_ui_controls::widget::resources::action_directory_visibility(
+                            widget, doc, id,
+                        )
                     })
                     .ok()
                     .flatten()
             } else {
-                tilo_ui::widget::resources::action_directory_visibility(widget, doc, id)
+                tilo_ui_controls::widget::resources::action_directory_visibility(widget, doc, id)
             };
             if found.is_some() {
                 return found;
@@ -1261,7 +1267,7 @@ pub fn publication_visibilities(
         };
         if boundary.is_none()
             && tilo_ui_base::widget::capability::capability::<
-                dyn tilo_ui::widget::resources::PublishesResources,
+                dyn tilo_ui_controls::widget::resources::PublishesResources,
             >(widget)
             .is_some()
         {
@@ -1276,7 +1282,7 @@ pub fn publication_visibilities(
                         _ => false,
                     };
                     if mine {
-                        *slot = tilo_ui::widget::resources::action_directory_visibility(
+                        *slot = tilo_ui_controls::widget::resources::action_directory_visibility(
                             widget, doc, id,
                         );
                     }
@@ -1419,7 +1425,7 @@ pub fn directory_observation(
                 observation.domains.push(
                     binding
                         .read_document(doc, |doc, _| {
-                            tilo_ui::widget::resources::action_directory_invocation_domain(
+                            tilo_ui_controls::widget::resources::action_directory_invocation_domain(
                                 widget, doc,
                             )
                         })
@@ -1430,7 +1436,9 @@ pub fn directory_observation(
                 observation.revisions.push(
                     binding
                         .read_document(doc, |doc, _| {
-                            tilo_ui::widget::resources::action_directory_revision(widget, doc)
+                            tilo_ui_controls::widget::resources::action_directory_revision(
+                                widget, doc,
+                            )
                         })
                         .map_err(|error| format!("{error:?}"))?,
                 );
@@ -1597,7 +1605,7 @@ pub fn discover_cached_bound_resources(
         resources: &mut Vec<SharedResource>,
         revisions: &mut Vec<Option<String>>,
         declarations: bool,
-        taken: &mut tilo_ui::widget::resources::TakenResources,
+        taken: &mut tilo_ui_controls::widget::resources::TakenResources,
         root: bool,
     ) {
         let boundary = callback_binding(widget);
@@ -1608,11 +1616,10 @@ pub fn discover_cached_bound_resources(
             return;
         }
         if boundary.is_none() {
-            revisions.push(tilo_ui::widget::resources::action_directory_revision(
-                widget, doc,
-            ));
+            revisions
+                .push(tilo_ui_controls::widget::resources::action_directory_revision(widget, doc));
             if declarations {
-                let found = tilo_ui::widget::resources::shared_resources(widget, doc);
+                let found = tilo_ui_controls::widget::resources::shared_resources(widget, doc);
                 let fresh: Vec<_> = found
                     .into_iter()
                     .map(|resource| {
@@ -1622,9 +1629,11 @@ pub fn discover_cached_bound_resources(
                         if root {
                             return resource;
                         }
-                        SharedResource::from_resource(tilo_ui::widget::resources::outside_document(
-                            resource.to_resource(),
-                        ))
+                        SharedResource::from_resource(
+                            tilo_ui_controls::widget::resources::outside_document(
+                                resource.to_resource(),
+                            ),
+                        )
                     })
                     .filter(|resource| !taken.holds(resource.id()))
                     .collect();
@@ -1686,7 +1695,7 @@ pub fn discover_cached_bound_resources(
                         &mut Vec::new(),
                         &mut revisions,
                         false,
-                        &mut tilo_ui::widget::resources::TakenResources::default(),
+                        &mut tilo_ui_controls::widget::resources::TakenResources::default(),
                         true,
                     );
                     revisions
@@ -1721,12 +1730,18 @@ pub fn discover_cached_bound_resources(
                     .iter()
                     .find(|entry| entry.snapshot.binding.same_component(binding))
                     .map_or_else(
-                        || (tilo_ui::published::fresh_token(), Rc::default(), None),
+                        || {
+                            (
+                                tilo_ui_controls::published::fresh_token(),
+                                Rc::default(),
+                                None,
+                            )
+                        },
                         |entry| {
                             let (token, last) = if permissions.withhold_as(&entry.permissions) {
                                 (entry.filter_token, entry.snapshot.shared_forest().cloned())
                             } else {
-                                (tilo_ui::published::fresh_token(), None)
+                                (tilo_ui_controls::published::fresh_token(), None)
                             };
                             (token, Rc::clone(&entry.snapshot.controls), last)
                         },
@@ -1741,7 +1756,7 @@ pub fn discover_cached_bound_resources(
                             &mut resources,
                             &mut Vec::new(),
                             true,
-                            &mut tilo_ui::widget::resources::TakenResources::default(),
+                            &mut tilo_ui_controls::widget::resources::TakenResources::default(),
                             true,
                         );
                         resources
@@ -1802,7 +1817,7 @@ pub fn discover_cached_bound_resources(
 /// what the phrase they typed must say is checked where it is admitted.
 ///
 /// It waits where the action's contract asks ([`tilo_actions::ConfirmationPolicy`]), which Shift
-/// skips for what Undo takes back ([`tilo_ui::widget::shift_skips_confirmation`]), and, when their
+/// skips for what Undo takes back ([`tilo_ui_controls::widget::shift_skips_confirmation`]), and, when their
 /// press made it (`pressed`), where a press of it confirms
 /// ([`tilo_actions::ActionSpec::confirms_for`]): a delete Undo takes back unless Shift is held,
 /// what Undo cannot take back and what leaves the system always.
@@ -1818,11 +1833,11 @@ pub fn press_asks(
         None => spec.confirmation_for_argument(argument),
     };
     let contract_asks = !matches!(confirmation, tilo_actions::ConfirmationPolicy::None)
-        && !tilo_ui::widget::shift_skips_confirmation(spec.contract.can_be_undone());
+        && !tilo_ui_controls::widget::shift_skips_confirmation(spec.contract.can_be_undone());
     let press_asks = pressed
         && spec
             .confirms_for(typed, argument)
-            .on_press(tilo_ui::widget::shift_held());
+            .on_press(tilo_ui_controls::widget::shift_held());
     if approval.is_none() && (contract_asks || press_asks) {
         Err(tilo_actions::ApiError::ConfirmationRequired)
     } else {
@@ -1970,7 +1985,10 @@ fn discover_bound_resources_with_filter(
         root: bool,
         address: Option<&tilo_actions::ActionAddress>,
         snapshots: &mut Vec<BoundResourceSnapshot>,
-        taken: &mut std::collections::HashMap<usize, tilo_ui::widget::resources::TakenResources>,
+        taken: &mut std::collections::HashMap<
+            usize,
+            tilo_ui_controls::widget::resources::TakenResources,
+        >,
         filtered: bool,
     ) -> Result<(), BoundDispatchError> {
         let boundary = callback_binding(widget);
@@ -1984,7 +2002,7 @@ fn discover_bound_resources_with_filter(
                 .position(|snapshot| snapshot.binding.same_component(binding));
             let publishes = || {
                 tilo_ui_base::widget::capability::capability::<
-                    dyn tilo_ui::widget::resources::PublishesResources,
+                    dyn tilo_ui_controls::widget::resources::PublishesResources,
                 >(widget)
                 .is_some()
                     || (address.is_some()
@@ -2002,7 +2020,7 @@ fn discover_bound_resources_with_filter(
                         && root
                         && presence.is_none()
                         && let Some(forest) = tilo_ui_base::widget::capability::capability::<
-                            dyn tilo_ui::widget::resources::PublishesResources,
+                            dyn tilo_ui_controls::widget::resources::PublishesResources,
                         >(widget)
                         .and_then(|publisher| publisher.shared_resources_for(None, doc))
                     {
@@ -2015,7 +2033,7 @@ fn discover_bound_resources_with_filter(
                         // published page) is resolved alone by id, as the
                         // tree would carry it: never by publishing every
                         // resource to look for it.
-                        if let Some(resource) = tilo_ui::widget::resources::resource_for(
+                        if let Some(resource) = tilo_ui_controls::widget::resources::resource_for(
                             widget,
                             None,
                             doc,
@@ -2030,17 +2048,20 @@ fn discover_bound_resources_with_filter(
                             };
                         }
                     }
-                    let mut resources =
-                        tilo_ui::widget::resources::resources_for(widget, presence.as_ref(), doc);
+                    let mut resources = tilo_ui_controls::widget::resources::resources_for(
+                        widget,
+                        presence.as_ref(),
+                        doc,
+                    );
                     if !root {
                         resources = resources
                             .into_iter()
-                            .map(tilo_ui::widget::resources::outside_document)
+                            .map(tilo_ui_controls::widget::resources::outside_document)
                             .collect();
                     }
                     if let Some(address) = address
                         && tilo_actions::api::resolve(&resources, address).is_none()
-                        && let Some(resource) = tilo_ui::widget::resources::resource_for(
+                        && let Some(resource) = tilo_ui_controls::widget::resources::resource_for(
                             widget,
                             presence.as_ref(),
                             doc,
@@ -2695,7 +2716,7 @@ fn perform_resource_operation(
                     before.as_ref().and_then(|before| {
                         let after = doc.get_heads();
                         let changes = doc.diff(before, &after);
-                        let value = tilo_ui::widget::resources::document_action_result(
+                        let value = tilo_ui_controls::widget::resources::document_action_result(
                             &*widget, doc, address, &changes,
                         );
                         // An answer names the text it wrote too: whoever's view shows that text
@@ -3124,7 +3145,7 @@ fn below_root(root: bool, resource: ResourceSpec) -> ResourceSpec {
     if root {
         resource
     } else {
-        tilo_ui::widget::resources::resolved_outside_document(resource)
+        tilo_ui_controls::widget::resources::resolved_outside_document(resource)
     }
 }
 
@@ -3158,13 +3179,13 @@ fn collect_published(
     presence: Option<&tilo_actions::PresenceId>,
     resources: &mut Vec<ResourceSpec>,
 ) {
-    let mut taken = tilo_ui::widget::resources::TakenResources::default();
+    let mut taken = tilo_ui_controls::widget::resources::TakenResources::default();
     for_each_published(widget, walk, &mut |widget, root| {
         let found = match presence {
             Some(presence) => {
-                tilo_ui::widget::resources::resources_for(widget, Some(presence), doc)
+                tilo_ui_controls::widget::resources::resources_for(widget, Some(presence), doc)
             }
-            None => tilo_ui::widget::resources::resources(widget, doc),
+            None => tilo_ui_controls::widget::resources::resources(widget, doc),
         };
         let found: Vec<_> = found
             .into_iter()
@@ -3179,7 +3200,7 @@ fn collect_published(
             resources.extend(
                 found
                     .into_iter()
-                    .map(tilo_ui::widget::resources::outside_document),
+                    .map(tilo_ui_controls::widget::resources::outside_document),
             );
         }
     });
@@ -3195,8 +3216,13 @@ fn resolve_published(
     let mut found = None;
     for_each_published(widget, walk, &mut |widget, root| {
         if found.is_none() {
-            found = tilo_ui::widget::resources::resource_for(widget, presence.as_ref(), doc, id)
-                .map(|resource| below_root(root, resource));
+            found = tilo_ui_controls::widget::resources::resource_for(
+                widget,
+                presence.as_ref(),
+                doc,
+                id,
+            )
+            .map(|resource| below_root(root, resource));
         }
     });
     found
@@ -3232,12 +3258,12 @@ pub fn resolve_unbound_resource(
 }
 
 /// Whether resource `id`, which `widget`'s subtree resolves to nothing now, may resolve once what it
-/// reads arrives ([`tilo_ui::widget::resources::PublishesResources::resource_pending`]).
+/// reads arrives ([`tilo_ui_controls::widget::resources::PublishesResources::resource_pending`]).
 pub fn unbound_resource_pending(widget: &dyn Widget, id: &str) -> bool {
     if has_separate_document_owner(widget) {
         return false;
     }
-    let mut pending = tilo_ui::widget::resources::resource_pending(widget, id);
+    let mut pending = tilo_ui_controls::widget::resources::resource_pending(widget, id);
     widget.for_each_child(&mut |child| {
         pending = pending || unbound_resource_pending(child, id);
     });
@@ -3255,8 +3281,11 @@ pub struct CallbackBinding {
     pub queued_controls: Rc<RefCell<std::collections::VecDeque<tilo_actions::ControlInvocation>>>,
     /// Searches the component asked the process to open, drained as process intents by the shell that
     /// presents search.
-    pub search_requests:
-        Rc<RefCell<std::collections::VecDeque<tilo_ui::widget::search_request::SearchRequest>>>,
+    pub search_requests: Rc<
+        RefCell<
+            std::collections::VecDeque<tilo_ui_controls::widget::search_request::SearchRequest>,
+        >,
+    >,
     pub instance_id: crate::application::InstanceId,
     pub app_id: String,
     /// Executing device supplied by the component's ProcessContext, never its caller.
@@ -4261,14 +4290,16 @@ impl CallbackBinding {
     /// Queue a search for the host presenting this component. Only the
     /// latest request matters: an older one the host has not shown yet is
     /// replaced.
-    pub fn request_search(&self, request: tilo_ui::widget::search_request::SearchRequest) {
+    pub fn request_search(&self, request: tilo_ui_controls::widget::search_request::SearchRequest) {
         let mut requests = self.search_requests.borrow_mut();
         requests.clear();
         requests.push_back(request);
     }
 
     /// The search this component asked for, once.
-    pub fn take_search_request(&self) -> Option<tilo_ui::widget::search_request::SearchRequest> {
+    pub fn take_search_request(
+        &self,
+    ) -> Option<tilo_ui_controls::widget::search_request::SearchRequest> {
         self.search_requests.borrow_mut().pop_front()
     }
 

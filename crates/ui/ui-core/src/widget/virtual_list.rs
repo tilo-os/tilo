@@ -22,7 +22,6 @@ use tilo_ui_base::collection_transition::ListModelChange;
 
 use crate::widget::ArrivingRows;
 use crate::widget::rows::RowStep;
-use crate::widget::scrollbar::{PressOutcome, Scrollbar};
 use tilo_ui_base::selection::KeySelection;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::ScrollMetrics;
@@ -36,6 +35,7 @@ use tilo_ui_base::{
     virtual_viewport::WheelStep,
 };
 use tilo_ui_base::{widget::Element, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::{widget::scrollbar::PressOutcome, widget::scrollbar::Scrollbar};
 
 #[path = "virtual_list_groups.rs"]
 mod groups;
@@ -374,7 +374,7 @@ pub struct VirtualRows {
     pressed_row: Option<(usize, ListKey)>,
     /// The row press this list took, carried to an equivalent list built in its place before the
     /// release ([`crate::pointer_replay`]).
-    held_row: crate::pointer_replay::HeldPress,
+    held_row: tilo_ui_controls::pointer_replay::HeldPress,
     reorder: ReorderController<ListKey>,
     reorder_validator: Option<ReorderValidator>,
     reorder_commit: Option<ReorderCommit>,
@@ -386,7 +386,7 @@ pub struct VirtualRows {
     vbar: Scrollbar,
     overlay_bar: Option<crate::widget::OverlayScrollbar>,
     gutter: f64,
-    corners: crate::widget::scrollbar::SurfaceCorners,
+    corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners,
     bleed: f64,
     lead: f64,
     chevron_column: f64,
@@ -493,13 +493,13 @@ pub struct VirtualRows {
 impl VirtualRows {
     /// The menu the list owns and paints, for a test of what a row offers.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn menu_owned(&self) -> Option<&crate::widget::ContextMenu> {
+    pub fn menu_owned(&self) -> Option<&tilo_ui_controls::widget::ContextMenu> {
         self.menus.owned().map(|menu| &menu.menu)
     }
 
     /// The menu the list owns and paints, for a test that chooses one of its commands.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn menu_owned_mut(&mut self) -> Option<&mut crate::widget::ContextMenu> {
+    pub fn menu_owned_mut(&mut self) -> Option<&mut tilo_ui_controls::widget::ContextMenu> {
         self.menus.owned_mut().map(|menu| &mut menu.menu)
     }
 
@@ -581,7 +581,7 @@ impl VirtualRows {
             is_focused: false,
             drag_scroll: DragScroller::new(),
             pressed_row: None,
-            held_row: crate::pointer_replay::HeldPress::default(),
+            held_row: tilo_ui_controls::pointer_replay::HeldPress::default(),
             reorder: ReorderController::new(),
             reorder_validator: None,
             reorder_commit: None,
@@ -592,7 +592,7 @@ impl VirtualRows {
             vbar: Scrollbar::vertical(),
             overlay_bar: None,
             gutter: f64::from(tilo_ui_base::tokens::Metrics::BASE.scrollbar_gutter),
-            corners: crate::widget::scrollbar::SurfaceCorners::default(),
+            corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners::default(),
             bleed: f64::from(tilo_ui_base::tokens::Spacing::BASE.s2),
             lead: 0.0,
             chevron_column: 0.0,
@@ -1482,7 +1482,7 @@ impl VirtualRows {
             return Some(bar.track(self.rect));
         }
         let track = self.corners.clear(
-            crate::widget::scrollbar::vertical_track(self.rect, self.gutter),
+            tilo_ui_controls::widget::scrollbar::vertical_track(self.rect, self.gutter),
             true,
         );
         (track.y1 > track.y0).then_some(track)
@@ -2006,8 +2006,10 @@ impl Widget for VirtualRows {
             f64::from(theme.tokens.metrics.row_single)
         };
         self.settle_lead();
-        self.pill_height =
-            crate::widget::ButtonFace::height(crate::widget::ControlSize::Regular, theme);
+        self.pill_height = tilo_ui_controls::widget::ButtonFace::height(
+            tilo_ui_controls::widget::ControlSize::Regular,
+            theme,
+        );
         // A pill floats over the rows it covers, so its width is the one its words need: measured
         // here, where the face's theme is known, so a list laid out and never drawn offers the
         // words whole.
@@ -2464,7 +2466,9 @@ impl Widget for VirtualRows {
                 // release (a page beside it arriving): the list in its place completes it.
                 if let Some((_, carried, rect)) = self.row_press_at_cursor() {
                     self.held_row
-                        .press(crate::pointer_replay::PressAt::one(&carried, rect));
+                        .press(tilo_ui_controls::pointer_replay::PressAt::one(
+                            &carried, rect,
+                        ));
                 }
                 if self.reorder_validator.is_some()
                     && self.reorder_commit.is_some()
@@ -2495,11 +2499,11 @@ impl Widget for VirtualRows {
                     return;
                 }
                 let over = self.row_press_at_cursor();
-                let carried =
-                    self.held_row
-                        .release(over.as_ref().map(|(_, carried, rect)| {
-                            crate::pointer_replay::PressAt::one(carried, *rect)
-                        }));
+                let carried = self
+                    .held_row
+                    .release(over.as_ref().map(|(_, carried, rect)| {
+                        tilo_ui_controls::pointer_replay::PressAt::one(carried, *rect)
+                    }));
                 if self.reorder.is_tracking() {
                     let source = self.reorder.source().cloned();
                     let active = self.reorder.is_active();
@@ -2528,7 +2532,7 @@ impl Widget for VirtualRows {
                 {
                     self.press_row(key, *ctx.modifiers);
                     *ctx.handled = true;
-                } else if carried == crate::pointer_replay::Release::Click(())
+                } else if carried == tilo_ui_controls::pointer_replay::Release::Click(())
                     && let Some((key, ..)) = over
                 {
                     // A press the list built before this one took on the same row.
@@ -2557,7 +2561,7 @@ impl Widget for VirtualRows {
                 if self
                     .last_cursor
                     .is_some_and(|point| self.rect.contains(point))
-                    && !crate::content_zoom::is_zoom_scroll(event, ctx.modifiers) =>
+                    && !tilo_ui_controls::content_zoom::is_zoom_scroll(event, ctx.modifiers) =>
             {
                 self.last_tick = Some(crate::time::now());
                 *ctx.handled = match self
@@ -3141,7 +3145,6 @@ pub mod test_support {
     use std::time::*;
     use taffy::{AvailableSpace, Size};
     use tilo_ui::kurbo::*;
-    use tilo_ui::testing::Dispatch;
     use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
@@ -3155,6 +3158,7 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
+    use tilo_ui_controls::testing::Dispatch;
     use winit::event::*;
     use winit::keyboard::*;
 
@@ -3231,7 +3235,9 @@ pub mod test_support {
             (0..count).collect(),
             40.0,
             |item| *item,
-            |item, _, _| Box::new(crate::widget::Text::new(&format!("row {item}"))) as Element,
+            |item, _, _| {
+                Box::new(tilo_ui_controls::widget::Text::new(&format!("row {item}"))) as Element
+            },
         )
         .unwrap()
         .with_viewport_height(200.0)
@@ -3247,7 +3253,7 @@ pub mod test_support {
             + list.viewport.item_height(row).unwrap() / 2.0;
         let press =
             tilo_ui_base::synthetic_input::mouse_input(ElementState::Pressed, MouseButton::Right);
-        crate::widget::context_menu::note_input(&press);
+        tilo_ui_controls::widget::context_menu::note_input(&press);
         dispatch(list, &cursor(at), &taffy, node);
         dispatch(list, &press, &taffy, node);
         dispatch(
@@ -3571,7 +3577,9 @@ pub mod test_support {
         .with_viewport_height(200.0)
     }
     pub fn document(saved: Rc<Cell<usize>>, done: tilo_ui_base::LocalState<bool>) -> Element {
-        use crate::widget::{Button, Checkbox, Column, TextInput};
+        use tilo_ui_controls::{
+            widget::Button, widget::Checkbox, widget::Column, widget::TextInput,
+        };
         Box::new(
             Column::new()
                 .push(Box::new(

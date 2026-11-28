@@ -32,9 +32,7 @@ use crate::widget::primitives::{SurfaceLevel, paint_surface};
 use crate::widget::tabs::{TAB_BAR_HEIGHT, TabBar, TabStrip};
 use crate::widget::window_controls::WindowControls;
 use crate::widget::window_header::header_row::HeaderRowMetrics;
-use crate::{
-    widget::IconSize, widget::IconWidget, widget::Text, widget::WindowBar, widget::WindowBarPart,
-};
+use crate::{widget::IconSize, widget::IconWidget, widget::WindowBar, widget::WindowBarPart};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
@@ -44,6 +42,7 @@ use tilo_ui_base::{
 };
 use tilo_ui_base::{tokens::Rhythm, tokens::SpacingStep, tokens::TextRole};
 use tilo_ui_base::{widget::Decorator, widget::Element, widget::Spacer, widget::Widget};
+use tilo_ui_controls::widget::Text;
 
 /// A window on a shell: the window surface with its edge and shadow, holding the
 /// window's content and its controls, clipped to its radius.
@@ -2288,7 +2287,7 @@ mod tests {
 
         let mut doc = automerge::AutoCommit::new();
         let mut send = |frame: &mut WindowFrame, event: &WindowEvent| {
-            crate::testing::Dispatch::new()
+            tilo_ui_controls::testing::Dispatch::new()
                 .doc(&mut doc)
                 .layout(&taffy, node)
                 .send(frame, event);
@@ -2360,7 +2359,7 @@ mod tests {
         assert!(bar.height() > 0.0, "the frame draws a bar: {bar:?}");
         let mut send = |event: &WindowEvent| {
             let mut doc = automerge::AutoCommit::new();
-            crate::testing::Dispatch::new()
+            tilo_ui_controls::testing::Dispatch::new()
                 .doc(&mut doc)
                 .layout(&taffy, node)
                 .send(frame.as_mut(), event);
@@ -2473,7 +2472,7 @@ mod tests {
         let bar = frame.bar;
         let mut send = |event: &WindowEvent| {
             let mut doc = automerge::AutoCommit::new();
-            crate::testing::Dispatch::new()
+            tilo_ui_controls::testing::Dispatch::new()
                 .doc(&mut doc)
                 .layout(&taffy, node)
                 .send(frame.as_mut(), event);
@@ -2596,7 +2595,7 @@ mod tests {
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         fn send(frame: &mut dyn Widget, taffy: &TaffyTree<()>, node: NodeId, event: &WindowEvent) {
             let mut doc = automerge::AutoCommit::new();
-            crate::testing::Dispatch::new()
+            tilo_ui_controls::testing::Dispatch::new()
                 .doc(&mut doc)
                 .layout(taffy, node)
                 .send(frame, event);
@@ -2690,7 +2689,7 @@ mod tests {
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         fn send(frame: &mut dyn Widget, taffy: &TaffyTree<()>, node: NodeId, event: &WindowEvent) {
             let mut doc = automerge::AutoCommit::new();
-            crate::testing::Dispatch::new()
+            tilo_ui_controls::testing::Dispatch::new()
                 .doc(&mut doc)
                 .layout(taffy, node)
                 .send(frame, event);
@@ -2796,7 +2795,7 @@ mod tests {
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         fn send(frame: &mut dyn Widget, taffy: &TaffyTree<()>, node: NodeId, event: &WindowEvent) {
             let mut doc = automerge::AutoCommit::new();
-            crate::testing::Dispatch::new()
+            tilo_ui_controls::testing::Dispatch::new()
                 .modifiers(winit::keyboard::ModifiersState::SHIFT)
                 .doc(&mut doc)
                 .layout(taffy, node)
@@ -2887,7 +2886,7 @@ mod tests {
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         fn send(frame: &mut dyn Widget, taffy: &TaffyTree<()>, node: NodeId, event: &WindowEvent) {
             let mut doc = automerge::AutoCommit::new();
-            crate::testing::Dispatch::new()
+            tilo_ui_controls::testing::Dispatch::new()
                 .doc(&mut doc)
                 .layout(taffy, node)
                 .send(frame, event);

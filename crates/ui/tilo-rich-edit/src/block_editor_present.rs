@@ -686,7 +686,7 @@ mod tests {
         });
         let selection = editor.shared_selection().expect("a selection");
         assert_eq!(
-            ui::widget::send_to::subject_label(&selection),
+            tilo_ui_controls::widget::send_to::subject_label(&selection),
             "Friday plan for the offsite +1",
             "the chip names where the selection starts and counts the rest"
         );

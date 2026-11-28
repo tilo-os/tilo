@@ -13,11 +13,13 @@ use tilo_ui_base::text_selection::TextPosition;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 
-use super::TextInput;
-pub use super::text_input::{SingleLineAttributes, TextAccessibilityState};
+use tilo_ui_controls::widget::TextInput;
+pub use tilo_ui_controls::{
+    widget::text_input::SingleLineAttributes, widget::text_input::TextAccessibilityState,
+};
 
 /// The horizontal padding a multiline field keeps between its edge and its text.
-pub const TEXT_PAD_X: f64 = super::text_input::ML_PAD_X;
+pub const TEXT_PAD_X: f64 = tilo_ui_controls::widget::text_input::ML_PAD_X;
 
 /// A text input as one line of a document.
 pub trait DocumentLine {

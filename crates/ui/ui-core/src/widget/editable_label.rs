@@ -15,9 +15,9 @@ use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::{text_render::FontChoice, text_render::TextRenderer, text_render::TextStyle};
 #[path = "editable_label_component.rs"]
 mod component;
-use crate::{widget::TextInput, widget::TextInputKind};
 pub use component::EditableLabelProps;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::{widget::TextInput, widget::TextInputKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditOutcome {
@@ -209,7 +209,7 @@ impl EditableLabel {
     #[must_use]
     pub fn on_action(mut self, binding: tilo_actions::ActionBinding<String>) -> Self {
         self.action = Some(tilo_ui_base::widget::ActionEmitter::new(
-            crate::Bind::bound(binding),
+            tilo_ui_controls::Bind::bound(binding),
         ));
         self
     }
@@ -803,9 +803,9 @@ impl tilo_ui_base::widget::controls::ActionControls for EditableLabel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Dispatch;
     use automerge::AutoCommit;
     use tilo_ui_base::presence::PresenceCtx;
+    use tilo_ui_controls::testing::Dispatch;
     use vello::Scene;
     use winit::event::Modifiers;
 

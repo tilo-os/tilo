@@ -92,11 +92,12 @@ fn reset_clears_the_marks() {
 /// body.
 #[test]
 fn a_container_that_draws_its_children_itself_keys_each_of_them() {
-    use crate::{widget::Button, widget::Card, widget::CardGrid};
+    use crate::{widget::Card, widget::CardGrid};
     use tilo_ui_base::presence::PresenceCtx;
     use tilo_ui_base::text_render::TextRenderer;
     use tilo_ui_base::theme::Theme;
     use tilo_ui_base::{widget::DrawChild, widget::Element, widget::Widget};
+    use tilo_ui_controls::widget::Button;
 
     let cards: Vec<Element> = (0..3)
         .map(|i| {
@@ -148,11 +149,11 @@ fn a_container_that_draws_its_children_itself_keys_each_of_them() {
 
 #[test]
 fn a_root_drawn_into_another_scene_renumbers_no_root_of_the_frame() {
-    use crate::widget::Button;
     use tilo_ui_base::presence::PresenceCtx;
     use tilo_ui_base::text_render::TextRenderer;
     use tilo_ui_base::theme::Theme;
     use tilo_ui_base::{widget::DrawChild as _, widget::Element};
+    use tilo_ui_controls::widget::Button;
 
     let theme = Theme::default();
     let mut text = TextRenderer::new();
@@ -210,7 +211,7 @@ struct Leaf {
 }
 
 impl Widget for Leaf {
-    crate::testing::inert_widget_methods!(leaf_layout, name = "leaf");
+    tilo_ui_controls::testing::inert_widget_methods!(leaf_layout, name = "leaf");
     fn get_rect(&self) -> Rect {
         self.rect
     }
@@ -245,7 +246,7 @@ impl Skips {
 }
 
 impl Widget for Skips {
-    crate::testing::inert_widget_methods!(leaf_layout, name = "skips");
+    tilo_ui_controls::testing::inert_widget_methods!(leaf_layout, name = "skips");
     fn get_rect(&self) -> Rect {
         self.rect
     }

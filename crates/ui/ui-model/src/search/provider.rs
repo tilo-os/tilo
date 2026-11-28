@@ -960,8 +960,8 @@ pub trait SearchProvider {
     }
 
     /// The parts of the app this provider's hits can be narrowed to (see
-    /// [`ScopeDecl`](tilo_ui::widget::search_request::ScopeDecl)).
-    fn search_scopes(&self) -> Vec<tilo_ui::widget::search_request::ScopeDecl> {
+    /// [`ScopeDecl`](tilo_ui_controls::widget::search_request::ScopeDecl)).
+    fn search_scopes(&self) -> Vec<tilo_ui_controls::widget::search_request::ScopeDecl> {
         Vec::new()
     }
 
@@ -1025,7 +1025,7 @@ pub trait CatalogSearchProvider {
 
     /// As [`SearchProvider::search_scopes`]: the parts of the app this catalogue's hits
     /// can be narrowed to.
-    fn search_scopes(&self) -> Vec<tilo_ui::widget::search_request::ScopeDecl> {
+    fn search_scopes(&self) -> Vec<tilo_ui_controls::widget::search_request::ScopeDecl> {
         Vec::new()
     }
 
@@ -1088,7 +1088,7 @@ impl<T: CatalogSearchProvider> SearchProvider for T {
         CatalogSearchProvider::facets(self)
     }
 
-    fn search_scopes(&self) -> Vec<tilo_ui::widget::search_request::ScopeDecl> {
+    fn search_scopes(&self) -> Vec<tilo_ui_controls::widget::search_request::ScopeDecl> {
         CatalogSearchProvider::search_scopes(self)
     }
 

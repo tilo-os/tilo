@@ -99,7 +99,6 @@ use vello::kurbo::{Affine, Point, Rect};
 use vello::peniko::{BlendMode, Color, Fill};
 use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
 
-use tilo_ui::widget::Interaction;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{
@@ -107,6 +106,7 @@ use tilo_ui_base::{
 };
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle, text_render::TextWeight};
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::Interaction;
 
 #[path = "key_pad_component.rs"]
 mod component;
@@ -1095,9 +1095,9 @@ fn key_fill(theme: &Theme, tone: PadTone, hovered: bool, pressed: bool) -> Color
             }
         }
         PadTone::Plain => {
-            tilo_ui::widget::face_colors(
+            tilo_ui_controls::widget::face_colors(
                 theme,
-                tilo_ui::widget::ButtonRole::Key,
+                tilo_ui_controls::widget::ButtonRole::Key,
                 Interaction {
                     hovered,
                     pressed,

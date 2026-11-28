@@ -327,7 +327,7 @@ impl SemanticTree {
     /// receive no layout dispatch id. `focused` folds
     /// into each node's [`AccessState::focused`]. `resources` is the focused
     /// app's open-resource forest
-    /// ([`tilo_ui::widget::resources::PublishesResources::resources`]); each
+    /// ([`tilo_ui_controls::widget::resources::PublishesResources::resources`]); each
     /// exported [`ActionSpec`] becomes an invokable
     /// affordance.
     pub fn refresh(
@@ -1534,12 +1534,12 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use taffy::TaffyTree;
-    use tilo_ui::widget::Button;
-    use tilo_ui::widget::Column;
-    use tilo_ui::widget::TextInput;
     use tilo_ui::widget::data_table::{ColumnDef, ColumnWidth, DataTable};
     use tilo_ui_base::theme::Theme;
     use tilo_ui_base::widget::Widget;
+    use tilo_ui_controls::widget::Button;
+    use tilo_ui_controls::widget::Column;
+    use tilo_ui_controls::widget::TextInput;
 
     include!("a11y_tree/action_projection_tests.rs");
 

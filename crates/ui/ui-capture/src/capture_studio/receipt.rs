@@ -14,12 +14,15 @@ use super::{
     ScreenshotKept, ScreenshotReceipt, leaving_opacity, studio_progress,
 };
 use tilo_ui::time::Duration;
-use tilo_ui::widget::{Button, ButtonFace, ButtonRole, ControlSize, IconButton};
+use tilo_ui::widget::IconButton;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
+};
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect, Size as KurboSize};
 use vello::peniko::{BlendMode, Color, Fill};
@@ -301,7 +304,8 @@ impl CaptureStudio {
             theme,
         } = ctx.reborrow();
         let pill = layout.pill;
-        let radius = 6.0 + (tilo_ui::widget::floating_surface::single_row_radius(theme) - 6.0) * p;
+        let radius =
+            6.0 + (tilo_ui_controls::widget::floating_surface::single_row_radius(theme) - 6.0) * p;
         let fading = alpha < 1.0;
         if fading {
             scene.push_layer(
@@ -312,7 +316,9 @@ impl CaptureStudio {
                 &pill.inflate(48.0, 48.0),
             );
         }
-        tilo_ui::widget::floating_surface::paint_rounded(scene, transform, pill, radius, theme);
+        tilo_ui_controls::widget::floating_surface::paint_rounded(
+            scene, transform, pill, radius, theme,
+        );
         let colors = &theme.tokens.colors;
         if let Some((pixels, saved)) = preview {
             let rect = layout.preview;

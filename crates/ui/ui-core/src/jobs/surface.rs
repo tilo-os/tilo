@@ -8,12 +8,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::{
-    widget::Button, widget::Column, widget::ControlSize, widget::EmptyState, widget::ListRow,
-    widget::ProgressBar, widget::Row, widget::Scrollable, widget::Section, widget::SectionHeader,
+    widget::EmptyState, widget::ListRow, widget::Scrollable, widget::Section, widget::SectionHeader,
 };
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::tokens::Rhythm;
 use tilo_ui_base::{widget::Decorator, widget::Element, widget::Widget};
+use tilo_ui_controls::{
+    widget::Button, widget::Column, widget::ControlSize, widget::ProgressBar, widget::Row,
+};
 
 use super::record::{Job, JobId, Progress, Subject, Unit};
 use super::{dismiss, revision, rows, show, stop};
@@ -167,8 +169,11 @@ fn job_row(job: &Job, presses: &Presses) -> Element {
             ));
         } else if job.is_stopping() {
             controls.push(Box::new(
-                crate::widget::Text::new(&tilo_ui_base::i18n::widget_format("jobs-stopping", &[]))
-                    .with_role(tilo_ui_base::tokens::TextRole::Caption),
+                tilo_ui_controls::widget::Text::new(&tilo_ui_base::i18n::widget_format(
+                    "jobs-stopping",
+                    &[],
+                ))
+                .with_role(tilo_ui_base::tokens::TextRole::Caption),
             ));
         }
     } else {

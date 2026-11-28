@@ -6,7 +6,7 @@ use tilo_actions::SelectionPlace;
 use tilo_ui_base::presence::PresenceKey;
 use tilo_ui_base::presence::capability::PublishesPresence;
 
-use crate::shared_selection::{set_send_host_available, take_send_to};
+use tilo_ui_controls::{shared_selection::set_send_host_available, shared_selection::take_send_to};
 
 /// A focused editor keyed to resource items, describing itself to assistive
 /// technology as `text` with `selected` (bytes) selected.
@@ -18,7 +18,7 @@ struct Editor {
 
 impl tilo_ui_base::widget::Widget for Editor {
     tilo_ui_base::provides!(dyn PublishesPresence);
-    crate::testing::inert_widget_methods!(leaf_layout);
+    tilo_ui_controls::testing::inert_widget_methods!(leaf_layout);
     fn name(&self) -> &'static str {
         "editor"
     }
@@ -66,7 +66,7 @@ fn left_press() -> winit::event::WindowEvent {
 
 fn type_into(menu: &mut dyn tilo_ui_base::widget::Widget, text: &str) {
     for ch in text.chars() {
-        crate::testing::dispatch(
+        tilo_ui_controls::testing::dispatch(
             menu,
             &tilo_ui_base::synthetic_input::char_key(&ch.to_string()),
         );
@@ -88,11 +88,11 @@ fn a_sentence_typed_into_a_context_menu_sends_about_the_selection_it_was_opened_
     let mut area = crate::widget::ContextMenuArea::new(Box::new(editor()), |_| {
         vec![crate::widget::MenuEntry::bound(
             "Copy",
-            crate::testing::bound_press("test:menu", "copy"),
+            tilo_ui_controls::testing::bound_press("test:menu", "copy"),
         )]
     });
     set_send_host_available(false);
-    crate::widget::context_menu::note_input(&right_press());
+    tilo_ui_controls::widget::context_menu::note_input(&right_press());
     assert!(area.open_at(vec2_point(), false));
     assert_eq!(
         area.menu().items().len(),
@@ -104,13 +104,13 @@ fn a_sentence_typed_into_a_context_menu_sends_about_the_selection_it_was_opened_
         "one row and nothing to send from: nothing typing could do"
     );
     set_send_host_available(true);
-    crate::widget::context_menu::note_input(&left_press());
+    tilo_ui_controls::widget::context_menu::note_input(&left_press());
     assert!(area.open_at(vec2_point(), false));
     assert!(
         !area.menu().takes_typing(),
         "a menu a button opened is no context menu"
     );
-    crate::widget::context_menu::note_input(&right_press());
+    tilo_ui_controls::widget::context_menu::note_input(&right_press());
     assert!(area.open_at(vec2_point(), false));
     assert_eq!(
         area.menu().shown_rows(),
@@ -123,7 +123,7 @@ fn a_sentence_typed_into_a_context_menu_sends_about_the_selection_it_was_opened_
         &[2],
         "no entry answers it: only sending it"
     );
-    crate::testing::dispatch(
+    tilo_ui_controls::testing::dispatch(
         &mut area,
         &tilo_ui_base::synthetic_input::named_key(winit::keyboard::NamedKey::Enter),
     );

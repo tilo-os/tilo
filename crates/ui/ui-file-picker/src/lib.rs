@@ -102,12 +102,11 @@ use tilo_ui_base::{
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use tilo_ui::widget::ButtonRole;
+use tilo_ui::widget::Breadcrumb;
 use tilo_ui::widget::file_table::{
     FileColumn, FileRow, FileTable, FileTableInputs, FileTableMetrics, NameCell,
     paint_icon_and_name,
 };
-use tilo_ui::{widget::Breadcrumb, widget::SearchField, widget::TextInput};
 use tilo_ui_base::selection::SelectionModel;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
@@ -115,6 +114,8 @@ use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::ButtonRole;
+use tilo_ui_controls::{widget::SearchField, widget::TextInput};
 
 /// Token-derived sizes the picker lays out with. Resolved from the theme in
 /// `build_layout` and refreshed at paint, cached because
@@ -617,7 +618,7 @@ impl FilePicker {
             // A file name is not prose: no spelling marks, and never an
             // autocorrection rewriting a word of it.
             filename: TextInput::local()
-                .with_kind(tilo_ui::widget::TextInputKind::Name)
+                .with_kind(tilo_ui_controls::widget::TextInputKind::Name)
                 .with_plain_chrome()
                 .with_accessible_name(tr("widget-filepicker-name-accessible"))
                 .with_placeholder(tr("widget-filepicker-name-placeholder")),
@@ -1254,7 +1255,10 @@ impl FilePicker {
             self.listed.clone()
         };
         self.query.set_count(narrowing.then(|| {
-            tilo_ui::widget::search_field::FilterCount::new(self.entries.len(), self.listed.len())
+            tilo_ui_controls::widget::search_field::FilterCount::new(
+                self.entries.len(),
+                self.listed.len(),
+            )
         }));
         let len = self.entries.len();
         let kept: Vec<usize> = self
@@ -1384,7 +1388,7 @@ impl FilePicker {
     /// typing replaces it.
     pub fn edit_location(&mut self) {
         let mut field = TextInput::local()
-            .with_kind(tilo_ui::widget::TextInputKind::Name)
+            .with_kind(tilo_ui_controls::widget::TextInputKind::Name)
             .with_plain_chrome()
             .with_accessible_name(tr("widget-filepicker-location"));
         field.set_text(&self.location_text());
@@ -2565,8 +2569,10 @@ impl Widget for FilePicker {
         self.poll_lookups();
         self.apply_layout_helper();
         self.measure_text(text_renderer, theme);
-        tilo_ui::widget::floating_surface::paint_card(scene, transform, self.rect, theme);
-        let sheet = theme.on_ground(tilo_ui::widget::floating_surface::card_ground(theme));
+        tilo_ui_controls::widget::floating_surface::paint_card(scene, transform, self.rect, theme);
+        let sheet = theme.on_ground(tilo_ui_controls::widget::floating_surface::card_ground(
+            theme,
+        ));
         let theme = &sheet;
 
         self.draw_header(scene, transform, text_renderer, theme);
@@ -3214,12 +3220,12 @@ impl FilePicker {
         let keep = footer_button(self.keep_existing_rect, CANCEL_KEY, false)
             .hovered(self.hover_prompt == Some(PickerFocus::KeepExisting))
             .focused(self.has_keyboard_focus && self.focus == Some(PickerFocus::KeepExisting));
-        tilo_ui::widget::Button::paint(scene, transform, text_renderer, theme, &keep);
+        tilo_ui_controls::widget::Button::paint(scene, transform, text_renderer, theme, &keep);
         let replace = footer_button(self.replace_rect, REPLACE_KEY, false)
             .role(ButtonRole::Destructive)
             .hovered(self.hover_prompt == Some(PickerFocus::Replace))
             .focused(self.has_keyboard_focus && self.focus == Some(PickerFocus::Replace));
-        tilo_ui::widget::Button::paint(scene, transform, text_renderer, theme, &replace);
+        tilo_ui_controls::widget::Button::paint(scene, transform, text_renderer, theme, &replace);
     }
 
     fn draw_header(
@@ -3300,12 +3306,13 @@ impl FilePicker {
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         let tokens = &theme.tokens;
         let up_label = tr("widget-filepicker-up");
-        let up = tilo_ui::widget::ButtonFace::icon_only(self.up_rect, Icon::ArrowUp, &up_label)
-            .role(ButtonRole::Plain)
-            .hovered(self.up_rect.contains(self.last_cursor))
-            .focused(self.has_keyboard_focus && self.focus == Some(PickerFocus::Up))
-            .disabled(!self.can_go_up());
-        tilo_ui::widget::Button::paint(scene, transform, text_renderer, theme, &up);
+        let up =
+            tilo_ui_controls::widget::ButtonFace::icon_only(self.up_rect, Icon::ArrowUp, &up_label)
+                .role(ButtonRole::Plain)
+                .hovered(self.up_rect.contains(self.last_cursor))
+                .focused(self.has_keyboard_focus && self.focus == Some(PickerFocus::Up))
+                .disabled(!self.can_go_up());
+        tilo_ui_controls::widget::Button::paint(scene, transform, text_renderer, theme, &up);
 
         let bar = self.path_rect();
         let well = RoundedRect::from_rect(bar, f64::from(tokens.radii.control));
@@ -3590,13 +3597,13 @@ impl FilePicker {
         let cancel = footer_button(self.cancel_rect, CANCEL_KEY, false)
             .hovered(self.hover_button == Some(0))
             .focused(self.has_keyboard_focus && self.focus == Some(PickerFocus::Cancel));
-        tilo_ui::widget::Button::paint(scene, transform, text_renderer, theme, &cancel);
+        tilo_ui_controls::widget::Button::paint(scene, transform, text_renderer, theme, &cancel);
         let confirm_key = self.confirm_key();
         let confirm = footer_button(self.open_rect, &confirm_key, true)
             .hovered(self.hover_button == Some(1))
             .focused(self.has_keyboard_focus && self.focus == Some(PickerFocus::Confirm))
             .disabled(!self.can_commit_open());
-        tilo_ui::widget::Button::paint(scene, transform, text_renderer, theme, &confirm);
+        tilo_ui_controls::widget::Button::paint(scene, transform, text_renderer, theme, &confirm);
     }
 
     fn draw_filter_menu(
@@ -4105,8 +4112,12 @@ impl FilePicker {
     }
 }
 
-fn footer_button(rect: Rect, label: &str, is_primary: bool) -> tilo_ui::widget::ButtonFace<'_> {
-    tilo_ui::widget::ButtonFace::new(rect, label).role(if is_primary {
+fn footer_button(
+    rect: Rect,
+    label: &str,
+    is_primary: bool,
+) -> tilo_ui_controls::widget::ButtonFace<'_> {
+    tilo_ui_controls::widget::ButtonFace::new(rect, label).role(if is_primary {
         ButtonRole::Primary
     } else {
         ButtonRole::Secondary

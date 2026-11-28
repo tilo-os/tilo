@@ -50,7 +50,7 @@ pub struct ReactionStripWidget {
     /// Someone's face was chosen: who they are.
     on_person: Option<Box<dyn FnMut(&MemberId)>>,
     /// The emoji picker the add button opens, unless the host opens its own.
-    picker: Option<crate::widget::Popover<crate::widget::EmojiPicker>>,
+    picker: Option<tilo_ui_controls::widget::Popover<crate::widget::EmojiPicker>>,
     action: Option<ActionEmitter<ReactionToggle>>,
     test_id: Option<String>,
     /// The input it is used with: how large a target must be.
@@ -81,9 +81,11 @@ impl ReactionStripWidget {
             on_toggle: None,
             on_person: None,
             picker: Some(
-                crate::widget::Popover::with_content(crate::widget::EmojiPicker::new()).with_label(
-                    tilo_ui_base::i18n::widget_format("emoji-chooser-title", &[]),
-                ),
+                tilo_ui_controls::widget::Popover::with_content(crate::widget::EmojiPicker::new())
+                    .with_label(tilo_ui_base::i18n::widget_format(
+                        "emoji-chooser-title",
+                        &[],
+                    )),
             ),
             action: None,
             test_id: None,
@@ -184,7 +186,7 @@ impl ReactionStripWidget {
 
     #[must_use]
     pub fn on_action(mut self, binding: tilo_actions::ActionBinding<ReactionToggle>) -> Self {
-        self.action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
+        self.action = Some(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)));
         self
     }
 
@@ -192,7 +194,7 @@ impl ReactionStripWidget {
     pub fn is_picking(&self) -> bool {
         self.picker
             .as_ref()
-            .is_some_and(crate::widget::Popover::is_open)
+            .is_some_and(tilo_ui_controls::widget::Popover::is_open)
     }
 
     #[must_use]

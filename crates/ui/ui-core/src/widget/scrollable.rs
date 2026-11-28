@@ -4,12 +4,12 @@ use std::rc::Rc;
 use tilo_ui_base::num::f32_of_f64;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 
-use crate::widget::scrollbar::Scrollbar;
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::{widget::Element, widget::ScrollAxis, widget::Widget};
+use tilo_ui_controls::widget::scrollbar::Scrollbar;
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 use vello::peniko::BlendMode;
@@ -36,7 +36,7 @@ enum CursorMoveOutcome {
 /// and `(metrics.scrollbar_gutter - scroll_thumb) / 2` at 1x).
 const BAR_THICKNESS: f64 = 8.0;
 const BAR_MARGIN: f64 = 4.0;
-const MIN_THUMB_LEN: f64 = crate::widget::scrollbar::MIN_THUMB_LEN;
+const MIN_THUMB_LEN: f64 = tilo_ui_controls::widget::scrollbar::MIN_THUMB_LEN;
 /// Content must exceed the viewport by more than this (logical px) before
 /// its scrollbar is shown.
 const FIT_EPS: f32 = 0.5;
@@ -215,7 +215,7 @@ pub struct Scrollable {
     bar_margin: f64,
     /// The rounded corners of the window this view sits in, learned where
     /// it last drew: its bars keep out of them.
-    corners: crate::widget::scrollbar::SurfaceCorners,
+    corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners,
     /// Whether the content overflowed on the layout last applied, so the
     /// bar's gutter is reserved: vertical (trailing edge) and horizontal
     /// (bottom). Content that fits keeps the full width. What a layout pass
@@ -390,7 +390,7 @@ impl Scrollable {
             content_gutter: 0.0,
             bar_thickness: BAR_THICKNESS,
             bar_margin: BAR_MARGIN,
-            corners: crate::widget::scrollbar::SurfaceCorners::default(),
+            corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners::default(),
             reserve_vertical: false,
             gutters_needed: Vec::new(),
             stable_vertical_gutter: false,
@@ -1447,13 +1447,13 @@ struct NeededGutters {
 /// view and this wrapper adjusting a pass apart the two traded heights
 /// without settling.
 struct ViewportContent {
-    inner: crate::widget::Container,
+    inner: tilo_ui_controls::widget::Container,
 }
 
 impl ViewportContent {
     fn new(child: Element) -> Self {
         Self {
-            inner: crate::widget::Container::new()
+            inner: tilo_ui_controls::widget::Container::new()
                 .with_no_padding()
                 .with_child(child),
         }
@@ -1461,13 +1461,13 @@ impl ViewportContent {
 }
 
 impl tilo_ui_base::widget::Decorator for ViewportContent {
-    type Inner = crate::widget::Container;
+    type Inner = tilo_ui_controls::widget::Container;
 
-    fn inner(&self) -> &crate::widget::Container {
+    fn inner(&self) -> &tilo_ui_controls::widget::Container {
         &self.inner
     }
 
-    fn inner_mut(&mut self) -> &mut crate::widget::Container {
+    fn inner_mut(&mut self) -> &mut tilo_ui_controls::widget::Container {
         &mut self.inner
     }
 
@@ -1933,7 +1933,7 @@ impl Widget for Scrollable {
         let (scene, transform, tr, theme, mut env) = ctx.parts();
         self.reduce_motion_active = theme.reduce_motion;
         self.motion = theme.motion();
-        let corners = crate::widget::scrollbar::SurfaceCorners::seen(theme, transform);
+        let corners = tilo_ui_controls::widget::scrollbar::SurfaceCorners::seen(theme, transform);
         if corners != self.corners {
             self.corners = corners;
             self.bar_dirty = true;
@@ -2076,7 +2076,7 @@ impl Widget for Scrollable {
             }
             // Ctrl+scroll zooms (`crate::content_zoom`): what no child took
             // goes to the window, never into a scroll.
-            if crate::content_zoom::is_zoom_scroll(event, ctx.modifiers) {
+            if tilo_ui_controls::content_zoom::is_zoom_scroll(event, ctx.modifiers) {
                 return;
             }
             // Only consume when it moved the view, so an at-the-edge wheel
@@ -2492,7 +2492,6 @@ pub mod test_support {
     use std::time::*;
     use taffy::{AvailableSpace, Size};
     use tilo_ui::kurbo::*;
-    use tilo_ui::testing::Dispatch;
     use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
@@ -2506,6 +2505,8 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
+    use tilo_ui_controls::testing::Dispatch;
+    use tilo_ui_controls::widget::*;
     use winit::event::*;
     use winit::keyboard::*;
     pub fn vertical(content_h: f32) -> Scrollable {
@@ -2666,6 +2667,9 @@ pub mod test_support {
     }
 }
 
+#[cfg(test)]
+#[path = "scrollable_column_tests.rs"]
+mod column_tests;
 #[cfg(test)]
 #[path = "scrollable_gutter_tests.rs"]
 mod gutter_tests;

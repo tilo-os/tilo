@@ -147,7 +147,8 @@ impl Source for Node {
             .map(|(_, view)| std::mem::replace(view, Box::new(crate::widget::Absent::new())))
             .collect();
         children.extend(
-            (0..self.fillers).map(|_| Box::new(crate::widget::Text::new("view")) as Element),
+            (0..self.fillers)
+                .map(|_| Box::new(tilo_ui_controls::widget::Text::new("view")) as Element),
         );
         children
     }
@@ -280,12 +281,15 @@ pub fn sample(ty: &Type) -> Value {
         Type::Map { .. } => Value::Map(Vec::new()),
         Type::Action => Value::Action(tilo_ui_graph::component::Offered::default()),
         Type::Cases { name } => {
-            let described = Registry::of(&[&crate::component_catalogue::TOOLKIT])
-                .catalogue()
-                .enums
-                .into_iter()
-                .find(|described| &described.name == name)
-                .unwrap_or_else(|| panic!("`{name}` is described"));
+            let described = Registry::of(&[
+                &crate::component_catalogue::TOOLKIT,
+                &tilo_ui_controls::COMPONENTS,
+            ])
+            .catalogue()
+            .enums
+            .into_iter()
+            .find(|described| &described.name == name)
+            .unwrap_or_else(|| panic!("`{name}` is described"));
             let case = &described.cases[0];
             Value::Case {
                 case: case.name.clone(),

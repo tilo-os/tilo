@@ -1,11 +1,11 @@
 //! The native system-search filter strip: paint, hit targets and accessibility.
 use super::ResourceKind;
-use tilo_ui::widget::filter_chip::{CHIP_MIN_W_PX, draw_filter_chip};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{num::f32_of_f64, num::f64_of_usize};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
+use tilo_ui_controls::{widget::filter_chip::CHIP_MIN_W_PX, widget::filter_chip::draw_filter_chip};
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 /// Toggle `kind` in the chip selection.

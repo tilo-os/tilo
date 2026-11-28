@@ -9,7 +9,6 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 #[path = "number_input_component.rs"]
 mod component;
-use crate::widget::{TextInput, TextInputKind};
 pub use component::NumberInputProps;
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use tilo_ui_base::widget::TaffyTreeExt;
@@ -19,6 +18,7 @@ use tilo_ui_base::{
 };
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 use tilo_ui_base::{widget::binding::BoxedBinding, widget::binding::Pulled};
+use tilo_ui_controls::{widget::TextInput, widget::TextInputKind};
 use vello::kurbo::{Point, Rect};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
@@ -125,7 +125,7 @@ pub struct NumberStepperFace<'a> {
     rect: Rect,
     value: &'a str,
     names: (&'a str, &'a str),
-    control_size: crate::widget::ControlSize,
+    control_size: tilo_ui_controls::widget::ControlSize,
     framed: bool,
     hovered: Option<StepperPart>,
     pressed: Option<StepperPart>,
@@ -144,7 +144,7 @@ impl<'a> NumberStepperFace<'a> {
             rect,
             value,
             names: ("Decrease", "Increase"),
-            control_size: crate::widget::ControlSize::Regular,
+            control_size: tilo_ui_controls::widget::ControlSize::Regular,
             framed: false,
             hovered: None,
             pressed: None,
@@ -163,7 +163,7 @@ impl<'a> NumberStepperFace<'a> {
     }
 
     #[must_use]
-    pub fn control_size(mut self, size: crate::widget::ControlSize) -> Self {
+    pub fn control_size(mut self, size: tilo_ui_controls::widget::ControlSize) -> Self {
         self.control_size = size;
         self
     }
@@ -204,7 +204,7 @@ impl<'a> NumberStepperFace<'a> {
     }
 
     #[must_use]
-    pub fn height(size: crate::widget::ControlSize, theme: &Theme) -> f64 {
+    pub fn height(size: tilo_ui_controls::widget::ControlSize, theme: &Theme) -> f64 {
         size.height(theme)
     }
 
@@ -212,7 +212,7 @@ impl<'a> NumberStepperFace<'a> {
     /// steppers without the control changing width as it steps.
     #[must_use]
     pub fn width(
-        size: crate::widget::ControlSize,
+        size: tilo_ui_controls::widget::ControlSize,
         values: &[&str],
         text: &mut TextRenderer,
         theme: &Theme,
@@ -265,22 +265,22 @@ impl<'a> NumberStepperFace<'a> {
         }
     }
 
-    fn button(&self, rect: Rect, part: StepperPart) -> crate::widget::ButtonFace<'a> {
+    fn button(&self, rect: Rect, part: StepperPart) -> tilo_ui_controls::widget::ButtonFace<'a> {
         let (icon, name) = match part {
             StepperPart::Decrease => (tilo_ui_base::icons::Icon::Minus, self.names.0),
             StepperPart::Increase => (tilo_ui_base::icons::Icon::Plus, self.names.1),
         };
         let role = if self.framed {
-            crate::widget::ButtonRole::Secondary
+            tilo_ui_controls::widget::ButtonRole::Secondary
         } else {
-            crate::widget::ButtonRole::Plain
+            tilo_ui_controls::widget::ButtonRole::Plain
         };
         let spent = match part {
             StepperPart::Decrease => self.spent.0,
             StepperPart::Increase => self.spent.1,
         };
         let live = !self.disabled && !spent;
-        crate::widget::ButtonFace::icon_only(rect, icon, name)
+        tilo_ui_controls::widget::ButtonFace::icon_only(rect, icon, name)
             .role(role)
             .control_size(self.control_size)
             .hovered(self.hovered == Some(part) && live)
@@ -294,7 +294,7 @@ impl<'a> NumberStepperFace<'a> {
             (minus, StepperPart::Decrease),
             (plus, StepperPart::Increase),
         ] {
-            crate::widget::Button::paint(
+            tilo_ui_controls::widget::Button::paint(
                 ctx.scene,
                 ctx.transform,
                 ctx.text,
@@ -322,7 +322,7 @@ impl<'a> NumberStepperFace<'a> {
 
     pub fn paint(&self, ctx: &mut PaintCtx<'_>) {
         if self.disabled {
-            crate::widget::paint_disabled(ctx.scene, ctx.transform, &self.rect);
+            tilo_ui_controls::widget::paint_disabled(ctx.scene, ctx.transform, &self.rect);
         }
         self.paint_steppers(ctx);
         if !self.framed {
@@ -381,7 +381,7 @@ pub struct NumberInput {
     action: Option<ActionEmitter<f64>>,
     edits: Option<tilo_ui_base::component::Bound<f64>>,
     enabled: bool,
-    control_size: crate::widget::ControlSize,
+    control_size: tilo_ui_controls::widget::ControlSize,
     /// An inline stepper (`− value +`) with bare steppers and no field frame, for toolbars
     /// (zoom, page, point size, copies).
     compact: bool,
@@ -434,12 +434,12 @@ impl NumberInput {
             action: None,
             edits: None,
             enabled: true,
-            control_size: crate::widget::ControlSize::Regular,
+            control_size: tilo_ui_controls::widget::ControlSize::Regular,
             compact: false,
             minimum: Size::ZERO,
             field_padding: 0.0,
             value_style: tilo_ui_base::tokens::typography::stock()
-                .style(crate::widget::ControlSize::Regular.text_role())
+                .style(tilo_ui_controls::widget::ControlSize::Regular.text_role())
                 .numeric(),
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
             fitted: None,
@@ -535,7 +535,7 @@ impl NumberInput {
     /// [`ControlSize`](crate::widget::ControlSize)). The width is always
     /// measured to hold every value the control can show.
     #[must_use]
-    pub fn control_size(mut self, size: crate::widget::ControlSize) -> Self {
+    pub fn control_size(mut self, size: tilo_ui_controls::widget::ControlSize) -> Self {
         self.control_size = size;
         self
     }
@@ -550,7 +550,7 @@ impl NumberInput {
 
     #[must_use]
     pub fn on_action(mut self, binding: tilo_actions::ActionBinding<f64>) -> Self {
-        self.action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
+        self.action = Some(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)));
         self.changed = None;
         self
     }
@@ -887,7 +887,7 @@ impl Widget for NumberInput {
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         let disabled = !self.effectively_enabled();
         if disabled {
-            crate::widget::paint_disabled(scene, transform, &self.rect);
+            tilo_ui_controls::widget::paint_disabled(scene, transform, &self.rect);
         }
 
         let shown = self.format_value();
@@ -1182,8 +1182,8 @@ impl tilo_ui_base::widget::controls::ActionControls for NumberInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::dispatch;
     use automerge::AutoCommit;
+    use tilo_ui_controls::testing::dispatch;
 
     tilo_test_env::scenario! {
         fn a_number_input_parses_steps_commits_and_announces_its_value;
@@ -1501,7 +1501,7 @@ mod tests {
 
             {
                 let mut number =
-                    NumberInput::new(10.0).on_action(crate::widget::test_value_action_binding::<f64>(tilo_actions::ParamType::Number));
+                    NumberInput::new(10.0).on_action(tilo_ui_controls::widget::test_value_action_binding::<f64>(tilo_actions::ParamType::Number));
                 let mut doc = AutoCommit::new();
                 tilo_ui_base::widget::controls::refresh_control_action_availability(
                     &mut number,
@@ -1576,7 +1576,7 @@ mod tests {
 
     fn layout_at(n: &mut NumberInput, x0: f64, y0: f64) {
         // The Regular footprint at 1×, placed without a taffy pass.
-        let height = crate::widget::ControlSize::Regular.height(&Theme::dark());
+        let height = tilo_ui_controls::widget::ControlSize::Regular.height(&Theme::dark());
         n.apply_layout_external(Rect::new(x0, y0, x0 + DEFAULT_WIDTH, y0 + height));
     }
 

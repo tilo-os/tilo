@@ -13,14 +13,14 @@ struct Parent {
 }
 
 impl Widget for Leaf {
-    tilo_ui::testing::inert_widget_methods!(leaf_layout, name_field);
+    tilo_ui_controls::testing::inert_widget_methods!(leaf_layout, name_field);
     fn accessibility(&self) -> Option<AccessNode> {
         Some(AccessNode::new(Role::Button).with_semantic_key("child"))
     }
 }
 
 impl Widget for Parent {
-    tilo_ui::testing::inert_widget_methods!(name_field);
+    tilo_ui_controls::testing::inert_widget_methods!(name_field);
     fn build_layout(
         &mut self,
         tree: &mut TaffyTree<()>,
@@ -209,7 +209,7 @@ fn assert_different_metadata_mapping(root: &Parent, uniquely_named: bool) {
     // Force distinct comparison metadata without relying on compiler vtable
     // duplication choices. This inert pointer is NEVER dereferenced. The
     // production sidecar is separately tested through actual live admission.
-    let marker = tilo_ui::widget::Button::new("marker", "Marker");
+    let marker = tilo_ui_controls::widget::Button::new("marker", "Marker");
     let different = std::ptr::from_ref::<dyn Widget>(&marker)
         .with_addr(std::ptr::from_ref(root).addr()) as *mut dyn Widget;
     assert!(!std::ptr::eq(

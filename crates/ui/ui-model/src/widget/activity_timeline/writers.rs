@@ -84,8 +84,13 @@ impl ActivityTimeline {
     ) -> Option<(String, f64, ChipLead)> {
         let label = crate::history_source::sentence::writer_badge(&entry.author)?;
         let lead = writer_lead(entry, &label, theme);
-        let width =
-            tilo_ui::widget::ChipFace::intrinsic_width(&label, lead, false, text_renderer, theme);
+        let width = tilo_ui_controls::widget::ChipFace::intrinsic_width(
+            &label,
+            lead,
+            false,
+            text_renderer,
+            theme,
+        );
         (width > 0.0).then_some((label, width, lead))
     }
 
@@ -104,8 +109,13 @@ impl ActivityTimeline {
         {
             return Some((label, width, lead));
         }
-        let width =
-            tilo_ui::widget::ChipFace::intrinsic_width("", lead, false, text_renderer, theme);
+        let width = tilo_ui_controls::widget::ChipFace::intrinsic_width(
+            "",
+            lead,
+            false,
+            text_renderer,
+            theme,
+        );
         Some((String::new(), width, lead))
     }
 
@@ -117,7 +127,7 @@ impl ActivityTimeline {
         is_bot_author(&entry.author).then(|| {
             let label = tilo_ui_base::i18n::widget_format("author-bot-chip", &[]);
             let lead = ChipLead::None;
-            let width = tilo_ui::widget::ChipFace::intrinsic_width(
+            let width = tilo_ui_controls::widget::ChipFace::intrinsic_width(
                 &label,
                 lead,
                 false,
@@ -164,7 +174,8 @@ impl ActivityTimeline {
         // and the person's name truncates first.
         let writer_mark = parts.writer.as_ref().map_or(0.0, |writer| {
             let lead_mark = author_writer_lead(lead, writer, theme);
-            tilo_ui::widget::ChipFace::intrinsic_width("", lead_mark, false, tr, theme) + 6.0
+            tilo_ui_controls::widget::ChipFace::intrinsic_width("", lead_mark, false, tr, theme)
+                + 6.0
         });
         let name = fit_text(
             tr,
@@ -184,9 +195,12 @@ impl ActivityTimeline {
         x += f64::from(name_w) + 6.0;
         if let Some(writer) = &parts.writer {
             let lead_mark = author_writer_lead(lead, writer, theme);
-            let named =
-                tilo_ui::widget::ChipFace::intrinsic_width(writer, lead_mark, false, tr, theme);
-            let mark = tilo_ui::widget::ChipFace::intrinsic_width("", lead_mark, false, tr, theme);
+            let named = tilo_ui_controls::widget::ChipFace::intrinsic_width(
+                writer, lead_mark, false, tr, theme,
+            );
+            let mark = tilo_ui_controls::widget::ChipFace::intrinsic_width(
+                "", lead_mark, false, tr, theme,
+            );
             let room = (lead_end - x).max(0.0);
             if room >= mark {
                 // The agent by its mark and name, or by its mark alone where its name does not
@@ -196,9 +210,9 @@ impl ActivityTimeline {
                 } else {
                     ("", mark)
                 };
-                let height = tilo_ui::widget::ChipFace::height(theme);
+                let height = tilo_ui_controls::widget::ChipFace::height(theme);
                 let chip = Rect::new(x, at.y - height / 2.0, x + width, at.y + height / 2.0);
-                tilo_ui::widget::ChipFace::new(chip, label)
+                tilo_ui_controls::widget::ChipFace::new(chip, label)
                     .lead(lead_mark)
                     .paint(scene, transform, tr, theme);
                 x += width + 6.0;
@@ -274,12 +288,13 @@ impl ActivityTimeline {
         let cluster_end = row.x0 + (AUTHOR_SLOT_W + width + 6.0).min(cap);
         let chip_x = row.x0 + 8.0 + AVATAR_DIAM + 6.0;
         let room = (cluster_end - 6.0 - chip_x).max(0.0);
-        let mark = tilo_ui::widget::ChipFace::intrinsic_width("", lead, false, text, theme);
+        let mark =
+            tilo_ui_controls::widget::ChipFace::intrinsic_width("", lead, false, text, theme);
         if room < mark {
             return None;
         }
         let width = width.min(room);
-        let height = tilo_ui::widget::ChipFace::height(theme).min(row.height());
+        let height = tilo_ui_controls::widget::ChipFace::height(theme).min(row.height());
         let chip = Rect::new(chip_x, cy - height / 2.0, chip_x + width, cy + height / 2.0);
         let body_left = (chip.x1 + 6.0).max(row.x0 + AUTHOR_SLOT_W).min(body_end);
         Some(AuthorCluster {
@@ -303,7 +318,7 @@ impl ActivityTimeline {
         // The chip's rect was capped where the row laid out its columns, so
         // its own name elides inside it and it never reaches the change's
         // mark or the time.
-        tilo_ui::widget::ChipFace::new(cluster.chip, &cluster.label)
+        tilo_ui_controls::widget::ChipFace::new(cluster.chip, &cluster.label)
             .lead(cluster.lead)
             .paint(scene, transform, text_renderer, theme);
     }

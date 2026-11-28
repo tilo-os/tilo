@@ -12,14 +12,15 @@ use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
 
 use tilo_ui::widget::card_column_width;
-use tilo_ui::widget::{
-    activation::Activation, activation::Interaction, activation::activation_controls,
-};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{widget::Element, widget::TaffyTreeExt, widget::Tone, widget::Widget};
+use tilo_ui_controls::{
+    widget::activation::Activation, widget::activation::Interaction,
+    widget::activation::activation_controls,
+};
 
 #[path = "stat_tile_component.rs"]
 mod component;
@@ -363,7 +364,7 @@ impl<'a> StatTileFace<'a> {
         }
 
         if self.pressable && self.interaction.focused && !self.interaction.disabled {
-            tilo_ui::widget::paint_focus_ring(
+            tilo_ui_controls::widget::paint_focus_ring(
                 ctx.scene,
                 ctx.transform,
                 rect.inflate(m.pad, 0.0),

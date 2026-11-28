@@ -162,12 +162,14 @@ pub fn paint_size_chip(
     };
     let chip = Rect::new(x, y, x + w, y + h);
     let ground = SurfaceLevel::Window.color(theme);
-    crate::widget::floating_surface::paint_card_shadow(scene, transform, chip, opacity, theme);
-    crate::widget::floating_surface::paint_card_body_with(
+    tilo_ui_controls::widget::floating_surface::paint_card_shadow(
+        scene, transform, chip, opacity, theme,
+    );
+    tilo_ui_controls::widget::floating_surface::paint_card_body_with(
         scene,
         transform,
         chip,
-        crate::widget::floating_surface::card_ground_over(ground, theme),
+        tilo_ui_controls::widget::floating_surface::card_ground_over(ground, theme),
         theme,
     );
     let mut ctx = PaintCtx::new(scene, transform, text, theme);
@@ -344,7 +346,7 @@ mod tests {
     fn the_size_chip_clears_the_window_it_stands_over_in_both_themes() {
         for (name, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
             let window = SurfaceLevel::Window.color(&theme);
-            let chip = crate::widget::floating_surface::card_ground_over(window, &theme);
+            let chip = tilo_ui_controls::widget::floating_surface::card_ground_over(window, &theme);
             let spread = material_spread(&theme.tokens.colors, window);
             let body = contrast_ratio(chip, window);
             // The band steps toward the spread until it reaches it, so its answer stands a

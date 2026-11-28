@@ -31,7 +31,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rust_source import is_test_file, production_source  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-WIDGETS = (Path("crates/ui/ui-base/src/widget"), Path("crates/ui/ui-core/src/widget"))
+WIDGETS = (
+    Path("crates/ui/ui-base/src/widget"),
+    Path("crates/ui/ui-controls/src/widget"),
+    Path("crates/ui/ui-core/src/widget"),
+)
 
 WRITES = re.compile(
     r"(?:\b(?:doc|state|document|model)\b(?:\.\w+)*|ctx\.state)\s*"

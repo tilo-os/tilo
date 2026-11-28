@@ -2,11 +2,11 @@
 //! action; host chrome owns only the close decision.
 use serde::{Deserialize, Serialize};
 use tilo_actions::{ActionAddress, ActionSpec, OperationKind, ResourceSpec};
-use tilo_ui::widget::Button;
-use tilo_ui::widget::Column;
 use tilo_ui::widget::ModalDialog;
-use tilo_ui::widget::Text;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::Button;
+use tilo_ui_controls::widget::Column;
+use tilo_ui_controls::widget::Text;
 
 /// An external editable document which cannot be replaced by an in-memory
 /// record flush or a lossy recovery export. `revision` identifies the exact

@@ -51,14 +51,14 @@ use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 
-use crate::{
-    widget::Button, widget::ButtonFace, widget::ControlSize, widget::PanelAlign,
-    widget::PopoverSide, widget::Slider, widget::SliderFace, widget::TransportControl,
-    widget::TransportFace, widget::When,
-};
+use crate::{widget::Slider, widget::SliderFace, widget::When};
 use tilo_ui_base::{
     widget::Element, widget::Manual, widget::ManualContext, widget::TaffyTreeExt, widget::Widget,
     widget::WidgetLayoutError,
+};
+use tilo_ui_controls::{
+    widget::Button, widget::ControlSize, widget::PanelAlign, widget::PopoverSide,
+    widget::TransportControl,
 };
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
@@ -144,11 +144,12 @@ pub enum TransportEvent {
 /// that live in `tilo-ui-app` read too: the type as the module defines it, at a
 /// visibility a test outside the crate can name.
 pub(crate) mod metrics_local {
-    use super::{
-        ButtonFace, ControlSize, MediaSize, TextRole, Theme, TransportControl, TransportFace,
-    };
     #[cfg(any(test, feature = "test-support"))]
     use super::{CHILDREN, Rect, TransportState, layout};
+    use super::{MediaSize, TextRole, Theme};
+    use tilo_ui_controls::{
+        widget::ButtonFace, widget::ControlSize, widget::TransportControl, widget::TransportFace,
+    };
 
     /// How wide a band is, which picks the controls it shows.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1018,7 +1019,8 @@ fn triggered_children(
 fn event_report(event: Event) -> Rc<dyn Fn()> {
     let run: std::cell::RefCell<Box<dyn FnMut()>> = std::cell::RefCell::new(match event {
         Event::Action(binding) => {
-            let mut emitter = tilo_ui_base::widget::ActionEmitter::new(crate::Bind::bound(binding));
+            let mut emitter =
+                tilo_ui_base::widget::ActionEmitter::new(tilo_ui_controls::Bind::bound(binding));
             Box::new(move || {
                 if let Err(error) = emitter.emit(()) {
                     tracing::warn!(%error, "a transport control's action refused its arguments");

@@ -10,7 +10,6 @@ use vello::kurbo::{Point, Rect, RoundedRect};
 use vello::peniko::{self, Brush, Fill, Gradient};
 use winit::event::WindowEvent;
 
-use crate::widget::activation::{Activation, Interaction};
 use crate::{widget::card_column_width, widget::card_columns};
 use tilo_ui_base::ImageStore;
 use tilo_ui_base::paint::PaintCtx;
@@ -20,6 +19,7 @@ use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{icons::AppImage, icons::Icon};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{widget::Element, widget::MediaAspect, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::{widget::activation::Activation, widget::activation::Interaction};
 
 /// Where a card stands in its grid, and the cell the grid reads the card the pointer is over
 /// from: what a range of cards is taken by.
@@ -73,7 +73,7 @@ pub enum MediaBadge<'a> {
     },
     Live,
     Downloaded,
-    Tag(&'a str, crate::widget::ChipStyle),
+    Tag(&'a str, tilo_ui_controls::widget::ChipStyle),
 }
 
 /// How large the cards of a grid are, in lines of body text so they grow with the text
@@ -400,9 +400,21 @@ impl<'a> MediaCardFace<'a> {
         }
         if self.interaction.focused && !self.interaction.disabled {
             if self.compact {
-                crate::widget::paint_focus_ring(ctx.scene, ctx.transform, rect, m.radius, theme);
+                tilo_ui_controls::widget::paint_focus_ring(
+                    ctx.scene,
+                    ctx.transform,
+                    rect,
+                    m.radius,
+                    theme,
+                );
             } else {
-                crate::widget::paint_focus_ring(ctx.scene, ctx.transform, art, radius, theme);
+                tilo_ui_controls::widget::paint_focus_ring(
+                    ctx.scene,
+                    ctx.transform,
+                    art,
+                    radius,
+                    theme,
+                );
             }
         }
 
@@ -660,7 +672,9 @@ fn paint_art(
         }
         MediaArt::Arriving(step) => {
             if step == tilo_ui_base::arriving::Step::Skeleton {
-                let tone = crate::widget::skeleton_tone(ctx.theme.tokens.colors.surfaces.content);
+                let tone = tilo_ui_controls::widget::skeleton_tone(
+                    ctx.theme.tokens.colors.surfaces.content,
+                );
                 ctx.scene.fill(
                     Fill::NonZero,
                     ctx.transform,
@@ -798,22 +812,22 @@ fn paint_badge(ctx: &mut PaintCtx<'_>, m: &MediaMetrics, art: Rect, badge: Media
             Icon::Download.draw(ctx.scene, ctx.transform, glyph, theme.text_primary);
         }
         MediaBadge::Tag(label, style) => {
-            let h = crate::widget::BadgeFace::height(theme);
-            let w = crate::widget::BadgeFace::intrinsic_width(label, ctx.text, theme);
+            let h = tilo_ui_controls::widget::BadgeFace::height(theme);
+            let w = tilo_ui_controls::widget::BadgeFace::intrinsic_width(label, ctx.text, theme);
             let rect = Rect::new(
                 art.x0 + pad,
                 art.y0 + pad,
                 art.x0 + pad + w,
                 art.y0 + pad + h,
             );
-            crate::widget::BadgeFace::new(rect, label)
+            tilo_ui_controls::widget::BadgeFace::new(rect, label)
                 .style(style)
                 .paint(ctx.scene, ctx.transform, ctx.text, theme);
         }
         MediaBadge::Loading(started) => {
             let bar = progress_rect(art, m, theme);
             if bar.width() > 0.0 {
-                crate::widget::ProgressBarFace::indeterminate(started).paint(ctx, bar);
+                tilo_ui_controls::widget::ProgressBarFace::indeterminate(started).paint(ctx, bar);
             }
         }
         MediaBadge::Status { label, .. } => {
@@ -848,7 +862,7 @@ fn paint_badge(ctx: &mut PaintCtx<'_>, m: &MediaMetrics, art: Rect, badge: Media
                 let bar = progress_rect(art, m, theme);
                 if bar.width() > 0.0 {
                     #[allow(clippy::cast_possible_truncation, reason = "a share in 0..=1")]
-                    crate::widget::ProgressBarFace::new(share as f32).paint(ctx, bar);
+                    tilo_ui_controls::widget::ProgressBarFace::new(share as f32).paint(ctx, bar);
                 }
             }
         }
@@ -875,7 +889,7 @@ pub enum MediaSource {
 }
 
 fn progress_rect(art: Rect, m: &MediaMetrics, theme: &Theme) -> Rect {
-    let height = crate::widget::ProgressBarFace::height(theme).min(art.height());
+    let height = tilo_ui_controls::widget::ProgressBarFace::height(theme).min(art.height());
     Rect::new(
         art.x0 + m.inset,
         art.y1 - m.inset - height,
@@ -891,7 +905,7 @@ pub enum OwnedBadge {
     Progress(f64),
     Live,
     Downloaded,
-    Tag(String, crate::widget::ChipStyle),
+    Tag(String, tilo_ui_controls::widget::ChipStyle),
 }
 
 impl OwnedBadge {
@@ -974,7 +988,7 @@ pub struct MediaCard {
     /// It stands in a band as a pill: a bar control high, its art at the leading edge and its
     /// title beside it, rather than the card a grid lays.
     compact: bool,
-    pressed_action: crate::pointer_replay::HeldPress,
+    pressed_action: tilo_ui_controls::pointer_replay::HeldPress,
     selected: bool,
     activation: Activation,
     metrics: Option<MediaMetrics>,
@@ -1023,7 +1037,7 @@ impl MediaCard {
             alone: false,
             bound: None,
             compact: false,
-            pressed_action: crate::pointer_replay::HeldPress::default(),
+            pressed_action: tilo_ui_controls::pointer_replay::HeldPress::default(),
             selected: false,
             activation: Activation::new(id),
             metrics: None,
@@ -1105,13 +1119,13 @@ impl MediaCard {
         mut self,
         icon: Icon,
         label: impl Into<String>,
-        binding: impl crate::Bind<()>,
+        binding: impl tilo_ui_controls::Bind<()>,
     ) -> Self {
         self.hover_action = Some(HoverAction {
             icon,
             label: label.into(),
             press: HoverPress::Bound(tilo_ui_base::widget::ActionEmitter::new(
-                crate::Bind::bound(binding),
+                tilo_ui_controls::Bind::bound(binding),
             )),
         });
         self
@@ -1140,7 +1154,7 @@ impl MediaCard {
     }
 
     #[must_use]
-    pub fn on_action(mut self, binding: impl crate::Bind<()>) -> Self {
+    pub fn on_action(mut self, binding: impl tilo_ui_controls::Bind<()>) -> Self {
         self.activation.set_action(binding);
         self
     }
@@ -1432,7 +1446,7 @@ impl Widget for MediaCard {
             && shown
             && let Some(target) = target
         {
-            use crate::pointer_replay::{PressAt, Release};
+            use tilo_ui_controls::{pointer_replay::PressAt, pointer_replay::Release};
             let over = target.contains(self.activation.cursor());
             let key = if self.activation.id().is_empty() {
                 String::new()

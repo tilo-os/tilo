@@ -6,12 +6,11 @@ use std::rc::Rc;
 
 use super::*;
 use crate::widget::find_bar::FindOptions;
-use crate::widget::search_field::Filterable;
-use crate::{
-    widget::Column, widget::InPlace, widget::SearchDriver, widget::Text, widget::WindowSearch,
-};
+use crate::{widget::InPlace, widget::SearchDriver, widget::WindowSearch};
 use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::search_field::Filterable;
+use tilo_ui_controls::{widget::Column, widget::Text};
 
 const ROWS: [&str; 4] = ["Ada's change", "Bo's change", "Ada again", "Cy's change"];
 

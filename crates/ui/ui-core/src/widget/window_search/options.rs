@@ -7,14 +7,15 @@ use vello::kurbo::{Affine, Point, Rect, Vec2};
 use tilo_ui_base::motion::Appearing;
 
 use crate::widget::find_bar::{FindAbilities, FindMode, FindOptions};
-use crate::widget::floating_surface;
-use crate::widget::{
-    Button, ButtonFace, Checkbox, CheckboxFace, ControlSize, SearchField, SegmentedFace,
-    ToggleGroup,
-};
+use crate::{widget::SegmentedFace, widget::ToggleGroup};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
+use tilo_ui_controls::widget::floating_surface;
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonFace, widget::Checkbox, widget::CheckboxFace,
+    widget::ControlSize, widget::SearchField,
+};
 
 use super::tr;
 use tilo_ui_base::widget::DrawChild;
@@ -206,8 +207,10 @@ impl OptionsPanel {
         let row = f64::from(theme.tokens.metrics.panel_row_height);
         let control = ControlSize::Regular.height(theme);
         let label_style = theme.text(TextRole::Body);
-        let label_x =
-            pad + f64::from(theme.tokens.spacing.s3) + crate::widget::checkbox::BOX_EDGE + gap;
+        let label_x = pad
+            + f64::from(theme.tokens.spacing.s3)
+            + tilo_ui_controls::widget::checkbox::BOX_EDGE
+            + gap;
         let toggles: Vec<Choice> = [Choice::MatchCase, Choice::WholeWord, Choice::Regex]
             .into_iter()
             .filter(|choice| choice.offered(abilities))
@@ -389,15 +392,15 @@ fn paint_choices(
                 let box_x = rect.x0 + f64::from(theme.tokens.spacing.s3);
                 let check = Rect::new(
                     box_x,
-                    rect.center().y - crate::widget::checkbox::BOX_EDGE / 2.0,
-                    box_x + crate::widget::checkbox::BOX_EDGE,
-                    rect.center().y + crate::widget::checkbox::BOX_EDGE / 2.0,
+                    rect.center().y - tilo_ui_controls::widget::checkbox::BOX_EDGE / 2.0,
+                    box_x + tilo_ui_controls::widget::checkbox::BOX_EDGE,
+                    rect.center().y + tilo_ui_controls::widget::checkbox::BOX_EDGE / 2.0,
                 );
                 let on = choice.on(options) == Some(true);
                 let face = CheckboxFace::new(check, on).pose(faces.check(
                     choice,
                     on,
-                    crate::widget::CheckGlyph::Check,
+                    tilo_ui_controls::widget::CheckGlyph::Check,
                     theme.motion(),
                 ));
                 Checkbox::paint(scene, transform, theme, &face);

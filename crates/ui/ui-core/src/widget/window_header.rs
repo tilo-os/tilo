@@ -71,9 +71,9 @@ pub struct StatusAction {
 
 impl StatusAction {
     #[must_use]
-    pub fn button(&self) -> super::Button {
-        super::Button::new(STATUS_ACTION_ID, &self.label)
-            .control_size(super::ControlSize::Small)
+    pub fn button(&self) -> tilo_ui_controls::widget::Button {
+        tilo_ui_controls::widget::Button::new(STATUS_ACTION_ID, &self.label)
+            .control_size(tilo_ui_controls::widget::ControlSize::Small)
             .on_action(self.binding.clone())
     }
 }
@@ -301,7 +301,9 @@ impl RowFurniture {
                     RowControl::NewTab => f64::from(theme.tokens.radii.control),
                     RowControl::Maximize | RowControl::Close => rect.height() / 2.0,
                 };
-                crate::widget::activation::paint_focus_ring(scene, transform, rect, radius, theme);
+                tilo_ui_controls::widget::activation::paint_focus_ring(
+                    scene, transform, rect, radius, theme,
+                );
             }
         }
     }
@@ -565,8 +567,8 @@ pub struct HistoryOpener {
     hovered: bool,
     pressed: bool,
     pointer: Option<Point>,
-    button: Option<super::Button>,
-    retired: Vec<super::Button>,
+    button: Option<tilo_ui_controls::widget::Button>,
+    retired: Vec<tilo_ui_controls::widget::Button>,
     rebuilt: bool,
 }
 
@@ -611,11 +613,11 @@ impl HistoryOpener {
     /// controls: lay it out at the row's History rect, keep it among the
     /// host's children, draw it and route its events like the others. Its
     /// press goes through the History API by itself.
-    pub fn button(&self) -> Option<&super::Button> {
+    pub fn button(&self) -> Option<&tilo_ui_controls::widget::Button> {
         self.button.as_ref()
     }
 
-    pub fn button_mut(&mut self) -> Option<&mut super::Button> {
+    pub fn button_mut(&mut self) -> Option<&mut tilo_ui_controls::widget::Button> {
         self.button.as_mut()
     }
 

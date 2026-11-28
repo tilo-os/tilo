@@ -84,12 +84,24 @@
 
 extern crate self as tilo_ui_app;
 pub use tilo_ui::*;
+pub use tilo_ui_controls::*;
 #[cfg(feature = "model")]
 pub use tilo_ui_model::*;
+// Both the controls and the model layer describe components; the facade's set is the model's.
+#[cfg(feature = "model")]
+pub use tilo_ui_model::COMPONENTS;
 
-/// The toolkit's widgets, and with the model layer the widgets that host an app.
+/// The toolkit's controls and widgets, and with the model layer the widgets that host an app.
 pub mod widget {
     pub use tilo_ui::widget::*;
+    pub use tilo_ui_controls::widget::*;
+    /// The widgets' test-only internals, the toolkit's and the controls'.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub mod internals {
+        pub use tilo_ui::widget::internals::*;
+        pub use tilo_ui_controls::widget::internals::*;
+    }
     #[cfg(feature = "model")]
     pub use tilo_ui_model::widget::*;
 }
@@ -97,7 +109,7 @@ pub mod widget {
 /// The toolkit's test fixtures, and with the model layer those of an app's widgets.
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
-    pub use tilo_ui::testing::*;
+    pub use tilo_ui_controls::testing::*;
     #[cfg(feature = "model")]
     pub use tilo_ui_model::testing::*;
 }

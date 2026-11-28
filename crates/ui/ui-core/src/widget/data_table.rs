@@ -24,7 +24,6 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{text_render::TextKind, text_render::TextRenderer};
 
-use crate::widget::scrollbar::{PressOutcome, Scrollbar};
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::ScrollMetrics;
 use tilo_ui_base::{
@@ -33,6 +32,7 @@ use tilo_ui_base::{
     virtual_viewport::WheelStep,
 };
 use tilo_ui_base::{widget::Element, widget::SkeletonShape, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::{widget::scrollbar::PressOutcome, widget::scrollbar::Scrollbar};
 
 /// One line of `role` as the renderer will lay it out: the role's resolved size times its leading,
 /// so a band sized from this at layout time agrees with the line the widget measures and centres at
@@ -749,7 +749,7 @@ pub struct DataTableCore {
     gutter: f64,
     /// The rounded corners of the window this sits in, learned where it last drew: its bars keep out of
     /// them.
-    corners: crate::widget::scrollbar::SurfaceCorners,
+    corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners,
     bleed: f64,
     /// Dragging the body scrolls it (touch always does).
     drag_scroll_enabled: bool,
@@ -1170,7 +1170,7 @@ impl DataTableCore {
             compact: false,
             default_row_h: ROW_HEIGHT,
             gutter: f64::from(tilo_ui_base::tokens::Metrics::BASE.scrollbar_gutter),
-            corners: crate::widget::scrollbar::SurfaceCorners::default(),
+            corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners::default(),
             bleed: f64::from(tilo_ui_base::tokens::Spacing::BASE.s2),
             drag_scroll_enabled: false,
             on_row_context: None,
@@ -2390,10 +2390,10 @@ impl DataTableCore {
             return None;
         }
         let track = self.corners.clear(
-            crate::widget::scrollbar::vertical_track(self.body_rect(), self.gutter),
+            tilo_ui_controls::widget::scrollbar::vertical_track(self.body_rect(), self.gutter),
             true,
         );
-        if track.height() <= crate::widget::scrollbar::MIN_THUMB_LEN.min(1.0) {
+        if track.height() <= tilo_ui_controls::widget::scrollbar::MIN_THUMB_LEN.min(1.0) {
             return None;
         }
         Some(track)
@@ -2414,7 +2414,7 @@ impl DataTableCore {
         }
         let band = self.columns_band();
         let body = self.body_rect();
-        let track = crate::widget::scrollbar::horizontal_track(
+        let track = tilo_ui_controls::widget::scrollbar::horizontal_track(
             Rect::new(
                 band.x0,
                 body.y1,
@@ -2424,7 +2424,7 @@ impl DataTableCore {
             self.gutter,
         );
         let track = self.corners.clear(track, false);
-        (track.width() > crate::widget::scrollbar::MIN_THUMB_LEN).then_some(track)
+        (track.width() > tilo_ui_controls::widget::scrollbar::MIN_THUMB_LEN).then_some(track)
     }
 
     fn set_h_offset(&mut self, offset: f64) {
@@ -2460,7 +2460,7 @@ impl DataTableCore {
             scene.fill(
                 vello::peniko::Fill::NonZero,
                 transform,
-                crate::widget::scrollbar::track_color(theme),
+                tilo_ui_controls::widget::scrollbar::track_color(theme),
                 None,
                 &RoundedRect::from_rect(track, track.width().min(track.height()) / 2.0),
             );
@@ -2855,11 +2855,11 @@ impl DataTableCore {
                             );
                             if let Some(checked) = &col.checked {
                                 let side = f64::from(tokens.metrics.icon_md);
-                                crate::widget::Checkbox::paint(
+                                tilo_ui_controls::widget::Checkbox::paint(
                                     scene,
                                     transform,
                                     theme,
-                                    &crate::widget::CheckboxFace::new(
+                                    &tilo_ui_controls::widget::CheckboxFace::new(
                                         Rect::from_center_size(cell_rect.center(), (side, side)),
                                         checked(row),
                                     ),
@@ -3508,16 +3508,16 @@ fn paint_cell_badge(
         return;
     }
     let pad = f64::from(theme.tokens.spacing.s2);
-    let w = crate::widget::BadgeFace::intrinsic_width(label, text, theme)
+    let w = tilo_ui_controls::widget::BadgeFace::intrinsic_width(label, text, theme)
         .min((cell.width() - 2.0 * pad).max(0.0));
-    let h = crate::widget::BadgeFace::height(theme);
+    let h = tilo_ui_controls::widget::BadgeFace::height(theme);
     let x = align.place(cell, w, pad);
     let style = if tone == tilo_ui_base::widget::Tone::Neutral {
-        crate::widget::ChipStyle::Neutral
+        tilo_ui_controls::widget::ChipStyle::Neutral
     } else {
-        crate::widget::ChipStyle::Tinted(tone)
+        tilo_ui_controls::widget::ChipStyle::Tinted(tone)
     };
-    crate::widget::BadgeFace::new(
+    tilo_ui_controls::widget::BadgeFace::new(
         Rect::new(
             x,
             cell.center().y - h / 2.0,
@@ -3593,7 +3593,9 @@ impl DataTableCore {
                     let (label, _) = badge(row);
                     if !label.is_empty() {
                         width = width.max(
-                            crate::widget::BadgeFace::intrinsic_width(&label, text, theme) + indent,
+                            tilo_ui_controls::widget::BadgeFace::intrinsic_width(
+                                &label, text, theme,
+                            ) + indent,
                         );
                     }
                 }
@@ -4097,7 +4099,7 @@ impl Widget for DataTableCore {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
-        self.corners = crate::widget::scrollbar::SurfaceCorners::seen(theme, transform);
+        self.corners = tilo_ui_controls::widget::scrollbar::SurfaceCorners::seen(theme, transform);
         self.reduce_motion = theme.reduce_motion;
         self.motion = theme.motion();
         self.scroll.momentum.set_view(
@@ -4146,7 +4148,7 @@ impl Widget for DataTableCore {
         let mut chrome = Scene::new();
         // Focus ring, so arrow-key navigation reads as a focused control.
         if self.is_focused {
-            crate::widget::paint_focus_ring(
+            tilo_ui_controls::widget::paint_focus_ring(
                 &mut chrome,
                 transform,
                 self.rect.inset(-1.0),
@@ -4240,7 +4242,7 @@ impl Widget for DataTableCore {
                 self.on_left_release(*ctx.modifiers, ctx.handled, ctx.focus_target, ctx.node_id);
             }
             WindowEvent::MouseWheel { delta, phase, .. }
-                if !crate::content_zoom::is_zoom_scroll(event, ctx.modifiers) =>
+                if !tilo_ui_controls::content_zoom::is_zoom_scroll(event, ctx.modifiers) =>
             {
                 let sideways = ctx.modifiers.state().shift_key();
                 let before = *ctx.handled;

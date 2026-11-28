@@ -17,18 +17,21 @@ use tilo_ui_base::platform::PlatformConventions;
 use tilo_ui_base::{motion::Disclose, motion::Presence};
 
 use crate::widget::find_bar::{FindAbilities, FindOptions, FindSession, Findable, with_findable};
-use crate::widget::search_field::{FilterCount, apply_filter, with_filterable};
 use crate::window_toolbar::SearchOpening;
-use crate::{
-    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
-    widget::SearchField,
-};
 use options::{Choice, OptionsPanel};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{tokens::EffectiveMotion, tokens::MotionSource};
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
+    widget::SearchField,
+};
+use tilo_ui_controls::{
+    widget::search_field::FilterCount, widget::search_field::apply_filter,
+    widget::search_field::with_filterable,
+};
 
 const CONTROL_PX: f64 = super::window_controls::CONTROL_PX;
 fn field_min(theme: &Theme) -> f64 {
@@ -1789,7 +1792,7 @@ mod replace_tests;
 mod tests {
     use super::*;
     use crate::widget::find_bar::FindMatch;
-    use crate::widget::search_field::Filterable;
+    use tilo_ui_controls::widget::search_field::Filterable;
 
     fn leaf(
         taffy: &mut taffy::TaffyTree<()>,

@@ -50,7 +50,7 @@ class ControlBindingContractTests(unittest.TestCase):
         self.assertEqual(
             self.violations(
                 {
-                    "crates/ui/ui-core/src/bind.rs": APP_BINDING_ITSELF,
+                    "crates/ui/ui-controls/src/bind.rs": APP_BINDING_ITSELF,
                     "crates/ui/ui-base/src/widget/action_emitter.rs": "pub fn from_tilo_ui_binding() {}",
                     "apps/notes/src/lib.rs": "let bound = tilo_ui::Bind::bound(binding);",
                 }

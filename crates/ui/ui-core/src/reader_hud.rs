@@ -11,10 +11,13 @@ use vello::kurbo::{Affine, Line, Point, Rect, Stroke};
 use vello::peniko::Color;
 
 use crate::widget::color_swatch::ColorSwatchFace;
-use crate::widget::{Button, ButtonFace, ButtonRole, ControlSize, floating_surface};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
+    widget::floating_surface,
+};
 
 /// The swatch index in [`HudAction::Highlight`] indexes into the `swatches` slice passed to
 /// [`SelectionHud::draw`]; the caller maps it back to its own colour model.
@@ -554,7 +557,7 @@ mod tests {
                 "the bar steps off the rect it must not cover: {:?}",
                 aside.rect()
             );
-            let inset = crate::widget::floating_surface::control_inset(&theme);
+            let inset = tilo_ui_controls::widget::floating_surface::control_inset(&theme);
             for (rect, _) in above.buttons() {
                 assert!(rect.y0 >= above.rect().y0 + inset - 0.01);
                 assert!(rect.y1 <= above.rect().y1 - inset + 0.01);

@@ -361,7 +361,7 @@ impl HistoryHost {
             // their host, so it answers it here, before the frame seals what
             // the live app queued for ownership.
             let path = ctx.path;
-            tilo_ui::widget::resources::start_pending_control_invocations(
+            tilo_ui_controls::widget::resources::start_pending_control_invocations(
                 self,
                 &mut ctx.edits(),
                 path,

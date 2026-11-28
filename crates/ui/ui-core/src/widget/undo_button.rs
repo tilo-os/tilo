@@ -23,13 +23,15 @@ use tilo_ui_base::widget::TaffyTreeExt;
 use vello::kurbo::{Point, Rect};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
-use crate::widget::button::FaceSizer;
-use crate::widget::{Button, ButtonFace, ButtonRole, ControlSize};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{
     widget::undo_access::UndoAccess, widget::undo_access::UndoRequest,
     widget::undo_access::UndoStatus,
+};
+use tilo_ui_controls::widget::button::FaceSizer;
+use tilo_ui_controls::{
+    widget::Button, widget::ButtonFace, widget::ButtonRole, widget::ControlSize,
 };
 
 #[allow(
@@ -400,10 +402,10 @@ impl tilo_ui_base::widget::undo_access::UndoControl for UndoButton {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::dispatch;
     use automerge::AutoCommit;
     use automerge::ROOT;
     use tilo_ui_base::a11y::Action;
+    use tilo_ui_controls::testing::dispatch;
 
     fn button_at(kind: UndoRequest, rect: Rect) -> UndoButton {
         let mut b = match kind {

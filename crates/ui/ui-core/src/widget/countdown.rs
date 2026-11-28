@@ -8,9 +8,11 @@
 use std::cell::Cell;
 
 use crate::time::{Duration, Instant};
-use crate::{widget::Column, widget::ProgressRing, widget::ProgressRingSize, widget::Text};
 use tilo_ui_base::{component::Component, component::Described, component::Moment};
 use tilo_ui_base::{widget::AppModel, widget::Decorator, widget::ModelPath, widget::Widget};
+use tilo_ui_controls::{
+    widget::Column, widget::ProgressRing, widget::ProgressRingSize, widget::Text,
+};
 
 /// The seconds between readings.
 const SECOND: i64 = 1;

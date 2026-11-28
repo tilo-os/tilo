@@ -5,12 +5,12 @@
 )]
 
 use super::*;
-use crate::testing::dispatch;
 use automerge::AutoCommit;
 use tilo_ui_base::{
     synthetic_input::cursor_moved, synthetic_input::mouse_press, synthetic_input::mouse_release,
     synthetic_input::named_key,
 };
+use tilo_ui_controls::testing::dispatch;
 
 fn delivery() -> Vec<RadioOption> {
     vec![

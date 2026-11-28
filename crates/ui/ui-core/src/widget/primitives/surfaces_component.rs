@@ -3,13 +3,13 @@
 use vello::kurbo::{Point, Rect};
 
 use crate::widget::modal_dialog::DialogAction;
-use crate::{
-    widget::Button, widget::Container, widget::FloatingPanel, widget::ModalDialog,
-    widget::PanelAlign, widget::Popover, widget::PopoverSide,
-};
+use crate::{widget::FloatingPanel, widget::ModalDialog};
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{component::Component, component::Described, component::Event};
 use tilo_ui_base::{widget::Element, widget::Widget};
+use tilo_ui_controls::{
+    widget::Button, widget::Container, widget::PanelAlign, widget::Popover, widget::PopoverSide,
+};
 
 fn column(views: Vec<Element>) -> Container {
     let mut stack = crate::widget::arrange::Stack::stack()
@@ -347,7 +347,7 @@ pub struct FloatingPanelProps {
     /// The edge of what holds it it is kept at (`left`, `right`, `bottom`, `bottom_left` or
     /// `bottom_right`), rather than a place: it stands in that edge's slot, the toolkit's margin in
     /// from it, and `x` and `y` say nothing.
-    pub edge: Option<crate::edge_slots::DockEdge>,
+    pub edge: Option<tilo_ui_controls::edge_slots::DockEdge>,
     /// The person dragged a panel kept at an edge by its header and let it go: carries the edge
     /// nearest where they let it go, by its name. A panel with this moves when its header is
     /// dragged; a press that never moves past the slop, a pointer leaving and Escape move nothing.
@@ -414,7 +414,7 @@ impl DeclaredPanel {
             let docked = props.docked.clone();
             panel = panel.dockable(move |edge| {
                 docked.fire(Some(tilo_ui_base::component::Value::Text(
-                    crate::edge_slots::edge_name(edge).to_owned(),
+                    tilo_ui_controls::edge_slots::edge_name(edge).to_owned(),
                 )));
             });
         }
@@ -1061,7 +1061,7 @@ fn face(
 }
 
 pub struct DeclaredPopoverButton {
-    pair: crate::widget::PopoverButton<Container>,
+    pair: tilo_ui_controls::widget::PopoverButton<Container>,
 }
 
 impl DeclaredPopoverButton {
@@ -1073,13 +1073,13 @@ impl DeclaredPopoverButton {
             pair = pair.side(side);
         }
         if props.trailing {
-            pair = pair.aligned(crate::widget::PanelAlign::Trailing);
+            pair = pair.aligned(tilo_ui_controls::widget::PanelAlign::Trailing);
         }
         Self { pair }
     }
 
     #[must_use]
-    pub fn pair(&mut self) -> &mut crate::widget::PopoverButton<Container> {
+    pub fn pair(&mut self) -> &mut tilo_ui_controls::widget::PopoverButton<Container> {
         &mut self.pair
     }
 }
@@ -1293,7 +1293,8 @@ mod tests {
             });
             open.popover()
                 .set_viewport(Rect::new(0.0, 0.0, 800.0, 600.0));
-            crate::testing::lay_out(&mut open, 800.0, 600.0).expect("the popover lays out");
+            tilo_ui_controls::testing::lay_out(&mut open, 800.0, 600.0)
+                .expect("the popover lays out");
             let panel = open.popover().rect();
             press::forget();
             panel

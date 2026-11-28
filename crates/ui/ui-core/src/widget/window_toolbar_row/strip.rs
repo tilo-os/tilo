@@ -292,7 +292,7 @@ impl NoticeStrip {
                     .hovered(hovered == Some(i) && action.enabled)
                     .pressed(pressed == Some(i) && action.enabled)
                     .disabled(!action.enabled);
-                crate::widget::Button::paint(scene, transform, tr, theme, &face);
+                tilo_ui_controls::widget::Button::paint(scene, transform, tr, theme, &face);
             }
         });
     }

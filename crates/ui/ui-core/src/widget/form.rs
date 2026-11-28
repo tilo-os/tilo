@@ -1,11 +1,14 @@
 //! Form composition that keeps visible and accessible labels in one contract.
 
 use super::{
-    Autocomplete, Checkbox, ColorPicker, Column, DatePicker, Dropdown, NumberInput, Row, Slider,
-    Text, TextInput, TimePicker, Toggle, ToggleGroup,
+    ColorPicker, DatePicker, Dropdown, NumberInput, Slider, TimePicker, Toggle, ToggleGroup,
 };
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::{
+    widget::Autocomplete, widget::Checkbox, widget::Column, widget::Row, widget::Text,
+    widget::TextInput,
+};
 
 #[path = "labelled_component.rs"]
 mod component;
@@ -179,7 +182,7 @@ where
 {
     let label = label.into();
     let control = control.with_form_accessible_name(&label);
-    crate::column![Text::new(&label).with_role(TextRole::Label), control,]
+    tilo_ui_controls::column![Text::new(&label).with_role(TextRole::Label), control,]
         .with_no_padding()
         .with_intrinsic_height()
 }
@@ -204,5 +207,5 @@ where
 {
     let label = label.into();
     let control = control.with_form_accessible_name(&label);
-    crate::row![control, Text::new(&label).with_role(TextRole::Label),].no_wrap()
+    tilo_ui_controls::row![control, Text::new(&label).with_role(TextRole::Label),].no_wrap()
 }

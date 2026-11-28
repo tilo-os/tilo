@@ -29,12 +29,12 @@ struct RowChoice {
 /// selectable list item. Its look is a [`ListRowFace`]'s: the lift of the
 /// ground it stands on, hovered or chosen, at the row radius.
 pub struct ControlRow {
-    content: crate::widget::Row,
+    content: tilo_ui_controls::widget::Row,
     id: Option<String>,
     name: Option<String>,
     choice: Option<RowChoice>,
     choose_handler: Option<Box<dyn FnMut()>>,
-    activation: crate::widget::activation::Activation,
+    activation: tilo_ui_controls::widget::activation::Activation,
     selected: bool,
     hovered: bool,
     cursor: Point,
@@ -42,14 +42,14 @@ pub struct ControlRow {
 }
 
 impl ControlRow {
-    pub fn new(content: crate::widget::Row) -> Self {
+    pub fn new(content: tilo_ui_controls::widget::Row) -> Self {
         Self {
             content,
             id: None,
             name: None,
             choice: None,
             choose_handler: None,
-            activation: crate::widget::activation::Activation::new("row"),
+            activation: tilo_ui_controls::widget::activation::Activation::new("row"),
             selected: false,
             hovered: false,
             cursor: Point::ZERO,
@@ -120,7 +120,7 @@ impl ControlRow {
     }
 
     /// What stands in it, to change in place.
-    pub(crate) fn content_mut(&mut self) -> &mut crate::widget::Row {
+    pub(crate) fn content_mut(&mut self) -> &mut tilo_ui_controls::widget::Row {
         &mut self.content
     }
 
@@ -146,7 +146,7 @@ impl ControlRow {
             return;
         };
         if let Some(id) = self.id.clone().or_else(|| self.name.clone()) {
-            self.activation = crate::widget::activation::Activation::new(id);
+            self.activation = tilo_ui_controls::widget::activation::Activation::new(id);
             self.activation.set_open(handler);
         } else {
             self.choose_handler = Some(handler);
@@ -207,13 +207,13 @@ impl ControlRow {
 }
 
 impl tilo_ui_base::widget::Decorator for ControlRow {
-    type Inner = crate::widget::Row;
+    type Inner = tilo_ui_controls::widget::Row;
 
-    fn inner(&self) -> &crate::widget::Row {
+    fn inner(&self) -> &tilo_ui_controls::widget::Row {
         &self.content
     }
 
-    fn inner_mut(&mut self) -> &mut crate::widget::Row {
+    fn inner_mut(&mut self) -> &mut tilo_ui_controls::widget::Row {
         &mut self.content
     }
 
@@ -322,7 +322,7 @@ impl tilo_ui_base::widget::Decorator for ControlRow {
     }
 }
 
-crate::widget::activation::activation_controls!(ControlRow, activation);
+tilo_ui_controls::widget::activation::activation_controls!(ControlRow, activation);
 
 #[cfg(test)]
 mod tests {
@@ -334,10 +334,10 @@ mod tests {
         phase control_rows_follow_one_shared_choice;
         {
             let chosen = tilo_ui_base::LocalState::new("ink".to_owned());
-            let mut ink = ControlRow::new(crate::widget::Row::new())
+            let mut ink = ControlRow::new(tilo_ui_controls::widget::Row::new())
                 .choosing(&chosen, "ink".to_owned())
                 .with_accessible_name("Ink");
-            let mut oil = ControlRow::new(crate::widget::Row::new())
+            let mut oil = ControlRow::new(tilo_ui_controls::widget::Row::new())
                 .choosing_any(&chosen, vec!["oil".to_owned(), "oil-mask".to_owned()]);
             assert!(ink.is_selected() && !oil.is_selected());
 
@@ -375,7 +375,7 @@ mod tests {
         {
             let presses = std::rc::Rc::new(std::cell::Cell::new(0));
             let counted = std::rc::Rc::clone(&presses);
-            let mut row = ControlRow::new(crate::widget::Row::new())
+            let mut row = ControlRow::new(tilo_ui_controls::widget::Row::new())
                 .with_id("canvas-history-now")
                 .on_choose(Box::new(move || counted.set(counted.get() + 1)));
 

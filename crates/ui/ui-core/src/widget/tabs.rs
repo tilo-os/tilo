@@ -1328,7 +1328,7 @@ impl TabBar {
                 text,
                 theme,
             } = ctx.reborrow();
-            crate::widget::BadgeFace::dot(Rect::from_center_size(centre, (side, side)))
+            tilo_ui_controls::widget::BadgeFace::dot(Rect::from_center_size(centre, (side, side)))
                 .paint(scene, transform, text, theme);
         }
         self.draw_pill_close_chip(&mut ctx, &pill);
@@ -5139,9 +5139,9 @@ mod carry_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Dispatch, dispatch};
     use crate::time::testing::with_monotonic_time;
     use automerge::AutoCommit;
+    use tilo_ui_controls::{testing::Dispatch, testing::dispatch};
 
     fn bar() -> TabBar {
         TabBar::new(

@@ -63,7 +63,7 @@ impl FloatingPanelFace {
 
     #[must_use]
     pub fn body_inset(theme: &Theme) -> f64 {
-        crate::widget::floating_surface::menu_inset(theme)
+        tilo_ui_controls::widget::floating_surface::menu_inset(theme)
     }
 
     #[must_use]
@@ -242,10 +242,10 @@ pub struct FloatingPanel {
     laid: Rect,
     /// The edge of what holds it it is kept at, rather than a place: it stands in that edge's
     /// slot ([`crate::edge_slots`]), and a drag let go moves it to the edge nearest the pointer.
-    edge: Option<crate::edge_slots::DockEdge>,
+    edge: Option<tilo_ui_controls::edge_slots::DockEdge>,
     /// What hears the edge a drag let it go at: a panel kept at an edge with one moves when its
     /// header is dragged.
-    docked: Option<Box<dyn FnMut(crate::edge_slots::DockEdge)>>,
+    docked: Option<Box<dyn FnMut(tilo_ui_controls::edge_slots::DockEdge)>>,
     /// Whether it is up: a panel that is not comes and goes on the shared motion where it stands,
     /// and while it is not up it takes no input and names nothing.
     shown: bool,
@@ -315,9 +315,9 @@ struct Fit {
 
 fn embed(widget: &mut dyn Widget) {
     if let Some(any) = widget.as_any_mut() {
-        if let Some(field) = any.downcast_mut::<crate::widget::SearchField>() {
+        if let Some(field) = any.downcast_mut::<tilo_ui_controls::widget::SearchField>() {
             field.set_embedded(true);
-        } else if let Some(input) = any.downcast_mut::<crate::widget::TextInput>() {
+        } else if let Some(input) = any.downcast_mut::<tilo_ui_controls::widget::TextInput>() {
             input.set_plain_chrome(true);
         }
     }
@@ -366,20 +366,23 @@ impl FloatingPanel {
     /// Stand kept at `edge` of what holds it, in that edge's slot, rather than at a place or where
     /// the flow of its siblings puts it.
     #[must_use]
-    pub fn at_edge(mut self, edge: Option<crate::edge_slots::DockEdge>) -> Self {
+    pub fn at_edge(mut self, edge: Option<tilo_ui_controls::edge_slots::DockEdge>) -> Self {
         self.edge = edge;
         self
     }
 
     /// [`Self::at_edge`] after construction.
-    pub fn set_edge(&mut self, edge: Option<crate::edge_slots::DockEdge>) {
+    pub fn set_edge(&mut self, edge: Option<tilo_ui_controls::edge_slots::DockEdge>) {
         self.edge = edge;
     }
 
     /// Move to another edge when the person drags its header, and tell `docked` the edge nearest
     /// where they let it go.
     #[must_use]
-    pub fn dockable(mut self, docked: impl FnMut(crate::edge_slots::DockEdge) + 'static) -> Self {
+    pub fn dockable(
+        mut self,
+        docked: impl FnMut(tilo_ui_controls::edge_slots::DockEdge) + 'static,
+    ) -> Self {
         self.docked = Some(Box::new(docked));
         self
     }
@@ -853,7 +856,10 @@ impl FloatingPanel {
                     self.placed
                         .carry(Rect::from_origin_size(drag.at, self.rect.size()));
                     if let Some(docked) = &mut self.docked {
-                        docked(crate::edge_slots::nearest_edge(self.room, self.pointer));
+                        docked(tilo_ui_controls::edge_slots::nearest_edge(
+                            self.room,
+                            self.pointer,
+                        ));
                     } else {
                         let settled = self.settled(drag.at);
                         let place = Point::new(
@@ -1058,7 +1064,7 @@ impl Widget for FloatingPanel {
         self.room = room_of(taffy, node, origin).unwrap_or(self.rect);
         if let Some(edge) = self.edge {
             let size = self.rect.size();
-            let slot = crate::edge_slots::slot_of(self.room, edge, size);
+            let slot = tilo_ui_controls::edge_slots::slot_of(self.room, edge, size);
             // In a room too narrow to keep it beside the work, an edge's margin leaves it lopsided
             // over the one window there is: it stands centred across the room, its gutters equal,
             // at the height its edge gives it.
@@ -1389,14 +1395,14 @@ mod tests {
 
         phase a_field_in_the_header_slot_is_embedded;
         {
-            let field = crate::widget::TextInput::local();
+            let field = tilo_ui_controls::widget::TextInput::local();
             let panel = FloatingPanel::new(Box::new(tilo_ui_base::widget::Spacer::fixed(20.0)))
                 .header(Box::new(field));
             let header = panel.header.as_ref().map(|h| h.as_ref());
             let plain = header
                 .and_then(|h| h.as_any())
-                .and_then(|a| a.downcast_ref::<crate::widget::TextInput>())
-                .is_some_and(crate::widget::TextInput::is_plain);
+                .and_then(|a| a.downcast_ref::<tilo_ui_controls::widget::TextInput>())
+                .is_some_and(tilo_ui_controls::widget::TextInput::is_plain);
             assert!(plain, "no fill and no outline of its own");
         }
 

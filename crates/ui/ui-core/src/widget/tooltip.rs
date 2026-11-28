@@ -6,10 +6,10 @@ use vello::Scene;
 use vello::kurbo::{Affine, Rect};
 use winit::event::WindowEvent;
 
-use crate::widget::floating_surface::PopoverSide;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::TooltipSide;
+use tilo_ui_controls::widget::floating_surface::PopoverSide;
 
 pub const HOVER_DWELL: Duration = Duration::from_millis(500);
 
@@ -36,7 +36,7 @@ impl ChipMetrics {
             pad_x: f64::from(spacing.s2),
             pad_y: f64::from(spacing.s1),
             gap: f64::from(spacing.rhythm.tight),
-            margin: super::floating_surface::viewport_margin(theme),
+            margin: tilo_ui_controls::widget::floating_surface::viewport_margin(theme),
             max_w: f64::from(theme.tokens.metrics.panel_width_utility),
         }
     }
@@ -130,11 +130,11 @@ fn place_chip(
 ) -> Rect {
     let (w, h) = fit_size(m, size, viewport);
     let spare = viewport.inset(-m.margin);
-    let (rect, _) = super::floating_surface::place_aligned(
+    let (rect, _) = tilo_ui_controls::widget::floating_surface::place_aligned(
         anchor,
         (w, h),
         side,
-        super::floating_surface::PanelAlign::Centre,
+        tilo_ui_controls::widget::floating_surface::PanelAlign::Centre,
         m.gap,
         spare,
     );
@@ -1050,7 +1050,7 @@ mod tests {
             device_id: winit::event::DeviceId::dummy(),
             position: (p.x, p.y).into(),
         };
-        crate::testing::dispatch(t, &ev);
+        tilo_ui_controls::testing::dispatch(t, &ev);
     }
 
     tilo_test_env::scenario! {

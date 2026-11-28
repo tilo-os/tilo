@@ -1,13 +1,13 @@
 //! `ChangeMark`: what someone else changed that the person has not seen yet (task-legibility §3), as
 //! one pill in the changer's colour: their face, and the task run it was part of.
 
-use crate::{widget::Button, widget::Chip, widget::ChipStyle, widget::Container};
 use tilo_ui_base::tokens::Rhythm;
 use tilo_ui_base::tokens::colors::PresenceHue;
 use tilo_ui_base::{
     component, component::Component, component::Event, component::Person, component::ResourceId,
 };
 use tilo_ui_base::{widget::Element, widget::Tone};
+use tilo_ui_controls::{widget::Button, widget::Chip, widget::ChipStyle, widget::Container};
 
 /// What someone else changed of a resource that the person looking has not seen yet: who, in which task
 /// run, and whether they made, changed or removed it.
@@ -230,7 +230,7 @@ impl ChangeMarkProps {
             tilo_ui_base::i18n::widget_format("change-mark-who", &[("who", name.into())])
         };
         let mut button = Button::new(key, &label)
-            .role(crate::widget::ButtonRole::Plain)
+            .role(tilo_ui_controls::widget::ButtonRole::Plain)
             .with_faces_of(faces)
             .with_accessible_name(&label)
             .tooltip(label.clone());
@@ -370,11 +370,9 @@ impl component::Described for ChangeMark {
                 button.take_words(&pill)
             }
             Shape::CatchUp => {
-                let Some(pair) = self
-                    .element
-                    .as_any_mut()
-                    .and_then(|any| any.downcast_mut::<crate::widget::PopoverButton<Container>>())
-                else {
+                let Some(pair) = self.element.as_any_mut().and_then(|any| {
+                    any.downcast_mut::<tilo_ui_controls::widget::PopoverButton<Container>>()
+                }) else {
                     return false;
                 };
                 pair.button_mut().take_words(&pill)
@@ -389,7 +387,7 @@ impl component::Described for ChangeMark {
         let pair = self
             .element
             .as_any_mut()?
-            .downcast_mut::<crate::widget::PopoverButton<Container>>()?;
+            .downcast_mut::<tilo_ui_controls::widget::PopoverButton<Container>>()?;
         let column = pair
             .popover_mut()
             .content_mut()

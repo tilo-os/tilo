@@ -1,0 +1,365 @@
+//! The option menu's keyboard, pointer and semantics; placement and flip for
+//! both bodies; and the Panel look: lighter than the window on dark, a lift
+//! for the highlight, painted only in the top layer.
+
+use super::*;
+use crate::testing::dispatch;
+use vello::Scene;
+use vello_encoding::DrawTag;
+
+const WINDOW: Rect = Rect::new(0.0, 0.0, 800.0, 600.0);
+
+fn opened() -> Popover {
+    let mut p = Popover::new().with_label("Refresh interval").with_items([
+        "1 second",
+        "2 seconds",
+        "5 seconds",
+        "10 seconds",
+        "30 seconds",
+    ]);
+    p.set_viewport(WINDOW);
+    p.open_at(Rect::new(100.0, 40.0, 180.0, 68.0), Some(1));
+    let mut tr = TextRenderer::new();
+    p.place(&mut tr, &Theme::dark());
+    p
+}
+
+fn cursor_at(pt: Point) -> WindowEvent {
+    tilo_ui_base::synthetic_input::cursor_moved(pt.x, pt.y)
+}
+
+use tilo_ui_base::synthetic_input::mouse_press;
+
+fn key_event(logical: Key) -> WindowEvent {
+    tilo_ui_base::synthetic_input::keyboard_input(tilo_ui_base::synthetic_input::key_event(
+        logical,
+        None,
+        ElementState::Pressed,
+    ))
+}
+
+fn key(named: NamedKey) -> WindowEvent {
+    key_event(Key::Named(named))
+}
+
+/// Paint the top layer over `WINDOW`, as hosts do.
+fn present<C: Widget + 'static>(p: &mut Popover<C>, theme: &Theme) -> Scene {
+    let presence = tilo_ui_base::presence::PresenceCtx::default();
+    let previous = presence.push_viewport(WINDOW);
+    let mut scene = Scene::new();
+    let mut tr = TextRenderer::new();
+    p.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+        &mut scene,
+        Affine::IDENTITY,
+        &mut tr,
+        theme,
+        presence.draw_env(),
+    ));
+    p.draw_overlay(&mut tilo_ui_base::draw::DrawCtx::new(
+        &mut scene,
+        Affine::IDENTITY,
+        &mut tr,
+        theme,
+        presence.draw_env(),
+    ));
+    presence.pop_viewport(previous);
+    scene
+}
+
+tilo_test_env::scenario! {
+    fn a_popover_menu_is_placed_painted_and_driven_by_keys_and_pointer;
+
+    phase menu_keyboard_moves_clamps_selects_and_swallows_keys;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        {
+            let mut p = opened();
+            assert_eq!(p.highlighted(), 1, "opens on the selected row");
+            assert!(dispatch(&mut p, &key(NamedKey::ArrowDown)));
+            assert_eq!(p.highlighted(), 2);
+            assert!(dispatch(&mut p, &key(NamedKey::ArrowUp)));
+            assert_eq!(p.highlighted(), 1);
+        }
+
+        {
+            let mut p = opened();
+            dispatch(&mut p, &key(NamedKey::End));
+            assert_eq!(p.highlighted(), 4);
+            dispatch(&mut p, &key(NamedKey::Home));
+            assert_eq!(p.highlighted(), 0);
+            for _ in 0..10 {
+                dispatch(&mut p, &key(NamedKey::ArrowDown));
+            }
+            assert_eq!(p.highlighted(), 4, "no wrap past the end");
+            for _ in 0..10 {
+                dispatch(&mut p, &key(NamedKey::ArrowUp));
+            }
+            assert_eq!(p.highlighted(), 0, "no wrap past the start");
+        }
+
+        {
+            let mut p = opened();
+            dispatch(&mut p, &key(NamedKey::ArrowDown));
+            dispatch(&mut p, &key(NamedKey::ArrowDown));
+            assert!(dispatch(&mut p, &key(NamedKey::Enter)));
+            assert!(!p.is_open());
+            assert_eq!(p.take_selection(), Some(3));
+            assert_eq!(p.take_selection(), None, "drained once");
+            assert_eq!(p.selected(), Some(3));
+
+            let mut p = opened();
+            assert!(dispatch(&mut p, &key(NamedKey::Escape)));
+            assert!(!p.is_open());
+            assert_eq!(p.take_selection(), None);
+        }
+
+        {
+            let mut p = opened();
+            assert!(dispatch(&mut p, &key_event(Key::Character("x".into()))));
+            assert!(dispatch(&mut p, &key(NamedKey::Tab)));
+            assert!(p.is_open());
+            assert_eq!(p.take_selection(), None);
+        }
+    }
+
+    phase menu_pointer_selection_and_dismissal;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut p = opened();
+        let row2 = p.item_rect(2).expect("published row geometry");
+        assert_eq!(p.item_at(row2.center()), Some(2));
+        assert!(p.item_rect(p.items().len()).is_none());
+        assert!(
+            row2.height() >= f64::from(Theme::dark().tokens.metrics.min_pointer_target),
+            "a row is a pointer target"
+        );
+        dispatch(&mut p, &cursor_at(row2.center()));
+        assert_eq!(p.highlighted(), 2, "the pointer moves the highlight");
+        assert!(dispatch(&mut p, &mouse_press()));
+        assert_eq!(p.take_selection(), Some(2));
+        assert!(!p.is_open());
+
+        let dismissed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = dismissed.clone();
+        let mut p = opened().on_dismiss(move || flag.set(true));
+        let outside = Point::new(p.rect().x1 + 80.0, p.rect().y1 + 80.0);
+        dispatch(&mut p, &cursor_at(outside));
+        assert!(
+            dispatch(&mut p, &mouse_press()),
+            "the outside click is swallowed"
+        );
+        assert!(!p.is_open());
+        let doc = automerge::AutoCommit::new();
+        assert!(
+            crate::widget::resources::resources(&p, &doc).is_empty(),
+            "a closed popover offers no way to close it"
+        );
+        assert!(dismissed.get());
+        assert_eq!(p.take_selection(), None);
+    }
+
+    phase menu_semantics_focus_and_reopen;
+    {
+        use tilo_ui_base::a11y::Role;
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let p = opened();
+        let node = Widget::accessibility(&p).expect("a menu is semantic");
+        assert_eq!(node.role, Role::Menu);
+        assert_eq!(node.name.as_deref(), Some("Refresh interval"));
+        assert_eq!(node.state.expanded, Some(true));
+        assert_eq!(node.children.len(), 5);
+        for (i, child) in node.children.iter().enumerate() {
+            assert_eq!(child.role, Role::MenuItem);
+            assert_eq!(child.pos_in_set, Some(i + 1));
+            assert_eq!(child.set_size, Some(5));
+        }
+        assert!(node.children[1].state.focused && node.children[1].state.selected);
+        assert!(Widget::traps_focus(&p) && Widget::modal_capture(&p).is_some());
+
+        let closed = Popover::new().with_items(["a", "b"]);
+        let node = Widget::accessibility(&closed).unwrap();
+        assert!(node.state.hidden);
+        assert_eq!(node.state.expanded, Some(false));
+        assert!(!Widget::traps_focus(&closed) && Widget::modal_capture(&closed).is_none());
+
+        let mut p = opened();
+        p.select(3);
+        assert_eq!(p.take_selection(), Some(3));
+        p.open_at(Rect::new(100.0, 40.0, 180.0, 68.0), p.selected());
+        assert_eq!(p.highlighted(), 3, "reopening lands on the applied option");
+    }
+
+    phase placement_flips_and_stays_in_the_window;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = Theme::dark();
+        let mut tr = TextRenderer::new();
+
+        {
+            let anchor = Rect::new(200.0, 100.0, 280.0, 132.0);
+            let mut p = Popover::with_content(crate::testing::TestLeaf::sized(120.0, 60.0))
+            .anchored(anchor)
+            .with_viewport(WINDOW)
+            .open(true);
+            p.place(&mut tr, &theme);
+            assert_eq!(p.resolved_side(), PopoverSide::Below);
+            assert!(p.rect().y0 > anchor.y1 && (p.rect().x0 - anchor.x0).abs() < 1e-9);
+            let pad = f64::from(theme.tokens.spacing.s4);
+            assert!(
+                (p.rect().width() - (121.0 + pad * 2.0)).abs() < 0.5,
+                "hugs content (plus the pixel of rounding slack)"
+            );
+            let content = p.content().get_rect();
+            assert!(
+                (content.x0 - (p.rect().x0 + pad)).abs() < 0.5,
+                "content sits inside the padding"
+            );
+        }
+
+        {
+            let anchor = Rect::new(200.0, 540.0, 280.0, 572.0);
+            let mut p = Popover::with_content(crate::testing::TestLeaf::sized(120.0, 120.0))
+            .anchored(anchor)
+            .with_viewport(WINDOW)
+            .open(true);
+            p.place(&mut tr, &theme);
+            assert_eq!(p.resolved_side(), PopoverSide::Above);
+            assert!(p.rect().y1 < anchor.y0);
+        }
+
+        {
+            let anchor = Rect::new(760.0, 100.0, 790.0, 130.0);
+            let mut p = opened();
+            p.open_at(anchor, None);
+            p.place(&mut tr, &theme);
+            assert!(p.rect().x1 <= WINDOW.x1 + 1e-9, "{:?}", p.rect());
+        }
+
+        {
+            let anchor = Rect::new(200.0, 560.0, 280.0, 590.0);
+            let mut p = Popover::new()
+                .with_items(["One", "Two", "Three"])
+                .with_label("Count");
+            p.open_at(anchor, None);
+            present(&mut p, &theme);
+            assert_eq!(p.resolved_side(), PopoverSide::Above);
+        }
+    }
+
+    phase the_panel_is_painted_in_the_top_layer_lighter_than_the_window;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        {
+            let mut p = opened();
+            let mut scene = Scene::new();
+            p.draw(&mut tilo_ui_base::draw::DrawCtx::new(&mut scene, Affine::IDENTITY, &mut TextRenderer::new(), &Theme::dark(), tilo_ui_base::presence::PresenceCtx::default().draw_env()));
+            assert!(scene.encoding().draw_tags.is_empty());
+            assert!(
+                !present(&mut p, &Theme::dark())
+                    .encoding()
+                    .draw_tags
+                    .is_empty()
+            );
+            let mut closed = Popover::new().with_items(["a"]);
+            let scene = present(&mut closed, &Theme::dark());
+            assert!(
+                scene
+                    .encoding()
+                    .draw_tags
+                    .iter()
+                    .all(|t| *t != DrawTag::COLOR)
+            );
+        }
+
+        {
+            use tilo_ui_base::a11y::relative_luminance;
+            for theme in [
+                Theme::dark(),
+                Theme::named("dusk-dark").unwrap(),
+                Theme::named("moss-dark").unwrap(),
+            ] {
+                let panel = tilo_ui_base::chrome::panel_ground(&theme);
+                let content = theme.tokens.colors.surfaces.content;
+                let base = theme.tokens.colors.surfaces.base;
+                assert!(
+                    relative_luminance(panel) > relative_luminance(content)
+                        && relative_luminance(panel) > relative_luminance(base),
+                    "{}: a menu is lighter than the window and the shell on dark",
+                    theme.name
+                );
+            }
+        }
+
+        // Case `the_armed_row_is_a_neutral_lift_as_in_every_menu`.
+        // Arming a row is hover, and hover never takes the accent: the armed
+        // row is the panel's neutral lift.
+        {
+            let theme = Theme::dark();
+            let (armed, _) = crate::widget::floating_surface::armed_row(&theme);
+            let oklch = tilo_ui_paint::color::Oklch::from_color(armed);
+            let panel = tilo_ui_paint::color::Oklch::from_color(tilo_ui_base::chrome::panel_ground(&theme));
+            assert!(
+                oklch.c <= panel.c + 0.004,
+                "no hue in the highlight beyond the panel's temperature: {oklch:?}"
+            );
+            let mut p = opened();
+            let scene = present(&mut p, &theme);
+            let armed_rgba = armed.premultiply().to_rgba8().to_u32();
+            assert!(
+                scene.encoding().draw_data.contains(&armed_rgba),
+                "the armed row is the panel's lift (HIG §9.3), as in the \
+             dropdown list and the context menu"
+            );
+        }
+    }
+
+    // Whatever the anchor's edges are, the panel's edges land on the display's
+    // pixels: the frame draws the popover where it placed it.
+    // A question a press raised stands where the press was: its main answer under the point, so
+    // the next press at the same spot takes it, and inside the window however near its edge the
+    // press was.
+    phase a_popover_aimed_at_a_press_stands_its_main_answer_under_it;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = Theme::light();
+        let mut tr = TextRenderer::new();
+        let answers = || {
+            crate::widget::Column::new()
+                .push(Box::new(crate::widget::Text::new("Share “Release planning” with Mia?")))
+                .push(Box::new(
+                    crate::widget::Row::new()
+                        .push(Box::new(crate::widget::Button::new("decline", "Don't allow")))
+                        .push(Box::new(
+                            crate::widget::Button::new("share", "Share")
+                                .role(crate::widget::ButtonRole::Primary),
+                        )),
+                ))
+        };
+        let press = Point::new(420.0, 260.0);
+        let mut p = Popover::with_content(answers())
+            .with_viewport(WINDOW)
+            .open(true);
+        p.set_aim(Some(press));
+        p.place(&mut tr, &theme);
+        let main = primary_button(p.content()).expect("the panel's main answer");
+        assert!(
+            (main.center() - press).hypot() < 1.0,
+            "the main answer {main:?} stands under the press {press:?}"
+        );
+        assert!(WINDOW.contains_rect(p.rect()), "{:?}", p.rect());
+
+        let corner = Point::new(796.0, 596.0);
+        p.set_aim(Some(corner));
+        p.place(&mut tr, &theme);
+        let main = primary_button(p.content()).expect("the panel's main answer");
+        assert!(
+            WINDOW.contains_rect(p.rect()),
+            "in the window by its corner: {:?}",
+            p.rect()
+        );
+        assert!(
+            (main.center() - corner).hypot() < (p.rect().size().to_vec2()).hypot(),
+            "as near the press as the window lets it: {main:?}"
+        );
+    }
+}

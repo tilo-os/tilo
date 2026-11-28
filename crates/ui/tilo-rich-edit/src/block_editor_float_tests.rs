@@ -3,7 +3,7 @@
 
 use super::*;
 use tilo_ui_base::widget::bound_nodes::BoundNodeMap;
-use ui::testing::Dispatch;
+use tilo_ui_controls::testing::Dispatch;
 use winit::event::MouseButton;
 
 /// One visual row of a line: where its words start and end, and which bytes they are.

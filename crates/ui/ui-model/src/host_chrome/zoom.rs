@@ -1,11 +1,11 @@
 //! Zoom in, Zoom out and Actual size as host actions, so the palette, assistive technology and agents
-//! reach the window's content zoom (`tilo_ui::content_zoom`) through the same API, not only Ctrl+Plus,
+//! reach the window's content zoom (`tilo_ui_controls::content_zoom`) through the same API, not only Ctrl+Plus,
 //! Ctrl+Minus, Ctrl+0, Ctrl+scroll and a pinch.
 
 use tilo_actions::{ActionSpec, EncodedAction, OperationKind, ResourceSpec};
 
-use tilo_ui::content_zoom::ZoomStep;
 use tilo_ui_base::i18n::I18nManager;
+use tilo_ui_controls::content_zoom::ZoomStep;
 
 pub const ZOOM_RESOURCE: &str = "tilo.host:zoom";
 pub const ZOOM_OPERATION: &str = "tilo.host.zoom";

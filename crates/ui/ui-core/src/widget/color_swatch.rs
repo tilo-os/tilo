@@ -456,7 +456,7 @@ impl ColorSwatchPicker {
     #[must_use]
     pub fn on_action(mut self, binding: tilo_actions::ActionBinding<usize>) -> Self {
         self.action = Some(tilo_ui_base::widget::ActionEmitter::new(
-            crate::Bind::bound(binding),
+            tilo_ui_controls::Bind::bound(binding),
         ));
         self
     }
@@ -966,9 +966,9 @@ impl Widget for ColorSwatchPicker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::dispatch;
     use automerge::AutoCommit;
     use tilo_ui_base::presence::PresenceCtx;
+    use tilo_ui_controls::testing::dispatch;
 
     fn rgb(r: u8, g: u8, b: u8) -> Color {
         Color::from_rgb8(r, g, b)

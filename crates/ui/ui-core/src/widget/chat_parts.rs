@@ -16,14 +16,12 @@ use tilo_ui_base::{
     component::Value,
 };
 
-use crate::{
-    widget::Button, widget::EmojiPicker, widget::PickerEvent, widget::Popover,
-    widget::ReactionStripWidget,
-};
+use crate::{widget::EmojiPicker, widget::PickerEvent, widget::ReactionStripWidget};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle, text_render::TextWeight};
 use tilo_ui_base::{widget::Decorator, widget::EventCtx, widget::Widget};
+use tilo_ui_controls::{widget::Button, widget::Popover};
 
 /// The reactions on something: a pill per emoji with how many reacted, yours drawn on; pressing one
 /// adds or takes back your reaction, and the add button opens the emoji picker for another.
@@ -321,7 +319,7 @@ impl Decorator for EmojiPickerButton {
         // The button publishes its press; this widget hosts it, so the
         // press is answered here, before the picker is opened from it.
         let path = ctx.path;
-        crate::widget::resources::start_pending_control_invocations(
+        tilo_ui_controls::widget::resources::start_pending_control_invocations(
             &mut self.button,
             &mut ctx.edits(),
             path,
@@ -405,7 +403,7 @@ pub struct Quote {
     row: crate::widget::arrange::Row,
     /// The press on the quote's own body: reveal what it quotes. `None` when the quote is
     /// read, not pressed.
-    activation: crate::widget::activation::Activation,
+    activation: tilo_ui_controls::widget::activation::Activation,
 }
 
 impl Described for Quote {
@@ -429,7 +427,7 @@ impl Described for Quote {
             dirty: true,
             layout_dirty: true,
             layout_theme: Theme::dark(),
-            interaction: crate::widget::activation::Interaction::default(),
+            interaction: tilo_ui_controls::widget::activation::Interaction::default(),
         };
         let mut row = Row::row()
             .gap(Rhythm::Related)
@@ -438,7 +436,7 @@ impl Described for Quote {
             let mut close = close;
             let label = tilo_ui_base::i18n::I18nManager::lookup_plain("quote-dismiss");
             row = row.push(Box::new(
-                crate::widget::Button::icon_only(
+                tilo_ui_controls::widget::Button::icon_only(
                     &format!("{key}/dismiss"),
                     tilo_ui_base::icons::Icon::X,
                     &label,
@@ -446,7 +444,8 @@ impl Described for Quote {
                 .on_click(move || close()),
             ));
         }
-        let mut activation = crate::widget::activation::Activation::new(format!("{key}/quote"));
+        let mut activation =
+            tilo_ui_controls::widget::activation::Activation::new(format!("{key}/quote"));
         activation.set_event(activate);
         let row = row.with_id(key);
         Self {
@@ -475,7 +474,7 @@ struct QuoteLines {
     layout_theme: Theme,
     /// How the person is reaching the quote: hovered and pressed, when it can be pressed
     /// ([`Quote::lines_mut`]).
-    interaction: crate::widget::activation::Interaction,
+    interaction: tilo_ui_controls::widget::activation::Interaction,
 }
 
 impl QuoteLines {

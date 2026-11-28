@@ -8,16 +8,15 @@ use vello::kurbo::{Point, Rect, RoundedRect, Stroke};
 use vello::peniko::{Color, Fill};
 
 use crate::color_compat::ColorCompat as _;
-use crate::widget::ChipStyle;
 use tilo_member_types::MemberId;
 use tilo_ui_base::icons::Icon;
-use tilo_ui_base::num::f32_of_f64;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
 use tilo_ui_base::{presence::Face, presence::FaceStack};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{tokens::EffectiveMotion, tokens::MotionSource, tokens::TextRole};
+use tilo_ui_controls::widget::ChipStyle;
 
 #[path = "reaction_strip_widget.rs"]
 mod retained;
@@ -115,7 +114,7 @@ pub struct StripLayout {
 /// Unicode emoji, the `:name:` text for a workspace emoji without one.
 fn emoji_width(emoji: &str, metrics: &StripMetrics, text: &mut TextRenderer) -> f64 {
     if tilo_actions::custom_emoji_name(emoji).is_some()
-        && crate::widget::emoji_glyph::custom_picture(emoji).is_none()
+        && tilo_ui_controls::widget::emoji_glyph::custom_picture(emoji).is_none()
     {
         f64::from(text.measure_style(emoji, None, &metrics.count).0).ceil()
     } else {
@@ -823,7 +822,7 @@ fn paint_faces(
 
 fn paint_ring(ctx: &mut PaintCtx<'_>, rect: Rect) {
     let radius = f64::from(ctx.theme.tokens.radii.full).min(rect.height() / 2.0);
-    crate::widget::paint_focus_ring(ctx.scene, ctx.transform, rect, radius, ctx.theme);
+    tilo_ui_controls::widget::paint_focus_ring(ctx.scene, ctx.transform, rect, radius, ctx.theme);
 }
 
 fn paint_body(ctx: &mut PaintCtx<'_>, rect: Rect, fill: Color, edge: Option<Color>) {
@@ -856,7 +855,7 @@ fn paint_pill(
     let ground = ctx.theme.tokens.colors.surfaces.content;
     let colors = ChipStyle::Neutral.colors(ctx.theme, ground, pill.mine, hovered);
     paint_body(ctx, pill.rect, colors.fill, colors.edge);
-    crate::widget::emoji_glyph::paint_emoji(
+    tilo_ui_controls::widget::emoji_glyph::paint_emoji(
         ctx,
         pill.glyph,
         &pill.emoji,

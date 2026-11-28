@@ -461,7 +461,7 @@ impl<W: Widget + 'static> Embedded<W> {
     /// ([`tilo_ui_base::presence::capability::PublishesPresence::shared_selection`]).
     #[cfg(feature = "model")]
     pub fn shared_selection(&self) -> Option<tilo_ui_base::shared_subject::SharedSelection> {
-        crate::shared_selection::selection_of(&*self.widget)
+        tilo_ui_controls::shared_selection::selection_of(&*self.widget)
     }
 
     /// Bring the widget up to date with the document.

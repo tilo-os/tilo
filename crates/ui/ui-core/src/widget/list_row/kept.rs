@@ -2,7 +2,7 @@
 //! drops the old one, and the row it puts in its place picks the mark up where it was.
 
 use super::ListRow;
-use crate::widget::checkbox::CheckMotion;
+use tilo_ui_controls::widget::checkbox::CheckMotion;
 
 /// What a row leaves for the one a rebuild puts in its place.
 pub(super) struct KeptRow {

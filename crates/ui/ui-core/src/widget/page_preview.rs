@@ -128,7 +128,7 @@ impl Widget for PagePreview {
             None,
             &shape,
         );
-        let tone = crate::widget::skeleton_tone(paper);
+        let tone = tilo_ui_controls::widget::skeleton_tone(paper);
         let margin = f64::from(theme.tokens.spacing.s3);
         let line_h = f64::from(theme.tokens.spacing.s1);
         let step = f64::from(theme.tokens.spacing.s3);

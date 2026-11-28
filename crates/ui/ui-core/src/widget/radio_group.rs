@@ -8,9 +8,6 @@ use vello::kurbo::{Affine, Point, Rect};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::widget::checkbox::{BOX_EDGE, LABEL_GAP};
-use crate::widget::{CheckGlyph, CheckMotion, CheckPose, CheckboxFace};
-use crate::{widget::Checkbox, widget::Interaction};
 use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -18,6 +15,11 @@ use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
 use tilo_ui_base::{num::f32_of_f64, num::f64_of_usize};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{widget::ModelPath, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::{
+    widget::CheckGlyph, widget::CheckMotion, widget::CheckPose, widget::CheckboxFace,
+};
+use tilo_ui_controls::{widget::Checkbox, widget::Interaction};
+use tilo_ui_controls::{widget::checkbox::BOX_EDGE, widget::checkbox::LABEL_GAP};
 
 #[path = "radio_group_component.rs"]
 mod component;
@@ -307,7 +309,7 @@ impl RadioGroup {
     /// view asks it to show ([`super::shown`]) on top.
     fn interaction(&self, index: usize) -> Interaction {
         let enabled = self.can_choose(index);
-        super::shown::interaction(Interaction {
+        tilo_ui_controls::widget::shown::interaction(Interaction {
             hovered: enabled && self.hover == Some(index) && self.interaction.supports_hover(),
             pressed: enabled && self.pressed == Some(index),
             focused: self.focused

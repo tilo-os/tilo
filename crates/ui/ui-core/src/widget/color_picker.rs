@@ -2,21 +2,22 @@
 //! it leaves the widget rect (see `wants_pointer_capture`).
 
 use crate::color_compat::ColorCompat;
-use crate::widget::ButtonRole;
 use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextWeight};
+use tilo_ui_controls::widget::ButtonRole;
 #[path = "color_picker_component.rs"]
 mod component;
-use crate::widget::{Button, ButtonFace, ColorSwatch, ColorSwatchFace};
-use crate::widget::{TextInput, TextInputKind};
+use crate::{widget::ColorSwatch, widget::ColorSwatchFace};
 pub use component::ColorPickerProps;
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
+use tilo_ui_controls::{widget::Button, widget::ButtonFace};
+use tilo_ui_controls::{widget::TextInput, widget::TextInputKind};
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke, Vec2};
 use vello::peniko::Color;
@@ -187,7 +188,7 @@ impl ColorPicker {
             last_cursor: Point::ZERO,
             is_focused: false,
             hex_input: TextInput::local()
-                .control_size(crate::widget::ControlSize::Small)
+                .control_size(tilo_ui_controls::widget::ControlSize::Small)
                 .with_kind(TextInputKind::Code)
                 .with_id("color_picker.hex")
                 .with_accessible_name(tilo_ui_base::i18n::widget_format("widget-color-hex", &[])),
@@ -1575,9 +1576,9 @@ fn parse_hex(s: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::dispatch;
     use automerge::AutoCommit;
     use tilo_ui_base::theme::Theme;
+    use tilo_ui_controls::testing::dispatch;
 
     fn picker_at(initial: Color, origin: Point) -> ColorPicker {
         let mut p = ColorPicker::new(initial);
