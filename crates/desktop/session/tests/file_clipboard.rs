@@ -20,6 +20,7 @@ use std::os::fd::AsRawFd as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use runtime_collab::CollabClient;
@@ -47,22 +48,21 @@ const HEIGHT: i32 = 800;
 const BODY: &[u8] = b"the file the person copied";
 /// The session serving the apps it starts on `socket` , holding the fixture's workspace from its
 /// state and showing its shell.
-fn session(socket: &Path, fixture: &Fixture) -> crate::common::held::Hosted {
-    // The app speaks from this test's own process, so the launch the session would have recorded
-    // for it names that process.
-    let launches = std::sync::Arc::new(Launches::default());
-    launches.started_by_daemon(std::process::id(), FILES, WORKSPACE);
+fn session(
+    socket: &Path,
+    fixture: &Fixture,
+    played: &crate::common::played_app::Played,
+) -> crate::common::held::Hosted {
     let mut hosted = crate::common::held::hosted(
-        Options {
+        played.starting(Options {
             collab: false,
             wake: LoopWake::default(),
             app_socket: AppSocket::At(socket.to_path_buf()),
             person: "Ada".to_owned(),
-            launches,
             state: Some(fixture.state.clone()),
             lists: Lists::default(),
             ..Options::default()
-        },
+        }),
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
     );
     hosted
@@ -77,11 +77,11 @@ fn session(socket: &Path, fixture: &Fixture) -> crate::common::held::Hosted {
 
 /// A connection to the session's app wire as Files in the workspace, as the launcher hands an app one:
 /// its writes carry the descriptors of the objects it selected.
-fn connect(socket: &Path) -> CollabClient {
-    let mut stream =
-        std::os::unix::net::UnixStream::connect(socket).expect("the app wire's socket");
-    launcher::services::write_collab_handoff(&mut stream, FILES, WORKSPACE)
-        .expect("the launcher names the app on the connection");
+fn connect(played: &crate::common::played_app::Played) -> CollabClient {
+    let workspace = uuid::Uuid::parse_str(WORKSPACE).expect("a workspace id");
+    let (stream, _identity) = played
+        .open(FILES, workspace)
+        .unwrap_or_else(|why| panic!("the app's connection: {why}"));
     stream
         .set_nonblocking(true)
         .expect("the connection is ready for the runtime");
@@ -122,8 +122,8 @@ struct Files {
 }
 
 impl Files {
-    async fn join(socket: &Path) -> Self {
-        let client = connect(socket);
+    async fn join(played: &crate::common::played_app::Played) -> Self {
+        let client = connect(played);
         let mine = opened(&client, &channel())
             .await
             .expect("the app the session launched joins the workspace's channel");
@@ -411,7 +411,7 @@ enum Note {
 /// Files' own calls: copy the file and paste it into another folder, then cut it and paste it into
 /// a third.
 fn files_calls(
-    socket: &Path,
+    played: &crate::common::played_app::Played,
     folders: &(PathBuf, PathBuf, PathBuf),
     notes: &std::sync::mpsc::Sender<Note>,
     checked: &std::sync::mpsc::Receiver<()>,
@@ -423,7 +423,7 @@ fn files_calls(
         .build()
         .expect("a runtime for the app");
     let proof = runtime.block_on(async {
-        let files = Files::join(socket).await;
+        let files = Files::join(played).await;
         let offer = publish(&files, &source, false).await;
         assert_eq!(offer.count, 1, "the copy holds the one file");
         assert!(!offer.cut, "a copy is not a cut");
@@ -547,19 +547,24 @@ fn files_copies_and_cuts_through_the_session_and_pastes_into_another_folder() {
     let home = crate::common::private_home();
     let socket = home.path().join("collab.sock");
     let fixture = fixture();
-    let mut session = session(&socket, &fixture);
+    let launches = std::sync::Arc::new(Launches::default());
+    let played =
+        crate::common::played_app::Played::new(home.path(), Arc::clone(&launches), &socket);
+    let mut session = session(&socket, &fixture, &played);
     let folders = folders(&fixture);
     std::fs::write(folders.0.join(NAME), BODY).expect("the file the person selects");
+    // Files' process in the workspace, as the person opening it there starts one.
+    played.start(&mut session, FILES, WORKSPACE);
 
     let (notes, received) = std::sync::mpsc::channel();
     let (checked, check) = std::sync::mpsc::channel();
-    let app = std::thread::spawn(move || {
-        files_calls(&socket, &folders, &notes, &check);
+    let proof = std::thread::scope(|scope| {
+        let app = scope.spawn(move || files_calls(&played, &folders, &notes, &check));
+        let proof = until_the_app_is_done(&mut session, &received, &checked);
+        app.join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        proof
     });
-    let proof = until_the_app_is_done(&mut session, &received, &checked);
-    if let Err(panic) = app.join() {
-        std::panic::resume_unwind(panic);
-    }
 
     assert_eq!(
         proof.pasted,

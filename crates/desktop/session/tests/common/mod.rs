@@ -22,6 +22,7 @@ pub mod directory;
 pub mod held;
 pub mod linked;
 pub mod people;
+pub mod played_app;
 pub mod probe;
 pub mod switcher;
 pub mod tree;

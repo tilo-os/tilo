@@ -1,0 +1,425 @@
+//! An app a test plays from its own process: the launch the device's daemon records for it, and
+//! the connections its window joins with.
+//!
+//! The daemon decides every launch before any process exists, and admits an app's connection only
+//! for a launch it recorded under a ticket, from the process it started: a test that speaks as an
+//! app from its own process has no such launch, and its connection is refused.
+//!
+//! So the session starts one. The launcher it starts its apps through is a stand-in that
+//! re-executes this test binary in the mode [`the_child`] names, in place of itself: the process
+//! the session recorded is the process that plays the app. That child waits for the session's
+//! release, connects the app wire and its identity as the launch names them, and hands both
+//! connections back here over a private socket, one pair per window. The test's own host speaks on
+//! them, so the closures that drive the app stay in the test.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    reason = "test fixtures: a failed step is the assertion"
+)]
+
+use std::io::Write as _;
+use std::os::fd::{AsFd as _, OwnedFd};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Mutex;
+
+use tilo_app_host::services::LauncherServices as _;
+use tilo_session::apps::Apps;
+use tilo_session::{AppActions, Launches, Options, Session};
+
+/// The app the child plays, the workspace it was launched in, and where it finds the test it
+/// answers and the sockets it connects: what the stand-in launcher hands the launch.
+const APP: &str = "TILO_PLAYED_APP";
+const WORKSPACE: &str = "TILO_PLAYED_APP_WORKSPACE";
+const CONTROL: &str = "TILO_PLAYED_APP_CONTROL";
+const WIRE: &str = "TILO_PLAYED_APP_WIRE";
+const IDENTITY: &str = "TILO_PLAYED_APP_IDENTITY";
+
+/// The launcher a session starts its apps through, so that each launch of an app is this test
+/// binary playing it, and the connections that come back from it.
+pub struct Played {
+    /// The stand-in launcher, kept for as long as a session may start an app through it.
+    launcher: tilo_test_env::StandIn,
+    /// Where the children announce themselves, and take their orders.
+    control: UnixListener,
+    /// The launches this session records: where a start asks the session's own path.
+    launches: std::sync::Arc<Launches>,
+    /// The children playing an app, each for the app and the workspace it plays.
+    children: Mutex<Vec<Child>>,
+}
+
+/// One playing app: the end of its control connection, and the process it runs as.
+struct Child {
+    app: String,
+    workspace: String,
+    control: UnixStream,
+    pid: u32,
+}
+
+impl Played {
+    /// A test's playing apps, with `wire` the app socket its session serves.
+    ///
+    /// # Panics
+    /// The control socket cannot be bound, which only a directory this account cannot write causes.
+    #[track_caller]
+    pub fn new(root: &Path, launches: std::sync::Arc<Launches>, wire: &Path) -> Self {
+        let control_path = root.join("played-app.sock");
+        let control = UnixListener::bind(&control_path).expect("the control socket");
+        control
+            .set_nonblocking(true)
+            .expect("the control socket is looked at, not waited on");
+        let identity = launcher::services::identity_socket();
+        let exe = std::env::current_exe().expect("this test's program");
+        // The launcher the session starts a package through, whose arguments name the app and the
+        // workspace: the child plays exactly the launch the session recorded for it.
+        let stand_in = tilo_test_env::stand_in(
+            root.join("tilo-launcher"),
+            &format!(
+                "app=''; workspace=''\n\
+                 while [ \"$#\" -gt 1 ]; do\n\
+                 \x20 case \"$1\" in\n\
+                 \x20   --app-id) app=\"$2\" ;;\n\
+                 \x20   --workspace-id) workspace=\"$2\" ;;\n\
+                 \x20 esac\n\
+                 \x20 shift\n\
+                 done\n\
+                 TILO_PLAYED_APP=\"$app\" TILO_PLAYED_APP_WORKSPACE=\"$workspace\" \
+                 TILO_PLAYED_APP_CONTROL='{control}' TILO_PLAYED_APP_WIRE='{wire}' \
+                 TILO_PLAYED_APP_IDENTITY='{identity}' \
+                 exec '{exe}' --exact 'common::played_app::the_child' --nocapture\n",
+                control = control_path.display(),
+                wire = wire.display(),
+                identity = identity.display(),
+                exe = exe.display(),
+            ),
+        )
+        .expect("the stand-in launcher");
+        Self {
+            launcher: stand_in,
+            control,
+            launches,
+            children: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The launcher `Options.apps` and `Options.launch` name, for a test that builds its own apps.
+    #[must_use]
+    pub fn launcher(&self) -> &Path {
+        self.launcher.path()
+    }
+
+    /// `options` with the session starting its apps through this, and recording their launches
+    /// where this asks for them.
+    #[must_use]
+    pub fn starting(&self, options: Options) -> Options {
+        let apps = Rc::new(Apps::with_launcher(
+            tilo_app_launch::SessionEnvironment::from_process(),
+            None,
+            Some(self.launcher.path().to_owned()),
+        ));
+        Options {
+            apps: Some(Rc::clone(&apps) as Rc<dyn AppActions>),
+            launch: Some(apps),
+            launches: std::sync::Arc::clone(&self.launches),
+            ..options
+        }
+    }
+
+    /// Start `app` in `workspace`, with no window, through the session's own launch path: the
+    /// daemon decides it, and records the ticket the child's connections are admitted by. Runs the
+    /// session's frames until the child has connected, and does nothing once it has.
+    ///
+    /// # Panics
+    /// The session refused the launch, or the child never connected.
+    #[track_caller]
+    pub fn start(&self, session: &mut Session, app: &str, workspace: &str) {
+        if self.playing(app, workspace) {
+            return;
+        }
+        let mut started = self
+            .launches
+            .windowless(app, workspace, None, None)
+            .unwrap_or_else(|why| panic!("the session starts {app} in {workspace}: {why}"))
+            .unwrap_or_else(|| panic!("{app} is no package this session starts without a window"));
+        super::wait_for(
+            session,
+            format!("the launch of {app} in {workspace} to connect"),
+            |_| match started.try_recv() {
+                Ok(Err(why)) => panic!("the session did not start {app} in {workspace}: {why}"),
+                Ok(Ok(())) | Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                    self.accepted(app, workspace)
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    panic!("the launch of {app} in {workspace} went unanswered")
+                }
+            },
+        );
+    }
+
+    /// The window of `app` in `workspace`, whose records are of `kind`, joined as the launcher
+    /// hands an app its collaboration connection and its identity: the connection the session
+    /// admits as the launch the daemon recorded. Waits out the workspace's founding membership,
+    /// which reaches the identity service a few turns after the shell shows the workspace, as a
+    /// window started that early would.
+    ///
+    /// # Panics
+    /// The app was not started there, or the window's route is never joined.
+    #[track_caller]
+    pub fn join(
+        &self,
+        app: &str,
+        kind: &str,
+        workspace: uuid::Uuid,
+    ) -> collaboration::CollaborationManager {
+        let deadline = std::time::Instant::now()
+            .checked_add(tilo_test_env::hang_bound())
+            .expect("a test deadline");
+        loop {
+            match self.connect(app, kind, workspace) {
+                Ok(manager) => return manager,
+                Err(why) if waiting(&why) && std::time::Instant::now() < deadline => {
+                    std::thread::park_timeout(std::time::Duration::from_millis(100));
+                }
+                Err(why) => panic!("{why}"),
+            }
+        }
+    }
+
+    /// One connection of `app`'s child, joined: each attempt is the app's own, as a window the
+    /// launcher starts for it would be.
+    fn connect(
+        &self,
+        app: &str,
+        kind: &str,
+        workspace: uuid::Uuid,
+    ) -> Result<collaboration::CollaborationManager, String> {
+        let (wire, identity) = self.open(app, workspace)?;
+        collaboration::CollaborationManager::join_instance(
+            &collab_types::document::ResourceType::new(kind.to_owned()),
+            OwnedFd::from(wire),
+            &OwnedFd::from(identity),
+            collaboration::RouteSpec::app(app.to_owned(), workspace),
+        )
+        .map_err(|error| format!("the app joins: {error:?}"))?
+        .finish_join()
+        .map_err(|error| format!("the app's route is joined: {error:?}"))
+    }
+
+    /// A connection of `app`'s child to the app wire and to its identity, as the launcher hands a
+    /// window both: the app's own, naming the launch the session admitted it by. A test that speaks
+    /// the app's wire itself takes the first and lets the second go.
+    ///
+    /// # Errors
+    /// The app is not playing in `workspace`, or the child refused the connection.
+    pub fn open(
+        &self,
+        app: &str,
+        workspace: uuid::Uuid,
+    ) -> Result<(UnixStream, UnixStream), String> {
+        let mut children = self.children.lock().expect("the playing apps");
+        let child = children
+            .iter_mut()
+            .find(|child| {
+                child.app == app
+                    && uuid::Uuid::parse_str(&child.workspace).is_ok_and(|held| held == workspace)
+            })
+            .ok_or_else(|| format!("{app} is not playing in {workspace}"))?;
+        runtime_portal::message::send(child.control.as_fd(), &[b"connect"], &[])
+            .map_err(|error| format!("the app takes its orders: {error}"))?;
+        let mut buffer = [0u8; 1024];
+        let (read, fds) = runtime_portal::message::receive(child.control.as_fd(), &mut buffer)
+            .map_err(|error| format!("the app answers: {error}"))?
+            .ok_or_else(|| "the app's child ended before it answered".to_owned())?;
+        let [wire, identity] = fds.as_slice() else {
+            return Err(format!(
+                "the app's connection: {}",
+                String::from_utf8_lossy(&buffer[..read])
+            ));
+        };
+        let wire = UnixStream::from(wire.try_clone().map_err(|error| error.to_string())?);
+        let identity = UnixStream::from(identity.try_clone().map_err(|error| error.to_string())?);
+        Ok((wire, identity))
+    }
+
+    /// Whether a child plays `app` in `workspace`.
+    fn playing(&self, app: &str, workspace: &str) -> bool {
+        self.children
+            .lock()
+            .expect("the playing apps")
+            .iter()
+            .any(|child| child.app == app && child.workspace == workspace)
+    }
+
+    /// Take every child that connected since the last look, and answer `app` when one of them plays
+    /// it in `workspace`.
+    fn accepted(&self, app: &str, workspace: &str) -> Option<()> {
+        loop {
+            let (control, _) = match self.control.accept() {
+                Ok(accepted) => accepted,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) => panic!("a played app's connection: {error}"),
+            };
+            control
+                .set_read_timeout(Some(tilo_test_env::hang_bound()))
+                .expect("the child answers at once");
+            let mut buffer = [0u8; 1024];
+            let Some((read, _)) = runtime_portal::message::receive(control.as_fd(), &mut buffer)
+                .ok()
+                .flatten()
+            else {
+                continue;
+            };
+            let said = runtime_portal::message::decode(&buffer[..read]);
+            let [launched, pid, played, held] = said.as_slice() else {
+                continue;
+            };
+            if *launched != b"launched".as_slice() {
+                continue;
+            }
+            let Ok(pid) = String::from_utf8_lossy(pid).parse::<u32>() else {
+                continue;
+            };
+            let child = Child {
+                app: String::from_utf8_lossy(played).into_owned(),
+                workspace: String::from_utf8_lossy(held).into_owned(),
+                control,
+                pid,
+            };
+            let mut children = self.children.lock().expect("the playing apps");
+            if !children
+                .iter()
+                .any(|known| known.app == child.app && known.workspace == child.workspace)
+            {
+                children.push(child);
+            }
+        }
+        self.playing(app, workspace).then_some(())
+    }
+}
+
+impl Drop for Played {
+    fn drop(&mut self) {
+        // The end of its control connection ends each child, as the end of a launch's hold does;
+        // the process it plays is pinned, so a child that ended already is no later process.
+        let children = std::mem::take(&mut *self.children.get_mut().expect("the playing apps"));
+        for child in children {
+            if let Some(pinned) = tilo_app_launch::kept::pidfd(child.pid) {
+                let _ = rustix::process::pidfd_send_signal(&pinned, rustix::process::Signal::TERM);
+            }
+            drop(child.control);
+        }
+    }
+}
+
+/// Whether `why` is the identity service or the workspace's store not yet holding what the window's
+/// join asks for: a window started that early joins again.
+fn waiting(why: &str) -> bool {
+    [
+        "not a member",
+        "not available on this device",
+        "no identity to sign in with",
+    ]
+    .iter()
+    .any(|said| why.contains(said))
+}
+
+/// The app a launch started, played by this test binary: the mode the stand-in launcher runs,
+/// which waits for the session's release, connects the app's wire and its identity as the launch
+/// names them, and hands both back to the test that started it. It is a test so that this binary
+/// can run it; without the launcher's environment it does nothing.
+#[test]
+fn the_child() {
+    let Ok(config) = Config::of_the_launch() else {
+        return;
+    };
+    // The session holds every launch until it recorded it: the app may connect only after the
+    // release, as the launcher's own does.
+    if runtime_portal::launch_hold::wait_on_stdin().is_err() {
+        return;
+    }
+    let pid = std::process::id().to_string();
+    let announced = runtime_portal::message::send(
+        config.control.as_fd(),
+        &[
+            b"launched",
+            pid.as_bytes(),
+            config.app.as_bytes(),
+            config.workspace.as_bytes(),
+        ],
+        &[],
+    );
+    if announced.is_err() {
+        return;
+    }
+    let mut buffer = [0u8; 1024];
+    // The test says when to join: a connection closes only when the test that played the app is
+    // gone, so nothing polls and nothing waits for a time.
+    while let Ok(Some((read, _))) =
+        runtime_portal::message::receive(config.control.as_fd(), &mut buffer)
+    {
+        if runtime_portal::message::decode(&buffer[..read]) != [b"connect".as_slice()] {
+            continue;
+        }
+        match config.connect() {
+            Ok((wire, identity)) => {
+                let sent = runtime_portal::message::send(
+                    config.control.as_fd(),
+                    &[b"connected"],
+                    &[wire.as_fd(), identity.as_fd()],
+                );
+                if sent.is_err() {
+                    return;
+                }
+                // The test holds these from here: this process keeps playing the app, so the
+                // launch it belongs to runs, and has no connection of its own.
+                drop((wire, identity));
+            }
+            Err(error) => {
+                let _ = runtime_portal::message::send(
+                    config.control.as_fd(),
+                    &[b"refused", error.to_string().as_bytes()],
+                    &[],
+                );
+            }
+        }
+    }
+}
+
+/// What the launcher handed the child.
+struct Config {
+    app: String,
+    workspace: String,
+    control: UnixStream,
+    wire: PathBuf,
+    identity: PathBuf,
+}
+
+impl Config {
+    /// The launch's own words, when this run is such a launch.
+    fn of_the_launch() -> Result<Self, std::env::VarError> {
+        Ok(Self {
+            app: std::env::var(APP)?,
+            workspace: std::env::var(WORKSPACE)?,
+            control: UnixStream::connect(std::env::var(CONTROL)?)
+                .map_err(|_| std::env::VarError::NotPresent)?,
+            wire: PathBuf::from(std::env::var(WIRE)?),
+            identity: PathBuf::from(std::env::var(IDENTITY)?),
+        })
+    }
+
+    /// One connection of the app, as the launcher hands it to a window: the app's wire, with its
+    /// handoff naming the launch, and its identity, with the handshake naming the same.
+    fn connect(&self) -> std::io::Result<(UnixStream, UnixStream)> {
+        let mut wire = UnixStream::connect(&self.wire)?;
+        launcher::services::write_collab_handoff(&mut wire, &self.app, &self.workspace)?;
+        wire.flush()?;
+        let mut identity = UnixStream::connect(&self.identity)?;
+        launcher::services::write_identity_handshake(&mut identity, &self.app, &self.workspace)?;
+        identity.flush()?;
+        Ok((wire, identity))
+    }
+}

@@ -89,40 +89,13 @@ fn notes_bundle() -> Bundle {
     Bundle::read(&notes.payload_root).expect("Notes' payload")
 }
 
-/// Join Notes' route as the launcher hands a window its collaboration connection and identity: a
-/// manager joined as that window of the app in the workspace.
-fn join(
-    socket: &std::path::Path,
-    workspace: &str,
-    workspace_id: uuid::Uuid,
-    kind: &str,
-) -> Result<collaboration::CollaborationManager, String> {
-    let mut app_wire =
-        std::os::unix::net::UnixStream::connect(socket).map_err(|error| error.to_string())?;
-    launcher::services::write_collab_handoff(&mut app_wire, NOTES, workspace)
-        .map_err(|error| error.to_string())?;
-    let mut identity =
-        std::os::unix::net::UnixStream::connect(launcher::services::identity_socket())
-            .map_err(|error| error.to_string())?;
-    launcher::services::write_identity_handshake(&mut identity, NOTES, workspace)
-        .map_err(|error| error.to_string())?;
-    collaboration::CollaborationManager::join_instance(
-        &collab_types::document::ResourceType::new(kind.to_owned()),
-        std::os::fd::OwnedFd::from(app_wire),
-        &std::os::fd::OwnedFd::from(identity),
-        collaboration::RouteSpec::app(NOTES.to_owned(), workspace_id),
-    )
-    .map_err(|error| format!("the window joins: {error:?}"))?
-    .finish_join()
-    .map_err(|error| format!("the window's route is joined: {error:?}"))
-}
-
 /// A session as a computer starts one: the shell of a device daemon of its own
 /// ([`crate::common::on_its_daemon`]), which holds the person's own workspace and the keys its
 /// records are sealed with; that workspace; and the person, as the app's window names them.
 fn session(
     root: &std::path::Path,
     launches: Arc<tilo_session::Launches>,
+    played: &crate::common::played_app::Played,
 ) -> (Session, String, String) {
     let person = std::cell::RefCell::new(String::new());
     let mut session = crate::common::on_its_daemon_with(
@@ -133,7 +106,7 @@ fn session(
         )],
         |device| {
             person.replace(device.person.clone());
-            Options {
+            played.starting(Options {
                 collab: true,
                 state: Some(root.join("state")),
                 // The development apps' records, kept where the daemon serves them: what the
@@ -146,7 +119,7 @@ fn session(
                 api_socket: Some(root.join("api.sock")),
                 launches,
                 ..Options::default()
-            }
+            })
         },
     );
     // The shell shows its workspace, and the session's sockets and services are up with it.
@@ -183,7 +156,13 @@ fn an_idle_notes_window_in_a_workspace_this_device_holds_wakes_nothing() {
             // app's records from the package it reads there.
             crate::common::app_store();
             let launches = Arc::new(tilo_session::Launches::default());
-            let (mut session, workspace, person) = session(root.path(), Arc::clone(&launches));
+            let played = crate::common::played_app::Played::new(
+                root.path(),
+                Arc::clone(&launches),
+                &root.path().join("app_wire.sock"),
+            );
+            let (mut session, workspace, person) =
+                session(root.path(), Arc::clone(&launches), &played);
             // The notebook a person reads: the notes their seed wrote, and a note whose body says
             // its sections, which they import themselves through the app's own action. The window
             // shows the tree of notes and the outline of the one open beside them.
@@ -210,7 +189,6 @@ fn an_idle_notes_window_in_a_workspace_this_device_holds_wakes_nothing() {
                 imported.completed().is_some(),
                 "the note is in the workspace before its window opens"
             );
-            let socket = root.path().join("app_wire.sock");
             let workspace_id = uuid::Uuid::parse_str(&workspace).expect("a workspace id");
             let kind = format!("tl.{NOTES}.Notebook");
             // The package and the app data store are read here, on the thread that holds the
@@ -221,7 +199,8 @@ fn an_idle_notes_window_in_a_workspace_this_device_holds_wakes_nothing() {
             let app_stop = Arc::clone(&stop);
             let stage = Arc::new(std::sync::Mutex::new("not started".to_owned()));
             let app_stage = Arc::clone(&stage);
-            launches.started_by_daemon(std::process::id(), NOTES, &workspace);
+            // The app's process in that workspace, as the person opening its window starts one.
+            played.start(&mut session, NOTES, &workspace);
             std::thread::scope(|scope| {
                 // The app's thread ends with `stop`, which this lets go of even when an assertion
                 // below fails: a failed test reports instead of waiting on an app nobody stops.
@@ -241,32 +220,9 @@ fn an_idle_notes_window_in_a_workspace_this_device_holds_wakes_nothing() {
                     wakes
                         .bind(move |_| woken())
                         .expect("the app's wake scope binds");
-                    let until = tilo_test_env::hang_deadline();
-                    let mut last = String::new();
-                    let manager = loop {
-                        let joined = {
-                            let _in_scope = wakes.enter();
-                            join(&socket, &workspace, workspace_id, &kind)
-                        };
-                        match joined {
-                            Ok(manager) => break manager,
-                            Err(why)
-                                if Instant::now() < until
-                                    && (why.contains("not a member")
-                                        || why.contains("not available on this device")
-                                        || why.contains("no identity to sign in with")) =>
-                            {
-                                if why != last {
-                                    eprintln!("the window's join is refused for now: {why}");
-                                    last = why;
-                                }
-                                std::thread::park_timeout(Duration::from_millis(250));
-                            }
-                            Err(why) => {
-                                at(&app_stage, &format!("the window's join is refused: {why}"));
-                                panic!("{why}");
-                            }
-                        }
+                    let manager = {
+                        let _in_scope = wakes.enter();
+                        played.join(NOTES, &kind, workspace_id)
                     };
                     at(&app_stage, "the window joined");
                     let connection =

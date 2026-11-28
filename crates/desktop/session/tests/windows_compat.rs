@@ -774,7 +774,7 @@ fn the_windows_apps_manager_starts_a_program_on_the_session_display() {
     fs::write(dir.join("workspace"), &workspace).unwrap();
     fs::write(dir.join("entry"), &entry).unwrap();
     let mut manager = start_manager(&dir);
-    launches.started_by_daemon(manager.id(), MANAGER, &workspace);
+    launches.started(manager.id(), MANAGER, &workspace, true);
     let mut seen = false;
     let answers = crate::common::wait_for(&mut session, "the manager's answers", |session| {
         if crate::common::window::window_of(session.compositor(), PROGRAM_WINDOW).is_some() && !seen
@@ -1007,7 +1007,7 @@ impl KeptDesktop {
             .spawn_locked()
             .expect("the manager's launcher starts");
         self.launches
-            .started_by_daemon(manager.id(), MANAGER, &self.workspace);
+            .started(manager.id(), MANAGER, &self.workspace, true);
         let answers = crate::common::wait_for(&mut self.session, "the manager's answers", |_| {
             fs::read_to_string(dir.join("answers")).ok()
         });
@@ -2599,7 +2599,7 @@ fn an_installer_approved_for_a_private_capsule_lists_what_it_installed() {
         .env(STEPS_DIR, &dir)
         .spawn_locked()
         .expect("the manager's launcher starts");
-    launches.started_by_daemon(manager.id(), MANAGER, &workspace);
+    launches.started(manager.id(), MANAGER, &workspace, true);
     let answers = crate::common::wait_for(&mut session, "the manager's answers", |_| {
         fs::read_to_string(dir.join("answers")).ok()
     });

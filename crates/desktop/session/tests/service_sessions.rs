@@ -133,22 +133,21 @@ fn private_socket() -> (tempfile::TempDir, PathBuf) {
 
 /// The session serving `app` on `socket` , holding the fixture's workspace from its state and
 /// showing its shell.
-fn session(socket: &Path, fixture: &Fixture, app: &str) -> crate::common::held::Hosted {
-    // The app speaks from this test's own process, so the launch the session would have recorded
-    // for it names that process.
-    let launches = Arc::new(Launches::default());
-    launches.started_by_daemon(std::process::id(), app, WORKSPACE);
+fn session(
+    socket: &Path,
+    fixture: &Fixture,
+    played: &crate::common::played_app::Played,
+) -> crate::common::held::Hosted {
     let mut hosted = crate::common::held::hosted(
-        Options {
+        played.starting(Options {
             collab: true,
             wake: LoopWake::default(),
             app_socket: AppSocket::At(socket.to_path_buf()),
             person: "Ada".to_owned(),
-            launches,
             state: Some(fixture.state.clone()),
             lists: Lists::default(),
             ..Options::default()
-        },
+        }),
         &[tilo_compositor::OutputConfig::new("HEADLESS-1", 1280, 800)],
     );
     hosted.session.handle().replace_tree(shell(&fixture.keys));
@@ -167,11 +166,11 @@ fn channel(app: &str) -> String {
 }
 
 /// A connection to the session's app wire as `app` in the workspace, as the launcher hands an app one.
-fn connect(socket: &Path, app: &str) -> CollabClient {
-    let mut stream =
-        std::os::unix::net::UnixStream::connect(socket).expect("the app wire's socket");
-    launcher::services::write_collab_handoff(&mut stream, app, WORKSPACE)
-        .expect("the launcher names the app on the connection");
+fn connect(played: &crate::common::played_app::Played, app: &str) -> CollabClient {
+    let workspace = uuid::Uuid::parse_str(WORKSPACE).expect("a workspace id");
+    let (stream, _identity) = played
+        .open(app, workspace)
+        .unwrap_or_else(|why| panic!("the app's connection: {why}"));
     stream
         .set_nonblocking(true)
         .expect("the connection is ready for the runtime");
@@ -195,7 +194,7 @@ fn until_the_app_is_done<T>(session: &mut Session, seen: &std::sync::mpsc::Recei
 
 /// `app`'s own calls on a connection admitted as `app`.
 fn app_asks(
-    socket: &Path,
+    played: &crate::common::played_app::Played,
     app: &str,
     commands: Vec<Command>,
     seen: &std::sync::mpsc::Sender<Vec<Result<Reply, String>>>,
@@ -205,7 +204,7 @@ fn app_asks(
         .build()
         .expect("a runtime for the app");
     runtime.block_on(async {
-        let client = connect(socket, app);
+        let client = connect(played, app);
         let handle = opened(&client, &channel(app))
             .await
             .expect("the app the session launched joins its workspace's channel");
@@ -229,14 +228,21 @@ fn asked_of_the_session(
     app: &'static str,
     commands: Vec<Command>,
 ) -> Vec<Result<Reply, String>> {
-    let (_root, socket) = private_socket();
-    let mut session = session(&socket, fixture, app);
+    let (root, socket) = private_socket();
+    let launches = std::sync::Arc::new(Launches::default());
+    let played =
+        crate::common::played_app::Played::new(root.path(), Arc::clone(&launches), &socket);
+    let mut session = session(&socket, fixture, &played);
+    // The app's process in the workspace, as the session starts one for a page it works.
+    played.start(&mut session, app, WORKSPACE);
 
     let (seen, received) = std::sync::mpsc::channel();
-    let asking = std::thread::spawn(move || app_asks(&socket, app, commands, &seen));
-    let replies = until_the_app_is_done(&mut session, &received);
-    asking.join().expect("the app's thread");
-    replies
+    std::thread::scope(|scope| {
+        let asking = scope.spawn(|| app_asks(&played, app, commands, &seen));
+        let replies = until_the_app_is_done(&mut session, &received);
+        asking.join().expect("the app's thread");
+        replies
+    })
 }
 
 /// A vault item's reference, made up.

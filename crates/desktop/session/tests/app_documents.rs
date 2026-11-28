@@ -130,7 +130,11 @@ fn install_on_device(store: &std::path::Path, app: &str, kind: &str) {
 /// apps its person installed there. Answers the session once the shell shows the workspace it
 /// holds, that workspace, and the person's own link to their daemon: the link an install in a
 /// workspace goes over.
-fn session(root: &std::path::Path, launches: Arc<Launches>) -> (Session, String, DaemonShell) {
+fn session(
+    root: &std::path::Path,
+    launches: Arc<Launches>,
+    played: &crate::common::played_app::Played,
+) -> (Session, String, DaemonShell) {
     let link = RefCell::new(None);
     let mut session = crate::common::on_its_daemon_with(
         &[OutputConfig::new(
@@ -150,7 +154,7 @@ fn session(root: &std::path::Path, launches: Arc<Launches>) -> (Session, String,
                     .link_person(tilo_test_env::hang_bound())
                     .expect("the daemon makes the person's link"),
             ));
-            Options {
+            played.starting(Options {
                 collab: true,
                 state: Some(root.join("state")),
                 asks: Some(tilo_service::asks::channel()),
@@ -158,7 +162,7 @@ fn session(root: &std::path::Path, launches: Arc<Launches>) -> (Session, String,
                 mcp_server: Some(root.join("agent.sock")),
                 launches,
                 ..Options::default()
-            }
+            })
         },
     );
     let workspace = wait_for(
@@ -245,58 +249,6 @@ fn front_workspace(session: &mut Session) -> Option<String> {
     })
 }
 
-/// A process of `app`, whose records are of `kind`, in `workspace`, connected as the launcher
-/// connects one: its collaboration connection and its identity handed over on the session's app
-/// wire, its route joined. The session admits it as the launch it records for this test's process.
-fn connect(
-    socket: &std::path::Path,
-    launches: &std::sync::Arc<Launches>,
-    (app, kind): (&str, &str),
-    workspace: &str,
-) -> collaboration::CollaborationManager {
-    launches.started_by_daemon(std::process::id(), app, workspace);
-    let workspace_id = uuid::Uuid::parse_str(workspace).expect("a workspace id");
-    let join = || -> Result<collaboration::CollaborationManager, String> {
-        let mut app_wire =
-            std::os::unix::net::UnixStream::connect(socket).map_err(|e| e.to_string())?;
-        launcher::services::write_collab_handoff(&mut app_wire, app, workspace)
-            .map_err(|e| e.to_string())?;
-        let mut identity =
-            std::os::unix::net::UnixStream::connect(launcher::services::identity_socket())
-                .map_err(|e| e.to_string())?;
-        launcher::services::write_identity_handshake(&mut identity, app, workspace)
-            .map_err(|e| e.to_string())?;
-        collaboration::CollaborationManager::join_instance(
-            &collab_types::document::ResourceType::new(kind),
-            std::os::fd::OwnedFd::from(app_wire),
-            &std::os::fd::OwnedFd::from(identity),
-            collaboration::RouteSpec::app(app.to_owned(), workspace_id),
-        )
-        .map_err(|error| format!("the app joins: {error:?}"))?
-        .finish_join()
-        .map_err(|error| format!("the app's route is joined: {error:?}"))
-    };
-    // A workspace, and its founding membership, reach the identity service a few turns after the
-    // shell shows the workspace, and the daemon's holder takes the workspace a moment after it
-    // starts: until then a join is refused, as an app started that early would be, and it joins
-    // again.
-    let deadline = std::time::Instant::now() + tilo_test_env::hang_bound();
-    loop {
-        match join() {
-            Ok(manager) => return manager,
-            Err(why)
-                if (why.contains("not a member")
-                    || why.contains("not available on this device")
-                    || why.contains("no identity to sign in with"))
-                    && std::time::Instant::now() < deadline =>
-            {
-                std::thread::park_timeout(std::time::Duration::from_millis(100));
-            }
-            Err(why) => panic!("{why}"),
-        }
-    }
-}
-
 /// A process's port onto its workspace: the store over its connection, held while the connection
 /// lives, so the process ends when the last store holding it is dropped.
 struct Process {
@@ -366,22 +318,24 @@ impl DocumentPort for Process {
 /// A process of `app` started in `workspace` ([`connect`]), as the port its records are read and
 /// written through.
 fn started(
-    socket: &std::path::Path,
-    launches: &std::sync::Arc<Launches>,
+    played: &crate::common::played_app::Played,
     app: (&str, &str),
     workspace: &str,
 ) -> Rc<dyn DocumentPort> {
-    Rc::new(process(socket, launches, app, workspace))
+    Rc::new(process(played, app, workspace))
 }
 
 /// [`started`], as the process itself.
 fn process(
-    socket: &std::path::Path,
-    launches: &std::sync::Arc<Launches>,
+    played: &crate::common::played_app::Played,
     app: (&str, &str),
     workspace: &str,
 ) -> Process {
-    let connection = connect(socket, launches, app, workspace);
+    let connection = played.join(
+        app.0,
+        app.1,
+        uuid::Uuid::parse_str(workspace).expect("a workspace id"),
+    );
     let port = ConnectionDocuments::connected()
         .expect("a joined process has a connection to send its records on");
     let process = Process {
@@ -416,14 +370,13 @@ fn process(
 /// as it was written. How long the service on this device takes to answer is printed: what the
 /// port's first wait is measured against.
 fn a_record_the_service_answers_late_opens_without_waiting(
-    socket: &std::path::Path,
-    launches: &std::sync::Arc<Launches>,
+    played: &crate::common::played_app::Played,
     (app, kind): (&str, &str),
     workspace: &str,
 ) {
     let note = DocumentCheckout::new(DocumentId::minted(), ResourceType::new("note"));
     {
-        let mut owners = ResourceOwners::writing(started(socket, launches, (app, kind), workspace));
+        let mut owners = ResourceOwners::writing(started(played, (app, kind), workspace));
         let store = owners.open(app, workspace).expect("the store opens");
         store.create_resource(&note).expect("the record is made");
         store.with(&note.id, |doc| {
@@ -441,7 +394,7 @@ fn a_record_the_service_answers_late_opens_without_waiting(
         store.flush().expect("the workspace took the record");
     }
 
-    let process = process(socket, launches, (app, kind), workspace);
+    let process = process(played, (app, kind), workspace);
     let mut answers: Vec<std::time::Duration> = (0..40)
         .map(|_| {
             let command = serde_json::to_vec(&collab_types::store::wire::Command::RecordChanges {
@@ -513,12 +466,18 @@ fn an_apps_records_are_kept_by_the_workspace_service_over_its_connection() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let launches = Arc::new(Launches::default());
+    let played = crate::common::played_app::Played::new(
+        root.path(),
+        Arc::clone(&launches),
+        &root.path().join("app_wire.sock"),
+    );
     // The app's surface, before the device starts: what the store declares the kind its records
     // are of by, and the hash its installed version names.
     let surface = register_app();
-    let (mut session, first, shell) = session(root.path(), Arc::clone(&launches));
-    let socket = root.path().join("app_wire.sock");
+    let (mut session, first, shell) = session(root.path(), Arc::clone(&launches), &played);
     let kind = KIND;
+    // The app's process in the first workspace, as the person opening it there starts one.
+    played.start(&mut session, APP, &first);
     // The person installs the app in the workspace they show, through the workspace's own install
     // action: the grant that lets the app keep its records there.
     install_in_workspace(&mut session, &shell, &first, APP, &surface);
@@ -531,22 +490,18 @@ fn an_apps_records_are_kept_by_the_workspace_service_over_its_connection() {
     let (stopped, stop) = mpsc::channel::<()>();
     std::thread::scope(|scope| {
         // The app's thread owns its ends of the channels; the rest it borrows.
-        let (socket, launches, kind, first) = (&socket, &launches, &kind, &first);
+        let (played, kind, first) = (&played, &kind, &first);
         let app = scope.spawn(move || {
-            let mut start = |workspace: &str| started(socket, launches, (APP, kind), workspace);
+            let mut start = |workspace: &str| started(played, (APP, kind), workspace);
             drop(start(first));
             joined.send(()).expect("the test waits");
             let second = second.recv().expect("the second workspace");
             conformance::run(&mut start, APP, [first, &second]);
-            a_record_the_service_answers_late_opens_without_waiting(
-                socket,
-                launches,
-                (APP, kind),
-                first,
-            );
+            a_record_the_service_answers_late_opens_without_waiting(played, (APP, kind), first);
 
             // A workspace this device is not in refuses the app's record, and the app says so
-            // rather than claiming it kept.
+            // rather than claiming it kept: an app runs only where it was launched, so this is
+            // its own port asking for a workspace no launch of it is in.
             let stranger = uuid::Uuid::new_v4().to_string();
             let port = start(first);
             let note = DocumentCheckout::new(DocumentId::minted(), ResourceType::new("note"));
@@ -630,6 +585,8 @@ fn an_apps_records_are_kept_by_the_workspace_service_over_its_connection() {
             // The app is installed in the second workspace too, as it is in the first: the
             // workspace keeps its records only where its person installed it.
             install_in_workspace(&mut session, &shell, &second, APP, &surface);
+            // The app's process in the second workspace too, as opening the app there starts one.
+            played.start(&mut session, APP, &second);
             made.send(second).expect("the app waits for it");
             assert!(
                 reached(&mut session, |_| held.try_recv().is_ok()

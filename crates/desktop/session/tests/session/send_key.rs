@@ -36,7 +36,7 @@ fn session_with_a_window() -> (
         .arg("120")
         .spawn_locked()
         .expect("a launched app's process");
-    launches.started_by_daemon(app_process.id(), APP, "private");
+    launches.started(app_process.id(), APP, "private", false);
     let client = mapped(&mut session, APP);
     let mut window = Window::open(&launches, APP, app_process.id());
     window.hello();
@@ -326,7 +326,7 @@ fn session_with_two_windows_of_one_app() -> (
             .arg("120")
             .spawn_locked()
             .expect("a launched app's process");
-        launches.started_by_daemon(process.id(), APP, "private");
+        launches.started(process.id(), APP, "private", false);
         clients.push(mapped(&mut session, APP));
         // The second window of the app maps after the first: wait for it before naming its tab.
         for _ in 0..500 {

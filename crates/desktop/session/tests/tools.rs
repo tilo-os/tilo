@@ -284,7 +284,7 @@ fn window(id: u64, app: &str) -> Window {
 /// The pid the tools service reads a request's app from: this test's own process, recorded as the
 /// launch of `app` in `workspace` , as the session records an app it started.
 fn launch_as(launches: &std::sync::Arc<Launches>, app: &str, workspace: &str) {
-    launches.started_by_daemon(std::process::id(), app, workspace);
+    launches.started(std::process::id(), app, workspace, false);
 }
 
 tilo_test_env::scenario! {

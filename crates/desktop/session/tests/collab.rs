@@ -16,6 +16,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use collab_types::presence::{Payload, Presence};
@@ -1166,7 +1167,7 @@ fn notes_route() -> String {
 /// The app of the Notes window: it joins the workspace's route, and says whom each follow event
 /// names once it is on it.
 fn the_notes_app(
-    socket: &Path,
+    played: &crate::common::played_app::Played,
     joined: std::sync::mpsc::Sender<()>,
     told: std::sync::mpsc::Sender<Option<tilo_actions::MemberId>>,
 ) {
@@ -1175,10 +1176,10 @@ fn the_notes_app(
         .build()
         .expect("a runtime for the app");
     runtime.block_on(async {
-        let mut stream =
-            std::os::unix::net::UnixStream::connect(socket).expect("the app wire's socket");
-        launcher::services::write_collab_handoff(&mut stream, "so.tilo.notes", WORKSPACE)
-            .expect("the launcher names the app on the connection");
+        let workspace = uuid::Uuid::parse_str(WORKSPACE).expect("a workspace id");
+        let (stream, _identity) = played
+            .open("so.tilo.notes", workspace)
+            .unwrap_or_else(|why| panic!("the app's connection: {why}"));
         stream
             .set_nonblocking(true)
             .expect("the connection is ready for the runtime");
@@ -1213,20 +1214,16 @@ fn app_session(
     held: &crate::common::held::Fixture,
     sync: &Rc<Client>,
     tree: Layout,
+    played: &crate::common::played_app::Played,
 ) -> crate::common::held::Hosted {
-    // The app speaks from this test's own process, so the launch the session would have recorded
-    // for it names that process.
-    let launches = std::sync::Arc::new(Launches::default());
-    launches.started_by_daemon(std::process::id(), "so.tilo.notes", WORKSPACE);
     let mut hosted = crate::common::held::hosted(
-        Options {
+        played.starting(Options {
             sync: Some(Rc::clone(sync)),
             app_socket: AppSocket::At(socket.to_path_buf()),
-            launches,
             lists: Lists::default(),
             state: Some(held.state.clone()),
             ..Options::default()
-        },
+        }),
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
     );
     hosted.session.handle().replace_tree(tree);
@@ -1249,50 +1246,57 @@ fn following_someone_tells_the_window_app_whose_view_is_theirs() {
         ..OwnPresence::default()
     };
     let sync = Rc::new(Client::untethered(device(0xf0), own));
-    let mut session = app_session(&socket, &held, &sync, shell_of_two());
+    let launches = std::sync::Arc::new(Launches::default());
+    let played =
+        crate::common::played_app::Played::new(home.path(), Arc::clone(&launches), &socket);
+    let mut session = app_session(&socket, &held, &sync, shell_of_two(), &played);
+    // The app of the Notes window, running in the workspace, as its window starts it.
+    played.start(&mut session, "so.tilo.notes", WORKSPACE);
 
-    // The app of the Notes window is on the workspace's route.
     let (joined, app_joined) = std::sync::mpsc::channel();
     let (told, hears) = std::sync::mpsc::channel();
-    let app = std::thread::spawn(move || the_notes_app(&socket, joined, told));
-    until(&mut session, "the app joins the workspace's route", |_| {
-        app_joined.try_recv().is_ok()
+    std::thread::scope(|scope| {
+        let app = scope.spawn(|| the_notes_app(&played, joined, told));
+        // The app of the Notes window is on the workspace's route.
+        until(&mut session, "the app joins the workspace's route", |_| {
+            app_joined.try_recv().is_ok()
+        });
+
+        // Ada is here, and her page says she works in Notes.
+        sync.hear(hello(0xaa, "Framework 16"));
+        arrived_as(&sync, 0xaa, "Ada");
+        page_working_in(&sync, 0xaa, "so.tilo.notes");
+        for _ in 0..4 {
+            session.step(Duration::from_millis(1)).expect("step");
+        }
+
+        // This device follows her: the app hears whose view the person at this device follows.
+        let mut own = sync.own();
+        own.following = Some(device(0xaa).to_string());
+        sync.set_own(own);
+        let followed = wait_for(
+            &mut session,
+            "the app hears whom the person follows",
+            |_| hears.try_recv().ok(),
+        );
+        assert_eq!(
+            followed,
+            tilo_actions::MemberId::parsed_person(&person(0xaa)),
+            "the app is told the member the person follows, not the device"
+        );
+
+        // The person stops following: the app hears that following ended.
+        let mut own = sync.own();
+        own.following = None;
+        sync.set_own(own);
+        let ended = wait_for(&mut session, "the app hears following end", |_| {
+            hears.try_recv().ok()
+        });
+        assert_eq!(ended, None, "the app is told nobody is followed");
+
+        drop(session);
+        app.join().expect("the app's thread");
     });
-
-    // Ada is here, and her page says she works in Notes.
-    sync.hear(hello(0xaa, "Framework 16"));
-    arrived_as(&sync, 0xaa, "Ada");
-    page_working_in(&sync, 0xaa, "so.tilo.notes");
-    for _ in 0..4 {
-        session.step(Duration::from_millis(1)).expect("step");
-    }
-
-    // This device follows her: the app hears whose view the person at this device follows.
-    let mut own = sync.own();
-    own.following = Some(device(0xaa).to_string());
-    sync.set_own(own);
-    let followed = wait_for(
-        &mut session,
-        "the app hears whom the person follows",
-        |_| hears.try_recv().ok(),
-    );
-    assert_eq!(
-        followed,
-        tilo_actions::MemberId::parsed_person(&person(0xaa)),
-        "the app is told the member the person follows, not the device"
-    );
-
-    // The person stops following: the app hears that following ended.
-    let mut own = sync.own();
-    own.following = None;
-    sync.set_own(own);
-    let ended = wait_for(&mut session, "the app hears following end", |_| {
-        hears.try_recv().ok()
-    });
-    assert_eq!(ended, None, "the app is told nobody is followed");
-
-    drop(session);
-    app.join().expect("the app's thread");
 }
 
 /// `device`'s page says where its windows stand: `windows` on a screen `size` big, each window

@@ -124,7 +124,7 @@ fn serving(
     // for them name that process.
     let launches = std::sync::Arc::new(Launches::default());
     for app in apps {
-        launches.started_by_daemon(std::process::id(), app, WORKSPACE);
+        launches.started(std::process::id(), app, WORKSPACE, true);
     }
     let mut session = crate::common::headless(Options {
         collab: false,

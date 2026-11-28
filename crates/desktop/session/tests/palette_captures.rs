@@ -44,11 +44,11 @@ const WIDTH: i32 = 1280;
 const HEIGHT: i32 = 800;
 
 /// A connection to the session's app wire as `app` in the workspace, as the launcher hands an app one.
-fn connect(socket: &Path) -> CollabClient {
-    let mut stream =
-        std::os::unix::net::UnixStream::connect(socket).expect("the app wire's socket");
-    launcher::services::write_collab_handoff(&mut stream, TASKS, WORKSPACE)
-        .expect("the launcher names the app on the connection");
+fn connect(played: &crate::common::played_app::Played) -> CollabClient {
+    let workspace = uuid::Uuid::parse_str(WORKSPACE).expect("a workspace id");
+    let (stream, _identity) = played
+        .open(TASKS, workspace)
+        .unwrap_or_else(|why| panic!("the app's connection: {why}"));
     stream
         .set_nonblocking(true)
         .expect("the connection is ready for the runtime");
@@ -67,14 +67,16 @@ fn channel() -> String {
 /// The session serving the apps it starts on `socket` , holding the fixture's workspace from its
 /// state and showing its shell: the session an installed session is, with the apps it launches
 /// started through.
-fn session(socket: &Path, fixture: &Fixture) -> (crate::common::held::Hosted, Rc<Apps>) {
-    // The app speaks from this test's own process, so the launch the session would have recorded
-    // for it names that process: what the broker admits the connection by.
-    let launches = Arc::new(Launches::default());
-    launches.started_by_daemon(std::process::id(), TASKS, WORKSPACE);
-    let apps = Rc::new(Apps::new(
+fn session(
+    socket: &Path,
+    fixture: &Fixture,
+    played: &crate::common::played_app::Played,
+    launches: Arc<Launches>,
+) -> (crate::common::held::Hosted, Rc<Apps>) {
+    let apps = Rc::new(Apps::with_launcher(
         tilo_app_launch::SessionEnvironment::from_process(),
         None,
+        Some(played.launcher().to_owned()),
     ));
     let mut hosted = crate::common::held::hosted(
         Options {
@@ -128,13 +130,13 @@ fn surface() -> Vec<runtime_collab::ExportedAction> {
 
 /// The app's side: join the workspace as Tasks, publish its capture, and hand back the first
 /// invocation the session addresses to it.
-fn tasks(socket: &Path, seen: &std::sync::mpsc::Sender<Invocation>) {
+fn tasks(played: &crate::common::played_app::Played, seen: &std::sync::mpsc::Sender<Invocation>) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime for the app");
     runtime.block_on(async {
-        let client = connect(socket);
+        let client = connect(played);
         let mine = opened(&client, &channel())
             .await
             .expect("the app the session launched joins the workspace's channel");
@@ -187,46 +189,52 @@ fn a_line_typed_into_the_palette_runs_an_app_s_capture_with_no_window_open() {
     let home = crate::common::private_home();
     let socket = home.path().join("collab.sock");
     let fixture = fixture();
-    let (mut session, apps) = session(&socket, &fixture);
+    let launches = Arc::new(Launches::default());
+    let played =
+        crate::common::played_app::Played::new(home.path(), Arc::clone(&launches), &socket);
+    let (mut session, apps) = session(&socket, &fixture, &played, Arc::clone(&launches));
+    // Tasks' process in the workspace, as the palette starts one for the capture it runs.
+    played.start(&mut session, TASKS, WORKSPACE);
     let (seen, delivered) = std::sync::mpsc::channel();
-    let app = std::thread::spawn(move || {
-        tasks(&socket, &seen);
-    });
-    // Tasks is up and has published its capture: the session's action host lists what the app
-    // offers, read from the broker the app published on.
-    crate::common::wait_for(&mut session, "Tasks publishes its capture", |_| {
-        apps.published(WORKSPACE)
-            .iter()
-            .any(|published| published.app == TASKS)
-            .then_some(())
-    });
-
-    invoke(
-        &mut session,
-        SHELL_RESOURCE,
-        "search",
-        serde_json::json!({ "query": LINE }),
-    );
-    let capture =
-        crate::common::wait_for(&mut session, "the capture answers the line", |session| {
-            rows(session)
-                .into_iter()
-                .find(|row| row.kind == SEARCH_ROW_KIND && row.label == "New task")
+    let run = std::thread::scope(|scope| {
+        let app = scope.spawn(|| tasks(&played, &seen));
+        // Tasks is up and has published its capture: the session's action host lists what the app
+        // offers, read from the broker the app published on.
+        crate::common::wait_for(&mut session, "Tasks publishes its capture", |_| {
+            apps.published(WORKSPACE)
+                .iter()
+                .any(|published| published.app == TASKS)
+                .then_some(())
         });
-    invoke(
-        &mut session,
-        capture.id.as_str(),
-        "choose-search-row",
-        serde_json::json!({}),
-    );
 
-    // The session hands the app exactly the line the person wrote.
-    let run = crate::common::wait_for(&mut session, "the capture reaches Tasks", |_| {
-        delivered.try_recv().ok()
+        invoke(
+            &mut session,
+            SHELL_RESOURCE,
+            "search",
+            serde_json::json!({ "query": LINE }),
+        );
+        let capture =
+            crate::common::wait_for(&mut session, "the capture answers the line", |session| {
+                rows(session)
+                    .into_iter()
+                    .find(|row| row.kind == SEARCH_ROW_KIND && row.label == "New task")
+            });
+        invoke(
+            &mut session,
+            capture.id.as_str(),
+            "choose-search-row",
+            serde_json::json!({}),
+        );
+
+        // The session hands the app exactly the line the person wrote.
+        let run = crate::common::wait_for(&mut session, "the capture reaches Tasks", |_| {
+            delivered.try_recv().ok()
+        });
+        app.join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        run
     });
-    if let Err(panic) = app.join() {
-        std::panic::resume_unwind(panic);
-    }
+
     assert_eq!(run.resource, "tasks", "the capture acts on Tasks' root");
     assert_eq!(run.action, "quick_add", "the action the row names");
     let argument = InvokeArgument::from_slot(run.argument.as_deref());

@@ -55,23 +55,30 @@ const SEEDED_PROJECT: &str = "Move flat";
 fn session(
     root: &std::path::Path,
     launches: std::sync::Arc<tilo_session::Launches>,
-) -> (Session, String) {
+) -> (Session, String, crate::common::played_app::Played) {
+    let played = crate::common::played_app::Played::new(
+        root,
+        std::sync::Arc::clone(&launches),
+        &root.join("app_wire.sock"),
+    );
     let mut session = crate::common::on_its_daemon_with(
         &[OutputConfig::new(
             "HEADLESS-1",
             crate::common::WIDTH,
             crate::common::HEIGHT,
         )],
-        |device| Options {
-            collab: true,
-            state: Some(root.join("state")),
-            services: crate::common::seeded_apps_of(device),
-            asks: Some(tilo_service::asks::channel()),
-            app_socket: AppSocket::At(root.join("app_wire.sock")),
-            mcp_server: Some(root.join("agent.sock")),
-            api_socket: Some(root.join("api.sock")),
-            launches,
-            ..Options::default()
+        |device| {
+            played.starting(Options {
+                collab: true,
+                state: Some(root.join("state")),
+                services: crate::common::seeded_apps_of(device),
+                asks: Some(tilo_service::asks::channel()),
+                app_socket: AppSocket::At(root.join("app_wire.sock")),
+                mcp_server: Some(root.join("agent.sock")),
+                api_socket: Some(root.join("api.sock")),
+                launches,
+                ..Options::default()
+            })
         },
     );
     let workspace = wait_for(&mut session, "the workspace the shell shows", |session| {
@@ -81,7 +88,7 @@ fn session(
         })
     });
     crate::common::kept_in_workspace(&mut session);
-    (session, workspace)
+    (session, workspace, played)
 }
 
 /// Who the session runs as: the person its identity certifies, whom the workspace's store names
@@ -155,72 +162,25 @@ fn tasks_in(host: &Host) -> Vec<(ResourceRef, String, bool)> {
         .collect()
 }
 
-/// The window of `app`'s route, joined as the launcher hands an app its collaboration connection
-/// and its identity.
-fn join(
-    socket: &std::path::Path,
-    app: &str,
-    workspace: &str,
-    workspace_id: uuid::Uuid,
-    kind: &str,
-) -> Result<collaboration::CollaborationManager, String> {
-    let mut app_wire =
-        std::os::unix::net::UnixStream::connect(socket).map_err(|e| e.to_string())?;
-    launcher::services::write_collab_handoff(&mut app_wire, app, workspace)
-        .map_err(|e| e.to_string())?;
-    let mut identity =
-        std::os::unix::net::UnixStream::connect(launcher::services::identity_socket())
-            .map_err(|e| e.to_string())?;
-    launcher::services::write_identity_handshake(&mut identity, app, workspace)
-        .map_err(|e| e.to_string())?;
-    collaboration::CollaborationManager::join_instance(
-        &collab_types::document::ResourceType::new(kind.to_owned()),
-        std::os::fd::OwnedFd::from(app_wire),
-        &std::os::fd::OwnedFd::from(identity),
-        collaboration::RouteSpec::app(app.to_owned(), workspace_id),
-    )
-    .map_err(|error| format!("the window joins: {error:?}"))?
-    .finish_join()
-    .map_err(|error| format!("the window's route is joined: {error:?}"))
-}
-
 /// Run `work` in a window of the app `window` names (the app and its root's type), as its process
 /// runs one: the app's package in a host over the workspace's store, reached on the app's own
 /// route through the session's app wire. The session turns meanwhile. `work` is asked again,
 /// with what moved in the store read anew, until it answers or a minute passed.
 fn in_window<R: Send>(
     session: &mut Session,
-    root: &std::path::Path,
-    launches: &std::sync::Arc<tilo_session::Launches>,
+    played: &crate::common::played_app::Played,
     workspace: &str,
     (app, root_type): (&str, &str),
     work: impl Fn(&Host) -> Option<R> + Send + Sync,
 ) -> R {
-    // The app's process is this test's: the session admits its connection as the launch it
-    // recorded.
-    launches.started_by_daemon(std::process::id(), app, workspace);
-    let socket = root.join("app_wire.sock");
+    // The app's process is one the session started and the daemon recorded, and its connection is
+    // the one the test speaks on.
+    played.start(session, app, workspace);
     let workspace_id = uuid::Uuid::parse_str(workspace).expect("a workspace id");
     let kind = format!("tl.{app}.{root_type}");
     std::thread::scope(|scope| {
         let window = scope.spawn(|| -> Result<R, String> {
-            // The workspace's founding membership reaches the identity service a few turns after
-            // the shell shows the workspace: until then the window's join is refused, as a
-            // window started that early would be, and it joins again.
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            let manager = loop {
-                match join(&socket, app, workspace, workspace_id, &kind) {
-                    Ok(manager) => break manager,
-                    Err(why)
-                        if (why.contains("not a member")
-                            || why.contains("closed the connection"))
-                            && std::time::Instant::now() < until =>
-                    {
-                        std::thread::park_timeout(std::time::Duration::from_millis(100));
-                    }
-                    Err(why) => return Err(why),
-                }
-            };
+            let manager = played.join(app, &kind, workspace_id);
             let connection = tilolang_process::connection::Connection::new(manager)?;
             let store = ResourceStore::new(std::rc::Rc::new(connection.port(None)));
             let host = Host::open(store, me(), None, || None).map_err(|error| error.to_string())?;
@@ -273,27 +233,20 @@ fn the_seeded_tasks_are_in_the_store_the_tasks_window_opens() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let launches = std::sync::Arc::new(tilo_session::Launches::default());
-    let (mut session, workspace) = session(root.path(), std::sync::Arc::clone(&launches));
+    let (mut session, workspace, played) = session(root.path(), std::sync::Arc::clone(&launches));
 
-    let shown = in_window(
-        &mut session,
-        root.path(),
-        &launches,
-        &workspace,
-        TASKS_WINDOW,
-        |host| {
-            if !tasks_in(host)
-                .iter()
-                .any(|(_, title, _)| title == SEEDED_TASK)
-            {
-                return None;
-            }
-            let view = host.open_main(TASKS).ok()?;
-            let mut shown = Vec::new();
-            texts_of(view.tree(), &mut shown);
-            Some(shown)
-        },
-    );
+    let shown = in_window(&mut session, &played, &workspace, TASKS_WINDOW, |host| {
+        if !tasks_in(host)
+            .iter()
+            .any(|(_, title, _)| title == SEEDED_TASK)
+        {
+            return None;
+        }
+        let view = host.open_main(TASKS).ok()?;
+        let mut shown = Vec::new();
+        texts_of(view.tree(), &mut shown);
+        Some(shown)
+    });
     assert!(
         shown.iter().any(|text| text == SEEDED_PROJECT),
         "the Tasks window's view lists the seeded projects: {shown:?}"
@@ -317,16 +270,11 @@ fn the_seeded_chat_holds_only_the_persons_own_steps() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let launches = std::sync::Arc::new(tilo_session::Launches::default());
-    let (mut session, workspace) = session(root.path(), std::sync::Arc::clone(&launches));
+    let (mut session, workspace, played) = session(root.path(), std::sync::Arc::clone(&launches));
     let (app, _) = CHAT_WINDOW;
 
-    let (shown, directs, messages) = in_window(
-        &mut session,
-        root.path(),
-        &launches,
-        &workspace,
-        CHAT_WINDOW,
-        |host| {
+    let (shown, directs, messages) =
+        in_window(&mut session, &played, &workspace, CHAT_WINDOW, |host| {
             let directs = held_of(host, app, "Direct");
             if directs == 0 {
                 return None;
@@ -335,8 +283,7 @@ fn the_seeded_chat_holds_only_the_persons_own_steps() {
             let mut shown = Vec::new();
             texts_of(view.tree(), &mut shown);
             Some((shown, directs, held_of(host, app, "Message")))
-        },
-    );
+        });
     for channel in ["general", "design", "weekend"] {
         assert!(
             shown.iter().any(|text| text == channel),
@@ -419,21 +366,14 @@ fn a_task_made_by_the_apps_action_is_found_by_the_repl_and_the_window() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let launches = std::sync::Arc::new(tilo_session::Launches::default());
-    let (mut session, workspace) = session(root.path(), std::sync::Arc::clone(&launches));
+    let (mut session, workspace, played) = session(root.path(), std::sync::Arc::clone(&launches));
     // The session's Tasks is the workspace's once it holds it: the seeded task is there first.
-    in_window(
-        &mut session,
-        root.path(),
-        &launches,
-        &workspace,
-        TASKS_WINDOW,
-        |host| {
-            tasks_in(host)
-                .iter()
-                .any(|(_, title, _)| title == SEEDED_TASK)
-                .then_some(())
-        },
-    );
+    in_window(&mut session, &played, &workspace, TASKS_WINDOW, |host| {
+        tasks_in(host)
+            .iter()
+            .any(|(_, title, _)| title == SEEDED_TASK)
+            .then_some(())
+    });
     let tasks = tasks_root(&session);
 
     session
@@ -446,23 +386,16 @@ fn a_task_made_by_the_apps_action_is_found_by_the_repl_and_the_window() {
         )
         .unwrap_or_else(|error| panic!("the app's action runs: {error}"));
 
-    let titles = in_window(
-        &mut session,
-        root.path(),
-        &launches,
-        &workspace,
-        TASKS_WINDOW,
-        |host| {
-            let titles: Vec<String> = tasks_in(host)
-                .into_iter()
-                .map(|(_, title, _)| title)
-                .collect();
-            titles
-                .iter()
-                .any(|title| title == "Water the ferns")
-                .then_some(titles)
-        },
-    );
+    let titles = in_window(&mut session, &played, &workspace, TASKS_WINDOW, |host| {
+        let titles: Vec<String> = tasks_in(host)
+            .into_iter()
+            .map(|(_, title, _)| title)
+            .collect();
+        titles
+            .iter()
+            .any(|title| title == "Water the ferns")
+            .then_some(titles)
+    });
     assert!(
         titles.iter().any(|title| title == SEEDED_TASK),
         "the seeded tasks are still beside it: {titles:?}"
@@ -485,42 +418,35 @@ fn a_task_checked_in_the_apps_window_is_read_at_the_api() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let launches = std::sync::Arc::new(tilo_session::Launches::default());
-    let (mut session, workspace) = session(root.path(), std::sync::Arc::clone(&launches));
+    let (mut session, workspace, played) = session(root.path(), std::sync::Arc::clone(&launches));
 
     // The person checks the task off in the window, as its check box does.
-    in_window(
-        &mut session,
-        root.path(),
-        &launches,
-        &workspace,
-        TASKS_WINDOW,
-        |host| {
-            let (task, _, _) = tasks_in(host)
-                .into_iter()
-                .find(|(_, title, _)| title == "Book a haircut")?;
-            let check = host
-                .package(TASKS)?
-                .meta
-                .actions
-                .iter()
-                .find(|action| action.name == "check")?
-                .id
-                .clone();
-            host.runtime()
-                .invoke_action(
-                    &me(),
-                    (
-                        check.as_str(),
-                        vec![Value::resource(&task), Value::Bool(true)],
-                    ),
-                )
-                .unwrap_or_else(|error| panic!("the window checks the task off: {error}"));
-            if let Some(refused) = host.store().take_refusal() {
-                panic!("the workspace's store refused the window's write: {refused}");
-            }
-            Some(())
-        },
-    );
+    in_window(&mut session, &played, &workspace, TASKS_WINDOW, |host| {
+        let (task, _, _) = tasks_in(host)
+            .into_iter()
+            .find(|(_, title, _)| title == "Book a haircut")?;
+        let check = host
+            .package(TASKS)?
+            .meta
+            .actions
+            .iter()
+            .find(|action| action.name == "check")?
+            .id
+            .clone();
+        host.runtime()
+            .invoke_action(
+                &me(),
+                (
+                    check.as_str(),
+                    vec![Value::resource(&task), Value::Bool(true)],
+                ),
+            )
+            .unwrap_or_else(|error| panic!("the window checks the task off: {error}"));
+        if let Some(refused) = host.store().take_refusal() {
+            panic!("the workspace's store refused the window's write: {refused}");
+        }
+        Some(())
+    });
 
     let mut repl = Api::open(&mut session, root.path());
     let mut seen = String::new();
@@ -579,28 +505,21 @@ fn a_task_added_in_the_window_is_the_persons_and_marks_nothing_for_them() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let launches = std::sync::Arc::new(tilo_session::Launches::default());
-    let (mut session, workspace) = session(root.path(), std::sync::Arc::clone(&launches));
+    let (mut session, workspace, played) = session(root.path(), std::sync::Arc::clone(&launches));
     let me = me();
 
-    let (versions, unseen) = in_window(
-        &mut session,
-        root.path(),
-        &launches,
-        &workspace,
-        TASKS_WINDOW,
-        |host| {
-            let Some((milk, _, _)) = tasks_in(host)
-                .into_iter()
-                .find(|(_, title, _)| title == "Milk")
-            else {
-                add_task(host, &me, "Milk")?;
-                return None;
-            };
-            let versions = host.runtime().versions(&milk).ok()?;
-            let unseen = host.runtime().unseen(&me, &milk).ok()?;
-            Some((versions, unseen))
-        },
-    );
+    let (versions, unseen) = in_window(&mut session, &played, &workspace, TASKS_WINDOW, |host| {
+        let Some((milk, _, _)) = tasks_in(host)
+            .into_iter()
+            .find(|(_, title, _)| title == "Milk")
+        else {
+            add_task(host, &me, "Milk")?;
+            return None;
+        };
+        let versions = host.runtime().versions(&milk).ok()?;
+        let unseen = host.runtime().unseen(&me, &milk).ok()?;
+        Some((versions, unseen))
+    });
     assert!(!versions.is_empty(), "the task has a history");
     for version in &versions {
         assert_eq!(
@@ -628,16 +547,11 @@ fn typing_a_title_in_the_window_is_one_act_of_its_history() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let launches = std::sync::Arc::new(tilo_session::Launches::default());
-    let (mut session, workspace) = session(root.path(), std::sync::Arc::clone(&launches));
+    let (mut session, workspace, played) = session(root.path(), std::sync::Arc::clone(&launches));
     let me = me();
 
-    let (typed, steps, lead, (placeholder, arrow, beside, said)) = in_window(
-        &mut session,
-        root.path(),
-        &launches,
-        &workspace,
-        TASKS_WINDOW,
-        |host| {
+    let (typed, steps, lead, (placeholder, arrow, beside, said)) =
+        in_window(&mut session, &played, &workspace, TASKS_WINDOW, |host| {
             let package = host.package(TASKS)?;
             let task = package.meta.types.iter().find(|ty| ty.name == "Task")?;
             let title = task
@@ -770,8 +684,7 @@ fn typing_a_title_in_the_window_is_one_act_of_its_history() {
             let mut said = Vec::new();
             texts_of(opened, &mut said);
             Some((typed, steps, lead, (placeholder, arrow, beside, said)))
-        },
-    );
+        });
     let expected: Vec<(String, String)> = (1..=TYPED.len())
         .map(|end| (TYPED[..end - 1].to_owned(), TYPED[..end].to_owned()))
         .collect();
