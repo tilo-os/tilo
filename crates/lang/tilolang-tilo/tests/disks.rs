@@ -157,6 +157,24 @@ fn the_drive_list_names_the_drives_and_their_health() {
 }
 
 #[test]
+fn a_new_window_shows_the_first_drive_and_its_facts() {
+    let app = installed();
+    let window = window_showing(&app, &[]);
+    for wanted in ["Samsung SSD", "How it is divided", "Unallocated"] {
+        assert!(
+            contains(&window, wanted),
+            "the first drive shows {wanted}: {:?}",
+            shown(&window)
+        );
+    }
+    assert!(
+        !has(&window, "Choose a drive"),
+        "a machine with drives asks for no choice: {:?}",
+        shown(&window)
+    );
+}
+
+#[test]
 fn a_chosen_drive_shows_its_partitions_and_unallocated_space() {
     let app = installed();
     let window = window_showing(&app, &[("chosen", "nvme0n1")]);

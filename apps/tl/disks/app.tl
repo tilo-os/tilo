@@ -243,7 +243,10 @@ view window(d: Disks) {
     state filesystem: Text = "ext4"
     state chosen_part: Text = ""
     let disks = device.disks
-    let drive = disks.drives.find(item -> item.name == chosen)
+    // A person opening the app reads the first drive until they choose another: the person's
+    // choice names one, and an empty or gone choice leaves the first there is.
+    let drive = disks.drives.find(item -> item.name == chosen) ?? disks.drives.first()
+    let shown = drive?.name ?? ""
     ui.NavShell(content_kind: .page, title: "Disks", sidebar_title: "Drives") {
         sidebar: {
             stack {
@@ -262,7 +265,7 @@ view window(d: Disks) {
                 }
                 stack(gap: .none) {
                     for each in disks.drives {
-                        drive_row(d, each, chosen)
+                        drive_row(d, each, chosen, shown)
                     }
                 }
             }
@@ -286,7 +289,7 @@ view window(d: Disks) {
 }
 
 /// One drive in the list: what it is called, how big it is, and whether it needs attention.
-view drive_row(d: Disks, drive: device.Drive, chosen: State<Text>) {
+view drive_row(d: Disks, drive: device.Drive, chosen: State<Text>, shown: Text) {
     if let health = drive.health {
         if health.failing {
             ui.ListRow(
@@ -295,7 +298,7 @@ view drive_row(d: Disks, drive: device.Drive, chosen: State<Text>) {
                 value: health_words(health),
                 meta_tone: .danger,
                 icon: .hard_drive,
-                selected: chosen == drive.name,
+                selected: shown == drive.name,
             ) {
                 on activate: set(chosen, drive.name)
             }
@@ -306,27 +309,27 @@ view drive_row(d: Disks, drive: device.Drive, chosen: State<Text>) {
                 value: health_words(health),
                 meta_tone: .success,
                 icon: .hard_drive,
-                selected: chosen == drive.name,
+                selected: shown == drive.name,
             ) {
                 on activate: set(chosen, drive.name)
             }
         } else {
-            drive_row_of(d, drive, chosen, health_words(health))
+            drive_row_of(d, drive, chosen, shown, health_words(health))
         }
     } else {
-        drive_row_of(d, drive, chosen, "")
+        drive_row_of(d, drive, chosen, shown, "")
     }
 }
 
 /// A drive's row with the reading it shows first and no tone: its health says nothing to tone.
-view drive_row_of(d: Disks, drive: device.Drive, chosen: State<Text>, reading: Text) {
+view drive_row_of(d: Disks, drive: device.Drive, chosen: State<Text>, shown: Text, reading: Text) {
     ui.ListRow(
         drive_name(d, drive),
         secondary: "{size_words(drive.size_bytes)} - {drive.name}",
         value: reading,
         meta_tone: .neutral,
         icon: .hard_drive,
-        selected: chosen == drive.name,
+        selected: shown == drive.name,
     ) {
         on activate: set(chosen, drive.name)
     }
