@@ -23,9 +23,6 @@ use super::ticket_tests::{Studio, ask_device, endpoint, enrol, no_root, root_in,
 /// How long a call that waits for the person is followed.
 const FOLLOW_FOR: Duration = Duration::from_secs(20);
 
-/// The kind of a workspace's list of its agents, which Assistant keeps.
-const AGENTS: &str = "tilo.workspace.agent";
-
 /// A tab, or a page, calling the server's ticket actions as `key` over `link`.
 async fn ask(
     link: &TicketLink,
@@ -448,7 +445,6 @@ async fn tilo_device_add_approves_an_agents_key_and_the_agent_hears_it_at_once()
         .author_agents(&workspace, |_| Ok(()))
         .await
         .expect("Studio's list of agents starts");
-    let agents = "tilo.workspace".to_owned();
     let from_laptop = Arc::new(
         ActionService::new(laptop_key.clone(), Arc::new(NoActions)).remote(
             &laptop_endpoint,
@@ -462,10 +458,10 @@ async fn tilo_device_add_approves_an_agents_key_and_the_agent_hears_it_at_once()
                 asks: false,
                 on_behalf_of: None,
                 invocation: tilo_actions::InvocationId::new(),
-                target: tilo_actions::remote::RemoteActionTarget {
-                    provider: agents,
-                    address: tilo_actions::ActionAddress::new(AGENTS, "create-agent"),
-                },
+                target: tilo_actions::remote::RemoteActionTarget::workspace_governance(
+                    &workspace,
+                    tilo_actions::remote::WORKSPACE_AGENT_CREATE,
+                ),
                 argument: tilo_actions::remote::InvokeArgument::Json(
                     json!({"name": "Claude", "id": "claude"})
                         .as_object()
