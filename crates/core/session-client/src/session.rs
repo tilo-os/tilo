@@ -1657,8 +1657,12 @@ impl Task {
         self.workspaces.contains(&workspace_id)
     }
 
-    /// Let go of every link: the next connection dials them again.
+    /// Let go of every link, the actions link too: the next connection dials them again. An
+    /// actions link kept across it could be one a host that never answers holds open for good.
     fn drop_links(&mut self, reason: &str) {
+        if let Some(link) = self.actions.take() {
+            link.close(reason);
+        }
         for (_, link) in std::mem::take(&mut self.links) {
             if let Some(transport) = link.transport {
                 transport.close(0, reason.as_bytes());
@@ -1676,9 +1680,6 @@ impl Task {
 
     async fn closed(mut self) {
         self.drop_links("the session ended");
-        if let Some(link) = self.actions.take() {
-            link.close("the session ended");
-        }
         self.dial.shutdown().await;
         self.reports.set_fetch_proxy(None);
         self.reports.change(|status| {

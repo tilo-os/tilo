@@ -23,7 +23,7 @@ use crate::support::{
     workspace,
 };
 
-fn catalogue(correlation: u64) -> Vec<u8> {
+pub(crate) fn catalogue(correlation: u64) -> Vec<u8> {
     RemoteActionFrame::new(RemoteActionMessage::CatalogueRequest {
         correlation,
         query: CatalogueQuery::default(),

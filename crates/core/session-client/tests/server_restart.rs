@@ -11,11 +11,16 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tilo_session_client::{Outbox, TransportPhase};
+use neighbour_wire::actions::ANSWERS_NONE_PASSED;
+use tilo_actions::remote::{ActionCallError, RemoteActionFrame, RemoteActionMessage};
+use tilo_session_actions::Heard;
+use tilo_session_client::{Cmd, Event, Outbox, TransportPhase};
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
 
+use crate::routed_actions::catalogue;
 use crate::support::{
-    HostSettings, enrol, person_of, ready, restart_host, route, say, start_host_serving, start_peer,
+    HostSettings, WORKSPACE, enrol, person_of, ready, restart_host, route, say, start_host_serving,
+    start_peer, wait_for, workspace,
 };
 
 /// How long a restart may stay visible to a held session once the server is back: its next dial
@@ -225,6 +230,31 @@ async fn a_session_whose_server_went_silently_is_served_again_within_seconds_of_
         "served again {} ms after the server was back",
         back.elapsed().as_millis()
     );
+    // An ask the host passes on reaches the computer: it refuses it itself, serving none such.
+    let caller = enrol(&root, "visa agent", DeviceCapabilities::member());
+    let (cert, key) = (caller.cert.clone(), caller.key.clone());
+    let caller = start_peer(server.iroh(), cert, server_device.cert.clone(), key);
+    caller.join_placed(WORKSPACE, "Workspace").unwrap();
+    ready(&[&caller]).await;
+    let laptop = laptop.cert.device_public_key;
+    let refused = RemoteActionMessage::CatalogueResponse {
+        correlation: 7,
+        result: Err(ActionCallError::Refused {
+            reason: neighbour_wire::actions::unpassed(laptop, ANSWERS_NONE_PASSED),
+        }),
+    };
+    let heard = caller.events();
+    caller
+        .send(Cmd::RemoteAction(workspace(), laptop, catalogue(7)))
+        .unwrap();
+    wait_for("the computer's refusal of a passed-on ask", || {
+        let refusal = heard.drain().into_iter().any(|event| {
+            matches!(event, Event::Remote(Heard::Action { from, frame, .. }) if from == laptop
+                && RemoteActionFrame::decode(&frame).is_ok_and(|frame| frame.message == refused))
+        });
+        async move { refusal.then_some(()) }
+    })
+    .await;
     session.close();
     server.server.shutdown().await;
     unanswering.endpoint.close().await;
@@ -422,14 +452,9 @@ impl Drop for Hop {
 /// Whether everything `session` wrote is durable at its server within `within`.
 async fn durable(session: &tilo_session_client::Link, within: Duration) -> Result<(), ()> {
     let receipt = session.barrier().map_err(drop)?;
-    tokio::time::timeout(within, async move {
-        loop {
-            if let Ok(answer) = receipt.try_recv() {
-                return answer.map_err(drop);
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .map_err(drop)?
+    // Awaited, not polled: the receipt completes the moment the server answers.
+    match tokio::time::timeout(within, receipt).await {
+        Ok(Ok(Ok(()))) => Ok(()),
+        _ => Err(()),
+    }
 }
