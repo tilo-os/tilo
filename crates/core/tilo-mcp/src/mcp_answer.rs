@@ -364,11 +364,15 @@ const ASKED_MEANWHILE: &str = "Go on with what does not need it, tell them it wa
      answer, and do not make this call again.";
 
 /// Whether the answer `value` says that its invocation waits in its asked record for its
-/// person's answer: a progress of the asked phase.
+/// person's answer: a progress of the asked phase, or of a call handed on to a device that keeps
+/// their root.
 fn says_asked(value: &Value) -> bool {
+    use tilo_actions::remote::asked::{ASKED_PHASE, AT_ROOT};
     value.pointer("/update/state").and_then(Value::as_str) == Some("progress")
-        && value.pointer("/update/phase").and_then(Value::as_str)
-            == Some(tilo_actions::remote::asked::ASKED_PHASE)
+        && matches!(
+            value.pointer("/update/phase").and_then(Value::as_str),
+            Some(ASKED_PHASE | AT_ROOT)
+        )
 }
 
 /// The asked record the answer `value` waits in (`<workspace>/<record>`).

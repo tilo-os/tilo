@@ -389,12 +389,13 @@ impl RecordReads {
     ) -> Result<ResourceCopy, ActionCallError> {
         self.may_read_invocations(caller, &address.workspace)?;
         let broker = self.kept_invocations(&address.workspace).await;
+        let person = caller.user_public_key().map(hex::encode);
         let asked = self
             .workspaces
             .as_ref()
             .and_then(WeakWorkspaces::upgrade)
             .and_then(|workspaces| workspaces.asked_store())
-            .map(|store| store.waiting_in(&address.workspace))
+            .map(|store| store.waiting_for(&address.workspace, person.as_deref()))
             .unwrap_or_default();
         if let Some(broker) = broker {
             broker.read_invocations(caller, &address.workspace, &address.record, asked)
@@ -402,7 +403,6 @@ impl RecordReads {
             // A host that runs no apps, or does not hold the workspace, keeps no invocations of
             // it: what it reads is the calls that wait here for the caller's own person, and
             // nobody else's.
-            let person = caller.user_public_key().map(hex::encode);
             let asked = asked
                 .into_iter()
                 .filter(|waiting| Some(&waiting.person) == person.as_ref())

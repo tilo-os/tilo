@@ -726,7 +726,7 @@ impl ActionProvider for Notes {
                 phase: tilo_actions::remote::asked::AT_ROOT.to_owned(),
                 completed: None,
                 total: None,
-                message: Some("Waiting for a device of yours that keeps your identity".to_owned()),
+                message: Some(ASKED_RECORD.to_owned()),
             },
             "slow" => InvocationUpdate::Accepted { invocation: *id },
             // The workspace's start of Notes names the instance it started.
@@ -1601,8 +1601,8 @@ fn a_call_whose_person_allows_it_within_its_wait_is_answered_with_what_it_did() 
     );
 }
 
-/// A call kept for a device of the person's that keeps their identity is answered as under way
-/// at once, naming what it waits for: only they answer it, and no wait of the caller's brings
+/// A call kept for a device of the person's that keeps their identity is answered at once as
+/// asked, naming the record they answer: only they answer it, and no wait of the caller's brings
 /// that answer, so the caller goes on and follows the call instead of holding it open.
 #[test]
 fn a_call_waiting_at_the_persons_root_is_answered_at_once() {
@@ -1618,10 +1618,10 @@ fn a_call_waiting_at_the_persons_root_is_answered_at_once() {
         .await;
         (text, failed, started.elapsed())
     });
-    // A call still waiting is no tool's success: it says so, as any pending answer does.
-    assert!(failed && text.starts_with("pending "), "{text}");
+    // It waits for its person, which is no failure: the answer names the record they answer.
+    assert!(!failed && text.starts_with("asked: "), "{text}");
     assert!(
-        text.contains("Waiting for a device of yours that keeps your identity"),
+        text.contains(&format!("It waits in {ASKED_RECORD}.")),
         "{text}"
     );
     assert!(

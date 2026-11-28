@@ -460,10 +460,21 @@ impl RecordRef {
     /// the record.
     #[must_use]
     pub fn waiting(&self, invocation: crate::InvocationId) -> crate::InvocationUpdate {
+        self.waiting_in(invocation, ASKED_PHASE)
+    }
+
+    /// [`Self::waiting`] for a call handed on to a device that keeps the person's root
+    /// ([`AT_ROOT`]): only their answer there moves it, so its caller is told at once.
+    #[must_use]
+    pub fn handed_on(&self, invocation: crate::InvocationId) -> crate::InvocationUpdate {
+        self.waiting_in(invocation, AT_ROOT)
+    }
+
+    fn waiting_in(&self, invocation: crate::InvocationId, phase: &str) -> crate::InvocationUpdate {
         crate::InvocationUpdate::Progress {
             invocation,
             sequence: 1,
-            phase: ASKED_PHASE.to_owned(),
+            phase: phase.to_owned(),
             completed: None,
             total: None,
             message: Some(format!("{}/{}", self.workspace, self.record)),
@@ -482,7 +493,7 @@ impl RecordRef {
         else {
             return None;
         };
-        if phase != ASKED_PHASE {
+        if phase != ASKED_PHASE && phase != AT_ROOT {
             return None;
         }
         let (workspace, record) = message.split_once('/')?;

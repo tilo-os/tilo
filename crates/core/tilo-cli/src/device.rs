@@ -365,8 +365,10 @@ async fn confirmed(
     command: &str,
 ) -> Result<Value> {
     let deadline = Instant::now().checked_add(ASKING_DEADLINE);
-    while asked.get("status").and_then(Value::as_str) == Some("pending")
-        && deadline.is_none_or(|deadline| Instant::now() < deadline)
+    while matches!(
+        asked.get("status").and_then(Value::as_str),
+        Some("pending" | "asked")
+    ) && deadline.is_none_or(|deadline| Instant::now() < deadline)
     {
         asked = client.follow(Some(workspace), asked).await?;
     }
@@ -384,7 +386,7 @@ async fn confirmed(
             };
             bail!("{doing} was not confirmed, so nothing changed{why}");
         }
-        Some("pending") => bail!(
+        Some("pending" | "asked") => bail!(
             "{doing} still waits for your yes on the asking card on any of your devices: \
              approve it there, then run `tilo device {command}` again."
         ),

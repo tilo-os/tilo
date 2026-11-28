@@ -322,16 +322,13 @@ impl DeviceAsked {
             self.invocations.note_waiting(&invocation);
         }
         let ended = ask.outcome.clone().filter(InvocationUpdate::is_terminal);
+        // While it waits it names its record, as every asked call does: the caller says where
+        // the person answers it.
         let state = InvocationState::new(
             invocation,
-            ended.clone().unwrap_or(InvocationUpdate::Progress {
-                invocation,
-                sequence: 1,
-                phase: asked::AT_ROOT.to_owned(),
-                completed: None,
-                total: None,
-                message: Some(WAITS_FOR_ROOT.to_owned()),
-            }),
+            ended
+                .clone()
+                .unwrap_or_else(|| ask.at.handed_on(invocation)),
         );
         let receipt = state.receipt();
         // Forgotten before it shows: whoever reads that it ended finds no record left.
@@ -958,11 +955,8 @@ impl RootKept for DeviceRoot {
     }
 }
 
-/// What a call that waits for a device of the person's that keeps their root says meanwhile.
 /// How long a program's question waits for a device of the person's to answer it.
 const PROGRAM_ANSWERED_WITHIN: std::time::Duration = std::time::Duration::from_secs(300);
-
-const WAITS_FOR_ROOT: &str = "Waiting for a device of yours that keeps your identity";
 
 /// What a question whose program stopped waiting with the device says, once withdrawn.
 pub(crate) const PROGRAM_GONE: &str = "The program that asked is no longer running";

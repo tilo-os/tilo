@@ -1255,12 +1255,27 @@ impl AskedStore {
     /// reading of the workspace's invocations shows of each.
     #[must_use]
     pub fn waiting_in(&self, workspace: &str) -> Vec<Waiting> {
+        self.waiting_for(workspace, None)
+    }
+
+    /// [`Self::waiting_in`], as `reader` (the hex of a person's root) reads it: with what waits
+    /// here for their own root, whichever workspace it was asked in. A question a program raised
+    /// for them is theirs, so it reaches them in whatever workspace they look at, and is answered
+    /// through its own record; nobody else reads it there.
+    #[must_use]
+    pub fn waiting_for(&self, workspace: &str, reader: Option<&str>) -> Vec<Waiting> {
         let answered_here = self.answered_here();
         let kept = self.kept.lock_recover();
+        let theirs = |record: &&Record| {
+            record.at.workspace == workspace
+                || (record.dispatch == tilo_actions::remote::asked::AT_ROOT
+                    && reader == Some(record.person.as_str()))
+        };
         let mut rows: Vec<Waiting> = kept
             .records
             .iter()
-            .filter(|record| record.status == Status::Asked && record.at.workspace == workspace)
+            .filter(|record| record.status == Status::Asked)
+            .filter(theirs)
             .filter(|record| answered_here(record))
             .map(|record| Waiting {
                 invocation: record.invocation,
