@@ -237,6 +237,14 @@ pub(crate) struct Departures {
     leaving: BTreeMap<String, Left>,
 }
 
+impl Departures {
+    /// Whether no window is leaving: a reading taken while one is changes on its own as the
+    /// departure plays, so it is not one another reading may stand for.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.leaving.is_empty()
+    }
+}
+
 /// One window as the reading held it: its strip, its places, and where they stood.
 #[derive(Clone, Debug)]
 struct Window {

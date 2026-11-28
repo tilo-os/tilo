@@ -710,6 +710,11 @@ pub trait Layouts {
     );
     /// The record each window shows, by its tab: what a place put on a record was placed on.
     fn shown(&self) -> BTreeMap<TabId, String>;
+    /// How many times this host read a workspace's layout record to answer [`Self::shown`] or
+    /// [`Self::front_tab`]: what a pass that reads the layout again with nothing moved counts up.
+    fn reads(&self) -> u64 {
+        0
+    }
     /// The window the person has in front, read off the layout this host keeps: the active tab
     /// of the workspace in front's strip and group in its record, and, where the record names
     /// none, the first window it holds. `None` for a host that keeps no such record, and for a
@@ -1634,6 +1639,29 @@ impl Layout {
     #[must_use]
     pub fn window_resources(&self) -> BTreeMap<TabId, String> {
         self.layouts.shown()
+    }
+
+    /// How many times the layout's records were read for the windows' records and the window in
+    /// front: an idle pass that reads one again shows here.
+    #[must_use]
+    pub fn layout_reads(&self) -> u64 {
+        self.layouts.reads()
+    }
+
+    /// The revision of the catalogue the places read their resources from: a reading built again
+    /// with it unmoved reads the same places the same way.
+    #[must_use]
+    pub fn catalog_revision(&self) -> u64 {
+        self.catalog.borrow().revision()
+    }
+
+    /// Whether a reading taken now says the same as one taken before it while nothing else moved:
+    /// no window is leaving and no query is running, the two readings that go on changing by
+    /// themselves. What lets an idle pass read the layout once instead of once a pass and once a
+    /// frame.
+    #[must_use]
+    pub fn reading_is_steady(&self) -> bool {
+        self.departures.borrow().is_empty() && self.queries.borrow().is_empty()
     }
 
     /// The window this device has in front: what the layout's own record says the person brought

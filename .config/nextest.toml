@@ -332,6 +332,16 @@ success-output = "final"
 filter = 'package(tilo-session) and binary(it) and test(app_open_budget::)'
 success-output = "final"
 
+# The turns and layout reads an idle second of the session's own loop took,
+# printed on a pass too, so what the check holds shows in every run's log.
+# Reaching the second costs a device daemon, the shell and the collaboration
+# endpoints, which a loaded node can take minutes to bring up: the bound only
+# has to catch a run that stopped.
+[[profile.default.overrides]]
+filter = 'package(tilo-session) and binary(it) and test(idle_pass::)'
+success-output = "final"
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # How fast a workspace takes records and files at each size it is filled to:
 # seeding the larger sizes and timing every path takes minutes, so the bound
 # only has to catch a run that stopped. Printed on a pass too, so the table

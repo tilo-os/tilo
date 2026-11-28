@@ -15,6 +15,23 @@ impl Shared {
     /// them: what the shell's bar shows.
     #[cfg(target_os = "linux")]
     pub(crate) fn layout_reading(&self) -> tilo_session_core::shell::LayoutReading {
+        // What the reading is read from: the layout as this device presents it, the catalogue its
+        // places read, who is here, and the words it says them in. A pass that follows the shell
+        // again — and the pass after it, while nothing moves — hands on the reading read at these
+        // same revisions rather than walking every workspace, row, strip and place again.
+        let key = (
+            self.handle.navigation_revision(),
+            self.layout.borrow().catalog_revision(),
+            self.sync.as_ref().map_or(0, |sync| sync.people_revision()),
+            tilo_ui_base::i18n::I18nManager::revision(),
+        );
+        let steady = self.layout.borrow().reading_is_steady();
+        if steady
+            && let Some(seen) = &*self.layout_reading_seen.borrow()
+            && seen.key == key
+        {
+            return seen.reading.clone();
+        }
         let mut reading = self.layout.borrow().reading();
         // The workspace the shell started with stands only until the device's daemon says which
         // workspace is the person's: its layout is never theirs, so none of it is drawn, and a
@@ -49,6 +66,12 @@ impl Shared {
                     name: person.label,
                 })
                 .collect();
+        }
+        if steady {
+            *self.layout_reading_seen.borrow_mut() = Some(crate::assembly::LayoutReadingSeen {
+                key,
+                reading: reading.clone(),
+            });
         }
         reading
     }

@@ -3432,6 +3432,34 @@ pub(crate) struct Steps {
     /// The opens of each workspace's layout read so far, followed change by change, and what the
     /// last answer was read at ([`Layouts::moved`]).
     opens: RefCell<BTreeMap<WorkspaceId, OpensRead>>,
+    /// The record each window shows, as last read, with the records it was read from: a pass that
+    /// reads it again with none of them moved reads the map it already has, rather than every
+    /// workspace's layout document once more.
+    windows: RefCell<Option<ShownRead>>,
+    /// The window the layout's record has in front, with the record it was read from: a pass that
+    /// asks again with the record unmoved asks it nothing.
+    front: RefCell<Option<FrontRead>>,
+    /// How many times a workspace's layout record was read for its windows or its front window.
+    read_count: std::cell::Cell<u64>,
+}
+
+/// The windows' records as last read, and the layout records they were read from.
+struct ShownRead {
+    /// Each workspace's record heads, by workspace: what tells the record it was read from.
+    documents: Vec<(WorkspaceId, Option<Vec<automerge::ChangeHash>>)>,
+    /// The record each this device placed since its layout last said it, by tab.
+    placed: BTreeMap<u64, String>,
+    /// The record each window shows, by tab.
+    shown: BTreeMap<u64, String>,
+}
+
+/// The window in front as last read, and the record it was read from.
+struct FrontRead {
+    workspace: WorkspaceId,
+    /// The record's heads: what tells the record it was read from.
+    heads: Option<Vec<automerge::ChangeHash>>,
+    /// The window in front the record has, when it has one.
+    front: Option<tilo_desktop_model::TabId>,
 }
 
 /// The opens of one workspace's layout ([`tilo_desktop_model::recents::Opens`]), as last read.
@@ -3449,6 +3477,9 @@ impl Steps {
             layouts,
             handle,
             opens: RefCell::new(BTreeMap::new()),
+            windows: RefCell::new(None),
+            front: RefCell::new(None),
+            read_count: std::cell::Cell::new(0),
         }
     }
 
@@ -3492,18 +3523,53 @@ impl tilo_session_core::layout::Layouts for Steps {
         self.layouts.performed(before, tree, asked, action, shows);
     }
 
+    fn reads(&self) -> u64 {
+        self.read_count.get()
+    }
+
     fn shown(&self) -> std::collections::BTreeMap<tilo_desktop_model::TabId, String> {
         let workspaces: Vec<WorkspaceId> =
             (self.handle).read(|tree| tree.workspaces.iter().map(Workspace::id).collect());
-        let mut shown: BTreeMap<u64, String> = workspaces
+        // Each record's own heads, not any look's count: a look that read a record it already
+        // had moves that count, and every pass would then read every workspace's layout again
+        // for windows that never changed.
+        let mut documents = Vec::with_capacity(workspaces.len());
+        let mut read = Vec::with_capacity(workspaces.len());
+        for workspace in workspaces {
+            let mut doc = self.layouts.layout(workspace);
+            documents.push((
+                workspace,
+                doc.as_mut().map(automerge::AutoCommit::get_heads),
+            ));
+            if let Some(doc) = doc {
+                read.push(doc);
+            }
+        }
+        let placed = self.layouts.placed.borrow().clone();
+        if let Some(was) = &*self.windows.borrow()
+            && was.documents == documents
+            && was.placed == placed
+        {
+            return was.shown.clone();
+        }
+        self.read_count.set(
+            self.read_count
+                .get()
+                .wrapping_add(u64::try_from(read.len()).unwrap_or(0)),
+        );
+        let mut shown: BTreeMap<u64, String> = read
             .into_iter()
-            .filter_map(|workspace_id| self.layouts.layout(workspace_id))
             .filter_map(|doc| shared_resource::read(&doc, None))
             .flat_map(|layout| layout.records)
             .collect();
-        for (tab, record) in self.layouts.placed.borrow().iter() {
+        for (tab, record) in &placed {
             shown.entry(*tab).or_insert_with(|| record.clone());
         }
+        *self.windows.borrow_mut() = Some(ShownRead {
+            documents,
+            placed,
+            shown: shown.clone(),
+        });
         shown
     }
 
@@ -3511,9 +3577,29 @@ impl tilo_session_core::layout::Layouts for Steps {
         // The workspace in front is the tree's: which one the person is in does not wait on the
         // windows its record keeps, which this device's shell may not have drawn yet.
         let workspace = (self.handle).read(|tree| tree.active);
-        let doc = self.layouts.layout(workspace)?;
-        let layout = shared_resource::read(&doc, None)?;
-        layout.tree.tab_in_front()
+        let mut doc = self.layouts.layout(workspace);
+        // The record's own heads, not any look's count: a look that read a record it already
+        // had moves that count, and this would then read the whole layout once a pass for a
+        // front window that never changed.
+        let heads = doc.as_mut().map(automerge::AutoCommit::get_heads);
+        if let Some(was) = &*self.front.borrow()
+            && was.workspace == workspace
+            && was.heads == heads
+        {
+            return was.front;
+        }
+        if doc.is_some() {
+            self.read_count.set(self.read_count.get().wrapping_add(1));
+        }
+        let front = doc
+            .and_then(|doc| shared_resource::read(&doc, None))
+            .and_then(|layout| layout.tree.tab_in_front());
+        *self.front.borrow_mut() = Some(FrontRead {
+            workspace,
+            heads,
+            front,
+        });
+        front
     }
 
     fn recent_opens(&self, person: &str) -> tilo_session_core::layout::RecentOpens {

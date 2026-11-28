@@ -46,6 +46,15 @@ pub(crate) type AskedDeletion = (
     crate::engine_write::Polled<Result<(), String>>,
 );
 
+/// The layout reading last handed to the shell, and the revisions it was read at: the layout as
+/// this device presents it, the catalogue its places read, who is here, and the words it says
+/// them in.
+#[cfg(target_os = "linux")]
+pub(crate) struct LayoutReadingSeen {
+    pub(crate) key: (u64, u64, u64, u64),
+    pub(crate) reading: tilo_session_core::shell::LayoutReading,
+}
+
 /// What the session keeps between frames, shared with the loop.
 pub(crate) struct Shared {
     pub(crate) handle: DesktopHandle,
@@ -119,6 +128,11 @@ pub(crate) struct Shared {
     /// Every hosted surface's and service's published side: the session's
     /// action host.
     pub(crate) published: tilo_session_core::surfaces::Surfaces,
+    /// The layout reading last handed to the shell, with the revisions it was read at: a pass
+    /// that follows the shell again with none of them moved hands on the reading it already has,
+    /// instead of walking every workspace, row, strip and place once more.
+    #[cfg(target_os = "linux")]
+    pub(crate) layout_reading_seen: std::cell::RefCell<Option<LayoutReadingSeen>>,
     /// The windows apps draw in processes of their own, as their processes sent
     /// them for the session's AT-SPI export, and the actions clients asked of
     /// them: written by the shell-ui service, read by the loop.

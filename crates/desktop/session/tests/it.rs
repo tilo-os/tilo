@@ -131,6 +131,8 @@ mod hosted_browser;
 mod hosted_windows;
 #[path = "idle_notes.rs"]
 mod idle_notes;
+#[path = "idle_pass.rs"]
+mod idle_pass;
 #[path = "input_method.rs"]
 mod input_method;
 #[path = "invitations.rs"]

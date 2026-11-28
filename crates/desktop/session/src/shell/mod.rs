@@ -141,10 +141,11 @@ pub(crate) struct Shell {
     /// whether the workspace's own member list was there: its bar's faces and names are the
     /// workspace in front's people, read again when they move or when the list arrives.
     members_seen: Option<(String, u64, bool)>,
-    /// The names the session's roster gave when the shell last read the workspace's members: a
-    /// person who comes here names the row the workspace keeps no name for, so the members are
-    /// read again when a name arrives.
-    members_named_by: Option<Value>,
+    /// The services' revision the members were last published at: a name the roster newly gives
+    /// names a row the workspace keeps none for, and the roster is the services', so the members
+    /// are published again once the services moved and read then, never on a pass that has
+    /// nothing to say.
+    members_services: std::cell::Cell<Option<u64>>,
     /// Whether the shell's records are the person's, kept in their own workspace by the device's
     /// daemon: the installed shell, which the daemon runs too, on a session the daemon started.
     /// A change of them is then the person's call of the shell's action on the device's dispatch
@@ -390,7 +391,7 @@ impl Shell {
             wells,
             services_seen: None,
             members_seen: None,
-            members_named_by: None,
+            members_services: std::cell::Cell::new(None),
             kept_elsewhere,
             dispatch_refusals: std::sync::Arc::default(),
             theme,
@@ -751,7 +752,7 @@ impl Shell {
     pub(crate) fn publish_members(
         &mut self,
         view: Option<&std::sync::Arc<tilo_session_client::workspace_view::WorkspaceView>>,
-        people: Option<&Value>,
+        services: &tilo_service::Services,
         workspace: &str,
     ) {
         let Some(view) = view else {
@@ -761,33 +762,36 @@ impl Shell {
             return;
         }
         let revision = view.revision();
-        // A name the roster newly gives names a row the workspace keeps none for: the members
-        // are read again for it, though the workspace's own view has not moved.
-        let named_by = people.cloned();
-        let named_moved = named_by != self.members_named_by;
         // The workspace's own member list, once this device has read it. Until it does, the
         // people here are still published: the person at this device has a face from the first
         // frame, named and coloured as the roster says them, rather than an icon until someone
         // else arrives.
         let members = view.members(workspace).ok();
         let complete = members.is_some();
+        // A name the roster newly gives names a row the workspace keeps none for: the roster is
+        // the services', read again for it once they moved, though the workspace's own view has
+        // not.
+        let services_revision = services.revision();
         let seen = self.members_seen.as_ref();
-        if !named_moved
+        if self.members_services.get() == Some(services_revision)
             && seen.is_some_and(|(held, was, whole)| {
                 held == workspace && *was == revision && *whole == complete
             })
         {
             return;
         }
-        self.members_named_by = named_by;
+        self.members_services.set(Some(services_revision));
         self.members_seen = Some((workspace.to_owned(), revision, complete));
+        // Read only now that they are published: the roster is a reading this pass pays for
+        // when it moved, never on a pass that has nothing to say.
+        let roster = services.read(crate::people_device::RESOURCE);
         // The name each person here goes by, by their root and by the device their presence
         // speaks from: whom the workspace keeps no name for is named by theirs. The person at
         // this device is named both by their root and by the device their session speaks from.
         let mine = hex::encode(view.person());
         let this_device = hex::encode(view.device());
         let mut named: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        let here = people_here(people, &mine, &this_device, &mut named);
+        let here = people_here(roster.as_ref(), &mine, &this_device, &mut named);
         tracing::debug!(
             ?here,
             "the people here, as the roster names and paints them"
@@ -2478,14 +2482,12 @@ impl crate::Session {
                 .map(|workspace| workspace.id().to_string())
                 .unwrap_or_default()
         });
-        let here = self
-            .shared
-            .services
-            .borrow()
-            .read(crate::people_device::RESOURCE);
-        shell.publish_members(self.shared.view.as_ref(), here.as_ref(), &front);
-        shell.publish_readings(&self.shared.services.borrow());
-        shell.follow_places(&layout, &mut self.shared.services.borrow_mut());
+        {
+            let mut services = self.shared.services.borrow_mut();
+            shell.publish_members(self.shared.view.as_ref(), &services, &front);
+            shell.publish_readings(&services);
+            shell.follow_places(&layout, &mut services);
+        }
         shell.publish_layout(layout);
         // What the places draw reads its pictures from the document media of the workspaces
         // those places stand in: the parts draw in the session's own process, which the launcher

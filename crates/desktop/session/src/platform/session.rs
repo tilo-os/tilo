@@ -1977,6 +1977,7 @@ impl Session {
             overlays,
             surfaces: one_surface,
             published,
+            layout_reading_seen: RefCell::default(),
             windows: Rc::new(RefCell::new(crate::a11y::WindowExports::default())),
             served_services,
             invocations,
@@ -2850,6 +2851,13 @@ impl Session {
     #[must_use]
     pub fn layout_reading(&self) -> tilo_session_core::shell::LayoutReading {
         self.shared.layout_reading()
+    }
+
+    /// How many times the layout's records were read for the windows' records and the window in
+    /// front: a test holds an idle pass to reading none again.
+    #[must_use]
+    pub fn layout_reads(&self) -> u64 {
+        self.shared.layout.borrow().layout_reads()
     }
 
     /// `record` of `app` in `workspace` as the workspace holds it: what a test reads back of
