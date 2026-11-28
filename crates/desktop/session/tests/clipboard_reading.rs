@@ -52,7 +52,7 @@ fn session(socket: &std::path::Path, app: &str) -> (Session, String) {
     // for it names that process: what the broker admits the connection by. The panel is the
     // session's own program, as Quick Settings is a session's surface; the app of its own is a
     // package's, which reads what it declares and not the person's state.
-    launches.started(std::process::id(), app, &workspace, app != PANEL);
+    launches.started_by_daemon(std::process::id(), app, &workspace);
     // One pass of the session's own, so what its services publish is read before an app asks.
     session.step(Duration::from_millis(1)).expect("step");
     (session, workspace)

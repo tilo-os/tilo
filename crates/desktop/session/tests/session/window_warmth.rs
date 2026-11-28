@@ -152,7 +152,7 @@ fn a_window_takes_the_temperature_of_its_workspace_and_the_person_s_colour() {
         .spawn_locked()
         .expect("a launched app's process");
     let app = "org.example.Notes";
-    launches.started(app_process.id(), app, "private", false);
+    launches.started_by_daemon(app_process.id(), app, "private");
     let _client = mapped(&mut session, app);
     let workspace = session.handle().read(|tree| tree.active);
     // The person gives the workspace a warm light, and goes to another one,

@@ -646,6 +646,35 @@ impl Launches {
         self.record(pid, app, workspace, true, true);
     }
 
+    /// [`Self::started`] for a process a test plays as an app's: this device's daemon decides the
+    /// launch now, as it decides every launch before a launcher starts one, so the connection the
+    /// test makes is vouched for with the ticket it answers.
+    #[cfg(feature = "test-support")]
+    pub fn started_by_daemon(self: &std::sync::Arc<Self>, pid: u32, app: &str, workspace: &str) {
+        use runtime_collab::wire::shell::{Adopt, HostEntry, HostKind, LaunchKind};
+        self.record(pid, app, workspace, true, false);
+        self.adopt(
+            Adopt {
+                app: app.to_owned(),
+                workspace: workspace.to_owned(),
+                kind: LaunchKind::Host {
+                    kind: HostKind::System,
+                    entry: HostEntry::Desktop {
+                        id: app.to_owned(),
+                        files: Vec::new(),
+                        urls: Vec::new(),
+                        new_window: false,
+                    },
+                },
+                window: None,
+                windowless: false,
+                pid: 0,
+                process: 0,
+            },
+            pid,
+        );
+    }
+
     fn record(&self, pid: u32, app: &str, workspace: &str, sandboxed: bool, windowless: bool) {
         let Some(start) = start_time(pid) else {
             tracing::warn!(

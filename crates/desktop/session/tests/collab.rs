@@ -1217,7 +1217,7 @@ fn app_session(
     // The app speaks from this test's own process, so the launch the session would have recorded
     // for it names that process.
     let launches = std::sync::Arc::new(Launches::default());
-    launches.started(std::process::id(), "so.tilo.notes", WORKSPACE, true);
+    launches.started_by_daemon(std::process::id(), "so.tilo.notes", WORKSPACE);
     let mut hosted = crate::common::held::hosted(
         Options {
             sync: Some(Rc::clone(sync)),

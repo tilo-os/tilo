@@ -191,14 +191,14 @@ fn join(
 fn in_window<R: Send>(
     session: &mut Session,
     root: &std::path::Path,
-    launches: &tilo_session::Launches,
+    launches: &std::sync::Arc<tilo_session::Launches>,
     workspace: &str,
     (app, root_type): (&str, &str),
     work: impl Fn(&Host) -> Option<R> + Send + Sync,
 ) -> R {
     // The app's process is this test's: the session admits its connection as the launch it
     // recorded.
-    launches.started(std::process::id(), app, workspace, true);
+    launches.started_by_daemon(std::process::id(), app, workspace);
     let socket = root.join("app_wire.sock");
     let workspace_id = uuid::Uuid::parse_str(workspace).expect("a workspace id");
     let kind = format!("tl.{app}.{root_type}");
@@ -212,7 +212,9 @@ fn in_window<R: Send>(
                 match join(&socket, app, workspace, workspace_id, &kind) {
                     Ok(manager) => break manager,
                     Err(why)
-                        if why.contains("not a member") && std::time::Instant::now() < until =>
+                        if (why.contains("not a member")
+                            || why.contains("closed the connection"))
+                            && std::time::Instant::now() < until =>
                     {
                         std::thread::park_timeout(std::time::Duration::from_millis(100));
                     }

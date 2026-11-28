@@ -221,7 +221,7 @@ fn an_idle_notes_window_in_a_workspace_this_device_holds_wakes_nothing() {
             let app_stop = Arc::clone(&stop);
             let stage = Arc::new(std::sync::Mutex::new("not started".to_owned()));
             let app_stage = Arc::clone(&stage);
-            launches.started(std::process::id(), NOTES, &workspace, true);
+            launches.started_by_daemon(std::process::id(), NOTES, &workspace);
             std::thread::scope(|scope| {
                 // The app's thread ends with `stop`, which this lets go of even when an assertion
                 // below fails: a failed test reports instead of waiting on an app nobody stops.

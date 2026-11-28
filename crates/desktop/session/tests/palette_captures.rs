@@ -71,7 +71,7 @@ fn session(socket: &Path, fixture: &Fixture) -> (crate::common::held::Hosted, Rc
     // The app speaks from this test's own process, so the launch the session would have recorded
     // for it names that process: what the broker admits the connection by.
     let launches = Arc::new(Launches::default());
-    launches.started(std::process::id(), TASKS, WORKSPACE, true);
+    launches.started_by_daemon(std::process::id(), TASKS, WORKSPACE);
     let apps = Rc::new(Apps::new(
         tilo_app_launch::SessionEnvironment::from_process(),
         None,

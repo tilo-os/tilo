@@ -168,7 +168,7 @@ fn an_app_that_shows_a_secret_has_its_window_withheld_in_copies() {
         .spawn_locked()
         .expect("a launched app's process");
     let app = "org.example.Vault";
-    launches.started(app_process.id(), app, "private", false);
+    launches.started_by_daemon(app_process.id(), app, "private");
     let _client = mapped(&mut session, app);
     let (_, (x, y, w, h)) = window(session.compositor(), app).expect("the app's window");
     let centre = (

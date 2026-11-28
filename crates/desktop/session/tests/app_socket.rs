@@ -38,12 +38,7 @@ fn session_hosting(
     // The app speaks from this test's own process, so the launch the session would have recorded
     // for it names that process: what the broker admits the connection by.
     let launches = std::sync::Arc::new(tilo_session::Launches::default());
-    launches.started(
-        std::process::id(),
-        "so.tilo.settings",
-        "the-workspace",
-        true,
-    );
+    launches.started_by_daemon(std::process::id(), "so.tilo.settings", "the-workspace");
     crate::common::headless_on(
         &[OutputConfig::new("HEADLESS-1", 1280, 720)],
         Options {

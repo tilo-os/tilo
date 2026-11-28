@@ -51,7 +51,7 @@ fn session(socket: &Path, fixture: &Fixture) -> crate::common::held::Hosted {
     // The app speaks from this test's own process, so the launch the session would have recorded
     // for it names that process.
     let launches = std::sync::Arc::new(Launches::default());
-    launches.started(std::process::id(), FILES, WORKSPACE, true);
+    launches.started_by_daemon(std::process::id(), FILES, WORKSPACE);
     let mut hosted = crate::common::held::hosted(
         Options {
             collab: false,

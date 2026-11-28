@@ -250,11 +250,11 @@ fn front_workspace(session: &mut Session) -> Option<String> {
 /// wire, its route joined. The session admits it as the launch it records for this test's process.
 fn connect(
     socket: &std::path::Path,
-    launches: &Launches,
+    launches: &std::sync::Arc<Launches>,
     (app, kind): (&str, &str),
     workspace: &str,
 ) -> collaboration::CollaborationManager {
-    launches.started(std::process::id(), app, workspace, true);
+    launches.started_by_daemon(std::process::id(), app, workspace);
     let workspace_id = uuid::Uuid::parse_str(workspace).expect("a workspace id");
     let join = || -> Result<collaboration::CollaborationManager, String> {
         let mut app_wire =
@@ -367,7 +367,7 @@ impl DocumentPort for Process {
 /// written through.
 fn started(
     socket: &std::path::Path,
-    launches: &Launches,
+    launches: &std::sync::Arc<Launches>,
     app: (&str, &str),
     workspace: &str,
 ) -> Rc<dyn DocumentPort> {
@@ -377,7 +377,7 @@ fn started(
 /// [`started`], as the process itself.
 fn process(
     socket: &std::path::Path,
-    launches: &Launches,
+    launches: &std::sync::Arc<Launches>,
     app: (&str, &str),
     workspace: &str,
 ) -> Process {
@@ -417,7 +417,7 @@ fn process(
 /// port's first wait is measured against.
 fn a_record_the_service_answers_late_opens_without_waiting(
     socket: &std::path::Path,
-    launches: &Launches,
+    launches: &std::sync::Arc<Launches>,
     (app, kind): (&str, &str),
     workspace: &str,
 ) {
