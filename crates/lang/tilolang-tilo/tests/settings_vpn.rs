@@ -186,21 +186,45 @@ fn a_vpn_profile_says_where_it_stands_and_what_went_wrong() {
             "{words} shows in the VPN section: {shown:?}"
         );
     }
-    // A tunnel at rest offers its switch with the state it is in; a failed one keeps the words
-    // of what went wrong.
-    assert!(
-        view.tree().of_kind("ui.Button").into_iter().any(|node| {
-            node.props.get("label") == Some(&Value::text("On"))
-                && node.props.get("toggled") == Some(&Value::Bool(true))
-        }),
-        "the connected profile's switch is on: {shown:?}"
-    );
-    assert!(
-        shown.iter().any(|text| text == "home.example"),
+    // A row names the server it reaches; where it stands is the switch beside it.
+    let profile = |title: &str| {
+        view.tree()
+            .of_kind("ui.ListRow")
+            .into_iter()
+            .find(|node| node.props.get("title") == Some(&Value::text(title)))
+            .unwrap_or_else(|| {
+                panic!(
+                    "the {title} row; the view drew {}",
+                    crate::fixtures::drawn(view.tree())
+                )
+            })
+    };
+    let switching = |node: &tilolang_runtime::UiNode, label: &str, on: bool| {
+        crate::fixtures::nodes(node).into_iter().any(|control| {
+            control.kind == "ui.Button"
+                && control.props.get("label") == Some(&Value::text(label))
+                && control.props.get("toggled") == Some(&Value::Bool(on))
+        })
+    };
+    let home = profile("Home");
+    assert_eq!(
+        home.props.get("secondary"),
+        Some(&Value::text("home.example")),
         "the row names the server without its port: {shown:?}"
     );
     assert!(
-        !shown.iter().any(|text| text == "home.example:51820"),
+        switching(home, "On", true),
+        "the connected profile's switch says it stands connected: {}",
+        crate::fixtures::drawn(view.tree())
+    );
+    let relay = profile("Relay");
+    assert!(
+        switching(relay, "Off", false),
+        "the profile that is down says so on its switch: {}",
+        crate::fixtures::drawn(view.tree())
+    );
+    assert!(
+        !shown.iter().any(|text| text.contains("home.example:51820")),
         "the port is not in the row: {shown:?}"
     );
 
