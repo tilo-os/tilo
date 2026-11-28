@@ -31,16 +31,16 @@ fn history_says_how_many_snapshots_of_each_class_a_change_keeps() {
     }
     let german = include_str!("../../../../apps/tl/backups/locales/de-DE.ftl");
     let english = [
-        ("Changed Hourly of", "to 25"),
-        ("Changed Daily of", "to 6"),
-        ("Changed Weekly of", "to 5"),
-        ("Changed Monthly of", "to 11"),
+        ("Changed Hourly of Policy", "to 25"),
+        ("Changed Daily of Policy", "to 6"),
+        ("Changed Weekly of Policy", "to 5"),
+        ("Changed Monthly of Policy", "to 11"),
     ];
     let in_german = [
-        ("Stündlich von", "auf 25 geändert"),
-        ("Täglich von", "auf 6 geändert"),
-        ("Wöchentlich von", "auf 5 geändert"),
-        ("Monatlich von", "auf 11 geändert"),
+        ("Stündlich von Aufbewahrung", "auf 25 geändert"),
+        ("Täglich von Aufbewahrung", "auf 6 geändert"),
+        ("Wöchentlich von Aufbewahrung", "auf 5 geändert"),
+        ("Monatlich von Aufbewahrung", "auf 11 geändert"),
     ];
     let policy = match app.host.runtime().read(app.root(), "policy").unwrap() {
         Value::Ref(policy) => (*policy.target).clone(),

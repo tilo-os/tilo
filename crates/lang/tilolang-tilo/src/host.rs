@@ -2372,8 +2372,15 @@ impl Host {
     /// id.
     #[must_use]
     pub fn label_at(&self, at: &ResourceRef) -> String {
+        self.label_words_at(at).0
+    }
+
+    /// [`Self::label_at`], with the message of its app's catalogue the label reads while no text
+    /// of the resource names it: what history names it by in the reader's language.
+    #[must_use]
+    pub fn label_words_at(&self, at: &ResourceRef) -> (String, Option<String>) {
         if let Some(text) = self.inner.store.first_text(at) {
-            return text;
+            return (text, None);
         }
         let package = self
             .inner
@@ -2391,10 +2398,14 @@ impl Host {
         match (package, lookup(&at.ty)) {
             (Some(package), Some(schema)) => {
                 let words = self.runtime().words();
-                crate::publish::untitled(&package.meta, schema, &*words)
+                let (key, _) = crate::publish::untitled_message(&package.meta, schema);
+                (
+                    crate::publish::untitled(&package.meta, schema, &*words),
+                    Some(key),
+                )
             }
-            (None, Some(schema)) => schema.spoken_name(),
-            (_, None) => at.ty.clone(),
+            (None, Some(schema)) => (schema.spoken_name(), None),
+            (_, None) => (at.ty.clone(), None),
         }
     }
 

@@ -23,11 +23,16 @@ pub fn version_entry(
     reader: Option<&tilolang_runtime::Actor>,
 ) -> Json {
     let published = resource_id(app, &version.resource);
-    let label = history_label(host, &version.resource);
+    let (label, label_key) = history_label(host, &version.resource);
     let mut entry = serde_json::to_value(version).unwrap_or_default();
     if let Some(entry) = entry.as_object_mut() {
         entry.insert("resource".to_owned(), Json::String(published));
         entry.insert("label".to_owned(), Json::String(label));
+        // The message the label reads when the app's words name the resource rather than its
+        // own text: history names it in the reader's language.
+        if let Some(key) = label_key {
+            entry.insert("label_key".to_owned(), Json::String(key));
+        }
         // What the version did to the resource it is a version of, read from the store's own
         // kind, beside the change's id.
         entry.insert(
@@ -214,7 +219,11 @@ fn entry_did(
     words: &dyn tilo_history::Messages,
 ) -> (String, tilo_actions::ActionItem, tilo_actions::Did) {
     let text = |key: &str| version[key].as_str().unwrap_or_default().to_owned();
-    let (resource, action, label) = (text("resource"), text("action"), text("label"));
+    let (resource, action) = (text("resource"), text("action"));
+    let label = version["label_key"]
+        .as_str()
+        .and_then(|key| words.format(key, &tilo_history::FluentArgs::new()))
+        .unwrap_or_else(|| text("label"));
     let named = version["named"].as_str().map(str::to_owned);
     let app = crate::publish::app_of(&resource)
         .unwrap_or_default()
@@ -297,18 +306,22 @@ fn entry_did(
 
 /// What the app's history calls the resource `id` (as [`ResourceRef::id_string`] writes it): an
 /// item by its label as published, a package's root by its type ("Notebook"), as the app's name
-/// it is published under says nothing in the app's own history.
-fn history_label(host: &Host, id: &str) -> String {
+/// it is published under says nothing in the app's own history. With the message of the app's
+/// catalogue it reads, where the app's words name it rather than its own text.
+fn history_label(host: &Host, id: &str) -> (String, Option<String>) {
     let Some(at) = host
         .store()
         .type_of_id(id)
         .and_then(|ty| ResourceRef::parse_id(id, ty))
     else {
-        return String::new();
+        return (String::new(), None);
     };
     match (&at.item, crate::schema::lookup(&at.ty)) {
-        (None, Some(schema)) => schema.spoken_name(),
-        _ => host.label_at(&at),
+        (None, Some(schema)) => (
+            schema.spoken_name(),
+            Some(tilolang::messages::key_of(&at.ty)),
+        ),
+        _ => host.label_words_at(&at),
     }
 }
 

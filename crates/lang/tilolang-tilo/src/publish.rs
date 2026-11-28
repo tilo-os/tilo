@@ -213,31 +213,45 @@ pub fn app_of_address(address: &str) -> Option<&str> {
 /// list").
 #[must_use]
 pub fn untitled(meta: &Meta, schema: &crate::schema::TypeSchema, words: &dyn Words) -> String {
+    let (key, source) = untitled_message(meta, schema);
+    words.word(&key, &[], &source)
+}
+
+/// The message of the app's catalogue [`untitled`] reads, and the words it reads without one.
+#[must_use]
+pub fn untitled_message(meta: &Meta, schema: &crate::schema::TypeSchema) -> (String, String) {
     meta.types
         .iter()
         .find(|declared| declared.id == schema.id)
         .map_or_else(
             || {
                 if meta.roots.contains(&schema.id) {
-                    app_name(words, meta)
+                    (tilolang::messages::key_of(&meta.app), meta.title.clone())
                 } else {
-                    schema.untitled()
+                    (tilolang::messages::key_of(&schema.id), schema.untitled())
                 }
             },
-            |declared| untitled_of(meta, declared, words),
+            |declared| untitled_message_of(meta, declared),
         )
 }
 
 /// What a document of `declared` is called while its title is empty: the words its type declares,
-/// translated; else an app's root by the app's name, translated; else its type's name.
+/// translated; else an app's root by the app's name, translated; else its type's label,
+/// translated.
 fn untitled_of(meta: &Meta, declared: &tilolang::meta::TypeMeta, words: &dyn Words) -> String {
+    let (key, source) = untitled_message_of(meta, declared);
+    words.word(&key, &[], &source)
+}
+
+/// The message [`untitled_of`] reads, and the words it reads without one.
+fn untitled_message_of(meta: &Meta, declared: &tilolang::meta::TypeMeta) -> (String, String) {
+    let key = tilolang::messages::key_of(&declared.id);
     if let Some(untitled) = &declared.untitled {
-        return said_of(words, &declared.id, "untitled", None, untitled);
-    }
-    if meta.roots.contains(&declared.id) {
-        app_name(words, meta)
+        (format!("{key}.untitled"), untitled.clone())
+    } else if meta.roots.contains(&declared.id) {
+        (tilolang::messages::key_of(&meta.app), meta.title.clone())
     } else {
-        crate::schema::spoken(&declared.name)
+        (key, declared.label())
     }
 }
 
