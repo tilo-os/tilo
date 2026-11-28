@@ -23,14 +23,30 @@ pub enum BadgeContent {
     Text(String),
 }
 
+/// A dot is a mark standing straight on its ground, in its style's own colour (never a tinted
+/// chip's pale wash, which is a ground for words). That ground may be a material's glass, which
+/// shows what is under it within its band, so the dot clears the non-text floor at the far end of
+/// the widest band a material may take ([`MATERIAL_SPREAD`] off its ground).
+///
+/// [`MATERIAL_SPREAD`]: tilo_ui_base::tokens::finish::MATERIAL_SPREAD
 fn dot_colour(style: ChipStyle, modified: bool, theme: &Theme) -> vello::peniko::Color {
     if modified {
-        theme.text_primary
-    } else {
-        style
-            .colors(theme, theme.tokens.colors.surfaces.content, false, false)
-            .fill
+        return theme.text_primary;
     }
+    let colors = &theme.tokens.colors;
+    let ground = colors.surfaces.content;
+    let tone = match style {
+        ChipStyle::Neutral => colors.text_dim,
+        ChipStyle::Tinted(tone) => tone.colour(theme),
+        ChipStyle::Identity(identity) => identity,
+        ChipStyle::Live | ChipStyle::Accent => style.colors(theme, ground, false, false).fill,
+    };
+    colors.ink_on(
+        ground,
+        tone,
+        tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST
+            * tilo_ui_base::tokens::finish::MATERIAL_SPREAD,
+    )
 }
 
 fn paint_dot(
@@ -859,6 +875,69 @@ mod tests {
     use tilo_ui_base::presence::PresenceCtx;
     use tilo_ui_base::widget::Tone;
     use vello_encoding::DrawTag;
+
+    /// What stands on the shell's chrome (a dock item's glyph and label, its attention or live
+    /// dot) reads over any wallpaper: the chrome's glass shows what is under it only within its
+    /// material band, so each holds its floor against the band's darkest and lightest ends, in
+    /// every theme and chrome material.
+    #[test]
+    fn what_stands_on_the_chrome_reads_over_any_wallpaper() {
+        use tilo_ui_base::a11y::contrast_ratio;
+        use tilo_ui_base::tokens::ChromeMaterial;
+        use tilo_ui_base::tokens::colors::{NON_TEXT_MIN_CONTRAST, ON_FILL_MIN_CONTRAST};
+        let mut failures = Vec::new();
+        for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
+            let ground = tilo_ui_base::chrome::panel_ground(&theme);
+            let inside = theme.on_ground(ground);
+            let ink = crate::widget::button::face_colors(
+                &inside,
+                crate::widget::button::ButtonRole::Plain,
+                crate::widget::Interaction::default(),
+            )
+            .2;
+            let dots = [
+                ("live dot", dot_colour(ChipStyle::Live, false, &inside)),
+                (
+                    "attention dot",
+                    dot_colour(ChipStyle::Tinted(Tone::Warning), false, &inside),
+                ),
+            ];
+            for material in [
+                ChromeMaterial::Bar,
+                ChromeMaterial::Glass,
+                ChromeMaterial::Calm,
+            ] {
+                let ends = if theme.chrome_material(material).translucent() {
+                    let (dark, light) =
+                        tilo_ui_base::tokens::finish::material_band(&theme.tokens.colors, ground);
+                    [dark, light]
+                } else {
+                    [ground, ground]
+                };
+                for under in ends {
+                    let mut check = |what: &str, colour, floor: f64| {
+                        let ratio = contrast_ratio(colour, under);
+                        if ratio < floor {
+                            failures.push(format!(
+                                "{} {material:?}: {what} {ratio:.2}:1 over {:?}",
+                                theme.name,
+                                under.to_rgba8()
+                            ));
+                        }
+                    };
+                    check("label and glyph", ink, ON_FILL_MIN_CONTRAST);
+                    for (what, dot) in dots {
+                        check(what, dot, NON_TEXT_MIN_CONTRAST);
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "on the chrome:\n  {}",
+            failures.join("\n  ")
+        );
+    }
 
     /// COLOR is Vello's tag for a solid-colour fill — circles, rounded
     /// rects, and glyph runs all emit it, so a delta of zero proves nothing

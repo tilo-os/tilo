@@ -3,7 +3,6 @@
 use taffy::{NodeId, TaffyTree};
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
-use vello::peniko::Color;
 
 use tilo_ui_base::{component::Component, component::Described, component::PartViews};
 
@@ -164,51 +163,6 @@ impl PartViews for ChromeBody {
     }
 }
 
-pub fn paint_bar_body(
-    scene: &mut Scene,
-    transform: Affine,
-    rect: Rect,
-    theme: &Theme,
-    ground: Color,
-    flush: tilo_ui_base::part_paint::Sides,
-) {
-    if rect.width() <= 0.0 || rect.height() <= 0.0 {
-        return;
-    }
-    let body = RoundedRect::from_rect(rect, 0.0);
-    // The sides that stand on the display's own edge are flush: the body
-    // draws no rim, edge or hairline there, so no pixel of another colour
-    // shows between it and the screen's edge.
-    tilo_ui_base::part_paint::backdrop::fill_role_flush(
-        scene,
-        transform,
-        &body,
-        tilo_ui_base::tokens::SurfaceRole::Bar,
-        theme.finish(tilo_ui_base::tokens::SurfaceRole::Bar),
-        theme,
-        ground,
-        flush,
-    );
-    let (width, ink) = tilo_ui_base::surface::border(theme).unwrap_or_else(|| {
-        (
-            1.0,
-            if theme
-                .finish(tilo_ui_base::tokens::SurfaceRole::Bar)
-                .hairline()
-            {
-                tilo_ui_base::chrome::chrome_hairline(theme)
-            } else {
-                Color::TRANSPARENT
-            },
-        )
-    });
-    if ink.components[3] <= 0.0 {
-        return;
-    }
-    let rule = Rect::new(rect.x0, rect.y1 - width, rect.x1, rect.y1);
-    scene.fill(vello::peniko::Fill::NonZero, transform, ink, None, &rule);
-}
-
 impl ChromeBody {
     /// The body's size across the edge it rides: its height on a top or foot edge, its width up
     /// a side.
@@ -297,21 +251,32 @@ impl ChromeBody {
             tilo_ui_base::chrome::panel_ground(theme),
             self.flush_sides(),
         );
-        let (width, ink) = tilo_ui_base::surface::border(theme).unwrap_or_else(|| {
-            (
-                1.0,
-                if finish.hairline() {
-                    tilo_ui_base::chrome::chrome_hairline(theme)
-                } else {
-                    Color::TRANSPARENT
-                },
-            )
-        });
+        // The band's edge is the floating surfaces' one (`chrome::panel_border`), or the border a
+        // theme draws round everything: a band stands over whatever wallpaper is under it as a
+        // menu or a card does. A square band runs to its screen edges, so it draws the edge only
+        // on its open side.
+        let (width, ink) = tilo_ui_base::surface::border(theme)
+            .unwrap_or_else(|| (1.0, tilo_ui_base::chrome::panel_border(theme)));
         if ink.components[3] <= 0.0 {
             return;
         }
         match self.shape {
-            ChromeShape::Square => {}
+            ChromeShape::Square => {
+                let half = width / 2.0;
+                let (from, to) = match self.edge {
+                    ChromeEdge::Top => ((rect.x0, rect.y1 - half), (rect.x1, rect.y1 - half)),
+                    ChromeEdge::Bottom => ((rect.x0, rect.y0 + half), (rect.x1, rect.y0 + half)),
+                    ChromeEdge::Leading => ((rect.x1 - half, rect.y0), (rect.x1 - half, rect.y1)),
+                    ChromeEdge::Trailing => ((rect.x0 + half, rect.y0), (rect.x0 + half, rect.y1)),
+                };
+                scene.stroke(
+                    &Stroke::new(width),
+                    transform,
+                    ink,
+                    None,
+                    &vello::kurbo::Line::new(from, to),
+                );
+            }
             ChromeShape::Rounded => {
                 scene.stroke(
                     &Stroke::new(width),

@@ -216,7 +216,6 @@ pub use {canvas_navigation_hint::CanvasNavigation, canvas_navigation_hint::Canva
 pub use {shortcut_recorder::ShortcutRecorder, shortcut_recorder::ShortcutRecorderProps};
 pub mod primitives;
 mod row_menu;
-pub use chrome_body::paint_bar_body;
 pub use row_menu::RowMenu;
 pub use {
     primitives::BarChip, primitives::BarChipFace, primitives::BarChipLayout,
