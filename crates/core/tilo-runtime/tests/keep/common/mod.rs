@@ -496,6 +496,30 @@ pub async fn join_person_workspace(hosting_device: &Hosted, device: &TestDevice,
             },
         )
         .await;
+        // The device enters the workspace as itself, which only it can sign: a device of the
+        // person's signs its own entry as it signs in, so the copy it keeps names it and a
+        // write it makes there has an identity that copy can check. A copy the hand-over
+        // already names it in needs nothing.
+        let own = tilo_server_protocol::servers::person_workspace_id(&device.cert.user_public_key);
+        let listed = at
+            .host
+            .workspaces()
+            .state(&own)
+            .await
+            .and_then(|state| {
+                state
+                    .governance()
+                    .member_list_access(std::time::SystemTime::now())
+                    .ok()
+            })
+            .is_some_and(|members| members.member_devices.contains(&device.device_pubkey()));
+        if !listed {
+            at.host
+                .workspaces()
+                .enter(&own, (&device.cert, &device.sk))
+                .await
+                .expect("the joining device enters the person's own workspace");
+        }
     })
     .await;
 }
