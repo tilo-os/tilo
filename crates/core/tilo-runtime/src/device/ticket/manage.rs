@@ -390,6 +390,7 @@ impl Fleet {
         );
         Ok(tilo_api::daemon::enter::founded_entry(
             &self.endpoint,
+            reached_here(&self.endpoint),
             (workspace, name),
             server_cert,
         ))
@@ -405,12 +406,44 @@ async fn reached_of(endpoint: &Endpoint, cert: &DeviceCert) -> Option<iroh::Endp
         .ok()
 }
 
+/// Whether `ip` is the link-local kind a neighbour may reach and a network usually cannot.
+fn link_local(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => ip.is_link_local(),
+        std::net::IpAddr::V6(ip) => ip.is_unicast_link_local(),
+    }
+}
+
+/// The address a ticket or login entry names for this device: where it published itself and each
+/// of this host's interfaces at its port, never loopback and link-local only when there is no
+/// other, so a computer beside it dials it directly instead of waiting for a relay.
+fn reached_here(endpoint: &Endpoint) -> Reached {
+    let mut reached = tilo_api::daemon::enter::reached_of(&endpoint.addr());
+    if let Some(port) = endpoint
+        .bound_sockets()
+        .first()
+        .map(std::net::SocketAddr::port)
+    {
+        let mut addrs: Vec<_> = if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|interface| std::net::SocketAddr::new(interface.addr.ip(), port))
+            .filter(|address| !address.ip().is_loopback())
+            .collect();
+        if addrs.iter().any(|address| !link_local(address.ip())) {
+            addrs.retain(|address| !link_local(address.ip()));
+        }
+        let known: std::collections::BTreeSet<_> = reached.direct.iter().copied().collect();
+        reached
+            .direct
+            .extend(addrs.into_iter().filter(|address| !known.contains(address)));
+    }
+    reached
+}
+
 impl Issuer for Fleet {
     fn serving(&self) -> Result<(Reached, ActionService), String> {
-        Ok((
-            tilo_api::daemon::enter::reached_of(&self.endpoint.addr()),
-            self.service.clone(),
-        ))
+        Ok((reached_here(&self.endpoint), self.service.clone()))
     }
 
     fn device(&self) -> Result<(DeviceCert, Arc<dyn DeviceSigner>), String> {

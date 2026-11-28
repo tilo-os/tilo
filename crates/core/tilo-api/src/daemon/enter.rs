@@ -361,6 +361,7 @@ pub fn login_entry(login: &Device) -> Result<Entry, String> {
 #[must_use]
 pub fn founded_entry(
     endpoint: &iroh::Endpoint,
+    server: Reached,
     (workspace, name): (String, String),
     server_cert: tilo_user_identity::DeviceCert,
 ) -> Entry {
@@ -368,7 +369,7 @@ pub fn founded_entry(
         workspace,
         workspace_name: Some(name),
         server_cert,
-        server: reached_of(&endpoint.addr()),
+        server,
         site: FOUNDED_SITE.to_owned(),
         host_origin: format!("{IROH_ONLY}{}", endpoint.id()),
     }
