@@ -1064,8 +1064,15 @@ impl HostedWorkspace {
         // Every change of one write is its author's: whether they may write the document is
         // asked once, of the workspace's one permission check, and so is who they are.
         let now = tilo_clock::wall();
-        let permitted = self.may_start(author, (app, doc), now).is_ok();
         let permissions = self.peer().permissions(author, now);
+        let placed = self.peer().placed_device(&author, now).is_some();
+        let permitted = if placed {
+            self.may_start(author, (app, doc), now).is_ok()
+        } else {
+            permissions
+                .as_ref()
+                .is_ok_and(|member| Self::member_may_start(member, (app, doc), now).is_ok())
+        };
         let author_person = match permissions {
             Ok(member) => member
                 .acting

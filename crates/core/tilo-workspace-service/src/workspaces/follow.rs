@@ -216,6 +216,16 @@ impl HostedWorkspace {
             .peer()
             .permissions(author, now)
             .map_err(|error| error.to_string())?;
+        Self::member_may_start(&member, (app, document), now)
+    }
+
+    /// Whether `member`, a member device's access, may start `document` of `app`: what
+    /// [`Self::may_start`] asks of a device that is no placed one.
+    pub(super) fn member_may_start(
+        member: &tilo_action_policy::MemberAccess,
+        (app, document): (&str, &str),
+        now: web_time::SystemTime,
+    ) -> Result<(), String> {
         let node = collab_types::validator::document_node(&member.policy.workspace, app, document);
         if !member.allows(&node, tilo_action_types::ActionKind::Undoable, now) {
             return Err(format!(
