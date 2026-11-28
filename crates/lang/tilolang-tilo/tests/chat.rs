@@ -3316,3 +3316,135 @@ fn a_person_is_reported_and_a_decision_is_overturned_on_the_moderators_page() {
         assert!(shown.contains(&part.to_owned()), "{part} in {shown:?}");
     }
 }
+
+/// What each change did is a sentence the history reads, and a change that goes both ways picks
+/// its words by the parameter.
+#[test]
+fn what_each_change_did_is_a_sentence_the_history_reads() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let meta = ada.host.package(APP).unwrap().meta;
+    let did = |action: &str| {
+        meta.action_named(action)
+            .and_then(|action| action.did.clone())
+    };
+    for (action, said) in [
+        ("new_channel", "made a channel"),
+        ("new_category", "made a category"),
+        ("new_voice_channel", "made a voice channel"),
+        ("rename_channel", "renamed a channel"),
+        ("rename_voice_channel", "renamed a voice channel"),
+        ("set_topic", "set a channel's topic"),
+        ("rename_category", "renamed a category"),
+        ("archive_channel", "restored a channel"),
+        ("archive_thread", "reopened a thread"),
+        ("edit", "edited a message"),
+        ("delete", "deleted a message"),
+        ("pin", "unpinned a message"),
+        ("react", "reacted to a message"),
+        ("delete_channel", "deleted a channel"),
+        ("delete_category", "deleted a category"),
+        ("decide", "decided a report"),
+        ("overturn", "overturned a decision"),
+        ("ask_for_sub_agent", "asked for a sub-agent"),
+    ] {
+        assert_eq!(did(action).as_deref(), Some(said), "{action}'s words");
+    }
+    // The changes that go both ways say what they did whichever way they went.
+    for action in ["archive_channel", "archive_thread", "pin"] {
+        assert!(
+            meta.action_named(action)
+                .is_some_and(|action| action.did_by.is_some()),
+            "{action} picks its words by the parameter"
+        );
+    }
+}
+
+/// A message's file is handed to the system's one Export…: the copy is the file the message
+/// carries, at the name it came in as.
+#[test]
+fn a_messages_file_is_saved_where_the_person_says() {
+    /// The device's content store, holding what the message carries.
+    struct Device;
+
+    impl tilolang_runtime::blob::BlobHost for Device {
+        fn read(&self, _hash: &str) -> Option<Vec<u8>> {
+            Some(b"the picture".to_vec())
+        }
+
+        fn choose(
+            &self,
+            _request: &tilolang_runtime::blob::FileRequest,
+        ) -> Result<Vec<tilolang_runtime::blob::FileValue>, String> {
+            Ok(Vec::new())
+        }
+
+        fn save(
+            &self,
+            _request: &tilolang_runtime::blob::SaveRequest,
+            _content: &[u8],
+        ) -> Result<tilolang_runtime::blob::Saved, String> {
+            Err("this test writes no files out".to_owned())
+        }
+
+        fn keep(
+            &self,
+            name: &str,
+            media: &str,
+            bytes: &[u8],
+        ) -> Result<tilolang_runtime::blob::FileValue, String> {
+            Ok(tilolang_runtime::blob::FileValue::new(
+                name,
+                media,
+                i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+                "cd".repeat(32),
+            ))
+        }
+    }
+
+    let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    ada.host.runtime().set_blobs(Device);
+    let all = Value::resource(&ada.host.root_of(APP).unwrap());
+    ada.commit();
+    let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
+    ada.commit();
+    let meta = ada.host.package(APP).unwrap().meta;
+    let picture = ada
+        .host
+        .argument(
+            &meta,
+            &serde_json::json!([{
+                "name": "Screenshot.png",
+                "media": "image/png",
+                "size": 52_000,
+                "hash": "cd".repeat(32),
+            }]),
+            "List<File>",
+        )
+        .expect("files as the action API says them");
+    let sent = call(
+        &ada,
+        "send",
+        vec![design, rich("Look at this."), Value::none(), picture],
+    );
+    let sent = match sent {
+        Value::Ref(at) => std::rc::Rc::unwrap_or_clone(at.target),
+        other => panic!("the message reads {other:?}"),
+    };
+    let attachment = match ada.read(&sent, "attachments") {
+        Value::List(items) => match items.into_iter().next() {
+            Some(Value::Ref(at)) => std::rc::Rc::unwrap_or_clone(at.target),
+            other => panic!("the attachment reads {other:?}"),
+        },
+        other => panic!("the attachments read {other:?}"),
+    };
+    let _ = loaded;
+    let saved = call(&ada, "save_attachment", vec![Value::resource(&attachment)]);
+    match saved {
+        Value::File(file) => {
+            assert_eq!(file.name, "Screenshot.png", "the name it came in as");
+            assert_eq!(file.media, "image/png", "the file it is");
+            assert_eq!(file.hash, "cd".repeat(32), "the bytes the message carries");
+        }
+        other => panic!("the export answers the file: {other:?}"),
+    }
+}

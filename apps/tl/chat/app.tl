@@ -432,7 +432,7 @@ primary action new_channel(
     name: Text = std.say("new-channel"),
     topic: Text = "",
     category: Option<Category> = .none,
-) -> TextChannel (icon: .plus, label: "New channel") {
+) -> TextChannel (icon: .plus, label: "New channel", did: "made a channel") {
     let made = TextChannel(name: name, topic: topic)
     if let c = category { c.channels.insert(made) } else { all.channels.insert(made) }
 }
@@ -441,6 +441,7 @@ primary action new_channel(
 action new_category(all: Conversations, name: Text = std.say("New category")) -> Category (
     icon: .folder_plus,
     label: "New category",
+    did: "made a category",
 ) {
     all.channels.insert(Category(name: name))
 }
@@ -450,7 +451,7 @@ action new_voice_channel(
     all: Conversations,
     name: Text = std.say("Voice"),
     category: Option<Category> = .none,
-) -> VoiceChannel (icon: .volume_2, label: "New voice channel") {
+) -> VoiceChannel (icon: .volume_2, label: "New voice channel", did: "made a voice channel") {
     let made = VoiceChannel(name: name)
     if let c = category { c.channels.insert(made) } else { all.channels.insert(made) }
 }
@@ -932,6 +933,16 @@ action open_attachment(f: Attached) uses files (icon: .external_link, label: "Op
     }
 }
 
+/// Hands a message's attachment to the system's one Export…, which saves the copy where the
+/// person says: the file is the one the message carries, at the name it came in as.
+action save_attachment(f: Attached) -> File (
+    icon: .download,
+    label: "Save the attachment",
+    export: "File",
+) {
+    File.at(f.name, f.blob)
+}
+
 /// The content address an attachment's bytes read at: the hash after `tilo-blob://`.
 fn attached_hash(f: Attached) -> Text {
     if let at = f.blob.find("://") { f.blob.slice(at + 3, f.blob.len()) } else { f.blob }
@@ -1157,6 +1168,7 @@ action relay_reaction(m: Message, emoji: Text, persona: Text, by: Text, given: B
 
 /// Deletes a channel and what was said in it, from the sidebar or the category it is in.
 destructive action delete_channel(from: Conversations | Category, ch: TextChannel | VoiceChannel) (
+    did: "deleted a channel",
     icon: .trash,
     label: "Delete channel",
 ) {
@@ -1169,6 +1181,7 @@ destructive action delete_channel(from: Conversations | Category, ch: TextChanne
 
 /// Deletes a category that holds no channel.
 destructive action delete_category(all: Conversations, c: Category) (
+    did: "deleted a category",
     icon: .trash,
     label: "Delete category",
 ) {
@@ -1206,7 +1219,11 @@ action move_category(all: Conversations, c: Category, at: Int = -1) (
 }
 
 /// Renames a text channel. What was said in it stays.
-action rename_channel(ch: TextChannel, name: Text) (icon: .pencil, label: "Rename channel") {
+action rename_channel(ch: TextChannel, name: Text) (
+    icon: .pencil,
+    label: "Rename channel",
+    did: "renamed a channel",
+) {
     require moderates(invoker) "Only the workspace's moderators rename a channel"
     require name.trim() != "" "Name the channel first"
     ch.name = name.trim()
@@ -1216,6 +1233,7 @@ action rename_channel(ch: TextChannel, name: Text) (icon: .pencil, label: "Renam
 action rename_voice_channel(ch: VoiceChannel, name: Text) (
     icon: .pencil,
     label: "Rename voice channel",
+    did: "renamed a voice channel",
 ) {
     require moderates(invoker) "Only the workspace's moderators rename a channel"
     require name.trim() != "" "Name the channel first"
@@ -1223,13 +1241,21 @@ action rename_voice_channel(ch: VoiceChannel, name: Text) (
 }
 
 /// Says what a channel is for, in its topic.
-action set_topic(ch: TextChannel, topic: Text) (icon: .file_text, label: "Set the topic") {
+action set_topic(ch: TextChannel, topic: Text) (
+    icon: .file_text,
+    label: "Set the topic",
+    did: "set a channel's topic",
+) {
     require moderates(invoker) "Only the workspace's moderators set a channel's topic"
     ch.topic = topic.trim()
 }
 
 /// Renames a category. Its channels stay in it.
-action rename_category(c: Category, name: Text) (icon: .pencil, label: "Rename category") {
+action rename_category(c: Category, name: Text) (
+    icon: .pencil,
+    label: "Rename category",
+    did: "renamed a category",
+) {
     require moderates(invoker) "Only the workspace's moderators rename a category"
     require name.trim() != "" "Name the category first"
     c.name = name.trim()
@@ -1239,6 +1265,7 @@ action rename_category(c: Category, name: Text) (icon: .pencil, label: "Rename c
 action archive_channel(ch: TextChannel, archived: Bool = not ch.archived) (
     icon: .archive,
     label: if archived { "Archive channel" } else { "Restore channel" },
+    did: if archived { "archived a channel" } else { "restored a channel" },
 ) {
     require moderates(invoker) "Only the workspace's moderators archive a channel"
     ch.archived = archived
@@ -1255,6 +1282,7 @@ fn mine(t: Thread) -> Bool {
 action archive_thread(t: Thread, archived: Bool = not t.archived) (
     icon: .archive,
     label: if archived { "Archive thread" } else { "Reopen thread" },
+    did: if archived { "archived a thread" } else { "reopened a thread" },
 ) {
     require moderates(invoker) or mine(t) "Only who started it or a moderator archives a thread"
     t.archived = archived
@@ -1267,7 +1295,7 @@ action edit(
     body: RichText = m.body,
     turn: Text = m.turn,
     reasoning: Text = m.reasoning,
-) (icon: .pencil, label: "Edit") {
+) (icon: .pencil, label: "Edit", did: "edited a message") {
     require created(m)?.owner == invoker "Only its author can edit a message"
     // An agent's answer is written as it comes, and its model may reason before it writes a
     // word: its message stands empty until then.
@@ -1311,6 +1339,7 @@ action continue_answer(to: TextChannel | Thread | Direct, m: Message) -> Message
 destructive action delete(to: TextChannel | Thread | Direct, m: Message) (
     icon: .trash,
     label: "Delete",
+    did: "deleted a message",
 ) {
     match to {
         c: TextChannel => {
@@ -1339,12 +1368,17 @@ action pin(m: Message, pinned: Bool = not m.pinned) (
     label: if pinned { "Pin" } else { "Unpin" },
     icon: .pin,
     on: m.pinned,
+    did: if pinned { "pinned a message" } else { "unpinned a message" },
 ) {
     m.pinned = pinned
 }
 
 /// Adds your reaction with an emoji to a message, or takes it back when you had reacted with it.
-action react(m: Message, emoji: Text) (icon: .smile_plus, label: "React") {
+action react(m: Message, emoji: Text) (
+    icon: .smile_plus,
+    label: "React",
+    did: "reacted to a message",
+) {
     let mine = if let who = m.reactions.get(emoji) { who.any(p -> p == invoker) } else { false }
     if mine { m.reactions.remove(emoji, invoker) } else { m.reactions.add(emoji, invoker) }
 }
@@ -1443,7 +1477,7 @@ action report_person(all: Conversations, who: Actor, reason: Text) -> Report (
 
 /// Settles a report: what a moderator decided about it. A report whose decision was overturned
 /// is decided again this way.
-action decide(r: Report, decision: Text) (icon: .shield, label: "Decide") {
+action decide(r: Report, decision: Text) (icon: .shield, label: "Decide", did: "decided a report") {
     require moderates(invoker) "Only the workspace's moderators settle a report"
     require decision.trim() != "" "Say what was decided"
     r.decision = decision.trim()
@@ -1453,7 +1487,11 @@ action decide(r: Report, decision: Text) (icon: .shield, label: "Decide") {
 /// Overturns what was decided about a report, saying why: the report is open again, for a
 /// moderator to decide anew, and the decision overturned stays in its history. A ban it decided
 /// is lifted, so the person may come back.
-action overturn(r: Report, why: Text) (icon: .undo_2, label: "Overturn decision") {
+action overturn(r: Report, why: Text) (
+    icon: .undo_2,
+    label: "Overturn decision",
+    did: "overturned a decision",
+) {
     require moderates(invoker) "Only the workspace's moderators overturn a decision"
     require r.decision != "" "Only a decided report can be overturned"
     require why.trim() != "" "Say why the decision is overturned"
@@ -1832,7 +1870,7 @@ action ask_for_sub_agent(
     all: Conversations,
     agent: workspace.Agent,
     job: Text = "",
-) -> Option<Message> (icon: .pencil, label: "Start a sub-agent") {
+) -> Option<Message> (icon: .pencil, label: "Start a sub-agent", did: "asked for a sub-agent") {
     require job.trim() != "" "Say what the job is first"
     let who = agent_member(agent)
     match who {

@@ -185,6 +185,7 @@ d-qaa5kdra = Eine Ansicht senden
 
 d-vhmhrq2t = Löschen
     .doc = Löscht eine Nachricht aus dem Kanal oder Thread, in dem sie steht.
+    .did = hat eine Nachricht gelöscht
 
 d-6uysx57s = Thread beginnen
     .doc = Beginnt einen Thread aus einer Nachricht eines Kanals oder einer Direktunterhaltung, benannt nach dem, was die Nachricht sagt.
@@ -438,6 +439,7 @@ d-6372fg6z = Weiterleiten
 d-jozxp5qy = Kanal löschen
     .doc = Löscht einen Kanal und was darin gesagt wurde, aus der Seitenleiste oder der Kategorie, in der er ist.
     .w-only-the-workspace-s-moderators-delete = Nur die Moderierenden des Arbeitsbereichs löschen einen Kanal
+    .did = hat einen Kanal gelöscht
 
 d-7sjai347 = Melden
     .doc = Meldet eine Nachricht einer Unterhaltung an die Moderatoren des Arbeitsbereichs, mit Grund, wenn die meldende Person einen nennt.
@@ -601,6 +603,7 @@ d-yczlubh7-c = Ka
 d-4scklxqs = Neuer Kanal
     .doc = Fügt der Seitenleiste einen Textkanal hinzu, unter `category`, wenn angegeben, und zu `topic`, wenn das gesetzt ist.
     .w-new-channel = neuer-kanal
+    .did = hat einen Kanal angelegt
 
 d-4scklxqs-name = Name
 
@@ -611,12 +614,14 @@ d-4scklxqs-category = Kategorie
 d-cq7rcfwg = Neue Kategorie
     .doc = Fügt der Seitenleiste eine Kategorie hinzu.
     .w-new-category = Neue Kategorie
+    .did = hat eine Kategorie angelegt
 
 d-cq7rcfwg-name = Name
 
 d-f4qj2rwa = Neuer Sprachkanal
     .doc = Fügt der Seitenleiste einen Sprachkanal hinzu, unter `category`, wenn angegeben.
     .w-voice = Sprache
+    .did = hat einen Sprachkanal angelegt
 
 d-f4qj2rwa-name = Name
 
@@ -751,6 +756,7 @@ d-e3rwn5pb = Kategorie löschen
     .doc = Löscht eine Kategorie, die keinen Kanal hält.
     .w-only-the-workspace-s-moderators-delete = Nur die Moderierenden des Arbeitsbereichs löschen eine Kategorie
     .w-move-or-delete-its-channels-first = Verschiebe oder lösche zuerst ihre Kanäle
+    .did = hat eine Kategorie gelöscht
 
 d-e3rwn5pb-c = Ka
 
@@ -774,6 +780,7 @@ d-k5m36ngd = Kanal umbenennen
     .doc = Benennt einen Textkanal um.
     .w-only-the-workspace-s-moderators-rename = Nur die Moderierenden des Arbeitsbereichs benennen einen Kanal um
     .w-name-the-channel-first = Benenne zuerst den Kanal
+    .did = hat einen Kanal umbenannt
 
 d-k5m36ngd-name = Name
 
@@ -781,12 +788,14 @@ d-tekxv77d = Sprachkanal umbenennen
     .doc = Benennt einen Sprachkanal um.
     .w-only-the-workspace-s-moderators-rename = Nur die Moderierenden des Arbeitsbereichs benennen einen Kanal um
     .w-name-the-channel-first = Benenne zuerst den Kanal
+    .did = hat einen Sprachkanal umbenannt
 
 d-tekxv77d-name = Name
 
 d-sgvix76a = Thema setzen
     .doc = Sagt, wofür ein Kanal da ist, in seinem Thema.
     .w-only-the-workspace-s-moderators-set = Nur die Moderierenden des Arbeitsbereichs setzen das Thema eines Kanals
+    .did = hat das Thema eines Kanals gesetzt
 
 d-sgvix76a-topic = Thema
 
@@ -794,6 +803,7 @@ d-ciefrn2e = Kategorie umbenennen
     .doc = Benennt eine Kategorie um.
     .w-only-the-workspace-s-moderators-rename = Nur die Moderierenden des Arbeitsbereichs benennen eine Kategorie um
     .w-name-the-category-first = Benenne zuerst die Kategorie
+    .did = hat eine Kategorie umbenannt
 
 d-ciefrn2e-name = Name
 
@@ -802,6 +812,10 @@ d-z7ux3t5k = Kanal archivieren
     .w-only-the-workspace-s-moderators-archive = Nur die Moderierenden des Arbeitsbereichs archivieren einen Kanal
     .w-archive-channel = Kanal archivieren
     .w-restore-channel = Kanal zurückholen
+    .did = { $archived ->
+        [true] hat einen Kanal beiseitegelegt
+       *[other] hat einen Kanal wiederhergestellt
+    }
 
 d-z7ux3t5k-archived = Archiviert
 
@@ -810,6 +824,10 @@ d-2z76tvdn = Thread archivieren
     .w-only-who-started-it-or-a = Nur wer ihn begonnen hat oder ein Moderator archiviert einen Thread
     .w-archive-thread = Thread archivieren
     .w-reopen-thread = Thread wieder öffnen
+    .did = { $archived ->
+        [true] hat einen Thread beiseitegelegt
+       *[other] hat einen Thread wieder geöffnet
+    }
 
 d-2z76tvdn-archived = Archiviert
 
@@ -817,6 +835,7 @@ d-yjc4fmrk = Bearbeiten
     .doc = Ändert, was eine Nachricht sagt.
     .w-only-its-author-can-edit-a = Nur ihr Autor kann eine Nachricht bearbeiten
     .w-type-a-message-first = Tippe zuerst eine Nachricht
+    .did = hat eine Nachricht bearbeitet
 
 d-yjc4fmrk-body = Text
 
@@ -826,11 +845,16 @@ d-nzltze4g = Anheften
     .doc = Heftet eine Nachricht an ihren Kanal an oder löst sie.
     .w-pin = Anheften
     .w-unpin = Lösen
+    .did = { $pinned ->
+        [true] hat eine Nachricht angeheftet
+       *[other] hat eine Nachricht gelöst
+    }
 
 d-nzltze4g-pinned = Angeheftet
 
 d-ia5g3jsz = Reagieren
     .doc = Fügt deine Reaktion mit einem Emoji zu einer Nachricht hinzu oder nimmt sie zurück, wenn du damit reagiert hattest.
+    .did = hat auf eine Nachricht reagiert
 
 d-ia5g3jsz-emoji = Emoji
 
@@ -838,6 +862,7 @@ d-honuhrmf = Entscheiden
     .doc = Entscheidet einen Bericht: was eine moderierende Person darüber entschied.
     .w-only-the-workspace-s-moderators-settle = Nur die Moderierenden des Arbeitsbereichs entscheiden einen Bericht
     .w-say-what-was-decided = Sag, was entschieden wurde
+    .did = hat über eine Meldung entschieden
 
 d-honuhrmf-decision = Entscheidung
 
@@ -997,6 +1022,7 @@ d-trsgwzny = Entscheidung aufheben
     .w-only-the-workspace-s-moderators-overturn = Nur die Moderierenden des Arbeitsbereichs heben eine Entscheidung auf
     .w-only-a-decided-report-can-be = Nur eine entschiedene Meldung lässt sich aufheben
     .w-say-why-the-decision-is-overturned = Sag, warum die Entscheidung aufgehoben wird
+    .did = hat eine Entscheidung umgestoßen
 
 d-trsgwzny-why = Warum
 
@@ -1105,6 +1131,7 @@ d-uwwi4gny = Modelleinstellungen öffnen
 d-4cgtoeqz = Unteragenten starten
     .doc = Bittet den Assistenten, einen Unteragenten für `job` zu starten, in der direkten Unterhaltung, in der er antwortet: `start-sub-agent` im Datensatz ist dort seine eigene Aktion, und der Unteragent meldet sich in dieser Unterhaltung, wo die Person ihn verfolgt.
     .w-say-what-the-job-is-first = Sag zuerst, was die Aufgabe ist
+    .did = hat einen Unteragenten angefordert
 
 d-4cgtoeqz-agent = Agent
 
@@ -1278,3 +1305,7 @@ d-p4nuzly7 = Anruf beigetreten
     .doc = Nimmt den Beitritt zurück, den ein Fenster beantwortet hat (`Conversations.join_ask`): Der Anruf, dem es beigetreten ist, braucht kein zweites Fenster, das ihm noch einmal beitritt.
 
 d-ouqueh6j = Sprachkanal beitreten~present
+
+d-y357bfk2 = Anhang speichern
+    .doc = Übergibt den Anhang einer Nachricht an das eine Export… des Systems, das die Kopie dort speichert, wo die Person es sagt: die Datei ist die, die die Nachricht trägt, unter dem Namen, unter dem sie ankam.
+    .export = Datei
