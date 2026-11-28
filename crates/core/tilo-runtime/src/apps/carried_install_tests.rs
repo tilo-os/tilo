@@ -79,6 +79,7 @@ fn app_tapp(
     let payload = dir.join(format!("payload-{name}"));
     std::fs::create_dir_all(payload.join("bin")).unwrap();
     std::fs::write(payload.join("bin/app"), b"#!/bin/true\n").unwrap();
+    std::fs::write(payload.join("surface.json"), SURFACE).unwrap();
     let mut bound = String::new();
     let _ = writeln!(bound, "runtime = \"{runtime}\"");
     let manifest = tilo_app_package::Manifest::from_toml_str(&format!(
@@ -256,7 +257,21 @@ fn the_runtime_the_program_carries_is_recorded_and_an_app_naming_it_installs() {
             .is_some(),
         "the app is installed"
     );
+    // Its signed surface is answered; changed after install, it no longer verifies, and is not.
+    let kept = |hash: &str| tilo_workspace_service::surfaces::kept("so.tilo.notes", hash);
+    let hash = blake3::hash(SURFACE).to_hex();
+    assert_eq!(kept(&hash).as_deref(), Some(SURFACE), "it answers");
+    let found = package_store::find_installed("so.tilo.notes").unwrap();
+    let file = found.unwrap().payload_root.join("surface.json");
+    let writable = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+    std::fs::set_permissions(&file, writable).unwrap();
+    std::fs::write(&file, b"{}").unwrap();
+    let loose = blake3::hash(b"{}").to_hex();
+    assert_eq!((kept(&hash), kept(&loose)), (None, None), "it is refused");
 }
+
+/// A compiled surface an app's package ships.
+const SURFACE: &[u8] = br#"{"format":2,"resources":[]}"#;
 
 #[test]
 fn an_app_naming_another_release_is_refused_by_name() {

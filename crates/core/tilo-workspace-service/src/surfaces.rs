@@ -56,13 +56,26 @@ pub const fn surface_of(_: &str, _: &str) -> Option<Vec<u8>> {
 /// The bytes of the surface `hash` of `app` this host decides its changes
 /// with: the one it runs the app with, or one the workspace gave it. The
 /// first is put in the content store here, so a host that runs a later version
-/// of the app still reads what was written with this one.
-pub(crate) fn kept(app: &str, hash: &str) -> Option<Vec<u8>> {
+/// of the app still reads what was written with this one. An installed one is read too.
+pub fn kept(app: &str, hash: &str) -> Option<Vec<u8>> {
     if let Some(bytes) = surface_of(app, hash) {
         keep(hash, &bytes);
         return Some(bytes);
     }
-    read(hash)
+    read(hash).or_else(|| installed_surface(hash))
+}
+
+/// The signed surface of an app this device installed whose address is `hash`, read from the
+/// package store the device keeps. A package another process installed while this daemon ran is
+/// one this daemon never named: every change of that app would wait for a surface no one brings.
+pub fn installed_surface(hash: &str) -> Option<Vec<u8>> {
+    let catalog = package_store::Catalog::from_env().ok()?;
+    catalog
+        .list()
+        .ok()?
+        .into_iter()
+        .filter_map(|package| package_store::integrity::signed_surface(&package))
+        .find(|surface| blake3::hash(surface).to_hex().as_str() == hash)
 }
 
 /// The bytes of the surface `hash` this host keeps, checked against the
