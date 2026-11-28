@@ -110,7 +110,10 @@ impl ChipStyle {
                 let (fill, edge) = if selected {
                     let accent = colors.intent.accent_ink;
                     let fill = mix8(ground, accent, tint_fill(theme, hovered));
-                    (fill, Some(mix8(ground, accent, TINT_EDGE)))
+                    // What says a chip is the chosen one is its edge, carried to the non-text
+                    // contrast floor as a tinted chip's boundary is: a fill alone reads at about
+                    // 1:1 against the chips beside it.
+                    (fill, Some(tinted_edge(theme, ground, accent)))
                 } else if hovered {
                     (
                         colors.lift_on(raised, 0.5),
@@ -1672,6 +1675,13 @@ mod tests {
                 let chosen = ChipStyle::Neutral.colors(&theme, ground, true, false);
                 assert_ne!(chosen.fill, neutral.fill, "a selected chip is tinted");
                 assert!(chosen.edge.is_some() && chosen.edge != neutral.edge);
+                let edge = chosen.edge.expect("a chosen chip is closed by its edge");
+                let reads = tilo_ui_base::a11y::contrast_ratio(edge, ground);
+                assert!(
+                    reads >= NON_TEXT_MIN_CONTRAST,
+                    "{}: a chosen chip's edge says so at the non-text floor: {reads:.2}:1",
+                    theme.name
+                );
                 assert!(
                     tilo_ui_base::a11y::contrast_ratio(chosen.ink, chosen.fill) >= SMALL_TEXT_MIN_CONTRAST
                 );
