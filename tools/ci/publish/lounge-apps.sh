@@ -2,11 +2,12 @@
 # The apps a Lounge runs for its workspace's people, as a device carries them:
 # the launcher each app's process starts in, the runtimes the apps execute,
 # the key all of them are signed with, and the default collection's tilolang
-# packages. usage: lounge-apps.sh OUT THIN FONTS [PROFILE]
+# packages. usage: lounge-apps.sh OUT THIN FONTS [PROFILE [PROGRAMS]]
 #
 # THIN is the thin tilolang runtime build (dist/dev/tilolang-runtime-build.sh:
 # the tilolang process, the shared runtime library it links, its engines and
-# libstd), FONTS the product font catalog the Tilo runtime bundle carries.
+# libstd), FONTS the product font catalog the Tilo runtime bundle carries, and
+# PROGRAMS lounge-app-programs.sh's build for PROFILE, built here when not given.
 #
 # OUT holds:
 #   bin/tilo-launcher                 what starts each app, beside the server
@@ -24,20 +25,15 @@
 # signed by any other key.
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
-usage='usage: lounge-apps.sh OUT THIN FONTS [PROFILE]'
+usage='usage: lounge-apps.sh OUT THIN FONTS [PROFILE [PROGRAMS]]'
 out=${1:?$usage}
 thin=$(realpath "${2:?$usage}")
 fonts=$(realpath "${3:?$usage}")
 profile=${4:-release}
+programs=${5:-}
 cd "$repo_root"
-target=${CARGO_TARGET_DIR:-$repo_root/target}
 case $profile in
-  release)
-    # As the image's programs are linked (lounge-binaries.sh): thin LTO keeps
-    # the build inside the memory a check's machine has.
-    export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-    launcher_features=() ;;
-  lounge-check) launcher_features=(--features dev-overrides) ;;
+  release | lounge-check) ;;
   *) die "unknown profile $profile: release or lounge-check" ;;
 esac
 [[ -f $thin/tilolang-process && -f $thin/libruntime_dylib.so && -f $thin/runtime-engines ]] \
@@ -51,23 +47,18 @@ trap 'rm -f "$plan"' EXIT
 python3 tools/apps/app_release.py --collection default > "$plan"
 release=$(jq -er '[.catalog[].runtime] | unique | if length == 1 then .[0] else error("the apps name different runtimes") end | sub("^tilo-runtime/"; "")' < "$plan")
 
-# The launcher on a build of its own where it has features: its `dev-overrides`
-# enables package-store's, which one build would unify into the server's
-# programs. The tilolang command and the standard library compiler are the
-# release's own build (dist/dev/nested-session-build.sh builds them the same
-# way), and the tilolang process beside the server is not a thin one.
-launcher_program=(-p launcher --bin tilo-launcher)
-if [ "${#launcher_features[@]}" -gt 0 ]; then
-  cargo build --locked --profile "$profile" "${launcher_program[@]}" "${launcher_features[@]}"
-  launcher_program=()
+# The programs it packs with: those lounge-app-programs.sh built (PROGRAMS, a
+# check's need), or built here first where none are handed over.
+if [ -n "$programs" ]; then
+  built=$(realpath "$programs")
+else
+  built=$(mktemp -d)
+  trap 'rm -f "$plan"; rm -rf "$built"' EXIT
+  bash tools/ci/publish/lounge-app-programs.sh "$built" "$profile"
 fi
-# Everything else in one build: one graph, and every unit the job's width allows
-# compiled at once, where three builds in turn waited on each other.
-cargo build --locked --profile "$profile" "${launcher_program[@]}" \
-  -p install --bin tilo-install \
-  -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilolang-process --bin tilolang-process \
-  -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std
-built=$target/$profile
+for bin in tilo-launcher tilolang-process tilo-install tilo-runtime-bundle tilolang tilolang-std; do
+  [[ -x $built/$bin ]] || die "no $bin among the app programs in $built"
+done
 
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/runtimes" "$out/packages" "$out/work"

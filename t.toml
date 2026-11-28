@@ -8335,8 +8335,8 @@ default = false
 [[check]]
 name = "lounge-apps"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "bash tools/ci/publish/lounge-apps.sh /target/publish/lounge/apps /target/tilolang-runtime /target/publish/lounge/fonts release"
-needs = ["tilolang-runtime", "lounge-fonts"]
+run = "bash tools/ci/publish/lounge-apps.sh /target/publish/lounge/apps /target/tilolang-runtime /target/publish/lounge/fonts release /target/publish/lounge/app-programs"
+needs = ["tilolang-runtime", "lounge-fonts", "lounge-app-programs"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge/apps/**"]
 timeout_secs = 7200
@@ -8349,10 +8349,33 @@ default = false
 [[check]]
 name = "lounge-check-apps"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "bash tools/ci/publish/lounge-apps.sh /target/publish/lounge-check/apps /target/tilolang-runtime /target/publish/lounge/fonts lounge-check"
-needs = ["tilolang-runtime", "lounge-fonts"]
+run = "bash tools/ci/publish/lounge-apps.sh /target/publish/lounge-check/apps /target/tilolang-runtime /target/publish/lounge/fonts lounge-check /target/publish/lounge-check/app-programs"
+needs = ["tilolang-runtime", "lounge-fonts", "lounge-check-app-programs"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge-check/apps/**"]
+timeout_secs = 7200
+default = false
+
+# The programs the apps above are packed with (tools/ci/publish/lounge-app-programs.sh), one
+# check per profile: they need neither the thin tilolang runtime nor the fonts, so they compile
+# beside those builds rather than after them. Packed in the same check, the apps' compile waited
+# for tilolang-runtime's 5 to 11 minutes before it began, on the path of every Lounge publish
+# and every check of the local stack.
+[[check]]
+name = "lounge-app-programs"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/ci/publish/lounge-app-programs.sh /target/publish/lounge/app-programs release"
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/lounge/app-programs/**"]
+timeout_secs = 7200
+default = false
+
+[[check]]
+name = "lounge-check-app-programs"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/ci/publish/lounge-app-programs.sh /target/publish/lounge-check/app-programs lounge-check"
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/lounge-check/app-programs/**"]
 timeout_secs = 7200
 default = false
 
@@ -8722,11 +8745,6 @@ timeout_secs = 3000
 [check.matrix]
 story = ["agent-mcp", "second-device", "files-in", "calendar-invite", "nextcloud-files", "mail-password", "shared-mailbox", "desktop-easy", "invite-live", "cli-login-ticket", "home-server-joins"]
 
-# The programs the local tilo.sh stack's checks run, and its server's laid-out context: built once
-# here, at the release's code and opt-level without its whole-program link (Cargo.toml's
-# `lounge-check`), so a check's bring-up compiles nothing. The server and its Discord worker are
-# lounge-check-binaries' (the Lounge's page checks run those); this adds the API server, the fake Discord,
-# the context's bots, surfaces and font catalog.
 # The login wrapper's contract in a disposable container (dist/ci/run-dev-session-test.sh): the
 # session scripts, copied into a digest-pinned Ubuntu image rather than mounted, refuse what a
 # person's session must when run by a non-root account. Docker creates and starts the container, so
@@ -8744,12 +8762,30 @@ requires = ["arch=x86_64"]
 isolation = "vm"
 on = ["idle", "stable", "dispatch"]
 
+# The stack's own programs for the checks above (tools/ci/publish/tilo-sh-check-programs.sh):
+# they need none of the Lounge's programs, fonts or apps, so they compile beside those builds.
+# Built inside tilo-sh-binaries, their 5 to 8 minutes of compiling began only once
+# lounge-check-apps had ended, on the path of every tilo.sh e2e flow.
+[[check]]
+name = "tilo-sh-check-programs"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/ci/publish/tilo-sh-check-programs.sh /target/publish/tilo-sh-check-programs"
+env = { CARGO_BUILD_JOBS = "8" }
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/tilo-sh-check-programs/**"]
+default = false
+
+# The programs the local tilo.sh stack's checks run, and its server's laid-out context: built once
+# here, at the release's code and opt-level without its whole-program link (Cargo.toml's
+# `lounge-check`), so a check's bring-up compiles nothing. The server and its Discord worker are
+# lounge-check-binaries' (the Lounge's page checks run those); this adds the API server, the fake Discord
+# and the launcher (tilo-sh-check-programs' build), and the context's bots, surfaces and font
+# catalog.
 [[check]]
 name = "tilo-sh-binaries"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "bash tools/ci/publish/tilo-sh-binaries.sh /target/publish/tilo-sh /target/publish/lounge-check/binaries /target/publish/lounge/fonts /target/publish/lounge-check/apps"
-needs = ["lounge-check-binaries", "lounge-fonts", "lounge-check-apps"]
-env = { CARGO_BUILD_JOBS = "8" }
+run = "bash tools/ci/publish/tilo-sh-binaries.sh /target/publish/tilo-sh /target/publish/lounge-check/binaries /target/publish/lounge/fonts /target/publish/lounge-check/apps /target/publish/tilo-sh-check-programs"
+needs = ["lounge-check-binaries", "lounge-fonts", "lounge-check-apps", "tilo-sh-check-programs"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/tilo-sh/**"]
 git = true
