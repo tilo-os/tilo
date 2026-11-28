@@ -226,30 +226,31 @@ tilo_test_env::scenario! {
             assert!(fill.components[3] <= 0.0);
             assert_eq!(edge, None);
             assert!(contrast_ratio(ink, colors.surfaces.content) >= ON_FILL_MIN_CONTRAST);
-            // The hovered plate is the state a person sees the control by, so it is a step of
-            // the ground that clears the non-text contrast floor.
+            // The hovered plate is a state cue, not the control's boundary: a step of the ground
+            // a person still sees on a laptop panel in daylight, under a label that keeps its
+            // own floor on it.
             let plate = face_colors(&theme, ButtonRole::Plain, hover).0;
             assert!(
-                contrast_ratio(plate, colors.surfaces.content)
-                    >= 3.0 - 0.05,
+                contrast_ratio(plate, colors.surfaces.content) >= 1.2,
                 "{}: a plain control's hover plate is a {:.2}:1 step",
                 theme.name,
                 contrast_ratio(plate, colors.surfaces.content)
             );
-            // The glyph is resolved against the resting ground and stays legible on the plate,
-            // which is a lift of it: a dark theme keeps its light glyph instead of collapsing to
-            // black on the dark ground.
             assert!(
-                contrast_ratio(ink, plate) >= 3.0 - 0.05,
-                "{}: a plain control's glyph on its plate is {:.2}:1",
+                contrast_ratio(ink, plate) >= ON_FILL_MIN_CONTRAST,
+                "{}: a plain control's label on its plate is {:.2}:1",
                 theme.name,
                 contrast_ratio(ink, plate)
             );
-            // Press is the neutral lift; only a selection is tinted.
-            assert_eq!(
-                face_colors(&theme, ButtonRole::Plain, press).0,
-                colors.lift_on(colors.surfaces.content, 1.0)
+            // Press goes a step past the hover plate, so the hand sees it land.
+            let pressed = face_colors(&theme, ButtonRole::Plain, press).0;
+            assert!(
+                contrast_ratio(pressed, colors.surfaces.content)
+                    > contrast_ratio(plate, colors.surfaces.content),
+                "{}: a plain control's press is no further from its ground than its hover",
+                theme.name
             );
+            assert!(contrast_ratio(ink, pressed) >= ON_FILL_MIN_CONTRAST);
         }
     }
 

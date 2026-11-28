@@ -68,11 +68,13 @@ fn interacts() -> [(&'static str, Interaction); 4] {
     ]
 }
 
-const STYLES: [ButtonRole; 4] = [
+const STYLES: [ButtonRole; 6] = [
     ButtonRole::Secondary,
     ButtonRole::Primary,
     ButtonRole::Destructive,
     ButtonRole::Plain,
+    ButtonRole::Key,
+    ButtonRole::Bar,
 ];
 
 tilo_test_env::scenario! {

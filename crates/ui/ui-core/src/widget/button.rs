@@ -7,7 +7,7 @@ use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::num::f32_of_f64;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
-use tilo_ui_base::tokens::colors::{NON_TEXT_MIN_CONTRAST, ON_FILL_MIN_CONTRAST};
+use tilo_ui_base::tokens::colors::ON_FILL_MIN_CONTRAST;
 use tilo_ui_base::widget::ActionEmitter;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
@@ -915,10 +915,11 @@ impl Button {
 /// neutral secondary face, far below the status tones' own.
 const DANGER_WASH_CHROMA: f32 = 0.035;
 
-/// How far past the non-text floor a plain button's hover plate is resolved: a chrome body draws
-/// a material ground that is lighter at one end than its flat tone, and a magnified tile's plate
-/// stands past the body over the page, so the plate clears the floor on those grounds too.
-const PLATE_GROUND_MARGIN: f64 = 0.5;
+/// A flush button's hover plate is one lift step of its ground, and its press half a step past.
+/// The plate is a state cue, not the control's boundary, so it holds no non-text floor: one held
+/// there came out a mid-grey slab that cost the label its own floor.
+const FLUSH_HOVER_LIFT: f32 = 1.0;
+const FLUSH_PRESS_LIFT: f32 = 1.5;
 
 /// What a button does: a role is its whole appearance, so an app never picks a fill, an ink, an
 /// edge or a radius for one.
@@ -1103,14 +1104,8 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
         }
         ButtonRole::Bar => {
             let ground = colors.surfaces.content;
-            // The pill a person sees the control by clears the non-text floor on the ground it
-            // stands on, as a plain button's plate does.
-            let hover = colors.ink_on(
-                colors.lift_on(ground, 0.5),
-                ground,
-                NON_TEXT_MIN_CONTRAST + PLATE_GROUND_MARGIN,
-            );
-            let pressed = colors.lift_on(ground, 1.0);
+            let hover = colors.lift_on(ground, FLUSH_HOVER_LIFT);
+            let pressed = colors.lift_on(ground, FLUSH_PRESS_LIFT);
             let fill = if interact.pressed {
                 pressed
             } else if interact.hovered {
@@ -1127,23 +1122,18 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
         }
         ButtonRole::Plain => {
             // Hover and press are neutral lifts of the ground: never the
-            // accent, which is for what is selected.
-            // At rest a plain button paints nothing: it stands on the ground
-            // its container handed it (`surfaces.content`, re-pointed by
-            // `Theme::on_ground` inside a region), and hover and press are
-            // that ground's lift. The ink is resolved against that ground
-            // alone: a plate and a press are lifts of it, so an ink that
-            // clears the ground stays legible on them, while asking one ink to
-            // clear all three at once jumps to the ground's opposite (black on
-            // a dark ground) and leaves the resting glyph unreadable.
+            // accent, which is for what is selected. At rest a plain button
+            // paints nothing: it stands on the ground its container handed it
+            // (`surfaces.content`, re-pointed by `Theme::on_ground` inside a
+            // region). One ink reads on the ground, the plate and the press.
             let ground = colors.surfaces.content;
-            let ink = colors.ink_on(ground, colors.text_primary, ON_FILL_MIN_CONTRAST);
-            // The plate is the step a person sees the control by, so it clears the
-            // non-text floor on the ground it stands on. Nothing holds it back towards the
-            // ground: a plate that only just clears the floor is the separation it is for.
-            let floor = NON_TEXT_MIN_CONTRAST + PLATE_GROUND_MARGIN;
-            let hover = colors.ink_on(colors.lift_on(ground, 0.5), ground, floor);
-            let pressed = colors.lift_on(ground, 1.0);
+            let hover = colors.lift_on(ground, FLUSH_HOVER_LIFT);
+            let pressed = colors.lift_on(ground, FLUSH_PRESS_LIFT);
+            let ink = colors.ink_on_any(
+                &[ground, hover, pressed],
+                colors.text_primary,
+                ON_FILL_MIN_CONTRAST,
+            );
             let fill = if interact.pressed {
                 pressed
             } else if interact.hovered {

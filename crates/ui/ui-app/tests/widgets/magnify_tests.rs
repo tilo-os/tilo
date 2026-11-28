@@ -397,43 +397,37 @@ fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
     );
 }
 
-/// An icon button's hover plate is seen on the ground it stands on: the theme's plain role
-/// clears the non-text contrast floor against a chrome body's ground in both palettes.
+/// An icon button's hover plate is seen on the ground it stands on, here a chrome body's. The
+/// plate is a state cue, not the control's boundary, so it is a visible step of that ground while
+/// the label on it keeps its own floor. The step is measured on the body's flat ground: the glass's
+/// sheen peaks only at the body's top-left corner and is gone by its middle.
 #[test]
-fn a_plain_hover_plate_clears_the_non_text_floor_on_chrome() {
+fn a_plain_hover_plate_is_a_visible_step_on_chrome() {
     use tilo_ui_app::widget::{ButtonRole, Interaction, face_colors};
     use tilo_ui_base::a11y::contrast_ratio;
-    use tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST;
-    for theme in [Theme::dark(), Theme::light()] {
+    use tilo_ui_base::tokens::colors::ON_FILL_MIN_CONTRAST;
+    let hovered = Interaction {
+        hovered: true,
+        ..Interaction::default()
+    };
+    for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
         let inside = theme.on_ground(tilo_ui_base::chrome::panel_ground(&theme));
         let ground = inside.tokens.colors.surfaces.content;
-        let (fill, _, _) = face_colors(
-            &inside,
-            ButtonRole::Plain,
-            Interaction {
-                hovered: true,
-                ..Interaction::default()
-            },
-        );
-        let ratio = contrast_ratio(fill, ground);
-        assert!(
-            ratio >= NON_TEXT_MIN_CONTRAST - 0.05,
-            "the hover plate is a {ratio:.2}:1 step on the chrome ground"
-        );
-        // The bar's own pill is the same step: the toolbar's controls stand on the chrome too.
-        let (pill, _, _) = face_colors(
-            &inside,
-            ButtonRole::Bar,
-            Interaction {
-                hovered: true,
-                ..Interaction::default()
-            },
-        );
-        let ratio = contrast_ratio(pill, ground);
-        assert!(
-            ratio >= NON_TEXT_MIN_CONTRAST - 0.05,
-            "the bar's hover pill is a {ratio:.2}:1 step on the chrome ground"
-        );
+        for role in [ButtonRole::Plain, ButtonRole::Bar] {
+            let (plate, _, ink) = face_colors(&inside, role, hovered);
+            let step = contrast_ratio(plate, ground);
+            assert!(
+                step >= 1.2,
+                "{} {role:?}: the hover plate is a {step:.2}:1 step on the chrome",
+                theme.name
+            );
+            let label = contrast_ratio(ink, plate);
+            assert!(
+                label >= ON_FILL_MIN_CONTRAST,
+                "{} {role:?}: the label on the hover plate is {label:.2}:1",
+                theme.name
+            );
+        }
     }
 }
 
