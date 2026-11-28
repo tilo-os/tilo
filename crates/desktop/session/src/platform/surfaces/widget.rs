@@ -927,23 +927,32 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
             }
         };
         let wanted = tilo_ui_base::accesskit_bridge::map_action(&verb);
-        let Some(node) = self
+        // Every node that says it runs this control's action: a control's box and the button
+        // drawn in it say the same thing, so the press reaches the one that takes it.
+        let nodes: Vec<_> = self
             .host
             .a11y_nodes()
             .into_iter()
-            .find(|(_, node)| {
-                !node.is_hidden()
-                    && node.author_id() == Some(identity)
-                    && node.supports_action(wanted)
-            })
-            .map(|(node, _)| node)
+            .filter(|(_, node)| !node.is_hidden() && node.author_id() == Some(identity))
+            .collect();
+        if nodes.is_empty() {
+            return Err(format!("no control runs {identity}"));
+        }
+        let Some((node, _)) = nodes
+            .iter()
+            .find(|(_, described)| described.supports_action(wanted))
         else {
-            return Err(format!("no control does {identity} answers {action:?}"));
+            return Err(format!(
+                "the control that runs {identity} takes no {action:?}"
+            ));
         };
+        let node = *node;
         if tilo_session_core::surfaces::Published::a11y_action(self, node, &verb) {
             Ok(())
         } else {
-            Err(format!("no control does {identity} answers {action:?}"))
+            Err(format!(
+                "the control that runs {identity} refused {action:?}"
+            ))
         }
     }
 
