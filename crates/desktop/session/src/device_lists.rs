@@ -66,7 +66,7 @@ pub(crate) fn cloud_mounts() -> Vec<CloudFolder> {
     let held = CLOUD_MOUNTS.get_or_init(|| {
         let reading: Arc<Mutex<Vec<CloudFolder>>> = Arc::default();
         let writing = Arc::clone(&reading);
-        let _ = std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("cloud-mounts".to_owned())
             .spawn(move || {
                 loop {
@@ -80,7 +80,10 @@ pub(crate) fn cloud_mounts() -> Vec<CloudFolder> {
                     }
                     std::thread::sleep(CLOUD_READ_EVERY);
                 }
-            });
+            })
+        {
+            tracing::warn!(%error, "the cloud mounts' reading thread did not start");
+        }
         reading
     });
     held.lock().map(|held| held.clone()).unwrap_or_default()
