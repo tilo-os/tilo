@@ -113,7 +113,7 @@ doc = false
 "bon-3_10_2" = { package = "bon", version = "^3.10.2", default-features = false, features = ["alloc", "default", "std"] }
 "brotli-8_0_2" = { package = "brotli", version = "^8.0.2", default-features = false, features = ["alloc-stdlib", "default", "std"] }
 "brotli-decompressor-5_0_0" = { package = "brotli-decompressor", version = "^5.0.0", default-features = false, features = ["alloc-stdlib", "std"] }
-"browser-continuity" = { path = "../../crates/import/browser-continuity", default-features = false, features = ["native"] }
+"browser-continuity" = { path = "../../crates/import/browser-continuity", default-features = false, features = ["native", "service-profiles"] }
 "brush-parser-0_4_0" = { package = "brush-parser", version = "^0.4.0", default-features = false, features = [] }
 "btoi-0_5_0" = { package = "btoi", version = "^0.5.0", default-features = false, features = ["default", "std"] }
 "buffa-0_9_2" = { package = "buffa", version = "^0.9.2", default-features = false, features = ["fast-utf8", "json", "std"] }
@@ -1295,9 +1295,25 @@ doc = false
 "tilo-ui" = { path = "../../crates/ui/ui-core", default-features = false, features = ["broker-transport", "content", "default", "dmabuf-import", "gpu-video", "host", "host-portals", "local-daemons", "model", "mpris", "native", "portal", "syntax-definitions", "test-support"] }
 "tilo-ui-app" = { path = "../../crates/ui/ui-app", default-features = false, features = ["broker-transport", "content", "default", "host", "host-portals", "local-daemons", "model", "mpris", "native", "portal", "test-support", "webview"] }
 "tilo-ui-base" = { path = "../../crates/ui/ui-base", default-features = false, features = ["broker-transport", "default", "dmabuf-import", "gpu-video", "local-daemons", "model", "native", "syntax-definitions", "test-support"] }
+"tilo-ui-capture" = { path = "../../crates/ui/ui-capture", default-features = false, features = ["test-support"] }
+"tilo-ui-charts" = { path = "../../crates/ui/ui-charts", default-features = false, features = ["test-support"] }
+"tilo-ui-controls" = { path = "../../crates/ui/ui-controls", default-features = false, features = ["broker-transport", "model", "test-support"] }
+"tilo-ui-conversation" = { path = "../../crates/ui/ui-conversation", default-features = false, features = ["test-support"] }
+"tilo-ui-file-picker" = { path = "../../crates/ui/ui-file-picker", default-features = false, features = ["test-support"] }
 "tilo-ui-graph" = { path = "../../crates/ui/ui-graph", default-features = false, features = [] }
+"tilo-ui-keypad" = { path = "../../crates/ui/ui-keypad", default-features = false, features = ["test-support"] }
 "tilo-ui-kms" = { path = "../../crates/ui/ui-kms", default-features = false, features = [] }
+"tilo-ui-map" = { path = "../../crates/ui/ui-map", default-features = false, features = ["test-support"] }
+"tilo-ui-math" = { path = "../../crates/ui/ui-math", default-features = false, features = [] }
+"tilo-ui-model" = { path = "../../crates/ui/ui-model", default-features = false, features = ["broker-transport", "default", "native", "test-support", "webview"] }
+"tilo-ui-nav" = { path = "../../crates/ui/ui-nav", default-features = false, features = ["native", "test-support"] }
 "tilo-ui-paint" = { path = "../../crates/ui/ui-paint", default-features = false, features = [] }
+"tilo-ui-render" = { path = "../../crates/ui/ui-render", default-features = false, features = ["default", "dmabuf-import", "gpu-video", "native"] }
+"tilo-ui-search" = { path = "../../crates/ui/ui-search", default-features = false, features = [] }
+"tilo-ui-secret" = { path = "../../crates/ui/ui-secret", default-features = false, features = ["test-support"] }
+"tilo-ui-timeline" = { path = "../../crates/ui/ui-timeline", default-features = false, features = ["test-support"] }
+"tilo-ui-video" = { path = "../../crates/ui/ui-video", default-features = false, features = ["test-support"] }
+"tilo-ui-webview" = { path = "../../crates/ui/ui-webview", default-features = false, features = ["local-daemons", "webview-adblock"] }
 "tilo-unlock-protocol" = { path = "../../crates/core/tilo-unlock-protocol", default-features = false, features = [] }
 "tilo-user-identity" = { path = "../../crates/core/tilo-user-identity", default-features = false, features = [] }
 "tilo-vello-0_9_0" = { package = "tilo-vello", path = "../../vendor/vello", default-features = false, features = ["default", "wgpu", "wgpu_default"] }
