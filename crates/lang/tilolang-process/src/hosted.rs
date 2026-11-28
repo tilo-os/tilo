@@ -1077,6 +1077,10 @@ impl Platform for HostPlatform {
     fn read_content(&self, hash: &str) -> Option<Vec<u8>> {
         crate::files::read(self.store(), hash)
     }
+
+    fn read_content_range(&self, hash: &str, from: u64, length: u64) -> Option<Vec<u8>> {
+        crate::files::read_range(self.store(), hash, from, length)
+    }
     /// The device's PDF engine: the one reader crate over the one PDF engine, answering every
     /// `pdf.*` call from the bytes the runtime read out of the content store.
     fn pdf(&self) -> Option<std::rc::Rc<dyn tilolang_tilo::runtime::pdf::PdfHost>> {

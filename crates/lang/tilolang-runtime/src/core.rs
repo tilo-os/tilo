@@ -35,7 +35,7 @@ use Imp::{
     DurationText, EditField, EngineCall, EngineCancel, EngineCheck, EngineJob, EnginePicture,
     EngineStart, EngineState, EngineStream, EngineWait, EntryParts, EnumGetF, EnumGetH, EnumGetI,
     EnumIs, EnumNew, EnumSetF, EnumSetH, EnumSetI, EventPart, EventPress, EventValue, FieldChanged,
-    FileAt, FileBook, FileBookCover, FileBookInfo, FileComments, FileCompress, FileCopy,
+    FileAt, FileBook, FileBookCover, FileBookInfo, FileChunk, FileComments, FileCompress, FileCopy,
     FileCopyTo, FileCrop, FileData, FileEditable, FileEncode, FileExtract, FileFiles, FileHere,
     FileImageInfo, FileList, FileMarkdown, FileMkdir, FileMove, FileOfBytes, FileOfDocument,
     FileOfRichDocument, FileOfText, FileOpen, FileOpenPath, FileOverwrite, FilePart, FilePreview,
@@ -887,6 +887,7 @@ impl Core {
             | FileEditable
             | FileText
             | FileData
+            | FileChunk
             | FileComments
             | FileFiles
             | FileBook

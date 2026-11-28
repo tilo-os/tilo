@@ -306,7 +306,11 @@ pastes declares `uses clipboard`; a view does neither, since it is drawn again f
 shown.
 
 `file.text()` reads a file's content as text, and `file.bytes()` the bytes it holds: what an
-action writes where it wants a file a person dropped or chose, with `File.write`. `File.copy_to(path,
+action writes where it wants a file a person dropped or chose, with `File.write`. A file a person
+chose may be of any size: `file.chunk(from, length)` reads its text from a byte offset, cut back to
+the last line break (a line is never cut), as JSON that says how many bytes it read (`{"read": n, "text": "..."}`), so an app
+reads a file larger than any call may hold in one — an import takes its next cards, a reader its
+next page — and `.text()` keeps its own bound for the files one call does hold. `File.copy_to(path,
 to)` copies the entry at a path to a path named whole, as `File.write` writes one, so a copy beside
 an entry whose name is taken keeps both. A file handed to
 an action has no path of its own, so its content is the only way to place it. `file.image_info()`

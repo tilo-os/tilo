@@ -35,6 +35,15 @@ pub fn read(store: &ContentStore, hash: &str) -> Option<Vec<u8>> {
     store.read(hash)
 }
 
+/// `length` bytes of the content at `hash` from `from`, read only: the store opens from the
+/// chunk the piece begins in, never the whole file for one piece.
+pub fn read_range(store: &ContentStore, hash: &str, from: u64, length: u64) -> Option<Vec<u8>> {
+    store
+        .read_range(hash, from, length)
+        .ok()
+        .map(|(_, bytes)| bytes)
+}
+
 /// Ask the person for files and take them into the content store: what `file.choose` and
 /// `file.choose_folder` run. One file, several, or the files of a folder, as `request` asks;
 /// what comes back is an empty list when the person dismissed the chooser.
@@ -115,9 +124,10 @@ pub fn choose(
             .and_then(std::ffi::OsStr::to_str)
             .map_or_else(|| path.clone(), str::to_owned);
         let media = media_of_file(&name, &bytes);
-        if !accepts(&request.accept, &media, &name) || bytes.len() > MAX_CHOSEN {
-            // The chooser filters by type and reads no more than the limit; a host that answers
-            // another file anyhow is answered for here, before anything is kept.
+        if !accepts(&request.accept, &media, &name) {
+            // The chooser filters by type; a host that answers another file anyhow is answered
+            // for here, before anything is kept. Its size is no reason to refuse it: an app reads
+            // a file of any size in pieces (`file.chunk`).
             return Err(format!("`{name}` is not a file this asks for"));
         }
         let hash = store

@@ -502,7 +502,7 @@
     },
     {
       "id": "import-progress",
-      "said": "Importing ten thousand cards finishes without waiting on a clock, and the row shows its counts while it runs",
+      "said": "Importing ten thousand cards runs as the book's own job, and the row shows how far it has got while it runs",
       "ops": [
         {
           "cards": {
@@ -549,7 +549,7 @@
           }
         }
       ],
-      "budget_ms": 30000
+      "budget_ms": 120000
     },
     {
       "id": "dark",

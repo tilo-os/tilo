@@ -333,6 +333,14 @@ pub trait Platform {
         None
     }
 
+    /// `length` bytes of the content at `hash` from `from`: a piece of a file an action reads
+    /// (`file.chunk`), read without reading the whole of it. A platform that reads whole files
+    /// answers none, and the piece is cut from the whole read.
+    fn read_content_range(&self, hash: &str, from: u64, length: u64) -> Option<Vec<u8>> {
+        let _ = (hash, from, length);
+        None
+    }
+
     /// Ask the person for files, taking what they pick into the content store: one, several,
     /// or the files of a folder, as `request` asks. An empty list when they dismiss the
     /// chooser; the error says why the files could not be taken in (a size, a media type, the
@@ -855,6 +863,11 @@ pub struct PlatformBlobs(pub(super) Rc<dyn Platform>);
 impl BlobHost for PlatformBlobs {
     fn read(&self, hash: &str) -> Option<Vec<u8>> {
         self.0.read_content(hash)
+    }
+
+    fn read_range(&self, hash: &str, from: u64, length: usize) -> Option<Vec<u8>> {
+        self.0
+            .read_content_range(hash, from, u64::try_from(length).unwrap_or(u64::MAX))
     }
 
     fn choose(&self, request: &FileRequest) -> Result<Vec<FileValue>, String> {

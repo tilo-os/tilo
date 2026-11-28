@@ -43,8 +43,10 @@ pub const MAX_CHOSEN: usize = tilo_content_types::MAX_FILE_BYTES;
 )]
 pub const MAX_CHOSEN_BYTES: i64 = MAX_CHOSEN as i64;
 
-/// The most of a file an action reads as text (`.text()`): an importer reads a document, never
-/// a disk image. A file larger than it answers an error, as one that is not text does.
+/// The most of a file an action reads as text at once (`.text()`, and one `file.chunk`): an
+/// importer reads a document, never a disk image, and reads a file of any size in pieces
+/// ([`BlobHost::read_range`]). A file larger than it answers an error, as one that is not text
+/// does.
 pub const MAX_TEXT: usize = 256 * 1024;
 
 /// [`MAX_TEXT`] as a file's size reads it.
@@ -259,10 +261,54 @@ pub trait BlobHost {
     /// The content at `hash`, when this device holds it.
     fn read(&self, hash: &str) -> Option<Vec<u8>>;
 
+    /// `length` bytes of the content at `hash`, from `from` on, when this device holds it: what
+    /// `file.chunk` reads. A store that answers ranges reads only that piece; the default reads
+    /// the content and cuts it.
+    fn read_range(&self, hash: &str, from: u64, length: usize) -> Option<Vec<u8>> {
+        let all = self.read(hash)?;
+        let from = usize::try_from(from).unwrap_or(usize::MAX);
+        let rest = all.get(from..)?;
+        Some(rest.get(..length.min(rest.len())).unwrap_or(rest).to_vec())
+    }
+
+    /// `length` bytes of the file's text from `from` on, cut back to the last line break (or to
+    /// a character, for a line longer than the piece), and how many bytes that is, as JSON
+    /// (`{"read": n, "text": "..."}`): `file.chunk`, answered here for every caller of a range
+    /// read, so a line is never cut in two by where a piece ends.
+    fn chunk(&self, file: &FileValue, from: i64, length: i64) -> Result<String, String> {
+        if from < 0 {
+            return Err(format!("`{}` has no bytes before its first", file.name));
+        }
+        let length = usize::try_from(length.max(0))
+            .unwrap_or(usize::MAX)
+            .min(MAX_TEXT);
+        let from = u64::try_from(from).unwrap_or(u64::MAX);
+        let Some(bytes) = self.read_range(&file.hash, from, length) else {
+            return Err(format!(
+                "the content of `{}` is not on this device",
+                file.name
+            ));
+        };
+        // A piece ends between characters, never inside one, and at a line break where it holds
+        // one: what it leaves waits for the next piece.
+        let text = match std::str::from_utf8(&bytes) {
+            Ok(text) => text,
+            Err(error) if error.error_len().is_none() => {
+                std::str::from_utf8(bytes.get(..error.valid_up_to()).unwrap_or_default())
+                    .unwrap_or_default()
+            }
+            Err(_) => return Err(format!("`{}` is not text", file.name)),
+        };
+        let text = text
+            .rfind('\n')
+            .map_or(text, |line| text.get(..=line).unwrap_or(text));
+        Ok(serde_json::json!({ "read": text.len(), "text": text }).to_string())
+    }
+
     /// Ask the person for files, taking in what they pick: one, several, or the files of a
     /// folder, as `request` asks. The bytes are the host's to keep (its content store holds them
-    /// at the hash each value names); a file larger than [`MAX_CHOSEN`], or of a media type
-    /// `request` does not accept, is refused with the reason. An empty list is a chooser the
+    /// at the hash each value names); a file of a media type `request` does not accept is
+    /// refused with the reason, and a file of any size is kept. An empty list is a chooser the
     /// person dismissed.
     ///
     /// # Errors

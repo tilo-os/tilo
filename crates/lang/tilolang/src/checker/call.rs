@@ -4912,6 +4912,29 @@ impl Checker<'_> {
                 vec![r],
                 Ty::Result(Box::new(Ty::Text), Box::new(Ty::Text)),
             ),
+            // A piece of a file's content as text, from a byte offset: what an app reads a
+            // file too large for one call with, answering its text and bytes as JSON.
+            (Ty::File, "chunk") => {
+                let [from, length] = args else {
+                    self.err(
+                        "E022",
+                        span,
+                        "`chunk` takes the byte it starts at and how many bytes it reads: \
+                         `file.chunk(at, length)`",
+                    );
+                    for a in args {
+                        let _ = self.expr(&a.value, None);
+                    }
+                    return Ex::error();
+                };
+                let from = self.expr_as(&from.value, &Ty::Int);
+                let length = self.expr_as(&length.value, &Ty::Int);
+                Ex::host(
+                    Imp::FileChunk,
+                    vec![r, from, length],
+                    Ty::Result(Box::new(Ty::Text), Box::new(Ty::Text)),
+                )
+            }
             // A file's content as the bytes it holds, so an action handed a file (one a person
             // dropped or chose) can write it where it wants it.
             (Ty::File, "bytes") if args.is_empty() => Ex::host(

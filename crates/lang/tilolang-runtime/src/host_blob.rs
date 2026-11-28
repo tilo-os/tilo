@@ -101,6 +101,7 @@ impl Core {
                 });
                 self.result(answer.map(Value::text))
             }
+            Imp::FileChunk => self.file_chunk(a),
             Imp::FileData => {
                 let file = self.file_arg(a.h(0)?)?;
                 self.result(self.file_bytes(&file).map(|bytes| {
@@ -181,6 +182,19 @@ impl Core {
             chapters.push(Value::Rich(chapter_rich(chapter)));
         }
         self.ret_h(Value::List(chapters))
+    }
+
+    /// `file.chunk(from, length)`: a piece of the file's text, cut at a line break, and how many
+    /// bytes of it that is, as JSON.
+    pub(crate) fn file_chunk(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        let file = self.file_arg(a.h(0)?)?;
+        let from = a.long(1)?;
+        let length = a.long(2)?;
+        let answer = match self.blobs.borrow().as_ref() {
+            Some(blobs) => blobs.chunk(&file, from, length),
+            None => Err("this host holds no content store".to_owned()),
+        };
+        self.result(answer.map(Value::text))
     }
 
     /// The `File` value behind the handle `h`.

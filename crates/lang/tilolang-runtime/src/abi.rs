@@ -387,6 +387,7 @@ imports! {
     (FileSize, "file_size", "i", "l"),
     (FileText, "file_text", "i", "i"),
     (FileData, "file_data", "i", "i"),
+    (FileChunk, "file_chunk", "ill", "i"),
     (FileFiles, "file_files", "i", "i"),
     (FileBook, "file_book", "i", "i"),
     (FileBookInfo, "file_book_info", "i", "i"),

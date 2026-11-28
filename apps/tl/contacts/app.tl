@@ -62,6 +62,9 @@ type Contact (untitled: "No name yet") {
         filter "Favorites" = favorite (icon: .star)
         filter groups (icon: .tag)
         sort name a_z
+        // What reading the same file again finds a card by: one lookup of the book's index,
+        // never a walk of every card.
+        key uid
         // A picture is bytes in an address, not words anyone searches for.
         hide photo
     }
@@ -97,28 +100,44 @@ type ImportReport {
     awaiting: Int
     /// How many cards the file held that this app could not take.
     skipped: Int
+    /// Why the import did not run at all; empty when it did.
+    problem: Text = ""
     /// Whether the person has read the outcome: a report already read is no banner.
     seen: Bool = false
 }
 
-/// An import reading its file and taking its cards, so the window says where it is: one card
-/// set at a time, the file's words kept only until the last card is dealt with.
+/// How far an import's job has got, and what its cards came to: what one batch answers, which the
+/// job's record carries for the window's row and for the report. Its progress is the file's own:
+/// the bytes read of how many it is, so a bar shows where in the file the import is.
+type Tally {
+    /// How many of the file's bytes the batches read, of how many it holds.
+    done: Int = 0
+    total: Int = 0
+    /// Whether the batch that answered was the last.
+    finished: Bool = false
+    /// How many cards were filed, and what became of them.
+    cards: Int = 0
+    imported: Int = 0
+    unchanged: Int = 0
+    awaiting: Int = 0
+    skipped: Int = 0
+    /// The card a piece of the file left unfinished, which the next batch reads whole.
+    carry: Text = ""
+}
+
+/// One piece of a file read as text: the words it holds, and how many of its bytes they are.
+type Part {
+    read: Int = 0
+    text: Text = ""
+}
+
+/// The import running now: the file whose cards the book's own job takes, batch by batch, and
+/// the job's path, which the row reads how far it has got.
 type ImportRun {
     /// What the file is called, as the window's row says it.
     filename: Text
-    /// The file being read.
-    file: File
-    /// The cards the file holds; empty until it was read.
-    cards: List<Text>
-    /// How many cards the file holds: `-1` until the file was read.
-    total: Int = -1
-    /// How many cards were dealt with.
-    done: Int merge counter = 0
-    /// What became of them so far.
-    imported: Int merge counter = 0
-    unchanged: Int merge counter = 0
-    awaiting: Int merge counter = 0
-    skipped: Int merge counter = 0
+    /// The job's path, `devices/<device>/jobs/<job>`.
+    job: Text
 }
 
 /// What one card of a file is to the book.
@@ -159,8 +178,8 @@ type Book {
     review: Collection<ImportCard>
     /// What the last import did, until the person has read it.
     last_import: ImportReport
-    /// The import running now, if one is: its row says how far the file was read.
-    imports: Collection<ImportRun>
+    /// The import running now, if one is: its row says where its job has got.
+    import: Option<ImportRun> = .none
 }
 
 root book: Book
@@ -626,15 +645,10 @@ action export_vcard_content(book: Book, name: Text = "") -> File (
     } else if let one = called.first() { export_contact(one) } else { export_book(book) }
 }
 
-/// The most one card file may be: a larger file is refused before it is read, rather than read
-/// into the window in part.
-fn max_import_bytes() -> Int {
-    8388608
-}
-
-/// How many cards one file may hold.
-fn max_import_cards() -> Int {
-    2048
+/// How much of the file one batch reads: the cards it holds whole are filed and the rest waits,
+/// so a file of any size comes in and none is held whole.
+fn chunk_of_bytes() -> Int {
+    65536
 }
 
 /// How many cards may wait for review at once: a file that changes more than this of the book's
@@ -643,144 +657,152 @@ fn max_review_cards() -> Int {
     64
 }
 
-/// Starts importing a vCard file: the file is kept as the import running now, and the window's
-/// row says where it stands while `step_import` deals its cards a set at a time. A file beyond
-/// what this app reads is refused whole: what the refusal says is why.
+/// Imports the vCards of a file a person opened with the book: what the system runs when a card
+/// file opens here. The import is the book's own job, so it goes on whatever the window does.
 action begin_import(book: Book, file: File) (
     icon: .file_plus,
     label: "Import vCards",
     opens: ["text/vcard", "text/x-vcard", .vcf, .vcard],
 ) {
-    require file.size <= max_import_bytes() "The file is larger than the 8 MB this app imports"
-    for old in book.imports.map(run -> run) {
-        book.imports.remove(old)
-    }
-    book.imports.insert(ImportRun(filename: file.name, file: file))
+    import_vcard(book, file)
 }
 
-/// Deals the import running now: reads the file once, then takes a set of its cards, so the
-/// window paints where it stands between sets. What the view runs while its row shows.
-action step_import(book: Book) uses time, random (label: "Take the next cards of an import") {
-    if let run = book.imports.first() {
-        if run.total < 0 {
-            match run.file.text() {
-                .ok(text) => {
-                    run.cards = cards_of(text)
-                    run.total = run.cards.len()
-                }
-                // The file's bytes could be read a moment ago and not now: no card was taken.
-                .err(_) => {
-                    book.imports.remove(run)
-                    report_import(book, 0, 0, 0, 1)
-                }
-            }
-            return
-        }
-        for card in rest_of(run.cards, run.done).take(500) {
-            let fate = file_card(book, card)
-            run.done += 1
-            if fate == .taken {
-                run.imported += 1
-            }
-            if fate == .held {
-                run.unchanged += 1
-            }
-            if fate == .review {
-                run.awaiting += 1
-            }
-            if fate == .skipped {
-                run.skipped += 1
-            }
-        }
-        if run.done >= run.total {
-            report_import(book, run.imported, run.unchanged, run.awaiting, run.skipped)
-            book.imports.remove(run)
-        }
+/// Stops the import running now: its batches end, and what it took stays.
+action stop_import(book: Book) (icon: .x, label: "Stop importing") {
+    if let running = book.import { engine.cancel(running.job) }
+}
+
+/// What an import's batches have come to, read from the job's own detail: nothing yet for a job's
+/// first word, which says only how far it has got.
+fn tally_of(detail: Text) -> Tally {
+    match json.decode<Tally>(detail) {
+        .ok(tally) => tally,
+        .err(_) => Tally(
+            done: 0,
+            total: 0,
+            finished: false,
+            imported: 0,
+            unchanged: 0,
+            awaiting: 0,
+            skipped: 0,
+        ),
     }
 }
 
-/// The cards a vCard file's words hold, as each card's own text: one that ends no card is kept
-/// as the empty card, which the importer refuses.
-fn cards_of(text: Text) -> List<Text> {
-    let out: List<Text> = []
-    for piece in text.split("BEGIN:VCARD") {
-        let card = piece.trim()
-        if not card.is_empty() {
-            let whole = if card.contains("END:VCARD") { card } else { "" }
-            out = [out, [whole]].flat_map(x -> x)
-        }
+/// The piece a read answered, as its words and how many bytes they are: nothing for an answer
+/// that does not read, which ends the import where it stands.
+fn part_of(answer: Text) -> Part {
+    match json.decode<Part>(answer) {
+        .ok(part) => part,
+        .err(_) => Part(read: 0, text: ""),
     }
-    out
 }
 
-/// What is left of `items` from `from` on.
-fn rest_of(items: List<Text>, from: Int) -> List<Text> {
-    let out: List<Text> = []
-    let at: Int = 0
-    for item in items {
-        if at >= from {
-            out = [out, [item]].flat_map(x -> x)
-        }
-        at = at + 1
-    }
-    out
-}
-
-/// Imports the contacts a vCard file holds into the book, each new card a contact of its own, and
-/// answers what it did. A card whose id the book already holds unchanged is nobody new; one that
-/// says something else about the person waits in the book's review, and the contact stays as it
-/// is until someone says which card is theirs.
-action import_vcard(book: Book, file: File) -> ImportReport (
+/// Imports the contacts a vCard file holds into the book as the book's own job: the cards come
+/// in batches with no window open, so an import an agent starts runs to its end, and the report
+/// is kept on the book once the last batch ran. Answers the job's path, which says where it has
+/// got and follows it to its end.
+action import_vcard(book: Book, file: File) -> Option<Text> (
     icon: .file_plus,
     label: "Import vCards now",
-    did: "imported contacts",
+    did: "started importing contacts",
 ) {
-    require file.size <= max_import_bytes() "The file is larger than the 8 MB this app imports"
-    match file.text() {
-        .ok(text) => add_contacts(book, text),
-        // The file's bytes could be read a moment ago and not now: what the file holds is not
-        // here, so no card was taken.
-        .err(_) => refuse_import(book, 1),
-    }
+    start_import(book, file)
 }
 
-/// The cards `cards`, the words of a vCard file, as contacts of this book, and what became of
-/// each: what an importer, an agent or a script hands a book in one call.
-action add_contacts(book: Book, cards: Text) -> ImportReport uses time, random (
+/// Starts the book's own job over `file`, cancelling the import running now, and answers the job's
+/// path: the one way an import starts, whether a person opens a file or a paste holds more cards
+/// than one call files. The report is this import's from its start, so the job's last batch adds
+/// the rest to it.
+action start_import(book: Book, file: File) -> Option<Text> {
+    if let running = book.import { engine.cancel(running.job) }
+    report_import(book, 0, 0, 0, 0)
+    let started: Option<Text> = match engine.start(
+        j -> take_cards(book, file, j),
+        "",
+        done: j -> imported(book, j),
+    ) {
+        .ok(job) => .some(job),
+        .err(why) => import_did_not_start(book, why),
+    }
+    if let job = started {
+        book.import = .some(ImportRun(filename: file.name, job: job))
+    }
+    started
+}
+
+/// Why an import did not start, kept for the banner to say: answers none, as the start did.
+action import_did_not_start(book: Book, why: Text) -> Option<Text> {
+    book.last_import.problem = why
+    book.last_import.seen = false
+    return .none
+}
+
+/// One batch of an import: reads the file from where the last batch stopped and files the cards
+/// the piece holds whole, so a file of any size comes in a piece at a time. The job calls it
+/// again and again, with no window and whatever the window does.
+action take_cards(book: Book, file: File, j: host.Job) -> Text uses time, random (
+    label: "Take the next cards of an import",
+) {
+    let before = tally_of(j.detail)
+    let answer = match file.chunk(before.done, chunk_of_bytes()) {
+        .ok(piece) => piece,
+        .err(_) => "",
+    }
+    let piece = part_of(answer)
+    let at = before.done + piece.read
+    let whole = "{before.carry}{piece.text}"
+    let end = file.size <= at
+    // A card the piece's end cut in two waits, with its marker, for the next piece; every card
+    // the piece holds whole is filed now.
+    let pieces = whole.split("BEGIN:VCARD")
+    let tail = pieces.last() ?? ""
+    let holds = end or tail.contains("END:VCARD")
+    let complete = if holds {
+        whole
+    } else {
+        pieces.take(pieces.len() - 1).join("BEGIN:VCARD")
+    }
+    let carry = if holds { "" } else { "BEGIN:VCARD{tail}" }
+    let filed = file_cards(book, complete)
+    let filed_cards = filed.imported + filed.unchanged + filed.awaiting + filed.skipped
+    // A file whose bytes cannot be read at all is one card this app could not take.
+    let lost: Int = if before.done == 0 and piece.read == 0 { 1 } else { 0 }
+    json.encode(
+        Tally(
+            done: at,
+            total: file.size,
+            finished: end or piece.read == 0,
+            cards: before.cards + filed_cards,
+            imported: before.imported + filed.imported,
+            unchanged: before.unchanged + filed.unchanged,
+            awaiting: before.awaiting + filed.awaiting,
+            skipped: before.skipped + filed.skipped + lost,
+            carry: carry,
+        ),
+    )
+}
+
+/// Writes what the import did, once its last batch ran: the report the window's banner reads.
+action imported(book: Book, j: host.Job) {
+    let tally = tally_of(j.detail)
+    report_import(book, tally.imported, tally.unchanged, tally.awaiting, tally.skipped)
+    if j.state == .failed {
+        book.last_import.problem = j.error
+    }
+    book.import = .none
+}
+
+/// The cards `cards`, the words of a vCard file, as contacts of this book: what an importer, an
+/// agent or a script hands a book, of any number of cards. The book's own job files them the way
+/// a file's import does, so a paste of any size lands with the progress shown while it runs, and
+/// answers the job's path.
+action add_contacts(book: Book, cards: Text) -> Option<Text> uses time, random (
     icon: .plus,
     label: "Add contacts",
     did: "added contacts",
 ) {
-    require card_count(cards) <= max_import_cards() "The file holds more than the 2048 cards this app imports"
-    let taken: Int = 0
-    let held: Int = 0
-    let waiting: Int = 0
-    let skipped: Int = 0
-    for piece in cards.split("BEGIN:VCARD") {
-        let card = piece.trim()
-        // The words before the first card are the file's, not a card's; a piece that ends no card
-        // is a card this app cannot read.
-        if not card.is_empty() {
-            if not card.contains("END:VCARD") {
-                skipped = skipped + 1
-            } else {
-                let fate = file_card(book, card)
-                if fate == .taken {
-                    taken = taken + 1
-                }
-                if fate == .held {
-                    held = held + 1
-                }
-                if fate == .review {
-                    waiting = waiting + 1
-                }
-                if fate == .skipped {
-                    skipped = skipped + 1
-                }
-            }
-        }
-    }
-    report_import(book, taken, held, waiting, skipped)
+    start_import(book, File.of_text("Pasted cards.vcf", cards))
 }
 
 /// The report of an import of `skipped` cards, and no others: what a file that could not be read
@@ -801,6 +823,7 @@ action report_import(
     book.last_import.unchanged = unchanged
     book.last_import.awaiting = awaiting
     book.last_import.skipped = skipped
+    book.last_import.problem = ""
     book.last_import.seen = false
     book.last_import
 }
@@ -810,91 +833,141 @@ action dismiss_import(book: Book) (icon: .x, label: "Dismiss the import report")
     book.last_import.seen = true
 }
 
-/// Brings one card of a vCard file to the book: takes it as a contact, finds the book already
-/// holds it unchanged, puts it up for review where it says something else about a contact the
-/// book holds by the same id, or refuses a card that names nobody. `uid` is the id the caller
-/// gives a card whose file names none, so the caller can find the contact it makes.
+/// Files the cards a vCard file's words hold as contacts of the book, and answers what they came
+/// to: the one way a card reaches the book, whether one call files one card or a batch's worth.
+/// A card whose id the book already holds unchanged is nobody new; one that says something else
+/// about the person waits in the book's review, and the contact stays as it is until someone says
+/// which card is theirs. `id` is the id a call that files one card gives it, where its words name
+/// none, so the caller can find the contact it makes.
+action file_cards(book: Book, cards: Text, id: Text = "") -> Tally uses time, random (
+    label: "File a vCard's cards",
+    did: "filed cards",
+) {
+    let taken: Int = 0
+    let kept: Int = 0
+    let waiting: Int = 0
+    let skipped: Int = 0
+    let at: Int = 0
+    for piece in cards.split("BEGIN:VCARD") {
+        // The words before the first card are the file's, not a card's.
+        if at > 0 {
+            let card = piece.trim()
+            if not card.contains("END:VCARD") {
+                // A piece that ends no card is a card this app cannot read.
+                skipped = skipped + 1
+            } else {
+                let lines = card_lines(card)
+                if not names_anyone(lines) {
+                    // A card that names nobody is not a person.
+                    skipped = skipped + 1
+                } else {
+                    let under = if id != "" { id } else { card_uid(lines) ?? random.id() }
+                    if let held = Contact.key(under) {
+                        // The card the book already holds, unchanged: reading it again changes
+                        // nothing. One that says something else waits for the person's say.
+                        if same_card(held, lines, now) {
+                            kept = kept + 1
+                        } else if book.review.len() >= max_review_cards() {
+                            skipped = skipped + 1
+                        } else {
+                            // A reading once more replaces what the last one put up: one id has
+                            // one card waiting.
+                            if let waiting_card = book.review.find(p -> p.uid == under) {
+                                book.review.remove(waiting_card)
+                            }
+                            book.review.insert(
+                                ImportCard(
+                                    card: card,
+                                    name: card_name(lines),
+                                    uid: under,
+                                    existing: .some(held),
+                                ),
+                            )
+                            waiting = waiting + 1
+                        }
+                    } else {
+                        let person = book.contacts.insert(
+                            Contact(
+                                name: card_name(lines),
+                                org: card_org(lines),
+                                role: card_role(lines),
+                                website: card_site(lines),
+                                notes: RichText(card_notes(lines)),
+                                photo: photo_of(
+                                    lines.find(line -> starts(line, "PHOTO")),
+                                    card_name(lines),
+                                ),
+                                birthday: card_birthday(lines, now),
+                                birthday_year: card_birthday_has_year(lines),
+                                uid: under,
+                            ),
+                        )
+                        for line in lines.filter(line -> starts(line, "TEL")) {
+                            person.phones.insert(
+                                Labeled(
+                                    label: vcard_kind(line),
+                                    value: tel_value(vcard_read(line)),
+                                ),
+                            )
+                        }
+                        for line in lines.filter(line -> starts(line, "EMAIL")) {
+                            person.emails.insert(
+                                Labeled(label: vcard_kind(line), value: vcard_read(line)),
+                            )
+                        }
+                        for line in lines.filter(line -> starts(line, "ADR")) {
+                            let parts = parts_unescaped(vcard_raw(line), ";")
+                            person.addresses.insert(
+                                Address(
+                                    label: vcard_kind(line),
+                                    street: street_of(parts),
+                                    city: parts.at(3) ?? "",
+                                    region: parts.at(4) ?? "",
+                                    postal: parts.at(5) ?? "",
+                                    country: parts.at(6) ?? "",
+                                ),
+                            )
+                        }
+                        for name in card_groups(lines) {
+                            group(book, person, name)
+                        }
+                        taken = taken + 1
+                    }
+                }
+            }
+        }
+        at = at + 1
+    }
+    Tally(
+        done: 0,
+        total: 0,
+        finished: false,
+        cards: taken + kept + waiting + skipped,
+        imported: taken,
+        unchanged: kept,
+        awaiting: waiting,
+        skipped: skipped,
+    )
+}
+
+/// Brings one card of a vCard file to the book, as `file_cards` does for a batch. `uid` is the id
+/// the caller gives a card whose words name none, so the caller can find the contact it makes.
 action file_card(book: Book, card: Text, uid: Text = "") -> CardFate uses time, random (
     icon: .file_plus,
     label: "File a vCard's card",
     did: "filed a card",
 ) {
-    let lines = card_lines(card)
-    // A card that names nobody is not a person: what it holds is the card's format, not someone
-    // to keep.
-    if not names_anyone(lines) {
-        return .skipped
+    let filed = file_cards(book, "BEGIN:VCARD{card}", id: uid)
+    if filed.imported > 0 {
+        return .taken
     }
-    let id = if uid != "" { uid } else { card_uid(lines) ?? random.id() }
-    if let held = book.contacts.find(c -> c.uid == id) {
-        // The card the book already holds, unchanged: reading a file again changes nothing.
-        if same_card(held, lines, now) {
-            return .held
-        }
-        // A card that says something else about the person waits for someone to say which card
-        // is theirs: the contact stays as it is until they do.
-        if book.review.len() >= max_review_cards() {
-            return .skipped
-        }
-        // Reading a file once more replaces what the last reading put up, rather than adding to
-        // it: the same id has one card waiting for the person.
-        if let waiting = book.review.find(p -> p.uid == id) { book.review.remove(waiting) }
-        book.review.insert(
-            ImportCard(card: card, name: card_name(lines), uid: id, existing: .some(held)),
-        )
+    if filed.awaiting > 0 {
         return .review
     }
-    take_card(book, card, id: id)
-    return .taken
-}
-
-/// The contact a card makes in the book, under the id `id`: what a new card becomes, and what a
-/// card someone chose over the one the book held becomes. Its rows are filled after it stands in
-/// the book, as every resource's are.
-action take_card(book: Book, card: Text, id: Text = "") -> Contact uses time, random (
-    icon: .file_plus,
-    label: "Take a vCard's card",
-    did: "took a card",
-) {
-    let lines = card_lines(card)
-    let uid = if id != "" { id } else { card_uid(lines) ?? random.id() }
-    let person = book.contacts.insert(
-        Contact(
-            name: card_name(lines),
-            org: card_org(lines),
-            role: card_role(lines),
-            website: card_site(lines),
-            notes: RichText(card_notes(lines)),
-            photo: photo_of(lines.find(line -> starts(line, "PHOTO")), card_name(lines)),
-            birthday: card_birthday(lines, now),
-            birthday_year: card_birthday_has_year(lines),
-            uid: uid,
-        ),
-    )
-    for line in lines.filter(line -> starts(line, "TEL")) {
-        person.phones.insert(Labeled(label: vcard_kind(line), value: tel_value(vcard_read(line))))
+    if filed.unchanged > 0 {
+        return .held
     }
-    for line in lines.filter(line -> starts(line, "EMAIL")) {
-        person.emails.insert(Labeled(label: vcard_kind(line), value: vcard_read(line)))
-    }
-    for line in lines.filter(line -> starts(line, "ADR")) {
-        let parts = parts_unescaped(vcard_raw(line), ";")
-        person.addresses.insert(
-            Address(
-                label: vcard_kind(line),
-                street: street_of(parts),
-                city: parts.at(3) ?? "",
-                region: parts.at(4) ?? "",
-                postal: parts.at(5) ?? "",
-                country: parts.at(6) ?? "",
-            ),
-        )
-    }
-    for name in card_groups(lines) {
-        person.groups.add(name)
-        group(book, person, name)
-    }
-    person
+    return .skipped
 }
 
 /// The contact a vCard card says, made in the book, or none for a card that names nobody and for
@@ -905,22 +978,21 @@ action add_card(book: Book, card: Text) -> Option<Contact> uses time, random (
     did: "added a card",
 ) {
     let id = card_uid(card_lines(card)) ?? random.id()
-    if file_card(book, card, uid: id) == .taken {
-        book.contacts.find(c -> c.uid == id)
-    } else { .none }
+    if file_card(book, card, uid: id) == .taken { Contact.key(id) } else { .none }
 }
 
 /// Takes a card that waited for review as a contact of its own, beside the one the book holds
 /// under the id it named: the file's card is the person's, and the card the book kept keeps
 /// everything of its own. Its id is new, because the two cards are two now.
-action import_as_new(book: Book, p: ImportCard) -> Contact uses time, random (
+action import_as_new(book: Book, p: ImportCard) -> Option<Contact> uses time, random (
     icon: .file_plus,
     label: "Import as a new contact",
     did: "imported a card as a new contact",
 ) {
-    let made = take_card(book, p.card, id: random.id())
+    let made = random.id()
+    file_cards(book, "BEGIN:VCARD{p.card}", id: made)
     book.review.remove(p)
-    made
+    Contact.key(made)
 }
 
 /// Leaves the card the book holds as it is, and takes the file's card out of the review.
@@ -930,11 +1002,6 @@ action keep_existing(book: Book, p: ImportCard) (
     did: "kept an existing contact",
 ) {
     book.review.remove(p)
-}
-
-/// How many cards the words of a vCard file hold.
-fn card_count(cards: Text) -> Int {
-    cards.split("BEGIN:VCARD").len() - 1
 }
 
 /// Whether the card a file wrote says the same things the book's contact holds: the same name,
@@ -1371,7 +1438,7 @@ fn review_place() -> Text {
 /// Whether the last import left something to say: a report no one has answered yet.
 fn import_shows(book: Book) -> Bool {
     let r = book.last_import
-    not r.seen and r.imported + r.unchanged + r.awaiting + r.skipped > 0
+    not r.seen and (r.imported + r.unchanged + r.awaiting + r.skipped > 0 or r.problem != "")
 }
 
 /// What the last import did, in its title: how many cards the book took.
@@ -1389,6 +1456,9 @@ fn import_title(r: ImportReport) -> Text {
 /// waiting for review, and the ones it could not take.
 fn import_words(r: ImportReport) -> Text {
     let said: List<Text> = []
+    if r.problem != "" {
+        said = [said, [r.problem]].flat_map(part -> part)
+    }
     if r.unchanged > 0 {
         said = [said, [std.say("{r.unchanged} already current")]].flat_map(part -> part)
     }
@@ -1590,23 +1660,24 @@ view book_window(book: Book) {
                     }
                 }
                 stack(fill, gap: .none) {
-                    // A file being read and taken: the row says where it stands, and the timer
-                    // deals its next set of cards so the window paints between them.
-                    if let run = book.imports.first() {
-                        stack(padding: .related) {
-                            ui.ListRow(
-                                title: "Importing {run.filename}",
-                                secondary: if run.total < 0 {
-                                    "Reading the file…"
-                                } else { "{run.done} of {run.total} cards" },
-                                icon: .file_plus,
-                            )
-                        }
-                        // The import runs as fast as the window can paint: each tick takes the
-                        // next set of cards, so the row's counts are the work's own and an
-                        // import that needs one frame waits one frame, never a second.
-                        ui.Timer(every: 0.001) {
-                            on tick: step_import(book)
+                    // The book's own job takes the file's cards, batch by batch: the row says
+                    // how far through the file it is and how many cards it filed, and the job
+                    // goes on whether or not this window does.
+                    if let running = book.import {
+                        if let job = engine.job(running.job) {
+                            stack(padding: .related) {
+                                ui.ListRow(
+                                    title: "Importing {running.filename}",
+                                    secondary: "{std.size(job.done)} of {std.size(job.total)}",
+                                    icon: .file_plus,
+                                )
+                                ui.ProgressBar(
+                                    value: if job.total > 0 {
+                                        job.done.to_float() / job.total.to_float()
+                                    } else { 0.0 },
+                                    label: "{tally_of(job.detail).cards} cards",
+                                )
+                            }
                         }
                     }
                     // What the last import did, until the person answers it: the cards the book

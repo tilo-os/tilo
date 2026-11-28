@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use tilolang_runtime::blob::{BlobHost, FileRequest, FileValue, SaveRequest, Saved};
+use tilolang_runtime::host_work::{EngineHost, JobHandlers};
 use tilolang_runtime::rich::RichValue;
 use tilolang_runtime::value::EnumValue;
 use tilolang_runtime::{Actor, InvokeOutcome, ResourceRef, UiNode, Value, ViewInstance};
@@ -25,10 +26,47 @@ const CONTACTS: (&str, &str) = (
 );
 const APP: &str = "so.tilo.contacts";
 
-/// The device the test runs on: the files it was handed, as a content store keeps them.
+/// The device the test runs on: the files it was handed, as a content store keeps them, and the
+/// jobs the book starts of its own action.
 #[derive(Clone, Default)]
 struct Device {
     content: Rc<RefCell<HashMap<String, Vec<u8>>>>,
+    /// What each started job named to run as it moves and once it ends.
+    jobs: Rc<RefCell<Vec<JobHandlers>>>,
+    /// Every move of every job, as the app's process told it.
+    moves: Rc<RefCell<Vec<(String, serde_json::Value)>>>,
+}
+
+impl EngineHost for Device {
+    fn call(&self, app: &str, op: &str, _input: &str) -> Result<String, String> {
+        Err(format!("{app}'s `{op}` is no device work here"))
+    }
+
+    fn start(
+        &self,
+        _app: &str,
+        _op: &str,
+        _input: &str,
+        handlers: &JobHandlers,
+    ) -> Result<String, String> {
+        let mut jobs = self.jobs.borrow_mut();
+        jobs.push(handlers.clone());
+        Ok(format!("devices/ab/jobs/job-{}", jobs.len()))
+    }
+
+    fn job(&self, _path: &str) -> Result<Option<serde_json::Value>, String> {
+        Ok(None)
+    }
+
+    fn cancel(&self, _job: &str) -> bool {
+        false
+    }
+
+    fn moved(&self, path: &str, record: &serde_json::Value) {
+        self.moves
+            .borrow_mut()
+            .push((path.to_owned(), record.clone()));
+    }
 }
 
 impl Device {
@@ -95,6 +133,7 @@ fn book(device: &Device) -> (Replica, ResourceRef, Vec<Package>) {
         .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"));
     let package = ada.host.load_compiled(&compiled).expect("the app loads");
     ada.host.runtime().set_blobs(device.clone());
+    ada.host.runtime().set_engine(device.clone());
     let root = ada.host.root_of(APP).unwrap();
     ada.commit();
     (ada, root, vec![package])
@@ -121,11 +160,89 @@ fn try_call(r: &Replica, action: &str, args: Vec<Value>) -> Result<Value, String
     }
 }
 
-/// The resource an action answered.
-fn resource_of(value: Value) -> ResourceRef {
-    match value {
+/// Adds `cards` through "Add contacts": the book's own job files them batch by batch, and the
+/// device runs the report once it ends. Answers the report it left.
+fn add_contacts(ada: &Replica, device: &Device, root: &ResourceRef, cards: &str) -> ResourceRef {
+    let started = call(
+        ada,
+        "add_contacts",
+        vec![Value::resource(root), Value::text(cards)],
+    );
+    let path = match started {
+        Value::Opt(Some(path)) => match *path {
+            Value::Text(path) => path,
+            other => panic!("the paste's job: {other:?}"),
+        },
+        other => panic!("the paste started no job: {other:?}"),
+    };
+    finish(ada, device, root, &path)
+}
+
+/// Imports `file` as an agent calls it: the book's own job takes it batch by batch with no
+/// window open, and the device runs the report once it ends. Answers the report it left.
+fn import(ada: &Replica, device: &Device, root: &ResourceRef, file: Value) -> ResourceRef {
+    let started = call(ada, "import_vcard", vec![Value::resource(root), file]);
+    let path = match started {
+        Value::Opt(Some(job)) => match *job {
+            Value::Text(path) => path,
+            other => panic!("the import answers a path, not {other:?}"),
+        },
+        other => panic!("the import started no job: {other:?}"),
+    };
+    finish(ada, device, root, &path)
+}
+
+/// Runs the job at `path` batch by batch to its end and then its report, as the device does with
+/// no window open: answers the report the book holds.
+fn finish(ada: &Replica, device: &Device, root: &ResourceRef, path: &str) -> ResourceRef {
+    let who = Actor::from(tilolang_tilo::runtime::ids::MemberId::person(
+        ada.name.clone(),
+    ));
+    let runtime = ada.host.runtime();
+    let mut batches = 0_usize;
+    while runtime.pump_step_job() {
+        batches = batches.saturating_add(1);
+        assert!(batches < 1_000, "the import's batches end");
+    }
+    let record = device
+        .moves
+        .borrow()
+        .iter()
+        .rev()
+        .find(|(moved, _)| moved == path)
+        .map(|(_, record)| record.clone())
+        .expect("the job moved");
+    assert_eq!(
+        record["state"], "done",
+        "the import ran to its end: {record}"
+    );
+    let done = device.jobs.borrow().last().and_then(|job| job.done.clone());
+    let handler = runtime
+        .job_call(&done.expect("the start named done:"), &record)
+        .expect("the handler names an action");
+    runtime
+        .invoke_action(&who, handler)
+        .expect("the import's report runs");
+    ada.commit();
+    report(ada, root)
+}
+
+/// The report the last import left on the book.
+fn report(r: &Replica, root: &ResourceRef) -> ResourceRef {
+    match r.read(root, "last_import") {
         Value::Ref(found) => (*found.target).clone(),
-        other => panic!("the action answered no resource: {other:?}"),
+        other => panic!("the book's last import: {other:?}"),
+    }
+}
+
+/// The contact an action answered, as an `Option<Contact>` holds one.
+fn contact_of(value: Value) -> ResourceRef {
+    match value {
+        Value::Opt(Some(contact)) => match *contact {
+            Value::Ref(found) => (*found.target).clone(),
+            other => panic!("the action answered no contact: {other:?}"),
+        },
+        other => panic!("the action answered no contact: {other:?}"),
     }
 }
 
@@ -526,11 +643,7 @@ fn a_book_written_as_vcards_reads_back_with_every_field() {
     // Another workspace reads the file back as the card it holds.
     let (grace, other, _) = book(&device);
     let file = Value::file(device.keeping("Contacts.vcf", "text/vcard", cards.as_bytes()));
-    let imported = resource_of(call(
-        &grace,
-        "import_vcard",
-        vec![Value::resource(&other), file],
-    ));
+    let imported = import(&grace, &device, &other, file);
     grace.commit();
     assert_eq!(count(&grace, &imported, "imported"), 1);
     let read = items(&grace, &other, "contacts");
@@ -548,16 +661,12 @@ fn a_book_written_as_vcards_reads_back_with_every_field() {
 }
 
 #[test]
-fn a_book_takes_the_cards_of_a_vcard_file_in_one_call() {
+fn a_paste_of_cards_is_the_books_contacts() {
     let device = Device::default();
     let (ada, root, _) = book(&device);
     let cards = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Grace Hopper\r\nORG:US Navy\r\nEND:VCARD\r\n\
                  BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Alan Turing\r\nEND:VCARD\r\n";
-    let imported = resource_of(call(
-        &ada,
-        "add_contacts",
-        vec![Value::resource(&root), Value::text(cards)],
-    ));
+    let imported = add_contacts(&ada, &device, &root, cards);
     assert_eq!(
         count(&ada, &imported, "imported"),
         2,
@@ -580,8 +689,7 @@ fn a_photo_travels_as_the_address_the_avatar_shows() {
     let card = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada Lovelace\r\n\
                 PHOTO;ENCODING=b;TYPE=JPEG:AAAA\r\nEND:VCARD\r\n";
     let file = Value::file(device.keeping("Ada.vcf", "text/vcard", card.as_bytes()));
-    call(&ada, "import_vcard", vec![Value::resource(&root), file]);
-    ada.commit();
+    import(&ada, &device, &root, file);
     let read = items(&ada, &root, "contacts");
     let photo = text(&ada, &read[0], "photo");
     assert!(
@@ -761,19 +869,11 @@ fn a_book_imported_twice_keeps_one_card() {
     let cards = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:ada-lovelace-1\r\nFN:Ada Lovelace\r\n\
                  EMAIL;TYPE=work:ada@example.org\r\nEND:VCARD\r\n";
     let once = Value::file(device.keeping("Ada.vcf", "text/vcard", cards.as_bytes()));
-    let first = resource_of(call(
-        &ada,
-        "import_vcard",
-        vec![Value::resource(&root), once],
-    ));
+    let first = import(&ada, &device, &root, once);
     ada.commit();
     assert_eq!(count(&ada, &first, "imported"), 1);
     let again = Value::file(device.keeping("Ada.vcf", "text/vcard", cards.as_bytes()));
-    let second = resource_of(call(
-        &ada,
-        "import_vcard",
-        vec![Value::resource(&root), again],
-    ));
+    let second = import(&ada, &device, &root, again);
     ada.commit();
     assert_eq!(
         count(&ada, &second, "unchanged"),
@@ -804,22 +904,14 @@ fn a_changed_card_waits_for_review_and_the_person_says_which_card_is_theirs() {
         "text/vcard",
         card("Analytical Engines").as_bytes(),
     ));
-    let first = resource_of(call(
-        &ada,
-        "import_vcard",
-        vec![Value::resource(&root), first],
-    ));
+    let first = import(&ada, &device, &root, first);
     ada.commit();
     assert_eq!(count(&ada, &first, "imported"), 1);
 
     // The same id with another organization: nobody is changed before the person says so.
     let changed =
         Value::file(device.keeping("Ada.vcf", "text/vcard", card("Royal Society").as_bytes()));
-    let changed = resource_of(call(
-        &ada,
-        "import_vcard",
-        vec![Value::resource(&root), changed],
-    ));
+    let changed = import(&ada, &device, &root, changed);
     ada.commit();
     assert_eq!(count(&ada, &changed, "imported"), 0);
     assert_eq!(count(&ada, &changed, "awaiting"), 1);
@@ -851,7 +943,7 @@ fn a_changed_card_waits_for_review_and_the_person_says_which_card_is_theirs() {
     );
 
     // Taking the file's card keeps the book's card and makes the file's a contact of its own.
-    let second = resource_of(call(
+    let second = contact_of(call(
         &ada,
         "import_as_new",
         vec![Value::resource(&root), Value::resource(&waiting[0])],
@@ -874,16 +966,19 @@ fn a_changed_card_waits_for_review_and_the_person_says_which_card_is_theirs() {
 fn keeping_the_card_the_book_holds_changes_nothing() {
     let device = Device::default();
     let (ada, root, _) = book(&device);
-    let cards = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:sam-1\r\nFN:Sam Okafor\r\nORG:A\r\nEND:VCARD\r\n\
-                 BEGIN:VCARD\r\nVERSION:4.0\r\nUID:sam-1\r\nFN:Sam Okafor\r\nORG:B\r\nEND:VCARD\r\n";
-    let imported = resource_of(call(
-        &ada,
-        "add_contacts",
-        vec![Value::resource(&root), Value::text(cards)],
-    ));
-    ada.commit();
-    assert_eq!(count(&ada, &imported, "imported"), 1);
-    assert_eq!(count(&ada, &imported, "awaiting"), 1);
+    // The card the book holds, and a card of its id that says another organization: the second
+    // import finds the first by its key and waits for the person to say which card is theirs.
+    let first =
+        "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:sam-1\r\nFN:Sam Okafor\r\nORG:A\r\nEND:VCARD\r\n";
+    let file = Value::file(device.keeping("Sam.vcf", "text/vcard", first.as_bytes()));
+    let held = import(&ada, &device, &root, file);
+    assert_eq!(count(&ada, &held, "imported"), 1);
+    let changed =
+        "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:sam-1\r\nFN:Sam Okafor\r\nORG:B\r\nEND:VCARD\r\n";
+    let file = Value::file(device.keeping("Sam.vcf", "text/vcard", changed.as_bytes()));
+    let second = import(&ada, &device, &root, file);
+    assert_eq!(count(&ada, &second, "imported"), 0);
+    assert_eq!(count(&ada, &second, "awaiting"), 1);
     let waiting = items(&ada, &root, "review");
     assert_eq!(waiting.len(), 1);
     call(
@@ -906,21 +1001,13 @@ fn a_card_written_another_way_is_the_card_the_book_holds() {
     let (ada, root, _) = book(&device);
     let first = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:ada-lovelace-1\r\nFN:Ada Lovelace\r\n\
                  ORG:Analytical Engines\r\nEMAIL;TYPE=work:ada@example.org\r\nEND:VCARD\r\n";
-    let first = resource_of(call(
-        &ada,
-        "add_contacts",
-        vec![Value::resource(&root), Value::text(first)],
-    ));
+    let first = add_contacts(&ada, &device, &root, first);
     ada.commit();
     assert_eq!(count(&ada, &first, "imported"), 1);
     // vCard 3.0, upper-case tags, the format's noise beside the kind, and a folded line.
     let again = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:ada-lovelace-1\r\nFN:Ada Love\r\n lace\r\n\
                  ORG:Analytical Engines\r\nEMAIL;TYPE=WORK,INTERNET,PREF:ada@example.org\r\nEND:VCARD\r\n";
-    let again = resource_of(call(
-        &ada,
-        "add_contacts",
-        vec![Value::resource(&root), Value::text(again)],
-    ));
+    let again = add_contacts(&ada, &device, &root, again);
     ada.commit();
     assert_eq!(count(&ada, &again, "unchanged"), 1);
     assert_eq!(count(&ada, &again, "awaiting"), 0);
@@ -928,25 +1015,71 @@ fn a_card_written_another_way_is_the_card_the_book_holds() {
     assert_eq!(items(&ada, &root, "contacts").len(), 1);
 }
 
-/// A file beyond what the app imports is refused whole, and the refusal says why.
+/// Twenty thousand cards, a file well over the megabyte one call holds, import as the book's own
+/// job with no window open, as an agent calls it: the batches take them all, reading the file a
+/// piece at a time, the report says what it did, and it takes seconds, not minutes. A paste of
+/// more cards than one call files comes in the same way through "Add contacts": no refusal, and
+/// every card lands.
 #[test]
-fn an_oversized_file_or_one_with_too_many_cards_is_refused_legibly() {
+fn twenty_thousand_cards_import_with_no_window_open() {
     let device = Device::default();
     let (ada, root, _) = book(&device);
-    let big = vec![b'a'; 8 * 1024 * 1024 + 1];
-    let file = Value::file(device.keeping("big.vcf", "text/vcard", &big));
-    let refused = try_call(&ada, "import_vcard", vec![Value::resource(&root), file])
-        .expect_err("a file past 8 MB is refused");
-    assert!(refused.contains("8 MB"), "{refused}");
-    assert!(items(&ada, &root, "contacts").is_empty());
+    // Each card is short, with a mailbox, and its id finds it again on a later reading.
+    let mut cards = String::new();
+    for n in 1..=20_000 {
+        use std::fmt::Write as _;
+        write!(
+            cards,
+            "BEGIN:VCARD\r\nUID:person-{n}\r\nFN:Person {n}\r\n\
+             EMAIL;TYPE=work:person{n}@example.org\r\nEND:VCARD\r\n"
+        )
+        .expect("a card writes");
+    }
+    assert!(
+        cards.len() > 1024 * 1024,
+        "the file is well over the megabyte one call holds: {} bytes",
+        cards.len()
+    );
+    let file = Value::file(device.keeping("Many.vcf", "text/vcard", cards.as_bytes()));
+    let began = std::time::Instant::now();
+    let report = import(&ada, &device, &root, file);
+    let took = began.elapsed();
+    assert_eq!(count(&ada, &report, "imported"), 20_000);
+    assert_eq!(count(&ada, &report, "skipped"), 0);
+    assert_eq!(items(&ada, &root, "contacts").len(), 20_000);
+    eprintln!(
+        "twenty thousand cards of {} bytes imported in {:.2} s",
+        cards.len(),
+        took.as_secs_f64()
+    );
+    assert!(
+        took.as_secs() < 300,
+        "twenty thousand cards take seconds, not minutes: {took:?}"
+    );
 
-    let many = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nEND:VCARD\r\n".repeat(2049);
-    let file = Value::file(device.keeping("many.vcf", "text/vcard", many.as_bytes()));
-    let refused = try_call(&ada, "import_vcard", vec![Value::resource(&root), file])
-        .expect_err("a file of more than 2048 cards is refused");
-    assert!(refused.contains("2048"), "{refused}");
-    ada.commit();
-    assert!(items(&ada, &root, "contacts").is_empty());
+    // "Add contacts" takes a paste of any size through the book's own job, the one a file's
+    // import runs: it answers where the job is, and every card of the paste lands.
+    let mut pasted = String::new();
+    for n in 1..=2_100 {
+        use std::fmt::Write as _;
+        write!(
+            pasted,
+            "BEGIN:VCARD\r\nUID:pasted-{n}\r\nFN:Pasted {n}\r\nEND:VCARD\r\n"
+        )
+        .expect("a card writes");
+    }
+    let before = items(&ada, &root, "contacts").len();
+    let after = add_contacts(&ada, &device, &root, &pasted);
+    assert_eq!(
+        count(&ada, &after, "imported"),
+        2_100,
+        "every card of the paste is in the report"
+    );
+    assert_eq!(
+        items(&ada, &root, "contacts").len(),
+        before + 2_100,
+        "every card of the paste landed"
+    );
 }
 
 /// A card that names nobody is counted as one the app could not read, and the rest of the file
@@ -958,11 +1091,7 @@ fn a_card_that_names_nobody_is_counted_as_not_read() {
     let cards = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Grace Hopper\r\nEND:VCARD\r\n\
                  BEGIN:VCARD\r\nVERSION:4.0\r\nVERSION:4.0\r\nEND:VCARD\r\n\
                  BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Alan Turing\r\n";
-    let imported = resource_of(call(
-        &ada,
-        "add_contacts",
-        vec![Value::resource(&root), Value::text(cards)],
-    ));
+    let imported = add_contacts(&ada, &device, &root, cards);
     ada.commit();
     assert_eq!(count(&ada, &imported, "imported"), 1);
     assert_eq!(count(&ada, &imported, "skipped"), 2);
@@ -1051,11 +1180,7 @@ fn a_card_is_written_folded_the_way_the_format_reads() {
 
     // Another workspace reads the folded card as the contact it holds, whole.
     let (grace, other, _) = book(&device);
-    let imported = resource_of(call(
-        &grace,
-        "import_vcard",
-        vec![Value::resource(&other), Value::file((*three).clone())],
-    ));
+    let imported = import(&grace, &device, &other, Value::file((*three).clone()));
     grace.commit();
     assert_eq!(count(&grace, &imported, "imported"), 1);
     let read = items(&grace, &other, "contacts");
@@ -1089,11 +1214,7 @@ fn a_birthday_kept_without_its_year_stays_without_one() {
                  BEGIN:VCARD\r\nVERSION:4.0\r\nUID:grace-1\r\nFN:Grace Hopper\r\n\
                  BDAY;X-APPLE-OMIT-YEAR=1604:1604-0317\r\nEND:VCARD\r\n\
                  BEGIN:VCARD\r\nVERSION:4.0\r\nUID:alan-1\r\nFN:Alan Turing\r\nBDAY:19120623\r\nEND:VCARD\r\n";
-    let imported = resource_of(call(
-        &ada,
-        "add_contacts",
-        vec![Value::resource(&root), Value::text(cards)],
-    ));
+    let imported = add_contacts(&ada, &device, &root, cards);
     ada.commit();
     assert_eq!(count(&ada, &imported, "imported"), 3);
     let held = items(&ada, &root, "contacts");

@@ -199,6 +199,15 @@ impl Platform for Packages {
         self.content.read(hash)
     }
 
+    /// A piece of the content at `hash`, read only: the store opens from the chunk the piece
+    /// begins in, never the whole file for one piece.
+    fn read_content_range(&self, hash: &str, from: u64, length: u64) -> Option<Vec<u8>> {
+        self.content
+            .read_range(hash, from, length)
+            .ok()
+            .map(|(_, bytes)| bytes)
+    }
+
     /// `File.of_text` and what else makes a file of what it holds: its bytes are kept in this
     /// host's own store, so a file a scenario makes is one its views read.
     fn keep_content(&self, name: &str, media: &str, bytes: &[u8]) -> Result<FileValue, String> {

@@ -224,33 +224,20 @@ d-mcisoxmg = Alle als vCard 3.0 exportieren
     .export = vCard 3.0
     .doc = Jeder Kontakt als eine vCard-3.0-Datei, die ein Adressbuch öffnet, das keine 4.0-Karte liest.
 
-d-tf7lcwop = Importe
-    .doc = Der Import, der gerade läuft, falls einer läuft: Seine Zeile sagt, wie weit die Datei gelesen wurde.
-
-d-6bgl3vfx = Import starten~present
-
 d-jxsjnwj2 = vCards importieren
-    .doc = Startet den Import einer vCard-Datei: Die Datei bleibt als der laufende Import, und die Zeile des Fensters zeigt, wo er steht, während `step_import` seine Karten satzweise übernimmt.
-    .w-the-file-is-larger-than-the = Die Datei ist größer als die 8 MB, die diese App importiert
+    .doc = Importiert die vCards einer Datei, die eine Person mit dem Buch geöffnet hat: was das System ausführt, wenn hier eine Kartei-Datei geöffnet wird. Der Import ist der eigene Auftrag des Buchs, er läuft also weiter, was das Fenster auch tut.
 
 d-jxsjnwj2-file = Datei
 
-d-4ywckc76 = Die nächsten Karten eines Imports übernehmen
-    .doc = Übernimmt den laufenden Import: liest die Datei einmal und dann einen Satz ihrer Karten, damit das Fenster zwischen den Sätzen zeichnet.
-
 d-btp4fqga = vCards jetzt importieren
-    .doc = Importiert die Kontakte, die eine vCard-Datei enthält, ins Buch, jede neue Karte ein eigener Kontakt, und antwortet, was er getan hat. Eine Karte, deren Kennung das Buch schon unverändert führt, ist niemand Neues; eine, die etwas anderes über die Person sagt, wartet in der Prüfung des Buchs, und der Kontakt bleibt, wie er ist, bis jemand sagt, welche Karte die eigene ist. Eine Datei über dem, was diese App liest, wird ganz abgelehnt: die Ablehnung sagt, warum.
-    .did = hat Kontakte importiert
-    .w-the-file-is-larger-than-the = Die Datei ist größer als die 8 MB, die diese App importiert
+    .doc = Importiert die Kontakte, die eine vCard-Datei enthält, als den eigenen Auftrag des Buchs: die Karten kommen in Ladungen, auch ohne offenes Fenster, sodass ein Import, den ein Agent startet, bis zum Ende läuft, und der Bericht bleibt am Buch, sobald die letzte Ladung lief. Antwortet den Pfad des Auftrags, der sagt, wie weit er ist, und ihn bis zum Ende begleitet.
+    .did = hat den Import von Kontakten gestartet
 
 d-btp4fqga-file = Datei
-
-d-6vh47rvy = Kontakte hinzufügen~present
 
 d-lcnj23sa = Kontakte hinzufügen
     .doc = Die Karten `cards`, die Worte einer vCard-Datei, als Kontakte dieses Buchs und was aus jeder wurde: was ein Import, ein Agent oder ein Skript einem Buch in einem Aufruf übergibt.
     .did = fügte Kontakte hinzu
-    .w-the-file-holds-more-than-the = Die Datei enthält mehr als die 2048 Karten, die diese App importiert
 
 d-lcnj23sa-cards = Karten
 
@@ -344,14 +331,12 @@ d-dysygpdo = Neue Gruppe~present
 
 d-qwoobxzv = Zusammenführen in~present
 
-d-dd4gcdnc = vCard importieren~present
-
 d-6o6vmpkz = Adressbuchfenster
     .w-to-review = Zur Prüfung
     .w-dismiss = Schließen
     .w-importing = { $filename } wird importiert
-    .w-reading-the-file = Die Datei wird gelesen…
-    .w-of-cards = { $done } von { $total } Karten
+    .w-of = { $size } von { $size2 }
+    .w-cards = { $cards } Karten
     .w-sort = Sortieren
     .w-by-name = Nach Name
     .w-by-organization = Nach Organisation
@@ -567,7 +552,7 @@ d-5zvrpq56-filter-skipped = Nicht gelesen
 d-5zvrpq56-filter-seen = Gesehen
 
 d-i7k6s5iv = Importlauf
-    .doc = Ein Import, der seine Datei liest und ihre Karten übernimmt, damit das Fenster zeigt, wo er steht: ein Satz Karten nach dem anderen, die Wörter der Datei nur bis zur letzten Karte behalten.
+    .doc = Der Import, der gerade läuft: die Datei, deren Karten der eigene Auftrag des Buchs ladungsweise übernimmt, und der Pfad des Auftrags, an dem die Zeile liest, wie weit er ist.
     .noun = { $count ->
         [one] Importlauf
        *[other] Importläufe
@@ -575,39 +560,6 @@ d-i7k6s5iv = Importlauf
 
 d-gb4ogkr2 = Dateiname
     .doc = Wie die Datei heißt, wie die Zeile des Fensters sie nennt.
-
-d-lsfbimes = Datei
-    .doc = Die Datei, die gelesen wird.
-
-d-3nstjakm = Karten
-    .doc = Die Karten, die die Datei enthält; leer, bis sie gelesen wurde.
-
-d-rojyhv53 = Gesamt
-    .doc = Wie viele Karten die Datei enthält: `-1`, bis die Datei gelesen wurde.
-
-d-frkp37sw = Erledigt
-    .doc = Wie viele Karten übernommen wurden.
-
-d-qd4vubqa = Importiert
-    .doc = Was bis jetzt aus ihnen wurde.
-
-d-hqshoqch = Unverändert
-
-d-sd56tbl5 = Wartend
-
-d-p3ealiag = Nicht gelesen
-
-d-i7k6s5iv-filter-total = Gesamt
-
-d-i7k6s5iv-filter-done = Erledigt
-
-d-i7k6s5iv-filter-imported = Importiert
-
-d-i7k6s5iv-filter-unchanged = Unverändert
-
-d-i7k6s5iv-filter-awaiting = Wartend
-
-d-i7k6s5iv-filter-skipped = Nicht gelesen
 
 d-etcwj7o5-filter-last_import = Letzter Import
 
@@ -652,14 +604,6 @@ d-yq5wfs7z-unchanged = Unverändert
 d-yq5wfs7z-awaiting = Zu prüfen
 
 d-yq5wfs7z-skipped = Nicht gelesen
-
-d-t6oakqpq = Eine Karte einer vCard übernehmen
-    .doc = Der Kontakt, den eine Karte im Buch macht, unter der Kennung `id`: was eine neue Karte wird und was eine Karte wird, die jemand über die Karte des Buchs gewählt hat. Ihre Zeilen werden gefüllt, nachdem sie im Buch steht, wie bei jeder Ressource.
-    .did = hat eine Karte übernommen
-
-d-t6oakqpq-card = Karte
-
-d-t6oakqpq-id = Kennung
 
 d-26oqffl5 = Karten prüfen
     .w-nothing-waits-for-review = Nichts wartet auf Prüfung
@@ -744,3 +688,105 @@ d-inkvofy4 = Den vCard-Text exportieren
 d-inkvofy4-name = Name
 
 d-do6vedet = vCard-Text exportieren~present
+
+d-uabfn7an = Problem
+    .doc = Warum der Import gar nicht lief; leer, wenn er lief.
+
+d-ttsqug2q = Stand
+    .doc = Wie weit der Auftrag eines Imports ist und was seine Karten wurden: was eine Ladung antwortet, das der Eintrag des Auftrags für die Zeile des Fensters und für den Bericht trägt.
+    .noun = { $count ->
+        [one] Stand
+       *[other] Stände
+    }
+
+d-haa53oku = Erledigt
+    .doc = Wie viele Bytes der Datei die Ladungen gelesen haben, von wie vielen sie hält.
+
+d-s7nt4ams = Gesamt
+
+d-q3zt5ypt = Fertig
+    .doc = Ob die Ladung, die antwortete, die letzte war.
+
+d-sjdfduqd = Importiert
+
+d-oemtfdnj = Unverändert
+
+d-oqvv36r3 = Zu prüfen
+
+d-fu6erjag = Übersprungen
+
+d-ttsqug2q-filter-done = Erledigt
+
+d-ttsqug2q-filter-total = Gesamt
+
+d-ttsqug2q-filter-finished = Fertig
+
+d-ttsqug2q-filter-imported = Importiert
+
+d-ttsqug2q-filter-unchanged = Unverändert
+
+d-ttsqug2q-filter-awaiting = Zu prüfen
+
+d-ttsqug2q-filter-skipped = Übersprungen
+
+d-n4223ya6 = Auftrag
+    .doc = Der Pfad des Auftrags, `devices/<device>/jobs/<job>`.
+
+d-b7onl7kn = Import
+    .doc = Der Import, der gerade läuft, wenn einer läuft: seine Zeile sagt, wie weit sein Auftrag ist.
+
+d-etcwj7o5-filter-import = Import
+
+d-u2g2fa5u = Import anhalten
+    .doc = Hält den laufenden Import an: seine Ladungen enden, und was er übernommen hat, bleibt.
+
+d-ce4xuadq = Import startete nicht
+    .doc = Warum ein Import nicht startete, für den Hinweis behalten: antwortet keins, wie der Start.
+
+d-ce4xuadq-why = Warum
+
+d-tnxb4dh3 = Die nächsten Karten eines Imports nehmen
+    .doc = Eine Ladung eines Imports: nimmt die nächsten Karten der Datei als Kontakte des Buchs, findet die Karte, die das Buch schon unter der Kennung einer Karte führt, über ihren Schlüssel, und antwortet, was der Import geworden ist.
+
+d-tnxb4dh3-file = Datei
+
+d-tnxb4dh3-j = J
+
+d-3c5hstkw = Importiert
+    .doc = Schreibt, was der Import tat, sobald seine letzte Ladung lief: der Bericht, den der Hinweis des Fensters liest.
+
+d-3c5hstkw-j = J
+
+d-ze4542uu = Karten
+    .doc = Wie viele Karten abgelegt wurden und was aus ihnen wurde.
+
+d-sv2usvtx = Übertrag
+    .doc = Die Karte, die ein Stück der Datei unfertig ließ und die nächste Ladung ganz liest.
+
+d-ttsqug2q-filter-cards = Karten
+
+d-bxeu57tn = Stück
+    .doc = Ein Stück einer als Text gelesenen Datei: die Wörter, die es hält, und wie viele Bytes sie sind.
+    .noun = { $count ->
+        [one] Stück
+       *[other] Stücke
+    }
+
+d-yu4earb2 = Gelesen
+
+d-av33rnk4 = Text
+
+d-bxeu57tn-filter-read = Gelesen
+
+d-qkvv2x5m = Die Karten einer vCard ablegen
+    .doc = Legt die Karten, die die Wörter einer vCard-Datei halten, als Kontakte des Buchs ab und antwortet, was aus ihnen wurde: der eine Weg einer Karte ins Buch, ob ein Aufruf eine Karte ablegt oder eine Ladung.
+    .did = legte Karten ab
+
+d-qkvv2x5m-cards = Karten
+
+d-qkvv2x5m-id = Id
+
+d-z4nmbjdb = vCard-Version
+    .doc = Die Versionen des Kartenformats, die ein anderes Adressbuch liest.
+
+d-z4nmbjdb-file = Datei
