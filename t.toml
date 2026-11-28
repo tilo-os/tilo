@@ -6510,6 +6510,22 @@ dispatch_inputs = { tracks = "devices desktop splash" }
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# os-acceptance-{arch}'s desktop track alone, every four hours.
+[[check]]
+name = "os-acceptance-desktop-{arch}"
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/publish/os-acceptance.sh {arch} /target/os/{arch}/image /target/publish/os-dev-disk/{arch} /target/publish/os-acceptance-desktop/{arch}"
+needs = ["os-image-{arch}", "os-image-size-{arch}", "os-dev-disk-{arch}", "tilo-vm-binary-{arch}", "signing-tools"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm", T_INPUT_TRACKS = "desktop" }
+requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
+isolation = "vm"
+git = true
+timeout_secs = 10800
+on = ["dispatch", "idle", "stable", "schedule:0 */4 * * *"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 # The validation disk's QEMU arguments on a native ARM host with KVM: a paused guest takes the
 # read-only virtio drive and virtio serial, and quit answers over QMP, so the release check boots
 # a machine whose command line QEMU already accepted (os/tests/validation_drive_qemu.sh).
