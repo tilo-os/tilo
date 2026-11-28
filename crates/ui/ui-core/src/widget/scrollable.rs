@@ -1699,30 +1699,6 @@ impl Widget for Scrollable {
         node: NodeId,
         _text: &mut TextRenderer,
     ) {
-        // A sideways view takes exactly the width it is given, and as wide as what it holds where
-        // nothing gives it one: a dock's body hugs its tiles, while a page hands its view a
-        // column. A percentage width alone cannot say that — inside a body that hugs its content
-        // it leaves the view narrower than the tiles it holds, cutting them and keeping a bar's
-        // gutter for an overflow its own short box made. The root of a window is handed the
-        // window's width, and no parent to say it with.
-        if self.axis_has_horizontal()
-            && let Ok(mut style) = taffy.style(node).cloned()
-        {
-            let (width, edge) = if taffy.parent(node).is_none() {
-                (Dimension::percent(1.0), Dimension::auto())
-            } else {
-                (Dimension::auto(), Dimension::percent(1.0))
-            };
-            if style.size.width != width
-                || style.min_size.width != edge
-                || style.max_size.width != edge
-            {
-                style.size.width = width;
-                style.min_size.width = edge;
-                style.max_size.width = edge;
-                let _ = taffy.set_style(node, style);
-            }
-        }
         if !self.height_limit_dirty {
             return;
         }

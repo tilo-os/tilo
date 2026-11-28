@@ -64,8 +64,11 @@ came to would give it back (`Taint`), and an untainted entry answers as upstream
 
 - width: a leaf measured with its width open is measured again at the width it
   came to (that answer is cached too); another height there taints it. A
-  container that came to a minimum width of its own above zero is tainted, and a
-  width taint travels to every node solved from the tainted one.
+  container that came to a minimum width of its own above zero, or that holds a
+  child whose width, minimum, maximum or basis is relative, is tainted, and a
+  width taint travels to every node solved from the tainted one: against an
+  indefinite width a percentage hugs its content, so a body that hugs what it
+  holds must not answer with the width it was laid out at elsewhere.
 - height: a container that came to a minimum height of its own above zero, or
   that holds a child whose height, minimum, maximum or basis is relative, is
   tainted (laid out at a height, it spreads free space or resolves the child

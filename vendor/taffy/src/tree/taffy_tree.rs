@@ -422,7 +422,12 @@ impl<NodeContext> TaffyView<'_, NodeContext> {
         let width_open = inputs.known_dimensions.width.is_none();
         let below = self.taints.pop().unwrap_or(true);
         let tainted = Taint {
-            width: width_open && (below || own_width_taint || (has_children && self.held_at_min_width(node_id, inputs, output))),
+            width: width_open
+                && (below
+                    || own_width_taint
+                    || (has_children
+                        && (self.held_at_min_width(node_id, inputs, output)
+                            || self.width_not_from_content(node_id)))),
             height: inputs.known_dimensions.height.is_none()
                 && has_children
                 && self.height_not_from_content(node_id, inputs, output),
@@ -505,6 +510,24 @@ impl<NodeContext> TaffyView<'_, NodeContext> {
     fn held_at_min_width(&self, node_id: NodeId, inputs: LayoutInput, output: LayoutOutput) -> bool {
         let style = &self.taffy.nodes[node_id.into()].style;
         held_at_min(style.min_size.width, style.box_sizing, inputs.parent_size.width, output.size.width)
+    }
+
+    /// Whether a container solved with its width open holds a child whose width resolves against
+    /// its own: a percentage width is as wide as the container gives it, so laying the container
+    /// out at another width sizes the child another way and wraps what the child holds. A body
+    /// that hugs its content — a bar, a dock — is measured at one width and laid at another, and
+    /// the child's percentage must not carry the first width's answer over.
+    fn width_not_from_content(&self, node_id: NodeId) -> bool {
+        let relative = |dimension: Dimension| {
+            !dimension.is_auto() && dimension.tag() != crate::style::CompactLength::LENGTH_TAG
+        };
+        self.taffy.children[node_id.into()].iter().any(|child| {
+            let style = &self.taffy.nodes[(*child).into()].style;
+            relative(style.size.width)
+                || relative(style.min_size.width)
+                || relative(style.max_size.width)
+                || relative(style.flex_basis)
+        })
     }
 
     /// Whether a container solved with its height open came to a height other than its

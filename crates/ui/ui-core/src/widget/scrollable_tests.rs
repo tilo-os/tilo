@@ -342,6 +342,145 @@ tilo_test_env::scenario! {
             "the cut edge says the rest is past it"
         );
     }
+
+    phase a_hugging_body_hugs_through_the_wrappers_carrying_a_view;
+    {
+        use crate::widget::arrange::{Align, Distribute, Row as ArrangeRow, Stack as ArrangeStack};
+        use tilo_ui_base::tokens::Rhythm;
+        use tilo_ui_controls::widget::{Container, Row};
+        // The dock's chain: four wrappers carrying views (each `fill_width`, a percentage), the
+        // sideways view, the pinned run and six running tiles. The body hugging them takes the
+        // tiles' width, not a share of the display; where the display is narrower than the
+        // tiles it is clamped and the view scrolls.
+        let pieces = |tile: f32, launcher: f32| -> Element {
+            let pinned = Row::new()
+                .no_wrap()
+                .push(Box::new(TestLeaf::sized(launcher, 32.0)));
+            let mut running = Row::new().no_wrap();
+            for _ in 0..6 {
+                running = running.push(Box::new(TestLeaf::sized(tile, 32.0)));
+            }
+            let scroll = Scrollable::new_horizontal().with_child(Box::new(
+                ArrangeStack::stack().fill_width().push(Box::new(
+                    ArrangeRow::row()
+                        .fill_width()
+                        .gap(Rhythm::Sibling)
+                        .push(Box::new(pinned))
+                        .push(Box::new(running)),
+                )),
+            ));
+            let mut wrapped = Box::new(scroll) as Element;
+            for _ in 0..4 {
+                wrapped = Box::new(ArrangeStack::stack().fill_width().push(wrapped));
+            }
+            wrapped
+        };
+        let hugging = |_display: f32, tile: f32, launcher: f32| -> Element {
+            let body = Container::new()
+                .hug()
+                .with_inset(Rhythm::Related)
+                .narrows()
+                .with_child(pieces(tile, launcher));
+            Box::new(
+                ArrangeRow::row()
+                    .fill_width()
+                    .align(Align::Center)
+                    .distribute(Distribute::Center)
+                    .padding(Rhythm::Related)
+                    .push(Box::new(body)),
+            )
+        };
+        fn first_scroll(w: &dyn Widget) -> Option<&Scrollable> {
+            if let Some(one) = w.as_any().and_then(|any| any.downcast_ref::<Scrollable>()) {
+                return Some(one);
+            }
+            w.children().into_iter().find_map(first_scroll)
+        }
+        fn leaves(w: &dyn Widget, out: &mut Vec<Rect>) {
+            out.extend((w.name() == "TestLeaf").then(|| w.get_rect()));
+            for child in w.children() {
+                leaves(child, out);
+            }
+        }
+        let theme = Theme::dark();
+        let related = f64::from(theme.tokens.spacing.rhythm.get(Rhythm::Related));
+        let sibling = f64::from(theme.tokens.spacing.rhythm.get(Rhythm::Sibling));
+        // A 1280 display: the body hugs the whole dock, 406 of content and its 16 of padding.
+        let mut wide = hugging(1280.0, 32.0, 142.0);
+        host_solve(wide.as_mut(), 1280.0, 800.0);
+        let body = &wide.children()[0];
+        let content = 142.0 + sibling + 6.0 * 32.0 + 5.0 * sibling;
+        assert!(
+            (body.get_rect().width() - (content + 2.0 * related)).abs() < 1.0,
+            "the body hugs its dock ({}+{}): {:?}",
+            content,
+            2.0 * related,
+            body.get_rect()
+        );
+        let scroll = first_scroll(*body).expect("the body holds the sideways view");
+        assert!(
+            (f64::from(scroll.viewport_w) - content).abs() < 1.0,
+            "the view is the dock's width: {} not {content}",
+            scroll.viewport_w
+        );
+        assert!(!scroll.horizontal_overflows(), "nothing runs past the dock");
+        let mut shown = Vec::new();
+        leaves(*body, &mut shown);
+        assert_eq!(shown.len(), 7, "the pinned run and six running tiles");
+        for tile in &shown {
+            assert!(
+                tile.x1 <= body.get_rect().x1 + 0.5,
+                "a tile runs past the body: {tile:?} in {:?}",
+                body.get_rect()
+            );
+        }
+        // A 320 display: the body clamps at 304, the view at 288, and the tiles run past it
+        // far enough that scrolling reaches the last.
+        let mut narrow = hugging(320.0, 48.0, 48.0);
+        host_solve(narrow.as_mut(), 320.0, 568.0);
+        let body = &narrow.children()[0];
+        assert!(
+            (body.get_rect().width() - 304.0).abs() < 1.0,
+            "a display narrower than the dock clamps the body: {:?}",
+            body.get_rect()
+        );
+        let scroll = first_scroll(*body).expect("the body holds the sideways view");
+        let content = 48.0 + sibling + 6.0 * 48.0 + 5.0 * sibling;
+        assert!(
+            (f64::from(scroll.viewport_w) - 288.0).abs() < 1.0,
+            "the view clamps at the body's inside: {}",
+            scroll.viewport_w
+        );
+        assert!(
+            (f64::from(scroll.content_w) - content).abs() < 1.0,
+            "its content is the tiles' width: {} not {content}",
+            scroll.content_w
+        );
+        let reach = f64::from(scroll.content_w) - f64::from(scroll.viewport_w);
+        assert!(
+            (reach - (content - 288.0)).abs() < 1.0,
+            "the whole dock is reachable, {reach} of {}",
+            content - 288.0
+        );
+        // A parent that gives a width: the same wrappers fill it, rather than hugging.
+        let fixed = Container::new()
+            .with_no_padding()
+            .with_size(600.0, 300.0)
+            .with_child(pieces(32.0, 142.0));
+        let mut fixed = Box::new(fixed) as Element;
+        host_solve(fixed.as_mut(), 600.0, 300.0);
+        let wrappers = fixed.children()[0].get_rect();
+        assert!(
+            (wrappers.width() - 600.0).abs() < 1.0,
+            "a view's wrapper fills the width it is given: {wrappers:?}"
+        );
+        let scroll = first_scroll(fixed.as_ref()).expect("the fixed parent holds the view");
+        assert!(
+            (f64::from(scroll.viewport_w) - 600.0).abs() < 1.0,
+            "the view fills the width it is given: {}",
+            scroll.viewport_w
+        );
+    }
 }
 
 tilo_test_env::scenario! {
