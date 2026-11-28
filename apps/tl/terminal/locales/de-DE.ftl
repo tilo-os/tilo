@@ -549,7 +549,7 @@ d-5a6j3qoo = Shell schließen
     .doc = Schließt die Shell dieser Sitzung auf diesem Gerät.
 
 d-4myrrcmj = Öffnen in…
-    .doc = Führt die Sitzung in einer anderen Umgebung aus und öffnet neue Fenster ab jetzt dort.
+    .doc = Schließt die Shell der Sitzung, führt die Sitzung in einer anderen Umgebung aus und öffnet neue Fenster ab jetzt dort.
     .keywords = umgebung, maschine, vm, ziel, verschieben
     .w-choose-where-the-session-runs = wähle, wo die Sitzung läuft
     .w-a-session-runs-on-this-device = eine Sitzung läuft in der eigenen Shell dieses Geräts, in einer Umgebung oder auf einer Linux-VM

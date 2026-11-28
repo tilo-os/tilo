@@ -467,7 +467,8 @@ action close_shell(s: Session) {
 }
 
 // ---------------------------------------------------------------- where a session runs
-/// Runs the session in another environment, and opens new windows there from now on.
+/// Closes the session's shell and runs the session in another environment, and opens new
+/// windows there from now on.
 destructive action open_in(s: Session, target: Text) uses shell (
     icon: .settings,
     label: "Open in…",

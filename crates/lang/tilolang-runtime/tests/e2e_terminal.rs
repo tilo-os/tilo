@@ -272,6 +272,8 @@ mod cases {
         windows: Rc<RefCell<u64>>,
         /// The system's dispatch, where what a press confirms waits for the person's yes.
         dispatch: Dispatch,
+        /// The workspace's policy for the app.
+        authority: TestAuthority,
     }
 
     impl Term {
@@ -310,6 +312,7 @@ mod cases {
                 disk,
                 windows: Rc::default(),
                 dispatch,
+                authority,
             }
         }
 
@@ -1984,6 +1987,54 @@ mod cases {
                 "an ended shell takes no paste: {}",
                 dump(window.tree())
             );
+        }
+
+        phase open_in_asks_once_and_its_yes_closes_the_shell_and_opens_the_other;
+        {
+            let t = Term::opened();
+            // No grant of the workspace's answers for the move or the close it makes: only the
+            // person's yes does.
+            for action in ["open_in", "close_shell"] {
+                t.authority.revoke_outside(&t.app.action(action));
+            }
+            let window = t.window();
+            let host = node_with(window.tree(), "ui.MenuItem", "label", "Your shell on this device")
+                .key
+                .clone();
+            // Moving the session ends the shell it runs now: the press asks about the move as a
+            // whole, and nothing is closed before the yes.
+            let closed = t.engine.count("close");
+            assert!(matches!(
+                window.fire(&host, "choose").unwrap(),
+                InvokeOutcome::Asked(_)
+            ));
+            assert_eq!(t.dispatch.asked().0, t.app.action("open_in"));
+            assert_eq!(t.dispatch.len(), 1);
+            assert_eq!(t.engine.count("close"), closed, "nothing is closed before the yes");
+            // The one yes covers the close the move makes: nothing asks again.
+            let moved = t
+                .rt
+                .invoke_approved_through(
+                    &me(),
+                    None,
+                    (
+                        t.app.action("open_in").as_str(),
+                        vec![t.s(), Value::text("host")],
+                    ),
+                    None,
+                )
+                .unwrap();
+            assert!(matches!(moved, InvokeOutcome::Done(_)), "{moved:?}");
+            assert_eq!(t.dispatch.len(), 1, "the move asked once");
+            assert!(
+                t.engine
+                    .asks("close")
+                    .iter()
+                    .any(|asked| asked["shell"] == "shell-1"),
+                "the shell it ran is closed"
+            );
+            assert_eq!(t.engine.asks("open").last().unwrap()["target"], "host");
+            assert_eq!(t.state(), "open: Your shell on this device");
         }
 
         phase input_the_device_cannot_review_is_refused_before_it_is_written;
