@@ -1114,7 +1114,7 @@ fn clip_named(p: Project, id: Text) -> Option<Clip> {
 }
 
 /// Cuts a clip in two at `at`, each half keeping the source its own part shows.
-action split_at(p: Project, c: Clip, at: Float) {
+action split_at(p: Project, c: Clip, at: Float) (did: "split a clip") {
     let into = (at - c.start) * rate(c)
     let source = c.in_point + into
     if source - c.in_point < smallest() or c.out_point - source < smallest() {
@@ -1181,7 +1181,7 @@ fn a_free_link(p: Project) -> Text {
 }
 
 /// Moves `c` (and its linked sound with it) to `start`, refusing an overlap.
-action shifted(p: Project, c: Clip, start: Float) -> Bool {
+action shifted(p: Project, c: Clip, start: Float) -> Bool (did: "moved a clip") {
     let to = snap_time(p, start.max(0.0))
     let delta = to - c.start
     let moving = if c.link == "" { [c] } else { linked(p, c.link) }
@@ -1206,7 +1206,7 @@ action trouble(p: Project, why: Text) {
 /// Asks the device what a file is, adds it as a source and draws its swatch and waveform. What
 /// the device said when it could not be added, or empty when it was: a batch names each file
 /// that did not arrive and why, so a person knows what to do about it.
-action absorb(p: Project, file: File) -> Text {
+action absorb(p: Project, file: File) -> Text (did: "added a source") {
     let asked = engine.call("probe", json.encode(ProbeAsk(url: file.url)))
     match asked {
         .err(why) => why,
@@ -1488,7 +1488,7 @@ action begin_render(p: Project, resolution: Text, container: Text, fps: Int) {
 
 /// Starts a cut: its shape and its first two tracks.
 // ---------------------------------------------------------------- actions
-primary action new_project(e: Editor) -> Project (icon: .plus) {
+primary action new_project(e: Editor) -> Project (icon: .plus, did: "started a cut") {
     let p = e.projects.insert(Project(name: std.say("Untitled project")))
     p.tracks.insert(Track(name: "V1", form: .video, index: 1))
     p.tracks.insert(Track(name: "A1", form: .audio, index: 1))
@@ -1514,11 +1514,15 @@ action session(e: Editor) -> playback.Playback {
     made
 }
 
-action rename_project(p: Project, name: Text) {
+action rename_project(p: Project, name: Text) (did: "renamed a project") {
     p.name = name
 }
 
-action forget_project(e: Editor, p: Project) (icon: .trash_2, label: "Delete project") {
+action forget_project(e: Editor, p: Project) (
+    icon: .trash_2,
+    label: "Delete project",
+    did: "deleted a project",
+) {
     if e.open == .some(p) {
         e.open = .none
     }
@@ -1527,7 +1531,7 @@ action forget_project(e: Editor, p: Project) (icon: .trash_2, label: "Delete pro
 
 /// Adds every file a person chose or dropped as a source, and says which files did not arrive
 /// and what the device said of each.
-action import_files(p: Project, files: List<File>) {
+action import_files(p: Project, files: List<File>) (did: "added sources") {
     let refused: List<Text> = []
     for file in files {
         let why = absorb(p, file)
@@ -1542,7 +1546,7 @@ action import_files(p: Project, files: List<File>) {
     }
 }
 
-action import_one(p: Project, file: File) {
+action import_one(p: Project, file: File) (did: "added a source") {
     let why = absorb(p, file)
     trouble(p, why)
 }
@@ -1572,6 +1576,7 @@ action open_media(e: Editor, file: File) -> Project (
     .jpg,
     .jpeg,
 ],
+    did: "opened a source",
 ) {
     let p = e.projects.insert(Project(name: file.name))
     p.tracks.insert(Track(name: "V1", form: .video, index: 1))
@@ -1595,6 +1600,7 @@ action open_project_file(e: Editor, file: File) -> Project (
     icon: .file_plus,
     label: "Open a project",
     opens: [.tlvp],
+    did: "opened a project",
 ) {
     let text = match file.text() {
         .ok(text) => text,
@@ -1709,12 +1715,18 @@ action save_project(p: Project) -> File (icon: .download, label: "Save the proje
 }
 
 /// The cut as a film: what an export made.
-action export_file(p: Project) -> File (icon: .download, label: "Save the film") {
+action export_file(p: Project) -> File (
+    icon: .download,
+    label: "Save the film",
+    did: "saved the film",
+) {
     File.at(export_name(p, p.format), p.exported)
 }
 
 /// Places `m` on `track` at `at`, in the first place it fits.
-action place(p: Project, m: Media, track: Track, at: Float) -> Clip {
+action place(p: Project, m: Media, track: Track, at: Float) -> Clip (
+    did: "placed a clip on the timeline",
+) {
     let length = if m.duration > 0.0 { m.duration } else { 5.0 }
     let start = free_at(p, track, at.max(0.0), length)
     let made = p.clips.insert(
@@ -1733,7 +1745,9 @@ action place(p: Project, m: Media, track: Track, at: Float) -> Clip {
 }
 
 /// Places the bin's source on the first track of its form, at `at`.
-action place_media(p: Project, m: Media, at: Float) -> Option<Clip> {
+action place_media(p: Project, m: Media, at: Float) -> Option<Clip> (
+    did: "placed a clip on the timeline",
+) {
     let track = if m.form == .audio {
         p.tracks.find(t -> t.form == .audio)
     } else { p.tracks.find(t -> t.form == .video) }
@@ -1789,7 +1803,9 @@ action commit_drag(p: Project, grab: Text, clip: Text, from: Float, at: Float, w
 /// the clips chosen, by as much. The track `track` names is where the grabbed clip lands: a clip
 /// moved alone goes there, and a chosen group moves down or up the rows by the same step, each
 /// clip onto the track of its kind that is open and has room for it after the move.
-action move_to(p: Project, c: Clip, start: Float, track: Text, with: List<Clip>) {
+action move_to(p: Project, c: Clip, start: Float, track: Text, with: List<Clip>) (
+    did: "moved a clip",
+) {
     let alone = not (with.len() > 1 and with.contains(c))
     let moving = with_links(p, if alone { [c] } else { with })
     let shift = start - c.start
@@ -1818,7 +1834,7 @@ action move_to(p: Project, c: Clip, start: Float, track: Text, with: List<Clip>)
 
 /// Trims a clip to start at `start` and last `length`, as a drag on its edge on the timeline
 /// lands it: a moved start trims its head, else its tail.
-action trim_to(p: Project, c: Clip, start: Float, length: Float) {
+action trim_to(p: Project, c: Clip, start: Float, length: Float) (did: "trimmed a clip") {
     if (start - c.start).abs() > 1e-6 {
         commit_drag(p, "head", c.id(), c.start, start, [])
     } else {
@@ -1827,7 +1843,7 @@ action trim_to(p: Project, c: Clip, start: Float, length: Float) {
 }
 
 /// Moves a marker to `at`, on the frame nearest it.
-action move_marker(p: Project, k: Marker, at: Float) {
+action move_marker(p: Project, k: Marker, at: Float) (did: "moved a marker") {
     k.t = snap_time(p, at)
 }
 
@@ -1838,7 +1854,7 @@ fn with_links(p: Project, cs: List<Clip>) -> List<Clip> {
 
 /// Moves the clips `cs`, and the sound linked to them, by `by` seconds together, refusing an
 /// overlap with a clip that stays.
-action moved(p: Project, cs: List<Clip>, by: Float) -> Bool {
+action moved(p: Project, cs: List<Clip>, by: Float) -> Bool (did: "moved a clip") {
     let moving = with_links(p, cs)
     if moving.any(c -> c.track.locked) {
         trouble(p, "The track is locked")
@@ -1866,7 +1882,7 @@ action moved(p: Project, cs: List<Clip>, by: Float) -> Bool {
 }
 
 /// Cuts the clip at the playhead in two.
-action split_clip(p: Project, c: Clip, at: Float) {
+action split_clip(p: Project, c: Clip, at: Float) (did: "split a clip") {
     if c.track.locked {
         trouble(p, "The track is locked")
         return
@@ -1921,7 +1937,11 @@ fn side_by_side_available(p: Project, at: Float) -> Bool {
 /// Places the two angles that meet at `at` side by side: the bottom-most visible video track
 /// takes the left half of the frame and the next one the right, so two camera angles of one
 /// moment play together.
-action place_two_angles(p: Project, at: Float) (icon: .columns_2, label: "Place side by side") {
+action place_two_angles(p: Project, at: Float) (
+    icon: .columns_2,
+    label: "Place side by side",
+    did: "placed two angles side by side",
+) {
     require cut_sides(p, at).len() == 2 "Two pictures have to meet at that time"
     require not cut_sides(p, at).any(c -> c.track.locked) "The track is locked"
     require side_by_side_available(p, at) "The two pictures already sit side by side there"
@@ -1947,7 +1967,11 @@ action place_two_angles(p: Project, at: Float) (icon: .columns_2, label: "Place 
 
 /// Gives each of the two angles back the whole frame, where it still sits on its side: one the
 /// person has since placed elsewhere is left as they put it.
-action unplace_two_angles(p: Project, at: Float) (icon: .undo_2, label: "Unplace the angles") {
+action unplace_two_angles(p: Project, at: Float) (
+    icon: .undo_2,
+    label: "Unplace the angles",
+    did: "unplaced the angles",
+) {
     require cut_sides(p, at).any(c -> on_side(c)) "Neither picture sits beside the other there"
     for c in cut_sides(p, at).filter(x -> on_side(x) and not x.track.locked) {
         c.scale_x = 1.0
@@ -1964,6 +1988,7 @@ action unplace_two_angles(p: Project, at: Float) (icon: .undo_2, label: "Unplace
 destructive action remove_clips(p: Project, cs: List<Clip>) (
     icon: .trash_2,
     label: "Delete the clips",
+    did: "deleted the clip",
 ) {
     let going = with_links(p, cs)
     if going.any(c -> c.track.locked) {
@@ -1980,6 +2005,7 @@ destructive action remove_clips(p: Project, cs: List<Clip>) (
 destructive action ripple_delete(p: Project, cs: List<Clip>) (
     icon: .scissors,
     label: "Close the gap",
+    did: "deleted a clip and closed the gap",
 ) {
     if cs.any(c -> c.track.locked) {
         trouble(p, "The track is locked")
@@ -1999,7 +2025,7 @@ destructive action ripple_delete(p: Project, cs: List<Clip>) (
 }
 
 /// Slips the clips along the timeline by frames.
-action nudge(p: Project, cs: List<Clip>, frames: Int) {
+action nudge(p: Project, cs: List<Clip>, frames: Int) (did: "nudged a clip") {
     moved(p, cs, frames.to_float() / p.fps)
 }
 
@@ -2007,6 +2033,7 @@ action nudge(p: Project, cs: List<Clip>, frames: Int) {
 action trim_start(p: Project, cs: List<Clip>, at: Float) (
     icon: .align_left,
     label: "Trim the start to the playhead",
+    did: "trimmed the start of a clip",
 ) {
     for c in cs.filter(x -> x.start < at and clip_end(x) > at and not x.track.locked) {
         let gained = snap_time(p, at) - c.start
@@ -2020,6 +2047,7 @@ action trim_start(p: Project, cs: List<Clip>, at: Float) (
 action trim_end(p: Project, cs: List<Clip>, at: Float) (
     icon: .align_right,
     label: "Trim the end to the playhead",
+    did: "trimmed the end of a clip",
 ) {
     for c in cs.filter(x -> x.start < at and clip_end(x) > at and not x.track.locked) {
         let lost = clip_end(c) - snap_time(p, at)
@@ -2095,6 +2123,7 @@ action paste_track(p: Project, track: Text, form_named: Text) -> Track {
 action paste_clips(p: Project, at: Float) -> List<Text> uses clipboard (
     icon: .clipboard_paste,
     label: "Paste",
+    did: "pasted a clip",
 ) {
     let text = clipboard.paste() ?? ""
     let copy = match json.decode<Copied>(text) {
@@ -2147,7 +2176,11 @@ fn shown_saved(c: SavedClip) -> Float {
 }
 
 /// Puts a copy of the clips right after them, on the same tracks.
-action duplicate_clips(p: Project, cs: List<Clip>) -> List<Text> (icon: .copy, label: "Duplicate") {
+action duplicate_clips(p: Project, cs: List<Clip>) -> List<Text> (
+    icon: .copy,
+    label: "Duplicate",
+    did: "duplicated a clip",
+) {
     if cs.is_empty() {
         return []
     }
@@ -2234,11 +2267,11 @@ fn after_drag(selected: List<Text>, grabbed: Text, moved: Bool) -> List<Text> {
 }
 
 /// Sets the rate a clip plays at: 2 twice as fast and half as long, 0.5 in slow motion.
-action set_speed(c: Clip, speed: Float) {
+action set_speed(c: Clip, speed: Float) (did: "set a clip's speed") {
     set_look(c, .speed, speed)
 }
 
-action normal_speed(c: Clip) {
+action normal_speed(c: Clip) (did: "reset a clip's speed") {
     c.speed_rate = 1.0
     c.reverse = false
     redraw_clip(c)
@@ -2278,7 +2311,7 @@ enum Look {
 
 /// Sets one look of the clip, and draws the frame the preview shows again, so an edit is seen
 /// as it is made rather than at the next move of the playhead.
-action set_look(c: Clip, look: Look, value: Float) {
+action set_look(c: Clip, look: Look, value: Float) (did: "changed a clip's look") {
     match look {
         .opacity => {
             c.opacity = value.clamp(0.0, 1.0)
@@ -2367,7 +2400,7 @@ action set_look(c: Clip, look: Look, value: Float) {
 
 /// Moves the point a clip's scaling and turning go around: a corner, an edge or the middle,
 /// which is where a picture is pinned when it is made half the frame, turned or grown.
-action set_anchor(c: Clip, x: Float, y: Float) {
+action set_anchor(c: Clip, x: Float, y: Float) (did: "moved a clip's anchor") {
     c.anchor_x = x.clamp(0.0, 1.0)
     c.anchor_y = y.clamp(0.0, 1.0)
     redraw_clip(c)
@@ -2386,7 +2419,7 @@ fn curve_points(c: Clip, channel: Text) -> List<Float> {
 
 /// Sets one channel's tone curve from the points a person shaped, applied to the picture at
 /// once.
-action set_curve(c: Clip, channel: Text, points: List<Float>) {
+action set_curve(c: Clip, channel: Text, points: List<Float>) (did: "changed a curve") {
     if channel == "red" {
         c.curve_red = points
     } else if channel == "green" {
@@ -2400,7 +2433,7 @@ action set_curve(c: Clip, channel: Text, points: List<Float>) {
 }
 
 /// Puts one channel's curve back to the straight line: the picture as the grade alone leaves it.
-action reset_curve(c: Clip, channel: Text) {
+action reset_curve(c: Clip, channel: Text) (did: "reset a curve") {
     set_curve(c, channel, [])
 }
 
@@ -2411,7 +2444,7 @@ action set_curve_mix(c: Clip, mix: Float) {
 }
 
 /// Sets which shape limits where a clip shows: `off`, `rect` or `ellipse`.
-action set_mask(c: Clip, shape: Text) {
+action set_mask(c: Clip, shape: Text) (did: "changed a clip's mask") {
     require shape == "off" or shape == "rect" or shape == "ellipse" "{shape} is not a mask shape"
     c.mask_shape = if shape == "off" { "" } else { shape }
     redraw_clip(c)
@@ -2451,7 +2484,11 @@ action fill_frame(c: Clip) (icon: .maximize, label: "Fill frame") {
 /// Fits the clip's mask over the picture as the frame shows it: the aspect-fit the source
 /// takes, then its crop, its scaling, its turn and its move, so a mask cuts out the picture
 /// rather than a box of guessed size.
-action fit_mask(c: Clip) (icon: .crop, label: "Fit it to the picture") {
+action fit_mask(c: Clip) (
+    icon: .crop,
+    label: "Fit it to the picture",
+    did: "fitted a clip's mask",
+) {
     let frame_aspect = match cut_of_clip(c) {
         .some(p) => p.width.to_float() / p.height.to_float().max(1.0),
         .none => 1.0,
@@ -2478,26 +2515,26 @@ action fit_mask(c: Clip) (icon: .crop, label: "Fit it to the picture") {
 }
 
 /// Keeps the inside of the clip's mask, or the outside of it.
-action invert_mask(c: Clip, invert: Bool) {
+action invert_mask(c: Clip, invert: Bool) (did: "inverted a clip's mask") {
     c.mask_invert = invert
     redraw_clip(c)
 }
 
 /// Sets the incoming transition and how long it runs.
-action set_transition(c: Clip, transition: Text, seconds: Float) {
+action set_transition(c: Clip, transition: Text, seconds: Float) (did: "set a transition") {
     c.transition = transition
     c.transition_duration = seconds
     redraw_clip(c)
 }
 
 /// Plays the clip's source backwards, or forwards again, and draws the frame it holds now.
-action set_reverse(c: Clip, reverse: Bool) {
+action set_reverse(c: Clip, reverse: Bool) (did: "reversed a clip") {
     c.reverse = reverse
     redraw_clip(c)
 }
 
 /// One style of a title's lines, drawn again as it changes.
-action set_title_style(m: Media, bold: Bool, italic: Bool) {
+action set_title_style(m: Media, bold: Bool, italic: Bool) (did: "restyled a title") {
     m.bold = bold
     m.italic = italic
     redraw_media(m)
@@ -2505,7 +2542,7 @@ action set_title_style(m: Media, bold: Bool, italic: Bool) {
 
 /// The family a title's words are set in, drawn again as it changes. The system's own sans
 /// is an empty family, which a box with no faces installed can still honour.
-action set_font(m: Media, family: Text) {
+action set_font(m: Media, family: Text) (did: "changed a title's font") {
     m.font = family
     redraw_media(m)
 }
@@ -2516,33 +2553,37 @@ fn font_words(m: Media) -> Text {
 }
 
 /// One track's level, where the sound of everything on it sits in the mix.
-action set_track_gain(t: Track, db: Float) {
+action set_track_gain(t: Track, db: Float) (did: "changed a track's level") {
     t.gain_db = db.clamp(-60.0, 12.0)
     if let p = cut_of_track(t) { forgot_mix(p) }
 }
 
 /// Where a track's sound sits across the stereo field: -1 hard left, 1 hard right.
-action set_track_pan(t: Track, pan: Float) {
+action set_track_pan(t: Track, pan: Float) (did: "changed a track's pan") {
     t.pan = pan.clamp(-1.0, 1.0)
     if let p = cut_of_track(t) { forgot_mix(p) }
 }
 
-action set_track_muted(t: Track, muted: Bool) {
+action set_track_muted(t: Track, muted: Bool) (did: "muted a track") {
     t.muted = muted
     if let p = cut_of_track(t) { forgot_mix(p) }
 }
 
-action set_track_solo(t: Track, solo: Bool) {
+action set_track_solo(t: Track, solo: Bool) (did: "soloed a track") {
     t.solo = solo
     if let p = cut_of_track(t) { forgot_mix(p) }
 }
 
-action set_track_locked(t: Track, locked: Bool) {
+action set_track_locked(t: Track, locked: Bool) (did: "locked a track") {
     t.locked = locked
 }
 
 /// Puts a track back at unity and the centre.
-action reset_mix(t: Track) (icon: .rotate_ccw, label: "Reset the level and pan") {
+action reset_mix(t: Track) (
+    icon: .rotate_ccw,
+    label: "Reset the level and pan",
+    did: "reset a track's level and pan",
+) {
     t.gain_db = 0.0
     t.pan = 0.0
     if let p = cut_of_track(t) { forgot_mix(p) }
@@ -2555,7 +2596,11 @@ action reset_mix(t: Track) (icon: .rotate_ccw, label: "Reset the level and pan")
 /// would not even guarantee the sum fits — two tracks at two-thirds each are over without
 /// either being over alone. A number that brings nothing down refuses rather than quietly
 /// doing nothing.
-action trim_tracks(p: Project, db: Float) (icon: .volume_2, label: "Bring the mix down") {
+action trim_tracks(p: Project, db: Float) (
+    icon: .volume_2,
+    label: "Bring the mix down",
+    did: "brought the mix down",
+) {
     require db > 0.0 "{db} is not a number of decibels to bring the mix down by"
     for t in p.tracks {
         t.gain_db = (t.gain_db - db).clamp(-60.0, 12.0)
@@ -2631,7 +2676,7 @@ enum TitleLook {
     backdrop
 }
 
-action set_title_look(m: Media, look: TitleLook, value: Float) {
+action set_title_look(m: Media, look: TitleLook, value: Float) (did: "restyled a title") {
     match look {
         .size => {
             m.size = value.clamp(0.02, 0.5)
@@ -2725,7 +2770,7 @@ fn param_value(c: Clip, param: Text) -> Float {
 
 /// Sets a key of `param` at `at` (timeline seconds), at the value the field holds now: the value
 /// a curve changes from, as the inspection shows it.
-action key_at(c: Clip, at: Float, param: Text, interp: Text) {
+action key_at(c: Clip, at: Float, param: Text, interp: Text) (did: "set a keyframe") {
     let t = (at - c.start).max(0.0)
     let v = param_value(c, param)
     let near = c.keys.find(x -> x.param == param and (x.t - t).abs() <= 0.02)
@@ -2739,7 +2784,7 @@ action key_at(c: Clip, at: Float, param: Text, interp: Text) {
 }
 
 /// Removes a key.
-action unkey(c: Clip, k: Key) {
+action unkey(c: Clip, k: Key) (did: "removed a keyframe") {
     c.keys.remove(k)
     redraw_clip(c)
 }
@@ -2837,13 +2882,17 @@ action filmstrip(p: Project, c: Clip) {
 }
 
 /// Writes what a mark says.
-action note_marker(k: Marker, note: Text) {
+action note_marker(k: Marker, note: Text) (did: "edited a marker's note") {
     k.note = note
 }
 
 /// Renames a mark. A name of nothing is refused: a mark nobody can find in the list is not a
 /// marker.
-action rename_marker(k: Marker, words: Text) (icon: .pencil, label: "Rename the mark") {
+action rename_marker(k: Marker, words: Text) (
+    icon: .pencil,
+    label: "Rename the mark",
+    did: "renamed a marker",
+) {
     require words.trim() != "" "A marker needs a name to be found by"
     k.name = words.trim()
 }
@@ -2862,19 +2911,22 @@ action draw_next_strip(p: Project) {
 trigger fill_strips(p: Project) every 1s: draw_next_strip(p)
 
 /// Sets where a title's lines sit in its box.
-action set_align(m: Media, align: Align) {
+action set_align(m: Media, align: Align) (did: "aligned a title") {
     m.align = align
     redraw_media(m)
 }
 
 /// What the title's lines say.
-action set_words(m: Media, words: Text) {
+action set_words(m: Media, words: Text) (did: "edited a title's words") {
     m.words = words
     redraw_media(m)
 }
 
 /// Adds a title to the bin and places it at `at`.
-action add_title(p: Project, words: Text, at: Float) -> Media (icon: .pencil) {
+action add_title(p: Project, words: Text, at: Float) -> Media (
+    icon: .pencil,
+    did: "added a title",
+) {
     let m = p.media.insert(
         Media(
             name: if words == "" { std.say("Title") } else { words },
@@ -2890,41 +2942,41 @@ action add_title(p: Project, words: Text, at: Float) -> Media (icon: .pencil) {
 }
 
 /// Adds a marker at `at`.
-action add_marker(p: Project, at: Float) -> Marker (icon: .flag) {
+action add_marker(p: Project, at: Float) -> Marker (icon: .flag, did: "added a marker") {
     let n = p.markers.len() + 1
     p.markers.insert(Marker(name: std.say("Marker {n}"), t: at))
 }
 
-action remove_marker(p: Project, k: Marker) {
+action remove_marker(p: Project, k: Marker) (did: "removed a marker") {
     p.markers.remove(k)
 }
 
-action mark_in(p: Project, at: Float) (icon: .arrow_right, label: "Mark in") {
+action mark_in(p: Project, at: Float) (icon: .arrow_right, label: "Mark in", did: "marked in") {
     p.mark_in = at.max(0.0)
     if p.mark_out >= 0.0 and p.mark_out <= p.mark_in {
         p.mark_out = -1.0
     }
 }
 
-action mark_out(p: Project, at: Float) (icon: .arrow_left, label: "Mark out") {
+action mark_out(p: Project, at: Float) (icon: .arrow_left, label: "Mark out", did: "marked out") {
     p.mark_out = at.max(0.0)
     if p.mark_in >= 0.0 and p.mark_in >= p.mark_out {
         p.mark_in = -1.0
     }
 }
 
-action clear_marks(p: Project) {
+action clear_marks(p: Project) (did: "cleared the in and out marks") {
     p.mark_in = -1.0
     p.mark_out = -1.0
 }
 
-action set_frame_rate(p: Project, fps: Float) {
+action set_frame_rate(p: Project, fps: Float) (did: "set the frame rate") {
     p.fps = fps.clamp(1.0, 240.0)
     p.explicit_format = true
     redraw(p)
 }
 
-action set_frame_size(p: Project, width: Int, height: Int) {
+action set_frame_size(p: Project, width: Int, height: Int) (did: "set the frame size") {
     p.width = width.clamp(16, 8192)
     p.height = height.clamp(16, 8192)
     p.explicit_format = true
@@ -2934,7 +2986,7 @@ action set_frame_size(p: Project, width: Int, height: Int) {
 /// Takes the cut's shape from a source: the frame size and rate it was shot at, so the cut is
 /// shown as the source is. The button that does it names the source, so pressing it is never a
 /// guess about which of several sources it meant.
-action adopt_format(p: Project, m: Media) {
+action adopt_format(p: Project, m: Media) (did: "matched a source's format") {
     if m.width > 0 and m.height > 0 {
         p.width = m.width
         p.height = m.height
@@ -2946,7 +2998,7 @@ action adopt_format(p: Project, m: Media) {
     }
 }
 
-action add_track(p: Project, form: Form) -> Track (icon: .plus) {
+action add_track(p: Project, form: Form) -> Track (icon: .plus, did: "added a track") {
     let index = p.tracks.filter(t -> t.form == form).len() + 1
     let made = p.tracks.insert(
         Track(name: if form == .audio { "A{index}" } else { "V{index}" }, form: form, index: index),
@@ -2955,7 +3007,11 @@ action add_track(p: Project, form: Form) -> Track (icon: .plus) {
     made
 }
 
-action delete_track(p: Project, t: Track) (icon: .trash_2, label: "Delete the track") {
+action delete_track(p: Project, t: Track) (
+    icon: .trash_2,
+    label: "Delete the track",
+    did: "deleted a track",
+) {
     for c in p.clips.filter(x -> x.track == t) {
         p.clips.remove(c)
     }
@@ -2964,7 +3020,7 @@ action delete_track(p: Project, t: Track) (icon: .trash_2, label: "Delete the tr
 }
 
 /// Makes two clips one shot's picture and sound: they move and cut together.
-action link_clips(p: Project, a: Clip, b: Clip) {
+action link_clips(p: Project, a: Clip, b: Clip) (did: "linked two clips") {
     let link = a_free_link(p)
     a.link = link
     b.link = link
@@ -2972,7 +3028,7 @@ action link_clips(p: Project, a: Clip, b: Clip) {
     b.link_follows = true
 }
 
-action unlink_clip(c: Clip) {
+action unlink_clip(c: Clip) (did: "unlinked a clip") {
     c.link_follows = false
 }
 
@@ -3006,25 +3062,27 @@ action split_audio(p: Project, c: Clip) {
     c.sound_split = true
 }
 
-action add_effect(c: Clip, form: Text) {
+action add_effect(c: Clip, form: Text) (did: "added an effect to a clip") {
     c.effects.insert(Effect(form: form, amount: 1.0))
     redraw_clip(c)
 }
 
-action remove_effect(c: Clip, e: Effect) {
+action remove_effect(c: Clip, e: Effect) (did: "removed an effect from a clip") {
     c.effects.remove(e)
     redraw_clip(c)
 }
 
 /// How strongly one effect of the clip applies, applied to the picture at once.
-action set_effect(c: Clip, e: Effect, amount: Float) {
+action set_effect(c: Clip, e: Effect, amount: Float) (
+    did: "changed the strength of a clip effect",
+) {
     e.amount = amount.clamp(0.0, 1.0)
     redraw_clip(c)
 }
 
 /// Moves an effect up or down the clip's stack: the order decides what the picture goes through
 /// first.
-action move_effect(c: Clip, e: Effect, up: Bool) {
+action move_effect(c: Clip, e: Effect, up: Bool) (did: "moved an effect") {
     let at = c.effects.index_of(e) ?? 0
     let to = if up { at - 1 } else { at + 1 }
     if to < 0 or to >= c.effects.len() {
@@ -3035,7 +3093,11 @@ action move_effect(c: Clip, e: Effect, up: Bool) {
 }
 
 /// Takes every effect off a clip.
-action clear_effects(c: Clip) (icon: .x, label: "Remove every effect") {
+action clear_effects(c: Clip) (
+    icon: .x,
+    label: "Remove every effect",
+    did: "removed every effect from a clip",
+) {
     for e in c.effects {
         c.effects.remove(e)
     }
@@ -3043,7 +3105,11 @@ action clear_effects(c: Clip) (icon: .x, label: "Remove every effect") {
 }
 
 /// Takes a source out of the bin, and every clip that showed it with it.
-destructive action delete_media(p: Project, m: Media) (icon: .trash_2, label: "Delete the source") {
+destructive action delete_media(p: Project, m: Media) (
+    icon: .trash_2,
+    label: "Delete the source",
+    did: "deleted a source",
+) {
     for c in p.clips.filter(x -> x.media == m) {
         p.clips.remove(c)
     }

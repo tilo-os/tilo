@@ -1351,6 +1351,7 @@ d-gcbw3mrx = Rechts
 
 d-ekz7suen = Teilen bei
     .doc = Teilt einen Clip bei `at` in zwei, jede Hälfte behält ihren Teil der Quelle.
+    .did = hat einen Clip geteilt
 
 d-ekz7suen-c = C
 
@@ -1358,6 +1359,7 @@ d-ekz7suen-at = Bei
 
 d-vt2rq6ml = Verschoben
     .doc = Bewegt `c` (und seinen verknüpften Ton) nach `start` und lehnt eine Überlappung ab.
+    .did = hat einen Clip verschoben
 
 d-vt2rq6ml-c = C
 
@@ -1369,6 +1371,7 @@ d-qz7qr2ru-why = Grund
 
 d-e7mxkoe3 = Aufnehmen
     .doc = Fragt das Gerät, was eine Datei ist, fügt sie als Quelle hinzu und zeichnet ihr Bild und ihre Welle.
+    .did = hat eine Quelle hinzugefügt
 
 d-e7mxkoe3-file = Datei
 
@@ -1423,6 +1426,7 @@ d-ozvvnp6f-fps = Bilder/s
 d-tpulmxks = Neues Projekt
     .doc = Startet einen Schnitt: seine Form und seine ersten beiden Spuren.
     .w-untitled-project = Unbenanntes Projekt
+    .did = hat einen Schnitt begonnen
 
 d-6oillx2m = Schnitt öffnen
     .doc = Öffnet den Schnitt, den das Fenster zeigt.
@@ -1433,30 +1437,36 @@ d-heiumxwf = Sitzung
     .doc = Die Sitzung, über die dieses Fenster abspielt: die vorhandene oder eine neue.
 
 d-msh6ollo = Schnitt umbenennen
+    .did = hat ein Projekt umbenannt
 
 d-msh6ollo-name = Name
 
 d-p2rzlwd5 = Projekt löschen
+    .did = hat ein Projekt gelöscht
 
 d-p2rzlwd5-p = P
 
 d-jly5vvua = Dateien aufnehmen
     .doc = Fügt jede gewählte oder abgelegte Datei als Quelle hinzu und sagt, welche Dateien nicht ankamen und was das Gerät zu jeder sagte.
     .w-not-added = Nicht hinzugefügt: { $join }
+    .did = hat Quellen hinzugefügt
 
 d-jly5vvua-files = Dateien
 
 d-q7ohei6b = Eine Datei aufnehmen
+    .did = hat eine Quelle hinzugefügt
 
 d-q7ohei6b-file = Datei
 
 d-g5zie4f5 = In der Videobearbeitung öffnen
     .doc = Öffnet ein Video, einen Ton oder ein Bild in einem eigenen Schnitt: wofür Dateien und das System die Bearbeitung anbieten.
+    .did = hat eine Quelle geöffnet
 
 d-g5zie4f5-file = Datei
 
 d-kby4rl22 = Ein Projekt öffnen
     .doc = Öffnet eine gewählte Projektdatei: eine rückgängig machbare Änderung, die den enthaltenen Schnitt macht.
+    .did = hat ein Projekt geöffnet
 
 d-kby4rl22-file = Datei
 
@@ -1465,9 +1475,11 @@ d-ywy6v3p3 = Projekt sichern
 
 d-b7tqrowc = Film sichern
     .doc = Der Schnitt als Film: was ein Export gemacht hat.
+    .did = hat den Film gespeichert
 
 d-4occtx3e = Legen
     .doc = Legt `m` auf `track` bei `at` an die erste Stelle, an die sie passt.
+    .did = hat einen Clip auf die Zeitleiste gelegt
 
 d-4occtx3e-m = M
 
@@ -1477,6 +1489,7 @@ d-4occtx3e-at = Bei
 
 d-puz7vwtv = Quelle legen
     .doc = Legt die Quelle des Korbs auf die erste Spur ihrer Form, bei `at`.
+    .did = hat einen Clip auf die Zeitleiste gelegt
 
 d-puz7vwtv-m = M
 
@@ -1495,6 +1508,7 @@ d-j47xlg5b-at = Bei
 
 d-deatp4s7 = Clip verschieben
     .doc = Verschiebt einen Clip nach `start`, wie ein Ziehen auf der Zeitleiste ihn ablegt, und jeden anderen Clip unter `with`, den gewählten, um ebenso viel. Ein allein verschobener Clip kommt auf die Spur, die `track` nennt, wenn sie eine andere Spur seiner Art ist, nicht gesperrt, mit Platz für ihn.
+    .did = hat einen Clip verschoben
 
 d-deatp4s7-c = Clip
 
@@ -1506,6 +1520,7 @@ d-deatp4s7-with = Mit
 
 d-6earukeg = Clip zuschneiden
     .doc = Schneidet einen Clip so zu, dass er bei `start` beginnt und `length` dauert, wie ein Ziehen an seiner Kante auf der Zeitleiste ihn ablegt: ein verschobener Anfang schneidet seinen Kopf, sonst sein Ende.
+    .did = hat einen Clip gekürzt
 
 d-6earukeg-c = Clip
 
@@ -1515,6 +1530,7 @@ d-6earukeg-length = Länge
 
 d-dgd6pyot = Marke verschieben
     .doc = Verschiebt eine Marke nach `at`, auf das nächste Bild.
+    .did = hat eine Marke verschoben
 
 d-dgd6pyot-k = Marke
 
@@ -1522,6 +1538,7 @@ d-dgd6pyot-at = Bei
 
 d-sy5ehyjx = Clip teilen
     .doc = Teilt den Clip an der Abspielmarke in zwei.
+    .did = hat einen Clip geteilt
 
 d-sy5ehyjx-c = C
 
@@ -1534,11 +1551,13 @@ d-supdi5qb-at = Bei
 
 d-lln5pwvg = Lücke schließen
     .doc = Löscht die Clips und schließt die Lücke, die jeder auf seiner Spur hinterlässt.
+    .did = hat einen Clip gelöscht und die Lücke geschlossen
 
 d-lln5pwvg-cs = Clips
 
 d-ecft5dqw = Verschieben
     .doc = Verschiebt die Clips um Bilder auf der Zeitleiste.
+    .did = hat einen Clip verschoben
 
 d-ecft5dqw-cs = Clips
 
@@ -1546,13 +1565,16 @@ d-ecft5dqw-frames = Bilder
 
 d-ne4it5nd = Geschwindigkeit setzen
     .doc = Setzt die Geschwindigkeit eines Clips: 2 doppelt so schnell und halb so lang, 0.5 in Zeitlupe.
+    .did = hat die Geschwindigkeit eines Clips gesetzt
 
 d-ne4it5nd-speed = Geschwindigkeit
 
 d-ig42742r = Normale Geschwindigkeit
+    .did = hat die Geschwindigkeit eines Clips zurückgesetzt
 
 d-lzc5gbav = Übergang setzen
     .doc = Setzt den eingehenden Übergang und wie lange er läuft.
+    .did = hat einen Übergang gesetzt
 
 d-lzc5gbav-transition = Übergang
 
@@ -1560,6 +1582,7 @@ d-lzc5gbav-seconds = Sekunden
 
 d-4vxaibys = Schlüsseln bei
     .doc = Setzt ein Schlüsselbild von `param` bei `at` (Sekunden der Zeitleiste) auf den Wert, den das Feld jetzt hält.
+    .did = hat ein Schlüsselbild gesetzt
 
 d-4vxaibys-at = Bei
 
@@ -1569,6 +1592,7 @@ d-4vxaibys-interp = Verlauf
 
 d-jmrgc7np = Entschlüsseln
     .doc = Entfernt ein Schlüsselbild.
+    .did = hat ein Schlüsselbild entfernt
 
 d-jmrgc7np-k = K
 
@@ -1613,6 +1637,7 @@ d-xqw33rc3-c = C
 
 d-p7dk5fld = Marke beschriften
     .doc = Schreibt, was eine Marke sagt.
+    .did = hat die Notiz einer Marke bearbeitet
 
 d-p7dk5fld-note = Notiz
 
@@ -1621,12 +1646,14 @@ d-uaxqakao = Nächsten Bildstreifen zeichnen
 
 d-57xowwoj = Ausrichtung setzen
     .doc = Setzt, wo die Zeilen eines Titels in seinem Kasten stehen.
+    .did = hat einen Titel ausgerichtet
 
 d-57xowwoj-align = Ausrichtung
 
 d-fxlzpync = Titel hinzufügen
     .doc = Fügt einen Titel zum Korb hinzu und legt ihn bei `at` an.
     .w-title = Titel
+    .did = hat einen Titel hinzugefügt
 
 d-fxlzpync-words = Worte
 
@@ -1635,28 +1662,35 @@ d-fxlzpync-at = Bei
 d-ftp5jwbo = Marke hinzufügen
     .doc = Setzt eine Marke bei `at`.
     .w-marker = Marke { $n }
+    .did = hat eine Marke hinzugefügt
 
 d-ftp5jwbo-at = Bei
 
 d-hjooda4n = Marke entfernen
+    .did = hat eine Marke entfernt
 
 d-hjooda4n-k = K
 
 d-ilbzfadr = Anfang markieren
+    .did = hat den Anfang markiert
 
 d-ilbzfadr-at = Bei
 
 d-wx6zxdj6 = Ende markieren
+    .did = hat das Ende markiert
 
 d-wx6zxdj6-at = Bei
 
 d-td2tkfzd = Marken löschen
+    .did = hat die Marken für Anfang und Ende gelöscht
 
 d-7l3mdo7j = Bildrate setzen
+    .did = hat die Bildrate gesetzt
 
 d-7l3mdo7j-fps = Bilder/s
 
 d-7kef53r3 = Bildgröße setzen
+    .did = hat die Bildgröße gesetzt
 
 d-7kef53r3-width = Breite
 
@@ -1664,25 +1698,30 @@ d-7kef53r3-height = Höhe
 
 d-b3pi3srw = Format übernehmen
     .doc = Übernimmt seine Form von einer Quelle: was „Dessen Format übernehmen“ tut.
+    .did = hat das Format einer Quelle übernommen
 
 d-b3pi3srw-m = M
 
 d-yrqdwima = Spur hinzufügen
+    .did = hat eine Spur hinzugefügt
 
 d-yrqdwima-form = Form
 
 d-bztzhcrl = Spur löschen
+    .did = hat eine Spur gelöscht
 
 d-bztzhcrl-t = Zeit
 
 d-odoaypxs = Clips verknüpfen
     .doc = Macht zwei Clips zu Bild und Ton einer Aufnahme: sie bewegen und schneiden sich zusammen.
+    .did = hat zwei Clips verknüpft
 
 d-odoaypxs-a = A
 
 d-odoaypxs-b = B
 
 d-l5aevct6 = Verknüpfung lösen
+    .did = hat einen Clip entknüpft
 
 d-m4ovyotr = Ton abtrennen
     .doc = Verschiebt den eigenen Ton eines Bildclips auf einen eigenen Tonclip, mit ihm verknüpft.
@@ -1690,10 +1729,12 @@ d-m4ovyotr = Ton abtrennen
 d-m4ovyotr-c = C
 
 d-iry5qrqv = Effekt hinzufügen
+    .did = hat einem Clip einen Effekt hinzugefügt
 
 d-iry5qrqv-form = Form
 
 d-7gjywuct = Effekt entfernen
+    .did = hat einem Clip einen Effekt genommen
 
 d-7gjywuct-e = E
 
@@ -2033,36 +2074,48 @@ d-vl4qw7vt = Hinterlegung
 
 d-pugj26z7 = Aussehen ändern
     .doc = Setzt eine Eigenschaft des Clips und zeichnet das Bild der Vorschau neu, sodass eine Änderung sofort zu sehen ist.
+    .did = hat das Aussehen eines Clips geändert
 
 d-bjresjz2 = Maske setzen
     .doc = Legt fest, welche Form begrenzt, wo ein Clip zu sehen ist: `off`, `rect` oder `ellipse`.
     .w-is-not-a-mask-shape = { $shape } ist keine Maskenform
+    .did = hat die Maske eines Clips geändert
 
 d-mikjlhmy = Maske umkehren
     .doc = Behält das Innere der Maske des Clips oder ihr Äußeres.
+    .did = hat die Maske eines Clips umgekehrt
 
 d-bwheqtmt = Rückwärts abspielen
     .doc = Spielt die Quelle des Clips rückwärts oder wieder vorwärts und zeichnet das Bild neu, das sie jetzt zeigt.
+    .did = hat einen Clip rückwärts laufen lassen
 
 d-2cricpxh = Titelstil ändern
     .doc = Eine Stileigenschaft der Zeilen eines Titels, die beim Ändern neu gezeichnet wird.
+    .did = hat einen Titel neu gestaltet
 
 d-xluldt6f = Spurniveau ändern
     .doc = Der Pegel einer Spur, also wo der Ton von allem auf ihr im Mix liegt.
+    .did = hat den Pegel einer Spur geändert
 
 d-j4nvruzm = Spurpanorama ändern
     .doc = Wo der Ton einer Spur im Stereofeld liegt: -1 ganz links, 1 ganz rechts.
+    .did = hat das Panorama einer Spur geändert
 
 d-dseablg3 = Spur stummschalten
+    .did = hat eine Spur stummgeschaltet
 
 d-32fpyxzd = Spur solo schalten
+    .did = hat eine Spur solo gestellt
 
 d-sjg7mrsa = Spur sperren
+    .did = hat eine Spur gesperrt
 
 d-qwyfccp4 = Pegel und Panorama zurücksetzen
     .doc = Setzt eine Spur auf Einheit und Mitte zurück.
+    .did = hat Pegel und Panorama einer Spur zurückgesetzt
 
 d-pmzyq3cp = Titelaussehen ändern
+    .did = hat einen Titel neu gestaltet
 
 d-vgg5jf2p = Neu zeichnen
     .doc = Zeichnet das zuletzt gezeigte Bild neu, sodass eine danach gemachte Änderung sofort zu sehen ist.
@@ -2073,18 +2126,23 @@ d-czjm4yan = Quelle neu zeichnen
 
 d-25a3ji5l = Wörter setzen
     .doc = Was die Zeilen des Titels sagen.
+    .did = hat den Text eines Titels bearbeitet
 
 d-x23sha6o = Effektstärke ändern
     .doc = Wie stark ein Effekt des Clips wirkt, sofort auf das Bild angewendet.
+    .did = hat die Stärke eines Effekts geändert
 
 d-xiuhdj77 = Effekt verschieben
     .doc = Verschiebt einen Effekt in der Reihenfolge des Clips nach oben oder unten: die Reihenfolge entscheidet, was das Bild zuerst durchläuft.
+    .did = hat einen Effekt verschoben
 
 d-g7feka3j = Alle Effekte entfernen
     .doc = Nimmt jeden Effekt von einem Clip.
+    .did = hat jedem Effekt eines Clips entfernt
 
 d-5oqtuzrw = Quelle löschen
     .doc = Nimmt eine Quelle aus der Ablage und jeden Clip, der sie zeigte, mit.
+    .did = hat eine Quelle gelöscht
 
 d-hw26iiy2 = Maske setzen
 
@@ -2132,11 +2190,13 @@ d-j47xlg5b-with = Mit
 
 d-6rakzxl3 = Clips löschen
     .doc = Löscht die Clips und den mit ihnen verknüpften Ton.
+    .did = hat den Clip gelöscht
 
 d-6rakzxl3-cs = Clips
 
 d-kuigxhkm = Verschoben
     .doc = Verschiebt die Clips und ihren verknüpften Ton gemeinsam um Sekunden und lehnt eine Überlappung mit einem bleibenden Clip ab.
+    .did = hat einen Clip verschoben
 
 d-kuigxhkm-cs = Clips
 
@@ -2144,6 +2204,7 @@ d-kuigxhkm-by = Um
 
 d-qi3ui4fs = Anfang zur Abspielmarke kürzen
     .doc = Kürzt den Anfang jedes Clips, in dem die Abspielmarke steht, bis zur Abspielmarke.
+    .did = hat den Anfang eines Clips gekürzt
 
 d-qi3ui4fs-cs = Clips
 
@@ -2151,6 +2212,7 @@ d-qi3ui4fs-at = Bei
 
 d-cvwyptge = Ende zur Abspielmarke kürzen
     .doc = Kürzt das Ende jedes Clips, in dem die Abspielmarke steht, bis zur Abspielmarke.
+    .did = hat das Ende eines Clips gekürzt
 
 d-cvwyptge-cs = Clips
 
@@ -2161,12 +2223,14 @@ d-orr7gobh = Nebeneinander platzieren
     .w-two-pictures-have-to-meet-at = Zwei Bilder müssen sich zu dieser Zeit treffen
     .w-the-track-is-locked = Die Spur ist gesperrt
     .w-the-two-pictures-already-sit-side = Die beiden Bilder liegen dort schon nebeneinander
+    .did = hat zwei Blickwinkel nebeneinander gelegt
 
 d-orr7gobh-at = Bei
 
 d-uesuzxbh = Blickwinkel aufheben
     .doc = Gibt jedem der beiden Blickwinkel das ganze Bild zurück, wo er noch auf seiner Seite liegt: einen, den die Person inzwischen anders platziert hat, lässt sie, wie sie ihn gelegt hat.
     .w-neither-picture-sits-beside-the-other = Keines der Bilder liegt dort neben dem anderen
+    .did = hat die Blickwinkel aufgehoben
 
 d-uesuzxbh-at = Bei
 
@@ -2193,11 +2257,13 @@ d-n4ibspss-form_named = Art
 
 d-wtvgvcst = Einfügen
     .doc = Setzt kopierte Clips ab der Stelle ein, der früheste dort und die anderen im selben Abstand zu ihm; miteinander verknüpfte Clips bleiben verknüpft, nur miteinander.
+    .did = hat einen Clip eingefügt
 
 d-wtvgvcst-at = Bei
 
 d-xmmw6vam = Duplizieren
     .doc = Setzt eine Kopie der Clips direkt hinter sie, auf dieselben Spuren.
+    .did = hat einen Clip dupliziert
 
 d-xmmw6vam-cs = Clips
 
@@ -2337,6 +2403,7 @@ d-ssl4374c-filter-seconds = Sekunden
 
 d-ik75ptfo = Anker setzen
     .doc = Verschiebt den Punkt, um den ein Clip skaliert und gedreht wird: eine Ecke, eine Kante oder die Mitte; dort ist ein Bild festgemacht, wenn es halb so groß gemacht, gedreht oder vergrößert wird.
+    .did = hat den Anker eines Clips verschoben
 
 d-ik75ptfo-x = X
 
@@ -2511,6 +2578,7 @@ d-thpnmzhh = Projekt
 
 d-rdaudor4 = Kurve setzen
     .doc = Setzt die Tonkurve eines Kanals aus den Punkten, die jemand geformt hat, und wendet sie sofort auf das Bild an.
+    .did = hat eine Kurve geändert
 
 d-rdaudor4-channel = Kanal
 
@@ -2518,6 +2586,7 @@ d-rdaudor4-points = Punkte
 
 d-n2uvapqz = Kurve zurücksetzen
     .doc = Legt die Kurve eines Kanals wieder auf die gerade Linie: das Bild, wie die Gradation allein es lässt.
+    .did = hat eine Kurve zurückgesetzt
 
 d-n2uvapqz-channel = Kanal
 
@@ -2532,15 +2601,18 @@ d-vocgd4cm = Bildfeld füllen
 
 d-pifueysw = An das Bild anpassen
     .doc = Legt die Maske des Clips über das Bild, wie das Bildfeld es zeigt: die Einpassung der Quelle, dann ihr Zuschnitt, ihre Skalierung, ihre Drehung und ihre Verschiebung, sodass die Maske das Bild ausschneidet statt ein Feld geschätzter Größe.
+    .did = hat die Maske eines Clips eingepasst
 
 d-eyexjnvh = Schrift setzen
     .doc = Die Schriftfamilie, in der die Worte eines Titels stehen, neu gezeichnet, während sie sich ändert.
+    .did = hat die Schrift eines Titels geändert
 
 d-eyexjnvh-family = Familie
 
 d-yijzfat3 = Mix leiser machen
     .doc = Senkt jede Spur um dieselbe Zahl von Dezibel und erhält dabei die Balance zwischen ihnen.
     .w-is-not-a-number-of-decibels = { $db } ist keine Zahl von Dezibel, um den Mix leiser zu machen
+    .did = hat den Mix abgesenkt
 
 d-yijzfat3-db = Dezibel
 
@@ -2557,6 +2629,7 @@ d-yxcs6mwu = Mix vergessen
 d-gs6wzbnh = Marke umbenennen
     .doc = Benennt eine Marke um.
     .w-a-marker-needs-a-name-to = Eine Marke braucht einen Namen, um gefunden zu werden
+    .did = hat eine Marke umbenannt
 
 d-gs6wzbnh-words = Worte
 

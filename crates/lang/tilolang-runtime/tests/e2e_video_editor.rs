@@ -2010,4 +2010,44 @@ mod cases {
             );
         }
     }
+    /// What each edit did is a sentence the history reads.
+    #[test]
+    fn what_each_edit_did_is_a_sentence() {
+        let s = Studio::new();
+        let did = |action: &str| {
+            s.app
+                .meta()
+                .action_named(action)
+                .and_then(|action| action.did.clone())
+        };
+        for (action, said) in [
+            ("place", "placed a clip on the timeline"),
+            ("move_to", "moved a clip"),
+            ("split_at", "split a clip"),
+            ("trim_start", "trimmed the start of a clip"),
+            ("trim_end", "trimmed the end of a clip"),
+            ("remove_clips", "deleted the clip"),
+            ("ripple_delete", "deleted a clip and closed the gap"),
+            ("set_speed", "set a clip's speed"),
+            ("set_reverse", "reversed a clip"),
+            ("add_effect", "added an effect to a clip"),
+            ("key_at", "set a keyframe"),
+            ("set_mask", "changed a clip's mask"),
+            ("add_marker", "added a marker"),
+            ("add_track", "added a track"),
+            ("reset_mix", "reset a track's level and pan"),
+            ("link_clips", "linked two clips"),
+            ("delete_media", "deleted a source"),
+            ("set_frame_size", "set the frame size"),
+            ("set_frame_rate", "set the frame rate"),
+            ("mark_in", "marked in"),
+            ("mark_out", "marked out"),
+            ("add_title", "added a title"),
+            ("set_words", "edited a title's words"),
+            ("place_two_angles", "placed two angles side by side"),
+            ("unplace_two_angles", "unplaced the angles"),
+        ] {
+            assert_eq!(did(action).as_deref(), Some(said), "{action}'s words");
+        }
+    }
 }
