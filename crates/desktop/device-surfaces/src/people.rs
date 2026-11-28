@@ -236,10 +236,10 @@ pub struct Person {
     pub in_app: String,
     /// The name voice gives them where they are: their voice channel, empty when none.
     pub call: String,
-    /// The call's channel as the app that holds it names it, the id a join names; empty when they
-    /// are in no call.
-    #[serde(default)]
-    pub call_channel: String,
+    /// The call's channel as the app that holds it names it, the id a join names: present when
+    /// they are in a call, absent when none. A row a peer wrote before this field reads as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_channel: Option<String>,
     /// Whom they follow, by that person's presence key, `self` for the person at this device; empty
     /// when they follow nobody here.
     pub follows: String,

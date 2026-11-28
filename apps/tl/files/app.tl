@@ -2989,7 +2989,7 @@ view applications(f: Files) {
                 ui.ListItem(value: a.key) {
                     ui.ListRow(
                         title: a.name,
-                        secondary: if a.pending != "" { a.pending } else { a.category },
+                        secondary: a.pending ?? a.category,
                         icon: .layout_dashboard,
                     ) {
                         on activate: open_app(f, a.key)

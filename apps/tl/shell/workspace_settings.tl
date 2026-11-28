@@ -331,38 +331,40 @@ view ws_people(
                             if m.offers != .nothing or handing {
                                 row(gap: .related, align: .start, wrap: true) {
                                     if m.offers != .nothing {
-                                    ui.MenuButton(m.role) {
-                                        for choice in p.roles {
-                                            ui.MenuItem(
-                                                choice.label,
-                                                description: choice.allows,
-                                                checked: m.role_key == .some(choice.key),
-                                                disabled: not m.can_manage,
-                                            ) {
-                                                on choose: device.set_role(
-                                                    s,
-                                                    member: m.key,
-                                                    role: choice.key,
-                                                )
+                                        ui.MenuButton(m.role) {
+                                            for choice in p.roles {
+                                                ui.MenuItem(
+                                                    choice.label,
+                                                    description: choice.allows,
+                                                    checked: m.role_key == .some(choice.key),
+                                                    disabled: not m.can_manage,
+                                                ) {
+                                                    on choose: device.set_role(
+                                                        s,
+                                                        member: m.key,
+                                                        role: choice.key,
+                                                    )
+                                                }
                                             }
-                                        }
-                                        for choice in p.custom_roles {
-                                            ui.MenuItem(
-                                                choice.label,
-                                                checked: m.additional_roles.contains(choice.key),
-                                                disabled: not m.can_manage,
-                                            ) {
-                                                on choose: device.set_custom_role(
-                                                    s,
-                                                    member: m.key,
-                                                    role: choice.key,
-                                                    assigned: not m.additional_roles.contains(
+                                            for choice in p.custom_roles {
+                                                ui.MenuItem(
+                                                    choice.label,
+                                                    checked: m.additional_roles.contains(
                                                         choice.key,
                                                     ),
-                                                )
+                                                    disabled: not m.can_manage,
+                                                ) {
+                                                    on choose: device.set_custom_role(
+                                                        s,
+                                                        member: m.key,
+                                                        role: choice.key,
+                                                        assigned: not m.additional_roles.contains(
+                                                            choice.key,
+                                                        ),
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
                                     }
                                     if m.offers == .role_and_remove and m.can_manage {
                                         ui.Button(p.remove, role: .destructive, size: .small) {

@@ -2292,34 +2292,10 @@ action a_query_place(a: Layout, strip: Text, text: Text) -> Text {
 /// shots and its layouts show.
 fn installed_apps() -> List<device.App> {
     return [
-        device.App(
-            key: "so.tilo.notes",
-            name: "Notes",
-            icon: "file-text",
-            category: "work",
-            pending: "",
-        ),
-        device.App(
-            key: "so.tilo.chat",
-            name: "Chat",
-            icon: "message-square",
-            category: "work",
-            pending: "",
-        ),
-        device.App(
-            key: "so.tilo.tasks",
-            name: "Tasks",
-            icon: "list-checks",
-            category: "work",
-            pending: "",
-        ),
-        device.App(
-            key: "so.tilo.settings",
-            name: "Settings",
-            icon: "settings",
-            category: "system",
-            pending: "",
-        ),
+        device.App(key: "so.tilo.notes", name: "Notes", icon: "file-text", category: "work"),
+        device.App(key: "so.tilo.chat", name: "Chat", icon: "message-square", category: "work"),
+        device.App(key: "so.tilo.tasks", name: "Tasks", icon: "list-checks", category: "work"),
+        device.App(key: "so.tilo.settings", name: "Settings", icon: "settings", category: "system"),
     ]
 }
 
@@ -4906,7 +4882,6 @@ fn staged_ws_as(
             ),
             empty: device.Empty(title: "Nobody else here", detail: "Invite someone."),
             remove_decision: staged_ws_decision("Remove Bo Lindqvist?", "Remove"),
-            // Only the workspace's owner hands it over.
             may_transfer: role == "Owner",
             transfer: "Hand over",
             transfer_decision: device.Decision(
@@ -5025,6 +5000,7 @@ fn staged_ws_as(
             empty: device.Empty(title: "No emoji yet", detail: "Add a picture."),
         ),
     )
+    // Only the workspace's owner hands it over.
 }
 
 /// Workspace settings over the shell, on the General tab.

@@ -168,11 +168,11 @@ view catalogue_sidebar(s: Store, places: List<Filter<App>>, chosen: State<Text>)
 /// The apps this workspace names but runs no version of yet: no source offered them when it was
 /// made, and this computer has no copy. Each says why, and installs once one does.
 view waiting_for_sources() {
-    let waiting = device.apps.installed.filter(a -> a.pending != "").sort_by(a -> a.name)
+    let waiting = device.apps.installed.filter(a -> a.pending != .none).sort_by(a -> a.name)
     if not waiting.is_empty() {
         ui.Section("Waiting for an app source") {
             for a in waiting {
-                ui.ListRow(a.name, secondary: a.pending, icon: a.icon)
+                ui.ListRow(a.name, secondary: a.pending ?? "", icon: a.icon)
             }
         }
     }

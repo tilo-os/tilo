@@ -21,6 +21,25 @@ fn me() -> Actor {
 /// The picture of a PNG pixel: what the person chose, as the reading carries it.
 const PICTURE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
 
+/// A session that lists this computer's apps without a pending reason — a row from a build
+/// before a workspace named the apps it could not install — still reads as not pending, and the
+/// pane that reads the app list draws.
+#[test]
+fn the_apps_pane_reads_a_list_that_names_no_pending_reason() {
+    let (host, _) = settings();
+    set_reading(
+        &host,
+        "session:apps",
+        &serde_json::json!({ "installed": [{
+            "key": "so.tilo.notes", "name": "Notes", "icon": "file-text", "category": "work",
+        }] }),
+    );
+    invoke(&host, "open_pane", vec![Value::text("default_apps")]);
+    let view = open_window(&host);
+    let shown = drawn(view.tree());
+    assert!(!shown.contains("couldn't be shown"), "{shown}");
+}
+
 /// The Users pane shows the person's own picture from the people reading, and removing it is the
 /// session's own verb, which takes it out of their identity record.
 #[test]

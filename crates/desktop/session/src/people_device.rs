@@ -720,10 +720,7 @@ impl PeopleDevice {
                 .call
                 .as_ref()
                 .map_or_else(String::new, |call| call.call.name.clone()),
-            call_channel: own
-                .call
-                .as_ref()
-                .map_or_else(String::new, |call| call.call.channel.clone()),
+            call_channel: own.call.as_ref().map(|call| call.call.channel.clone()),
             given,
             colour_slot: u32::try_from(Self::worn_colour(&identity)).ok(),
             colour_id,
@@ -1458,10 +1455,7 @@ fn person_of(
             .call
             .as_ref()
             .map_or_else(String::new, |call| call.name.clone()),
-        call_channel: here
-            .call
-            .as_ref()
-            .map_or_else(String::new, |call| call.channel.clone()),
+        call_channel: here.call.as_ref().map(|call| call.channel.clone()),
         // Filled in once every row is read: following is a relation between rows.
         follows: String::new(),
         joined: String::new(),

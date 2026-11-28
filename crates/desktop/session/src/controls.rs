@@ -393,7 +393,7 @@ fn listed_apps(workspace_apps: Vec<tilo_runtime::in_process::App>) -> Apps {
                 .name()
                 .to_owned(),
             category: app.category.clone().unwrap_or_default(),
-            pending: String::new(),
+            pending: None,
         }) {
             if !installed.iter().any(|row| row.key == app.key) {
                 installed.push(app);
@@ -687,11 +687,14 @@ mod tests {
                 name: "Notes".into(),
                 icon: "file-text".into(),
                 category: String::new(),
-                pending: reason.into(),
+                pending: Some(reason.into()),
             };
             let listed = listed_apps(vec![app]);
             assert!(
-                listed.installed.iter().any(|app| app.pending == reason),
+                listed
+                    .installed
+                    .iter()
+                    .any(|app| app.pending.as_deref() == Some(reason)),
                 "the waiting app stands with its reason: {listed:?}"
             );
         }

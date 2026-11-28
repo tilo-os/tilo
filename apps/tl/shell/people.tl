@@ -462,7 +462,7 @@ view person_row(p: device.Person, board: device.People, mirror: Float) {
             row(gap: .tight, align: .center) {
                 // The call they are in is one somebody here may join, beside the other things a
                 // row offers without opening it.
-                if p.call != "" and p.call_channel != "" {
+                if p.call != "" and (p.call_channel ?? "") != "" {
                     ui.Button(
                         "Join",
                         icon: .phone,
@@ -473,7 +473,7 @@ view person_row(p: device.Person, board: device.People, mirror: Float) {
                         on press: device.join_call(
                             device.people,
                             person: p.key,
-                            channel: p.call_channel,
+                            channel: p.call_channel ?? "",
                         )
                     }
                 }

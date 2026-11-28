@@ -64,9 +64,10 @@ pub struct App {
     pub name: String,
     pub icon: String,
     pub category: String,
-    /// Why the workspace names it but runs no version of it yet, in the person's words; empty
-    /// for an app that runs.
-    pub pending: String,
+    /// Why the workspace names it but runs no version of it yet, in the person's words: present
+    /// for an app that waits, absent for one that runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
 }
 
 /// The rows `device.apps` lists for `apps`, each by its id and, where it runs no version of it
@@ -93,7 +94,7 @@ pub fn app_rows(apps: impl IntoIterator<Item = (String, Option<String>)>) -> Vec
                     .and_then(|known| known.category.clone())
                     .unwrap_or_default(),
                 key: app,
-                pending: pending.unwrap_or_default(),
+                pending: pending.filter(|reason| !reason.is_empty()),
             }
         })
         .collect();
