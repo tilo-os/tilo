@@ -1950,6 +1950,12 @@ impl ListRow {
         }
     }
 
+    /// The leading column this row was given by its list, as a test reads it.
+    #[cfg(test)]
+    pub(crate) fn shared_leading_for_tests(&self) -> Option<f64> {
+        self.shared_leading
+    }
+
     /// Set by the list: the width its consecutive rows keep after their
     /// trailing controls, so the controls stand in one column.
     pub(crate) fn set_shared_after_trailing(&mut self, width: Option<f64>) {
@@ -1967,13 +1973,6 @@ impl ListRow {
         }
         let m = self.metrics(theme);
         self.with_face(|face| face.marks_after_trailing(&m))
-    }
-
-    pub(crate) fn badge_label(&self) -> Option<&str> {
-        match &self.leading {
-            Some(Leading::Badge(badge)) => Some(badge),
-            _ => None,
-        }
     }
 
     /// Add an action revealed while the row is hovered or focused.

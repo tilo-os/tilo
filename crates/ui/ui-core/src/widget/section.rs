@@ -1670,32 +1670,27 @@ impl Section {
     }
 
     /// Bring the rows of each run of consecutive list rows into one list: one lift across
-    /// adjacent selected rows, and one badge column.
+    /// adjacent selected rows, and one leading column — a badge, glyph, face or check, whichever
+    /// each row leads with — so every title in the run starts at one edge.
     fn sync_rows(&mut self, text: &mut TextRenderer, theme: &Theme) {
         self.sync_row_join();
-        let badges: Vec<Option<Option<String>>> = self
-            .parts
-            .children
-            .iter_mut()
-            .map(|child| Self::row_mut(child).map(|row| row.badge_label().map(str::to_owned)))
-            .collect();
         let mut start = 0;
-        while start < badges.len() {
-            if badges.get(start).is_some_and(Option::is_none) {
+        while start < self.parts.children.len() {
+            let mut widths = Vec::new();
+            let mut end = start;
+            while end < self.parts.children.len() {
+                let Some(row) = self.parts.children.get_mut(end).and_then(Self::row_mut) else {
+                    break;
+                };
+                widths.push(row.with_face(|face| face.leading_width(text, theme)));
+                end += 1;
+            }
+            if end == start {
                 start += 1;
                 continue;
             }
-            let end = (start..badges.len())
-                .find(|&i| badges.get(i).is_some_and(Option::is_none))
-                .unwrap_or(badges.len());
-            let labels: Vec<&str> = badges
-                .get(start..end)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|b| b.as_ref().and_then(Option::as_deref))
-                .collect();
             let shared =
-                (labels.len() > 1).then(|| crate::widget::badge_column_width(text, theme, &labels));
+                (widths.len() > 1).then(|| widths.iter().copied().fold(0.0_f64, f64::max).ceil());
             for child in self.parts.children.iter_mut().take(end).skip(start) {
                 if let Some(row) = Self::row_mut(child) {
                     row.set_shared_leading(shared);
@@ -2234,5 +2229,40 @@ impl Section {
     /// The row the section holds, to change.
     pub fn test_parts_mut(&mut self) -> &mut Parts {
         &mut self.parts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tilo_ui_base::text_render::TextRenderer;
+    use tilo_ui_base::theme::Theme;
+
+    use super::Section;
+    use crate::widget::ListRow;
+
+    /// Rows that lead with different things — a glyph column and none — share one leading column,
+    /// so their titles start at one edge.
+    #[test]
+    fn a_run_of_rows_shares_its_widest_leading_column() {
+        let mut section = Section::new(vec![
+            Box::new(ListRow::new("a", "Ada").leading_empty(true)),
+            Box::new(ListRow::new("b", "Grace")),
+        ]);
+        section.sync_rows(&mut TextRenderer::new(), &Theme::dark());
+        let widths: Vec<Option<f64>> = section
+            .parts
+            .children
+            .iter_mut()
+            .filter_map(Section::row_mut)
+            .map(|row| row.shared_leading_for_tests())
+            .collect();
+        assert!(
+            widths[0].is_some(),
+            "a run shares its widest leading column"
+        );
+        assert_eq!(
+            widths[0], widths[1],
+            "both rows start their titles at one edge"
+        );
     }
 }

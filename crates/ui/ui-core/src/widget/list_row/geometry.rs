@@ -130,6 +130,13 @@ impl ListRowFace<'_> {
         (own.0.max(self.leading_column.unwrap_or(0.0)), own.1)
     }
 
+    /// The width the row's leading column takes, as it lays it out: what a list shares across its
+    /// rows so every title starts at one edge, whichever mark or face leads each row.
+    pub(crate) fn leading_width(&self, text: &mut TextRenderer, theme: &Theme) -> f64 {
+        let m = self.metrics(theme);
+        self.leading_extent(&m, text, theme).0
+    }
+
     /// The row's height at this text scale.
     pub fn height(&self, text: &mut TextRenderer, theme: &Theme) -> f64 {
         let m = self.metrics(theme);
