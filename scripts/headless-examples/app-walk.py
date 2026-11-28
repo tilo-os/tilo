@@ -307,6 +307,17 @@ def until_value(what: str, check, deadline: float = 30.0, step: float = 0.1):
     return until(what, check, deadline, step)
 
 
+def held_workspace(session: Session) -> str | None:
+    """The workspace in front that this computer holds: the shell shows one of its own
+    until its daemon names the workspace the person starts in, and that stand-in is no
+    workspace to act in — its folder is not in the mount and its records read as none.
+    ``None`` while no held workspace is in front."""
+    state = session.state_dump() or {}
+    active = (state.get("workspace_tree") or {}).get("active")
+    held = {row.get("workspace") for row in state.get("held_workspaces") or []}
+    return active if active and active in held else None
+
+
 def machine_acl(state: Path) -> Path:
     """The capability list the machine's files daemon enforces, in this walk's state: the tree's
     shipped list seeds it, as it seeds a device's ``/var/lib/tilo/fs-capabilities.json``.
@@ -1748,7 +1759,7 @@ class Devices:
         first, other = self.sessions[self.first], self.sessions[name]
 
         def front(session: Session) -> str | None:
-            return ((session.state_dump() or {}).get("workspace_tree") or {}).get("active")
+            return held_workspace(session)
 
         workspace = until_value(f"the workspace the {self.first} shows", lambda: front(first), 30)
 
@@ -2772,7 +2783,7 @@ class Walk:
         """The calls waiting for the person's yes, as the workspace's invocations
         read them (`tilo.invocations`): each an invocation whose `asked` names
         the record the person answers with its own `resolve`."""
-        workspace = ((self.session.state_dump() or {}).get("workspace_tree") or {}).get("active")
+        workspace = held_workspace(self.session)
         if not workspace:
             return []
         try:
@@ -3701,11 +3712,11 @@ class Walk:
 
     def workspace_folder(self) -> Path:
         """The folder of the workspace the session runs in the machine's mount, once the
-        files daemon serving that workspace has made it."""
+        files daemon serving that workspace has made it: the workspace in front is waited
+        for until it is one this computer holds, as the shell shows one of its own until
+        its daemon names the person's."""
         workspace = until_value(
-            "the workspace the session runs",
-            lambda: ((self.session.state_dump() or {}).get("workspace_tree") or {})
-            .get("active"), 60)
+            "the workspace the session runs", lambda: held_workspace(self.session), 60)
         folder = self.machine.WORKSPACE / ".workspaces" / workspace
         until(f"the workspace's folder {folder} in the mount", folder.is_dir, 120.0, 0.2)
         return folder
