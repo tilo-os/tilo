@@ -59,7 +59,7 @@ pub use package_registries::{CHANNELS, PackageRegistry};
 pub use package_trust::{RevokedPublisher, TrustAttestor};
 pub(crate) mod certificate_renewal;
 mod copies;
-mod delegates;
+pub(super) mod delegates;
 mod device_rows;
 pub use copies::{
     COPY_POLICY_KEY, CopyPolicy, CopyRole, CopyStatus, HELD_COPIES_KEY, HeldCopy, HolderCopy,

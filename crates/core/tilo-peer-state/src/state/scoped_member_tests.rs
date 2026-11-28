@@ -356,3 +356,170 @@ fn a_device_not_listed_yet_keeps_what_it_is_offered_while_a_scoped_member_drops_
         "a member the workspace lists and gives one app drops another app's note"
     );
 }
+
+/// A write into the folder of `person`'s record, under `key`'s device.
+fn the_write(
+    peer: &mut StatePeer,
+    key: &SigningKey,
+    person: &[u8; 32],
+    at: SystemTime,
+    said: &str,
+) -> crate::NeighbourMsg {
+    let mut document = AutoCommit::load(&peer.document(FILES, TREE).unwrap()).unwrap();
+    let heads = document.get_heads();
+    document.put(ROOT, said, FILE_WORDS).unwrap();
+    document.commit_edit("fixture", said, person);
+    peer.publication_mut()
+        .publish_incremental(FILES, TREE, document.save_after(&heads), key, at)
+        .expect("the change is its writer's to make")
+}
+
+/// The workspace with one of the editor's writes already taken in — the approval that frame read —
+/// and the editor's next write read after the change: the setup every kind of change shares.
+fn warmed() -> Scoped {
+    let mut f = scoped(false);
+    f.host.select_exact_admissions().unwrap();
+    let first = the_write(
+        &mut f.editor,
+        &f.editor_key,
+        &f.editor_cert.user_public_key,
+        f.now,
+        "warm",
+    );
+    let taken = f
+        .host
+        .receive_from_report(origin(&f.editor_key), first, f.now)
+        .expect("the editor's first write is decided");
+    assert!(taken.changed, "the warm write lands");
+    f
+}
+
+/// A workspace of its own, an agent admitted to it, and the first frame the agent writes taken
+/// in: the copy, the device that governs it, and the agent's key and certificate.
+fn agent_takes(seed: u8, now: SystemTime) -> (StatePeer, SigningKey, SigningKey, DeviceCert) {
+    let (mut host, authority, _, _, _) = crate::admission_tests::seeded();
+    let person = crate::fixture::key(1);
+    let (key, cert) = super::delegates::tests::agent(&person, seed);
+    let issued = now
+        .checked_sub(std::time::Duration::from_secs(1))
+        .expect("a delegation is issued before it is asked for");
+    let expires = now
+        .checked_add(std::time::Duration::from_secs(3600))
+        .expect("a delegation outlasts the frame it is asked for");
+    let granted = super::delegates::tests::delegation(
+        &person,
+        cert.device_public_key,
+        host.workspace_id(),
+        issued,
+        expires,
+    );
+    host.governance_mut()
+        .admit_agent(cert.clone(), granted, &key, now)
+        .unwrap();
+    let mut own = host.clone();
+    let first = super::delegates::tests::edit(&mut own, (&key, &cert), now);
+    assert!(
+        host.receive_from(
+            TransportOrigin::ServerDelta(key.verifying_key().to_bytes()),
+            first,
+            now
+        )
+        .unwrap()
+        .changed,
+        "the agent's write lands"
+    );
+    (host, authority, key, cert)
+}
+
+#[test]
+fn a_change_the_workspace_makes_is_what_the_next_frame_is_decided_by() {
+    use tilo_user_identity::{RevocationEntry, RevocationReason, sign_revocation_entry};
+    // Revoked.
+    let mut f = warmed();
+    let mut entry = RevocationEntry {
+        user_public_key: key(110).verifying_key().to_bytes(),
+        revoked_device_public_key: f.editor_cert.device_public_key,
+        revoked_at_ns: now_ns(f.now),
+        reason: RevocationReason::Stolen,
+        signature: [0; 64],
+    };
+    sign_revocation_entry(&mut entry, &key(110)).unwrap();
+    f.host
+        .governance_mut()
+        .publish_member_revocations(std::slice::from_ref(&entry), &f.owner, f.now)
+        .unwrap();
+    let after = the_write(
+        &mut f.editor,
+        &f.editor_key,
+        &f.editor_cert.user_public_key,
+        f.now,
+        "revoked",
+    );
+    let refused = f
+        .host
+        .receive_from_report(origin(&f.editor_key), after, f.now);
+    assert!(refused.is_err(), "revoked: {refused:?}");
+
+    // Member removed: forgetting the device alone leaves it writing, the member leaving refuses.
+    let mut f = warmed();
+    f.host
+        .governance_mut()
+        .remove_member(f.editor_cert.user_public_key, &f.owner, f.now)
+        .unwrap();
+    let after = the_write(
+        &mut f.editor,
+        &f.editor_key,
+        &f.editor_cert.user_public_key,
+        f.now,
+        "removed",
+    );
+    let refused = f
+        .host
+        .receive_from_report(origin(&f.editor_key), after, f.now);
+    assert!(refused.is_err(), "member removed: {refused:?}");
+
+    // Grant taken back: the folder's share ends.
+    let mut f = warmed();
+    let taken = grant(
+        Grantee::person(hex::encode(f.editor_cert.user_public_key)),
+        files_share(),
+        None,
+    );
+    f.host
+        .governance_mut()
+        .change_document_access(vec![taken], &f.owner, f.now)
+        .unwrap();
+    let after = the_write(
+        &mut f.editor,
+        &f.editor_key,
+        &f.editor_cert.user_public_key,
+        f.now,
+        "taken back",
+    );
+    let refused = f
+        .host
+        .receive_from_report(origin(&f.editor_key), after, f.now);
+    assert!(refused.is_err(), "grant taken back: {refused:?}");
+
+    // Agent withdrawn: its write landed before, the next one does not.
+    let now = crate::fixture::at();
+    let (mut host, authority, agent_key, agent_cert) = agent_takes(8, now);
+    // The device never hears of the withdrawal: it writes on from what it held.
+    let mut own = host.clone();
+    let withdrawn = now
+        .checked_add(std::time::Duration::from_secs(5))
+        .expect("the withdrawal is after the frame it answers");
+    host.governance_mut()
+        .withdraw_agent(agent_cert.device_public_key, &authority, withdrawn)
+        .unwrap();
+    let late = super::delegates::tests::edit(&mut own, (&agent_key, &agent_cert), withdrawn);
+    let refused = host.receive_from(
+        TransportOrigin::ServerDelta(agent_key.verifying_key().to_bytes()),
+        late,
+        withdrawn,
+    );
+    assert!(refused.is_err(), "agent withdrawn: {refused:?}");
+
+    // A new agent is approved by the first frame it writes: [`agent_takes`] takes it in.
+    agent_takes(9, now);
+}

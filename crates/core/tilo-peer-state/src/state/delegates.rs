@@ -321,7 +321,7 @@ impl PeerGovernanceMut<'_> {
 
 #[cfg(test)]
 #[path = "delegates_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 /// Who a delegated device acts as in its workspace, and the grants that come
 /// with it.

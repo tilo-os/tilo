@@ -25,7 +25,7 @@ const fn no_capabilities() -> DeviceCapabilities {
 
 /// An agent device of `person`: its key and its certificate, as an approver
 /// issues them (no capabilities).
-fn agent(person: &SigningKey, seed: u8) -> (SigningKey, DeviceCert) {
+pub(in crate::state) fn agent(person: &SigningKey, seed: u8) -> (SigningKey, DeviceCert) {
     let key = SigningKey::from_bytes(&[seed; 32]);
     let cert = labelled(
         person,
@@ -37,7 +37,7 @@ fn agent(person: &SigningKey, seed: u8) -> (SigningKey, DeviceCert) {
 }
 
 /// `person`'s delegation of `device` to `workspace` until `expires`.
-fn delegation(
+pub(in crate::state) fn delegation(
     person: &SigningKey,
     device: [u8; 32],
     workspace: &str,
@@ -66,16 +66,26 @@ fn delegation(
 /// its person, as `writer` publishes it. An agent's own key writes as the agent, never as its
 /// person, and the change keeps the invocation that key signed, as every agent with a key of its
 /// own asks under it.
-fn edit(
+pub(in crate::state) fn edit(
+    writer: &mut StatePeer,
+    agent: (&SigningKey, &DeviceCert),
+    now: SystemTime,
+) -> crate::NeighbourMsg {
+    edit_in(writer, agent, ("test.app", "tab:1"), now)
+}
+
+/// [`edit`] of `record` of `app`.
+pub(in crate::state) fn edit_in(
     writer: &mut StatePeer,
     (key, cert): (&SigningKey, &DeviceCert),
+    (app, record): (&str, &str),
     now: SystemTime,
 ) -> crate::NeighbourMsg {
     use tilo_actions::remote::{InvokeArgument, InvokeRequest, RemoteActionTarget, SignedCall};
     use tilo_actions::{
         ActionAddress, ActionContext, ActionInvoker, Did, EditOp, FieldEdit, InvocationId, PathStep,
     };
-    let mut doc = AutoCommit::load(&writer.document("test.app", "tab:1").unwrap()).unwrap();
+    let mut doc = AutoCommit::load(&writer.document(app, record).unwrap()).unwrap();
     doc.set_actor(automerge::ActorId::from(
         key.verifying_key().to_bytes().to_vec(),
     ));
@@ -88,7 +98,7 @@ fn edit(
         invocation,
         target: RemoteActionTarget {
             provider: "test.app".into(),
-            address: ActionAddress::new("tab:1", "field-edit"),
+            address: ActionAddress::new(record, "field-edit"),
         },
         argument: InvokeArgument::Text("by agent".into()),
         context: None,
@@ -136,7 +146,7 @@ fn edit(
     );
     writer
         .publication_mut()
-        .publish_incremental("test.app", "tab:1", doc.save_after(&before), key, now)
+        .publish_incremental(app, record, doc.save_after(&before), key, now)
         .unwrap()
 }
 
