@@ -440,11 +440,21 @@ def fit_window(session: Session, plan: Plan, viewport: tuple[int, int]) -> dict:
     window = until_window(session, plan.app_id)
     group = window.get("group")
     if group is not None and tuple(window["rect"][2:]) != viewport:
-        # The group's width, not a maximised window: maximising recreates the window's surface,
-        # and the controls the app describes to it go with the one before.
+        # The window's own control, not a maximised window: maximising recreates the window's
+        # surface, and the controls the app describes to it go with the one before. The bar's
+        # "This window" menu carries the share of the strip the window takes, "Wide" being all
+        # of it, which the shell's view runs as the session's own `resize`.
         try:
-            session.invoke(SHELL, "desktop:chrome", "set-width",
-                           {"group": str(group), "permille": 1000})
+            session.click_named("This window")
+            offered = time.monotonic()
+            while True:
+                try:
+                    session.click_named("Wide")
+                    break
+                except Failed:
+                    if time.monotonic() - offered >= 5:
+                        raise
+                    time.sleep(0.05)
         except Failed:
             pass
         began = time.monotonic()
