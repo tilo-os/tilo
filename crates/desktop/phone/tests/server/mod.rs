@@ -379,7 +379,7 @@ pub fn notes_packages() -> tilolang_workspace::records::Packages {
 
 /// Notes, `apps/tl/notes`, built into a signed `.tapp` under `scratch`: the file a person installs.
 pub fn notes_tapp(scratch: &Path) -> PathBuf {
-    notes_built(scratch).tapp
+    built("notes", scratch).tapp
 }
 
 /// Notes as this build compiles it, and its bundle: the app's compiled package, the payload a
@@ -390,27 +390,27 @@ pub fn notes(
     tilolang_cli::package::BuiltApp,
     std::sync::Arc<tilolang_tilo::bundle::Bundle>,
 ) {
-    let built = notes_built(scratch);
+    let built = built("notes", scratch);
     let bundle = tilolang_tilo::bundle::Bundle::read(&built.payload)
         .unwrap_or_else(|error| panic!("Notes' payload is a bundle: {error}"));
     (built, std::sync::Arc::new(bundle))
 }
 
-/// Notes as this build compiles it: the app's compiled package, its payload the bundle a window
-/// runs, and the signed `.tapp` a person installs.
-pub fn notes_built(scratch: &Path) -> tilolang_cli::package::BuiltApp {
+/// `apps/tl/<app>` as this build compiles it: the app's compiled package, its payload the bundle a
+/// window runs, and the signed `.tapp` a person installs.
+pub fn built(app: &str, scratch: &Path) -> tilolang_cli::package::BuiltApp {
     use tilolang_cli::package::{self, BuildOptions};
     // A build writes each package's ids lock and source catalogue: it builds a copy, never the
     // tree it runs from.
     let source = scratch.join("tl");
-    let dirs = tilolang_cli::package_dirs(&tl_apps().join("notes"), &[tl_apps()]).unwrap();
+    let dirs = tilolang_cli::package_dirs(&tl_apps().join(app), &[tl_apps()]).unwrap();
     for dir in &dirs {
         copy_tree(dir, &source.join(dir.file_name().unwrap()));
     }
     let publisher = tilolang_cli::identity_at(&scratch.join("publisher.json")).unwrap();
     let built = package::build(
         &BuildOptions {
-            dir: source.join("notes"),
+            dir: source.join(app),
             search: vec![source.clone(), tl_apps()],
             out: scratch.join("tapps"),
             tilo_runtime: package::DEFAULT_TILO_RUNTIME.to_owned(),
@@ -420,10 +420,10 @@ pub fn notes_built(scratch: &Path) -> tilolang_cli::package::BuiltApp {
         },
         &publisher,
     )
-    .unwrap_or_else(|error| panic!("Notes builds: {error}"));
+    .unwrap_or_else(|error| panic!("{app} builds: {error}"));
     // The build answers the packages the app is made with first and the app last: the app is
     // what a person installs.
-    built.last().expect("Notes is built").clone()
+    built.last().expect("the app is built").clone()
 }
 
 fn copy_tree(from: &Path, to: &Path) {

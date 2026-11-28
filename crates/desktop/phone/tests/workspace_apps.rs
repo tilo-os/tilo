@@ -43,9 +43,11 @@ fn a_fresh_phone_lists_its_workspaces_apps() {
     let scratch = tempfile::tempdir().unwrap();
     // The workspace runs Notes before the phone ever joins it, and the phone's own start installs
     // the package its APK carries: it opens Notes from the install it verified, as any device.
-    let tapp = server::notes_tapp(scratch.path());
-    server.install(&tapp);
-    server::Server::install_on_device(&tapp);
+    let files = server::built("files", scratch.path()).tapp;
+    for tapp in [server::notes_tapp(scratch.path()), files] {
+        server.install(&tapp);
+        server::Server::install_on_device(&tapp);
+    }
     carried::declare();
     let Joined {
         laptop,
@@ -106,6 +108,7 @@ fn a_fresh_phone_lists_its_workspaces_apps() {
         "Notes' window opens with the device's verdicts on its actions"
     );
     opens_what_the_workspace_runs(&server, &phone);
+    opens_files(&server, &phone);
 
     // A note made just before the phone stops, with Notes open and the phone in the workspace,
     // is kept: the stop takes seconds, and the note is on the server once the phone is back.
@@ -150,6 +153,22 @@ fn a_fresh_phone_lists_its_workspaces_apps() {
     phone.stop().expect("the phone's daemon stops");
     drop(paused);
     drop(laptop);
+}
+
+/// Files opens on a session only its person reads, made as theirs though the app's process writes it.
+fn opens_files(server: &Server, phone: &tilo_runtime::in_process::Device) {
+    let mut files = support::until("the phone opens Files", || {
+        let connection = phone.window_connection("so.tilo.file-explorer", &server.workspace);
+        let records = tilo_phone::view::Records::Workspace(connection.map_err(|e| e.to_string())?);
+        tilo_phone::view::open("so.tilo.file-explorer", &server.workspace, records)
+    });
+    support::until("Files shows the person's folder", || {
+        files.update(&(), &());
+        let title = files.view().and_then(|view| view.title());
+        title
+            .map(drop)
+            .ok_or_else(|| "Files is starting".to_owned())
+    });
 }
 
 /// The app the workspace runs opens from the package the phone's device installed, shows its own

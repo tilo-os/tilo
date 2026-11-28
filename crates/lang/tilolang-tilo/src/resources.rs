@@ -4833,18 +4833,27 @@ impl ResourceStore {
             stamp.context = Some(Box::new(context));
             stamp
         };
+        let caller = stamp.invoked_by().filter(|_| stamp.acted_for.is_none());
         for id in &state.order {
             let Some(dirty) = state.dirty.get(id) else {
                 continue;
             };
             let held = local.get(id).cloned().flatten();
-            // A record made for its author matters where its type says who reads it.
+            // A record made for its author matters where its type says who reads it. One the
+            // person's own call writes, of a kind only its author reads, names them: the
+            // workspace takes an app's write as its person's only so.
             let made_for = dirty
                 .made_for
-                .as_ref()
+                .clone()
                 .filter(|_| held.as_ref().is_some_and(|held| self.ruled(&held.kind)))
+                .or_else(|| {
+                    let kinds = self.inner.kinds.borrow();
+                    let rule = &kinds.of_kind(&held.as_ref()?.kind)?.readers;
+                    matches!(rule, Some(tilolang::meta::ReaderRule::Author { .. })).then_some(())?;
+                    caller.as_ref()?.person_id().map(str::to_owned)
+                })
                 .map(|person| Stamp {
-                    acted_for: Some(person.clone()),
+                    acted_for: Some(person),
                     ..stamp.clone()
                 });
             let stamp = made_for.as_ref().unwrap_or(stamp);
