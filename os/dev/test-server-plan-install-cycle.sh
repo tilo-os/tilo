@@ -652,6 +652,9 @@ await_owner_certify_ask() {
           | select(.) | "\(.id) \(.asked.workspace)"' "$listed-$workspace.json" 2>/dev/null || true)"
       [ -z "$found" ] || { printf '%s\n' "$found"; return 0; }
     done
+    # An installer that stopped on its own error never asks: stop waiting for it.
+    python3 "$dev_dir/installer-console.py" --socket "$(server_vm console)" state 2>/dev/null \
+      | jq -e '.unattended.error // empty' >/dev/null && break
     sleep 1
   done
   cat "$listed"-*.err >&2 2>/dev/null || true
@@ -660,6 +663,15 @@ await_owner_certify_ask() {
   # The installer's second stage says what it is doing on its screen, never on the serial.
   local shot
   shot="$(server_vm shot "unasked-$label" 2>/dev/null)" && cp -f "$shot" "$out/server-screen-$label.png" || true
+  # Its own answer on its console channel: the step it stands on and what that step says, or why
+  # it did not answer. It redacts its recovery key itself; an answer that still shows one is
+  # never kept.
+  local state="$out/server-installer-state-$label.json"
+  python3 "$dev_dir/installer-console.py" --socket "$(server_vm console)" state --save "$state" \
+    >/dev/null 2>"$state.err" && rm -f "$state.err" || mv -f "$state.err" "$state"
+  ! grep -aEqi '::tilo-recovery-key::|[bcdfghjkmnpqrstvwxyz]{8}(-[bcdfghjkmnpqrstvwxyz]{8}){7}' \
+    "$state" || : > "$state"
+  cat "$state" >&2
   installer_diagnosis "$label"
   die "the owner was never asked to certify the machine's boot key ($label)"
 }
