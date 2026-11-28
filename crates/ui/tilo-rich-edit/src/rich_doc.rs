@@ -533,9 +533,21 @@ pub fn rich_of_blocks(
     blocks: &[BlockContent],
     rich: &tilo_ui_graph::rich::RichText,
 ) -> tilo_ui_graph::rich::RichText {
+    // The kinds an editor block is written back as ([`view_of_content`]): a block of any other
+    // kind — the file's own XML the editor models nothing of, kept verbatim — reads here as a
+    // paragraph, so an empty paragraph reads as it and only the place it was given tells the two
+    // apart.
+    let modelled = |kind: &str| {
+        matches!(
+            kind,
+            "paragraph" | "quote" | "heading" | "list_item" | "divider"
+        )
+    };
+    let place = |id: &str| id.strip_prefix('p').and_then(|n| n.parse::<usize>().ok());
     // Each of `rich`'s blocks until an editor block reads as it does: an editor's block ids
     // stand for its widget, not for a paragraph of the document, so what a block holds now is
-    // the only name the two share.
+    // the only name the two share — and a block the editor models nothing of is its own by the
+    // place it was given, which a paragraph the person made since does not have.
     let mut taken = vec![false; rich.blocks.len()];
     let mut written = Vec::with_capacity(blocks.len());
     for content in blocks {
@@ -544,6 +556,7 @@ pub fn rich_of_blocks(
                 let block = &rich.blocks[*index];
                 !taken[*index]
                     && block.text == content.text
+                    && (modelled(&block.kind) || place(&content.id) == Some(*index))
                     && content_of(&view_of(block, content.id.clone())) == *content
             })
             .map(|index| {
@@ -1116,6 +1129,98 @@ mod tests {
         assert_eq!(plain_text(&holder), "Notes in Merger timeline");
         let other = plain_text(&read_as(InlineView::Unreadable));
         assert_eq!(other, "Notes in Not shared with you");
+    }
+
+    /// A block the editor models nothing of — a Word content control or a text box, kept verbatim
+    /// as a `fidelity` block — is written back as the block it was when another paragraph is
+    /// edited beside it, rather than as an empty paragraph.
+    #[test]
+    fn a_kept_block_survives_an_edit_of_another_paragraph() {
+        let xml = "<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>";
+        let rich = RichText {
+            blocks: vec![
+                Block {
+                    kind: "paragraph".into(),
+                    text: "The plan holds.".into(),
+                    ..Block::default()
+                },
+                Block {
+                    kind: "fidelity".into(),
+                    text: String::new(),
+                    attrs: [
+                        ("format".to_owned(), Attr::Text("docx".to_owned())),
+                        ("xml".to_owned(), Attr::Text(xml.to_owned())),
+                    ]
+                    .into(),
+                    ..Block::default()
+                },
+                Block {
+                    kind: "paragraph".into(),
+                    text: "We ship.".into(),
+                    ..Block::default()
+                },
+            ],
+            ..RichText::default()
+        };
+        let mut blocks = blocks_as_written(&rich);
+        blocks[2].text.push_str(" On Tuesday.");
+        let written = rich_of_blocks(&blocks, &rich);
+        assert_eq!(written.blocks.len(), 3, "{:?}", written.blocks);
+        assert_eq!(
+            written.blocks[1].kind, "fidelity",
+            "{:?}",
+            written.blocks[1]
+        );
+        assert_eq!(
+            written.blocks[1].attrs.get("xml"),
+            Some(&Attr::Text(xml.to_owned())),
+            "{:?}",
+            written.blocks[1]
+        );
+        assert_eq!(written.blocks[2].text, "We ship. On Tuesday.");
+    }
+
+    /// A paragraph the person made since — an empty one, as pressing Enter at the end of a
+    /// paragraph leaves — reads as the kept block does, and does not take it: the block the file
+    /// wrote is written back where it was, its XML with it.
+    #[test]
+    fn a_kept_block_is_not_taken_by_the_empty_paragraph_the_person_made() {
+        let xml = "<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>";
+        let rich = RichText {
+            blocks: vec![
+                Block {
+                    kind: "paragraph".into(),
+                    text: "The plan holds.".into(),
+                    ..Block::default()
+                },
+                Block {
+                    kind: "fidelity".into(),
+                    text: String::new(),
+                    attrs: [
+                        ("format".to_owned(), Attr::Text("docx".to_owned())),
+                        ("xml".to_owned(), Attr::Text(xml.to_owned())),
+                    ]
+                    .into(),
+                    ..Block::default()
+                },
+            ],
+            ..RichText::default()
+        };
+        let mut blocks = blocks_as_written(&rich);
+        blocks.insert(1, BlockContent::paragraph("made-since", ""));
+        let written = rich_of_blocks(&blocks, &rich);
+        assert_eq!(written.blocks.len(), 3, "{:?}", written.blocks);
+        assert_eq!(
+            written.blocks[2].kind, "fidelity",
+            "the kept block stands where it was: {:?}",
+            written.blocks
+        );
+        assert_eq!(
+            written.blocks[2].attrs.get("xml"),
+            Some(&Attr::Text(xml.to_owned())),
+            "{:?}",
+            written.blocks[2]
+        );
     }
 
     #[test]
