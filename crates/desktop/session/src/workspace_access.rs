@@ -124,6 +124,90 @@ pub enum AccessEffect {
         #[param("The kind of file or link, by the key the list names it.")]
         resource: String,
     },
+    /// Create a workspace-defined role, or rename one.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-define-role")]
+    DefineRole {
+        /// The role's stable key, or empty to create one.
+        #[param("The role's stable key, or empty to create one.")]
+        role: String,
+        /// What the role is called.
+        #[param("What the role is called.")]
+        name: String,
+    },
+    /// Give a member a workspace-defined role, or take it back.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-set-custom-role")]
+    SetCustomRole {
+        /// The member, by their person id.
+        #[param("The member, by their person id.")]
+        person: String,
+        /// The custom role, by its key.
+        #[param("The custom role, by its key.")]
+        role: String,
+        /// Whether they hold it.
+        #[param("Whether they hold it.")]
+        assigned: bool,
+    },
+    /// Remove a workspace-defined role and its rules.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-remove-custom-role")]
+    RemoveCustomRole {
+        /// The custom role, by its key.
+        #[param("The custom role, by its key.")]
+        role: String,
+    },
+    /// Set who may read or change a published document, its app's documents, or the workspace's.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-set-document-access")]
+    SetDocumentAccess {
+        /// `everyone`, `role:<key>`, or `member:<person id>`.
+        #[param("everyone, role:<key>, or member:<person id>")]
+        who: String,
+        /// The app that publishes the document, or empty for the workspace's own default.
+        #[param("The app that publishes the document, or empty for the workspace's own.")]
+        app: String,
+        /// The document key, or the app whose default to set when app is empty.
+        #[param("The document key, or the app whose default to set when app is empty.")]
+        document: String,
+        /// `inherit`, `no-access`, `view`, or `edit`.
+        #[param("inherit, no-access, view, or edit")]
+        rule: String,
+    },
+    /// Answer what an agent may do of one kind of action in one app.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-set-agent-answer")]
+    SetAgentAnswer {
+        /// The agent, by its id.
+        #[param("The agent, by its id.")]
+        agent: String,
+        /// The person it works for, by their person id.
+        #[param("The person it works for, by their person id.")]
+        person: String,
+        /// The app, by its package id.
+        #[param("The app, by its package id.")]
+        app: String,
+        /// `read`, `change` or `outside`.
+        #[param("read, change or outside")]
+        kind: String,
+        /// `allow`, `ask`, `deny`, or empty to follow its admission again.
+        #[param("allow, ask, deny, or empty to follow its admission again.")]
+        answer: String,
+    },
+    /// Return an agent's answers in one app to its admission's.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-reset-agent-answers")]
+    ResetAgentAnswers {
+        /// The agent, by its id.
+        #[param("The agent, by its id.")]
+        agent: String,
+        /// The person it works for, by their person id.
+        #[param("The person it works for, by their person id.")]
+        person: String,
+        /// The app, by its package id.
+        #[param("The app, by its package id.")]
+        app: String,
+    },
 }
 
 /// The workspace's grants, as the session publishes them: its declared type.
@@ -304,9 +388,19 @@ impl Served {
             .unwrap_or_default();
         let mounts = self.mounts.revision();
         let outside = (self.outside)();
+        let view = self.view.clone();
         let mut paths = self.paths.borrow_mut();
-        self.handle
-            .read(|tree| reading_of(tree, person, &chosen, &outside, &mut paths, mounts))
+        self.handle.read(|tree| {
+            reading_of_view(
+                tree,
+                person,
+                &chosen,
+                &outside,
+                &mut paths,
+                mounts,
+                view.as_deref(),
+            )
+        })
     }
 
     /// The reading, read again when what it is made from moved since it was last read.
@@ -555,6 +649,190 @@ impl Served {
         Ok(Started::Done(tilo_actions::ActionOutput::default()))
     }
 
+    /// Create a workspace-defined role, or rename one, as the person at this desktop.
+    fn define_role(&self, role: &str, name: &str) -> Result<Started, ApiError> {
+        let name = name.trim().to_owned();
+        if name.is_empty() || name.len() > 64 {
+            return Err(ApiError::InvalidArguments(
+                "a role is called by 1 to 64 characters".to_owned(),
+            ));
+        }
+        let id = if role.trim().is_empty() {
+            uuid::Uuid::new_v4().simple().to_string()
+        } else {
+            role.trim().to_owned()
+        };
+        let answer = serde_json::json!({ "role": id });
+        self.change_in_front(
+            move |workspace, actor| {
+                workspace.policy.change_all_as_at(
+                    actor,
+                    vec![tilo_action_policy::Change::DefineRole {
+                        id: id.clone(),
+                        name: name.clone(),
+                    }],
+                    tilo_clock::unix_now(),
+                )
+            },
+            answer,
+        )
+    }
+
+    /// Give `person` the workspace-defined `role`, or take it back.
+    fn set_custom_role(
+        &self,
+        person: &str,
+        role: &str,
+        assigned: bool,
+    ) -> Result<Started, ApiError> {
+        let person = person.to_owned();
+        let role = role.to_owned();
+        let answer = serde_json::json!({ "person": person, "role": role });
+        self.change_in_front(
+            move |workspace, actor| {
+                workspace.policy.change_all_as_at(
+                    actor,
+                    vec![tilo_action_policy::Change::SetMemberCustomRole {
+                        person: person.clone(),
+                        role: role.clone(),
+                        assigned,
+                    }],
+                    tilo_clock::unix_now(),
+                )
+            },
+            answer,
+        )
+    }
+
+    /// Remove a workspace-defined role and its rules.
+    fn remove_custom_role(&self, role: &str) -> Result<Started, ApiError> {
+        let role = role.to_owned();
+        let answer = serde_json::json!({ "removed": role });
+        self.change_in_front(
+            move |workspace, actor| {
+                workspace.policy.change_all_as_at(
+                    actor,
+                    vec![tilo_action_policy::Change::RemoveRole { id: role.clone() }],
+                    tilo_clock::unix_now(),
+                )
+            },
+            answer,
+        )
+    }
+
+    /// Set who may read or change a document, its app's documents, or the workspace's.
+    fn set_document_access(
+        &self,
+        who: &str,
+        app: &str,
+        document: &str,
+        access: &str,
+    ) -> Result<Started, ApiError> {
+        if who.is_empty() || access.is_empty() {
+            return Err(ApiError::InvalidArguments(
+                "an access rule names who and what it allows".to_owned(),
+            ));
+        }
+        let (who, app, document, access) = (
+            who.to_owned(),
+            app.to_owned(),
+            document.to_owned(),
+            access.to_owned(),
+        );
+        let answer = serde_json::json!({ "who": who, "app": app, "document": document });
+        self.change_in_front(
+            move |workspace, actor| {
+                tilo_session_core::desktop::workspace_settings::set_document_access(
+                    workspace,
+                    actor,
+                    (&who, &app, &document),
+                    &access,
+                )
+            },
+            answer,
+        )
+    }
+
+    /// Answer what `agent` may do of `kind` in `app`, or (`answer` empty) follow its admission
+    /// there again.
+    fn set_agent_answer(
+        &self,
+        agent: &str,
+        person: &str,
+        app: &str,
+        kind: &str,
+        answer: &str,
+    ) -> Result<Started, ApiError> {
+        use tilo_action_policy::agent_answers::AnswerScope;
+        let Some(kind) =
+            tilo_session_core::desktop::workspace_settings::agent_access::kind_from_key(kind)
+        else {
+            return Err(ApiError::InvalidArguments(
+                "an answer is for reading, changes or outside effects".to_owned(),
+            ));
+        };
+        let answer = if answer.trim().is_empty() {
+            None
+        } else {
+            Some(
+                tilo_action_policy::Answer::parse(answer.trim()).ok_or_else(|| {
+                    ApiError::InvalidArguments("an answer is allow, ask or deny".to_owned())
+                })?,
+            )
+        };
+        let (agent, person, app) = (agent.to_owned(), person.to_owned(), app.to_owned());
+        let reply = serde_json::json!({
+            "agent": agent,
+            "person": person,
+            "app": app,
+            "answer": answer.map(|answer| answer.to_string()).unwrap_or_default(),
+        });
+        self.change_in_front(
+            move |workspace, writer| {
+                Ok(
+                    tilo_session_core::desktop::workspace_settings::agent_access::answers_set(
+                        workspace,
+                        (&agent, &person),
+                        writer,
+                        &[(AnswerScope::app(&app), kind, answer)],
+                    ),
+                )
+            },
+            reply,
+        )
+    }
+
+    /// Return an agent's answers in `app` to its admission's.
+    fn reset_agent_answers(
+        &self,
+        agent: &str,
+        person: &str,
+        app: &str,
+    ) -> Result<Started, ApiError> {
+        use tilo_action_policy::agent_answers::AnswerScope;
+        use tilo_session_core::desktop::workspace_settings::agent_access::KINDS;
+        let (agent, person, app) = (agent.to_owned(), person.to_owned(), app.to_owned());
+        let reply = serde_json::json!({ "agent": agent, "person": person, "app": app });
+        self.change_in_front(
+            move |workspace, writer| {
+                let scope = AnswerScope::app(&app);
+                let answers: Vec<_> = KINDS
+                    .iter()
+                    .map(|kind| (scope.clone(), *kind, None))
+                    .collect();
+                Ok(
+                    tilo_session_core::desktop::workspace_settings::agent_access::answers_set(
+                        workspace,
+                        (&agent, &person),
+                        writer,
+                        &answers,
+                    ),
+                )
+            },
+            reply,
+        )
+    }
+
     /// Apply `change` to the workspace in front, as the person at this desktop, and write what it
     /// changed through the workspace's governance: what a role change and a removal answer.
     fn change_in_front(
@@ -725,6 +1003,29 @@ impl Service for Served {
             AccessEffect::RemoveMember { person } => self.remove_member(&person),
             AccessEffect::NextDefault { resource } => self.next_default(&resource),
             AccessEffect::NextPersonalDefault { resource } => self.next_personal_default(&resource),
+            AccessEffect::DefineRole { role, name } => self.define_role(&role, &name),
+            AccessEffect::SetCustomRole {
+                person,
+                role,
+                assigned,
+            } => self.set_custom_role(&person, &role, assigned),
+            AccessEffect::RemoveCustomRole { role } => self.remove_custom_role(&role),
+            AccessEffect::SetDocumentAccess {
+                who,
+                app,
+                document,
+                rule,
+            } => self.set_document_access(&who, &app, &document, &rule),
+            AccessEffect::SetAgentAnswer {
+                agent,
+                person,
+                app,
+                kind,
+                answer,
+            } => self.set_agent_answer(&agent, &person, &app, &kind, &answer),
+            AccessEffect::ResetAgentAnswers { agent, person, app } => {
+                self.reset_agent_answers(&agent, &person, &app)
+            }
         }
     }
 }
@@ -757,6 +1058,7 @@ fn chosen_id(id: &str) -> Option<(String, String, String)> {
 /// The grants the workspaces of `tree` give, as the Permissions tab lists them, each with the app
 /// it is for and the file or folder its node is; the files chosen outside any workspace, in the
 /// same list; and each app's outside capabilities, as its page turns them off and on.
+#[cfg(test)]
 fn reading_of(
     tree: &tilo_desktop_model::Layout,
     person: &str,
@@ -764,6 +1066,20 @@ fn reading_of(
     outside: &[(String, Vec<String>)],
     paths: &mut Paths,
     mounts: u64,
+) -> Value {
+    reading_of_view(tree, person, chosen, outside, paths, mounts, None)
+}
+
+/// [`reading_of`], with what only a session holding the workspace's own view knows: the documents
+/// its apps publish and whether the workspace may be deleted here.
+fn reading_of_view(
+    tree: &tilo_desktop_model::Layout,
+    person: &str,
+    chosen: &[(AppKey, String, tilo_dialogs::chosen::Chosen)],
+    outside: &[(String, Vec<String>)],
+    paths: &mut Paths,
+    mounts: u64,
+    view: Option<&WorkspaceView>,
 ) -> Value {
     let apps = crate::workspace_settings::Directory::default();
     let now = tilo_clock::unix_now();
@@ -812,10 +1128,14 @@ fn reading_of(
         .collect();
     let governance = tree
         .active_workspace()
-        .map(|workspace| governance_of(tree, workspace, person, now));
+        .map(|workspace| governance_of(tree, workspace, person, now, view));
     let defaults = tree
         .active_workspace()
         .map(|workspace| defaults_of(workspace, person));
+    let documents = tree
+        .active_workspace()
+        .and_then(|workspace| documents_of(workspace, view));
+    let agent_answers = tree.active_workspace().map(agent_answers_of);
     serde_json::json!({
         "known": !tree.workspaces.is_empty(),
         "workspaces": workspaces,
@@ -823,6 +1143,8 @@ fn reading_of(
         "shares": shares,
         "governance": governance,
         "defaults": defaults,
+        "documents": documents,
+        "agent_answers": agent_answers,
     })
 }
 
@@ -833,6 +1155,7 @@ fn governance_of(
     workspace: &Workspace,
     person: &str,
     now: u64,
+    view: Option<&WorkspaceView>,
 ) -> Value {
     use tilo_action_policy::roles::governance;
     let names = tilo_session_core::desktop::people::PeopleNames::of(tree, person, None);
@@ -842,6 +1165,14 @@ fn governance_of(
     let can_remove = workspace
         .policy
         .may_change_at(person, governance::REMOVE_MEMBER, now);
+    let can_rename = workspace
+        .policy
+        .may_change_at(person, governance::RENAME, now);
+    let can_invite = workspace
+        .policy
+        .may_change_at(person, governance::ADD_MEMBER, now);
+    let sole_member = workspace.roster().len() <= 1;
+    let deletable = sole_member && view.is_some_and(|view| workspace_deletable(view, workspace));
     let people: Vec<Value> = workspace
         .policy
         .people()
@@ -850,6 +1181,12 @@ fn governance_of(
             let member = tilo_member_types::MemberId::person(user.clone());
             let owns = workspace.policy.is_owner(&user);
             let theirs = user == person;
+            let custom: Vec<String> = workspace
+                .policy
+                .assigned_roles
+                .get(&user)
+                .map(|roles| roles.iter().cloned().collect())
+                .unwrap_or_default();
             serde_json::json!({
                 "person": user,
                 "name": names.get(&member).unwrap_or_default(),
@@ -860,6 +1197,7 @@ fn governance_of(
                 "you": theirs,
                 "can_change": can_set_role && !theirs && !owns,
                 "can_remove": can_remove && !theirs && !owns,
+                "custom_roles": custom,
             })
         })
         .collect();
@@ -867,15 +1205,127 @@ fn governance_of(
         .iter()
         .map(|role| serde_json::json!({"id": role.key(), "name": role.name()}))
         .collect();
+    let custom_roles: Vec<Value> = workspace
+        .policy
+        .custom_roles
+        .iter()
+        .map(|(id, name)| serde_json::json!({"id": id, "name": name}))
+        .collect();
     serde_json::json!({
         "workspace": workspace.id().to_string(),
         "name": workspace.name,
         "you": person,
         "owner": workspace.policy.owner.clone().unwrap_or_default(),
         "can_govern": can_set_role,
+        "can_administer": workspace.may_administer(person),
+        "can_rename": can_rename,
+        "can_invite": can_invite,
         "roles": roles,
+        "custom_roles": custom_roles,
         "people": people,
+        "sole_member": sole_member,
+        "leavable": tree.workspaces.len() > 1 && !sole_member,
+        "deletable": deletable,
     })
+}
+
+/// Whether this session may delete `workspace` from here: the workspace's own view says, where it
+/// holds one.
+fn workspace_deletable(view: &WorkspaceView, workspace: &Workspace) -> bool {
+    view.not_deletable(workspace.id()).is_none()
+}
+
+/// The workspace's published documents and their access rules, when this session holds its view.
+fn documents_of(workspace: &Workspace, view: Option<&WorkspaceView>) -> Option<Value> {
+    let view = view?;
+    let mut documents = view.readable(workspace.id());
+    // The workspace's own records are no app's document to set rules for.
+    documents.retain(|(app, document)| collab_types::workspace_document(app, document).is_none());
+    let apps = crate::workspace_settings::Directory::default();
+    let scopes =
+        collab_types::document_access_scopes(&workspace.policy, &documents, apps.installed_apps());
+    let rules = collab_types::document_access_rules(&workspace.policy, &scopes);
+    let rows: Vec<Value> = scopes
+        .iter()
+        .map(|(app, document)| {
+            let access: Vec<Value> = rules
+                .iter()
+                .filter(|rule| &rule.app == app && &rule.document == document)
+                .map(|rule| {
+                    serde_json::json!({
+                        "recipient": rule.recipient,
+                        "access": rule.access,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "app": app,
+                "document": document,
+                "rules": access,
+            })
+        })
+        .collect();
+    Some(Value::Array(rows))
+}
+
+/// The answers the workspace keeps on each agent, app by app: what one of its people answered for
+/// it, where they answered anything.
+fn agent_answers_of(workspace: &Workspace) -> Value {
+    use tilo_action_policy::agent_answers::AnswerScope;
+    use tilo_session_core::desktop::workspace_settings::agent_access::{KINDS, answer_at};
+    let mut pairs: Vec<(String, String)> = workspace
+        .policy
+        .grants
+        .iter()
+        .filter_map(|grant| {
+            grant
+                .grantee
+                .as_agent()
+                .map(|(agent, person)| (agent.to_owned(), person.to_string()))
+        })
+        .collect();
+    pairs.sort();
+    pairs.dedup();
+    let mut rows = Vec::new();
+    for (agent, person) in pairs {
+        let mut apps: Vec<String> = workspace
+            .policy
+            .grants
+            .iter()
+            .filter(|grant| {
+                grant
+                    .grantee
+                    .as_agent()
+                    .is_some_and(|(named, _)| named == agent)
+            })
+            .filter_map(|grant| match AnswerScope::of_node(&grant.node)? {
+                AnswerScope::App { app }
+                | AnswerScope::Kind { app, .. }
+                | AnswerScope::Action { app, .. }
+                | AnswerScope::Resource { app, .. } => Some(app),
+                AnswerScope::Workspace => None,
+            })
+            .collect();
+        apps.sort();
+        apps.dedup();
+        for app in apps {
+            let scope = AnswerScope::app(&app);
+            let cells =
+                KINDS.map(|kind| answer_at(workspace, (&agent, &person), &[], &scope, kind));
+            if !cells.iter().any(|cell| cell.explicit) {
+                continue;
+            }
+            rows.push(serde_json::json!({
+                "agent": agent,
+                "person": person,
+                "app": app,
+                "read": cells[0].answer.to_string(),
+                "change": cells[1].answer.to_string(),
+                "outside": cells[2].answer.to_string(),
+            }));
+        }
+    }
+    Value::Array(rows)
 }
 
 /// Which app opens each kind of file or link in the workspace in front, for the workspace and for
@@ -1267,6 +1717,109 @@ mod tests {
         assert_eq!(people[1]["role"], serde_json::json!("editor"));
         assert_eq!(people[1]["can_change"], serde_json::json!(true));
         assert_eq!(people[1]["can_remove"], serde_json::json!(true));
+    }
+
+    /// The workspace's own roles are defined, given and removed as the person at this desktop,
+    /// and the reading says who holds them.
+    #[test]
+    fn a_role_of_the_workspaces_own_is_defined_given_and_removed() {
+        let mut tree = workspace_owned_by("ada");
+        tree.active = tree.workspaces[0].id();
+        tree.workspaces[0]
+            .policy
+            .members
+            .insert("cy".to_owned(), tilo_action_policy::Role::Viewer.into());
+        let handle = DesktopHandle::new(tree, 1);
+        let mut served = Served::new(
+            handle,
+            "ada".into(),
+            None,
+            None,
+            no_outside(),
+            MountMoves::default(),
+        );
+        let define = Map::from_iter([
+            ("role".to_owned(), serde_json::json!("")),
+            ("name".to_owned(), serde_json::json!("Curator")),
+        ]);
+        served
+            .invoke(RESOURCE, "define-role", &define)
+            .expect("the role is defined");
+        let read = served.read(RESOURCE).expect("the reading");
+        let roles = read["governance"]["custom_roles"]
+            .as_array()
+            .expect("the custom roles");
+        assert_eq!(roles.len(), 1);
+        assert_eq!(roles[0]["name"], serde_json::json!("Curator"));
+        let role = roles[0]["id"].as_str().expect("its id").to_owned();
+
+        let give = Map::from_iter([
+            ("person".to_owned(), serde_json::json!("cy")),
+            ("role".to_owned(), serde_json::json!(role)),
+            ("assigned".to_owned(), serde_json::json!(true)),
+        ]);
+        served
+            .invoke(RESOURCE, "set-custom-role", &give)
+            .expect("the role is given");
+        let read = served.read(RESOURCE).expect("the reading");
+        let cy = read["governance"]["people"]
+            .as_array()
+            .expect("the people")
+            .iter()
+            .find(|person| person["person"] == serde_json::json!("cy"))
+            .cloned()
+            .expect("cy");
+        assert_eq!(cy["custom_roles"], serde_json::json!([role]));
+
+        let remove = Map::from_iter([("role".to_owned(), serde_json::json!(role))]);
+        served
+            .invoke(RESOURCE, "remove-custom-role", &remove)
+            .expect("the role is removed");
+        let read = served.read(RESOURCE).expect("the reading");
+        assert_eq!(read["governance"]["custom_roles"], serde_json::json!([]));
+    }
+
+    /// An agent's answers are the workspace's grants on it: setting one shows in the reading, and
+    /// taking it back follows the admission again.
+    #[test]
+    fn an_agents_answers_are_set_and_taken_back_through_the_workspace() {
+        let mut tree = workspace_owned_by("ada");
+        tree.active = tree.workspaces[0].id();
+        let handle = DesktopHandle::new(tree, 1);
+        let mut served = Served::new(
+            handle,
+            "ada".into(),
+            None,
+            None,
+            no_outside(),
+            MountMoves::default(),
+        );
+        let answer = Map::from_iter([
+            ("agent".to_owned(), serde_json::json!("a1")),
+            ("person".to_owned(), serde_json::json!("ada")),
+            ("app".to_owned(), serde_json::json!("so.tilo.mail")),
+            ("kind".to_owned(), serde_json::json!("read")),
+            ("answer".to_owned(), serde_json::json!("deny")),
+        ]);
+        served
+            .invoke(RESOURCE, "set-agent-answer", &answer)
+            .expect("the answer is given");
+        let read = served.read(RESOURCE).expect("the reading");
+        let rows = read["agent_answers"].as_array().expect("the answers");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["app"], serde_json::json!("so.tilo.mail"));
+        assert_eq!(rows[0]["read"], serde_json::json!("deny"));
+
+        let reset = Map::from_iter([
+            ("agent".to_owned(), serde_json::json!("a1")),
+            ("person".to_owned(), serde_json::json!("ada")),
+            ("app".to_owned(), serde_json::json!("so.tilo.mail")),
+        ]);
+        served
+            .invoke(RESOURCE, "reset-agent-answers", &reset)
+            .expect("the answers go back");
+        let read = served.read(RESOURCE).expect("the reading");
+        assert_eq!(read["agent_answers"], serde_json::json!([]));
     }
 
     /// A role change and a removal are the workspace's own: the reading shows the change, and a

@@ -186,22 +186,21 @@ fn a_vpn_profile_says_where_it_stands_and_what_went_wrong() {
             "{words} shows in the VPN section: {shown:?}"
         );
     }
+    // A tunnel at rest offers its switch with the state it is in; a failed one keeps the words
+    // of what went wrong.
     assert!(
-        shown.iter().any(|text| text.starts_with("Connected")),
-        "the connected profile says so: {shown:?}"
+        view.tree().of_kind("ui.Button").into_iter().any(|node| {
+            node.props.get("label") == Some(&Value::text("On"))
+                && node.props.get("toggled") == Some(&Value::Bool(true))
+        }),
+        "the connected profile's switch is on: {shown:?}"
     );
     assert!(
-        shown.iter().any(|text| text.starts_with("Down")),
-        "the profile that is down says so: {shown:?}"
-    );
-    assert!(
-        shown.iter().any(|text| text == "Connected · home.example"),
+        shown.iter().any(|text| text == "home.example"),
         "the row names the server without its port: {shown:?}"
     );
     assert!(
-        !shown
-            .iter()
-            .any(|text| text == "Connected · home.example:51820"),
+        !shown.iter().any(|text| text == "home.example:51820"),
         "the port is not in the row: {shown:?}"
     );
 

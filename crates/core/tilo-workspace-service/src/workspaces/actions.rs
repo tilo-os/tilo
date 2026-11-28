@@ -5112,6 +5112,10 @@ mod surface_tests {
 
     /// The access reading's actions, fields and types, in the words the workspace's
     /// Permissions tab lists them.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one description of the access reading's actions, fields and types"
+    )]
     fn access_reading(resource: &mut Value) {
         // The two actions the access view offers: take a grant or a device-record choice
         // back, and turn one of an app's outside capabilities off or on. The session that
@@ -5164,6 +5168,60 @@ mod surface_tests {
                     { "name": "resource", "required": true, "schema": { "type": "string" } },
                 ],
             },
+            {
+                "id": "define-role",
+                "kind": "outside",
+                "params": [
+                    { "name": "role", "required": true, "schema": { "type": "string" } },
+                    { "name": "name", "required": true, "schema": { "type": "string" } },
+                ],
+            },
+            {
+                "id": "set-custom-role",
+                "kind": "outside",
+                "params": [
+                    { "name": "person", "required": true, "schema": { "type": "string" } },
+                    { "name": "role", "required": true, "schema": { "type": "string" } },
+                    { "name": "assigned", "required": true, "schema": { "type": "boolean" } },
+                ],
+            },
+            {
+                "id": "remove-custom-role",
+                "kind": "outside",
+                "params": [
+                    { "name": "role", "required": true, "schema": { "type": "string" } },
+                ],
+            },
+            {
+                "id": "set-document-access",
+                "kind": "outside",
+                "params": [
+                    { "name": "who", "required": true, "schema": { "type": "string" } },
+                    { "name": "app", "required": true, "schema": { "type": "string" } },
+                    { "name": "document", "required": true, "schema": { "type": "string" } },
+                    { "name": "rule", "required": true, "schema": { "type": "string" } },
+                ],
+            },
+            {
+                "id": "set-agent-answer",
+                "kind": "outside",
+                "params": [
+                    { "name": "agent", "required": true, "schema": { "type": "string" } },
+                    { "name": "person", "required": true, "schema": { "type": "string" } },
+                    { "name": "app", "required": true, "schema": { "type": "string" } },
+                    { "name": "kind", "required": true, "schema": { "type": "string" } },
+                    { "name": "answer", "required": true, "schema": { "type": "string" } },
+                ],
+            },
+            {
+                "id": "reset-agent-answers",
+                "kind": "outside",
+                "params": [
+                    { "name": "agent", "required": true, "schema": { "type": "string" } },
+                    { "name": "person", "required": true, "schema": { "type": "string" } },
+                    { "name": "app", "required": true, "schema": { "type": "string" } },
+                ],
+            },
         ]);
         resource["fields"] = json!([
             { "path": "known", "type": "bool", "readonly": true },
@@ -5190,6 +5248,16 @@ mod surface_tests {
             {
                 "path": "defaults",
                 "type": { "option": { "list": { "named": "DefaultApp" } } },
+                "readonly": true,
+            },
+            {
+                "path": "documents",
+                "type": { "option": { "list": { "named": "DocumentAccess" } } },
+                "readonly": true,
+            },
+            {
+                "path": "agent_answers",
+                "type": { "list": { "named": "AgentAnswer" } },
                 "readonly": true,
             },
         ]);
@@ -5301,8 +5369,15 @@ mod surface_tests {
                     { "name": "you", "type": "text", "title": "The person reading it, by their person id." },
                     { "name": "owner", "type": "text", "title": "The owner's person id, whose role is a fact of the workspace." },
                     { "name": "can_govern", "type": "bool", "title": "Whether the person reading it changes its roles." },
+                    { "name": "can_administer", "type": "bool", "title": "Whether the person reading it administers it: its roles, rules and grants." },
+                    { "name": "can_rename", "type": "bool", "title": "Whether the person reading it renames it." },
+                    { "name": "can_invite", "type": "bool", "title": "Whether the person reading it invites people." },
                     { "name": "roles", "type": { "list": { "named": "RoleChoice" } }, "title": "The roles a member may be given, least to most." },
+                    { "name": "custom_roles", "type": { "list": { "named": "CustomRole" } }, "title": "The roles this workspace defines for itself." },
                     { "name": "people", "type": { "list": { "named": "Person" } }, "title": "Everyone in the workspace, owner first." },
+                    { "name": "sole_member", "type": "bool", "title": "Whether the person reading it is the only one in the workspace." },
+                    { "name": "leavable", "type": "bool", "title": "Whether it may be left here: there is another workspace to go to and someone to stay for." },
+                    { "name": "deletable", "type": "bool", "title": "Whether it may be deleted from here: it is the person's own, alone, and on no other device." },
                 ],
             },
             {
@@ -5326,6 +5401,7 @@ mod surface_tests {
                     { "name": "you", "type": "bool", "title": "Whether they are the person reading it." },
                     { "name": "can_change", "type": "bool", "title": "Whether the person reading it may change their role." },
                     { "name": "can_remove", "type": "bool", "title": "Whether the person reading it may remove them." },
+                    { "name": "custom_roles", "type": { "list": "text" }, "title": "The workspace-defined roles they hold, by key." },
                 ],
             },
             {
@@ -5336,6 +5412,43 @@ mod surface_tests {
                     { "name": "label", "type": "text", "title": "The kind, in the person's words." },
                     { "name": "workspace", "type": "text", "title": "The app the workspace chose, or that it follows each person's own." },
                     { "name": "yours", "type": "text", "title": "The app the person chose, or that they follow the workspace." },
+                ],
+            },
+            {
+                "name": "CustomRole",
+                "doc": "One role the workspace defines for itself.",
+                "fields": [
+                    { "name": "id", "type": "text", "title": "Its stable key." },
+                    { "name": "name", "type": "text", "title": "What it is called." },
+                ],
+            },
+            {
+                "name": "DocumentAccess",
+                "doc": "One published document, its app's documents, or the workspace's, and who may read or change it.",
+                "fields": [
+                    { "name": "app", "type": "text", "title": "The app that publishes the document; empty for the workspace's own default." },
+                    { "name": "document", "type": "text", "title": "The document key; empty for every document of the app." },
+                    { "name": "rules", "type": { "list": { "named": "AccessRule" } }, "title": "The rules set for it, each a recipient and what it allows." },
+                ],
+            },
+            {
+                "name": "AccessRule",
+                "doc": "One access rule for a document.",
+                "fields": [
+                    { "name": "recipient", "type": "text", "title": "everyone, role:<key>, or member:<person id>." },
+                    { "name": "access", "type": "text", "title": "What it allows: read, change, or nothing." },
+                ],
+            },
+            {
+                "name": "AgentAnswer",
+                "doc": "The answers the workspace keeps on an agent, app by app.",
+                "fields": [
+                    { "name": "agent", "type": "text", "title": "The agent, by its id." },
+                    { "name": "person", "type": "text", "title": "The person it works for, by their person id." },
+                    { "name": "app", "type": "text", "title": "The app its answers are for." },
+                    { "name": "read", "type": "text", "title": "What it may do of reading there: allow, ask or deny." },
+                    { "name": "change", "type": "text", "title": "What it may do of changes there." },
+                    { "name": "outside", "type": "text", "title": "What it may do of outside effects there." },
                 ],
             },
         ])

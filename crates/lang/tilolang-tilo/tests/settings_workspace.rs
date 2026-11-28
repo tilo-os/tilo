@@ -56,6 +56,13 @@ const ACCESS: &str = r#"{
     "you": "ada",
     "owner": "bo",
     "can_govern": true,
+    "can_administer": true,
+    "can_rename": true,
+    "can_invite": true,
+    "sole_member": false,
+    "leavable": true,
+    "deletable": false,
+    "custom_roles": [{"id": "planner", "name": "Planner"}],
     "roles": [
       {"id": "viewer", "name": "Viewer"},
       {"id": "commenter", "name": "Commenter"},
@@ -71,11 +78,19 @@ const ACCESS: &str = r#"{
        "can_change": false, "can_remove": false},
       {"person": "cy", "name": "Cy", "role": "viewer", "role_name": "Viewer",
        "owner": false, "administrator": false, "you": false,
-       "can_change": true, "can_remove": true}
+       "can_change": true, "can_remove": true, "custom_roles": ["planner"]}
     ]
   },
   "defaults": [
     {"resource": "ext:pdf", "label": "PDF", "workspace": "Tilo Viewer", "yours": "Tilo Viewer"}
+  ],
+  "documents": [
+    {"app": "so.tilo.notes", "document": "board",
+     "rules": [{"recipient": "everyone", "access": "view"}]}
+  ],
+  "agent_answers": [
+    {"agent": "a1", "person": "ada", "app": "so.tilo.mail",
+     "read": "allow", "change": "ask", "outside": "deny"}
   ]
 }"#;
 
@@ -196,7 +211,7 @@ fn permissions_and_default_apps_change_through_the_workspaces_verbs() {
     let sent = Sent::new();
     host.runtime().set_invoker(sent.clone());
     let shown = texts(&view);
-    for words in ["Permissions", "Given by Bo", "Files"] {
+    for words in ["Permissions", "given by Bo", "Files"] {
         assert!(
             shown.iter().any(|text| text.contains(words)),
             "{words} shows under Permissions: {shown:?}"
@@ -234,5 +249,328 @@ fn permissions_and_default_apps_change_through_the_workspaces_verbs() {
             "tilo.workspace".to_owned(),
             "next-personal-default".to_owned()
         )
+    );
+}
+
+/// The workspace itself: its name is renamed through the session, leaving is the session's own,
+/// and deleting is offered only where the workspace is the person's own and on no other device.
+#[test]
+fn the_workspace_is_renamed_left_and_deleted_through_the_session() {
+    let (host, view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    let rename_field = view
+        .tree()
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("Harbour")))
+        .expect("the name field")
+        .key
+        .clone();
+    view.edit(&rename_field, &Value::text("Harbour Lights"))
+        .expect("the name is typed");
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Rename"),
+    )
+    .expect("the workspace is renamed");
+    let asked = sent.last_args_on("so.tilo.session", "rename");
+    for (named, value) in [
+        ("workspace", Value::Opt(Some(Box::new(Value::text("ws-1"))))),
+        ("name", Value::text("Harbour Lights")),
+    ] {
+        assert_eq!(
+            asked
+                .iter()
+                .find(|(asked, _)| asked == named)
+                .map(|(_, value)| value.clone()),
+            Some(value),
+            "the rename names {named}: {asked:?}"
+        );
+    }
+
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Leave this workspace"),
+    )
+    .expect("the workspace is left");
+    assert_eq!(
+        sent.called(),
+        ("so.tilo.session".to_owned(), "leave-workspace".to_owned())
+    );
+    assert!(
+        view.tree()
+            .of_kind("ui.Button")
+            .into_iter()
+            .all(|node| node.props.get("label")
+                != Some(&Value::text("Delete it, with everything in it"))),
+        "a workspace on another device is not deleted from here"
+    );
+
+    // One that is the person's own and on no other device may be deleted, asked first.
+    let mut alone: serde_json::Value = serde_json::from_str(ACCESS).expect("the reading reads");
+    alone["governance"]["deletable"] = serde_json::json!(true);
+    alone["governance"]["sole_member"] = serde_json::json!(true);
+    crate::fixtures::set_reading(&host, "workspace/access", &alone);
+    let mut view = view;
+    view.poll_patches().expect("the page draws the change");
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Delete it, with everything in it"),
+    )
+    .expect("the question opens");
+    view.poll_patches().expect("the question draws");
+    let dialog = view
+        .tree()
+        .of_kind("ui.ModalDialog")
+        .into_iter()
+        .find(|node| node.props.get("open") == Some(&Value::Bool(true)))
+        .expect("the delete question")
+        .key
+        .clone();
+    view.fire_answering(&host, &me(), &dialog, "act_primary")
+        .expect("the workspace is deleted");
+    let asked = sent.last_args_on("so.tilo.session", "delete-workspace");
+    assert_eq!(
+        asked
+            .iter()
+            .find(|(named, _)| named == "workspace")
+            .map(|(_, value)| value.clone()),
+        Some(Value::Opt(Some(Box::new(Value::text("ws-1")))))
+    );
+}
+
+/// A role the workspace defines for itself is created, given to a person and removed through the
+/// workspace's own verbs.
+#[test]
+fn a_role_of_the_workspaces_own_is_created_given_and_removed() {
+    let (host, view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    let name = view
+        .tree()
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .find(|node| {
+            node.props.get("placeholder") == Some(&Value::text("A name for a role of your own"))
+        })
+        .expect("the new role's name")
+        .key
+        .clone();
+    view.edit(&name, &Value::text("Curator"))
+        .expect("the name is typed");
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Create the role"),
+    )
+    .expect("the role is created");
+    let asked = sent.last_args_on("tilo.workspace", "define-role");
+    assert_eq!(
+        asked
+            .iter()
+            .find(|(named, _)| named == "name")
+            .map(|(_, value)| value.clone()),
+        Some(Value::text("Curator"))
+    );
+
+    // Giving the role, from the person's row: the menu names what it does.
+    let give = crate::fixtures::labelled(view.tree(), "ui.MenuItem", "Take Planner back");
+    view.fire_answering(&host, &me(), &give, "choose")
+        .expect("the role is taken back");
+    let asked = sent.last_args_on("tilo.workspace", "set-custom-role");
+    for (named, value) in [
+        ("person", Value::text("cy")),
+        ("role", Value::text("planner")),
+        ("assigned", Value::Bool(false)),
+    ] {
+        assert_eq!(
+            asked
+                .iter()
+                .find(|(asked, _)| asked == named)
+                .map(|(_, value)| value.clone()),
+            Some(value),
+            "the role change names {named}: {asked:?}"
+        );
+    }
+
+    let remove = crate::fixtures::labelled(view.tree(), "ui.Button", "Remove");
+    view.press_answering(&host, &me(), &remove)
+        .expect("the role is removed");
+    assert_eq!(
+        sent.called(),
+        ("tilo.workspace".to_owned(), "remove-custom-role".to_owned())
+    );
+}
+
+/// A document's rule is set through the workspace's own verb, and an agent's answers are given
+/// and taken back through it.
+#[test]
+fn document_rules_and_agent_answers_are_the_workspaces_verbs() {
+    let (host, view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    let shown = texts(&view);
+    for words in [
+        "Who may read documents",
+        "so.tilo.notes: board",
+        "What agents may do",
+    ] {
+        assert!(
+            shown.iter().any(|text| text.contains(words)),
+            "{words} shows on the page: {shown:?}"
+        );
+    }
+
+    let may_read = crate::fixtures::labelled(view.tree(), "ui.MenuItem", "Everyone may read it");
+    view.fire_answering(&host, &me(), &may_read, "choose")
+        .expect("the document's rule is set");
+    let asked = sent.last_args_on("tilo.workspace", "set-document-access");
+    for (named, value) in [
+        ("who", Value::text("everyone")),
+        ("app", Value::text("so.tilo.notes")),
+        ("document", Value::text("board")),
+        ("rule", Value::text("view")),
+    ] {
+        assert_eq!(
+            asked
+                .iter()
+                .find(|(asked, _)| asked == named)
+                .map(|(_, value)| value.clone()),
+            Some(value),
+            "the rule names {named}: {asked:?}"
+        );
+    }
+
+    let allow = crate::fixtures::labelled(view.tree(), "ui.MenuItem", "Allow");
+    view.fire_answering(&host, &me(), &allow, "choose")
+        .expect("the agent's answer is given");
+    let asked = sent.last_args_on("tilo.workspace", "set-agent-answer");
+    for (named, value) in [
+        ("agent", Value::text("a1")),
+        ("person", Value::text("ada")),
+        ("app", Value::text("so.tilo.mail")),
+        ("answer", Value::text("allow")),
+    ] {
+        assert_eq!(
+            asked
+                .iter()
+                .find(|(asked, _)| asked == named)
+                .map(|(_, value)| value.clone()),
+            Some(value),
+            "the answer names {named}: {asked:?}"
+        );
+    }
+
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Follow its admission"),
+    )
+    .expect("the answers are taken back");
+    assert_eq!(
+        sent.called(),
+        (
+            "tilo.workspace".to_owned(),
+            "reset-agent-answers".to_owned()
+        )
+    );
+}
+
+/// Agents are added, paused and taken out through the workspace's own record of them, and a
+/// spend limit is set through it.
+#[test]
+fn agents_are_added_managed_and_limited_from_the_page() {
+    let (host, view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    let name = view
+        .tree()
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("A name for a new agent")))
+        .expect("the new agent's name")
+        .key
+        .clone();
+    view.edit(&name, &Value::text("Reader"))
+        .expect("the name is typed");
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Add an agent"),
+    )
+    .expect("the agent is added");
+    let asked = sent.last_args_on("tilo.workspace", "create-agent");
+    assert_eq!(
+        asked
+            .iter()
+            .find(|(named, _)| named == "name")
+            .map(|(_, value)| value.clone()),
+        Some(Value::text("Reader"))
+    );
+
+    let pause = crate::fixtures::labelled(view.tree(), "ui.MenuItem", "Pause it");
+    view.fire_answering(&host, &me(), &pause, "choose")
+        .expect("the agent is paused");
+    assert_eq!(
+        sent.called(),
+        ("tilo.workspace".to_owned(), "pause-agent".to_owned())
+    );
+    let retire =
+        crate::fixtures::labelled(view.tree(), "ui.MenuItem", "Take it out of the workspace");
+    view.fire_answering(&host, &me(), &retire, "choose")
+        .expect("the agent is retired");
+    assert_eq!(
+        sent.called(),
+        ("tilo.workspace".to_owned(), "retire-agent".to_owned())
+    );
+
+    let agent = view
+        .tree()
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .find(|node| {
+            node.props.get("placeholder") == Some(&Value::text("The agent, as the list names it"))
+        })
+        .expect("the agent field")
+        .key
+        .clone();
+    view.edit(&agent, &Value::text("a1"))
+        .expect("the agent is named");
+    let dollars = view
+        .tree()
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .find(|node| {
+            node.props.get("placeholder") == Some(&Value::text("Dollars a day; empty for none"))
+        })
+        .expect("the dollars field")
+        .key
+        .clone();
+    view.edit(&dollars, &Value::text("5"))
+        .expect("the limit is typed");
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Set its limit"),
+    )
+    .expect("the limit is set");
+    let asked = sent.last_args_on("tilo.workspace", "set-agent-spend-limit");
+    assert_eq!(
+        asked
+            .iter()
+            .find(|(named, _)| named == "agent")
+            .map(|(_, value)| value.clone()),
+        Some(Value::text("a1"))
+    );
+    assert_eq!(
+        asked
+            .iter()
+            .find(|(named, _)| named == "limit_micros")
+            .map(|(_, value)| value.clone()),
+        Some(Value::Opt(Some(Box::new(Value::Int(5_000_000)))))
     );
 }

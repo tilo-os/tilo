@@ -4,8 +4,68 @@
 /// choice is that resource's own verb: a change here is the change an agent, a script and another
 /// device make, decided by the workspace's rules whatever this page offered.
 view workspace_pane() {
+    state name: Text = ""
+    state new_role: Text = ""
+    state new_agent: Text = ""
+    state limit_agent: Text = ""
+    state limit_dollars: Text = ""
+    state confirming_delete: Bool = false
     let access = workspace.access
     if let gov = access.governance {
+        ui.Section("This workspace") {
+            if gov.can_rename {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.TextInput(bind: name, placeholder: gov.name, fill)
+                    ui.Button("Rename", size: .small) {
+                        on press: session.rename(workspace: gov.workspace, name: name.trim())
+                    }
+                }
+            } else {
+                ui.PropertyList {
+                    ui.Property("Name", gov.name)
+                }
+            }
+            ui.PropertyList {
+                ui.Property(
+                    "Its own",
+                    if gov.sole_member {
+                        "Only you are in it"
+                    } else { "Shared with the people below" },
+                )
+                ui.Property("Its agents", "{access.agent_answers.len()} answered")
+            }
+            row(gap: .related, align: .center, wrap: true) {
+                if gov.leavable {
+                    ui.Button("Leave this workspace", icon: .log_out) {
+                        on press: session.leave_workspace()
+                    }
+                }
+                if gov.deletable {
+                    ui.Button(
+                        "Delete it, with everything in it",
+                        icon: .trash,
+                        role: .destructive,
+                    ) {
+                        on press: set(confirming_delete, true)
+                    }
+                }
+            }
+            ui.ModalDialog(
+                title: "Delete {gov.name}?",
+                secondary: "Keep it",
+                primary: "Delete it everywhere",
+                destructive: true,
+                open: confirming_delete,
+            ) {
+                on act_primary: session.delete_workspace(workspace: gov.workspace)
+                on act_secondary: set(confirming_delete, false)
+                on dismiss: set(confirming_delete, false)
+                ui.Text(
+                    "It is yours alone and on this device only, so deleting it here deletes it everywhere. What it holds goes with it.",
+                    role: .caption,
+                )
+            }
+        }
         ui.Section("People") {
             ui.Text(
                 if gov.can_govern {
@@ -48,6 +108,27 @@ view workspace_pane() {
                             } else if not person.owner {
                                 ui.Chip(person.role_name, tone: .neutral)
                             }
+                            if person.can_change and not gov.custom_roles.is_empty() {
+                                ui.MenuButton(
+                                    "Roles of the workspace's own for {person_name(person)}",
+                                    icon: .shield,
+                                    icon_only: true,
+                                ) {
+                                    for role in gov.custom_roles {
+                                        ui.MenuItem(
+                                            if person.custom_roles.contains(role.id) {
+                                                "Take {role.name} back"
+                                            } else { "Give {role.name}" },
+                                        ) {
+                                            on choose: workspace.access.set_custom_role(
+                                                person: person.person,
+                                                role: role.id,
+                                                assigned: not person.custom_roles.contains(role.id),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             if person.can_remove {
                                 ui.Button(
                                     "Remove {person_name(person)}",
@@ -60,6 +141,39 @@ view workspace_pane() {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+        ui.Section("Roles of the workspace's own") {
+            ui.Text(
+                "Roles this workspace defines for itself, each with its own rules: give one to a person from their row.",
+                role: .caption,
+                secondary: true,
+            )
+            if gov.custom_roles.is_empty() {
+                ui.Text("No role of your own yet.", role: .caption)
+            }
+            for role in gov.custom_roles {
+                ui.ListRow(role.name, secondary: role.id, icon: .shield) {
+                    trailing: {
+                        ui.Button(
+                            "Remove",
+                            icon: .trash,
+                            icon_only: true,
+                            role: .destructive,
+                            size: .small,
+                        ) {
+                            on press: workspace.access.remove_custom_role(role: role.id)
+                        }
+                    }
+                }
+            }
+            if gov.can_administer {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.TextInput(bind: new_role, placeholder: "A name for a role of your own", fill)
+                    ui.Button("Create the role", icon: .plus, size: .small) {
+                        on press: workspace.access.define_role(role: "", name: new_role)
                     }
                 }
             }
@@ -81,11 +195,65 @@ view workspace_pane() {
             for agent in roster.agents.sort_by(a -> a.created_at) {
                 ui.ListRow(agent.name, secondary: agent_words(agent), icon: .bot) {
                     trailing: {
-                        ui.Chip(
-                            agent_state_words(agent.state),
-                            tone: if agent.state == .active { .success } else { .neutral },
-                        )
+                        row(gap: .tight, align: .center, wrap: true) {
+                            ui.Chip(
+                                agent_state_words(agent.state),
+                                tone: if agent.state == .active { .success } else { .neutral },
+                            )
+                            ui.MenuButton("Manage {agent.name}", icon: .ellipsis) {
+                                if agent.state == .paused {
+                                    ui.MenuItem("Let it work again") {
+                                        on choose: workspace.resume_agent(
+                                            workspace.agents,
+                                            agent: agent.id,
+                                        )
+                                    }
+                                } else {
+                                    ui.MenuItem("Pause it") {
+                                        on choose: workspace.pause_agent(
+                                            workspace.agents,
+                                            agent: agent.id,
+                                        )
+                                    }
+                                }
+                                ui.MenuItem(
+                                    "Take it out of the workspace",
+                                    destructive: true,
+                                    icon: .trash,
+                                ) {
+                                    on choose: workspace.retire_agent(
+                                        workspace.agents,
+                                        agent: agent.id,
+                                    )
+                                }
+                            }
+                        }
                     }
+                }
+            }
+            row(gap: .related, align: .center, wrap: true) {
+                ui.TextInput(bind: new_agent, placeholder: "A name for a new agent", fill)
+                ui.Button("Add an agent", icon: .plus, role: .primary, size: .small) {
+                    on press: workspace.create_agent(workspace.agents, name: new_agent)
+                }
+            }
+            row(gap: .related, align: .center, wrap: true) {
+                ui.TextInput(
+                    bind: limit_agent,
+                    placeholder: "The agent, as the list names it",
+                    fill,
+                )
+                ui.TextInput(bind: limit_dollars, placeholder: "Dollars a day; empty for none")
+                ui.Button("Set its limit", size: .small) {
+                    on press: workspace.set_agent_spend_limit(
+                        workspace.agents,
+                        agent: limit_agent,
+                        limit_micros: if limit_dollars == "" {
+                            .none
+                        } else {
+                            .some((limit_dollars.to_int() ?? 0) * 1000000)
+                        },
+                    )
                 }
             }
             ui.Text(
@@ -93,6 +261,37 @@ view workspace_pane() {
                 role: .caption,
                 secondary: true,
             )
+        }
+    }
+    if not access.agent_answers.is_empty() {
+        ui.Section("What agents may do") {
+            ui.Text(
+                "What one of the workspace's people answered for an agent, app by app. An answer follows the agent's admission until one is given here; taking them back follows it again.",
+                role: .caption,
+                secondary: true,
+            )
+            for answer in access.agent_answers {
+                ui.ListRow(
+                    "{agent_name(answer.agent)} in {answer.app}",
+                    secondary: "Read: {answer_said(answer.read)} · Change: {answer_said(answer.change)} · Outside: {answer_said(answer.outside)}",
+                    icon: .bot,
+                ) {
+                    trailing: {
+                        row(gap: .tight, align: .center, wrap: true) {
+                            answer_menu(answer, "Read", "read")
+                            answer_menu(answer, "Change", "change")
+                            answer_menu(answer, "Outside", "outside")
+                            ui.Button("Follow its admission", icon: .undo_2, size: .small) {
+                                on press: workspace.access.reset_agent_answers(
+                                    agent: answer.agent,
+                                    person: answer.person,
+                                    app: answer.app,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     ui.Section("Permissions") {
@@ -116,6 +315,65 @@ view workspace_pane() {
                         if grant.can_revoke {
                             ui.Button("Take it back", icon: .x, role: .destructive, size: .small) {
                                 on press: workspace.access.revoke(id: grant.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let documents = access.documents {
+        ui.Section("Who may read documents") {
+            ui.Text(
+                "Each published document, its app's documents and the workspace's own, with who may read or change it. Changing one belongs to whoever administers the workspace.",
+                role: .caption,
+                secondary: true,
+            )
+            if documents.is_empty() {
+                ui.Text("No document is published here to set a rule for.", role: .caption)
+            }
+            for entry in documents {
+                ui.ListRow(
+                    document_name(entry),
+                    secondary: if entry.rules.is_empty() {
+                        "Its app's rule decides"
+                    } else { "{entry.rules.len()} rules of its own" },
+                    icon: .file_text,
+                ) {
+                    trailing: {
+                        row(gap: .tight, align: .center, wrap: true) {
+                            for rule in entry.rules {
+                                ui.Chip("{rule.recipient}: {rule.access}", tone: .neutral)
+                            }
+                            if let gov = access.governance {
+                                if gov.can_administer {
+                                    ui.MenuButton("Who may read it", icon: .shield) {
+                                        document_choices(entry, "everyone", "view")
+                                        for role in gov.custom_roles {
+                                            document_choices(entry, "role:" + role.id, "view")
+                                        }
+                                        for person in gov.people {
+                                            document_choices(
+                                                entry,
+                                                "member:" + person.person,
+                                                "view",
+                                            )
+                                        }
+                                    }
+                                    ui.MenuButton("Who may change it", icon: .pencil) {
+                                        document_choices(entry, "everyone", "edit")
+                                        for role in gov.custom_roles {
+                                            document_choices(entry, "role:" + role.id, "edit")
+                                        }
+                                        for person in gov.people {
+                                            document_choices(
+                                                entry,
+                                                "member:" + person.person,
+                                                "edit",
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -193,4 +451,91 @@ fn permissions_of(access: workspace.Access) -> List<workspace.AccessEntry> {
     access.workspaces
         .filter(w -> workspace_id == "" or w.id == workspace_id)
         .flat_map(w -> w.grants)
+}
+
+/// One choice in a document's rule menus: who is given it, and what.
+view document_choices(entry: workspace.DocumentAccess, who: Text, allowed: Text) {
+    ui.MenuItem("{who_text(who)} may {access_rule_words(allowed)}") {
+        on choose: workspace.access.set_document_access(
+            who: who,
+            app: entry.app,
+            document: entry.document,
+            rule: allowed,
+        )
+    }
+}
+
+/// Who a rule names, in the person's words.
+fn who_text(who: Text) -> Text {
+    if who == "everyone" {
+        "Everyone"
+    } else if who.starts_with("role:") {
+        who.slice(5, who.len())
+    } else if who.starts_with("member:") { short_id(who.slice(7, who.len())) } else { who }
+}
+
+/// What access a rule gives, in the person's words.
+fn access_rule_words(access: Text) -> Text {
+    if access == "edit" {
+        "change it"
+    } else if access == "view" { "read it" } else { "not read it" }
+}
+
+/// A document's name: its app's and its key, or the workspace's own documents.
+fn document_name(entry: workspace.DocumentAccess) -> Text {
+    if entry.app == "" {
+        "The workspace's own documents"
+    } else if entry.document == "" {
+        "Every document of {entry.app}"
+    } else { "{entry.app}: {entry.document}" }
+}
+
+/// An agent's answer, in the person's words.
+fn answer_said(answer: Text) -> Text {
+    if answer == "allow" {
+        "Allowed"
+    } else if answer == "ask" {
+        "Ask first"
+    } else if answer == "deny" { "Not allowed" } else { "Its admission's" }
+}
+
+/// One menu of answers for an agent in an app.
+view answer_menu(answer: workspace.AgentAnswer, what: Text, kind: Text) {
+    ui.MenuButton(what, icon: .ellipsis) {
+        ui.MenuItem("Allow") {
+            on choose: workspace.access.set_agent_answer(
+                agent: answer.agent,
+                person: answer.person,
+                app: answer.app,
+                kind: kind,
+                answer: "allow",
+            )
+        }
+        ui.MenuItem("Ask first") {
+            on choose: workspace.access.set_agent_answer(
+                agent: answer.agent,
+                person: answer.person,
+                app: answer.app,
+                kind: kind,
+                answer: "ask",
+            )
+        }
+        ui.MenuItem("Not allowed") {
+            on choose: workspace.access.set_agent_answer(
+                agent: answer.agent,
+                person: answer.person,
+                app: answer.app,
+                kind: kind,
+                answer: "deny",
+            )
+        }
+    }
+}
+
+/// An agent's name, by the id the answers name it with.
+fn agent_name(id: Text) -> Text {
+    let roster = workspace.agents
+    if let found = roster.agents.filter(a -> a.id == id).first() {
+        found.name
+    } else { short_id(id) }
 }
