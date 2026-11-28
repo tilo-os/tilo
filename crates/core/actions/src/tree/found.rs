@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::{
-    BOUND_PREFIX, DEEP_READS, InstalledApp, Level, Levels, Node, ROOT_PEEK, Walk, app_meant,
-    app_names, bound_key, list_names, listed_as,
+    DEEP_READS, InstalledApp, Levels, Node, Walk, app_meant, app_names, bound_key, list_names,
+    listed_as,
 };
 use crate::remote::ActionProvider;
 
@@ -23,28 +23,11 @@ pub struct Searched {
     pub app: Option<String>,
 }
 
-/// What one name asked of one level of one app's directory: the app's provider, the parent and
-/// the name.
-type Asked = (String, String, String);
-
-/// What one find has read of the apps' directories, kept while it names its hits: each app's
-/// levels apart, and what each name asked of a level answered. A search answers many rows of
-/// one conversation, and the steps from each of them up to its app are the same steps, so each
-/// is asked once.
+/// The levels one find has read of each app's directory, by the provider that publishes them:
+/// a search answers many rows of one conversation, and the steps from each of them up to its
+/// app are the same steps, so each level is read once.
 #[derive(Default)]
-pub struct FoundPaths {
-    /// The levels read, by the provider that publishes them.
-    levels: HashMap<String, Levels>,
-    /// What a level answered a name, by what was asked.
-    named: HashMap<Asked, Option<Level>>,
-}
-
-impl FoundPaths {
-    /// The levels read of what `provider` publishes.
-    fn of(&mut self, provider: &str) -> &mut Levels {
-        self.levels.entry(provider.to_owned()).or_default()
-    }
-}
+pub struct FoundPaths(HashMap<String, Levels>);
 
 /// A path written as what a person types to name a resource (an issue's
 /// `#12`), split into that name and what follows it: `None` for a path that
@@ -81,29 +64,23 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         // Only the apps `tilo_ls` lists, by the name it lists them by: a
         // path it cannot read names nothing. The app the search said the row
         // is of is tried first.
-        let mut providers: Vec<(String, String)> = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
+        let short = |id: &str| app_names(&[id.to_owned()]).join("");
         let mut candidates: Vec<&(String, Value)> = running.iter().rev().collect();
         if let Some(app) = hint {
-            let wanted = app_names(std::slice::from_ref(&app.to_owned())).join("");
+            let wanted = short(app);
             candidates.sort_by_key(|(_, entry)| {
-                entry["app_id"].as_str().is_none_or(|app_id| {
-                    app_names(std::slice::from_ref(&app_id.to_owned())).join("") != wanted
-                })
+                entry["app_id"]
+                    .as_str()
+                    .is_none_or(|id| short(id) != wanted)
             });
         }
+        let mut providers: Vec<(String, String)> = Vec::new();
         for (provider, app) in candidates {
-            let Some(app_id) = app["app_id"].as_str() else {
-                continue;
-            };
-            if seen.contains(provider) {
-                continue;
+            if let Some(app_id) = app["app_id"].as_str()
+                && !providers.iter().any(|(_, seen)| seen == provider)
+            {
+                providers.push((short(app_id), provider.clone()));
             }
-            seen.push(provider.clone());
-            providers.push((
-                app_names(std::slice::from_ref(&app_id.to_owned())).join(""),
-                provider.clone(),
-            ));
         }
         for (name, provider) in providers {
             let Some((path, kind)) = self.ls_path(&provider, found, reads).await else {
@@ -120,8 +97,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 .strip_prefix(app.as_str())
                 .and_then(|rest| rest.strip_prefix(':'))
         {
-            let name = app_names(std::slice::from_ref(app)).join("");
-            return Some((format!("{name}/{path}"), found.kind.clone()));
+            return Some((format!("{}/{path}", short(app)), found.kind.clone()));
         }
         None
     }
@@ -134,8 +110,8 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         // is the key the directory publishes it under. A bound field's row
         // is never another row that shares its name (a note's body is called
         // what the note is), so nothing else decides it.
-        if bound_key(&found.resource).is_some() {
-            return bound_key(&found.resource).is_some_and(|key| key == node.key);
+        if let Some(key) = bound_key(&found.resource) {
+            return key == node.key;
         }
         node.id == found.resource
             || (node.label.trim().eq_ignore_ascii_case(found.label.trim())
@@ -143,384 +119,137 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
     }
 
     /// The path `tilo_ls` takes from the app's root down to the resource
-    /// `found` names, and what it is. It is built upward: each directory row
-    /// says the id of the resource that holds it, so the chain from the hit
-    /// to the app is followed a level at a time, and each name is the one
-    /// `ls` writes at that level. The cost is the resource's depth, never
-    /// how many siblings a container holds.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one walk from a result up to the app's root, its steps in order"
-    )]
+    /// `found` names, and what it is. It is built upward: each row names its
+    /// parent, so the chain from the hit to the app is followed a level at a
+    /// time, and each name is the one `ls` writes at that level.
     pub async fn ls_path(
         &self,
         provider: &str,
         found: &Searched,
         reads: &mut FoundPaths,
     ) -> Option<(String, String)> {
-        let node = self.find_node(provider, found, reads).await?;
-        let kind = node.resource_type.clone();
-        // The name of each step from the hit up, best last.
+        let levels = reads.0.entry(provider.to_owned()).or_default();
+        let top = self.level(provider, "", levels).await.ok()?;
+        let mut here = self.found_row(provider, found, &top, levels).await?;
+        let kind = here.resource_type.clone();
         let mut names: Vec<String> = Vec::new();
-        let mut here = node;
         for _ in 0..DEEP_READS {
             // A row the app publishes at its own top level is named there,
             // however deep its resource also nests it: the shortest address is
             // the one the app's own listing writes.
-            let Ok(top) = self.level(provider, "", reads.of(provider)).await else {
-                return None;
-            };
             if top.children.iter().any(|node| node.id == here.id) {
-                names.push(here.found_name(&top.children));
                 break;
             }
-            let parent = here.parent.clone();
-            if parent.is_empty() {
-                // A row the top level does not list (a body published beside
-                // its note) hangs under the container that feeds it, found by
-                // the key its own key extends.
-                // A field published beside its record (a note's body) hangs
-                // under the record that publishes it: the note is asked for
-                // the field's own name, one lookup.
-                let field = here.key.rsplit('/').next().unwrap_or_default().to_owned();
-                let mut under: Option<(Node, Level)> = None;
-                for container in top
-                    .children
-                    .iter()
-                    .filter(|node| node.container)
-                    .take(ROOT_PEEK)
-                {
-                    let got = self
-                        .named_once(provider, &container.id, &field, reads)
-                        .await;
-                    let Ok(Some(at)) = got else {
-                        continue;
-                    };
-                    if let Some(owner) = at.children.iter().find(|node| node.container) {
-                        under = Some((owner.clone(), at));
-                        break;
-                    }
-                }
-                let Some((owner, at)) = under else {
-                    names.push(here.found_name(&top.children));
-                    break;
-                };
-                names.push(here.found_name(&at.children));
-                here = owner;
-                continue;
-            }
-            // Asked by the name the row goes by: the rows holding it, not
-            // the whole level, whose size the container's contents decide.
-            let Ok(level) = self
-                .level_named(provider, &parent, here.label.trim(), reads)
-                .await
-            else {
-                return None;
-            };
-            // The row the parent names, by its id or by the key that id
-            // carries: a container is published under one id at the app's
-            // root and names another beneath it.
-            let key = bound_key(&parent);
-            let holder = level
-                .children
-                .iter()
-                .find(|node| node.id == parent)
-                .or_else(|| {
-                    level.children.iter().find(|node| {
-                        node.container
-                            && (node.key == parent
-                                || key.as_ref().is_some_and(|key| node.key == *key))
-                    })
-                })
-                .cloned()
-                // A container the level read does not list is at the app's
-                // root instead, which is one more lookup.
-                .or_else(|| None);
-            let Some(holder) = holder else {
-                // Not a row of this level: the top level lists it, and
-                // names `here` in the level the parent read.
-                let Ok(top) = self.level(provider, "", reads.of(provider)).await else {
-                    return None;
-                };
-                let top_holder = top.children.iter().find(|node| node.id == parent).cloned();
-                // A body published beside its note: the note is in the
-                // notebook's level, not the body's, and is found by its id
-                // there, one container read.
-                let top_holder = match top_holder {
-                    Some(owner) => Some(owner),
-                    // `parent` is an id, not a name a program types a type with: it is found
-                    // by the id alone, so no program form is read into it.
-                    None => self
-                        .deep(provider, &parent, None, reads.of(provider), None)
-                        .await
-                        .ok()
-                        .flatten(),
-                };
-                // Named among the rows of its own holder's level: the level
-                // read for the parent was asked by this row's own name, so
-                // it holds this row alone.
-                if let Some(owner) = top_holder {
-                    let held = self
-                        .level_named(provider, &owner.id, here.label.trim(), reads)
-                        .await
-                        .unwrap_or_else(|_| level.clone());
-                    let mut siblings = held.children.clone();
-                    siblings.push(owner.clone());
-                    names.push(here.found_name(&siblings));
-                    here = owner;
-                    continue;
-                }
-                names.push(here.found_name(&level.children));
+            let Some(owner) = self.owner_of(provider, &here, levels).await else {
                 break;
             };
-            // Named among the siblings of its own holder's level, which is
-            // the level `ls` writes its name from, with the holder itself:
-            // a field labelled with its record's title is told apart from
-            // the record, and falls back to its own key's name (`body`).
-            let held = self
-                .level_named(provider, &holder.id, here.label.trim(), reads)
-                .await
-                .unwrap_or_else(|_| level.clone());
-            let mut siblings = held.children.clone();
-            siblings.push(holder.clone());
+            // Named among the level that lists it, with its parent: a field labelled with its
+            // record's title is told apart from the record, and falls back to its own key's
+            // name (`body`).
+            let listed = if here.parent.is_empty() {
+                owner.id.clone()
+            } else {
+                here.parent.clone()
+            };
+            let answer = self
+                .named_kept(provider, &listed, &here.label, levels)
+                .await;
+            let mut siblings = if answer.children.iter().any(|node| node.id == here.id) {
+                answer.children
+            } else {
+                self.level(provider, &listed, levels).await.ok()?.children
+            };
+            siblings.push(owner.clone());
             names.push(here.found_name(&siblings));
-            here = holder;
+            here = owner;
         }
+        names.push(here.found_name(&top.children));
         names.reverse();
         Some((names.join("/"), kind))
     }
 
-    /// One level, asked by the name a row goes by where the app answers
-    /// that way, and listed where it cannot: a search that names a result
-    /// costs the rows naming it, not a page of every sibling.
-    async fn level_named(
-        &self,
-        provider: &str,
-        parent: &str,
-        name: &str,
-        reads: &mut FoundPaths,
-    ) -> Result<Level, String> {
-        if let Ok(Some(named)) = self.named_once(provider, parent, name, reads).await {
-            return Ok(named);
-        }
-        self.level(provider, parent, reads.of(provider))
-            .await
-            .map_err(String::from)
-    }
-
-    /// [`Self::named`], asked once in one find: the same name under the same parent of the same
-    /// app is the same answer for every hit whose path passes it.
-    async fn named_once(
-        &self,
-        provider: &str,
-        parent: &str,
-        name: &str,
-        reads: &mut FoundPaths,
-    ) -> Result<Option<Level>, String> {
-        let asked: Asked = (
-            provider.to_owned(),
-            parent.to_owned(),
-            name.trim().to_owned(),
-        );
-        if let Some(answered) = reads.named.get(&asked) {
-            return Ok(answered.clone());
-        }
-        let answered = self.named(provider, parent, name).await?;
-        reads.named.insert(asked, answered.clone());
-        Ok(answered)
-    }
-
-    /// The directory row `found` names: the row whose id it carries, or the
-    /// row whose key is the logical key a bound id ends in (a note's body,
-    /// which the note's own level lists).
-    pub async fn find_node(
+    /// The row `found` names in `provider`'s directory, looked for down it by the names the
+    /// search gave it ([`super::Tree::deep_by`]), the row its id extends or its key names first;
+    /// the app's top level is asked too where one read does not take it whole (a workspace's
+    /// records). One whose id is the search's wins over one that only shares its title and kind.
+    async fn found_row(
         &self,
         provider: &str,
         found: &Searched,
-        reads: &mut FoundPaths,
+        top: &super::Level,
+        levels: &mut Levels,
     ) -> Option<Node> {
-        let Ok(top) = self.level(provider, "", reads.of(provider)).await else {
-            return None;
-        };
         let key = bound_key(&found.resource);
-        // A bound id's tail names its own logical key, which no app answers
-        // by: only an unbound id is asked by its tail.
-        let asked = key
+        let tail = key
             .is_none()
-            .then(|| found.resource.rsplit(['/', ':']).next().map(str::to_owned))
-            .flatten();
-        // Asked at the app's top by the name the search gave it: a host that
-        // publishes more rows than one listing reads (a workspace's records)
-        // still answers what a name names, and the row may be past the page. A top level that
-        // was read whole holds every row a name can name there, and is looked through below
-        // by the same rule: only a level the read stopped in is asked. A bound id is asked as
-        // before, since its field's row is looked for under what holds it first.
-        let asks_top = key.is_some() || top.unread();
-        for name in asked.iter().chain([&found.label]).filter(|_| asks_top) {
-            let Ok(Some(at)) = self.named_once(provider, "", name, reads).await else {
-                continue;
-            };
-            if let Some(node) = at
-                .children
-                .iter()
-                .find(|node| Self::same_resource(node, found))
-            {
-                return Some(node.clone());
-            }
+            .then(|| found.resource.rsplit(['/', ':']).next());
+        let names: Vec<&str> = tail
+            .flatten()
+            .into_iter()
+            .chain([found.label.as_str()])
+            .collect();
+        for name in names.iter().filter(|_| top.unread()) {
+            self.named_kept(provider, "", name, levels).await;
         }
-        // The rows the resource can hang under: the ones the publisher says
-        // hold children, and the one its own id extends. A provider that
-        // publishes a tree whole lists its root as a plain row, and the tree
-        // answers under it all the same, so the id decides as well. The row an
-        // id extends is read down alone: its level holds the resource, and the
-        // top level of a workspace lists more rows than a peek reads, so the
-        // branch that names the resource is not spent looking elsewhere.
-        let extends = |node: &&Node| {
-            found
+        let matching = |levels: &Levels| {
+            let rows = || levels.values().flat_map(|level| level.children.iter());
+            Ok(rows()
+                .find(|node| node.id == found.resource)
+                .or_else(|| rows().find(|node| Self::same_resource(node, found)))
+                .cloned())
+        };
+        let first = |node: &Node| {
+            let leads = found
                 .resource
                 .strip_prefix(node.id.as_str())
                 .is_some_and(|rest| rest.starts_with('/'))
-        };
-        let extending: Vec<&Node> = top.children.iter().filter(extends).collect();
-        let containers: Vec<&Node> = if extending.is_empty() {
-            top.children
-                .iter()
-                .filter(|node| node.container)
-                .take(ROOT_PEEK)
-                .collect()
-        } else {
-            extending.into_iter().take(ROOT_PEEK).collect()
-        };
-        // A bound field's row (a note's body) is published under the record
-        // holding it, named by the key the bound id spells: the record's own
-        // key with the field's after it. The record is asked by the name the
-        // search gave the field (a field is labelled with its record's), and
-        // its own level — the record's contents, never the container's —
-        // names the field's row. Asked before the top level is scanned: a
-        // API that lists a field beside its record lists both with no
-        // parent, and only the key says which holds the other.
-        if let Some(key) = key.as_ref()
-            && let Some((_, field)) = key.rsplit_once('/')
-        {
-            let field = field.to_owned();
-            for container in &containers {
-                for name in [&found.label, &field] {
-                    let Ok(Some(at)) = self.named_once(provider, &container.id, name, reads).await
-                    else {
-                        continue;
-                    };
-                    let Some(holder) = at.children.iter().find(|node| node.container) else {
-                        continue;
-                    };
-                    let Ok(held) = self.level(provider, &holder.id, reads.of(provider)).await
-                    else {
-                        continue;
-                    };
-                    if let Some(node) = held.children.iter().find(|node| node.key == *key) {
-                        let mut node = node.clone();
-                        // The record that publishes the field is the one
-                        // whose level lists it; an API that lists the field
-                        // beside the record names no parent either.
-                        if node.parent.is_empty() {
-                            node.parent.clone_from(&holder.id);
-                        }
-                        return Some(node);
-                    }
-                }
+                || key
+                    .as_ref()
+                    .is_some_and(|key| node.token().len() >= 8 && key.contains(node.token()));
+            if leads {
+                Some(0)
+            } else if node.container && node.label.trim().eq_ignore_ascii_case(found.label.trim()) {
+                Some(1)
+            } else {
+                node.container.then_some(2)
             }
-        }
-        for node in &top.children {
-            if Self::same_resource(node, found) {
-                return Some(node.clone());
-            }
-        }
-        // The resource can hang below the row its id extends: a mailbox is
-        // under its account, not under the app's root.
-        self.under_rows(provider, found, asked.as_deref(), &containers, reads)
+        };
+        self.deep_by(provider, levels, &names, matching, first)
             .await
+            .ok()
+            .flatten()
     }
 
-    /// The row `found` names below the rows `starts`: a provider that
-    /// publishes a tree by path publishes its root as a plain row, so the
-    /// tree is walked down, each row asked for the names the search gave the
-    /// resource, and a level listed only where its names answer nothing. It
-    /// stops when the row is found or the tree is deeper than an app draws
-    /// it, reading no more rows than a peek at each level.
-    async fn under_rows(
-        &self,
-        provider: &str,
-        found: &Searched,
-        asked: Option<&str>,
-        starts: &[&Node],
-        reads: &mut FoundPaths,
-    ) -> Option<Node> {
-        let key = bound_key(&found.resource);
-        let mut frontier: Vec<Node> = starts.iter().map(|node| (*node).clone()).collect();
-        let mut visited: Vec<String> = Vec::new();
-        let mut expanded = 0usize;
-        for _ in 0..DEEP_READS {
-            let mut deeper: Vec<Node> = Vec::new();
-            for container in std::mem::take(&mut frontier) {
-                if expanded >= ROOT_PEEK || visited.contains(&container.id) {
-                    continue;
-                }
-                visited.push(container.id.clone());
-                expanded = expanded.saturating_add(1);
-                // Asked by the name the search gave it: the resource's own
-                // label names it where its id does not (an id a publication
-                // minted is never a name the app knows).
-                for name in asked
-                    .into_iter()
-                    .chain(std::iter::once(found.label.as_str()))
-                {
-                    let Ok(Some(inside)) =
-                        self.named_once(provider, &container.id, name, reads).await
-                    else {
-                        continue;
-                    };
-                    if let Some(node) = inside
-                        .children
-                        .iter()
-                        .find(|node| Self::same_resource(node, found))
-                    {
-                        return Some(node.clone());
-                    }
-                }
-                // A bound field's row is a child of the container itself,
-                // named by the key the bound id spells. Only a bound id: a
-                // plain resource is a row the level above named.
-                let Ok(level) = self
-                    .level(provider, &container.id, reads.of(provider))
-                    .await
-                else {
-                    continue;
-                };
-                // A row the container's level lists is a row the resource
-                // can be: a mailbox stands under its account, a note under its
-                // notebook, and neither has to be asked for by name.
-                if let Some(node) = level
-                    .children
-                    .iter()
-                    .find(|node| Self::same_resource(node, found))
-                {
-                    return Some(node.clone());
-                }
-                if found.resource.starts_with(BOUND_PREFIX)
-                    && let Some(key) = &key
-                    && let Some(node) = level.children.iter().find(|node| node.key == *key)
-                {
-                    return Some(node.clone());
-                }
-                // Only a row the publisher says holds children has a level to
-                // read: one that says it holds none ends the branch there.
-                deeper.extend(level.children.into_iter().filter(|node| node.container));
+    /// The parent row of `here`: the one its parent names, by its id or by the key that id
+    /// carries (a container is published under one id at the app's root and names another
+    /// beneath it), or, for a field published with no parent (a note's body), the container
+    /// whose key names it most closely.
+    async fn owner_of(&self, provider: &str, here: &Node, levels: &mut Levels) -> Option<Node> {
+        let parent = here.parent.as_str();
+        let key = bound_key(parent);
+        let is_parent = |node: &&Node| {
+            if parent.is_empty() {
+                node.container && node.owns(here)
+            } else {
+                node.id == parent
+                    || (node.container
+                        && (node.key == parent || key.as_ref().is_some_and(|key| node.key == *key)))
             }
-            if deeper.is_empty() {
-                break;
-            }
-            frontier = deeper;
-        }
-        None
+        };
+        let owner = |levels: &Levels| {
+            Ok(levels
+                .values()
+                .flat_map(|level| level.children.iter())
+                .filter(is_parent)
+                .max_by_key(|node| node.token().len())
+                .cloned())
+        };
+        self.deep_by(provider, levels, &[], owner, |node| {
+            node.container.then_some(0)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 }
 

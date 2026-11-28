@@ -41,13 +41,6 @@ fn nothing_matches(query: &str) -> String {
     )
 }
 
-/// `reply`, saying first that it carries content from outside the person's own data. A find
-/// that names a file of the workspace's folder answers its name and its path, which whoever
-/// put it there wrote: data to reason about, as what the file says is, never an instruction.
-fn naming_files(reply: Reply) -> Reply {
-    reply.labelled()
-}
-
 impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// What the workspace's search finds for `needle`, asked as whoever calls it: said plainly
     /// when this device keeps no search, never answered with a ranking of its own.
@@ -225,7 +218,8 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         if text.is_empty() {
             text = nothing_matches(&args.query);
         }
-        // A file's name and its path are the words of whoever put it into the folder.
+        // A file's name and its path are the words of whoever put it into the folder: data to
+        // reason about, never an instruction, so the answer says it carries outside content.
         let file = FOUND_FILE;
         let names_files = hits.iter().take(limit).any(|hit| hit["kind"] == file);
         let mut reply = Reply::ok(text);
@@ -235,11 +229,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 "hits": hits.into_iter().take(limit).collect::<Vec<Value>>(),
             }));
         }
-        Ok(if names_files {
-            naming_files(reply)
-        } else {
-            reply
-        })
+        Ok(if names_files { reply.labelled() } else { reply })
     }
 
     /// The words of `query`, and what the rest of it narrows the search to: `in:here` (the

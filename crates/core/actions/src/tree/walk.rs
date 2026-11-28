@@ -1427,7 +1427,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         levels: &mut Levels,
         forms: Option<&dyn TypeNames>,
     ) -> Result<Option<Node>, Unresolved> {
-        for _ in 0..=DEEP_READS {
+        let named = |levels: &Levels| {
             let pool: Vec<Node> = levels
                 .values()
                 .flat_map(|level| level.whole_children().iter())
@@ -1438,20 +1438,72 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
                 })
                 .cloned()
                 .collect();
-            if let Some(found) = pick(name, &pool, forms)? {
-                return Ok(Some(found.clone()));
+            Ok(pick(name, &pool, forms)?.cloned())
+        };
+        self.deep_by(provider, levels, &[], named, |node| {
+            node.container.then_some(0)
+        })
+        .await
+    }
+
+    /// The first row `found` answers among the levels this call has read, reading one more
+    /// level at a time until it answers one or nothing is left to read: the level of the
+    /// unread row `next` ranks lowest, where a row it ranks `None` is never read. A row is
+    /// first asked for `names` ([`Self::named_kept`]) and read whole only after: one note among
+    /// a notebook's thousands costs the rows naming it, and a level read whole stops at its
+    /// bound before the rest.
+    pub async fn deep_by(
+        &self,
+        provider: &str,
+        levels: &mut Levels,
+        names: &[&str],
+        found: impl Fn(&Levels) -> Result<Option<Node>, Unresolved>,
+        next: impl Fn(&Node) -> Option<u8>,
+    ) -> Result<Option<Node>, Unresolved> {
+        for _ in 0..=DEEP_READS {
+            if let Some(node) = found(levels)? {
+                return Ok(Some(node));
             }
             let unread = levels
                 .values()
                 .flat_map(|level| level.children.iter())
-                .find(|node| node.container && !levels.contains_key(&node.id))
-                .map(|node| node.id.clone());
-            let Some(unread) = unread else {
+                .filter(|node| !levels.contains_key(&node.id))
+                .filter_map(|node| {
+                    let asked =
+                        (names.iter()).all(|name| levels.contains_key(&kept(&node.id, name)));
+                    Some(((asked, next(node)?), node.id.clone()))
+                })
+                .min_by_key(|(rank, _)| *rank);
+            let Some(((asked, _), unread)) = unread else {
                 return Ok(None);
             };
-            self.level(provider, &unread, levels).await?;
+            if asked {
+                self.level(provider, &unread, levels).await?;
+            }
+            for name in names.iter().filter(|_| !asked) {
+                self.named_kept(provider, &unread, name, levels).await;
+            }
         }
         Ok(None)
+    }
+
+    /// What `parent` answers `name` ([`Self::named`]), kept in `levels` beside the levels read
+    /// whole so one walk asks it once: empty where the app cannot say.
+    pub async fn named_kept(
+        &self,
+        provider: &str,
+        parent: &str,
+        name: &str,
+        levels: &mut Levels,
+    ) -> Level {
+        let key = kept(parent, name);
+        if let Some(answer) = levels.get(&key) {
+            return answer.clone();
+        }
+        let answer = self.named(provider, parent, name).await.ok().flatten();
+        let answer = answer.unwrap_or_default();
+        levels.insert(key, answer.clone());
+        answer
     }
 
     /// Whether `node`'s parent chain, as far as this call has read it,
@@ -1899,6 +1951,12 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             revision,
         })
     }
+}
+
+/// The key [`Tree::named_kept`] keeps what `parent` answered `name` under among a walk's levels,
+/// which no resource id is.
+fn kept(parent: &str, name: &str) -> String {
+    format!("{parent}\u{0}{}", name.trim())
 }
 
 /// Why `name` names no app: how a running app is addressed, and the apps
