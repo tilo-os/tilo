@@ -448,6 +448,13 @@ pub(crate) fn invokes(
 ) -> Option<wire::Invoked> {
     // What the control does, where a `then` runs more than one action to do it.
     let aref = view.event_action(key, event)?.acting().clone();
+    // The host's own action on an invocation record (`host.resolve`): the record's verb, which
+    // the dispatch answers at the workspace's invocations provider before any package's action
+    // ([`crate::call::Callees::call`]). Its address is the record's id there and the verb, so a
+    // test or an agent that names the control names what the press runs.
+    if let Some(invoked) = invocation_record_action(&aref) {
+        return Some(invoked);
+    }
     let given = aref
         .args
         .iter()
@@ -489,6 +496,27 @@ pub(crate) fn invokes(
     Some(wire::Invoked {
         resource: on?,
         action: published,
+    })
+}
+
+/// The address an invocation-record action runs at, when `aref` is one: the record's id in the
+/// workspace's invocations provider and the verb, as that provider publishes the action
+/// (`share-1#resolve`). The dispatch answers a call whose target is an invocation record there,
+/// before it looks for any package's action, so that is what a control running one does. `None`
+/// for an action on anything else.
+fn invocation_record_action(aref: &crate::runtime::ActionRef) -> Option<wire::Invoked> {
+    let Some(Value::Ref(target)) = aref.args.first() else {
+        return None;
+    };
+    let target = &target.target;
+    if !tilolang::is_invocation_type(&target.ty) {
+        return None;
+    }
+    Some(wire::Invoked {
+        // An invocation is published by the id its record is listed under, which is the item of
+        // the address a view names it by (`<workspace>/<record>`).
+        resource: target.item.clone().unwrap_or_else(|| target.doc.clone()),
+        action: aref.action.clone(),
     })
 }
 

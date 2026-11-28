@@ -26,6 +26,7 @@
     reason = "test fixtures: a failed step is the assertion, and the session outlives every call"
 )]
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -74,6 +75,23 @@ fn session() -> (Session, AskSender, AskReceiver) {
             services: vec![Box::new(settings_sections::service::SettingsService::new())],
             asks: Some((asks.clone(), questions.clone())),
             collab: false,
+            ..Options::default()
+        },
+    );
+    (session, asks, questions)
+}
+
+/// [`session`] too, with the development control socket open at `socket`: what a test lists and
+/// presses by name or by what a control does, as `tilo-control` does.
+fn session_with_control(socket: &Path) -> (Session, AskSender, AskReceiver) {
+    let (width, height) = display();
+    let (asks, questions) = tilo_service::asks::channel();
+    let session = crate::common::on_its_daemon(
+        &[OutputConfig::new("HEADLESS-1", width, height)],
+        Options {
+            asks: Some((asks.clone(), questions.clone())),
+            collab: false,
+            test_control: Some(socket.to_path_buf()),
             ..Options::default()
         },
     );
@@ -430,5 +448,99 @@ fn a_programs_question_stands_as_a_panel_with_its_words_and_its_yes() {
     assert!(
         declined.is_none(),
         "the person's no answers the program's question with no"
+    );
+}
+
+/// A tilolang view's control says what it presses, and a test or an agent presses it by that:
+/// the question's answer is listed by the action it runs (`<record>#resolve`), activating it by
+/// that action answers the call through the same dispatch a person's press takes, and a second
+/// activation of an answer the card no longer offers comes back refused.
+#[test]
+fn the_questions_answer_is_pressed_by_the_action_it_runs() {
+    let (width, height) = display();
+    let root = crate::common::private_home();
+    let socket = root.path().join("test-control.sock");
+    let (mut session, asks, raised) = session_with_control(&socket);
+    crate::common::wait_for(&mut session, "the shell", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        crate::common::on_screen_at(session, "Open an app", width, height).map(|_| ())
+    });
+    let workspace = session
+        .handle()
+        .read(|tree| {
+            tree.active_workspace()
+                .map(|workspace| workspace.id().to_string())
+        })
+        .expect("a workspace is in front");
+    let handle = "app.network:identity:so.tilo.tube";
+    let mut program = asks.in_workspace(&workspace).ask(network_question(handle));
+    until_raised(&mut session, &raised, handle);
+    until_control(&mut session, YES);
+
+    // What the answer says it does: the asked record's own `resolve`, as the workspace's
+    // invocations provider publishes it, which is the identity an agent names.
+    let identity = crate::common::wait_for(&mut session, "the answer's action", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        session
+            .controls()
+            .into_iter()
+            .find(|control| {
+                control.name == YES
+                    && control
+                        .identity
+                        .as_deref()
+                        .is_some_and(|identity| identity.ends_with("\u{1f}resolve"))
+            })
+            .and_then(|control| control.identity)
+    });
+    assert!(
+        !identity.starts_with("record:") && !identity.starts_with("tl:"),
+        "the identity is the settled address form: {identity:?}"
+    );
+
+    // The session lists it among the controls that answer a record.
+    let listed = crate::common::control(
+        &mut session,
+        &socket,
+        &json!({"op": "list_targets", "doing": "resolve"}),
+    );
+    assert!(
+        listed["targets"].as_array().is_some_and(|targets| targets
+            .iter()
+            .any(|target| target["identity"] == json!(identity))),
+        "the card's answer is listed by what it does: {listed}"
+    );
+
+    // Activating it by that action answers the call, as a press does.
+    assert_eq!(
+        crate::common::control(
+            &mut session,
+            &socket,
+            &json!({"op": "click_named", "identity": identity}),
+        ),
+        json!({"ok": {}}),
+        "the answer is activated by the action it runs"
+    );
+    // The identity is the record's answer, and the card draws two of them (the primary and the
+    // way out), so activating it takes the one the window reads first, as a press by name does:
+    // run the session until the card goes — which is the record answered — and the program hears
+    // its resolution through the dispatch.
+    until_gone(&mut session, YES);
+    program
+        .until(Some(tilo_clock::now() + Duration::from_secs(30)))
+        .expect("the question is answered through the dispatch");
+
+    // The card no longer offers that answer: the session refuses a second activation rather than
+    // answering the record again.
+    let again = crate::common::control(
+        &mut session,
+        &socket,
+        &json!({"op": "click_named", "identity": identity}),
+    );
+    assert!(
+        again.get("err").is_some(),
+        "an answer it no longer offers is refused: {again}"
     );
 }

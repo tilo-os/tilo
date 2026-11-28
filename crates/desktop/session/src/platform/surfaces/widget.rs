@@ -832,6 +832,7 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
     /// in its accessibility tree, each where it stands on the desktop, and
     /// by what it does where it does something the app publishes.
     fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
+        type WindowControl = ui::window_targets::WindowControl;
         // A tree with a change no frame drew says nothing of what the person sees.
         if self.host.app().unsettled()
             && let Some(drawn) = &self.drawn_controls
@@ -840,49 +841,110 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
         }
         // The widgets addressed on purpose: a place's switch, a tab's pill, an onboarding step.
         // The structural path every laid-out widget has names no control a person reads.
-        let mut found: Vec<(String, vello::kurbo::Rect)> =
+        let mut named: Vec<(String, vello::kurbo::Rect)> =
             self.host.affordances().into_iter().collect();
         // The controls of an app the tree shows as its own (setup's steps),
         // by the ids the app names them with: the tree's targets stop at it.
         each_embedded_app(self.host.root_widget_mut(), &mut |app| {
-            found.extend(app.named_controls());
+            named.extend(app.named_controls());
         });
-        for (_, node) in self.host.a11y_nodes() {
-            // A hidden node stands nowhere the person can reach.
-            if node.is_hidden() {
-                continue;
-            }
-            let (Some(name), Some(bounds)) = (node.label(), node.bounds()) else {
-                continue;
-            };
-            found.push((
-                name.to_owned(),
-                vello::kurbo::Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1),
-            ));
-        }
-        // Two controls of one name — the sidebar toggle of each window, each window's "More
-        // actions" — are each listed where they stand, as the API lists them; a control named
-        // both by a target and by its node is listed once.
-        let mut shown: Vec<(String, vello::kurbo::Rect)> = Vec::with_capacity(found.len());
-        for (name, rect) in found {
-            if !shown.iter().any(|(seen, at)| *seen == name && *at == rect) {
-                shown.push((name, rect));
-            }
-        }
-        // What an embedded app was handed may have changed it.
-        self.forget_schedule();
-        let drawn: Vec<ui::window_targets::WindowControl> = shown
-            .into_iter()
-            .map(|(name, rect)| ui::window_targets::WindowControl {
+        let mut shown: Vec<WindowControl> = Vec::with_capacity(named.len());
+        for (name, rect) in named {
+            shown.push(WindowControl {
                 name,
                 identity: None,
                 rect: self.logical(rect),
                 level: None,
                 selected: false,
+            });
+        }
+        for (_, node) in self.host.a11y_nodes() {
+            // A hidden node stands nowhere the person can reach.
+            if node.is_hidden() {
+                continue;
+            }
+            // What the control does, as the window publishes it: the action it runs (or the field
+            // it edits), read from the same `author_id` the app's own window hands the desktop.
+            let identity = node
+                .author_id()
+                .map(str::trim)
+                .filter(|identity| !identity.is_empty())
+                .map(str::to_owned);
+            // A control is known by its name, or — where it runs an app action and the toolkit
+            // gives it no words of its own — by what it does.
+            let name = node.label().map(str::to_owned);
+            if name.is_none() && identity.is_none() {
+                continue;
+            }
+            let Some(bounds) = node.bounds() else {
+                continue;
+            };
+            shown.push(WindowControl {
+                name: name.unwrap_or_default(),
+                identity,
+                rect: self.logical(vello::kurbo::Rect::new(
+                    bounds.x0, bounds.y0, bounds.x1, bounds.y1,
+                )),
+                level: node.level(),
+                // A chosen strip segment (toggled) and a chosen swatch (selected) mean the same.
+                selected: node.is_selected().unwrap_or(false)
+                    || matches!(node.toggled(), Some(ui::accesskit::Toggled::True)),
+            });
+        }
+        // Two controls of one name — the sidebar toggle of each window, each window's "More
+        // actions" — are each listed where they stand, as the API lists them; a control named
+        // both by a target and by its node is listed once, and the node's answer wins.
+        let mut unique: Vec<WindowControl> = Vec::with_capacity(shown.len());
+        for control in shown {
+            if let Some(seen) = unique
+                .iter_mut()
+                .find(|seen| seen.name == control.name && seen.rect == control.rect)
+            {
+                if seen.identity.is_none() && control.identity.is_some() {
+                    *seen = control;
+                }
+                continue;
+            }
+            unique.push(control);
+        }
+        // What an embedded app was handed may have changed it.
+        self.forget_schedule();
+        self.drawn_controls = Some(unique.clone());
+        unique
+    }
+
+    /// Act on the control that does `identity`, found in the tree by what it does and activated
+    /// through the same assistive technology path a person's press takes.
+    fn press_identity(
+        &mut self,
+        identity: &str,
+        action: ui::window_targets::TargetAction,
+    ) -> Result<(), String> {
+        let verb = match action {
+            ui::window_targets::TargetAction::Activate => tilo_ui_base::a11y::Action::Activate,
+            ui::window_targets::TargetAction::ShowContextMenu => {
+                tilo_ui_base::a11y::Action::ShowContextMenu
+            }
+        };
+        let wanted = tilo_ui_base::accesskit_bridge::map_action(&verb);
+        let Some(node) = self
+            .host
+            .a11y_nodes()
+            .into_iter()
+            .find(|(_, node)| {
+                !node.is_hidden()
+                    && node.author_id() == Some(identity)
+                    && node.supports_action(wanted)
             })
-            .collect();
-        self.drawn_controls = Some(drawn.clone());
-        drawn
+            .map(|(node, _)| node)
+        else {
+            return Err(format!("no control does {identity} answers {action:?}"));
+        };
+        if tilo_session_core::surfaces::Published::a11y_action(self, node, &verb) {
+            Ok(())
+        } else {
+            Err(format!("no control does {identity} answers {action:?}"))
+        }
     }
 
     /// The name `controls` showed, pressed: a widget addressed by its own

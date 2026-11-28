@@ -347,6 +347,38 @@ fn answers(called: &Called) -> Vec<String> {
     answers_of(called, "studio/share-1")
 }
 
+/// The answer the card draws presses the record's own resolve, and says so: a control's identity
+/// is the action it runs, at the address the workspace's invocations provider publishes it at,
+/// so a test or an agent that names the control names what the press does.
+#[cfg(target_os = "linux")]
+mod identity {
+    use crate::shell_staged::StagedWindow;
+
+    #[test]
+    fn the_cards_answers_publish_the_records_resolve() {
+        let mut theme = tilo_ui_base::Theme::dark();
+        theme.reduce_motion = true;
+        let shell = StagedWindow::staged("a press that needs a yes", (1280, 800), theme);
+        // The record the scenario leaves waiting is `share-1` in `studio`; the invocations
+        // provider publishes its answer as the record's `resolve`, which is its address there.
+        let resolve = format!("share-1{}resolve", '\u{1f}');
+        let answers: Vec<(String, String)> = shell
+            .accessible()
+            .into_iter()
+            .filter_map(|node| Some((node.name?, node.action?)))
+            .filter(|(named, _)| named == "Share" || named == "Don't allow")
+            .collect();
+        for name in ["Share", "Don't allow"] {
+            assert!(
+                answers
+                    .iter()
+                    .any(|(named, action)| named == name && *action == resolve),
+                "the card's {name:?} says it answers the record: {answers:?}"
+            );
+        }
+    }
+}
+
 /// [`answers`] of the record `record`, as the scenario stages its id.
 fn answers_of(called: &Called, record: &str) -> Vec<String> {
     called
