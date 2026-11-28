@@ -996,6 +996,26 @@ if [ "$unconfined" -ne 0 ] \
   bad 'tilo-base.cil grants tilo_fs_t more of an unconfined domain than the device daemon socket'
   fs_policy_fail=1
 fi
+# /run/tilo-runtime keeps the daemon's accounts tree and two more path sockets; only native.sock
+# is typed, and fs may write that one. The var_run_t socket rule left is fs's own.
+grep -Fq '(type tilo_runtime_sock_t)' <<<"$fs_policy_active" \
+  || { bad 'tilo-base.cil no longer defines the device endpoint type'; fs_policy_fail=1; }
+grep -Fq '(typetransition unconfined_service_t var_run_t sock_file "native.sock" tilo_runtime_sock_t)' <<<"$fs_policy_active" \
+  || { bad 'tilo-base.cil does not type the device daemon endpoint'; fs_policy_fail=1; }
+grep -Fq '(allow tilo_fs_t tilo_runtime_sock_t (sock_file (write)))' <<<"$fs_policy_active" \
+  || { bad 'tilo-base.cil does not grant tilo_fs_t the device daemon endpoint'; fs_policy_fail=1; }
+# The session a sign-in starts runs in xdm_t and its PAM stack in three more domains; all four
+# reach the endpoint, or a login on this computer cannot found or take up a person.
+grep -Fq '(typeattributeset tilo_sign_in_peer (xdm_t policykit_auth_t local_login_t sshd_session_t))' <<<"$fs_policy_active" \
+  || { bad 'tilo-base.cil leaves a sign-in domain out of the device daemon endpoint'; fs_policy_fail=1; }
+grep -Fq '(allow tilo_sign_in_peer tilo_runtime_sock_t (sock_file (getattr write)))' <<<"$fs_policy_active" \
+  || { bad 'tilo-base.cil does not let a sign-in reach the device daemon endpoint'; fs_policy_fail=1; }
+var_run_sock="$(grep -c '(allow tilo_fs_t var_run_t (sock_file ' <<<"$fs_policy_active" || true)"
+if [ "$var_run_sock" -ne 1 ] \
+  || ! grep -Fq '(allow tilo_fs_t var_run_t (sock_file (create getattr setattr unlink)))' <<<"$fs_policy_active"; then
+  bad 'tilo-base.cil writes a var_run_t socket beyond fs own'
+  fs_policy_fail=1
+fi
 if grep -Eq '\(allow tilo_fs_t [^()]+ \([a-z_0-9]+ \(all\)\)\)' <<<"$fs_policy_active"; then
   bad 'tilo-base.cil grants tilo_fs_t every permission of a class'
   fs_policy_fail=1

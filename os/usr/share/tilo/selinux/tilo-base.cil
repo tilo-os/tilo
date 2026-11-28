@@ -141,11 +141,19 @@
 ; the storage-accounting, document-media and workspace-content sockets.
 (allow tilo_fs_t var_run_t (dir (getattr search open read write add_name remove_name)))
 (allow tilo_fs_t var_run_t (sock_file (create getattr setattr unlink)))
-; The device daemon's native endpoint in /run/tilo-runtime: the filesystem
-; daemon learns this computer's device key and asks it to sign, and the key
-; never leaves that daemon. The endpoint is the daemon's own var_run_t socket,
-; and the daemon runs unconfined, so the connect names both.
-(allow tilo_fs_t var_run_t (sock_file (write read open getattr)))
+; The device daemon's native endpoint: fs learns this computer's device key here
+; and the key never leaves the daemon. /run/tilo-runtime also keeps the daemon's
+; accounts tree, files-tree.sock and native.sock.live (the liveness listener,
+; bound under its own name), so only native.sock is typed. The daemon binds the
+; endpoint directly under that name after removing a stale socket, never a
+; temporary name renamed into place, so the named transition lands; and it binds
+; path sockets, not abstract ones.
+(type tilo_runtime_sock_t)
+(typeattributeset file_type (tilo_runtime_sock_t))
+(typetransition unconfined_service_t var_run_t sock_file "native.sock" tilo_runtime_sock_t)
+(allow tilo_fs_t tilo_runtime_sock_t (sock_file (write)))
+; The daemon runs unconfined; the connect names it, and the socket's type is
+; what limits fs to this one endpoint.
 (allow tilo_fs_t unconfined_service_t (unix_stream_socket (connectto)))
 ; stdout and stderr: the journal stream systemd hands the service.
 (allow tilo_fs_t init_t (unix_stream_socket (read write)))
@@ -209,16 +217,17 @@
 ; greeter (xdm_t: the sign-in and the boot sign-in), polkit's authentication
 ; helper (policykit_auth_t), console login (local_login_t) and sshd, whose
 ; per-connection sshd-session runs the PAM stack in sshd_session_t.
-; Sessions run unconfined and need nothing. The daemon decides what each
+; These are the domains a sign-in runs in, and the daemon decides what each
 ; peer may ask from its credentials, so this grant only opens that way.
-(allow xdm_t var_run_t (sock_file (getattr write)))
-(allow xdm_t unconfined_service_t (unix_stream_socket (connectto)))
-(allow policykit_auth_t var_run_t (sock_file (getattr write)))
-(allow policykit_auth_t unconfined_service_t (unix_stream_socket (connectto)))
-(allow local_login_t var_run_t (sock_file (getattr write)))
-(allow local_login_t unconfined_service_t (unix_stream_socket (connectto)))
-(allow sshd_session_t var_run_t (sock_file (getattr write)))
-(allow sshd_session_t unconfined_service_t (unix_stream_socket (connectto)))
+; The same peers reach this computer's device daemon: the session a sign-in
+; starts runs in xdm_t and asks it for its person, and pam_tilo's session hooks
+; tell it who came and went, after checking that the endpoint is there, so the
+; endpoint's own type takes their grant too.
+(typeattribute tilo_sign_in_peer)
+(typeattributeset tilo_sign_in_peer (xdm_t policykit_auth_t local_login_t sshd_session_t))
+(allow tilo_sign_in_peer var_run_t (sock_file (getattr write)))
+(allow tilo_sign_in_peer unconfined_service_t (unix_stream_socket (connectto)))
+(allow tilo_sign_in_peer tilo_runtime_sock_t (sock_file (getattr write)))
 
 ; Wine's 32-bit Windows libraries are PE files with relocations, so loading
 ; one writes to its private mapping and makes it executable again (execmod).
