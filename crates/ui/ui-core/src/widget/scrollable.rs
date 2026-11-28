@@ -162,11 +162,6 @@ pub struct Scrollable {
     /// half of a scroll is [`Self::scroll_dirty`], this is the layout half.
     scroll_unplaced: bool,
     show_scrollbar: bool,
-    /// Whether an overflowing viewport itself participates in sequential
-    /// keyboard focus. Forms generally want Tab to enter their first control
-    /// directly; document viewers may keep the viewport stop for arrow/Page
-    /// navigation.
-    sequential_focus: bool,
     /// Lets `MouseInput::Pressed` hit-test the thumb/track without a prior
     /// hover edge.
     last_cursor: Point,
@@ -248,10 +243,6 @@ pub struct Scrollable {
     /// clean boundary instead of clipping half a text baseline against the
     /// footer.
     bottom_content_inset: f32,
-    /// Additional bottom gutter used only when the resolved viewport is this
-    /// compact or shorter. Long-form setup pages use it to end their initial
-    /// frame between blocks without wasting space on a normal-height dialog.
-    compact_bottom_content_inset: Option<(f32, f32)>,
     /// Stable semantic key for the scroll group. Without one the group's id
     /// follows its layout node, so no control inside it has a durable
     /// identity and none is published as an action resource.
@@ -377,7 +368,6 @@ impl Scrollable {
             scroll_unplaced: false,
             height_limit_dirty: false,
             show_scrollbar: true,
-            sequential_focus: true,
             last_cursor: Point::ZERO,
             cursor_initialized: false,
             vbar: Scrollbar::vertical(),
@@ -407,7 +397,6 @@ impl Scrollable {
             edge_fade: false,
             gutter_probe: None,
             bottom_content_inset: 0.0,
-            compact_bottom_content_inset: None,
             semantic_key: None,
             label: None,
             shown: tilo_ui_base::scroll_copy::ShownFrames::default(),
@@ -525,14 +514,6 @@ impl Scrollable {
     #[must_use]
     pub fn with_stable_vertical_gutter(mut self) -> Self {
         self.stable_vertical_gutter = true;
-        self
-    }
-
-    /// Keep scrolling, pointer bars, wheel input and descendant focus intact,
-    /// but skip the viewport itself in sequential Tab traversal.
-    #[must_use]
-    pub fn without_sequential_focus(mut self) -> Self {
-        self.sequential_focus = false;
         self
     }
 
@@ -664,27 +645,9 @@ impl Scrollable {
         self
     }
 
-    /// Reserve a larger clean bottom edge only for a compact resolved
-    /// viewport. This is evaluated after layout, so callers need not guess
-    /// how a max-height dialog will shrink on a short display.
-    #[must_use]
-    pub fn with_compact_bottom_content_inset(mut self, max_viewport_height: f32, px: f32) -> Self {
-        self.compact_bottom_content_inset = Some((max_viewport_height.max(0.0), px.max(0.0)));
-        self
-    }
-
     fn active_bottom_content_inset(&self) -> f32 {
         if self.content_h > self.viewport_h + FIT_EPS {
-            self.compact_bottom_content_inset.map_or(
-                self.bottom_content_inset,
-                |(max_height, compact)| {
-                    if self.viewport_h <= max_height {
-                        self.bottom_content_inset.max(compact)
-                    } else {
-                        self.bottom_content_inset
-                    }
-                },
-            )
+            self.bottom_content_inset
         } else {
             0.0
         }
@@ -2283,7 +2246,7 @@ impl Widget for Scrollable {
 
     /// Non-overflowing wrappers stay out of the tab order.
     fn is_focusable(&self) -> bool {
-        self.sequential_focus && self.show_scrollbar && (self.vbar_active() || self.hbar_active())
+        self.show_scrollbar && (self.vbar_active() || self.hbar_active())
     }
     fn set_focus(&mut self, focused: bool) {
         if self.focused != focused {
