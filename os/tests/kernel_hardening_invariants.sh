@@ -931,7 +931,8 @@ if grep -Eq '^ExecStartPre=.*/(mkdir|cp)[[:space:]]' "$fs_unit"; then
 elif grep -Fqx 'After=local-fs.target network.target systemd-tmpfiles-setup.service' "$fs_unit" \
   && grep -Fq 'd  /var/workspace' "$repo/os/usr/lib/tmpfiles.d/tilo.conf" \
   && grep -Fq 'd  /var/cache/quick-fs' "$repo/os/usr/lib/tmpfiles.d/tilo.conf" \
-  && grep -Fq 'C  /var/lib/tilo/fs-capabilities.json' "$repo/os/usr/lib/tmpfiles.d/tilo.conf"; then
+  && grep -Fq 'd  /var/lib/tilo/fs' "$repo/os/usr/lib/tmpfiles.d/tilo.conf" \
+  && grep -Fq 'C  /var/lib/tilo/fs/capabilities.json' "$repo/os/usr/lib/tmpfiles.d/tilo.conf"; then
   ok 'filesystem daemon relies on ordered tmpfiles provisioning without restart-time helper forks'
 else
   bad 'filesystem daemon removed setup helpers without a complete ordered tmpfiles contract'
@@ -1017,6 +1018,19 @@ grep -Fq '(allow tilo_sign_in_peer tilo_runtime_sock_t (sock_file (getattr write
 # directory so a re-bound socket is noticed.
 grep -Fq '(allow tilo_fs_t var_run_t (dir (getattr search open read write add_name remove_name watch)))' <<<"$fs_policy_active" \
   || { bad 'tilo-base.cil does not let fs follow the device daemon socket'; fs_policy_fail=1; }
+# The capability list is the one file fs writes under the device's state root, in a directory
+# typed for it; a write anywhere else there leaves a grant the mount keeps rewritable by it.
+grep -Fq '(filecon "/var/lib/tilo/fs(/.*)?" any (system_u object_r tilo_fs_state_t ((s0) (s0))))' <<<"$fs_policy_active" \
+  || { bad 'tilo-base.cil does not type the directory fs keeps the capability list in'; fs_policy_fail=1; }
+grep -Fq '(allow tilo_fs_t tilo_fs_state_t (file (getattr open read write create rename unlink lock setattr ioctl)))' <<<"$fs_policy_active" \
+  || { bad 'tilo-base.cil does not let fs keep the session capability list'; fs_policy_fail=1; }
+# tmpfiles makes the directory and seeds the list at boot, from its own domain.
+grep -Fq '(allow systemd_tmpfiles_t tilo_fs_state_t (dir (create getattr setattr search write add_name)))' <<<"$fs_policy_active" \
+  || { bad 'tilo-base.cil does not let tmpfiles make the directory fs keeps the list in'; fs_policy_fail=1; }
+if grep -Eq '\(allow tilo_fs_t var_lib_t \((dir|file) \([^)]*(write|create|add_name|remove_name|unlink|rename)' <<<"$fs_policy_active"; then
+  bad 'tilo-base.cil lets tilo_fs_t write the device state root beyond its own directory'
+  fs_policy_fail=1
+fi
 var_run_sock="$(grep -c '(allow tilo_fs_t var_run_t (sock_file ' <<<"$fs_policy_active" || true)"
 if [ "$var_run_sock" -ne 1 ] \
   || ! grep -Fq '(allow tilo_fs_t var_run_t (sock_file (create getattr setattr unlink)))' <<<"$fs_policy_active"; then

@@ -130,12 +130,30 @@
 (allow tilo_fs_t var_t (dir (getattr search open read write add_name remove_name create setattr)))
 (allow tilo_fs_t var_t (file (getattr open read write append create rename unlink setattr lock ioctl)))
 
-; /var/lib/tilo: the device key and certificate, the capability list it
-; enforces (re-read on every inotify change), read only.
+; /var/lib/tilo: the device key and certificate read only, and the one
+; directory fs writes in, where the session's capability list is kept for the
+; next start. The filecon covers the subtree, the atomic write's temporary name
+; included; everything else under the state root stays the device's.
+(type tilo_fs_state_t)
+(roletype object_r tilo_fs_state_t)
+(typeattributeset file_type (tilo_fs_state_t))
+(filecon "/var/lib/tilo/fs" dir (system_u object_r tilo_fs_state_t ((s0) (s0))))
+(filecon "/var/lib/tilo/fs(/.*)?" any (system_u object_r tilo_fs_state_t ((s0) (s0))))
 (allow tilo_fs_t var_lib_t (dir (read watch)))
 (allow tilo_fs_t var_lib_t (file (getattr open read)))
+(allow tilo_fs_t tilo_fs_state_t (dir (getattr search open read write add_name remove_name setattr watch)))
+(allow tilo_fs_t tilo_fs_state_t (file (getattr open read write create rename unlink lock setattr ioctl)))
+; tmpfiles makes that directory and seeds the shipped list into it at boot, in its own domain:
+; the entry added to the directory it just made, and the file created and written with the
+; type the path names.
+(allow systemd_tmpfiles_t tilo_fs_state_t (dir (create getattr setattr search write add_name)))
+(allow systemd_tmpfiles_t tilo_fs_state_t (file (create getattr setattr open write)))
 ; --native-owner names the local person by uid; fs resolves accounts.
 (allow tilo_fs_t passwd_file_t (file (getattr open read)))
+; fs tells whether this computer's daemon is the system's, which the unit file's name says even
+; before the daemon binds; it reads the name's existence alone.
+(allow tilo_fs_t systemd_unit_file_t (dir (search)))
+(allow tilo_fs_t systemd_unit_file_t (file (getattr)))
 
 ; Local sockets in /run/tilo (var_run_t, shared by the identity group):
 ; the storage-accounting, document-media and workspace-content sockets. The

@@ -7,8 +7,8 @@ Wants=network.target
 # does not wait for it; wait here instead. tilo-store-volume.service prepares
 # it for the local person (creating an image-backed store on installs without
 # a store partition) and writes the backend arguments below.
-Wants=tilo-store-volume.service var-lib-tilo-store.mount
-After=tilo-store-volume.service var-lib-tilo-store.mount
+Wants=tilo-store-volume.service var-lib-tilo-store.mount tilo-runtime.service
+After=tilo-store-volume.service var-lib-tilo-store.mount tilo-runtime.service
 # Iroh reconnects as interfaces become usable, so waiting for
 # network-online.target only stalls offline boots and does not establish a
 # stronger readiness condition. Start concurrently with the greeter; the mount
@@ -70,7 +70,7 @@ Type=simple
 # workspace — i.e. exactly the access an unenforced mount gave. This
 # change does not narrow the single-user desktop; it makes the
 # enforcement point live so that a restriction added to
-# /var/lib/tilo/fs-capabilities.json actually bites, and so a mount joined
+# /var/lib/tilo/fs/capabilities.json actually bites, and so a mount joined
 # from a peer's ticket has somewhere to put a narrower policy.
 #
 # The backend. With a store volume mounted, tilo-store-volume.service
@@ -84,7 +84,7 @@ Environment=TILO_FS_BACKEND_ARGS=--backend=fuse
 EnvironmentFile=-/run/tilo-store/fs.env
 ExecStart=/usr/bin/fs serve --mount-point /var/workspace --cache-dir /var/cache/quick-fs \
     --storage-sock /run/tilo/fs-storage/storage.sock --blob-sock /run/tilo/fs-blobs.sock \
-    --acl /var/lib/tilo/fs-capabilities.json --member person:local \
+    --acl /var/lib/tilo/fs/capabilities.json --member person:local \
     $TILO_FS_BACKEND_ARGS
 # No ExecStop=: the daemon ends its own mount. systemd's SIGTERM takes the
 # daemon's stop path, which unmounts and then makes the final namespace save.

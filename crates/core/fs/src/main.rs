@@ -1345,7 +1345,7 @@ mod tests {
                 };
                 assert_eq!(
                     acl.acl.as_deref(),
-                    Some(Path::new("/var/lib/tilo/fs-capabilities.json")),
+                    Some(Path::new("/var/lib/tilo/fs/capabilities.json")),
                     "fs.service must pass --acl or the shipped mount enforces nothing"
                 );
                 assert!(
@@ -1366,9 +1366,9 @@ mod tests {
                     .expect("the shipped tmpfiles snippet must exist");
                 let seeding = conf
                     .lines()
-                    .find(|l| l.starts_with("C ") && l.contains("/var/lib/tilo/fs-capabilities.json"))
+                    .find(|l| l.starts_with("C ") && l.contains("/var/lib/tilo/fs/capabilities.json"))
                     .unwrap_or_else(|| {
-                        panic!("no tmpfiles line creates /var/lib/tilo/fs-capabilities.json:\n{conf}")
+                        panic!("no tmpfiles line creates /var/lib/tilo/fs/capabilities.json:\n{conf}")
                     });
                 assert!(
                     seeding.contains("/usr/share/tilo/fs-capabilities.json"),
@@ -1413,7 +1413,7 @@ mod tests {
         {
             use tilo_fs::Access;
 
-            let history = os_file("os/tests/seeded-state/var/lib/tilo/fs-capabilities.json");
+            let history = os_file("os/tests/seeded-state/var/lib/tilo/fs/capabilities.json");
             let mut versions: Vec<_> = std::fs::read_dir(&history)
                 .expect("the seeded capability list history must exist")
                 .map(|entry| entry.expect("history entry").path())

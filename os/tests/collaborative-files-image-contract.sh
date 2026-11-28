@@ -126,7 +126,7 @@ require_line /usr/lib/systemd/system/systemd-growfs-root.service.d/10-tilo-compo
 # Keep the unit/launcher protocol literal and paths tied together.  Exact-line
 # checks catch a continuation accidentally being dropped from ExecStart.
 require_text /usr/lib/systemd/system/fs.service "/usr/bin/fs serve --mount-point /var/workspace --cache-dir /var/cache/quick-fs"
-require_text /usr/lib/systemd/system/fs.service "--acl /var/lib/tilo/fs-capabilities.json --member person:local"
+require_text /usr/lib/systemd/system/fs.service "--acl /var/lib/tilo/fs/capabilities.json --member person:local"
 require_line /usr/lib/systemd/system/fs.service "ConditionPathExists=/dev/fuse"
 require_line /usr/lib/systemd/system/fs.service "ConditionDirectoryNotEmpty=/var/lib/tilo/device/certs"
 # The daemon unmounts itself on systemd's SIGTERM; an ExecStop= naming
@@ -176,7 +176,7 @@ if grep -Fq -- '--provision-identity' "$(at /usr/libexec/tilo-session)" \
 fi
 require_text /usr/lib/tmpfiles.d/tilo.conf "d  /var/workspace"
 require_text /usr/lib/tmpfiles.d/tilo.conf "d  /var/cache/quick-fs"
-require_text /usr/lib/tmpfiles.d/tilo.conf "C  /var/lib/tilo/fs-capabilities.json"
+require_text /usr/lib/tmpfiles.d/tilo.conf "C  /var/lib/tilo/fs/capabilities.json"
 
 # Files must be installed through the same registry/payload route the launcher
 # consumes.  A loose /usr/bin copy alone does not make it launchable as an app.
@@ -330,7 +330,7 @@ if [ "$mode" = runtime ]; then
   else
     case "$fs_type" in fuse|fuse.*) ;; *) die "/var/workspace type is $fs_type without a store, not FUSE" ;; esac
   fi
-  [ -r /var/lib/tilo/fs-capabilities.json ] || die "live ACL seed is missing"
+  [ -r /var/lib/tilo/fs/capabilities.json ] || die "live ACL seed is missing"
 
   # This command is run as the installed login user over SSH, after the
   # graphical login has started its systemd --user manager.
