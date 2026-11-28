@@ -2743,6 +2743,15 @@ impl Session {
         &self.shared.handle
     }
 
+    /// The workspace in front, as its id, when a device holds it: none while the shell shows the
+    /// workspace it started with, which no device holds until the person's own takes its place.
+    #[must_use]
+    pub fn workspace_in_front(&self) -> Option<String> {
+        self.shared
+            .workspace_in_front()
+            .map(|workspace| workspace.to_string())
+    }
+
     /// The shell's notifications: the banners it is showing now and the
     /// centre it keeps behind them.
     #[must_use]

@@ -620,21 +620,11 @@ impl Session {
         self.shared
             .wallpapers
             .set_active(active.map(|workspace| workspace.to_string()));
-        // A program's question no workspace runs is asked in the workspace in front. The
-        // workspace the shell started with stands for the person's own until the daemon names
-        // the one they start in: no device holds it, so it is no workspace to ask in, and a
-        // question waits until the person's own takes its place.
-        #[cfg(target_os = "linux")]
-        let seed = self
-            .shared
-            .personal
-            .as_ref()
-            .and_then(|personal| personal.borrow().seed());
-        #[cfg(not(target_os = "linux"))]
-        let seed = None;
+        // A program's question no workspace runs is asked in the workspace in front, once a device
+        // holds one: until then it waits, as it does with none in front.
         self.shared.program_notices.in_front(
-            active
-                .filter(|workspace| Some(*workspace) != seed)
+            self.shared
+                .workspace_in_front()
                 .map(|workspace| workspace.to_string()),
         );
         // The picture the workspace in front shows, as the shell's views draw it under everything:
@@ -643,9 +633,10 @@ impl Session {
             active.and_then(|workspace| self.shared.wallpapers.picture(&workspace.to_string())),
         );
         tilo_ui_base::part_paint::wallpaper::install(Some(self.shared.wallpaper.clone()));
-        // A command the person starts here joins the workspace in front: the file is written on
-        // the switch, never read for on a clock of its own.
-        self.published_workspace.follow(active);
+        // A command the person starts here joins the workspace in front, once a device holds one:
+        // the file is written on the switch, never read for on a clock of its own.
+        self.published_workspace
+            .follow(self.shared.workspace_in_front());
         // A workspace in front that changed is a switch the person made; its frames are timed until
         // the session rests.
         if self

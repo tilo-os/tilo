@@ -42,8 +42,10 @@ pub(crate) struct ShownWorkspace {
 }
 
 impl Shown {
-    /// What `tree` shows.
-    pub(crate) fn of(tree: &Layout) -> Self {
+    /// What `tree` shows, with `front` in front: the workspace the shell shows there when a device
+    /// holds it, and none while it shows the one it started with
+    /// ([`crate::Shared::workspace_in_front`]).
+    pub(crate) fn of(tree: &Layout, front: Option<WorkspaceId>) -> Self {
         Self {
             workspaces: tree
                 .workspaces
@@ -54,7 +56,7 @@ impl Shown {
                     name: workspace.name.clone(),
                 })
                 .collect(),
-            active: tree.active,
+            active: front.unwrap_or_default(),
             outputs: tree.outputs.clone(),
             fullscreen: tree.fullscreen,
         }
@@ -154,17 +156,22 @@ impl DeviceState {
         self.kept.borrow().applied(tree)
     }
 
-    /// Keep what `tree` shows, read at `revision` of the session: a pass that finds the session where
-    /// the last one left it keeps nothing. `None` reads it now, whatever moved. Whether it changed
-    /// since it was last kept.
-    pub(crate) fn keep(&self, revision: Option<u64>, tree: impl FnOnce() -> Layout) -> bool {
+    /// Keep what `tree` shows, read at `revision` of the session, with `front` — a workspace a
+    /// device holds — in front: a pass that finds the session where the last one left it keeps
+    /// nothing. `None` reads it now, whatever moved. Whether it changed since it was last kept.
+    pub(crate) fn keep(
+        &self,
+        revision: Option<u64>,
+        front: Option<WorkspaceId>,
+        tree: impl FnOnce() -> Layout,
+    ) -> bool {
         if let Some(revision) = revision {
             if self.seen.get() == Some(revision) {
                 return false;
             }
             self.seen.set(Some(revision));
         }
-        let shown = Shown::of(&tree());
+        let shown = Shown::of(&tree(), front);
         {
             let mut kept = self.kept.borrow_mut();
             if *kept == shown {
@@ -220,6 +227,29 @@ mod tests {
         }
     }
 
+    /// The workspace the shell started with is shown, but it is no workspace in front while no
+    /// device holds it: what is kept names none, until the person's own stands in its place.
+    #[test]
+    fn a_workspace_no_device_holds_is_not_kept_in_front() {
+        let state = DeviceState::default();
+        let seed = session(1);
+        assert!(state.keep(Some(1), None, || seed.clone()));
+        assert!(
+            state.kept.borrow().active.is_nil(),
+            "a workspace no device holds is none in front"
+        );
+        assert_eq!(
+            state.kept.borrow().workspaces.len(),
+            1,
+            "the shell still shows the workspace it started with"
+        );
+        assert!(
+            state.keep(Some(2), Some(seed.active), || seed.clone()),
+            "the person's own in its place is a change"
+        );
+        assert_eq!(state.kept.borrow().active, seed.active);
+    }
+
     /// The workspaces the session showed and the one in front are kept, and a session opened again shows
     /// them in place of the one it was opened with.
     #[test]
@@ -227,19 +257,19 @@ mod tests {
         let state = DeviceState::default();
         let first = session(1);
         assert!(
-            state.keep(Some(1), || first.clone()),
+            state.keep(Some(1), Some(first.active), || first.clone()),
             "what was never kept is written"
         );
         assert!(
-            !state.keep(Some(1), || first.clone()),
+            !state.keep(Some(1), Some(first.active), || first.clone()),
             "a session that did not move is not read"
         );
         assert!(
-            !state.keep(Some(2), || first.clone()),
+            !state.keep(Some(2), Some(first.active), || first.clone()),
             "an unchanged session writes nothing"
         );
         let second = session(2);
-        assert!(state.keep(Some(3), || second.clone()));
+        assert!(state.keep(Some(3), Some(second.active), || second.clone()));
         let mut reopened = session(1);
         assert!(state.applied(&mut reopened));
         assert_eq!(reopened.active, WorkspaceId::from_u128(2));

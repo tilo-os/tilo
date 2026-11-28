@@ -655,11 +655,17 @@ impl Activity {
         self.0.shown.keeps_no_workspace()
     }
 
-    /// Keep what `tree` shows of this device: the workspace in front and the displays' partition.
-    /// Read at `revision` of the session, so a session that did not move is not read.
+    /// Keep what `tree` shows of this device: the workspace `front` in front, which a device holds
+    /// ([`crate::Shared::workspace_in_front`]), and the displays' partition. Read at `revision` of
+    /// the session, so a session that did not move is not read.
     #[cfg(target_os = "linux")]
-    pub fn keep_shown(&self, revision: Option<u64>, tree: impl FnOnce() -> Layout) -> bool {
-        self.0.shown.keep(revision, tree)
+    pub fn keep_shown(
+        &self,
+        revision: Option<u64>,
+        front: Option<WorkspaceId>,
+        tree: impl FnOnce() -> Layout,
+    ) -> bool {
+        self.0.shown.keep(revision, front, tree)
     }
 
     /// The workspace a change the model wrote back leaves the session at, if one is waiting.

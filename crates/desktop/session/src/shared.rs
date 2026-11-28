@@ -15,9 +15,11 @@ impl Shared {
         if crate::termination::asked() {
             return;
         }
-        self.activity.keep_shown(Some(self.handle.revision()), || {
-            self.handle.read(Clone::clone)
-        });
+        self.activity.keep_shown(
+            Some(self.handle.revision()),
+            self.workspace_in_front(),
+            || self.handle.read(Clone::clone),
+        );
         // What the layout keeps of the kept apps' windows, their keepers keep too: the windows
         // take the same tabs after an in-place restart.
         #[cfg(target_os = "linux")]
@@ -47,7 +49,9 @@ impl Shared {
             return;
         }
         self.activity
-            .keep_shown(None, || self.handle.read(Clone::clone));
+            .keep_shown(None, self.workspace_in_front(), || {
+                self.handle.read(Clone::clone)
+            });
         // What each window was opened on reaches the layout with the windows, so the session that
         // follows opens them there.
         let named = self.desktop.with_policy(|policy| policy.window_items());
@@ -304,11 +308,40 @@ impl Shared {
 
     /// The workspace in front, as its id: where a chosen notification's app opens.
     pub(crate) fn active_workspace_id(&self) -> String {
-        self.handle.read(|tree| {
+        self.workspace_in_front()
+            .map(|workspace| workspace.to_string())
+            .unwrap_or_default()
+    }
+
+    /// The workspace in front, when it is one a device holds: the shell shows a workspace of its
+    /// own until the daemon names the one the person starts in, and that stand-in is no workspace
+    /// to act in. `None` while it stands, and when no workspace is in front.
+    pub(crate) fn workspace_in_front(&self) -> Option<tilo_desktop_model::WorkspaceId> {
+        let active = self.handle.read(|tree| {
             tree.active_workspace()
-                .map(|held| held.id().to_string())
-                .unwrap_or_default()
-        })
+                .map(tilo_desktop_model::Workspace::id)
+        })?;
+        if active.is_nil() || self.stand_in() == Some(active) {
+            return None;
+        }
+        let held = self.view.as_ref().is_none_or(|view| view.holds(active));
+        held.then_some(active)
+    }
+
+    /// The workspace the shell started with while it stands for the person's own
+    /// ([`crate::workspaces::Personal::seed`]): no device holds it until the person's own takes
+    /// its place.
+    #[cfg(target_os = "linux")]
+    fn stand_in(&self) -> Option<tilo_desktop_model::WorkspaceId> {
+        self.personal
+            .as_ref()
+            .and_then(|personal| personal.borrow().seed())
+    }
+
+    /// A page keeps no workspaces of its own, so it shows none that stands in for one.
+    #[cfg(not(target_os = "linux"))]
+    fn stand_in(&self) -> Option<tilo_desktop_model::WorkspaceId> {
+        None
     }
 
     /// Take up what the workspace's history wrote back and what the person opened from it, and tell
