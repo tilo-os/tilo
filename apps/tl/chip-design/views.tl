@@ -45,18 +45,10 @@ view window(p: Project) {
         .then(set(stage, ""))
         .then(set(macro, ""))
     ui.NavShell(
-        content_kind: if selected == "graph" { .canvas } else { .page },
+        content_kind: if selected == "graph" { .grid } else { .page },
         title: window_title(p, selected, subject),
         sidebar_title: "Chip Design",
     ) {
-        sidebar_actions: {
-            ui.Button("Operator graph", icon: .git_branch, icon_only: true) {
-                on press: set(selected, "graph").then(set(subject, ""))
-            }
-            ui.Button("Import report", icon: .file_plus, icon_only: true) {
-                on press: file.choose(import_file(p), accept: ["application/json"])
-            }
-        }
         sidebar: {
             places(p, selected, subject, stage, macro)
         }
@@ -72,40 +64,44 @@ view window(p: Project) {
             }
         }
         content: {
-            stack(gap: .related) {
-                if p.failure != "" {
-                    ui.Banner(
-                        "That could not be done",
-                        message: p.failure,
-                        kind: .warning,
-                        action: "Dismiss",
-                    ) {
-                        on act: dismiss(p)
+            stack(gap: .related, fill) {
+                scroll(fill) {
+                    stack(gap: .related, padding: .section) {
+                        if p.failure != "" {
+                            ui.Banner(
+                                "That could not be done",
+                                message: p.failure,
+                                kind: .warning,
+                                action: "Dismiss",
+                            ) {
+                                on act: dismiss(p)
+                            }
+                        }
+                        if p.notice != "" {
+                            ui.Banner(p.notice, kind: .success, action: "Dismiss") {
+                                on act: dismiss(p)
+                            }
+                        }
+                        if selected == "graph" {
+                            graph_body(p, node, output_node, output_port)
+                        } else if let r = shown_receipt(p, subject) {
+                            receipt_body(p, r, stage, macro)
+                        } else if let r = shown_report(p, subject) {
+                            report_body(r)
+                        } else if subject != "" {
+                            // What the window held was removed, here or by someone it is shared with.
+                            ui.EmptyState(
+                                "Report is no longer in this project",
+                                icon: .file_text,
+                                message: "Someone you share this project with removed it.",
+                                action: "Show all",
+                            ) {
+                                on act: set(selected, "all").then(set(subject, ""))
+                            }
+                        } else {
+                            evidence_list(p, selected, subject, stage, macro)
+                        }
                     }
-                }
-                if p.notice != "" {
-                    ui.Banner(p.notice, kind: .success, action: "Dismiss") {
-                        on act: dismiss(p)
-                    }
-                }
-                if selected == "graph" {
-                    graph_body(p, node, output_node, output_port)
-                } else if let r = shown_receipt(p, subject) {
-                    receipt_body(p, r, stage, macro)
-                } else if let r = shown_report(p, subject) {
-                    report_body(r)
-                } else if subject != "" {
-                    // What the window held was removed, here or by someone it is shared with.
-                    ui.EmptyState(
-                        "Report is no longer in this project",
-                        icon: .file_text,
-                        message: "Someone you share this project with removed it.",
-                        action: "Show all",
-                    ) {
-                        on act: set(selected, "all").then(set(subject, ""))
-                    }
-                } else {
-                    evidence_list(p, selected, subject, stage, macro)
                 }
             }
         }
@@ -376,7 +372,7 @@ template view report_body(r: Report) {
             )
         }
     }
-    ui.Button("Remove report", icon: .trash_2, role: .destructive) {
+    ui.Button("Delete report", icon: .trash_2, role: .destructive) {
         on press: remove_report(project, r)
     }
 }
@@ -439,7 +435,7 @@ template view receipt_body(p: Project, r: Receipt, stage: State<Text>, macro: St
     if r.flow {
         flow_body(p, r, stage, macro)
     }
-    ui.Button("Remove verification receipt", icon: .trash_2, role: .destructive) {
+    ui.Button("Delete verification receipt", icon: .trash_2, role: .destructive) {
         on press: remove_verification(p, r)
     }
 }
@@ -723,12 +719,16 @@ view flow_body(p: Project, r: Receipt, stage: State<Text>, macro: State<Text>) {
         ) {
             for chosen in r.stages.sort_by(s -> s.key) {
                 ui.GraphNode(chosen.key, width: .some(260.0)) {
-                    evidence_stage_card(stage, chosen)
+                    stack(gap: .tight) {
+                        evidence_stage_card(stage, chosen)
+                    }
                 }
             }
             for link in r.subflows.sort_by(s -> s.key) {
                 ui.GraphNode(link.key, width: .some(260.0)) {
-                    evidence_subflow_card(p, r, link)
+                    stack(gap: .tight) {
+                        evidence_subflow_card(p, r, link)
+                    }
                 }
             }
         }
@@ -742,8 +742,10 @@ view flow_body(p: Project, r: Receipt, stage: State<Text>, macro: State<Text>) {
         stage_body(p, .some(r), held, macro)
     }
     ui.Section(title: "Original artifact references") {
-        for artifact in r.artifacts.sort_by(a -> a.name) {
-            ui.ListRow(title: artifact.name, secondary: artifact.sha256, dense: true)
+        ui.PropertyList {
+            for artifact in r.artifacts.sort_by(a -> a.name) {
+                ui.Property(artifact.name, artifact.sha256)
+            }
         }
     }
 }
@@ -1098,21 +1100,21 @@ template view operator_body(p: Project, op: Operator) {
             ui.Property("Out", "{port_words(port.key)}: {port.data_type}")
         }
     }
-    row(gap: .related, align: .end) {
-        ui.TextInput(bind: op.shape_text, placeholder: shape_said(op.shape), fill)
+    stack(gap: .tight) {
+        ui.TextInput(bind: op.shape_text, placeholder: shape_said(op.shape))
         ui.Button("Apply shape", icon: .check) {
             on press: apply_shape(p, op)
         }
     }
     if op.has_output_width {
-        row(gap: .related, align: .end) {
-            ui.TextInput(bind: op.width_text, placeholder: "{op.output_width}", fill)
+        stack(gap: .tight) {
+            ui.TextInput(bind: op.width_text, placeholder: "{op.output_width}")
             ui.Button("Apply output width", icon: .check) {
                 on press: apply_width(p, op)
             }
         }
     }
-    row(gap: .tight) {
+    row(gap: .tight, wrap: true) {
         ui.Button("Move left", icon: .chevron_left) {
             on press: move_operator(p, op, op.x - 32, op.y)
         }
@@ -1131,7 +1133,7 @@ template view operator_body(p: Project, op: Operator) {
             on press: disconnect(p, op, connection.to_port)
         }
     }
-    ui.Button("Remove operator", icon: .trash_2, role: .destructive) {
+    ui.Button("Delete operator", icon: .trash_2, role: .destructive) {
         on press: remove_operator(p, op)
     }
 }

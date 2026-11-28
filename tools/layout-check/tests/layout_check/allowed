@@ -20,11 +20,11 @@ coded-name backups › snapshot_row › ui.ListRow [SwipeRow]
 
 # Imported evidence keeps the identity its producer gave it, and the words rule reads a
 # checkpoint's or a mapping's name as code: a receipt's evidence, a check's name, a stage.
-coded-name chip-design › places › ui.NavList [NavRow]
+coded-name chip-design › window › places [NavRow]
 coded-name chip-design › receipt_page › std.document [ObjectHeader]
 coded-name chip-design › receipt_page › std.document [PropertyList]
-coded-name chip-design › window › evidence_list [ListRow]
-coded-name chip-design › window › places [NavList]
+coded-name chip-design › window › stack [ListRow]
+coded-name chip-design › window › ui.NavShell [NavList]
 coded-name chip-design › window › receipt_body [PropertyList]
 coded-name chip-design › window › stack [ObjectHeader]
 coded-name chip-design › window › stack [PropertyList]

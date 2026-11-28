@@ -1004,13 +1004,13 @@ d-ptt4dxra-source = Quelle
 
 d-ptt4dxra-facts = Fakten
 
-d-5uqijyq2 = Bericht entfernen
+d-5uqijyq2 = Bericht löschen
     .did = entfernte einen analytischen Speicherbericht
     .doc = Entfernt einen Bericht und alles, was er angab.
 
 d-5uqijyq2-r = R
 
-d-zzpfsfn4 = Prüfbeleg entfernen
+d-zzpfsfn4 = Prüfbeleg löschen
     .did = entfernte einen Hardware-Verifikationsbeleg
     .doc = Entfernt einen Prüfbeleg und alles, was er angab.
 
@@ -1089,7 +1089,7 @@ d-ja53622w-x = X
 
 d-ja53622w-y = Y
 
-d-jhu3cqwg = Operator entfernen
+d-jhu3cqwg = Operator löschen
     .did = entfernte einen Operator
     .doc = Entfernt einen Operator und jede Verbindung, die er hielt.
 
@@ -1249,7 +1249,7 @@ d-frkvs7gt = Fenster
     .w-exclusions-and-limitations = Ausschlüsse und Grenzen
     .w-verification-exclusion = Ausschluss aus der Prüfung
     .w-reported-numerical-observations = Gemeldete numerische Beobachtungen
-    .w-remove-verification-receipt = Prüfbeleg entfernen
+    .w-delete-verification-receipt = Prüfbeleg löschen
     .w-imported-analytical-storage-report-source-authenticity = Analytischer Speicherbericht importiert. Echtheit der Quelle und Qualität der Quantisierung sind ungeprüft.
     .w-reported-provenance = Gemeldete Herkunft
     .w-model-repository = Modell-Repository
@@ -1273,7 +1273,7 @@ d-frkvs7gt = Fenster
     .w-report-limitation = Grenze des Berichts
     .w-verification-scope = Umfang der Prüfung
     .w-internal-arithmetic-only-the-pinned-config = Nur interne Arithmetik. Die festgelegte Konfiguration wird nicht rekonstruiert; Hardwareleistung und Codequalität werden nicht gemessen.
-    .w-remove-report = Bericht entfernen
+    .w-delete-report = Bericht löschen
     .w-node-identity = Identität des Knotens
     .w-fp32-shape = FP32-Form
     .w-input-width = Eingangsbreite
@@ -1288,7 +1288,7 @@ d-frkvs7gt = Fenster
     .w-move-up = Nach oben verschieben
     .w-move-down = Nach unten verschieben
     .w-disconnect = { $port_words } trennen
-    .w-remove-operator = Operator entfernen
+    .w-delete-operator = Operator löschen
     .w-report-is-no-longer-in-this = Dieser Bericht ist nicht mehr in diesem Projekt
     .w-someone-you-share-this-project-with = Jemand, mit dem du dieses Projekt teilst, hat ihn entfernt.
     .w-show-all = Alle anzeigen
@@ -1323,7 +1323,6 @@ d-frkvs7gt = Fenster
     .w-open-the-operator-graph = Den Operatorgraphen öffnen
     .w-operators = Operatoren
     .w-add-operator = Operator hinzufügen
-    .w-operator = Operator
     .w-zoom-out = Verkleinern
     .w-fit-to-window = An das Fenster anpassen
     .w-zoom-in = Vergrößern
@@ -1360,7 +1359,7 @@ d-xfrgv6rb = Berichtsseite
     .w-report-limitation = Grenze des Berichts
     .w-verification-scope = Umfang der Prüfung
     .w-internal-arithmetic-only-the-pinned-config = Nur interne Arithmetik. Die festgelegte Konfiguration wird nicht rekonstruiert; Hardwareleistung und Codequalität werden nicht gemessen.
-    .w-remove-report = Bericht entfernen
+    .w-delete-report = Bericht löschen
 
 d-znn6bjwe = Belegseite
     .w-nothing-in-this-project-yet = In diesem Projekt ist noch nichts
@@ -1369,7 +1368,7 @@ d-znn6bjwe = Belegseite
     .w-exclusions-and-limitations = Ausschlüsse und Grenzen
     .w-verification-exclusion = Ausschluss aus der Prüfung
     .w-reported-numerical-observations = Gemeldete numerische Beobachtungen
-    .w-remove-verification-receipt = Prüfbeleg entfernen
+    .w-delete-verification-receipt = Prüfbeleg löschen
     .w-reported-evidence-flow = Gemeldeter Nachweisfuss
     .w-reported-evidence-only = Nur gemeldete Nachweise
     .w-declared-input-identity-sha-256 = Angegebene Eingabeidentität SHA-256
@@ -1556,8 +1555,7 @@ d-op24aqz3 = Operatorseite
     .w-move-up = Nach oben verschieben
     .w-move-down = Nach unten verschieben
     .w-disconnect = { $port_words } trennen
-    .w-remove-operator = Operator entfernen
-
+    .w-delete-operator = Operator löschen
 
 d-7xsknovi = Operatorgraph
 

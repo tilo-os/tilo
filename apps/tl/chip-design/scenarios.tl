@@ -302,8 +302,7 @@ scenario "a cpu operator receipt" {
             accepted_outputs: 32,
         ),
     )
-    p.selected = "receipt"
-    p.subject = r.digest
+    p
 }
 
 /// A reported research-library mapping, with its declared scope and observations.
