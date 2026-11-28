@@ -2791,9 +2791,43 @@ const FIRST_LOGIN_TEST: &str =
 /// bound: a founding login is never told its workspace is not bound.
 #[test]
 fn a_computers_first_login_founds_its_workspace_as_its_person_serves() {
-    let Some(root) = isolated_root(FIRST_LOGIN_TEST) else {
+    let _ = first_login(FIRST_LOGIN_TEST, &[]);
+}
+
+const FIRST_LOGIN_WITH_TICKETS_TEST: &str =
+    "device::services::tests::a_computers_first_login_issues_the_first_ticket_its_founder_asks_for";
+
+/// The same founding, its call asking for the first ticket the person issues as they are made:
+/// the call is answered served, with the ticket for a server it asked for, well inside the
+/// bound. A ticket is issued through the person's own services, which is the one thing a
+/// founding cannot answer before they run.
+#[test]
+fn a_computers_first_login_issues_the_first_ticket_its_founder_asks_for() {
+    let Some(answer) = first_login(FIRST_LOGIN_WITH_TICKETS_TEST, &["server".to_owned()]) else {
         return;
     };
+    let issued = answer
+        .as_array()
+        .and_then(|issued| issued.first())
+        .expect("the founding was answered the ticket it asked for");
+    assert_eq!(
+        issued.get("kind").and_then(serde_json::Value::as_str),
+        Some("server")
+    );
+    assert!(
+        issued
+            .get("ticket")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|ticket| ticket.starts_with("tilo1")),
+        "a ticket for the server: {issued:?}"
+    );
+}
+
+/// A fresh computer, whose root this process just made, serves its person as the founding call
+/// `kinds` names waits: that call is answered served, well inside the bound. Answers what the
+/// call was answered, in the process that runs the start.
+fn first_login(test: &str, kinds: &[String]) -> Option<serde_json::Value> {
+    let root = isolated_root(test)?;
     let keys = tilo_identity::provisioning::collaboration_identity_paths();
     let taken = tilo_device_identity::persist::take_device_key(&keys).unwrap();
     let device = taken.key().verifying_key().to_bytes();
@@ -2801,11 +2835,11 @@ fn a_computers_first_login_founds_its_workspace_as_its_person_serves() {
         .expect("the person made here certified this device")
         .user_public_key;
     let founding = Arc::new(crate::device::unclaimed::Founding::default());
-    let waiting = Arc::clone(&founding);
+    let (waiting, asked) = (Arc::clone(&founding), kinds.to_vec());
     let call = std::thread::spawn(move || {
         tilo_rt::app()
             .handle()
-            .block_on(waiting.issue(person, &[], |_| {}))
+            .block_on(waiting.issue(person, &asked, |_| {}))
     });
     let began = Instant::now();
     let daemon = Daemon::start_locked(&root, &mut |_| {}, false, (device, None), &founding, None)
@@ -2816,6 +2850,7 @@ fn a_computers_first_login_founds_its_workspace_as_its_person_serves() {
     assert!(took < Duration::from_secs(20), "under the bound: {took:?}");
     assert!(daemon.workspace().is_ok(), "the founded workspace is here");
     assert_eq!(taken.key().verifying_key().to_bytes(), device);
+    Some(answer.unwrap_or_default())
 }
 
 const FIRST_LOGIN_INSTALLS_TEST: &str =
