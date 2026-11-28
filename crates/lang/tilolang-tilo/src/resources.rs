@@ -6186,6 +6186,35 @@ impl Store for ResourceStore {
         }
     }
 
+    fn discard_run(&mut self, run: &str) {
+        let saved = {
+            let mut runs = self.inner.runs.borrow_mut();
+            let Some(at) = runs.iter().rposition(|(open, _, _)| open == run) else {
+                return;
+            };
+            let saved = runs.get(at).map(|(_, saved, _)| (saved.clone(), at));
+            runs.truncate(at);
+            // Nothing a rehearsal wrote is told, whoever wrote it.
+            self.inner
+                .heard
+                .borrow_mut()
+                .retain(|heard| heard.depth <= at);
+            saved
+        };
+        let Some((saved, at)) = saved else { return };
+        self.restore(saved);
+        // What a call of the rehearsal wrote after it finished is taken back too, unlike a
+        // failed caller's, which keeps what its answered call wrote.
+        self.inner
+            .finished
+            .borrow_mut()
+            .retain(|(depth, _)| *depth <= at);
+        self.inner.cache.borrow_mut().clear();
+        if let Err(error) = self.settle() {
+            tracing::warn!(%error, "what a rehearsal left to send was not sent");
+        }
+    }
+
     fn read(&self, at: &ResourceRef, field: &FieldSpec) -> Result<FieldValue, StoreError> {
         let at = &*self.typed(at);
         let entry = self.field(&at.ty, &field.id);

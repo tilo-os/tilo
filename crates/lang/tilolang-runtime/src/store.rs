@@ -1821,6 +1821,14 @@ pub trait Store {
         let _ = run;
     }
 
+    /// The run `run` was a rehearsal: take everything it wrote back out, including what the
+    /// calls it made wrote after they finished. A caller that fails after a call it waited on
+    /// answered keeps that call's writes ([`Store::abort_run`]); a rehearsal keeps none of them,
+    /// because it ran ahead only to learn what the run would tell and tells no one.
+    fn discard_run(&mut self, run: &str) {
+        self.abort_run(run);
+    }
+
     /// Read a field. Sees the transaction's own uncommitted changes.
     ///
     /// # Errors

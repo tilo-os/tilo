@@ -987,7 +987,9 @@ impl Runtime {
         let outcome = self
             .core
             .invoke_direct_as(Some(run), actor, &action, action.from.as_ref());
-        self.core.store.borrow_mut().abort_run(&rehearsal);
+        // A rehearsal keeps nothing of what it wrote, not even what a call it made wrote after
+        // it answered: it ran ahead to learn what the run tells, and tells no one.
+        self.core.store.borrow_mut().discard_run(&rehearsal);
         *self.core.clock.borrow_mut() = clock;
         let told = self.core.rehearsed.replace(kept).unwrap_or_default();
         match outcome? {
