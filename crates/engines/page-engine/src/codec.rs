@@ -80,6 +80,9 @@ pub enum Ask {
     /// its own, signed in as it. Asked before the page says anything else, since it settles which
     /// engine the page has.
     Account { account: String },
+    /// The person's website account `account` is removed: its profile on this device, then the
+    /// account itself from the workspace ([`crate::PageSession::forget_account`]).
+    ForgetAccount { account: String },
     /// Install the extension package the person chose, named by the address its bytes stand at
     /// in this device's content store (`tilo-blob://…`). A sandboxed app never names a host
     /// path, so the window reads the bytes and hands the engine the package.
@@ -343,6 +346,11 @@ pub fn decode(request: &str) -> Result<Ask, String> {
             account: text(&value, "account")
                 .filter(|account| !account.is_empty())
                 .ok_or_else(|| "an account's page names its account".to_owned())?,
+        },
+        "forget_account" => Ask::ForgetAccount {
+            account: text(&value, "account")
+                .filter(|account| !account.is_empty())
+                .ok_or_else(|| "removing an account names it".to_owned())?,
         },
         // The engine's own developer tools, opened beside the page.
         "developer_tools" => Ask::Command(WebViewCommand::ShowDeveloperTools),

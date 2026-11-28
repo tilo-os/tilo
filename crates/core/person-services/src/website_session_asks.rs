@@ -158,6 +158,35 @@ impl crate::PersonServices {
             session: serde_json::to_string(&session).map_err(|error| error.to_string())?,
         })
     }
+
+    /// Remove the person `identity`'s website account `account`: its cookies leave the vault,
+    /// then the account leaves the workspace's accounts. Only their own goes; one already gone
+    /// is answered as gone. Answers the accounts that remain.
+    ///
+    /// # Errors
+    /// The account is someone else's ([`UNAVAILABLE`]), or the accounts record or the vault does
+    /// not read or take the write.
+    pub async fn forget_website_account(
+        &self,
+        workspace: &str,
+        identity: [u8; 32],
+        account: &str,
+    ) -> Result<tilo_workspace_records::vault::WebsiteAccounts, String> {
+        let kept = Box::pin(self.website_sessions(workspace, SERVICE_SESSION_TYPE)).await?;
+        if let Some(kept) = kept
+            .into_iter()
+            .find(|kept| kept.account.id.as_str() == account)
+        {
+            let binding = setting(&kept.account, "setup_binding").ok_or(UNAVAILABLE)?;
+            let theirs = selection(&kept, identity, binding)
+                .is_some_and(|session| session.service != Service::Web);
+            if !theirs {
+                return Err(UNAVAILABLE.to_owned());
+            }
+            Box::pin(self.forget_website_session(workspace, &kept.account)).await?;
+        }
+        Box::pin(self.website_accounts(workspace, identity)).await
+    }
 }
 
 /// What a website session's command comes to.

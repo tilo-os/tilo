@@ -465,6 +465,10 @@ async fn the_browsers_window_alone_lists_and_opens_the_persons_website_accounts(
             workspace_vault::WEBSITE_ACCOUNT,
             json!({"account": "slack-firefox-1"}),
         ),
+        (
+            workspace_vault::FORGET_WEBSITE_ACCOUNT,
+            json!({"account": "slack-firefox-1"}),
+        ),
     ] {
         assert_eq!(
             refusal(
@@ -483,4 +487,32 @@ async fn the_browsers_window_alone_lists_and_opens_the_persons_website_accounts(
             page_logins::from_a_tilolang_process(BROWSER)
         );
     }
+    // Removed, the account leaves the workspace's accounts and its cookies the vault; removed
+    // again, it is gone already.
+    for _ in 0..2 {
+        let left: workspace_vault::WebsiteAccounts = serde_json::from_value(
+            asking(
+                BROWSER,
+                AppProcess::Unplaced,
+                workspace_vault::FORGET_WEBSITE_ACCOUNT,
+                json!({"account": "slack-firefox-1"}),
+            )
+            .await
+            .expect("Browser's window removes it"),
+        )
+        .unwrap();
+        assert!(left.accounts.is_empty());
+    }
+    assert_eq!(
+        refusal(
+            asking(
+                BROWSER,
+                AppProcess::Unplaced,
+                workspace_vault::WEBSITE_ACCOUNT,
+                json!({"account": "slack-firefox-1"}),
+            )
+            .await
+        ),
+        crate::website_session_asks::UNAVAILABLE
+    );
 }

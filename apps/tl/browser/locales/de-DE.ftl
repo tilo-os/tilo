@@ -480,7 +480,7 @@ d-vsaswu4a = Seitenansicht
     .w-may-use = Darf { $permissions } nutzen
     .w-turn-the-extension-off = Erweiterung ausschalten
     .w-turn-the-extension-on = Erweiterung einschalten
-    .w-remove = Entfernen
+    .w-remove-2 = Entfernen
     .w-install-from-a-file = Aus einer Datei installieren
     .w-link-to-a-chrome-web-store = Link zu einer Chrome-Web-Store-Erweiterung
     .w-add-from-the-store = Aus dem Store hinzufügen
@@ -496,6 +496,7 @@ d-vsaswu4a = Seitenansicht
     .w-send = Senden
     .w-an-agent-browses-this-page-as = Ein Agent liest diese Seite wie jeder Besucher: keine deiner Anmeldungen, Cookies oder gespeicherten Anmeldedaten erreicht sie.
     .w-open = { $title } öffnen
+    .w-remove = { $title } entfernen
 
 d-pu2zdrbu = Schrittzeile
 
@@ -2105,6 +2106,12 @@ d-bkjgrj6d = Konto öffnen
     .w-opening = { $title } wird geöffnet …
 
 d-bkjgrj6d-a = Konto
+
+d-vfsoe3iz = Konto entfernen
+    .doc = Entfernt das Website-Konto `account` aus dem Arbeitsbereich: zuerst geht sein Profil auf diesem Computer mit allem, was das Konto dort behalten hat, dann verlassen seine Cookies den Tresor.
+    .did = hat ein Website-Konto entfernt
+
+d-vfsoe3iz-account = Konto
 
 d-rr56hsff = Konten merken
     .doc = Schreibt die Website-Konten der Person, die sich in einem eigenen Fenster öffnen, so wie der Tresor ihres Fensters sie aufgelistet hat; eine Liste, auf die der Tresor nicht geantwortet hat, lässt sie, wie sie waren.

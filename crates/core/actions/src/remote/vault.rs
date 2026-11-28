@@ -44,6 +44,9 @@ pub const VAULT_WEBSITE_ACCOUNTS: &str = "website-accounts";
 /// The vault's action that opens one of the person's website accounts, for Browser's window
 /// alone.
 pub const VAULT_WEBSITE_ACCOUNT: &str = "website-account";
+/// The vault's action that removes one of the person's website accounts, for Browser's window
+/// alone.
+pub const VAULT_FORGET_WEBSITE_ACCOUNT: &str = "forget-website-account";
 
 // The record kind the workspace keeps its vault in, in Passwords, where every action of the vault
 // that writes takes its step, and the id its declaration binds to it.

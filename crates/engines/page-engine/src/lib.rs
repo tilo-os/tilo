@@ -1319,6 +1319,14 @@ mod tests {
                 title: "Slack (Work)".to_owned(),
             }]));
         }
+        fn forget_website_account(
+            &self,
+            account: &str,
+            done: Answered<Vec<crate::WebsiteAccount>>,
+        ) {
+            self.asked.borrow_mut().push(format!("forget {account}"));
+            done(Ok(Vec::new()));
+        }
     }
 
     /// A website sign-in of the person's own, for every site, with one cookie of `site`'s.

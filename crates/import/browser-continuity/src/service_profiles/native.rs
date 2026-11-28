@@ -5,7 +5,7 @@
 //! are never reused; cleanup is explicit and requires the caller to have waited
 //! for its dedicated engine to terminate. This does not defeat a hostile process
 //! running as the same user.
-use crate::sessions::SessionCookies;
+use crate::sessions::{SessionCookies, valid_id};
 use rustix::fs::{self, AtFlags, Dir, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
@@ -152,12 +152,20 @@ impl Profile {
         }
         let (attempt, needs_import) = match read_receipt(&storage)? {
             Some(receipt) => {
-                if receipt.schema != 1 || receipt.input != input || !valid_attempt(&receipt.attempt)
-                {
+                if receipt.schema != 1 || !valid_attempt(&receipt.attempt) {
                     return Err(unavailable());
                 }
-                parent.sync_all()?;
-                (receipt.attempt, false)
+                if receipt.input == input {
+                    parent.sync_all()?;
+                    (receipt.attempt, false)
+                } else {
+                    // The account was brought again, with newer cookies: what the older ones
+                    // made goes, and the newer ones are taken afresh.
+                    remove_attempts(&parent)?;
+                    fs::unlinkat(&parent, RECEIPT, AtFlags::empty())?;
+                    parent.sync_all()?;
+                    (format!("attempt-{}", uuid::Uuid::new_v4()), true)
+                }
             }
             None => (format!("attempt-{}", uuid::Uuid::new_v4()), true),
         };
@@ -469,6 +477,80 @@ impl Profile {
         parent.sync_all()
     }
 
+    /// Delete the profile of `person`'s selection `id` whole, once no window holds it: what the
+    /// engine kept, its receipt and any fence, so an account brought again starts afresh. One
+    /// that is not there is already gone.
+    ///
+    /// # Errors
+    /// Rejects unsafe IDs or namespaces, a profile a window holds open (`WouldBlock`), or failed
+    /// descriptor-relative deletion.
+    pub fn remove(root: &GrantedRoot, person: [u8; 32], id: &str) -> io::Result<()> {
+        if !valid_id(id) {
+            return Err(unavailable());
+        }
+        let absent = |result: io::Result<File>| match result {
+            Ok(directory) => validate_private(&directory).map(|()| Some(directory)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        };
+        let root = root.directory.try_clone()?;
+        StorageDirectory::from_file(root.try_clone()?)?.validate_namespace_control()?;
+        let Some(namespace) = absent(open_child(&root, OsStr::new("service-sessions")))? else {
+            return Ok(());
+        };
+        let Some(identity) = absent(open_child(&namespace, OsStr::new(&identity_name(&person)?)))?
+        else {
+            return Ok(());
+        };
+        let Some(parent) = absent(open_child(&identity, OsStr::new(id)))? else {
+            return Ok(());
+        };
+        let storage = StorageDirectory::from_file(parent.try_clone()?)?;
+        let _lease = match storage.open_read(OsStr::new(LEASE), Privacy::OwnerOnly) {
+            Ok(_) => Some(
+                storage
+                    .try_acquire_lease(OsStr::new(LEASE), LeaseMode::Exclusive)
+                    .map_err(|_| {
+                        io::Error::new(io::ErrorKind::WouldBlock, "Website session is open")
+                    })?,
+            ),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let mut budget = 100_000;
+        remove_contents(&parent, parent.metadata()?.dev(), 0, &mut budget)?;
+        verify_child(&identity, OsStr::new(id), &parent)?;
+        fs::unlinkat(&identity, id, AtFlags::REMOVEDIR)?;
+        identity.sync_all()
+    }
+
+    /// Every selection a profile is kept for under `root`: its person and its id.
+    ///
+    /// # Errors
+    /// Rejects an unsafe namespace, or one that does not read.
+    pub fn kept(root: &GrantedRoot) -> io::Result<Vec<([u8; 32], String)>> {
+        let root = root.directory.try_clone()?;
+        StorageDirectory::from_file(root.try_clone()?)?.validate_namespace_control()?;
+        let namespace = match open_child(&root, OsStr::new("service-sessions")) {
+            Ok(namespace) => namespace,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        validate_private(&namespace)?;
+        let mut kept = Vec::new();
+        for person in names(&namespace)? {
+            let Some(key) = person_of(&person) else {
+                continue;
+            };
+            let identity = open_child(&namespace, OsStr::new(&person))?;
+            validate_private(&identity)?;
+            for id in names(&identity)?.into_iter().filter(|id| valid_id(id)) {
+                kept.push((key, id));
+            }
+        }
+        Ok(kept)
+    }
+
     fn verify_path(&self) -> io::Result<()> {
         if self.cancelled || marker_exists(&self.parent)? {
             return Err(unavailable());
@@ -526,6 +608,37 @@ fn identity_name(person: &[u8; 32]) -> io::Result<String> {
         write!(name, "{byte:02x}").map_err(io::Error::other)?;
     }
     Ok(name)
+}
+
+/// The names of the entries of `directory`, at most as many as a namespace holds.
+fn names(directory: &File) -> io::Result<Vec<String>> {
+    let mut entries = Dir::read_from(directory)?;
+    let mut names = Vec::new();
+    while let Some(entry) = entries.read() {
+        let entry = entry?;
+        let Ok(name) = std::str::from_utf8(entry.file_name().to_bytes()) else {
+            continue;
+        };
+        if name != "." && name != ".." {
+            names.push(name.to_owned());
+        }
+        if names.len() > 10_000 {
+            return Err(unavailable());
+        }
+    }
+    Ok(names)
+}
+
+/// The person a directory named by [`identity_name`] is of.
+fn person_of(name: &str) -> Option<[u8; 32]> {
+    let mut person = [0_u8; 32];
+    if name.len() != 64 || !name.is_ascii() {
+        return None;
+    }
+    for (byte, pair) in person.iter_mut().zip(name.as_bytes().chunks_exact(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    (identity_name(&person).ok()? == name).then_some(person)
 }
 
 fn valid_attempt(name: &str) -> bool {
@@ -1012,15 +1125,55 @@ mod tests {
                 b"CEF fixture"
             );
             drop(reopened);
-            let mut changed = selected;
+            let mut changed = selected.clone();
             changed.cookies[0].value = "different-private-cookie".into();
-            assert!(Profile::prepare_in(root.path(), &changed).is_err());
+            let mut newer = Profile::prepare_in(root.path(), &changed).unwrap();
+            assert!(newer.needs_import(), "newer cookies are taken afresh");
+            assert_ne!(newer.path().unwrap(), path);
+            assert!(!path.exists(), "what the older cookies made is gone");
+            newer.complete().unwrap();
+            drop(newer);
             changed.identity_public_key = [8; 32];
             let mut other = Profile::prepare_in(root.path(), &changed).unwrap();
             assert!(other.needs_import());
             assert_ne!(other.path().unwrap(), path);
             other.cancel_after_engine_exit().unwrap();
-            assert!(path.is_dir());
+            // Each person's selection keeps a place of its own, an import cancelled for one too.
+            let mut kept = Profile::kept(&grant(root.path())).unwrap();
+            kept.sort();
+            let id = selected.session_id;
+            assert_eq!(kept, vec![([7; 32], id.clone()), ([8; 32], id)]);
+        }
+
+        phase removing_a_profile_deletes_it_whole_once_no_window_holds_it;
+        {
+            let root = fixture_root();
+            let selected = selection();
+            let granted = grant(root.path());
+            let id = selected.session_id.clone();
+            Profile::remove(&granted, [7; 32], &id).unwrap();
+            let mut profile = Profile::prepare_in(root.path(), &selected).unwrap();
+            std::fs::write(profile.path().unwrap().join("cookie-store"), b"fixture").unwrap();
+            profile.complete().unwrap();
+            assert_eq!(
+                Profile::remove(&granted, [7; 32], &id).err().unwrap().kind(),
+                io::ErrorKind::WouldBlock,
+                "a window holds it"
+            );
+            drop(profile);
+            Profile::remove(&granted, [7; 32], &id).unwrap();
+            assert!(
+                !root
+                    .path()
+                    .join("service-sessions")
+                    .join("07".repeat(32))
+                    .join(&id)
+                    .exists()
+            );
+            assert!(Profile::kept(&granted).unwrap().is_empty());
+            assert!(Profile::remove(&granted, [7; 32], "../escape").is_err());
+            let again = Profile::prepare_in(root.path(), &selected).unwrap();
+            assert!(again.needs_import(), "an account brought again starts afresh");
         }
 
         phase incomplete_attempt_is_never_reused_and_cleanup_does_not_follow_links;

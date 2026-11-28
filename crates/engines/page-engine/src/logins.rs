@@ -103,6 +103,9 @@ pub trait LoginVault {
     /// The website accounts of the person's that open in a window of their own (Slack,
     /// Discord), each on a profile of its own. Only Browser's window is answered them.
     fn website_accounts(&self, done: Answered<Vec<crate::WebsiteAccount>>);
+    /// Remove the person's website account `account` from the workspace, its cookies with it,
+    /// answering the accounts that remain. Only Browser's window is answered it.
+    fn forget_website_account(&self, account: &str, done: Answered<Vec<crate::WebsiteAccount>>);
 }
 
 /// What a vault call answered, for the session to carry on with on the window's thread.

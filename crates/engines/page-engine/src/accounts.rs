@@ -65,6 +65,24 @@ impl PageSession {
         }));
     }
 
+    /// Remove the person's website account `account` from the workspace: the app is told the
+    /// accounts that remain as a note, or why it was not removed. Its profile on this device went
+    /// before the window asked. A page with no vault (a private one, a visitor's) removes none.
+    pub fn forget_account(&mut self, account: &str) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        let sender = self.vault_answers.0.clone();
+        self.vault_pending = self.vault_pending.saturating_add(1);
+        vault.forget_website_account(
+            account,
+            Box::new(move |result| {
+                // A window that closed meanwhile has nobody to tell.
+                drop(sender.send(VaultAnswer::Accounts(result)));
+            }),
+        );
+    }
+
     /// Whether the page still waits on its account's engine.
     pub(crate) fn arriving(&self) -> bool {
         self.arriving.is_some()

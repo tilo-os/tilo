@@ -45,7 +45,7 @@ pub use tilo_actions::remote::{ItemRef, VAULT_ITEM_KIND as ITEM_KIND};
 /// step it takes in the record the workspace keeps its vault in ([`VAULT_KIND`] in Passwords).
 /// An item kept is sealed, one forgotten goes, and every use of a secret, a copy and a reveal
 /// included, is written down. A read writes nothing, and an action not named writes nothing.
-pub const VAULT_STEPS: [(&str, &[&str]); 15] = [
+pub const VAULT_STEPS: [(&str, &[&str]); 16] = [
     ("add", &[KEEP_SEALED]),
     ("ask", &[KEEP_SEALED]),
     ("keep", &[KEEP_SEALED]),
@@ -61,6 +61,7 @@ pub const VAULT_STEPS: [(&str, &[&str]); 15] = [
     ("release", &[KEEP_USES]),
     ("website-sign-ins", &[KEEP_USES]),
     ("website-account", &[KEEP_USES]),
+    ("forget-website-account", &[REMOVE_SEALED]),
 ];
 
 pub use tilo_actions::remote::VAULT_SECRET_ANSWERS;
@@ -445,6 +446,17 @@ pub enum VaultAction {
         #[param("The account to open, by its id.")]
         account: String,
     },
+    /// Remove one of the person's website accounts
+    ///
+    /// The person's website account `account` leaves the workspace's accounts, its cookies
+    /// leaving the vault first, answering the [`WebsiteAccounts`] that remain. Browser's window
+    /// deletes the account's own profile on this device before it asks. It is answered only to
+    /// Browser's window, on that window's own connection.
+    #[effect(kind = "outside", returns = WebsiteAccounts)]
+    ForgetWebsiteAccount {
+        #[param("The account to remove, by its id.")]
+        account: String,
+    },
 }
 
 impl std::fmt::Debug for VaultAction {
@@ -470,7 +482,7 @@ macro_rules! ids {
 ids! {
     LIST, ADD, REMOVE, USES, TAKE_BACK, COPY, REVEAL, ASK, FILL_PAGE, WEB_CALL, CODE, SIGN,
     RELEASE, FIND, KEEP, DEVICE_KEY, PAGE_LOGINS, KEEP_PAGE_LOGIN, FORGET_PAGE_LOGIN, PAGE_FILL,
-    WEBSITE_SIGN_INS, WEBSITE_ACCOUNTS, WEBSITE_ACCOUNT
+    WEBSITE_SIGN_INS, WEBSITE_ACCOUNTS, WEBSITE_ACCOUNT, FORGET_WEBSITE_ACCOUNT
 }
 
 /// The vault's actions a person asks of it, from Passwords or as themselves, in catalogue
@@ -544,7 +556,7 @@ pub fn surface() -> tilo_actions::surface::Surface {
 }
 
 /// The page login actions, which only a window of an app's own is answered.
-pub const PAGE_LOGIN_ACTIONS: [&str; 7] = [
+pub const PAGE_LOGIN_ACTIONS: [&str; 8] = [
     PAGE_LOGINS,
     KEEP_PAGE_LOGIN,
     FORGET_PAGE_LOGIN,
@@ -552,6 +564,7 @@ pub const PAGE_LOGIN_ACTIONS: [&str; 7] = [
     WEBSITE_SIGN_INS,
     WEBSITE_ACCOUNTS,
     WEBSITE_ACCOUNT,
+    FORGET_WEBSITE_ACCOUNT,
 ];
 
 /// The action `target` asks when it is one only an app's own process or window is answered, on
@@ -572,6 +585,7 @@ pub fn asked_by_app(target: &RemoteActionTarget) -> Option<&'static str> {
         WEBSITE_SIGN_INS,
         WEBSITE_ACCOUNTS,
         WEBSITE_ACCOUNT,
+        FORGET_WEBSITE_ACCOUNT,
     ];
     (target.provider == PROVIDER)
         .then(|| anywhere.into_iter().find(|id| *id == action))

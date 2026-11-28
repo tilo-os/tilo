@@ -6,7 +6,9 @@
 //! profile, and must read every one of them back before the profile is written down as holding
 //! them ([`session_engine::NativeRestart`]). From then on a window opens the profile as it is,
 //! and a site the person signed out of stays signed out. A profile is held by one window at a
-//! time, and its engine stops when that window closes.
+//! time, and its engine stops when that window closes. Each workspace keeps its accounts'
+//! profiles apart, and an account removed from the workspace, here or elsewhere, takes its
+//! profile with it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -14,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use browser_continuity::service_profiles::{GrantedRoot, Profile};
 use browser_continuity::session_engine::{self, NativeRestart, Wake};
-use browser_continuity::sessions::{Service, SessionCookies};
+use browser_continuity::sessions::{Service, SessionCookies, valid_id};
 use tilo_app_window::page_runner::{AccountProfiles, Arrived};
 use tilo_webview::chromium::ChromiumEngine;
 use tilo_webview::{
@@ -32,22 +34,73 @@ fn answer_by() -> Instant {
 
 /// Opens the person's website accounts on profiles of their own under Browser's data.
 pub struct Accounts {
-    /// The directory the profiles are kept under: Browser's own data, beside its profile.
+    /// The directory the profiles are kept under: the workspace's own, in Browser's data beside
+    /// its profile.
     root: Option<PathBuf>,
 }
 
 impl Accounts {
-    /// The accounts kept under Browser's own data, beside the profile its windows browse in.
+    /// The accounts of the workspace this window's process was started in, kept under Browser's
+    /// own data, beside the profile its windows browse in.
     #[must_use]
     pub fn of_browser() -> Self {
+        let workspace = tilo_action_line::handed::connection()
+            .map(|handed| handed.workspace)
+            .filter(|workspace| valid_id(workspace));
         Self {
             root: tilo_webview::chromium::browsing_profile()
-                .and_then(|profile| profile.parent().map(Path::to_owned)),
+                .and_then(|profile| profile.parent().map(Path::to_owned))
+                .zip(workspace)
+                .map(|(data, workspace)| data.join("accounts").join(workspace)),
         }
+    }
+
+    /// The directory the profiles are kept under, admitted.
+    fn granted(&self) -> Option<GrantedRoot> {
+        GrantedRoot::admit_native(self.root.as_deref()?)
+            .inspect_err(|error| tracing::warn!(%error, "accounts' profiles are unreachable"))
+            .ok()
     }
 }
 
 impl AccountProfiles for Accounts {
+    fn forget(&self, account: &str) -> Result<(), String> {
+        let failed = || "The account's data on this computer could not be deleted".to_owned();
+        let root = self.granted().ok_or_else(failed)?;
+        let kept = Profile::kept(&root).map_err(|_| failed())?;
+        for (person, id) in kept.into_iter().filter(|(_, id)| id == account) {
+            Profile::remove(&root, person, &id).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::WouldBlock {
+                    "The account is open in a window: close it first".to_owned()
+                } else {
+                    tracing::warn!(%error, "an account's profile could not be deleted");
+                    failed()
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    fn keep_only(&self, accounts: &[String]) {
+        let Some(root) = self.granted() else {
+            return;
+        };
+        let Ok(kept) = Profile::kept(&root) else {
+            return;
+        };
+        for (person, id) in kept {
+            if accounts.contains(&id) {
+                continue;
+            }
+            // One a window holds goes the next time the accounts are listed.
+            if let Err(error) = Profile::remove(&root, person, &id)
+                && error.kind() != std::io::ErrorKind::WouldBlock
+            {
+                tracing::warn!(%error, "a removed account's profile could not be deleted");
+            }
+        }
+    }
+
     fn open(&self, session: SessionCookies) -> Result<Arrived, String> {
         let service = session.service;
         let again = || format!("Sign in to {} again", service.label());
@@ -55,8 +108,7 @@ impl AccountProfiles for Accounts {
         if service == Service::Web || session.validate().is_err() || expired(&session) {
             return Err(again());
         }
-        let root = self.root.as_deref().ok_or_else(failed)?;
-        let root = GrantedRoot::admit_native(root).map_err(|_| failed())?;
+        let root = self.granted().ok_or_else(failed)?;
         let mut profile = Profile::prepare(&root, &session).map_err(|error| {
             if error.kind() == std::io::ErrorKind::WouldBlock {
                 format!("{} is open in another window", service.label())
@@ -259,6 +311,49 @@ mod tests {
             }],
             origin_storage: Vec::new(),
         }
+    }
+
+    /// An account removed from the workspace takes its profile with it: removed here, once no
+    /// window holds it, or elsewhere, the next time the accounts are listed. A profile a window
+    /// holds stays, and removing its account here says to close the window first.
+    #[test]
+    fn a_removed_account_takes_its_profile_with_it() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("accounts").join("workspace-1");
+        let accounts = Accounts {
+            root: Some(root.clone()),
+        };
+        let granted = GrantedRoot::admit_native(&root).unwrap();
+        let profile_of = |id: &str| {
+            let mut session = slack("made-up-slack-cookie");
+            session.session_id = id.to_owned();
+            let mut profile = Profile::prepare(&granted, &session).unwrap();
+            std::fs::write(profile.path().unwrap().join("Cookies"), b"fixture").unwrap();
+            profile.complete().unwrap();
+            profile
+        };
+        let person = root.join("service-sessions").join("07".repeat(32));
+        drop(profile_of("slack-firefox-1"));
+        drop(profile_of("slack-firefox-2"));
+        let held = profile_of("slack-firefox-3");
+
+        accounts.keep_only(&["slack-firefox-1".to_owned()]);
+        assert!(person.join("slack-firefox-1").is_dir());
+        assert!(!person.join("slack-firefox-2").exists());
+        assert!(
+            person.join("slack-firefox-3").is_dir(),
+            "a profile a window holds stays"
+        );
+        assert_eq!(
+            accounts.forget("slack-firefox-3").err().as_deref(),
+            Some("The account is open in a window: close it first")
+        );
+        drop(held);
+        accounts.forget("slack-firefox-3").unwrap();
+        accounts.forget("slack-firefox-1").unwrap();
+        accounts.forget("slack-firefox-1").unwrap();
+        assert!(!person.join("slack-firefox-1").exists());
+        assert!(!person.join("slack-firefox-3").exists());
     }
 
     /// Open `session` again once the window before let go of the profile.

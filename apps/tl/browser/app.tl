@@ -702,6 +702,28 @@ action open_account(b: Browser, a: WebsiteAccount) -> Page (icon: .user, label: 
     )
 }
 
+/// Removes the website account `account` from the workspace: its profile on this computer goes
+/// first, with everything the account kept there, then its cookies leave the vault. A window it
+/// is open in keeps it, and the person is asked to close that window first.
+destructive action remove_account(
+    p: Page,
+    account: WebsiteAccount,
+) -> Result<Bool, Text> uses page (
+    icon: .trash,
+    label: "Remove account",
+    did: "removed a website account",
+) {
+    let answered = page_answered(
+        page.call(json.encode(Ask(op: "forget_account", account: .some(account.account)))),
+    )
+    if not answered.ok {
+        return .err(answered.message)
+    }
+    let b = root Browser
+    b.accounts.remove_where(k -> k.account == account.account)
+    return .ok(true)
+}
+
 /// A private window closed: its page goes with it, so nothing of it outlives the window.
 closed action close_private_page(p: Page) {
     if not p.shared {
@@ -3268,6 +3290,11 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
         for a in b.accounts {
             ui.MenuItem(std.say("Open {a.title}"), icon: .user) {
                 on choose: open_account(b, a)
+            }
+        }
+        for a in b.accounts {
+            ui.MenuItem(std.say("Remove {a.title}"), icon: .trash) {
+                on choose: remove_account(p, a)
             }
         }
         ui.MenuItem("History", icon: .clock) {

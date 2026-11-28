@@ -363,7 +363,8 @@ impl crate::PersonServices {
             Ok(
                 asked @ (VaultAction::WebsiteSignIns { .. }
                 | VaultAction::WebsiteAccounts {}
-                | VaultAction::WebsiteAccount { .. }),
+                | VaultAction::WebsiteAccount { .. }
+                | VaultAction::ForgetWebsiteAccount { .. }),
             ) => Some(Box::pin(self.for_browsers_window((app, workspace), asked)).await),
             Ok(_) => None,
             Err(error) => Some(Err(error)),
@@ -401,6 +402,11 @@ impl crate::PersonServices {
             ),
             VaultAction::WebsiteAccount { account } => answer(
                 &Box::pin(self.website_account(workspace, person, &account))
+                    .await
+                    .map_err(refused)?,
+            ),
+            VaultAction::ForgetWebsiteAccount { account } => answer(
+                &Box::pin(self.forget_website_account(workspace, person, &account))
                     .await
                     .map_err(refused)?,
             ),

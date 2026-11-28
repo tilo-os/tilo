@@ -79,6 +79,19 @@ pub trait AccountProfiles: Send + Sync {
         &self,
         session: tilo_webview::sessions::SessionCookies,
     ) -> Result<tilo_page_engine::Arrived, String>;
+
+    /// Delete the profile of the account `account` on this device, with all it kept. One that
+    /// is not here is gone already.
+    ///
+    /// # Errors
+    /// A window holds the account open, or the profile could not be deleted: in the person's
+    /// words.
+    fn forget(&self, account: &str) -> Result<(), String>;
+
+    /// Delete the profile of every account but `accounts` on this device: what the workspace
+    /// no longer holds, removed here or elsewhere. A profile a window holds stays until the
+    /// next time.
+    fn keep_only(&self, accounts: &[String]);
 }
 
 /// What asking the page left to do.
@@ -129,8 +142,13 @@ pub fn ask(
         codec::Ask::Accounts => {
             let _ = engine_of(page);
             if_session(page, PageSession::list_accounts);
+            keep_listed_accounts(page, accounts);
             Ok(Asked::Answered(codec::accepted()))
         }
+        // A website account the person removes: its profile on this device goes first, so
+        // nothing it kept outlives the account, then the account leaves the workspace. A window
+        // that holds it open keeps it, and says so.
+        codec::Ask::ForgetAccount { account } => forget_account(page, &account, accounts),
         // A page that opens one of the person's website accounts settles its engine before
         // anything else is asked: the account's own, signed in as it, which the window's host
         // opens off this thread. A visitor's page opens none.
@@ -258,6 +276,56 @@ fn open_account(
         .replace(PageSession::new_arriving(placeholder, arriving));
     Ok(Asked::Answered(codec::accepted()))
 }
+
+/// Remove the person's website account `account`: its profile on this device goes first, then
+/// the account leaves the workspace, the app told the accounts that remain. A visitor's page
+/// removes none, and says so.
+fn forget_account(
+    page: &Page,
+    account: &str,
+    accounts: Option<&std::sync::Arc<dyn AccountProfiles>>,
+) -> Result<Asked, String> {
+    let _ = engine_of(page);
+    if page.borrow().as_ref().is_some_and(PageSession::is_private) {
+        return Ok(Asked::Answered(codec::visitor()));
+    }
+    accounts
+        .ok_or_else(|| NO_ACCOUNTS.to_owned())?
+        .forget(account)?;
+    session_of(page, |session| session.forget_account(account))?;
+    Ok(Asked::Answered(codec::accepted()))
+}
+
+/// Delete the profiles on this device of the accounts the workspace no longer holds, as the vault
+/// lists them on the window's own connection, off the window's thread. A list the vault did not
+/// answer deletes nothing. A visitor's page lists none.
+#[cfg(not(target_arch = "wasm32"))]
+fn keep_listed_accounts(page: &Page, accounts: Option<&std::sync::Arc<dyn AccountProfiles>>) {
+    use tilo_page_engine::LoginVault as _;
+    let Some(accounts) = accounts.map(std::sync::Arc::clone) else {
+        return;
+    };
+    if page.borrow().as_ref().is_some_and(PageSession::is_private) {
+        return;
+    }
+    let vault = crate::page_vault::NativeVault::new(ui::WakeHandle::new());
+    vault.website_accounts(Box::new(move |listed| {
+        let Ok(listed) = listed else {
+            return;
+        };
+        let listed: Vec<String> = listed.into_iter().map(|account| account.id).collect();
+        let kept = std::thread::Builder::new()
+            .name("tilo-page-accounts".to_owned())
+            .spawn(move || accounts.keep_only(&listed));
+        if let Err(error) = kept {
+            tracing::error!(%error, "removed accounts' profiles could not be deleted");
+        }
+    }));
+}
+
+/// A page in a web browser keeps no account's profile.
+#[cfg(target_arch = "wasm32")]
+fn keep_listed_accounts(_page: &Page, _accounts: Option<&std::sync::Arc<dyn AccountProfiles>>) {}
 
 /// A page in a web browser opens no account: its window has no daemon to ask.
 #[cfg(target_arch = "wasm32")]
@@ -489,6 +557,15 @@ mod tests {
         };
         assert_eq!(account, codec::visitor());
         assert!(page.borrow().as_ref().expect("kept").is_private());
+        // Nor does it remove one: no profile of the person's is touched.
+        let Ok(Asked::Answered(forgot)) = ask(
+            &page,
+            r#"{"op":"forget_account","account":"slack-1"}"#,
+            Some(&accounts),
+        ) else {
+            panic!("a visitor's window answers at once");
+        };
+        assert_eq!(forgot, codec::visitor());
     }
 
     /// Opens no account, and says so if it is asked.
@@ -499,6 +576,12 @@ mod tests {
             _session: tilo_webview::sessions::SessionCookies,
         ) -> Result<tilo_page_engine::Arrived, String> {
             Err("asked to open an account".to_owned())
+        }
+        fn forget(&self, account: &str) -> Result<(), String> {
+            Err(format!("asked to delete the profile of {account}"))
+        }
+        fn keep_only(&self, accounts: &[String]) {
+            panic!("asked to keep only {accounts:?}")
         }
     }
 

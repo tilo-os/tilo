@@ -93,6 +93,20 @@ impl Profile {
     pub fn retry_forget(_root: &GrantedRoot, _person: [u8; 32], _id: &str) -> io::Result<()> {
         Err(unavailable())
     }
+
+    /// Delete a closed website session's profile.
+    /// # Errors
+    /// Always returns `Unsupported`, without touching the filesystem.
+    pub fn remove(_root: &GrantedRoot, _person: [u8; 32], _id: &str) -> io::Result<()> {
+        Err(unavailable())
+    }
+
+    /// The selections profiles are kept for.
+    /// # Errors
+    /// Always returns `Unsupported`, without touching the filesystem.
+    pub fn kept(_root: &GrantedRoot) -> io::Result<Vec<([u8; 32], String)>> {
+        Err(unavailable())
+    }
 }
 
 fn unavailable() -> io::Error {

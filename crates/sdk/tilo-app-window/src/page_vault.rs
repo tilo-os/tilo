@@ -14,9 +14,9 @@ use tilo_action_line::LineClient;
 use tilo_actions::InvocationId;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider as _, Caller, InvokeRequest, ItemRef, ReceiptStatus,
-    RemoteActionTarget, VAULT_FORGET_PAGE_LOGIN, VAULT_KEEP_PAGE_LOGIN, VAULT_PAGE_FILL,
-    VAULT_PAGE_LOGINS, VAULT_WEBSITE_ACCOUNT, VAULT_WEBSITE_ACCOUNTS, VAULT_WEBSITE_SIGN_INS,
-    vault_target,
+    RemoteActionTarget, VAULT_FORGET_PAGE_LOGIN, VAULT_FORGET_WEBSITE_ACCOUNT,
+    VAULT_KEEP_PAGE_LOGIN, VAULT_PAGE_FILL, VAULT_PAGE_LOGINS, VAULT_WEBSITE_ACCOUNT,
+    VAULT_WEBSITE_ACCOUNTS, VAULT_WEBSITE_SIGN_INS, vault_target,
 };
 use tilo_page_engine::{Answered, LoginVault, VaultLogin};
 use tilo_webview::ReleasedText;
@@ -251,6 +251,21 @@ impl LoginVault for NativeVault {
     fn website_accounts(&self, done: Answered<Vec<tilo_page_engine::WebsiteAccount>>) {
         self.call(
             (vault_target(VAULT_WEBSITE_ACCOUNTS), json!({})),
+            None,
+            move |value| done(value.and_then(accounts_listed)),
+        );
+    }
+
+    fn forget_website_account(
+        &self,
+        account: &str,
+        done: Answered<Vec<tilo_page_engine::WebsiteAccount>>,
+    ) {
+        self.call(
+            (
+                vault_target(VAULT_FORGET_WEBSITE_ACCOUNT),
+                json!({"account": account}),
+            ),
             None,
             move |value| done(value.and_then(accounts_listed)),
         );
