@@ -64,15 +64,12 @@ pub struct Walk<P> {
     pub(super) swept: SweptReads,
 }
 
-/// The resource that reads an app's root, by app and directory revision.
 pub(super) type Swept =
     std::collections::HashMap<(String, String), Option<(String, ActionDescriptor)>>;
 
-/// The reads of root resources a session keeps, held across the walks a caller makes of it.
 pub(super) type SweptReads = std::sync::Arc<std::sync::Mutex<Swept>>;
 
 impl<P> Walk<P> {
-    /// A walk over `tree`.
     pub fn new(tree: Tree<P>) -> Self {
         Self {
             tree,
@@ -89,7 +86,6 @@ impl<P> Walk<P> {
         self
     }
 
-    /// [`Self::in_language`] on a walk already held.
     pub fn set_language(&mut self, language: Option<String>) {
         self.tree.set_language(language);
     }
@@ -116,19 +112,14 @@ pub struct LsAsk<'a> {
 /// What a walk listed: the listing, or what the path names said in its place, and the app and
 /// the provider that served it, when one did.
 pub struct Walked {
-    /// What the path lists, or what it names said instead of listing it.
     pub listing: Result<Listing, String>,
     /// The app and the provider that served it, when a resource was listed or an action named.
     pub on: Option<(String, String)>,
     /// The actions the listing names, as their apps declare them: what its words are made from.
     pub declared: Vec<Declared>,
-    /// The one action the path names, when it names one.
     pub page: Option<Declared>,
-    /// Why the installed apps could not be read, when they could not.
     pub unread: Option<String>,
-    /// Whether one of the installed apps is not the caller's to open.
     pub unopened: bool,
-    /// Whether this page reads on after the directory changed under it.
     pub restarted: bool,
 }
 
@@ -141,7 +132,6 @@ pub struct Declared {
 }
 
 impl Declared {
-    /// `action`, declared under `app`, as `forms` call it.
     fn of(action: &ActionDescriptor, forms: Option<&dyn Forms>, app: &str) -> Self {
         Self {
             call: forms
@@ -263,7 +253,6 @@ fn place(path: String, name: String, label: String, kind: String, has_children: 
     }
 }
 
-/// `kind` as `forms` names it, else as it is published.
 fn kind_in<'a>(forms: Option<&'a dyn Forms>, kind: &'a str) -> &'a str {
     forms.and_then(|forms| forms.kind(kind)).unwrap_or(kind)
 }
@@ -735,7 +724,6 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         // action is asked for.
         let mut kinds: BTreeMap<String, Vec<ActionRow>> = BTreeMap::new();
         let mut named_kinds: HashSet<(String, String)> = HashSet::new();
-        // The declarations the rows' actions are named from, once each.
         let mut declared: Vec<Declared> = Vec::new();
         for child in children
             .iter()
@@ -789,7 +777,6 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                     },
                 )
             });
-            // The resource this page ends at, when it ends in the directory read.
             let after = read.as_ref().and_then(|(level, first)| {
                 let last = page_end.checked_sub(first.saturating_add(1))?;
                 Some(level.children.get(last)?.id.clone())
@@ -1230,8 +1217,6 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 return Err(self.kept_here(name, resolved).await.unwrap_or(error));
             }
         };
-        // The path to the resource it is published on; the action follows its `#`, as every
-        // path's does.
         let named_at = match path {
             Some(path) => format!("{}/{}", resolved.path, path),
             None => resolved.path.clone(),
@@ -1281,16 +1266,13 @@ pub struct CallAsk<'a> {
 #[derive(Clone)]
 pub struct Call {
     pub app_id: String,
-    /// The provider it is invoked on.
     pub provider: String,
-    /// The path to the resource it is published on.
     pub path: String,
     pub action: ActionDescriptor,
 }
 
 /// What calling a path came to.
 pub enum Calling {
-    /// The action to invoke.
     At(Box<Call>),
     /// The app must be started first, or its window shown: `opens` says the word names the app's
     /// own open, and `provider` is empty when the app runs nowhere yet.
@@ -1307,7 +1289,6 @@ pub enum Calling {
     },
 }
 
-/// Whether `action` is the word that starts an app: its `open` or its `start`.
 #[must_use]
 pub fn starts_app(action: &str) -> bool {
     action == crate::remote::APPLICATION_OPEN_ACTION
@@ -1335,12 +1316,10 @@ fn delivered_action(resolved: &Resolved, action: &str) -> Option<ActionDescripto
         .cloned()
 }
 
-/// The kind the workspace's folder lists a folder as.
 const FOLDER_KIND: &str = "folder";
 /// The kind a search names a file of the workspace's folder by, as the search publishes it.
 const FOUND_FILE: &str = "file";
 
-/// Each running app once, in the order the providers serve them.
 fn running_app_ids(running: &[&(String, Value)]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     for (_, app) in running {
@@ -1353,7 +1332,6 @@ fn running_app_ids(running: &[&(String, Value)]) -> Vec<String> {
     ids
 }
 
-/// The people whose focused window is one of `app_id`'s, by name.
 fn people_working_in(here: &[crate::remote::Here], app_id: &str) -> Vec<String> {
     here.iter()
         .filter(|member| member.kind == "person")

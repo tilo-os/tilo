@@ -25,7 +25,7 @@ pub fn typed<T: DeserializeOwned + Serialize>(value: Value) -> Result<Value, Str
     serde_json::to_value(typed).map_err(|error| error.to_string())
 }
 
-/// `read`, what `tilo_read` answered for `path`, as the [`Resource`] it reads: a record's
+/// `read`, what a read answered for `path`, as the [`Resource`] it reads: a record's
 /// reading (`record:<app>:<record>`, `{revision, records}`, as the record API answers it) is the
 /// resource at that path whose fields are the record's value; any other read is the resource it
 /// already is.

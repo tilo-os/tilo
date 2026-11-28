@@ -61,9 +61,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         running: &[(String, Value)],
         reads: &mut FoundPaths,
     ) -> Option<(String, String)> {
-        // Only the apps `tilo_ls` lists, by the name it lists them by: a
-        // path it cannot read names nothing. The app the search said the row
-        // is of is tried first.
+        // Only the apps a listing shows, by the name it shows them by, the search's app first.
         let short = |id: &str| app_names(&[id.to_owned()]).join("");
         let mut candidates: Vec<&(String, Value)> = running.iter().rev().collect();
         if let Some(app) = hint {
@@ -106,10 +104,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
     /// same label and kind (a host mints a fresh id at every publication, so
     /// the search's id may name no node the directory answers now).
     fn same_resource(node: &Node, found: &Searched) -> bool {
-        // A bound id names its resource by the logical key at its end, which
-        // is the key the directory publishes it under. A bound field's row
-        // is never another row that shares its name (a note's body is called
-        // what the note is), so nothing else decides it.
+        // A bound id's key decides alone: a note's body is titled what the note is.
         if let Some(key) = bound_key(&found.resource) {
             return key == node.key;
         }
@@ -118,7 +113,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 && (node.resource_type == found.kind || !found.kind.contains('.')))
     }
 
-    /// The path `tilo_ls` takes from the app's root down to the resource
+    /// The path a listing takes from the app's root down to the resource
     /// `found` names, and what it is. It is built upward: each row names its
     /// parent, so the chain from the hit to the app is followed a level at a
     /// time, and each name is the one `ls` writes at that level.
@@ -253,13 +248,10 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
     }
 }
 
-/// The ids of the apps `name` names among those `running` and `installed`:
-/// its whole id or the name `tilo_ls` lists it by, any case. An error naming
-/// the apps there are when it names none, so a search narrowed to an app
-/// that is not there does not answer that nothing matches. `unread` is why
-/// the installed apps could not be read, when they could not: an app that
-/// is not running may then be installed, and the error says why the agent
-/// cannot know rather than that there is no such app.
+/// The ids of the apps `name` names among those `running` and `installed`, by whole id or
+/// listed name, any case. Naming none is an error that lists the apps, so a search narrowed to
+/// a missing app does not answer that nothing matches. `unread` is why the installed apps could
+/// not be read: the error then says the app may be installed, not that there is none.
 pub fn apps_named(
     name: &str,
     running: &[String],
