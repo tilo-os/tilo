@@ -303,6 +303,8 @@ fn pushed_while_it_is_closed(
     person: &[u8; 32],
     auth: &[u8],
 ) {
+    // The phone read the log while it ran, which is looking; then it is killed, and told.
+    phone.stop().expect("the phone's daemon stops");
     let told = tilo_person_services::PersonServices::of(&server.workspaces())
         .tell(
             person,
@@ -312,7 +314,6 @@ fn pushed_while_it_is_closed(
             },
         )
         .expect("the person is told while no device of theirs looks");
-    phone.stop().expect("the phone's daemon stops");
     let host = data.join("host");
     std::fs::create_dir_all(&host).expect("a state directory for the host's sender");
     let trusted = push.certificate.clone();
@@ -327,15 +328,23 @@ fn pushed_while_it_is_closed(
         })
         .expect("the host's sender")
         .telling(server.workspaces());
-    let teller = Teller::new(server.workspaces(), Arc::new(sender)).pacing(Pace {
+    let sender = Arc::new(sender);
+    // The host's teller, as it runs: once the killed phone's last look lapses, it pushes.
+    let watching = Duration::from_secs(2);
+    let running = Teller::new(server.workspaces(), Arc::clone(&sender) as _).pacing(Pace {
+        after: Duration::ZERO,
+        watching,
+    });
+    server.runtime.spawn(running.run());
+    let body = support::until("the killed phone is pushed what waits", || {
+        push.bodies()
+            .pop()
+            .ok_or_else(|| "nothing was pushed".to_owned())
+    });
+    let teller = Teller::new(server.workspaces(), sender).pacing(Pace {
         after: Duration::ZERO,
         watching: Duration::ZERO,
     });
-    // What the teller answers is when it looks again; this test drives its looks itself.
-    let _ = server
-        .runtime
-        .block_on(teller.step(tilo_clock::unix_now_ms()));
-    let body = push.last();
     let plain = key
         .open(&body)
         .expect("the push opens with the phone's key");

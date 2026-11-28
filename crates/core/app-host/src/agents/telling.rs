@@ -246,24 +246,22 @@ impl Teller {
             let wait = self.step(now_ms).await.map_or(IDLE, |at| {
                 Duration::from_millis(at.saturating_sub(now_ms)).clamp(SOONEST, IDLE)
             });
-            let waking = {
-                let Some(invocations) = PersonServices::of(&self.workspaces).invocations() else {
-                    return;
-                };
-                let described = self.workspaces.described().await;
-                let mut waits: Vec<Pin<Box<tilo_actions::remote::Pending<()>>>> = Vec::new();
-                for workspace in &described {
+            // A turn that goes live wakes it too; a host that keeps no invocations, or no
+            // workspace yet, is woken by a log that moves and by the next thing due.
+            let mut waits: Vec<Pin<Box<tilo_actions::remote::Pending<()>>>> = Vec::new();
+            let invocations = PersonServices::of(&self.workspaces).invocations();
+            if let Some(invocations) = invocations {
+                for workspace in self.workspaces.described().await {
                     let (wake, waiting) = ResourceWake::new();
                     invocations.watch(&workspace.id().to_string(), &wake);
                     waits.push(Box::pin(waiting));
                 }
+            }
+            let waking = async move {
                 if waits.is_empty() {
-                    tokio::time::sleep(IDLE).await;
-                    continue;
+                    std::future::pending::<()>().await;
                 }
-                async move {
-                    drop(futures::future::select_all(waits).await);
-                }
+                drop(futures::future::select_all(waits).await);
             };
             tokio::select! {
                 changed = moved.changed() => {
