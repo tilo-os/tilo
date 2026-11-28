@@ -979,6 +979,7 @@ impl Autocomplete {
             let suggestions = f(self.input.value());
             self.list.set_rows(suggestions);
             self.arm_selected();
+            self.arm_first_match();
             return;
         }
         let query = self.input.value().trim().to_lowercase();
@@ -1012,6 +1013,20 @@ impl Autocomplete {
         };
         self.list.set_rows(rows);
         self.arm_selected();
+        self.arm_first_match();
+    }
+
+    /// Arm the first row a typed query can be taken as, so Enter runs it; the arrows move the
+    /// highlight from there, and the next edit arms the first match again. With nothing typed the
+    /// rows are a set to walk, and none is armed until the person does.
+    fn arm_first_match(&mut self) {
+        // A host's own selection stays where the host put it until the host moves it, and with
+        // nothing typed the rows are a set to walk rather than an answer to what was typed.
+        if self.selected.is_some() || self.input.value().trim().is_empty() {
+            return;
+        }
+        self.list
+            .set_highlight(self.list.rows().iter().position(Suggestion::is_pickable));
     }
 
     /// Arm the row whose value is `selected`, where it stands now: what a host that moved the
@@ -1268,7 +1283,6 @@ impl Autocomplete {
                     self.from_row = false;
                     self.recompute();
                     self.open = !self.list.rows().is_empty();
-                    self.list.set_highlight(None);
                 }
             }
         }
@@ -1539,7 +1553,6 @@ impl Widget for Autocomplete {
                     self.from_row = false;
                     self.recompute();
                     self.open = !self.list.rows().is_empty();
-                    self.list.set_highlight(None);
                 }
             }
         }
@@ -1703,7 +1716,6 @@ impl Widget for Autocomplete {
                         self.outcome = AutocompleteOutcome::None;
                         self.recompute();
                         self.open = true;
-                        self.list.set_highlight(None);
                     }
                     handled
                 }
@@ -1829,10 +1841,7 @@ mod tests {
                 ac.begin_edit();
                 dispatch(&mut ac, &char_key("a"));
                 dispatch(&mut ac, &char_key("l"));
-                // No highlight yet → Enter would commit the typed text. Arrow down arms
-                // the first suggestion.
-                assert!(ac.highlighted().is_none());
-                assert!(dispatch(&mut ac, &named_key(NamedKey::ArrowDown)));
+                // The first match is armed as the person types; the arrows move from there.
                 assert_eq!(ac.highlighted().unwrap().value, "alpha");
                 assert!(dispatch(&mut ac, &named_key(NamedKey::ArrowDown)));
                 assert_eq!(ac.highlighted().unwrap().value, "album");
@@ -1845,16 +1854,28 @@ mod tests {
                 assert!(!ac.is_open(), "accept closes the dropdown");
             }
 
-            fn enter_without_a_highlight_commits_the_typed_text() {
+            fn enter_takes_the_first_match_and_commits_text_when_nothing_matches() {
                 let mut ac = suggester_paths();
                 ac.apply_layout_external(Rect::new(0.0, 0.0, 300.0, 34.0));
                 ac.begin_edit();
                 dispatch(&mut ac, &char_key("b"));
+                assert_eq!(ac.highlighted().unwrap().value, "beta");
+                assert!(dispatch(&mut ac, &named_key(NamedKey::Enter)));
+                assert_eq!(ac.take_outcome(), AutocompleteOutcome::Accepted("beta".into()));
+
+                let mut nothing = suggester_paths();
+                nothing.apply_layout_external(Rect::new(0.0, 0.0, 300.0, 34.0));
+                nothing.begin_edit();
+                dispatch(&mut nothing, &char_key("z"));
+                assert!(nothing.highlighted().is_none(), "nothing matches");
                 assert!(
-                    !dispatch(&mut ac, &named_key(NamedKey::Enter)),
+                    !dispatch(&mut nothing, &named_key(NamedKey::Enter)),
                     "Enter goes on to the form's default action"
                 );
-                assert_eq!(ac.take_outcome(), AutocompleteOutcome::Accepted("b".into()));
+                assert_eq!(
+                    nothing.take_outcome(),
+                    AutocompleteOutcome::Accepted("z".into())
+                );
             }
 
             fn escape_cancels() {
@@ -1911,7 +1932,7 @@ mod tests {
             accessible_edits_update_suggestions_and_activate_the_selected_value();
             typing_recomputes_and_opens_the_dropdown();
             arrows_move_highlight_and_enter_accepts_it();
-            enter_without_a_highlight_commits_the_typed_text();
+            enter_takes_the_first_match_and_commits_text_when_nothing_matches();
             escape_cancels();
             clicking_a_row_accepts_that_suggestion();
             tab_completes_without_accepting();
