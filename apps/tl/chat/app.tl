@@ -30,9 +30,9 @@ type Conversations {
     /// person: empty once one is made.
     assistant_trouble: Text = ""
     /// The voice channel a window was asked to join from outside Chat (the shell's roster, a
-    /// script), by the channel's id: the next window of Chat to run joins its call and takes the
-    /// ask back. Joining is the system's call step, which only a window takes, so the ask waits
-    /// here for one rather than being acted on where it was made.
+    /// script), by the channel's id: the window that comes up showing that channel joins its call
+    /// and takes the ask back. Joining is the system's call step, which only a window takes, so
+    /// the ask waits here for one rather than being acted on where it was made.
     join_ask: Text = ""
 }
 
@@ -458,18 +458,19 @@ action new_voice_channel(
 
 /// Asks a window of Chat to join the call held on the voice channel `channel`, by the id
 /// presence names: what the shell's roster, a script or the palette runs to bring this device
-/// into the call a person is in. The ask waits on the conversations ([`Conversations.join_ask`])
-/// and Chat's next window joins it, since a call is joined by a window's own step.
+/// into the call a person is in. It answers the channel, so the window that comes up for the
+/// ask shows it, and the showing takes the call. The ask waits on the conversations
+/// ([`Conversations.join_ask`]), since only a window takes a call step.
 action join_voice_channel(all: Conversations, channel: Text) -> VoiceChannel (
     icon: .phone,
     label: "Join the call",
 ) {
     require channel.trim() != "" "Say which call to join"
+    require voice_named(all, channel.trim()) != .none "The workspace has no voice channel {channel.trim()}"
     let key = channel.trim()
-    if let found = voice_named(all, key) {
-        all.join_ask = key
-        found
-    } else { VoiceChannel(name: key) }
+    let found = voice_named(all, key) ?? VoiceChannel(name: key)
+    all.join_ask = key
+    found
 }
 
 /// Takes back the join a window answered ([`Conversations.join_ask`]): the call it joined needs
@@ -501,6 +502,11 @@ fn voice_named(all: Conversations, key: Text) -> Option<VoiceChannel> {
             },
         )
         .first()
+}
+
+/// Whether `v` is the call a window was asked to join ([`Conversations.join_ask`]).
+fn join_asked(all: Conversations, v: VoiceChannel) -> Bool {
+    all.join_ask != "" and (v.id() == all.join_ask or v.id().ends_with("/{all.join_ask}"))
 }
 
 /// Starts a skill, called `name`. What it is for and how its work is done are written on its
@@ -1978,6 +1984,12 @@ view sidebar(all: Conversations) {
     // Choosing a person makes their conversation and shows it here: the window opens what the
     // action made as a conversation of its own.
     on show(d: Direct): open(d)
+    // A voice channel shown in the window is its call: a window asked to join one joins it as it
+    // comes up, and takes the ask back so no other window joins it again; shown for any other
+    // reason it opens as the person opening it does, joining nothing.
+    on show(v: VoiceChannel): if join_asked(root Conversations, v) {
+        open(v).then(join_call(v)).then(call_joined(root Conversations))
+    } else { open(v) }
     // A sub-agent shows as the conversation it works in, its own under Direct messages.
     on show(a: workspace.Agent): match agent_member(a) {
         .some(who) => message_person(root Conversations, who),
@@ -1997,13 +2009,6 @@ view sidebar(all: Conversations) {
         .then(open(all, view: start_sub_agent))
     on show supervision "Supervision": set(shown, "/assistant/supervision")
         .then(open(all, view: supervision))
-    // A call a window was asked to join from outside Chat (the shell's roster, a script): the
-    // window joins it as it comes up, then takes the ask back so no other window joins it again.
-    if let v = voice_named(all, all.join_ask) {
-        ui.Timer(after: 0.05) {
-            on tick: join_call(v).then(call_joined(all))
-        }
-    }
     ui.NavShell(content_kind: .page, sidebar_title: "Channels") {
         sidebar: {
             // A workspace with no channel and no one else to talk to says so where its places

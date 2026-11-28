@@ -4184,7 +4184,17 @@ impl Hosted {
             // A check the project's host approved that the run started is the invocation's
             // work: it stays open until the check ends, and is answered then.
             Ok(Ran::Done(output)) if self.checks.continues(id, invocation, &output) => None,
-            Ok(Ran::Done(output)) => Some(InvocationUpdate::Succeeded { invocation, output }),
+            Ok(Ran::Done(output)) => {
+                // What a call delivered from outside made or revealed shows in the window, as a
+                // person's own press of it shows what it made: the conversation an outside
+                // Message asked for, the call a roster's Join asked to join. The first alone: a
+                // window shows one page, and an action that names several (a bulk import) opens
+                // no pile of them. One that names no resource opens nothing.
+                if let Some(anchor) = output.resources.first() {
+                    self.reveal(anchor.clone());
+                }
+                Some(InvocationUpdate::Succeeded { invocation, output })
+            }
             // What it calls answers later: the invocation ends with the run, not now.
             Ok(Ran::Waits { on, run, action }) => {
                 let waits = (person.map(str::to_owned), action, signed);

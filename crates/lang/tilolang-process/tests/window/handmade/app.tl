@@ -22,6 +22,16 @@ primary action new_book(s: Shelf) -> Book (icon: .plus) {
     s.books.insert(Book(title: "Untitled"))
 }
 
+/// Puts two books on the shelf at once, as a bulk action that answers several does: the first
+/// alone is what a window shows.
+action new_pair(s: Shelf) -> List<Book> (icon: .plus, label: "New pair") {
+    let first = Book(title: "One")
+    let second = Book(title: "Two")
+    s.books.insert(first)
+    s.books.insert(second)
+    [first, second]
+}
+
 /// Marks a book read or unread.
 action mark(b: Book, read: Bool = not b.read) (
     label: if read { "Mark read" } else { "Mark unread" },

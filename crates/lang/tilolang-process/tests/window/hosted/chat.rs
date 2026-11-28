@@ -18,9 +18,10 @@ use tilo_app_window::{UiNode, Value};
 use tilo_permissions::policy::{self, MemberAccess};
 use tilolang_process::testing::Bus;
 use tilolang_tilo::runtime::{Invoked, ResourceRef, Value as RtValue};
+use ui::component_lifecycle::WindowTitle as _;
 use ui::tilo_actions::MemberId;
 
-use super::{CHAT, Session, Window, find, spec_of};
+use super::{CHAT, Session, Window, find, root_id, spec_of};
 
 /// The agent the person keeps in the workspace, as the policy and the member list name it.
 const AGENT: &str = "helper";
@@ -1129,4 +1130,55 @@ fn a_person_adds_two_files_to_a_message_and_opens_one() {
         .expect("the file reaches the system's open action");
     assert_eq!(open.0, "Launch plan.pdf", "the file the person pressed");
     assert_eq!(open.1, "so.tilo.notes", "the app that opens its kind");
+}
+
+/// A call the shell's roster asks Chat to join, delivered to a window process as the dispatch
+/// delivers it: the action answers the channel, and the window comes up showing it — its call,
+/// with the way in — rather than leaving the person on the sidebar. Showing the channel is what
+/// joins its call and takes the ask back (`chat_calls` holds the step a window takes there).
+#[test]
+fn a_join_asked_from_outside_shows_the_channels_call() {
+    let mut session = Session::new(CHAT, "ada");
+    let root = format!("tl:{CHAT}:{}", root_id(&session, CHAT));
+    let new_channel = crate::change_marks::action_id(&mut session, &root, "New voice channel");
+    let mut channel = Map::new();
+    channel.insert("name".to_owned(), json!("Lounge"));
+    let made = session
+        .invoke(None, None, &root, &new_channel, &channel)
+        .expect("the channel is made");
+    let id = made
+        .value
+        .as_ref()
+        .and_then(|value| value.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| panic!("the channel answers its id: {:?}", made.value))
+        .to_owned();
+
+    let join = crate::change_marks::action_id(&mut session, &root, "Join the call…");
+    let expected = format!("tl:{CHAT}:{id}");
+    let mut ask = Map::new();
+    ask.insert("channel".to_owned(), json!(id));
+    let asked = session
+        .invoke(None, None, &root, &join, &ask)
+        .expect("the ask runs");
+    assert_eq!(
+        asked.resources,
+        vec![expected],
+        "the ask answers the channel, so the window comes up showing it"
+    );
+    session.settle();
+    assert_eq!(
+        session.hosted().window_title(),
+        Some("Lounge"),
+        "the window shows the channel's call, the page its own view gives it"
+    );
+    let names = session
+        .controls()
+        .into_iter()
+        .map(|control| control.name)
+        .collect::<Vec<_>>();
+    assert!(
+        names.iter().any(|name| name == "Join muted"),
+        "with the call's way in: {names:?}"
+    );
 }

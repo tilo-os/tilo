@@ -1293,11 +1293,12 @@ d-msyomsn6-conversation = Unterhaltung
 
 
 d-pmvu5k6b = Beitrittswunsch
-    .doc = Der Sprachkanal, dem ein Fenster von außerhalb von Chat beitreten soll (die Liste der Shell, ein Skript), nach seiner Kennung: Das nächste Fenster von Chat, das läuft, tritt seinem Anruf bei und nimmt den Wunsch zurück.
+    .doc = Der Sprachkanal, dem ein Fenster von außerhalb von Chat beitreten soll (die Liste der Shell, ein Skript), nach seiner Kennung: Das Fenster, das diesen Kanal zeigt, tritt seinem Anruf bei und nimmt den Wunsch zurück. Beitreten ist der Anrufschritt des Systems, den nur ein Fenster geht, darum wartet der Wunsch hier auf eines, statt dort ausgeführt zu werden, wo er entstand.
 
 d-hyqdp5sy = Dem Anruf beitreten
-    .doc = Bittet ein Fenster von Chat, dem Anruf im Sprachkanal `channel` beizutreten, nach der Kennung, die die Präsenz nennt: was die Liste der Shell, ein Skript oder die Befehlspalette ausführt, um dieses Gerät in den Anruf einer Person zu bringen.
+    .doc = Bittet ein Fenster von Chat, dem Anruf im Sprachkanal `channel` beizutreten, nach der Kennung, die die Präsenz nennt: was die Liste der Shell, ein Skript oder die Befehlspalette ausführt, um dieses Gerät in den Anruf einer Person zu bringen. Die Antwort ist der Kanal, sodass das Fenster, das für den Wunsch aufgeht, ihn zeigt, und das Zeigen den Anruf übernimmt. Der Wunsch wartet auf den Unterhaltungen (`Conversations.join_ask`), weil nur ein Fenster einen Anrufschritt geht.
     .w-say-which-call-to-join = Sag, welchem Anruf du beitreten willst
+    .w-the-workspace-has-no-voice-channel = Der Arbeitsbereich hat keinen Sprachkanal { $channel }
 
 d-hyqdp5sy-channel = Kanal
 

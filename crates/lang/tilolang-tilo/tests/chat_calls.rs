@@ -76,6 +76,17 @@ fn steps(view: &mut tilolang_runtime::ViewInstance) -> Vec<CallStep> {
         .collect()
 }
 
+/// The steps the window asked of the system's call, each with the channel it was held on.
+fn asked(view: &mut tilolang_runtime::ViewInstance) -> Vec<(String, CallStep)> {
+    view.poll_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            ViewEvent::Call { target, step } => Some((target.item.unwrap_or_default(), step)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Mutes bo for ada alone, then brings them back at the level they had: a device's own choice,
 /// kept for it and played at once.
 fn mute_and_restore(ada: &Replica, voice: &mut tilolang_runtime::ViewInstance) {
@@ -264,10 +275,10 @@ fn a_call_handed_from_another_device_joins_the_way_chat_joins() {
 }
 
 /// A call a window is asked to join from outside Chat — the shell's roster, a script — is joined
-/// by the window that comes up next, which then takes the ask back so no other window joins it
-/// again.
+/// by the window the ask comes up in, which shows the channel the action answered: showing it
+/// joins its call, and takes the ask back so no other window joins it again.
 #[test]
-fn a_window_asked_from_outside_joins_the_call_and_takes_the_ask() {
+fn a_window_asked_from_outside_joins_the_call_as_it_shows_the_channel() {
     let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
@@ -281,38 +292,59 @@ fn a_window_asked_from_outside_joins_the_call_and_takes_the_ask() {
     let id = target(&channel)
         .item
         .expect("a channel stands under the conversations");
-    // What the roster runs when the person presses Join on someone in that call.
-    call(
+    // What the roster runs when the person presses Join on someone in that call: it answers the
+    // channel, which the window process shows in the window (what a delivered action made).
+    let made = call(
         &ada,
         "join_voice_channel",
         vec![all, Value::text(id.clone())],
     );
     ada.commit();
-
-    // Chat's window comes up and shows the ask: the window joins the call, and the ask goes.
-    let mut window = ada.view(APP);
-    let timer = window.tree().of_kind("ui.Timer").first().map_or_else(
-        || panic!("the window that shows takes the ask"),
-        |node| node.key.clone(),
-    );
-    window.fire(&timer, "tick").unwrap();
-    ada.commit();
-    let asked: Vec<(String, CallStep)> = window
-        .poll_events()
-        .into_iter()
-        .filter_map(|event| match event {
-            ViewEvent::Call { target, step } => Some((target.item.unwrap_or_default(), step)),
-            _ => None,
-        })
-        .collect();
+    let shown = target(&made);
     assert_eq!(
-        asked,
+        shown.item.as_deref(),
+        Some(id.as_str()),
+        "the ask answers the channel it names, so the window comes up showing it"
+    );
+
+    // Chat's window comes up on that channel: showing it joins the call.
+    let mut window = ada.view(APP);
+    assert!(window.show(&shown).unwrap(), "the window shows the channel");
+    ada.commit();
+    assert_eq!(
+        asked(&mut window),
         vec![(id, CallStep::Join)],
         "the window joins the channel the ask named, as the system's call step"
     );
     window.poll_patches().unwrap();
+
+    // The ask is taken back: showing the channel once more joins nothing.
+    assert!(window.show(&shown).unwrap());
+    ada.commit();
     assert!(
-        window.tree().of_kind("ui.Timer").is_empty(),
+        asked(&mut window).is_empty(),
         "the ask is taken back, so no second window joins it again"
+    );
+}
+
+/// A channel shown in a window nobody asked to join — the person moving to it, a search hit —
+/// opens as it does, and joins nothing: joining a call is the person's own step.
+#[test]
+fn a_window_showing_a_channel_joins_nothing_unasked() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let all = Value::resource(&ada.host.root_of(APP).unwrap());
+    ada.commit();
+    let channel = call(&ada, "new_voice_channel", vec![all, Value::text("Lounge")]);
+    ada.commit();
+
+    let mut window = ada.view(APP);
+    assert!(
+        window.show(&target(&channel)).unwrap(),
+        "the window shows the channel"
+    );
+    ada.commit();
+    assert!(
+        asked(&mut window).is_empty(),
+        "a plain visit to a channel joins nothing"
     );
 }

@@ -3,7 +3,9 @@
 //! the app publishes it under.
 
 use super::packages::{package, package_of};
+use super::{HANDMADE, Session, root_id};
 use tilo_actions::InvocationUpdate;
+use ui::component_lifecycle::WindowTitle as _;
 use ui::headless::Driver;
 
 const CALENDAR: &str = "so.tilo.calendar";
@@ -57,5 +59,38 @@ fn a_delivered_call_answers_the_record_the_app_made() {
         output.resources,
         vec![format!("tl:{CALENDAR}:{id}")],
         "the record it made is named by the address the app publishes it under"
+    );
+}
+
+/// A delivered action that answers several resources shows the first of them: a window shows one
+/// page, and a bulk answer opens no pile of them.
+#[test]
+fn a_delivered_call_that_answers_several_shows_the_first() {
+    let mut session = Session::new(HANDMADE, "ada");
+    let root = format!("tl:{HANDMADE}:{}", root_id(&session, HANDMADE));
+    let pair = crate::change_marks::action_id(&mut session, &root, "New pair");
+    let made = session
+        .invoke(None, None, &root, &pair, &serde_json::Map::new())
+        .expect("the pair is made");
+    assert_eq!(
+        made.resources.len(),
+        2,
+        "the answer names both books: {:?}",
+        made.resources
+    );
+    session.settle();
+    assert_eq!(
+        session.hosted().window_title(),
+        Some("One"),
+        "the window shows the first book the answer names"
+    );
+    let shown = session.instance().instance().level_resources();
+    assert!(
+        shown.contains(&made.resources[0]),
+        "the page it opened is the first of them: {shown:?}"
+    );
+    assert!(
+        !shown.contains(&made.resources[1]),
+        "and no page for the second: {shown:?}"
     );
 }
