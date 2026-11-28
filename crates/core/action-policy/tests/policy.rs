@@ -1326,9 +1326,11 @@ tilo_test_env::scenario! {
         );
         assert_eq!(
             sentences(&viewer, &Ids),
-            "workspace r › so.tilo.ownership: everything not allowed. Tilo keeps it from them, \
+            "workspace r › so.tilo.offers › anywhere › answer-offer: undoable changes not allowed. \
+         workspace r › so.tilo.ownership: everything not allowed. Tilo keeps it from them, \
          but it is not encrypted apart: their devices hold the workspace's keys, so only the \
-         workspace itself keeps content from someone. workspace r: reading allowed."
+         workspace itself keeps content from someone. workspace r › so.tilo.offers: undoable \
+         changes allowed. workspace r: reading allowed."
         );
         let owner = roles::role_preset(Role::Owner, "r").assign(
             "o",
