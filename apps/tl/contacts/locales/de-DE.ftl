@@ -44,7 +44,7 @@ d-w5adcbsy = Kontakt
 
 d-zut4kvim = Name
 
-d-rfhxkccf = Organisation
+d-rfhxkccf = Wo sie arbeiten
     .doc = Wo sie arbeiten.
 
 d-7wq5grnt = Rolle

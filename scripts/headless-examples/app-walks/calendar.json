@@ -244,13 +244,13 @@
           {
             "wait_for": {
               "shown": {
-                "prefix": "Event title"
+                "prefix": "Title"
               }
             }
           },
           {
             "click": {
-              "prefix": "Event title"
+              "prefix": "Title"
             }
           },
           {
@@ -371,7 +371,7 @@
         "tl": [
           {
             "click": {
-              "prefix": "Event title"
+              "prefix": "Title"
             }
           },
           {
@@ -511,13 +511,13 @@
           {
             "wait_for": {
               "shown": {
-                "prefix": "Event title"
+                "prefix": "Title"
               }
             }
           },
           {
             "click": {
-              "prefix": "Event title"
+              "prefix": "Title"
             }
           },
           {
@@ -784,13 +784,13 @@
           {
             "wait_for": {
               "shown": {
-                "prefix": "Event title"
+                "prefix": "Title"
               }
             }
           },
           {
             "click": {
-              "prefix": "Event title"
+              "prefix": "Title"
             }
           },
           {

@@ -31,7 +31,7 @@ type Address {
 type Contact (untitled: "No name yet") {
     name: Text
     /// Where they work.
-    org: Text
+    org: Text (label: "Where they work")
     /// What they do there.
     role: Text
     website: Text
