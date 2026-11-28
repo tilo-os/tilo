@@ -800,6 +800,7 @@ mod tests {
             ended_ms: 2,
             exit: 0,
             output: b"hi\n".to_vec(),
+            printed: 3,
             truncated: false,
             job,
             refusal: None,
