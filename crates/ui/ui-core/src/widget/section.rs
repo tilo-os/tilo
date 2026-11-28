@@ -143,6 +143,9 @@ pub struct SectionHeader {
     count: Option<usize>,
     trailing: Option<Element>,
     action: Option<Button>,
+    /// How many lines the title may take before it elides: one for a page's heading, which is one
+    /// band, and two for a card's or a list group's, whose names are often longer than their width.
+    lines: u32,
 }
 
 impl SectionHeader {
@@ -155,6 +158,7 @@ impl SectionHeader {
             count: None,
             trailing: None,
             action: None,
+            lines: 1,
         }
     }
 
@@ -163,6 +167,7 @@ impl SectionHeader {
     pub fn group(title: impl Into<String>) -> Self {
         Self {
             level: Level::Group,
+            lines: 2,
             ..Self::heading(title)
         }
     }
@@ -221,9 +226,9 @@ impl SectionHeader {
             Text::new(&self.title)
                 .with_role(self.level.role())
                 .with_heading_level(self.level.heading_level())
-                // A header is one band, one line high: a title longer than the band says less,
-                // with an ellipsis, rather than wrapping and breaking a word inside it.
-                .with_lines(Some(1))
+                // A title says less with an ellipsis rather than breaking a word inside it; a
+                // card's or a group's name may take the two lines its box has for it.
+                .with_lines(Some(self.lines))
                 .with_truncate(true),
         ));
         if let Some(count) = self.count {
@@ -2233,36 +2238,5 @@ impl Section {
 }
 
 #[cfg(test)]
-mod tests {
-    use tilo_ui_base::text_render::TextRenderer;
-    use tilo_ui_base::theme::Theme;
-
-    use super::Section;
-    use crate::widget::ListRow;
-
-    /// Rows that lead with different things — a glyph column and none — share one leading column,
-    /// so their titles start at one edge.
-    #[test]
-    fn a_run_of_rows_shares_its_widest_leading_column() {
-        let mut section = Section::new(vec![
-            Box::new(ListRow::new("a", "Ada").leading_empty(true)),
-            Box::new(ListRow::new("b", "Grace")),
-        ]);
-        section.sync_rows(&mut TextRenderer::new(), &Theme::dark());
-        let widths: Vec<Option<f64>> = section
-            .parts
-            .children
-            .iter_mut()
-            .filter_map(Section::row_mut)
-            .map(|row| row.shared_leading_for_tests())
-            .collect();
-        assert!(
-            widths[0].is_some(),
-            "a run shares its widest leading column"
-        );
-        assert_eq!(
-            widths[0], widths[1],
-            "both rows start their titles at one edge"
-        );
-    }
-}
+#[path = "section_tests.rs"]
+mod tests;
