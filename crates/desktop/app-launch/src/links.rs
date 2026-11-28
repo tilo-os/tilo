@@ -74,6 +74,18 @@ pub struct HostedWindow {
     pub collaboration: OwnedFd,
     /// What the window was asked to show, which its instance opens on.
     pub opens: Opens,
+    /// The spare host the session started ahead of this launch, which its instance runs in.
+    pub host: Option<HostSpare>,
+}
+
+/// A spare host the session started ahead of a launch, which the launch claims.
+pub struct HostSpare {
+    /// The session's end of its link, which its instance is handed on.
+    pub link: OwnedFd,
+    /// The process's id, as the session started it.
+    pub pid: u32,
+    /// The tilolang runtime and the Tilo runtime it runs on, which its app must name.
+    pub runtimes: (String, String),
 }
 
 /// What a window is asked to show: the record a launch named, the item the window opens on, and
@@ -517,14 +529,15 @@ impl Reservation {
     /// takes the reservation's place as the app's process there, a tilolang app's whose instances
     /// a tilolang host runs, and opens the app's later windows there. The window's patch
     /// connection and then its binding (the app's verified `module`, and its `surface`, the file
-    /// with its hash) go to the spare; the window's instance goes to its host. The link is held for as
-    /// long as the spare runs.
+    /// with its hash) go to the spare; the window's instance goes to its host, the spare host
+    /// `host` when one was started ahead of the launch.
     ///
     /// # Errors
     /// The reservation is gone, or the spare's link is closed: the spare is not bound.
     pub fn bind_spare(
         self,
         spare: Spare,
+        mut host: Option<HostSpare>,
         instance: u64,
         opens: &Opens,
         module: OwnedFd,
@@ -544,7 +557,8 @@ impl Reservation {
                     link.launcher_pid = Some(spare.launcher_pid);
                     link.serves = Serves::Yes;
                     link.hosted = true;
-                    let hosted = hosted_window(&links, link, app, workspace, instance, opens)?;
+                    let hosted =
+                        hosted_window(&links, link, app, workspace, instance, opens, host.take())?;
                     let (surface, surface_hash) = surface.unzip();
                     ToProcess::Bind {
                         binding: Box::new(Binding {
@@ -701,13 +715,14 @@ fn hosted_window(
     workspace: &str,
     instance: u64,
     opens: &Opens,
+    host: Option<HostSpare>,
 ) -> std::io::Result<HostedWindow> {
     let launcher_pid = entry.launcher_pid.ok_or(std::io::ErrorKind::NotConnected)?;
     let collaboration = link
         .connections
         .collaboration(app, workspace, instance, Some(launcher_pid))
         .ok_or_else(|| std::io::Error::other("the instance has no collaboration connection"))?;
-    let (window, host) = runtime_portal::process_link::pair()?;
+    let (window, patch) = runtime_portal::process_link::pair()?;
     ToProcess::Patch {
         instance,
         patch: window,
@@ -718,9 +733,10 @@ fn hosted_window(
         workspace: workspace.to_owned(),
         instance,
         launcher_pid,
-        patch: host,
+        patch,
         collaboration,
         opens: opens.clone(),
+        host,
     })
 }
 
@@ -740,7 +756,7 @@ fn send_window(
     // connection, and the instance the window's collaboration connection.
     let hosted = entry
         .hosted
-        .then(|| hosted_window(link, entry, app, workspace, instance, opens))
+        .then(|| hosted_window(link, entry, app, workspace, instance, opens, None))
         .transpose()?;
     let collaboration = if hosted.is_some() {
         None
@@ -1249,6 +1265,7 @@ mod tests {
                         link: session_end,
                         launcher_pid: 4_100_008,
                     },
+                    None,
                     5,
                     &first_opens,
                     std::fs::File::open("/dev/null").unwrap().into(),

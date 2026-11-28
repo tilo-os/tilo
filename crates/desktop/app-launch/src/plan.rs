@@ -165,12 +165,29 @@ pub struct OrderedPackage<'a> {
 /// What a spare window's launch is named by, in the log and to the spawner: no app's.
 pub const SPARE_WINDOW: &str = "tilolang-window";
 
+/// What a spare tilolang host's launch is named by, in the log and to the spawner: no app's.
+pub const SPARE_HOST: &str = "tilolang-host";
+
 /// Whether the session serves its services where a launch with `env` looks for them
 /// (`$XDG_RUNTIME_DIR/tilo/services`).
 fn serves_services(env: &BTreeMap<String, String>) -> bool {
     env.get("XDG_RUNTIME_DIR")
         .map(|runtime| Path::new(runtime).join("tilo").join("services"))
         .is_some_and(|directory| directory.exists())
+}
+
+/// The empty storage a spare host of `workspace` on `runtime` and `app_runtime` holds.
+fn spare_storage(workspace: &str, runtime: &str, app_runtime: &str) -> Result<PathBuf, PlanError> {
+    let storage = tilo_paths::xdg::data_home()
+        .ok_or_else(|| PlanError::Refused("this device has no data directory".to_owned()))?
+        .join("tilo/tilolang-spares")
+        .join(workspace)
+        .join(runtime)
+        .join(app_runtime);
+    std::fs::create_dir_all(&storage).map_err(|error| {
+        PlanError::Refused(format!("a spare's storage could not be made: {error}"))
+    })?;
+    Ok(storage)
 }
 
 /// What a plan is built from beyond the launch itself.
@@ -473,15 +490,15 @@ impl Planned {
         args
     }
 
-    /// A spare tilolang window in `workspace`, on the tilolang runtime and the Tilo runtime
-    /// `runtimes` name: a window process of no app yet, which the session binds to the app whose
-    /// window is asked for (`launcher::run::tilolang_window`).
+    /// A spare in `workspace` on `runtimes`: a window of no app yet, or a host a launch claims,
+    /// which holds an empty storage of its own.
     ///
     /// # Errors
-    /// There is no launcher.
-    pub fn spare_window(
+    /// There is no launcher, or a spare host's storage cannot be made.
+    pub fn spare(
         workspace: &str,
         (runtime, app_runtime): (&str, &str),
+        host: bool,
         context: &PlanContext<'_>,
     ) -> Result<Self, PlanError> {
         let launcher = context.launcher.clone().ok_or(PlanError::NoLauncher)?;
@@ -490,29 +507,41 @@ impl Planned {
             &mut env,
             tilo_ui_base::i18n::preferred_language().as_deref(),
         );
+        let (app, subcommand) = if host {
+            (SPARE_HOST, launcher::run::tilolang_process::SUBCOMMAND)
+        } else {
+            (SPARE_WINDOW, launcher::run::tilolang_window::SUBCOMMAND)
+        };
+        let storage = host
+            .then(|| spare_storage(workspace, runtime, app_runtime))
+            .transpose()?;
         let mut args = [
-            launcher::run::tilolang_window::SUBCOMMAND,
+            subcommand,
             "--runtime",
             runtime,
             "--app-runtime",
             app_runtime,
-            "--workspace-id",
-            workspace,
         ]
         .map(str::to_owned)
         .to_vec();
-        if !serves_services(&env) {
-            args.push("--no-services".to_owned());
+        if let Some(storage) = &storage {
+            args.push("--storage".to_owned());
+            args.push(storage.display().to_string());
+        } else {
+            args.extend(["--workspace-id".to_owned(), workspace.to_owned()]);
+            if !serves_services(&env) {
+                args.push("--no-services".to_owned());
+            }
         }
         Ok(Self {
-            app: SPARE_WINDOW.to_owned(),
+            app: app.to_owned(),
             title: String::new(),
             kind: Kind::Package,
             program: launcher,
             args,
             env,
             window_identities: Vec::new(),
-            // A spare is no app's launch yet: the window that binds it is the app's.
+            // A spare is no app's launch: the window that binds it or the launch that claims it is.
             ticket: None,
         })
     }

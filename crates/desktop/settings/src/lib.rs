@@ -75,6 +75,7 @@ pub mod index;
 mod key;
 pub mod keyboard_shortcuts;
 pub mod keyboard_sources;
+pub mod launch;
 pub mod lockdown;
 pub mod magnifier;
 pub mod network;

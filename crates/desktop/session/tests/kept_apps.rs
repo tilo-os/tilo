@@ -762,16 +762,16 @@ fn the_launcher_takes_the_command_line_the_session_starts_an_app_with() {
     let mut first = rig.desktop(false);
     rig.launch(&first);
     let stand_in = rig.home.home().join("tilo-launcher");
-    // The session starts its spare tilolang windows through the same launcher: the line this
-    // test plans with the real launcher is the app's, the one that names a desktop entry.
+    // The session starts its spare windows and hosts too: the plan is the app's, naming an entry.
     let handed =
         crate::common::wait_for(&mut first.session, "the app's launcher was started", |_| {
             testing::launcher_starts(&stand_in)
                 .into_iter()
                 .find(|start| {
-                    start
-                        .first()
-                        .is_some_and(|argument| argument != tilo_app_launch::plan::SPARE_WINDOW)
+                    start.first().is_some_and(|argument| {
+                        *argument != tilo_app_launch::plan::SPARE_WINDOW
+                            && *argument != tilo_app_launch::plan::SPARE_HOST
+                    })
                 })
         });
     let launcher = tilo_test_env::sibling_binary("launcher", "tilo-launcher");

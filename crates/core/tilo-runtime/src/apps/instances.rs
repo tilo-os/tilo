@@ -743,6 +743,8 @@ impl Instances {
                 open: None,
                 locale: self.locale.lock_recover().clone(),
                 link_home: self.link_home(workspace),
+                // A process this daemon starts: no spare waits for this instance.
+                host: None,
             })
             .map(|_| instance)
             .map_err(|error| {

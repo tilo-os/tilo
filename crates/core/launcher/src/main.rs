@@ -698,7 +698,13 @@ fn tilolang_process(
     page: bool,
 ) -> ExitCode {
     use launcher::run::tilolang_process::{ProcessLaunch, launch_tilolang_process};
-    let Some(socket) = runtime_portal::process_link::take() else {
+    // A launch a session holds hands its link with the release; one a daemon orders, as its own.
+    #[cfg(target_os = "linux")]
+    let socket =
+        launcher::launch_hold::take_window_link().or_else(runtime_portal::process_link::take);
+    #[cfg(not(target_os = "linux"))]
+    let socket = runtime_portal::process_link::take();
+    let Some(socket) = socket else {
         eprintln!("tilo-launcher: the tilolang host was handed no link");
         return ExitCode::FAILURE;
     };

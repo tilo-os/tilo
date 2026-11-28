@@ -145,9 +145,10 @@ impl Apps {
         self.mark_placed();
         let ended = self.state.borrow().spawner.events();
         for event in ended {
-            // A spare that was never bound was no app's launch: nothing was asked of it.
+            // A spare was no app's launch: nothing was asked of it, whether it ended unbound or
+            // was the host a launch claimed.
             #[cfg(target_os = "linux")]
-            if self.spare_ended(event.id) {
+            if self.spare_ended(event.id) || event.app == tilo_app_launch::plan::SPARE_HOST {
                 continue;
             }
             #[cfg(target_os = "linux")]

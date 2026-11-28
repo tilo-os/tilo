@@ -33,6 +33,9 @@
 //! socket, and ends when nothing called it for [`IDLE`]: a person who closes an app and opens it
 //! again finds it running.
 //!
+//! A session may start a spare process ahead of a launch, holding nothing of any app's, which the
+//! launch claims with its instance ([`Processes::claim`]).
+//!
 //! In a development session (`TILO_LAUNCHER_LIVE_MODULES`), a reinstall of an app a process runs is
 //! verified as a launch verifies it and handed to the process on its socket ([`Processes::reinstalled`]):
 //! its open windows take the new build over without restarting, as `tilolang dev` expects.
@@ -47,7 +50,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 #[cfg(target_os = "linux")]
-use runtime_portal::device_processes::{FromDevice, HandedFds, HandedInstance, ToDevice};
+use runtime_portal::device_processes::{
+    FromDevice, HandedFds, HandedHost, HandedInstance, ToDevice,
+};
 use runtime_portal::device_processes::{MediaChange, Running};
 use runtime_portal::process_link::{
     AppBuild, Descriptor, FromProcess, InstanceFds, InstanceRequest, MediaCommand, MediaView,
@@ -71,6 +76,27 @@ fn send_instance(
         fds: fds.try_clone()?,
     }
     .send(socket)
+}
+
+/// The resident memory of the process `pid` in KiB, as the kernel counts it: what a spare costs
+/// while it waits to be claimed.
+fn resident_kib(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        status.lines().find_map(|line| {
+            line.strip_prefix("VmRSS:")?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
 }
 
 /// What the last hand-over found of the modules it handed a process: the app, how many parts it
@@ -202,6 +228,8 @@ pub struct Instance {
     /// the instance's host mints a resource's `share-link` under
     /// ([`runtime_portal::process_link::InstanceRequest::link_home`]).
     pub link_home: Option<String>,
+    /// The spare the session started ahead of this launch.
+    pub host: Option<HandedHost>,
 }
 
 #[cfg(target_os = "linux")]
@@ -226,6 +254,7 @@ impl Instance {
             open: instance.open,
             locale: instance.locale,
             link_home: instance.link_home,
+            host: fds.host,
         }
     }
 }
@@ -899,7 +928,7 @@ impl Processes {
     ///
     /// # Errors
     /// The app does not verify, its module cannot be sealed, or no process takes the instance.
-    pub fn hand_over_now(self: &Arc<Self>, instance: Instance) -> std::io::Result<bool> {
+    pub fn hand_over_now(self: &Arc<Self>, mut instance: Instance) -> std::io::Result<bool> {
         let refused =
             |what: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, what);
         let began = std::time::Instant::now();
@@ -914,6 +943,12 @@ impl Processes {
             runtime: verified.runtime,
             app_runtime: verified.app_runtime,
         };
+        // The spare the session started runs the instance from here, once the app verified.
+        if let Some(host) = instance.host.take()
+            && let Err(error) = self.claim(&key, host)
+        {
+            tracing::warn!(%error, app = %instance.app, "a launch's spare process was not claimed");
+        }
         let mut module = self.module_for(&instance.app, verified.module, &key);
         // The machine code this device runs it as, as the installs compiled it.
         let (parts, cached) = self.compile(&mut module);
@@ -1319,38 +1354,99 @@ impl Processes {
         Ok(dir)
     }
 
-    /// Start the process an instance of `app` in `workspace` will run in, and hand it no instance
-    /// yet: its sandbox and its workspace are entered while the shell holds the place for the
-    /// launch's window, so the instance finds the process ready ([`Self::hand_over_now`] sends to
-    /// the one already running). A process this started that is never handed an instance ends as
-    /// an idle one does.
+    /// Claim the spare process `host`, the session's, for the process `key` names: from the
+    /// instance handed over next it is that app's in that workspace, and its connections are the
+    /// app's on every endpoint this daemon serves. A claim no instance is handed to ends after
+    /// [`IDLE`], and the instance handed over takes the wait away.
     ///
     /// # Errors
-    /// `app` is no package this device verified for `workspace`, or its process did not start.
-    pub(crate) fn prepare(self: &Arc<Self>, workspace: &str, app: &str) -> Result<(), String> {
-        let revoked = self.revoked(workspace);
-        let verified = (self.verifies)(workspace, app, &revoked)?;
-        let key = HostKey {
-            workspace: workspace.to_owned(),
-            app: app.to_owned(),
-            alone: None,
-            runtime: verified.runtime,
-            app_runtime: verified.app_runtime,
-        };
-        let mut processes = self.running();
-        if processes.contains_key(&key) {
-            return Ok(());
+    /// The spare runs on other runtimes than `key` names, a process of the app runs here already,
+    /// or the process cannot be followed.
+    fn claim(self: &Arc<Self>, key: &HostKey, host: HandedHost) -> Result<(), String> {
+        if (key.runtime.as_str(), key.app_runtime.as_str())
+            != (host.runtime.as_str(), host.app_runtime.as_str())
+        {
+            return Err(format!(
+                "{} runs on {} and {}, and the spare on {} and {}",
+                key.app, key.runtime, key.app_runtime, host.runtime, host.app_runtime
+            ));
         }
-        let mut process = self
-            .start(&key, None)
-            .map_err(|error| format!("{app}'s process did not start: {error}"))?;
-        // A process no instance claims by the idle wait ends then: a launch that never binds its
-        // window leaves no process behind, and the instance handed over takes the wait away.
-        process.idle_since = Some(std::time::Instant::now());
-        processes.insert(key, process);
+        let mut processes = self.running();
+        if processes.contains_key(key) {
+            return Err(format!("a process of {} runs here already", key.app));
+        }
+        let (pid, link, key) = (host.pid, host.link, key.clone());
+        let generation = self.generations.fetch_add(1, Ordering::Relaxed);
+        let socket = Arc::new(link);
+        // The session started it and holds its end of its life: it ends cleanly as this daemon sees.
+        #[cfg(unix)]
+        let wait: Wait = Box::new(|| Ok(std::os::unix::process::ExitStatusExt::from_raw(0)));
+        #[cfg(windows)]
+        let wait: Wait = Box::new(|| Ok(std::os::windows::process::ExitStatusExt::from_raw(0)));
+        self.admit(&key, &socket, pid, generation, wait, None)
+            .map_err(|error| format!("the process cannot be followed: {error}"))?;
+        processes.insert(
+            key.clone(),
+            Host {
+                socket,
+                instances: HashMap::new(),
+                generation,
+                builds: HashMap::new(),
+                // The instance is handed to it at this claim's end: a claim no instance is handed
+                // to ends [`IDLE`] from now, as a process that ran its last call does.
+                idle_since: Some(Instant::now()),
+            },
+        );
         drop(processes);
         self.follow_reinstalls();
         self.idle_later();
+        tracing::info!(
+            target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+            workspace = %key.workspace,
+            app = %key.app,
+            pid,
+            rss_kib = resident_kib(pid),
+            "a spare process was claimed"
+        );
+        Ok(())
+    }
+
+    /// Admit the process `pid` behind `socket` as `key`'s: a connection from it is the app it
+    /// runs, and the app's own process alone is handed its daemon line.
+    fn admit(
+        self: &Arc<Self>,
+        key: &HostKey,
+        socket: &Arc<Descriptor>,
+        pid: u32,
+        generation: u64,
+        wait: Wait,
+        said: Said,
+    ) -> std::io::Result<()> {
+        self.tell_jobs_under(key, socket);
+        if key.alone != Some(Alone::Engines)
+            && let Some(attests) = self.attests.get()
+        {
+            let _ = if key.alone.is_none() {
+                attests.record_own_tilolang(pid, &key.app, &key.workspace)
+            } else {
+                attests.record_started(pid, &key.app, &key.workspace)
+            };
+        }
+        // The app's own process, and only it, is handed its daemon line, over the link alone
+        // ([`OwnLines`]): recorded first, so the line answers it from its first call.
+        if key.alone.is_none()
+            && let Some(lines) = self.own_lines.get()
+        {
+            let handed = lines(pid, &key.app, &key.workspace)
+                .and_then(|line| ToProcess::Daemon { line }.send(socket));
+            if let Err(error) = handed {
+                tracing::warn!(%error, workspace = %key.workspace, app = %key.app, "an app's own tilolang process has no daemon line: it keeps and reads back no secret of its own");
+            }
+        }
+        let (processes, followed, key) = (Arc::clone(self), Arc::clone(socket), key.clone());
+        std::thread::Builder::new()
+            .name("tilolang-process".into())
+            .spawn(move || processes.follow(&key, generation, pid, &followed, wait, said))?;
         Ok(())
     }
 
@@ -1373,44 +1469,13 @@ impl Processes {
         });
         let generation = self.generations.fetch_add(1, Ordering::Relaxed);
         let socket = Arc::new(ours);
-        self.tell_jobs_under(key, &socket);
-        // A connection from this process is the app it runs, not the account that started it.
-        // Only the process of the app's own instances is the app's own: a task's host or a page's
-        // window runs code that is not the app's. The engine host runs no app: nothing that
-        // connects from it is admitted as one.
-        if key.alone != Some(Alone::Engines)
-            && let Some(attests) = self.attests.get()
-        {
-            let _ = if key.alone.is_none() {
-                attests.record_own_tilolang(started.pid, &key.app, &key.workspace)
-            } else {
-                attests.record_started(started.pid, &key.app, &key.workspace)
-            };
-        }
-        // The app's own process, and only it, is handed its daemon line, over the link alone
-        // ([`OwnLines`]): recorded first, so the line answers it from its first call.
-        if key.alone.is_none()
-            && let Some(lines) = self.own_lines.get()
-        {
-            let handed = lines(started.pid, &key.app, &key.workspace)
-                .and_then(|line| ToProcess::Daemon { line }.send(&socket));
-            if let Err(error) = handed {
-                tracing::warn!(%error, workspace = %key.workspace, app = %key.app, "an app's own tilolang process has no daemon line: it keeps and reads back no secret of its own");
-            }
-        }
+        self.admit(key, &socket, started.pid, generation, started.wait, said)?;
         tracing::info!(
             workspace = %key.workspace,
             app = %key.app,
             pid = started.pid,
             "tilolang process started"
         );
-        let (processes, followed, key) = (Arc::clone(self), Arc::clone(&socket), key.clone());
-        let pid = started.pid;
-        std::thread::Builder::new()
-            .name("tilolang-process".into())
-            .spawn(move || {
-                processes.follow(&key, generation, pid, &followed, started.wait, said);
-            })?;
         Ok(Host {
             socket,
             instances: HashMap::new(),
@@ -1421,7 +1486,8 @@ impl Processes {
     }
 
     /// Follow the process `key` of `generation` over its socket `followed` until it ends: each
-    /// instance that ends is noted, then the process's own end and why, and the process is forgotten.
+    /// instance that ends is noted, then the process's own end and why, and the process is
+    /// forgotten.
     fn follow(
         self: &Arc<Self>,
         key: &HostKey,
@@ -2055,6 +2121,23 @@ mod tests {
                 }
             }
 
+            /// Start the spare a session starts ahead of a launch: this test binary as the
+            /// process, handed its link and nothing else, waiting for a launch to claim it. The
+            /// session's end of its link, and its process.
+            fn start_spare(&self) -> (OwnedFd, std::process::Child) {
+                let (ours, theirs) = runtime_portal::process_link::pair().unwrap();
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", LAUNCHED_TEST, "--nocapture", "--quiet"])
+                    .env(LAUNCHED_ENV, self.dir.path().join("says"))
+                    .env("TILO_TEST_LAUNCHER_ARGS", "spare")
+                    .stdin(theirs)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .expect("the spare starts");
+                (ours, child)
+            }
+
             /// What the process its launcher started says it was handed, once it says it.
             fn handed(&self) -> Handed {
                 let says = self.dir.path().join("says");
@@ -2126,6 +2209,7 @@ mod tests {
                 chooser: None,
                 clipboard: None,
                 tools: None,
+                host: None,
             };
             (
                 instance,
@@ -2285,6 +2369,7 @@ mod tests {
                     open: None,
                     locale: runtime_portal::process_link::Locale::default(),
                     link_home: None,
+                    host: None,
                 })
                 .unwrap();
             assert!(started, "the daemon starts the process itself");
@@ -2327,6 +2412,80 @@ mod tests {
                 assert!(refused.to_string().contains(why), "{refused}");
             }
             assert!(daemon.running().unwrap().is_empty(), "nothing started");
+        }
+
+        /// Claim the spare whose link is `link`, process `pid`, for a launch of `NOTES` that
+        /// carried `content` when it did: what the spare says it was handed.
+        fn claim(device: &Device, link: OwnedFd, pid: u32, content: bool) -> Handed {
+            let (instance, mut fds, _peers) = handed(NOTES, WORKSPACE);
+            if !content {
+                fds.content = None;
+            }
+            fds.host = Some(runtime_portal::device_processes::HandedHost {
+                link,
+                pid,
+                runtime: "tilolang@1".to_owned(),
+                app_runtime: "tilo@1".to_owned(),
+            });
+            assert!(
+                !device.shell().hand_over(instance, fds).unwrap(),
+                "the launch starts no process: the spare it claimed runs its instance"
+            );
+            device.handed()
+        }
+
+        tilo_test_env::scenario! {
+            fn a_spare_is_no_apps_until_a_launch_claims_it;
+
+            // A spare holds nothing of any app's; claimed with its instance, the same process is
+            // the app's, handed the launch's connections, and no process is started.
+            phase a_spares_read_of_an_apps_resource_is_refused_until_a_launch_claims_it;
+            {
+                use std::os::fd::AsRawFd as _;
+                let device = Device::new();
+                let (link, mut spare) = device.start_spare();
+                let mut waiting = libc::pollfd {
+                    fd: link.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: one `pollfd` this test owns; a timeout, so it waits for nothing else.
+                assert!(
+                    unsafe { libc::poll(&raw mut waiting, 1, 100) } == 0,
+                    "nothing of any app's reached the unclaimed spare"
+                );
+                let handed = claim(&device, link, spare.id(), true);
+                assert_eq!(handed.args, "spare", "the session's spare runs the instance");
+                assert_eq!(
+                    (handed.request.app.as_str(), handed.request.instance),
+                    (NOTES, 7),
+                    "the claimed spare runs the launch's instance"
+                );
+                assert!(
+                    handed.window && handed.content && handed.daemon_line,
+                    "the launch's connections and its own line reach the claimed spare"
+                );
+                let _ = spare.kill();
+                let _ = spare.wait();
+            }
+
+            // The claim hands the spare exactly the connections the launch carried, and no other.
+            phase a_claim_hands_the_spare_exactly_the_launchs_grants;
+            {
+                let device = Device::new();
+                let (link, mut spare) = device.start_spare();
+                let handed = claim(&device, link, spare.id(), false);
+                assert!(
+                    handed.window && handed.daemon_line,
+                    "the connections the launch carried reach the spare"
+                );
+                assert!(
+                    !handed.content,
+                    "the content grant the launch did not carry reaches it no more after the claim"
+                );
+                let _ = spare.kill();
+                let _ = spare.wait();
+            }
         }
 
         /// A task's host the shell asks for in a workspace the device has none of the person's is
