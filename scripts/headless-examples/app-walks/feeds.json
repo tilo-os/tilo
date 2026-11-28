@@ -51,7 +51,7 @@
         {
           "use": {
             "kind": "Library",
-            "action": "add-subscription",
+            "action": "add_subscription",
             "args": {
               "url": "https://www.theguardian.com/world/rss"
             }
@@ -89,7 +89,7 @@
         {
           "use": {
             "kind": "Library",
-            "action": "new-folder",
+            "action": "new_folder",
             "args": {
               "name": "Reading"
             }
@@ -126,13 +126,13 @@
         {
           "use": {
             "kind": "Reader",
-            "action": "larger-text"
+            "action": "larger_text"
           }
         },
         {
           "use": {
             "kind": "Reader",
-            "action": "set-paper",
+            "action": "set_paper",
             "args": {
               "paper": "sepia"
             }
@@ -147,7 +147,7 @@
         {
           "use": {
             "kind": "Library",
-            "action": "mark-read"
+            "action": "mark_read"
           }
         }
       ]
@@ -159,7 +159,7 @@
         {
           "use": {
             "kind": "Library",
-            "action": "export-opml"
+            "action": "export_opml"
           }
         }
       ]
