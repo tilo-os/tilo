@@ -855,6 +855,59 @@ class AShellThemeShotWaitsForItsFrame(unittest.TestCase):
         self.assertEqual(session.shot_at, "01-signed-in-dark")
 
 
+class AnAppThemeOpWaitsForTheDisplay(unittest.TestCase):
+    """A window's frame count moves when the compositor takes its commit, a frame before the
+    display composes it: a theme op waits for the window to draw the theme and then for the
+    display to present it, or what follows looks at the frame from before the theme."""
+
+    class Session:
+        def __init__(self, mode="light"):
+            self.mode = mode
+            self.frames = 1
+            self.presented = 4
+            self.presented_reads = []
+            self.invoked = []
+
+        def control(self, request):
+            if request["op"] == "settings":
+                return {"answer": {"appearance": {"mode": self.mode}},
+                        "draws_dark": self.mode == "dark"}
+            raise AssertionError(f"unexpected request {request}")
+
+        def windows(self, app=None):
+            return [{"app_id": app, "tab": 1, "frames": self.frames,
+                     "rect": [0, 0, 800, 600], "active": True, "title": "Example"}]
+
+        def presented_frames(self):
+            self.presented += 1
+            self.presented_reads.append(self.presented)
+            return self.presented
+
+        def invoke(self, provider, resource, action, arguments=None):
+            self.invoked.append(action)
+            # The window draws the theme it was told on its next frame.
+            self.frames += 1
+
+    def walked(self, session):
+        return walk.Walk({"tl": {"id": "so.tilo.example"}, "steps": []}, "tl",
+                         Path("/nonexistent"), Path("/nonexistent"), session=session)
+
+    def test_the_op_waits_for_the_display_to_present_the_switch(self):
+        session = self.Session("light")
+        found = self.walked(session).op_theme(True)
+        self.assertEqual(found, {"theme": "dark"})
+        self.assertEqual(session.invoked, ["set-dark-mode"])
+        self.assertGreaterEqual(len(session.presented_reads), 2,
+                                "the window's frame, then the display's")
+
+    def test_a_theme_already_shown_presented_nothing_again(self):
+        session = self.Session("dark")
+        found = self.walked(session).op_theme(True)
+        self.assertEqual(found, {"theme": "dark"})
+        self.assertEqual(session.invoked, [])
+        self.assertEqual(session.presented_reads, [])
+
+
 class SettingsThatNameNoMode(unittest.TestCase):
     """Settings that name no appearance mode leave the theme to the host: the walk holds its ops
     against what the shell draws, names the mode it asks for, and waits for a frame only when

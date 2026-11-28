@@ -2181,17 +2181,32 @@ class Walk:
         switched = self.set_dark(dark)
         if spent is not None:
             spent("dark_switch", switch_began)
-        # A new theme reaches a window on the next frame it draws: wait for the
-        # app's own frame count to move, then shoot what it drew. A theme that was
-        # already shown draws nothing again for it.
-        if switched:
-            try:
-                until_value(f"the app to draw again in the {'dark' if dark else 'light'} theme",
-                            lambda: ((self.window_of() or {}).get("frames") or 0) > before,
-                            20, 0.05)
-            except Failed:
-                pass
+        self.settle_theme(dark, switched, before)
         return self.shot(f"{name}-{'dark' if dark else 'light'}")
+
+    def settle_theme(self, dark: bool, switched: bool, before: int) -> None:
+        """Wait until the display shows the theme a window draws: a new theme
+        reaches a window on the next frame it draws, and the display shows that
+        frame on the next frame it presents. A window's frame count moves when
+        the compositor takes its commit, a frame before the display composes it,
+        so a shot taken on the count alone is the frame from before the theme. A
+        theme that was already shown draws nothing again for it."""
+        if not switched:
+            return
+        try:
+            until_value(f"the app to draw again in the {'dark' if dark else 'light'} theme",
+                        lambda: ((self.window_of() or {}).get("frames") or 0) > before,
+                        20, 0.05)
+        except Failed:
+            pass
+        # A display frame the session presents after the window's commit composes
+        # what it sent, since the commit is what asks for that frame.
+        presented = self.session.presented_frames()
+        try:
+            until_value(f"the display to present the {'dark' if dark else 'light'} theme",
+                        lambda: self.session.presented_frames() > presented, 20, 0.02)
+        except Failed:
+            pass
 
     # -- the ops a step file may name ------------------------------------------------------
 
@@ -3660,7 +3675,10 @@ class Walk:
         if self.v.get("id") is None:
             self.switch_shell_theme(bool(value))
         else:
-            self.set_dark(bool(value))
+            # The switch reaches the window on the frame after it, and the display
+            # on the frame after that: the step stands in the theme once it shows.
+            before = (self.window_of() or {}).get("frames") or 0
+            self.settle_theme(bool(value), self.set_dark(bool(value)), before)
         return {"theme": "dark" if value else "light"}
 
     def op_close(self, _value) -> dict:
