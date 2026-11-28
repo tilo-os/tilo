@@ -416,17 +416,18 @@ fn isolated_profile(test: &str) -> Option<PathBuf> {
     // Identity storage refuses symlinked paths, and a platform temp dir may
     // sit behind one (macOS `/var`).
     let root = std::fs::canonicalize(temp.path()).unwrap();
-    let log = root.join("child.stdout");
-    let status = isolated_command(test, &root)
-        .stdout(std::fs::File::create(&log).unwrap())
-        .status_locked()
-        .unwrap();
-    let stdout = std::fs::read_to_string(&log).unwrap();
-    assert!(status.success(), "{stdout}");
-    // libtest exits 0 when `--exact` selects nothing; require the phase ran.
+    // Both streams: libtest says why in stderr, and a `--exact` filter that names no test of the
+    // binary in stdout (it exits 0 having run none).
+    let output = isolated_command(test, &root)
+        .output_locked()
+        .expect("the isolated child runs");
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
     assert!(
-        stdout.contains("test result: ok. 1 passed"),
-        "the isolated child ran no test: {stdout}"
+        output.status.success() && stdout.contains("test result: ok. 1 passed"),
+        "the isolated child ran no test: {stdout}\n{stderr}"
     );
     None
 }
@@ -3222,6 +3223,10 @@ const OWN_INSTALL_TEST: &str =
 /// The manifest of a development build for this computer's architecture, as the install action
 /// reads it from the device's own content store.
 fn development_build_manifest() -> String {
+    // What this system serves of `collab`, so a build made here is one it provides for.
+    let collab = package_store::interfaces::system_interfaces()
+        .and_then(|provided| provided.served("collab"))
+        .map_or(51, |(_, current)| current);
     let isa = match std::env::consts::ARCH {
         "x86_64" => "x86_64 = \"v3\"",
         other if other.starts_with("aarch64") => "aarch64 = \"aarch64\"",
@@ -3250,7 +3255,7 @@ landlock = "strict"
 mode = "off"
 
 [sandbox.services]
-collab = "optional@51"
+collab = "optional@{collab}"
 
 [entrypoint]
 bin = "app"
@@ -3487,7 +3492,11 @@ fn an_this_device_actions_ask_is_answered_by_the_persons_prompt() {
             approve,
         )
     };
-    answered(tree.invoke(&caller, resolve())).expect("their answer is admitted");
+    // Their answer is their own shell's: a plain daemon connection answers nothing they are asked.
+    let workspace = daemon.workspace().unwrap();
+    let (shell, in_shell) = daemon.own_shell_in(&workspace).unwrap();
+    let answer = |request| answered(shell.invoke(&in_shell, request));
+    answer(resolve()).expect("their answer is admitted");
     let deadline = Instant::now() + tilo_test_env::hang_bound();
     while probe.asked().is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
@@ -3495,7 +3504,7 @@ fn an_this_device_actions_ask_is_answered_by_the_persons_prompt() {
     assert_eq!(probe.asked().len(), 1, "their yes runs it, once");
 
     // The same answer again runs nothing more.
-    let _ = answered(tree.invoke(&caller, resolve()));
+    let _ = answer(resolve());
     assert_eq!(probe.asked().len(), 1, "an answer given twice runs nothing");
 
     // A call that writes its own confirmation is no answer to the question that waits.
@@ -4014,6 +4023,7 @@ const SHELL_LINK_PROVIDER_TEST: &str =
 /// link is not the person's own call, and reaches none of these providers this way.
 #[test]
 fn the_shell_links_own_call_reaches_the_providers_the_device_serves() {
+    use tilo_actions::remote::asked::AskedRecords as _;
     use tilo_actions::remote::{ActionCallError, InvocationReceipt, ReceiptStatus};
 
     let Some(root) = isolated_root(SHELL_LINK_PROVIDER_TEST) else {
@@ -4050,7 +4060,16 @@ fn the_shell_links_own_call_reaches_the_providers_the_device_serves() {
         matches!(receipt.status, ReceiptStatus::Accepted),
         "the call waits for the person as its asked record: {receipt:?}"
     );
-    assert_eq!(probe.asked().len(), 1, "the provider was asked once");
+    // Its contract asks their yes: the call waits as their card, and nothing ran before it.
+    assert_eq!(probe.asked().len(), 0, "nothing ran before their yes");
+    let asks = daemon
+        .asked
+        .store()
+        .asked_of(&daemon.workspaces.device_cert().user_public_key);
+    assert!(
+        asks.iter().any(|asked| asked.action.ends_with("#publish")),
+        "the card waits"
+    );
 
     // An agent the shell names is not the person's own call, even on their link.
     let cert = daemon.workspaces.device_cert();
@@ -4087,8 +4106,9 @@ fn the_shell_links_own_call_reaches_the_providers_the_device_serves() {
     );
     assert_eq!(
         probe.asked().len(),
-        1,
-        "the provider was asked by the person alone: {:?}",
+        0,
+        "the provider was asked by nobody: the person's call waits as their card, and the agent's \
+         reaches none: {:?}",
         probe.callers()
     );
 }
