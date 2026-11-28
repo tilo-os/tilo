@@ -1816,6 +1816,10 @@ class Walk:
         self.session = session or Session(state)
         self.steps: list[dict] = []
         self.window: dict | None = None
+        # The step being walked: an op that finds nothing it was told to read names it, so a
+        # finding says which walk's step it is and the family goes on.
+        self.step_index = 0
+        self.step_id = ""
         # The stand-in mail server a step started, stopped when the walk ends.
         self.mail: LocalMailServer | None = None
         # The frames a step's window drew when its `window_frames` first ran.
@@ -3538,6 +3542,13 @@ class Walk:
                 # window shows, never one of another app it draws beside its own.
                 own = own_resource(self.session, app)
                 row = app_action(self.session, app, "read", own)
+                if row is None:
+                    # A read the step was told to make and the app publishes none of is the
+                    # step's finding, said whole: the family's walks go on after it.
+                    raise Failed(
+                        f"{self.v.get('id') or self.variant}, step {self.step_index} "
+                        f"({self.step_id}): no read row: {app} publishes no 'read' of its "
+                        f"root {own}")
                 return f"{app}'s own read", value_of(self.session.invoke_row(row))
             if "app" in value:
                 app, operation = value["app"], value["operation"]
@@ -3944,6 +3955,7 @@ class Walk:
 
     def step(self, index: int, step: dict) -> dict:
         began = time.monotonic()
+        self.step_index, self.step_id = index, step["id"]
         theme_waited_before = self.theme_waited_ms
         record = {"id": step["id"], "said": step["said"], "ops": [], "found": [],
                   "epoch": round(time.time(), 3)}
