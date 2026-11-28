@@ -505,6 +505,9 @@ pub(crate) struct Live {
     pub window: String,
     /// Whether rows of lists wait to be shown before they render.
     pub lazy_rows: bool,
+    /// How often the window was asked for a place, as each scroll that keeps one in view reads
+    /// it ([`crate::view::stamp_asks`]).
+    pub place_asks: i64,
     pub renders: u64,
     /// Of those, the runs of the root: how many times a change reached the window.
     pub root_runs: u64,
@@ -583,6 +586,7 @@ impl Live {
             viewer,
             window,
             lazy_rows: true,
+            place_asks: 0,
             renders: 0,
             root_runs: 0,
             reused: HashSet::new(),
@@ -1600,6 +1604,14 @@ impl Live {
             take_reused(&mut old, &reused, &mut kept);
         }
         let mut new_content = new_content;
+        if self.place_asks > 0 {
+            crate::view::stamp_asks(
+                &mut new_content,
+                self.place_asks,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+        }
         let same = |a: Retained, b: Retained| {
             let frames = core.frames.borrow();
             frames.retained(a) == frames.retained(b)

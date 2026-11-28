@@ -282,6 +282,34 @@ pub enum Patch {
     },
 }
 
+/// Give every scroll that keeps a place in view (a `ui.Scroll` with `keep`) the window's count of
+/// asks for a place: a place opened again, after the person scrolled away from it, brings it
+/// back into view though its name is the same. What it sets is told as patches in `out`.
+pub(crate) fn stamp_asks(
+    node: &mut UiNode,
+    asks: i64,
+    path: &mut Vec<String>,
+    out: &mut Vec<Patch>,
+) {
+    path.push(node.key.clone());
+    let value = Value::Int(asks);
+    if node.kind == "ui.Scroll"
+        && node.props.contains_key("keep")
+        && node.props.get("asks") != Some(&value)
+    {
+        node.props.insert("asks".to_owned(), value.clone());
+        out.push(Patch::SetProp {
+            path: path.clone(),
+            name: "asks".to_owned(),
+            value: Some(value),
+        });
+    }
+    for child in &mut node.children {
+        stamp_asks(child, asks, path, out);
+    }
+    path.pop();
+}
+
 /// Whether two retained action references are the same action on the same arguments.
 pub type EventEq<'a> = &'a dyn Fn(Retained, Retained) -> bool;
 

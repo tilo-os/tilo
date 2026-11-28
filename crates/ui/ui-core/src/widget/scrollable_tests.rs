@@ -1065,6 +1065,20 @@ fn a_page_scroll_shows_the_section_it_is_asked_for() {
         services > rules,
         "naming another section moves to it: {services}"
     );
+    // The person scrolls back to the top; asking for the same section again shows it again.
+    scroll.set_offset_y(0.0);
+    scroll.keep_in_view_asked("services", 1);
+    host_solve(&mut scroll, 400.0, 400.0);
+    assert!(
+        (scroll.offset_y() - services).abs() < 1.0,
+        "a second ask for the section shows it again: {}",
+        scroll.offset_y()
+    );
+    // A layout that asks nothing new leaves where the person put the page.
+    scroll.set_offset_y(0.0);
+    scroll.keep_in_view_asked("services", 1);
+    host_solve(&mut scroll, 400.0, 400.0);
+    assert!(scroll.offset_y().abs() < f32::EPSILON);
 }
 
 /// A wheel goes to the scroller under the pointer, innermost first: one that does not scroll that

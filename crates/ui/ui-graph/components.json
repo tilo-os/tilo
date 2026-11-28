@@ -5236,6 +5236,11 @@
           "data": true
         },
         {
+          "name": "asks",
+          "doc": "How often the window was asked for a place: a new count shows `keep` again, though its name is the same and the person scrolled away from it. The window counts it; a view never writes it.",
+          "type": "int"
+        },
+        {
           "name": "shows",
           "doc": "What the content stands for: the page a sidebar chose, the item a list opened. When it stands for another, the region shows the new one from its top, not where the last was left; while it stands for the same one, an edit keeps the place the person scrolled to.",
           "type": {

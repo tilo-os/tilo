@@ -32,6 +32,10 @@ pub struct ScrollProps {
     /// move between windows.
     #[component(data)]
     pub keep: Option<String>,
+    /// How often the window was asked for a place: a new count shows `keep` again, though its
+    /// name is the same and the person scrolled away from it. The window counts it; a view
+    /// never writes it.
+    pub asks: i64,
     /// What the content stands for: the page a sidebar chose, the item a list opened. When it
     /// stands for another, the region shows the new one from its top, not where the last was
     /// left; while it stands for the same one, an edit keeps the place the person scrolled to.
@@ -54,6 +58,7 @@ impl Described for Scrollable {
             label,
             reveals_focus,
             keep,
+            asks,
             shows,
             content,
         } = props;
@@ -81,7 +86,7 @@ impl Described for Scrollable {
             scroll = scroll.with_focus_reveal();
         }
         if let Some(keep) = keep {
-            scroll.keep_in_view(keep);
+            scroll.keep_in_view_asked(keep, asks);
         }
         scroll.shows(shows);
         match content {
@@ -106,7 +111,7 @@ impl Described for Scrollable {
         self.label = props.label;
         self.reveal_focus = props.reveals_focus;
         if let Some(keep) = &props.keep {
-            self.keep_in_view(keep.clone());
+            self.keep_in_view_asked(keep.clone(), props.asks);
         }
         self.shows(props.shows);
         props.follow_end == self.follow_end && same_axis

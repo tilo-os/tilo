@@ -605,6 +605,16 @@ impl Checker<'_> {
             }
             return None;
         }
+        if d.name == "Scroll" && name == "asks" {
+            let why = "the window counts each place it is asked for; `keep:` names the section";
+            self.err(
+                "E063",
+                value.span,
+                format!("{} takes no `asks:`: {why}", shown(d)),
+            );
+            let _ = self.expr(value, None);
+            return None;
+        }
         if let Some(p) = d.prop(name) {
             // `key:` on a control: a shortcut written as text is checked as an action's is; one
             // computed where the view runs is typed as the prop below. A `key` that names the

@@ -112,6 +112,9 @@ pub struct Scrollable {
     /// a different widget naming it (the front strip changing) is what brings it into view, so a
     /// person panning the row between changes keeps where they put it.
     kept: Option<usize>,
+    /// How often the view has asked for the one it keeps: each new ask shows it again, though
+    /// its name is the same and the person scrolled away from it.
+    keep_asks: i64,
     /// Device pixels per logical pixel on the display the last input came
     /// from: glides and jumps step in whole ones.
     device_scale: f64,
@@ -356,6 +359,7 @@ impl Scrollable {
             scroll_to: tilo_ui_base::motion::ScrollTo::new(),
             keep: None,
             kept: None,
+            keep_asks: 0,
             device_scale: 1.0,
             motion: tilo_ui_base::tokens::EffectiveMotion::default(),
             fade_drawn: Cell::new(1.0),
@@ -990,9 +994,17 @@ impl Scrollable {
     /// [`tilo_ui_base::motion::ScrollTo`] sets from the person's recent input. A scroll between changes
     /// leaves the content where the person put it.
     pub fn keep_in_view(&mut self, name: impl Into<String>) {
+        self.keep_in_view_asked(name, self.keep_asks);
+    }
+
+    /// [`Self::keep_in_view`], answering each ask: a new `asks` count (a link to a section the
+    /// page already names, followed again) shows the named one again, though the person
+    /// scrolled away from it since.
+    pub fn keep_in_view_asked(&mut self, name: impl Into<String>, asks: i64) {
         let name = name.into();
-        if self.keep.as_deref() != Some(name.as_str()) {
+        if self.keep.as_deref() != Some(name.as_str()) || self.keep_asks != asks {
             self.keep = Some(name);
+            self.keep_asks = asks;
             self.kept = None;
             self.scroll_unplaced = true;
         }

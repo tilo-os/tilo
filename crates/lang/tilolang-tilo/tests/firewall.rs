@@ -194,9 +194,12 @@ fn a_zone_opens_on_its_page_in_the_window() {
 /// asks the page's scroll for the section of that name, which the toolkit brings into view.
 #[test]
 fn the_zone_pages_sections_are_places_its_scroll_brings_into_view() {
-    fn kept(node: &UiNode) -> Option<Value> {
+    fn kept(node: &UiNode) -> Option<(Value, Value)> {
         if node.kind == "ui.Scroll" {
-            return node.props.get("keep").cloned();
+            return Some((
+                node.props.get("keep")?.clone(),
+                node.props.get("asks")?.clone(),
+            ));
         }
         node.children.iter().find_map(kept)
     }
@@ -219,7 +222,7 @@ fn the_zone_pages_sections_are_places_its_scroll_brings_into_view() {
         ["rules", "services", "dropped"],
         "the page names its sections"
     );
-    for place in ["services", "dropped", "rules"] {
+    for (asks, place) in (1..).zip(["services", "dropped", "rules", "rules"]) {
         assert!(
             window.show_place(place).expect("the place opens"),
             "{place} is a place of the window"
@@ -227,8 +230,8 @@ fn the_zone_pages_sections_are_places_its_scroll_brings_into_view() {
         window.poll_patches().unwrap();
         assert_eq!(
             kept(window.tree()),
-            Some(Value::text(place)),
-            "the page's scroll is asked for {place}"
+            Some((Value::text(place), Value::Int(asks))),
+            "the page's scroll is asked for {place}, again on each ask"
         );
     }
 }

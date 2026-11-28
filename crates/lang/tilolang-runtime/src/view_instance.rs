@@ -150,6 +150,9 @@ pub struct ViewInstance {
     /// Whether the person held Shift with the press whose action runs now: on what can be
     /// undone, that press is their yes to what the workspace asks first.
     shift_held: std::cell::Cell<bool>,
+    /// How often the window was asked to show a place or an item: each ask brings what a
+    /// scroll keeps back into view, though it is the one it already keeps.
+    place_asks: std::cell::Cell<i64>,
 }
 
 /// Take what the streams pushed since this view last looked into the slots its views read: a
@@ -245,6 +248,7 @@ impl ViewInstance {
             streams,
             then_waiting: RefCell::default(),
             shift_held: std::cell::Cell::new(false),
+            place_asks: std::cell::Cell::new(0),
         };
         me.subscribe_new();
         Ok(me)
@@ -404,6 +408,7 @@ impl ViewInstance {
             || streams_moved(&self.core, &self.streams)
             || self.time_passed().is_some()
             || self.followup_due()
+            || self.place_asks.get() != self.live.place_asks
     }
 
     /// Whether a step a `then` waited on ended, so what follows it is due.
@@ -459,15 +464,21 @@ impl ViewInstance {
     /// As rendering: a trap or a malformed tree.
     pub fn poll_patches(&mut self) -> Result<Vec<Patch>, RuntimeError> {
         self.absorb();
-        if !self.live.is_dirty() {
+        let asked = self.place_asks.get() != self.live.place_asks;
+        if !self.live.is_dirty() && !asked {
             return Ok(Vec::new());
         }
         // What this turn fails to read for want of a reading that has not arrived is what it
         // gathers now: the last turn's waiting errors are done with.
         self.core.foreign.borrow_mut().take_waiting();
-        let patches = self.live.poll(&self.core);
+        self.live.place_asks = self.place_asks.get();
+        let mut patches = self.live.poll(&self.core)?;
+        if asked {
+            let asks = self.live.place_asks;
+            crate::view::stamp_asks(&mut self.live.tree, asks, &mut Vec::new(), &mut patches);
+        }
         self.subscribe_new();
-        patches
+        Ok(patches)
     }
 
     /// What the view did so far: how many boundaries ran, how many there are.
@@ -870,6 +881,7 @@ impl ViewInstance {
         };
         self.read_states(&mut aref)?;
         self.run(&aref)?;
+        self.place_asks.set(self.place_asks.get().wrapping_add(1));
         Ok(true)
     }
 
@@ -918,6 +930,7 @@ impl ViewInstance {
         };
         self.read_states(&mut aref)?;
         self.run(&aref)?;
+        self.place_asks.set(self.place_asks.get().wrapping_add(1));
         Ok(true)
     }
 

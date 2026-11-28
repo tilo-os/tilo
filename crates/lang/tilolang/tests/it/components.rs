@@ -136,6 +136,15 @@ tilo_test_env::scenario! {
         assert!(message.contains("value, role, numeric"), "{message}");
     }
 
+    phase a_scrolls_asks_are_the_windows_not_the_views;
+    {
+        let (code, message) = one_error(&with_note(
+            "view v(n: Note) {\n    ui.Scroll(keep: \"a\", asks: 2) { ui.Text(n.title) }\n}",
+        ));
+        assert_eq!(code, "E063");
+        assert!(message.contains("the window counts"), "{message}");
+    }
+
     phase an_event_given_as_an_argument_is_pointed_to_the_block;
     {
         let (code, message) = one_error(&with_note(
