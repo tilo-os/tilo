@@ -187,6 +187,11 @@ fn session_with(
     nearby: &[&str],
 ) -> Harness {
     let mut home = tilo_test_env::TestHome::new().expect("a home");
+    // The settings this session reads: its own home's, installed before a test turns anything off,
+    // so what it sets here before the session starts is what the session starts with. A session
+    // started with none installs its own source as it starts, which would leave this home's
+    // settings the ones a previous session in this process installed.
+    let settings = tilo_session::SessionSettings::install();
     let daemon = TestDaemon::start();
     daemon.serve_identity(&mut home);
     daemon.found_person_workspace();
@@ -218,6 +223,7 @@ fn session_with(
     let session = crate::common::headless_on(
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
         Options {
+            settings: Some(settings),
             services: vec![Box::new(Player {
                 playing: Rc::clone(&playing),
                 moved: Rc::clone(&moved),
