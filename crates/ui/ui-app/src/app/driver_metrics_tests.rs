@@ -800,7 +800,8 @@ fn every_mutable_entry_point_brings_its_change_to_a_frame() {
     );
 }
 
-/// A drain that writes a field of `self` changes what a frame reads, so the check refuses it.
+/// A drain that names a field of `self` beyond the host's outputs changes what a frame reads, so
+/// the check refuses it.
 #[test]
 fn a_drain_that_changes_what_is_shown_is_no_drain() {
     let method = |code: &str| Method {
@@ -810,7 +811,10 @@ fn a_drain_that_changes_what_is_shown_is_no_drain() {
         entry: true,
     };
     assert!(drains(&method("std::mem::take(&mut self.painted)")));
-    assert!(!drains(&method("self.painted = Painted::Nothing")));
+    assert!(!drains(&method(
+        "std::mem::replace(&mut self.whole_frame, false)"
+    )));
+    assert!(!drains(&method("self.damage.clear()")));
 }
 
 /// A method of the driver: the file it is written in, its name, its body and whether a caller
@@ -822,17 +826,28 @@ struct Method {
     entry: bool,
 }
 
-/// Whether `method` is a drain, said as `// Drains: <why>` where it is written: it hands over what
-/// the frames drew and writes no field of `self`, which would change what a frame reads.
+/// The host outputs a drain may touch: frames write them, no frame reads them back.
+const DRAINED: &[&str] = &["painted"];
+
+/// Whether `method` is a drain, said as `// Drains: <why>`: it hands over a host output
+/// ([`DRAINED`]) and names no other field of `self` at all.
 fn drains(method: &Method) -> bool {
     let Some((_, body)) = method.body.split_once("// Drains: ") else {
         return false;
     };
     let why = body.lines().next().unwrap_or_default();
+    let mut rest = body;
+    while let Some(at) = rest.find("self.") {
+        let after = &rest[at + "self.".len()..];
+        let end = after
+            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .unwrap_or(after.len());
+        if !DRAINED.contains(&&after[..end]) {
+            return false;
+        }
+        rest = &after[end..];
+    }
     why.trim().len() >= 12
-        && body
-            .lines()
-            .all(|line| !(line.contains("self.") && line.contains(" = ")))
 }
 
 /// Whether `name` reaches a call that runs or schedules a frame, itself or through another method
