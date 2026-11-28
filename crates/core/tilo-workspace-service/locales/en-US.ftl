@@ -45,6 +45,7 @@ app-records-not-installed = { $app } isn't installed in this workspace, so it ca
 # Said where an app opens when the workspace runs no version of it and opening it could not
 # add it there: adding apps to the workspace is up to its owners.
 app-open-not-added = { $app } isn't in this workspace yet, and only its owners can add apps here. Ask an owner to add { $app }.
+app-import-not-added = { $app } isn't in this workspace yet, so what it kept on this device stays here until it's added. Ask an owner to add { $app }.
 
 # Why a person's own model gave no answer to work done for them, said where
 # they read it, with what they can do about it.

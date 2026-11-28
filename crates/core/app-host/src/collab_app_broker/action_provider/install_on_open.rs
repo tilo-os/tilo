@@ -6,7 +6,7 @@
 //! An app the workspace already runs has the grant installing it gave (`app-records:<app>`) in
 //! the policy the open is decided by, and opens with no step more. Only an app without it looks
 //! for the release this device's package store holds, and the install asks the workspace to
-//! leave a version it already runs alone ([`IF_ABSENT`]). Where the workspace refuses the
+//! leave a version it already runs alone ([`install_arguments`]). Where the workspace refuses the
 //! install, the open ends failed with words the person reads, and nothing is installed.
 
 use std::sync::Arc;
@@ -20,9 +20,9 @@ use tilo_actions::remote::{
 use tilo_actions::{ActionFailure, InvocationId, InvocationUpdate};
 use tilo_desktop_model::Workspace;
 use tilo_peer_state::workspace_membership::AppRelease;
-use tilo_workspace_service::workspaces::IF_ABSENT;
 #[cfg(not(test))]
 use tilo_workspace_service::workspaces::held_release;
+use tilo_workspace_service::workspaces::install_arguments;
 // A test's device holds the releases the test hands it, in place of a package store on disk.
 #[cfg(test)]
 use tests::held_release;
@@ -94,24 +94,15 @@ pub fn release_to_install(
 }
 
 /// The workspace `workspace`'s own `install` of `release`, leaving a version it already runs
-/// alone ([`IF_ABSENT`]): the one install an app gets before it runs in a workspace, whoever
+/// alone ([`install_arguments`]): the one install an app gets before it runs in a workspace, whoever
 /// asks it.
 #[must_use]
 pub fn install_request(workspace: &str, release: &AppRelease) -> InvokeRequest {
-    let mut argument = serde_json::Map::new();
-    argument.insert("app".into(), release.app.clone().into());
-    argument.insert("version".into(), release.version.clone().into());
-    argument.insert("package".into(), release.package.clone().into());
-    argument.insert("publisher".into(), release.publisher.clone().into());
-    if !release.surface.is_empty() {
-        argument.insert("surface".into(), release.surface.clone().into());
-    }
-    argument.insert(IF_ABSENT.into(), true.into());
     InvokeRequest {
         asks: false,
         invocation: InvocationId::new(),
         target: RemoteActionTarget::workspace_governance(workspace, roles::governance::INSTALL_APP),
-        argument: InvokeArgument::Json(argument),
+        argument: InvokeArgument::Json(install_arguments(release)),
         context: None,
         confirmation: None,
         revision: None,

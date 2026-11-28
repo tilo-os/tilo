@@ -45,6 +45,7 @@ app-records-not-installed = { $app } ist in diesem Arbeitsbereich nicht installi
 # Said where an app opens when the workspace runs no version of it and opening it could not
 # add it there: adding apps to the workspace is up to its owners.
 app-open-not-added = { $app } ist noch nicht in diesem Arbeitsbereich, und nur seine Eigentümer können hier Apps hinzufügen. Bitte einen Eigentümer, { $app } hinzuzufügen.
+app-import-not-added = { $app } ist noch nicht in diesem Arbeitsbereich, darum bleibt, was es auf diesem Gerät gespeichert hat, hier, bis es hinzugefügt ist. Bitte einen Eigentümer, { $app } hinzuzufügen.
 
 # Why a person's own model gave no answer to work done for them, said where
 # they read it, with what they can do about it.

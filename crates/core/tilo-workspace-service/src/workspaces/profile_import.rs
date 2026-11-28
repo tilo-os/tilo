@@ -477,9 +477,26 @@ impl Workspaces {
             device: hex::encode(device),
             apps: BTreeMap::new(),
         };
+        // An app the workspace runs no version of goes in first, through the workspace's own
+        // install, where this device's person may add apps: no record of an app the workspace
+        // does not run is written. Where the app cannot go in, its documents wait, and the
+        // reason names it.
+        let releases = self.inner.host.app_files.releases;
+        let mut runs: BTreeMap<String, Result<(), String>> = BTreeMap::new();
         let mut left = Vec::new();
         for document in documents {
             let app = document.app.clone();
+            let goes_in = if let Some(ran) = runs.get(&app) {
+                ran.is_ok()
+            } else {
+                let ran = Box::pin(self.runs_or_installs(workspace, &app, releases)).await;
+                let goes_in = ran.is_ok();
+                runs.insert(app.clone(), ran);
+                goes_in
+            };
+            if !goes_in {
+                continue;
+            }
             match Box::pin(self.import_document(workspace, document)).await {
                 Ok(true) => {
                     let count = moved.apps.entry(app).or_default();
@@ -492,14 +509,19 @@ impl Workspaces {
                 }
             }
         }
-        if !left.is_empty() {
+        let refused: Vec<String> = runs.into_values().filter_map(Result::err).collect();
+        if !refused.is_empty() || !left.is_empty() {
             claim.release().await;
-            return Err(format!(
-                "{} documents native apps kept in files on this device are not in the \
-                 workspace yet, and the next start moves them: {}",
-                left.len(),
-                left.join("; ")
-            ));
+            let mut reasons = refused;
+            if !left.is_empty() {
+                reasons.push(format!(
+                    "{} documents native apps kept in files on this device are not in the \
+                     workspace yet, and the next start moves them: {}",
+                    left.len(),
+                    left.join("; ")
+                ));
+            }
+            return Err(reasons.join("\n"));
         }
         let answer = serde_json::to_value(&moved).map_err(|error| error.to_string())?;
         let kept = Box::pin(crate::work::keep_done(
@@ -555,16 +577,20 @@ impl Workspaces {
 }
 
 /// Where this device's apps kept their files, and the one import that reads them at a time.
-#[derive(Default)]
 pub(crate) struct AppFiles {
     homes: Vec<PathBuf>,
+    releases: fn(&str) -> Option<tilo_peer_state::workspace_membership::AppRelease>,
     importing: tokio::sync::Mutex<()>,
 }
 
 impl AppFiles {
-    pub(crate) fn below(homes: Vec<PathBuf>) -> std::sync::Arc<Self> {
+    pub(crate) fn below(
+        homes: Vec<PathBuf>,
+        releases: fn(&str) -> Option<tilo_peer_state::workspace_membership::AppRelease>,
+    ) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
             homes,
+            releases,
             importing: tokio::sync::Mutex::new(()),
         })
     }

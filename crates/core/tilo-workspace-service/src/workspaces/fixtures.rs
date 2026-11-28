@@ -698,6 +698,28 @@ pub fn declare_built_in_app(host: &TestHost, app: &str) {
     declare_app(host, app, &surface);
 }
 
+/// The release of `app` a test's host installs it at: a development version, at the surface this
+/// device declares for it ([`declare_app`]) or none where it declares none. What
+/// [`install_app`] records, and what the host installs an app at before the records it kept on
+/// the device move into a workspace that runs none of it
+/// ([`crate::service::ServiceConfig::app_releases`]).
+#[must_use]
+pub fn dev_release(app: &str) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
+    let surface = collab_types::app_surface::hash_of(app)
+        .map(hex::encode)
+        .unwrap_or_default();
+    Some(tilo_peer_state::workspace_membership::AppRelease {
+        app: app.into(),
+        version: "1.0.0".into(),
+        surface,
+        package: "00".repeat(32),
+        publisher: "00".repeat(32),
+        dev: true,
+        payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
+        ..tilo_peer_state::workspace_membership::AppRelease::default()
+    })
+}
+
 /// Install `app` in `workspace` as the person this service's device acts for, at the version
 /// whose surface this device declares for it ([`declare_app`]), or a version that publishes
 /// none where it declares none, as the workspace's `install` action records one: the workspace
@@ -710,19 +732,7 @@ pub async fn install_app(
     workspace: &str,
     app: &str,
 ) -> Result<(), String> {
-    let surface = collab_types::app_surface::hash_of(app)
-        .map(hex::encode)
-        .unwrap_or_default();
-    let release = tilo_peer_state::workspace_membership::AppRelease {
-        app: app.into(),
-        version: "1.0.0".into(),
-        surface,
-        package: "00".repeat(32),
-        publisher: "00".repeat(32),
-        dev: true,
-        payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
-        ..tilo_peer_state::workspace_membership::AppRelease::default()
-    };
+    let release = dev_release(app).expect("a test's host has a release of every app");
     let installed = tilo_peer_state::InstalledApp {
         release,
         installed_by: hex::encode(workspaces.signing_device().cert.user_public_key),
@@ -1114,6 +1124,8 @@ async fn host_on_with(
         // A test's host founds with no registry: its workspaces start from what its cache or
         // its own fixtures hold, and no test reaches the real catalogue.
         founding_registries: crate::service::RegistriesFile::default(),
+        // A test's host keeps no signed packages: it installs an app at a development release.
+        app_releases: dev_release,
         // A server of other people's workspaces takes their work in them.
         ..ServiceConfig::new(
             state_root.to_owned(),

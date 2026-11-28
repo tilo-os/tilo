@@ -1490,7 +1490,7 @@ fn arguments_of(request: &InvokeRequest) -> Map<String, Value> {
 pub(super) struct Args(Map<String, Value>);
 
 impl Args {
-    fn of(argument: &InvokeArgument) -> Result<Self, ActionCallError> {
+    pub(super) fn of(argument: &InvokeArgument) -> Result<Self, ActionCallError> {
         match argument {
             InvokeArgument::None => Ok(Self(Map::new())),
             InvokeArgument::Json(object) => Ok(Self(object.clone())),

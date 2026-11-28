@@ -26,8 +26,18 @@ const KIND: &str = "so.tilo.test.notebook.page";
 const SURFACE: &str = r#"{"format":2,"resources":[{"fields":[{"path":"title","type":"string"},{"path":"body","type":"string"}],"kind":"so.tilo.test.notebook.page","label":"Page","version":1}]}"#;
 
 /// A device whose native apps kept their files below `home`, writing as the person's device
-/// with the notebook's surface known here, and a workspace of theirs it holds.
+/// with the notebook's surface known here, and a workspace of theirs it holds, which runs the
+/// notebook.
 async fn device(scratch: &Path, home: &Path) -> (TestHost, DeviceCert, String) {
+    let (host, cert, workspace) = device_without_the_app(scratch, home).await;
+    crate::workspaces::fixtures::install_app(host.workspaces(), &workspace, APP)
+        .await
+        .unwrap();
+    (host, cert, workspace)
+}
+
+/// [`device`], whose workspace runs no version of the notebook.
+async fn device_without_the_app(scratch: &Path, home: &Path) -> (TestHost, DeviceCert, String) {
     let (key, cert) = hosting_device_with(tilo_user_identity::DeviceCapabilities::member());
     let host =
         test_host_with_app_files(&scratch.join("service"), &key, &cert, vec![home.to_owned()])
@@ -43,9 +53,6 @@ async fn device(scratch: &Path, home: &Path) -> (TestHost, DeviceCert, String) {
         .offer_own_workspaces(crate::workspaces::OwnWorkspaceOffer::free("tilo.test"))
         .unwrap();
     let workspace = workspaces.create("Notes").await.unwrap().workspace;
-    crate::workspaces::fixtures::install_app(workspaces, &workspace, APP)
-        .await
-        .unwrap();
     let route = tilo_peer_state::document_frame::DocumentRoute {
         app_id: APP.into(),
         cluster_id: workspace.clone(),
@@ -334,6 +341,86 @@ async fn an_apps_global_document_goes_in_once_as_its_primary_record() {
             .await
             .as_deref(),
         Some("Dusk")
+    );
+    drop(workspaces);
+    host.shutdown().await;
+}
+
+/// The version of `APP` `workspace` runs, if it runs one.
+async fn runs(workspaces: &Workspaces, workspace: &str) -> Option<String> {
+    workspaces
+        .app_versions(workspace)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|installed| installed.release.app == APP && installed.release.pending.is_none())
+        .map(|installed| installed.release.version)
+}
+
+/// A person who may add apps to the workspace moves their notebook's pages into it although it
+/// runs no notebook yet: the workspace's own install adds the notebook first, then its pages go
+/// in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_app_the_workspace_does_not_run_is_added_before_its_files_go_in() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("data");
+    let (host, cert, workspace) = device_without_the_app(scratch.path(), &home).await;
+    let workspaces = host.workspaces().clone();
+    assert_eq!(runs(&workspaces, &workspace).await, None);
+    let page = DocumentId::minted();
+    kept_page(&home, &workspace, &page);
+
+    let moved = import(&workspaces, &cert, &workspace)
+        .await
+        .expect("the device adds the notebook and moves its page");
+    assert_eq!(moved["apps"], json!({ APP: 1 }));
+    assert_eq!(
+        runs(&workspaces, &workspace).await.as_deref(),
+        Some("1.0.0"),
+        "the workspace runs the notebook its pages went in for"
+    );
+    assert_eq!(
+        held(&workspaces, &workspace, page.as_str(), "title")
+            .await
+            .as_deref(),
+        Some("Field notes")
+    );
+    drop(workspaces);
+    host.shutdown().await;
+}
+
+/// A person who may not add apps to the workspace is told which app their files wait for, and
+/// nothing of it is written: the workspace runs no notebook and holds none of its pages.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_who_may_not_add_the_app_is_told_which_app_their_files_wait_for() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("data");
+    let (host, owner, workspace) = device_without_the_app(scratch.path(), &home).await;
+    let workspaces = host.workspaces().clone();
+    // The device is an editor's from here on: they may write, but not add apps.
+    let (key, editor) =
+        crate::workspaces::fixtures::admit_device(&workspaces, &workspace, &owner, 7).await;
+    workspaces.set_member_device(std::sync::Arc::new(crate::workspaces::MemberDevice {
+        cert: editor.clone(),
+        signer: std::sync::Arc::new(key),
+    }));
+    let page = DocumentId::minted();
+    kept_page(&home, &workspace, &page);
+
+    let refused = import(&workspaces, &editor, &workspace).await;
+    let mut args = tilo_history::FluentArgs::new();
+    args.set("app", APP);
+    let reason = crate::i18n::message(None, "app-import-not-added", &args);
+    assert!(reason.contains(APP), "{reason}");
+    assert!(
+        matches!(&refused, Err(ActionCallError::Refused { reason: given }) if *given == reason),
+        "the import is refused with words naming the app: {refused:?}"
+    );
+    assert_eq!(runs(&workspaces, &workspace).await, None);
+    assert_eq!(
+        held(&workspaces, &workspace, page.as_str(), "title").await,
+        None,
+        "no page of an app the workspace does not run is written"
     );
     drop(workspaces);
     host.shutdown().await;

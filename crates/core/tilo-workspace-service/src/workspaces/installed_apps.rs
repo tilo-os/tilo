@@ -71,6 +71,30 @@ impl HostedWorkspace {
     }
 }
 
+/// What a workspace says, in its catalogue, when an app is not in it and could not be added for
+/// what was about to write its records there.
+const NOT_ADDED: &str = "app-import-not-added";
+
+/// The arguments of the workspace's own install of `release`, leaving a version it already runs
+/// alone ([`IF_ABSENT`]): the one install an app gets before it runs in a workspace, whoever asks
+/// it, from an open, a session's own apps or the import of what an app kept on a device.
+#[must_use]
+pub fn install_arguments(release: &AppRelease) -> serde_json::Map<String, serde_json::Value> {
+    let mut argument = serde_json::Map::new();
+    argument.insert("app".into(), release.app.clone().into());
+    argument.insert("version".into(), release.version.clone().into());
+    argument.insert("package".into(), release.package.clone().into());
+    argument.insert("publisher".into(), release.publisher.clone().into());
+    if !release.surface.is_empty() {
+        argument.insert("surface".into(), release.surface.clone().into());
+    }
+    if release.dev {
+        argument.insert("dev".into(), true.into());
+    }
+    argument.insert(IF_ABSENT.into(), true.into());
+    argument
+}
+
 impl Workspaces {
     /// Follow a change of the apps `hosted` runs its store took in since this last asked: its
     /// replica reads them again, the link this device serves tells them to the devices that keep
@@ -104,6 +128,56 @@ impl Workspaces {
             && let Some(apps) = hosted.apps_in_store()
         {
             link.tell_apps(&apps);
+        }
+    }
+
+    /// Run `app` in `workspace` before anything of it is written there: where the workspace runs
+    /// no version of it, the release this device can install it at (`releases`) goes in through
+    /// the workspace's own install, as this device's person, if they may add apps. Otherwise
+    /// nothing of the app is written, and the reason names it.
+    pub(super) async fn runs_or_installs(
+        &self,
+        workspace: &str,
+        app: &str,
+        releases: fn(&str) -> Option<AppRelease>,
+    ) -> Result<(), String> {
+        let state = self
+            .workspace(workspace)
+            .await
+            .map_err(|error| error.to_string())?;
+        let runs = state
+            .lock()
+            .await
+            .peer()
+            .governance()
+            .app_version(app)
+            .is_some_and(|installed| installed.release.pending.is_none());
+        if runs {
+            return Ok(());
+        }
+        let not_added = || {
+            let mut args = tilo_history::FluentArgs::new();
+            args.set("app", app.to_owned());
+            crate::i18n::message(None, NOT_ADDED, &args)
+        };
+        let release = releases(app).ok_or_else(not_added)?;
+        let args = Args::of(&tilo_actions::remote::InvokeArgument::Json(
+            install_arguments(&release),
+        ))
+        .map_err(|error| error.to_string())?;
+        let device = self.signing_device().cert.clone();
+        let call = GovernanceCall {
+            workspace,
+            device: &device,
+            request_id: rand::random(),
+            args: &args,
+        };
+        match self.change_app(governance::INSTALL_APP, call).await {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                tracing::info!(workspace, app, %error, "the workspace did not install an app before its records moved in");
+                Err(not_added())
+            }
         }
     }
 
