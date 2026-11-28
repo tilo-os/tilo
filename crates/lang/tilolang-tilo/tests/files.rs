@@ -1377,12 +1377,18 @@ fn a_move_says_how_far_it_got_and_stops_when_asked() {
         vec![app.root_value(), Files::text("~/Archive")],
     );
 
-    // The device is asked to do the work, and the window says what it does.
+    // The device is asked to do the work. Until it says the move has run long enough to be
+    // worth a row, nothing of it shows.
     let asked = app.transfers.asked.borrow().clone();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0]["moving"], true);
     assert_eq!(asked[0]["folder"], "~/Archive");
-    assert!(has(&mut app.window(), "Moving “report.pdf” to “Archive”"));
+    let mut window = app.window();
+    assert!(
+        nodes_of(&mut window, "ui.ProgressBar").is_empty(),
+        "a move that has just started flashes no row: {:?}",
+        shown(&mut window)
+    );
 
     // While it runs, it says how far it has got, and a press stops it. The device says it has
     // run long enough for the window to show a row, so one stands.
@@ -1392,6 +1398,11 @@ fn a_move_says_how_far_it_got_and_stops_when_asked() {
             "visible": true}),
     );
     let mut window = app.window();
+    assert!(
+        has(&mut window, "Moving “report.pdf” to “Archive”"),
+        "the row says what it does: {:?}",
+        shown(&mut window)
+    );
     assert!(
         !nodes_of(&mut window, "ui.ProgressBar").is_empty(),
         "a bar shows how far it got"
