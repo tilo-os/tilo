@@ -146,12 +146,13 @@ async fn as_its_device(
     // The device keeps its person's own workspace, as every device of theirs does from its
     // setup: the list of their workspaces each one the device founds is named in.
     let person = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
+    let name = tilo_workspace_service::workspaces::person_workspace::founded_name(
+        service.workspaces(),
+        &cert.user_public_key,
+        "Ada",
+    );
     service
-        .hold_own_workspace(
-            &person,
-            tilo_workspace_service::workspaces::person_workspace::NAME,
-            cert,
-        )
+        .hold_own_workspace(&person, &name, cert)
         .await
         .unwrap();
     service

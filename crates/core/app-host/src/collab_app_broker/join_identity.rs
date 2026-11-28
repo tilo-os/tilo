@@ -9,7 +9,10 @@ use super::*;
 pub(super) struct CollabLaunchHandoff {
     pub(super) protocol: u16,
     pub(super) app_id: String,
-    pub(super) workspace_id: String,
+    /// The workspace the launch is for; none for a session's own view, such as its lock screen
+    /// before anyone signed in, which belongs to no workspace.
+    #[serde(default)]
+    pub(super) workspace_id: Option<String>,
     #[serde(default)]
     pub(super) executing_peer: bool,
     /// The window a connection the session makes for one of its own windows
@@ -29,7 +32,12 @@ impl CollabLaunchHandoff {
         service: &dyn crate::services::LauncherServices,
         pid: u32,
     ) -> Result<Option<crate::services::AuthenticatedApplicationLaunch>, String> {
-        service.authenticated_launch(pid, &self.app_id, &self.workspace_id, self.window_instance)
+        service.authenticated_launch(
+            pid,
+            &self.app_id,
+            self.workspace_id.as_deref().unwrap_or_default(),
+            self.window_instance,
+        )
     }
 }
 

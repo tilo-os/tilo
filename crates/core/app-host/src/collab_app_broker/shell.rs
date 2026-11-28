@@ -215,6 +215,7 @@ impl Handed {
         Ok(super::socket::AuthenticatedHandoff {
             local_media: Some(local_media),
             launch: opened,
+            session_view: false,
         })
     }
 }

@@ -71,7 +71,7 @@ async fn the_persons_workspace_is_held_after_a_part_ends_that_saved_nothing() {
     let (key, cert) = hosting_device();
     let server = test_host(dir.path(), &key, &cert).await;
     let own = super::person_workspace::workspace_id(server.workspaces());
-    super::person_workspace::found(server.workspaces())
+    super::person_workspace::found_named_by_the_fixture(server.workspaces())
         .await
         .expect("the person's workspace is founded here");
     // The part ends as the process being killed does: no stop, and nothing saved on the way out.

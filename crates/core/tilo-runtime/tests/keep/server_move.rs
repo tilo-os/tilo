@@ -382,7 +382,7 @@ async fn moved(process: tilo_clock::testing::OwnProcess) {
     let own = laptop_service.workspaces().clone();
     // Alice's own workspace is founded on her computer, which marks itself as the device that
     // keeps her root there.
-    tilo_workspace_service::workspaces::person_workspace::found(&own)
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(&own)
         .await
         .expect("Alice's own workspace is founded on her computer");
     own.serve_at_root(std::sync::Arc::new(

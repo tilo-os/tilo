@@ -1291,7 +1291,12 @@ fn desktop_running(app: &str) -> (DesktopHandle, tilo_desktop_model::TabId) {
         pinned: false,
     };
     let id = tab.id;
-    let tree = tilo_session_core::desktop::seed_tree(&mut minter, "Session", vec![tab]);
+    let tree = tilo_session_core::desktop::seed_tree(
+        &mut minter,
+        ModelWorkspaceId::new(),
+        "Session",
+        vec![tab],
+    );
     let handle = tilo_session_core::desktop::state::DesktopHandle::new(tree, 7);
     (handle, id)
 }

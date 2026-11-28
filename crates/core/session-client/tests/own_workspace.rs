@@ -120,9 +120,11 @@ async fn a_device_in_the_lounge_enters_its_persons_own_workspace_with_its_own_ke
     let bob_host = start_workspace_host(&bob, &bob_computer, bob_state.path(), false).await;
     let bob_workspaces = bob_host.server.workspaces().unwrap();
     assert_eq!(
-        tilo_workspace_service::workspaces::person_workspace::found(bob_workspaces)
-            .await
-            .unwrap(),
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            bob_workspaces
+        )
+        .await
+        .unwrap(),
         person_workspace_id(&bob_person)
     );
     let tab_key = new_key();
@@ -681,9 +683,11 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
     let bob_state = tempfile::tempdir().unwrap();
     let bob_host = start_workspace_host(&bob, &bob_computer, bob_state.path(), false).await;
     let bob_workspaces = bob_host.server.workspaces().unwrap();
-    tilo_workspace_service::workspaces::person_workspace::found(bob_workspaces)
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        bob_workspaces,
+    )
+    .await
+    .unwrap();
     bob_workspaces
         .serve_at_root(Arc::new(
             tilo_workspace_service::workspaces::fixtures::RootIn(bob.clone()),

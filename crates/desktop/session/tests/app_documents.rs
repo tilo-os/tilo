@@ -552,9 +552,8 @@ fn an_apps_records_are_kept_by_the_workspace_service_over_its_connection() {
                 "an edit the workspace never took is not claimed saved: {why}"
             );
         });
-        // The workspace the shell started with is the person's first once the device knows they
-        // have no other, and only then are apps let into it: one made before that would stand in
-        // its place. So the second is made once the app is in the first.
+        // The shell starts on the person's own workspace, which their device's daemon keeps
+        // already: apps are let into it, and the second is made once the app is in the first.
         assert!(
             reached(&mut session, |_| in_first.try_recv().is_ok()
                 || app.is_finished()),

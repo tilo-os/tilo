@@ -676,6 +676,7 @@ workspace-settings-leave-last = Das ist dein einziger Arbeitsbereich hier.
 workspace-settings-delete = Arbeitsbereich löschen
 workspace-settings-delete-description = Alles darin geht verloren: seine Fenster, seine Gruppen, seine Geschichte. Er verschwindet von jedem Gerät, auf dem er ist.
 workspace-settings-delete-action = Löschen
+workspace-settings-delete-own = Das ist dein eigener Arbeitsbereich. Was nur dir gehört, ist darin, deshalb bleibt er.
 workspace-settings-delete-not-held = Dieses Gerät hat ihn nicht.
 workspace-settings-delete-others = Es sind noch andere darin.
 workspace-settings-delete-elsewhere = Er ist auch auf einem anderen deiner Geräte: lösche ihn dort.

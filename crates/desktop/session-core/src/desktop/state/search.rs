@@ -979,7 +979,12 @@ mod host_action_tests {
             view: String::new(),
             pinned: false,
         };
-        let tree = crate::desktop::seed_tree(&mut minter, "Office", vec![tab]);
+        let tree = crate::desktop::seed_tree(
+            &mut minter,
+            tilo_desktop_model::WorkspaceId::new(),
+            "Office",
+            vec![tab],
+        );
         DesktopHandle::new(tree, 7)
     }
 

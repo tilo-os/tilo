@@ -1164,7 +1164,10 @@ impl PersonsWorkspace {
         let workspaces = daemon.workspaces().clone();
         tilo_rt::app()
             .block_on(async move {
-                tilo_workspace_service::workspaces::person_workspace::found(&workspaces).await
+                tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+                    &workspaces,
+                )
+                .await
             })
             .expect("the app runtime runs the step")
             .expect("the daemon holds the person's own workspace");

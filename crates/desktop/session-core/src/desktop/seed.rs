@@ -3,16 +3,11 @@
 
 use tilo_desktop_model::{IdMinter, Layout, StripId, Tab, WindowWidth, Workspace, WorkspaceId};
 
-/// The in-memory desktop a host starts from when it has no stored one: one workspace, one strip,
-/// and a window group per tab in `tabs` .
-pub fn seed_tree(minter: &mut IdMinter, workspace_name: &str, tabs: Vec<Tab>) -> Layout {
-    seed_tree_in(minter, WorkspaceId::new(), workspace_name, tabs)
-}
-
-/// [`seed_tree`] for a shell opened in the workspace `identity` names: its workspace is that one,
-/// as a session's is the workspace it joined, so what keeps the workspace's records by its id
-/// (its history, its agents' runs) finds them from the shell.
-pub fn seed_tree_in(
+/// The in-memory desktop a host starts from when it has no stored one: the workspace `identity`
+/// names, one strip, and a window group per tab in `tabs`. A shell starts on the person's own
+/// workspace, as a session's is the workspace it works in, so what keeps the workspace's records
+/// by its id (its history, its agents' runs) finds them from the shell.
+pub fn seed_tree(
     minter: &mut IdMinter,
     identity: WorkspaceId,
     workspace_name: &str,
@@ -63,7 +58,7 @@ mod tests {
     fn a_fresh_shell_stores_no_name_beside_its_workspace_and_strip() {
         crate::desktop::i18n::ensure();
         let mut minter = IdMinter::default();
-        let tree = seed_tree(&mut minter, "", Vec::new());
+        let tree = seed_tree(&mut minter, WorkspaceId::new(), "", Vec::new());
         let workspace = &tree.workspaces[0];
         assert_eq!(workspace.name, "");
         assert_eq!(workspace.strips[0].name, "");

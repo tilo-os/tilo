@@ -44,7 +44,11 @@ pub(crate) fn background(
     notices: tilo_session_core::desktop::state::DesktopNotifications,
 ) -> (ShellDesktop, WellPolicy, Rc<RefCell<Vec<DesktopAsk>>>) {
     let asks = Rc::new(RefCell::new(Vec::new()));
-    let desktop = desktop(options.salt);
+    // The desktop starts on the person's own workspace, the one their devices found with their
+    // root; a computer with no identity yet starts on a workspace with no id. Its name reaches
+    // the shell from the person's list, as every workspace's does.
+    let workspace = crate::identity::persons_workspace(&options.person).unwrap_or_default();
+    let desktop = desktop(workspace, options.salt);
     desktop.with_policy(|desktop| {
         // Other devices' shared windows are read through the desktop: their pictures land on it.
         crate::window_share::peer::install(desktop.handle());

@@ -554,7 +554,7 @@ async fn the_owner_takes_a_stopped_server_out_through_the_one_that_remains() {
     .await
     .unwrap();
     let own = laptop_service.workspaces().clone();
-    tilo_workspace_service::workspaces::person_workspace::found(&own)
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(&own)
         .await
         .expect("Alice's own workspace is founded on her computer");
     own.serve_at_root(std::sync::Arc::new(

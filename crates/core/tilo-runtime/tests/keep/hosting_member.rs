@@ -375,7 +375,7 @@ async fn a_detached_host_lets_the_workspace_go_and_serves_it_again_from_its_file
     );
     // The laptop is the device that keeps Alice's root: marked so by that root, in the record
     // of her devices her own workspace keeps, it may readmit the holder the workspace took off.
-    tilo_workspace_service::workspaces::person_workspace::found(workspaces)
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .expect("the laptop keeps Alice's own workspace");
     workspaces

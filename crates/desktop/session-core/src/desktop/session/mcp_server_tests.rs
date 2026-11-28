@@ -143,7 +143,12 @@ pub fn a_window_asks_the_shell_for_the_persons_connect_setup_or_pairing_link() {
         ),
     ] {
         let mut minter = tilo_desktop_model::IdMinter::new(7);
-        let tree = crate::desktop::seed_tree(&mut minter, "Office", Vec::new());
+        let tree = crate::desktop::seed_tree(
+            &mut minter,
+            tilo_desktop_model::WorkspaceId::new(),
+            "Office",
+            Vec::new(),
+        );
         let handle = crate::desktop::state::DesktopHandle::new(tree, 7);
         let (session, openings) = super::serve("workspace", Arc::default());
         let person = Caller::local_person("ada").in_workspace("workspace");

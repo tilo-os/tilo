@@ -228,9 +228,11 @@ async fn a_person_with_no_server_plans_a_machine_and_walks_it_through_its_instal
     // The laptop made the person's root, so it founds their workspace. The
     // phone is one of their devices; it comes to hold the workspace as one of
     // theirs does, and then asks the host what to plan.
-    tilo_workspace_service::workspaces::person_workspace::found(laptop_host.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        laptop_host.host.workspaces(),
+    )
+    .await
+    .unwrap();
     take_in(&laptop_host, &admin, &phone).await;
     let linked = own_link(&phone, &laptop_host, workspace).await;
     let said: String = host_action(&linked, PLAN_MACHINE, arguments).await;
@@ -384,9 +386,11 @@ async fn a_machine_that_enrolled_with_a_plan_installs_from_it_on_its_first_start
     let nonce = hex::encode([0x5a_u8; 16]);
 
     // The person plans the machine: its entry names the token's nonce.
-    tilo_workspace_service::workspaces::person_workspace::found(laptop_host.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        laptop_host.host.workspaces(),
+    )
+    .await
+    .unwrap();
     let plan = install_plan::Choices {
         destination: "tilo-server".to_owned(),
         name: Some("cupboard".to_owned()),
@@ -553,9 +557,11 @@ async fn a_desktop_alone_hands_its_first_server_the_servers_workspace() {
     .await;
 
     // The person's own device makes the workspace when it is first needed.
-    tilo_workspace_service::workspaces::person_workspace::found(desktop_host.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        desktop_host.host.workspaces(),
+    )
+    .await
+    .unwrap();
     assert!(
         !tilo_workspace_service::workspaces::person_workspace::holds_person_workspace(
             server_host.host.workspaces()
@@ -645,10 +651,16 @@ async fn a_new_device_of_the_person_opens_the_persons_workspace_as_a_member() {
     let alice = TestUser::fresh("Alice");
     let laptop = alice.enrol("laptop", DeviceCapabilities::primary());
     let laptop_host = own_host(&alice, &laptop).await;
+    let copies = laptop_host.host.workspaces();
     let id =
-        tilo_workspace_service::workspaces::person_workspace::found(laptop_host.host.workspaces())
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(copies)
             .await
             .unwrap();
+    let founded = tilo_workspace_service::workspaces::person_workspace::founded_name(
+        copies,
+        &alice.user_pk,
+        "Ada",
+    );
     assert_eq!(id, person_workspace_id(&alice.user_pk));
     let workspace = WorkspaceId::parse(&id).unwrap();
     let hint = laptop_host
@@ -677,10 +689,7 @@ async fn a_new_device_of_the_person_opens_the_persons_workspace_as_a_member() {
             .member_copy(workspace)
             .await
             .expect("the new device keeps the workspace");
-        assert_eq!(
-            name,
-            tilo_workspace_service::workspaces::person_workspace::NAME
-        );
+        assert_eq!(name, founded);
     }
 
     // Bob's device is no device of Alice's: her workspace does not let it in.
@@ -929,9 +938,11 @@ async fn a_new_device_reads_the_wifi_and_devices_its_person_kept() {
     let desktop = alice.enrol("desktop", DeviceCapabilities::member());
     let laptop_host = own_host(&alice, &laptop).await;
     let desktop_host = own_host(&alice, &desktop).await;
-    tilo_workspace_service::workspaces::person_workspace::found(laptop_host.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        laptop_host.host.workspaces(),
+    )
+    .await
+    .unwrap();
     let network = "ab".repeat(32);
     let key = hex::encode(laptop.device_pubkey());
     person_workspace::apply(
@@ -1024,9 +1035,11 @@ async fn a_machine_keeps_its_disk_recovery_key_and_only_its_person_reads_it() {
         }),
     )
     .await;
-    tilo_workspace_service::workspaces::person_workspace::found(laptop_host.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        laptop_host.host.workspaces(),
+    )
+    .await
+    .unwrap();
     let admin = person_workspace_id(&alice.user_pk);
     let workspace = WorkspaceId::parse(&admin).unwrap();
     let machine_key = hex::encode(cupboard.device_pubkey());
@@ -1339,9 +1352,11 @@ async fn a_planned_machines_ticket_outlives_a_restart_of_the_device_that_printed
     let phone = alice.enrol("phone", DeviceCapabilities::primary());
     let keys = Arc::<tilo_workspace_service::workspaces::fixtures::TestGroupKeys>::default();
     let hosted = planning_laptop(&alice, &laptop, tempfile::tempdir().unwrap(), &keys).await;
-    tilo_workspace_service::workspaces::person_workspace::found(hosted.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        hosted.host.workspaces(),
+    )
+    .await
+    .unwrap();
     plan_cupboard(&hosted, u64::MAX / 2).await;
     let (printed, _) = ticket_server(&alice, &laptop, &hosted, hosted.host.node_addr()).await;
     let ticket = planned_ticket(&printed).await;
@@ -1403,9 +1418,11 @@ async fn a_planned_machines_ticket_that_ran_out_is_refused_after_a_restart() {
     let laptop = alice.enrol("laptop", DeviceCapabilities::primary());
     let keys = Arc::<tilo_workspace_service::workspaces::fixtures::TestGroupKeys>::default();
     let hosted = planning_laptop(&alice, &laptop, tempfile::tempdir().unwrap(), &keys).await;
-    tilo_workspace_service::workspaces::person_workspace::found(hosted.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        hosted.host.workspaces(),
+    )
+    .await
+    .unwrap();
     let expires_at_ns = tilo_clock::unix_now_ns().saturating_add(2_000_000_000);
     plan_cupboard(&hosted, expires_at_ns).await;
     let (printed, _) = ticket_server(&alice, &laptop, &hosted, hosted.host.node_addr()).await;

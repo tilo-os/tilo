@@ -68,6 +68,9 @@ pub fn validate_identity(
     want: &DocumentCheckout,
     workspace: &str,
 ) -> Result<(), ResourceOpenError> {
+    // A launch that belongs to no workspace opens its records with no workspace, and they name
+    // none either: nothing of theirs is a workspace's.
+    let unscoped = workspace.is_empty();
     if want.id.is_package_primary() {
         match object_at(doc, &ROOT, META, ObjType::Map) {
             ObjectAt::Object(metadata) => {
@@ -81,22 +84,33 @@ pub fn validate_identity(
             ObjectAt::Missing => {}
             ObjectAt::Invalid => return Err(ResourceOpenError::IdentityMismatch),
         }
-        return if primary_document(doc)
-            && !want.kind.as_str().is_empty()
-            && !workspace.is_empty()
-            && workspace_scope(doc).is_none_or(|scope| scope == workspace)
-        {
+        let placed = if unscoped {
+            workspace_scope(doc).is_none_or(|scope| scope.is_empty())
+        } else {
+            workspace_scope(doc).is_none_or(|scope| scope == workspace)
+        };
+        return if primary_document(doc) && !want.kind.as_str().is_empty() && placed {
             Ok(())
         } else {
             Err(ResourceOpenError::IdentityMismatch)
         };
     }
     if let Some(found) = identity(doc) {
+        let homed = if unscoped {
+            home(doc).is_none_or(|home| home.is_empty())
+        } else {
+            home(doc).is_some_and(|home| !home.is_empty())
+        };
+        let scoped = if unscoped {
+            workspace_scope(doc).is_none_or(|scope| scope.is_empty())
+        } else {
+            workspace_scope(doc).as_deref() == Some(workspace)
+        };
         if found.id != want.id
             || found.kind != want.kind
             || want.kind.as_str().is_empty()
-            || home(doc).is_none_or(|home| home.is_empty())
-            || workspace_scope(doc).as_deref() != Some(workspace)
+            || !homed
+            || !scoped
         {
             return Err(ResourceOpenError::IdentityMismatch);
         }

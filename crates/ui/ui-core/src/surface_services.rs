@@ -44,8 +44,15 @@ pub fn connect() {
             return;
         };
         let app_id = std::env::var(APP_ID_ENV).unwrap_or_default();
-        let workspace = std::env::var(WORKSPACE_ENV).unwrap_or_default();
-        match collaboration::SessionServices::connect(Path::new(&socket), &app_id, &workspace) {
+        // A session's own view, such as the lock screen before anyone signed in, is launched with
+        // no workspace and belongs to none: it connects as the session's view, never as one
+        // workspace's app.
+        let workspace = std::env::var(WORKSPACE_ENV).ok();
+        match collaboration::SessionServices::connect(
+            Path::new(&socket),
+            &app_id,
+            workspace.as_deref(),
+        ) {
             Ok(services) => {
                 *SERVICES
                     .lock()

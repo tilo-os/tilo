@@ -82,7 +82,7 @@ fn the_phone_opens_its_window_on_the_device_it_started() {
         .expect("the device runs")
         .ask(|device| {
             device
-                .window_connection("so.tilo.notes", "d1a4f6b2-3c58-4e07-9b6a-70e2c5d81f43")
+                .window_connection("so.tilo.notes", &uuid::Uuid::new_v4().to_string())
                 .err()
                 .map(|error| format!("{error:#}"))
         })

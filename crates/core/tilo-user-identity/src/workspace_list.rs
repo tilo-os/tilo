@@ -118,7 +118,11 @@ impl WorkspaceList {
     }
 }
 
-#[resource(kind = "tilo.identity.workspaces", read_content = tilo_resource::read::fields)]
+#[resource(
+    kind = "tilo.identity.workspaces",
+    readers = "author",
+    read_content = tilo_resource::read::fields
+)]
 impl WorkspaceList {
     /// List `workspace` as `name`, at the end of the list, or call it `name` where the list
     /// names it already.

@@ -1308,6 +1308,19 @@ fn load_record(
 ///
 /// Returns [`NotAvailable::ConnectionFailed`] if the record cannot be read or
 /// parsed safely.
+/// The name the person whose identity record is `record` goes by, as the workspace their devices
+/// found with their root is named with it: the name they gave themselves, or their account's
+/// before they gave one. Never no name.
+#[must_use]
+pub fn person_display_name(record: &std::path::Path) -> String {
+    load_metadata_from_path(record)
+        .ok()
+        .map(|metadata| metadata.display_name)
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(crate::provisioning::login_account_display_name)
+}
+
 pub fn load_metadata_from_path(path: &std::path::Path) -> Result<IdentityMetadata, NotAvailable> {
     let bytes = read_record_bytes(path)
         .map_err(|error| LoadFailure::ReadFailed(error).into_not_available())?;

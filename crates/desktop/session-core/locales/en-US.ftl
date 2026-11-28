@@ -643,6 +643,7 @@ workspace-settings-leave-last = This is your only workspace here.
 workspace-settings-delete = Delete workspace
 workspace-settings-delete-description = Everything in it goes: its windows, its groups, its history. It disappears from every device that has it.
 workspace-settings-delete-action = Delete
+workspace-settings-delete-own = This is your own workspace. What is yours alone is in it, so it stays.
 workspace-settings-delete-not-held = This device does not keep it.
 workspace-settings-delete-others = Other people are in it.
 workspace-settings-delete-elsewhere = Another of your devices has it: delete it there.

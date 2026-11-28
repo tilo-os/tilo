@@ -959,6 +959,7 @@ pub(super) async fn drive_connection(
             Ok(AuthenticatedHandoff {
                 local_media,
                 launch,
+                ..
             }) => {
                 if let Some(launch) = launch {
                     state.launch_connected(peer_id, &launch);

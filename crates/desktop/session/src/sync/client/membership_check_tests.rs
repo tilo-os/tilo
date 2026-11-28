@@ -287,62 +287,7 @@ fn listed_ids(list: &WorkspaceList) -> Vec<String> {
         .collect()
 }
 
-fn fresh_session() -> tilo_session_core::desktop::state::DesktopHandle {
-    let mut minter = tilo_desktop_model::IdMinter::new(1);
-    let policy = tilo_desktop_policy::DesktopPolicy::with_tree(
-        tilo_session_core::desktop::seed_tree(&mut minter, "Session", Vec::new()),
-        1,
-    );
-    policy.handle().clone()
-}
-
-/// The workspace ids `session`'s shell shows, in its order.
-fn on_shell(session: &tilo_session_core::desktop::state::DesktopHandle) -> Vec<WorkspaceId> {
-    session.read(|tree| {
-        tree.workspaces
-            .iter()
-            .map(tilo_desktop_model::Workspace::id)
-            .collect()
-    })
-}
-
-/// The shell's first workspace goes when the daemon answers a workspace of the person's own,
-/// however it came to this device: a computer restored from their words that joined their own
-/// site's workspace does not found a first workspace beside it.
-#[test]
-fn a_joined_workspace_the_person_owns_is_theirs_before_any_host_answers() {
-    let session = fresh_session();
-    let [seed] = on_shell(&session)
-        .try_into()
-        .expect("a fresh shell shows one workspace");
-    let key = test_server::fresh_signing_key("A restored computer");
-    let cert = test_server::certified(
-        &SigningKey::from_bytes(&[0x5a; 32]),
-        &key,
-        "A restored computer",
-        DeviceCapabilities::member(),
-    );
-    let mut personal = Personal::open(tilo_network_actor::DeviceIdentity::kept(cert, key));
-    personal.hold_seed(seed);
-    let site = WorkspaceId::parse("0b7a5f4e-2c1d-4e8a-9f3b-6d5c4b3a2918").expect("a workspace id");
-    let mut tree = session.read(Clone::clone);
-    tree.workspaces
-        .push(tilo_desktop_model::Workspace::new(site, "Lounge"));
-    session.replace_tree(tree);
-
-    // The daemon answers the workspace of theirs it holds: the one this shell started with goes.
-    assert_eq!(
-        personal.settle_seed(&session, (site, "Lounge"), true),
-        Some((seed, site))
-    );
-    assert_eq!(personal.seed(), None);
-    assert_eq!(
-        on_shell(&session),
-        [site],
-        "the workspace the shell started with is taken off it, unfounded"
-    );
-}
-
+(feat(shell): a person has one workspace, and it is theirs)
 /// What the device's daemon publishes of the person's workspaces on a host is what the session takes
 /// them from: one its list names with the host's signed address is listed and entered there, as a
 /// device restored from the person's root learns of their workspaces; and once the workspace names

@@ -210,7 +210,9 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert!(!waiting.is_finished(), "the write waits for the workspace");
 
-        person_workspace::found(&workspaces).await.unwrap();
+        person_workspace::found_named_by_the_fixture(&workspaces)
+            .await
+            .unwrap();
         let mut changes = followed.changes();
         tilo_test_env::within("the write lands and the follower sees it", async {
             waiting

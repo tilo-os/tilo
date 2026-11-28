@@ -143,11 +143,12 @@ pub struct ShellDesktop {
     desktop: Rc<RefCell<Desktop>>,
 }
 
-/// A desktop of one workspace with one empty strip (`salt` seeds its ids): what the session runs
-/// the desktop on and the shell's wells place the windows from ([`ShellDesktop::well_policy`]).
+/// A desktop of the person's own workspace `workspace` with one empty strip (`salt` seeds its
+/// ids): what the session runs the desktop on and the shell's wells place the windows from
+/// ([`ShellDesktop::well_policy`]).
 #[must_use]
-pub fn desktop(salt: u16) -> ShellDesktop {
-    let policy = DesktopPolicy::new(salt);
+pub fn desktop(workspace: tilo_desktop_model::WorkspaceId, salt: u16) -> ShellDesktop {
+    let policy = DesktopPolicy::new(workspace, salt);
     let handle = policy.handle().clone();
     let asked = Arc::new(AtomicBool::new(true));
     // What another surface commands of the desktop — the chrome's own actions, an agent's — is
@@ -618,7 +619,7 @@ mod tests {
     /// windows draws nothing and takes no pointer and no key.
     #[test]
     fn the_desktop_draws_and_takes_nothing() {
-        let mut desktop = desktop(7);
+        let mut desktop = desktop(tilo_desktop_model::WorkspaceId::new(), 7);
         let key = SurfaceKey {
             keycode: 0,
             at: std::time::Instant::now(),
@@ -643,7 +644,7 @@ mod tests {
     /// own pass carries it out in the next frame; a frame nothing asked for runs no pass.
     #[test]
     fn a_command_queued_on_the_handle_is_carried_out_in_the_next_frame() {
-        let mut desktop = desktop(7);
+        let mut desktop = desktop(tilo_desktop_model::WorkspaceId::new(), 7);
         assert!(
             desktop.prepare_frame(),
             "the first frame runs the first pass"

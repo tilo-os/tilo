@@ -617,12 +617,13 @@ pub struct DesktopPolicy {
 }
 
 impl DesktopPolicy {
-    /// A policy over a desktop of one workspace with one empty strip. Nothing of it is named: the shell names
-    /// what nobody named when it shows it, in the language of whoever reads it.
+    /// A policy over a desktop of `workspace`, the person's own which their devices found with
+    /// their root, with one empty strip. What nobody named keeps no name: the person's list names
+    /// each workspace it carries, and the shell names the rest in the language of whoever reads it.
     #[must_use]
-    pub fn new(salt: u16) -> Self {
+    pub fn new(workspace: WorkspaceId, salt: u16) -> Self {
         let mut minter = IdMinter::new(salt);
-        Self::with_tree(seed_tree(&mut minter, "", Vec::new()), salt)
+        Self::with_tree(seed_tree(&mut minter, workspace, "", Vec::new()), salt)
     }
 
     /// A policy over `tree`, the desktop as last kept, minting under `salt`:

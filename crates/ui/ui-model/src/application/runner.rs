@@ -25,11 +25,6 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// The workspace a launch outside every workspace keeps its records in: this
-/// device's own. A workspace is named by an id, so the records kept in it have
-/// a route to travel on and the content their windows store has somewhere to
-/// go.
-pub const PERSONAL_WORKSPACE: &str = "d1a4f6b2-3c58-4e07-9b6a-70e2c5d81f43";
 const DEVICE_ID_FILE: &str = ".tilo-device-id";
 
 /// The workspace's store over this process's connection to Tilo on the device.
@@ -95,28 +90,42 @@ impl NativeProcess {
     ) -> Result<Self, LaunchError> {
         let launcher_instance = environment.continuity_instance.is_some();
         let launched_workspace = environment.workspace_id.clone();
-        let resolved = environment.resolve(definition.app_id())?;
+        let resolved = environment.resolve(definition.app_id(), &author)?;
         let permissions = tilo_ui_base::permissions::SharedPermissions::default();
         // The window's records are the workspace's: read over the connection the window joins,
         // and what it changes published on the records' routes. Without one nothing it does
         // would be kept, which the person is told rather than finding out later.
-        let documents = match resolved.documents {
-            Some(documents) => Some(documents),
-            None => match connected_documents() {
-                Ok(documents) => Some((documents, false)),
-                Err(_) if lock_surface() => None,
-                Err(error) => return Err(error),
-            },
+        let mut host = match &resolved.workspace_id {
+            Some(workspace_id) => {
+                let documents = match resolved.documents {
+                    Some(documents) => Some(documents),
+                    None => match connected_documents() {
+                        Ok(documents) => Some((documents, false)),
+                        Err(_) if lock_surface() => None,
+                        Err(error) => return Err(error),
+                    },
+                };
+                ApplicationOwner::with_port(
+                    documents,
+                    &resolved.package_id,
+                    resolved.device_id,
+                    workspace_id,
+                    author,
+                    permissions,
+                    tilo_actions::ActionContext::default(),
+                )?
+            }
+            // A launch that names no workspace keeps its records in this process, with no view
+            // saved to restore: it asks the device's broker for no workspace, as the lock screen's
+            // own program does before anyone signs in.
+            None => ApplicationOwner::with_no_workspace(
+                &resolved.package_id,
+                resolved.device_id,
+                author,
+                permissions,
+                tilo_actions::ActionContext::default(),
+            )?,
         };
-        let mut host = ApplicationOwner::with_port(
-            documents,
-            &resolved.package_id,
-            resolved.device_id,
-            &resolved.workspace_id,
-            author,
-            permissions,
-            tilo_actions::ActionContext::default(),
-        )?;
         host.package_id = Some(resolved.package_id);
         Ok(Self {
             host,
@@ -318,7 +327,9 @@ struct NativeProcessEnvironment {
 struct ResolvedNativeProcessHost {
     package_id: String,
     device_id: String,
-    workspace_id: String,
+    /// The workspace the launch names, when it names one: a session view before anyone signs in
+    /// has none.
+    workspace_id: Option<String>,
     workspace_scoped: bool,
     instance_id: InstanceId,
     documents: Option<(Rc<dyn crate::resource::DocumentPort>, bool)>,
@@ -353,7 +364,11 @@ impl NativeProcessEnvironment {
         }
     }
 
-    fn resolve(self, app_id: &str) -> Result<ResolvedNativeProcessHost, LaunchError> {
+    fn resolve(
+        self,
+        app_id: &str,
+        author: &MemberId,
+    ) -> Result<ResolvedNativeProcessHost, LaunchError> {
         let package_id = self
             .package_id
             .as_deref()
@@ -379,7 +394,14 @@ impl NativeProcessEnvironment {
         }
         let profile_root = self.persistent_profile_root()?;
         let device_id = persistent_device_id(&profile_root)?;
-        let (workspace_id, workspace_scoped) = launcher_workspace(self.workspace_id.as_deref())?;
+        // A session's own view (its lock screen before anyone signs in) is no workspace's: it
+        // carries none, whatever the session's own workspace is, and asks the device's broker for
+        // none.
+        let launched = if lock_surface() {
+            None
+        } else {
+            launcher_workspace(self.workspace_id.as_deref(), author)?
+        };
         let instance_id = self.continuity_instance.map_or_else(
             || Ok(stable_instance_id(&package_id)),
             |value| {
@@ -391,8 +413,8 @@ impl NativeProcessEnvironment {
         Ok(ResolvedNativeProcessHost {
             package_id,
             device_id,
-            workspace_id,
-            workspace_scoped,
+            workspace_id: launched.as_ref().map(|(workspace, _)| workspace.clone()),
+            workspace_scoped: launched.is_some_and(|(_, scoped)| scoped),
             instance_id,
             documents: self.documents,
         })
@@ -425,15 +447,25 @@ impl NativeProcessEnvironment {
     }
 }
 
-fn launcher_workspace(workspace: Option<&str>) -> Result<(String, bool), LaunchError> {
+fn launcher_workspace(
+    workspace: Option<&str>,
+    author: &MemberId,
+) -> Result<Option<(String, bool)>, LaunchError> {
     match workspace {
         Some(value) => {
             let id = uuid::Uuid::parse_str(value).map_err(|_| {
                 LaunchError::Operation("invalid launcher workspace identity".into())
             })?;
-            Ok((id.to_string(), true))
+            Ok(Some((id.to_string(), true)))
         }
-        None => Ok((PERSONAL_WORKSPACE.to_owned(), false)),
+        // A launch that names no workspace runs in the person's own when it acts for one, and in
+        // none at all on a device no person has signed in on: a device's own program asks the
+        // device's broker for no workspace. The person's own workspace has one derivation
+        // ([`collab_types::person_workspace`]).
+        None => Ok(author
+            .as_person()
+            .and_then(tilo_member_types::PersonId::root)
+            .map(|root| (collab_types::person_workspace(&root).to_string(), false))),
     }
 }
 
@@ -469,7 +501,8 @@ pub struct NativeProfile {
     port: Option<Rc<dyn crate::resource::DocumentPort>>,
     views: InstanceViewStore,
     device_id: String,
-    workspace_id: String,
+    /// The workspace the profile is of, when it is of one.
+    workspace_id: Option<String>,
 }
 
 impl NativeProfile {
@@ -487,10 +520,21 @@ impl NativeProfile {
                 "application data directory must be absolute".into(),
             ));
         }
-        let (workspace_id, _) = launcher_workspace(workspace)?;
+        let workspace_id = workspace
+            .map(|value| {
+                uuid::Uuid::parse_str(value)
+                    .map(|id| id.to_string())
+                    .map_err(|_| {
+                        LaunchError::Operation("invalid launcher workspace identity".into())
+                    })
+            })
+            .transpose()?;
         let device_id = persistent_device_id(profile_root)?;
-        let views = InstanceViewStore::new(port.clone(), app_id, &device_id, &workspace_id)
-            .map_err(LaunchError::Restore)?;
+        let views = match &workspace_id {
+            Some(workspace) => InstanceViewStore::new(port.clone(), app_id, &device_id, workspace),
+            None => InstanceViewStore::of_no_workspace(app_id, &device_id),
+        }
+        .map_err(LaunchError::Restore)?;
         Ok(Self {
             port,
             views,
@@ -509,8 +553,8 @@ impl NativeProfile {
     }
 
     /// The storage workspace the app's records are scoped to.
-    pub fn workspace_id(&self) -> &str {
-        &self.workspace_id
+    pub fn workspace_id(&self) -> Option<&str> {
+        self.workspace_id.as_deref()
     }
 
     /// The presentation one instance last saved here, naming the record it shows.
@@ -532,9 +576,13 @@ impl NativeProfile {
         instance: InstanceId,
         record: &DocumentCheckout,
     ) -> Result<(), LaunchError> {
+        // A profile of no workspace keeps no saved view: there is none to restore.
+        let Some(workspace_id) = self.workspace_id.clone() else {
+            return Ok(());
+        };
         let adopted = SavedInstanceView {
             device_id: self.device_id.clone(),
-            workspace_id: self.workspace_id.clone(),
+            workspace_id,
             instance_id: instance,
             document_id: record.id.as_str().to_owned(),
             resource_type: record.kind.as_str().to_owned(),
@@ -745,6 +793,37 @@ impl ApplicationOwner {
             package_id: None,
             models: tilo_ui::models::Models::default(),
             owners,
+            views,
+            device_id,
+            permissions,
+            author,
+            action_context,
+        })
+    }
+
+    /// An app with no workspace (a session's own view, the lock screen before anyone signs in):
+    /// its records and saved views are this process's alone, and nothing asks the device's broker
+    /// for a workspace. The app cannot be given a workspace, empty or otherwise.
+    ///
+    /// # Errors
+    /// The author's identity is empty or invalid.
+    pub fn with_no_workspace(
+        app_id: &str,
+        device_id: String,
+        author: MemberId,
+        permissions: tilo_permissions::SharedPermissions,
+        action_context: tilo_actions::ActionContext,
+    ) -> Result<Self, LaunchError> {
+        validate_identity(author.id()).map_err(LaunchError::Restore)?;
+        let views = Rc::new(
+            InstanceViewStore::of_no_workspace(app_id, &device_id)
+                .map_err(LaunchError::Restore)?
+                .read_by(author.as_person()),
+        );
+        Ok(Self {
+            package_id: None,
+            models: tilo_ui::models::Models::default(),
+            owners: ResourceOwners::without_workspace().on_device(&device_id),
             views,
             device_id,
             permissions,
@@ -1966,7 +2045,8 @@ mod native_process_tests {
         {
             {
                 let temp = tempfile::tempdir().unwrap();
-                let author = MemberId::person("person-a");
+                let root = [7; 32];
+                let author = MemberId::person( tilo_member_types::PersonId::from_root(root));
                 let first = NativeProcess::open_with(
                     &definition("so.tilo.one"),
                     environment(temp.path()),
@@ -1975,7 +2055,11 @@ mod native_process_tests {
                 .unwrap();
                 let device = first.host.device_id.clone();
                 assert!(!first.workspace_scoped());
-                assert_eq!(first.host.views.workspace_id(), PERSONAL_WORKSPACE);
+                assert_eq!(
+                    first.host.views.workspace_id(),
+                    tilo_action_policy::roles::person_workspace_id(&root),
+                    "a launch that names no workspace runs in the person's own"
+                );
                 drop(first);
 
                 let reopened = NativeProcess::open_with(
@@ -2005,10 +2089,10 @@ mod native_process_tests {
                     xdg_data_home: Some(temp.path().to_owned()),
                     ..NativeProcessEnvironment::default()
                 }
-                .resolve("so.tilo.notes")
+                .resolve("so.tilo.notes", &MemberId::person("person-a"))
                 .unwrap();
                 assert!(resolved.workspace_scoped);
-                assert_eq!(resolved.workspace_id, workspace);
+                assert_eq!(resolved.workspace_id.as_deref(), Some(workspace));
                 assert_eq!(resolved.instance_id, 42);
             }
 
@@ -2017,17 +2101,17 @@ mod native_process_tests {
                 let mut mismatched = environment(temp.path());
                 mismatched.package_id = Some("so.tilo.other".into());
                 assert!(matches!(
-                    mismatched.resolve("so.tilo.notes"),
+                    mismatched.resolve("so.tilo.notes", &MemberId::person("person-a")),
                     Err(LaunchError::BindingMismatch)
                 ));
                 let relative = NativeProcessEnvironment {
                     xdg_data_home: Some(PathBuf::from("relative")),
                     ..NativeProcessEnvironment::default()
                 };
-                assert!(relative.resolve("so.tilo.notes").is_err());
+                assert!(relative.resolve("so.tilo.notes", &MemberId::person("person-a")).is_err());
                 assert!(
                     NativeProcessEnvironment::default()
-                        .resolve("so.tilo.notes")
+                        .resolve("so.tilo.notes", &MemberId::person("person-a"))
                         .is_err()
                 );
                 for invalid in [
@@ -2040,12 +2124,12 @@ mod native_process_tests {
                         ..environment(temp.path())
                     },
                 ] {
-                    assert!(invalid.resolve("so.tilo.notes").is_err());
+                    assert!(invalid.resolve("so.tilo.notes", &MemberId::person("person-a")).is_err());
                 }
                 std::fs::write(temp.path().join(DEVICE_ID_FILE), b"damaged\n").unwrap();
                 assert!(
                     environment(temp.path())
-                        .resolve("so.tilo.notes")
+                        .resolve("so.tilo.notes", &MemberId::person("person-a"))
                         .is_err()
                 );
                 assert_eq!(
@@ -2060,14 +2144,16 @@ mod native_process_tests {
             let temp = tempfile::tempdir().unwrap();
             let mut exact = environment(temp.path());
             exact.package_id = Some("so.tilo.notes".into());
-            let resolved = exact.resolve("so.tilo.notes").unwrap();
+            let resolved = exact
+                .resolve("so.tilo.notes", &MemberId::person("person-a"))
+                .unwrap();
             assert_eq!(resolved.package_id, "so.tilo.notes");
             assert_eq!(resolved.instance_id, stable_instance_id("so.tilo.notes"));
 
             let mut foreign_package = environment(temp.path());
             foreign_package.package_id = Some("so.tilo.photos".into());
             assert!(matches!(
-                foreign_package.resolve("so.tilo.notes"),
+                foreign_package.resolve("so.tilo.notes", &MemberId::person("person-a")),
                 Err(LaunchError::BindingMismatch)
             ));
         }

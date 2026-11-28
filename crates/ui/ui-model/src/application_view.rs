@@ -172,11 +172,15 @@ impl SavedInstanceView {
         for identity in [
             &self.app_id,
             &self.device_id,
-            &self.workspace_id,
             &self.document_id,
             &self.resource_type,
         ] {
             validate_identity(identity)?;
+        }
+        // A view of a launch that belongs to no workspace names none: the workspace is an
+        // identity it does not have, and one it names must be one.
+        if !self.workspace_id.is_empty() {
+            validate_identity(&self.workspace_id)?;
         }
         if self
             .application
@@ -302,6 +306,28 @@ impl InstanceViewStore {
             self.port = None;
         }
         self
+    }
+
+    /// The views of an app that has no workspace (a session's own view before anyone signs in):
+    /// kept in memory alone, with none saved to restore and none written to a workspace. The app
+    /// and the device are named; no workspace is, so none can be passed empty.
+    ///
+    /// # Errors
+    /// Rejects empty/control-character app and device identities.
+    pub fn of_no_workspace(app_id: &str, device_id: &str) -> Result<Self, ThawError> {
+        validate_identity(app_id)?;
+        validate_identity(device_id)?;
+        Ok(Self {
+            port: None,
+            app_id: app_id.into(),
+            device_id: device_id.into(),
+            workspace_id: String::new(),
+            readers: None,
+            // A session's view before anyone signs in keeps no saved view to restore: what it
+            // shows is the lock's, published by the session.
+            ephemeral: true,
+            documents: RefCell::default(),
+        })
     }
 
     /// Views kept in memory alone.

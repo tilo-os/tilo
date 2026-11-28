@@ -19,6 +19,20 @@ impl Shared {
         // places read, who is here, and the words it says them in. A pass that follows the shell
         // again — and the pass after it, while nothing moves — hands on the reading read at these
         // same revisions rather than walking every workspace, row, strip and place again.
+        // The person's own workspace in front, before this device holds a copy of it that caught
+        // up: what this device reads of it now is not theirs yet, so none of it is drawn, and the
+        // shell's bar and places show the waiting state until it is. A session that reaches no
+        // daemon awaits nothing, and draws the workspace it keeps. Read before the reading kept
+        // from the last pass, which a copy catching up does not move.
+        let in_front = self.handle.read(|tree| tree.active);
+        if self.awaited_workspace() == Some(in_front) {
+            return tilo_session_core::shell::LayoutReading {
+                person: self.layout.borrow().person_name(),
+                waiting: true,
+                hosted_at: self.hosted_at.clone(),
+                ..Default::default()
+            };
+        }
         let key = (
             self.handle.navigation_revision(),
             self.layout.borrow().catalog_revision(),
@@ -33,24 +47,6 @@ impl Shared {
             return seen.reading.clone();
         }
         let mut reading = self.layout.borrow().reading();
-        // The workspace the shell started with stands only until the device's daemon says which
-        // workspace is the person's: its layout is never theirs, so none of it is drawn, and a
-        // layout that may not be theirs never flashes before the one that is. A session that
-        // reaches no daemon has nobody to answer, so the workspace it keeps is the person's and
-        // the layout is drawn: waiting would leave its bar and every place loading forever.
-        if self.view.is_some()
-            && self
-                .personal
-                .as_ref()
-                .is_some_and(|personal| personal.borrow().seed().is_some())
-        {
-            return tilo_session_core::shell::LayoutReading {
-                person: reading.person,
-                waiting: true,
-                hosted_at: self.hosted_at.clone(),
-                ..Default::default()
-            };
-        }
         reading.hosted_at.clone_from(&self.hosted_at);
         if let Some(sync) = &self.sync {
             reading.people = self

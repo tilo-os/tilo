@@ -44,6 +44,20 @@ impl Workspaces {
         *self.inner.person_names.write_recover() = Some(names);
     }
 
+    /// The name `person` gave themselves, as the profile this host keeps holds it: the one their
+    /// own workspace is founded with, and the one every workspace hosted here names them by.
+    #[must_use]
+    pub fn person_name(&self, person: &[u8; 32]) -> Option<String> {
+        let name = self
+            .inner
+            .person_names
+            .read_recover()
+            .as_ref()?
+            .name_of(person)?;
+        let name = name.trim().to_owned();
+        (!name.is_empty()).then_some(name)
+    }
+
     /// The picture `person` set in their profile, as its image bytes: what a surface showing
     /// them as an author draws. `None` before they set one.
     #[must_use]

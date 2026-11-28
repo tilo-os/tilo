@@ -101,7 +101,7 @@ async fn a_planned_machine_holds_what_its_plan_names_until_its_workspace_lets_it
     let hosting_device = serve_on(&alice, &laptop, WorkSetting::none()).await;
     let server = serve_on(&alice, &nas, WorkSetting::own_person()).await;
     let workspaces = hosting_device.host.workspaces();
-    tilo_workspace_service::workspaces::person_workspace::found(workspaces)
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .unwrap();
     let workspace = workspaces.create("Notes").await.unwrap();
@@ -544,9 +544,11 @@ async fn servers_enrolled_one_after_another_share_one_admin_workspace() {
 
     // One of the person's own devices makes it when it is first needed, and
     // the first server is entered in it: no server founds it.
-    tilo_workspace_service::workspaces::person_workspace::found(first.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        first.host.workspaces(),
+    )
+    .await
+    .unwrap();
     servers::apply(
         first.host.workspaces(),
         Servers::ENROLL_SERVER.with((
@@ -677,9 +679,11 @@ async fn a_device_that_writes_before_the_document_arrives_keeps_every_entry() {
 
     // The person's own device makes the workspace when it is first needed, and
     // the first machine is planned in it.
-    tilo_workspace_service::workspaces::person_workspace::found(holder.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        holder.host.workspaces(),
+    )
+    .await
+    .unwrap();
     servers::apply(
         holder.host.workspaces(),
         Servers::ENROLL_SERVER.with((
@@ -772,9 +776,11 @@ async fn a_fresh_device_that_founds_the_servers_workspace_again_replaces_no_serv
     let admin = person_workspace_id(&alice.user_pk);
 
     // The laptop founds the workspace and names the person's servers in it.
-    tilo_workspace_service::workspaces::person_workspace::found(holder.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        holder.host.workspaces(),
+    )
+    .await
+    .unwrap();
     for (device, label) in [(&laptop, "laptop"), (&tablet, "tablet")] {
         servers::apply(
             holder.host.workspaces(),
@@ -794,9 +800,11 @@ async fn a_fresh_device_that_founds_the_servers_workspace_again_replaces_no_serv
     );
 
     // The fresh device founds it again under the same id, and writes there.
-    tilo_workspace_service::workspaces::person_workspace::found(fresh.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        fresh.host.workspaces(),
+    )
+    .await
+    .unwrap();
     servers::apply(
         fresh.host.workspaces(),
         Servers::ENROLL_SERVER.with((

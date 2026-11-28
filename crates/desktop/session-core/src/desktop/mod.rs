@@ -36,4 +36,4 @@ pub mod workspace_names;
 pub mod workspace_settings;
 
 pub use displays::{display_rect, working_display};
-pub use seed::{seed_tree, seed_tree_in};
+pub use seed::seed_tree;

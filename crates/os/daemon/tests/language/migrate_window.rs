@@ -638,9 +638,11 @@ fn a_person_picks_a_source_from_the_list_and_brings_it_in() {
         // The person who started it is told it finished, wherever they are.
         let daemon = host.daemon();
         let workspaces = daemon.workspaces();
-        let own = tilo_workspace_service::workspaces::person_workspace::found(workspaces)
-            .await
-            .expect("the person's own workspace");
+        let own = tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            workspaces,
+        )
+        .await
+        .expect("the person's own workspace");
         let deadline = tilo_test_env::hang_deadline();
         loop {
             let record = tilo_workspace_service::workspaces::person_workspace::read_on::<

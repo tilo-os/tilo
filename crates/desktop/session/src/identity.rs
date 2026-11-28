@@ -167,6 +167,16 @@ pub(crate) fn own(options: &crate::Options) -> Own {
     }
 }
 
+/// The workspace of the person `person`, their root key in hex: their own, the one their devices
+/// found with their root. `None` on a computer that has no identity yet, whose caller names no
+/// key.
+pub(crate) fn persons_workspace(person: &str) -> Option<tilo_desktop_model::WorkspaceId> {
+    let key: [u8; 32] = hex::decode(person).ok()?.try_into().ok()?;
+    Some(tilo_desktop_model::WorkspaceId::from(
+        collab_types::person_workspace(&key),
+    ))
+}
+
 /// The person a session started with `options` runs as: what [`own`] reads, for what is made for
 /// them before the session starts.
 #[must_use]

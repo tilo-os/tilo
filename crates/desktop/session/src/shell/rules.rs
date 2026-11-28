@@ -80,10 +80,12 @@ impl DesktopRules for SessionRules {
                     .map(tilo_desktop_model::Workspace::id)
             })
             .ok_or_else(|| t("desktop-workspace-gone"))?;
-        if view.may_delete(id) {
-            Ok(())
-        } else {
-            Err(t("desktop-workspace-stays"))
+        match view.not_deletable(id) {
+            None => Ok(()),
+            Some(crate::workspace_view::NotDeletable::PersonsWorkspace) => {
+                Err(t("workspace-settings-delete-own"))
+            }
+            Some(_) => Err(t("desktop-workspace-stays")),
         }
     }
 

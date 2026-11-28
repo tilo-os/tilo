@@ -106,9 +106,11 @@ async fn four_devices() -> Four {
         .offer_own_workspaces(OwnWorkspaceOffer::free("desk"))
         .unwrap();
     let person_workspace =
-        tilo_workspace_service::workspaces::person_workspace::found(desk_workspaces)
-            .await
-            .unwrap();
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            desk_workspaces,
+        )
+        .await
+        .unwrap();
     assert_eq!(person_workspace, person_workspace_id(&person));
     // It keeps the person's root, so it makes the workspaces their other devices ask for.
     desk_workspaces

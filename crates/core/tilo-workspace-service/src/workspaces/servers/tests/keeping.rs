@@ -37,8 +37,9 @@ async fn server(state: &std::path::Path) -> (TestHost, [u8; 32]) {
         signer: Arc::new(key),
     }));
     let person = person_workspace_id(&cert.user_public_key);
+    let name = person_workspace::founded_name(host.workspaces(), &cert.user_public_key, "Ada");
     host.workspaces()
-        .create_workspace(person_workspace::NAME, Some(&person))
+        .create_workspace(&name, Some(&person))
         .await
         .expect("the person's own workspace is founded");
     apply(
@@ -194,8 +195,9 @@ async fn desk_and_laptop() -> DeskAndLaptop {
         signer: Arc::new(key),
     }));
     let person = person_workspace_id(&cert.user_public_key);
+    let name = person_workspace::founded_name(workspaces, &cert.user_public_key, "Ada");
     workspaces
-        .create_workspace(person_workspace::NAME, Some(&person))
+        .create_workspace(&name, Some(&person))
         .await
         .expect("the person's own workspace is founded");
     assert!(

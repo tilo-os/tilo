@@ -54,7 +54,12 @@ mod native_history {
             view: String::new(),
             pinned: false,
         };
-        let mut tree = crate::desktop::seed_tree(&mut minter, "Studio", vec![notes]);
+        let mut tree = crate::desktop::seed_tree(
+            &mut minter,
+            tilo_desktop_model::WorkspaceId::new(),
+            "Studio",
+            vec![notes],
+        );
 
         // The one document the layout is kept as: its changes are what happened
         // to it, who did it and when.

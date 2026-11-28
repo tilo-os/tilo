@@ -142,7 +142,12 @@ mod tests {
 
     fn handle() -> DesktopHandle {
         let mut minter = tilo_desktop_model::IdMinter::new(7);
-        let tree = crate::desktop::seed_tree(&mut minter, "Office", Vec::new());
+        let tree = crate::desktop::seed_tree(
+            &mut minter,
+            tilo_desktop_model::WorkspaceId::new(),
+            "Office",
+            Vec::new(),
+        );
         DesktopHandle::new(tree, 7)
     }
 

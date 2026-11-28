@@ -156,6 +156,12 @@ impl Shared {
             self.handle.replace_tree(tree.clone());
             self.handle.set_opened_by(self.desktops.opened_by());
             self.handle.set_authors(self.desktops.authors());
+            // What a workspace's own record holds is laid in whole, and a workspace whose record
+            // names it nowhere is called what the daemon's list calls it, as every device of the
+            // person's shows it: the person's own is founded named after them.
+            if let Some(view) = self.view.as_deref() {
+                crate::workspaces::names_from_their_workspaces(&self.handle, view);
+            }
         }
         if self.desktops.all_read(&tree) {
             self.restore.borrow_mut().layouts_read();
@@ -333,7 +339,9 @@ impl Shared {
     /// its place.
     #[cfg(target_os = "linux")]
     pub(crate) fn seed_workspace(&self) -> Option<tilo_desktop_model::WorkspaceId> {
-        self.personal_seed.as_ref().and_then(|seed| seed.get())
+        self.personal
+            .as_ref()
+            .and_then(|personal| personal.borrow().seed())
     }
 
     /// A page keeps no workspaces of its own, so it shows none that stands in for one.

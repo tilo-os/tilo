@@ -34,7 +34,7 @@ async fn desk_and_laptop(
 ) -> (TestHost, DeviceCert, TestHost, String) {
     let (desk_key, desk_cert) = hosting_device();
     let desk = test_host_holding(one, &desk_key, &desk_cert, group_keys()).await;
-    let own = person_workspace::found(desk.workspaces())
+    let own = person_workspace::found_named_by_the_fixture(desk.workspaces())
         .await
         .expect("the desktop founds the person's own workspace");
     assert_eq!(own, person_workspace_id(&desk_cert.user_public_key));
@@ -539,7 +539,7 @@ async fn a_computer_seals_its_person_s_records_across_a_restart() {
     let own = {
         let (computer, _keys) =
             super::super::fixtures::test_host_keyed(dir.path(), &key, &cert).await;
-        let own = person_workspace::found(computer.workspaces())
+        let own = person_workspace::found_named_by_the_fixture(computer.workspaces())
             .await
             .expect("the computer founds the person's own workspace");
         apply_on(
@@ -604,7 +604,7 @@ async fn a_change_of_the_devices_record_names_the_app_that_keeps_it() {
     let one = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
     let desk = test_host_holding(one.path(), &key, &cert, group_keys()).await;
-    let own = person_workspace::found(desk.workspaces())
+    let own = person_workspace::found_named_by_the_fixture(desk.workspaces())
         .await
         .expect("the desktop founds the person's own workspace");
     apply_on(
@@ -667,7 +667,7 @@ async fn two_writes_of_one_device_record_at_once_both_land() {
     let one = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
     let desk = test_host_holding(one.path(), &key, &cert, group_keys()).await;
-    let own = person_workspace::found(desk.workspaces())
+    let own = person_workspace::found_named_by_the_fixture(desk.workspaces())
         .await
         .expect("the desktop founds the person's own workspace");
     apply_on(
@@ -792,7 +792,7 @@ async fn two_writes_of_a_fresh_devices_record_both_land() {
     let one = tempfile::tempdir().unwrap();
     let (key, desk) = hosting_device();
     let host = test_host_holding(one.path(), &key, &desk, group_keys()).await;
-    let own = person_workspace::found(host.workspaces())
+    let own = person_workspace::found_named_by_the_fixture(host.workspaces())
         .await
         .expect("the person's own workspace is founded here");
     let (_, laptop) = device_cert(
@@ -834,7 +834,7 @@ async fn writes_of_one_record_at_once_all_land() {
     let dir = tempfile::tempdir().unwrap();
     let (desk_key, desk_cert) = hosting_device();
     let desk = test_host_holding(dir.path(), &desk_key, &desk_cert, group_keys()).await;
-    let own = person_workspace::found(desk.workspaces())
+    let own = person_workspace::found_named_by_the_fixture(desk.workspaces())
         .await
         .expect("the desktop founds the person's own workspace");
     let names: BTreeSet<String> = (0..50).map(|n| format!("fact{n}")).collect();

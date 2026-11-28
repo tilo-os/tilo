@@ -1468,7 +1468,7 @@ mod tests {
     fn shell(windows: usize) -> DesktopHandle {
         let mut minter = IdMinter::new(7);
         let tabs = windows_tabs(&mut minter, windows);
-        let tree = seed_tree(&mut minter, "Office", tabs);
+        let tree = seed_tree(&mut minter, WorkspaceId::new(), "Office", tabs);
         DesktopHandle::new(tree, 7)
     }
 
@@ -1482,7 +1482,7 @@ mod tests {
     fn tabbed_shell(tabbed: usize, alone: usize) -> DesktopHandle {
         let mut minter = IdMinter::new(7);
         let tabs = windows_tabs(&mut minter, tabbed.saturating_add(alone));
-        let mut tree = seed_tree(&mut minter, "Office", tabs);
+        let mut tree = seed_tree(&mut minter, WorkspaceId::new(), "Office", tabs);
         let strip = &mut tree.workspaces[0].strips[0];
         let id = strip.window_groups[0].id;
         let tabs: Vec<Tab> = strip
@@ -2339,7 +2339,7 @@ mod tests {
             view: String::new(),
             pinned: false,
         };
-        let tree = seed_tree(&mut minter, "Shell", vec![tab]);
+        let tree = seed_tree(&mut minter, WorkspaceId::new(), "Shell", vec![tab]);
         (DesktopHandle::new(tree, 7), id)
     }
 

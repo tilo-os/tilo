@@ -1182,7 +1182,11 @@ pub struct SpeakerConsentGiven {
     pub at_ms: i64,
 }
 
-#[resource(kind = "tilo.devices", read_content = tilo_resource::read::fields)]
+#[resource(
+    kind = "tilo.devices",
+    readers = "author",
+    read_content = tilo_resource::read::fields
+)]
 impl Devices {
     /// Keep `certificate` as what `device` is, adding its entry when the
     /// person's root certified it and it is not there yet.

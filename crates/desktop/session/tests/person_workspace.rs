@@ -177,13 +177,18 @@ fn a_device_writes_its_person_workspace_and_reads_it_back_after_a_restart() {
     let own = own_workspace(&ada);
 
     // What the person chooses in Settings is written into the workspace that holds what is theirs
-    // alone, and read back from there. The workspace is never on the shell, so reading this record
+    // alone, and read back from there. That workspace is the shell's first, so reading this record
     // back is also what shows this device holds it.
     choose_mode(&laptop, "light");
     wait_for_record(&laptop, &own, SETTINGS, "light");
 
     // A workspace they make is in the list that workspace keeps for them.
     let before = laptop.on_shell();
+    assert!(
+        before.contains(&own),
+        "{} lists the person's own workspace: {before:?}",
+        laptop.label
+    );
     let asked = laptop.act(&new_workspace(), &json!({}));
     assert!(
         asked.get("err").is_none(),

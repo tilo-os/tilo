@@ -156,7 +156,7 @@ mod tests {
         {
             let mut minter = IdMinter::new(7);
             let notes = app(&mut minter, "Notes");
-            let tree = crate::desktop::seed_tree(&mut minter, "Studio", vec![notes]);
+            let tree = crate::desktop::seed_tree(&mut minter, tilo_desktop_model::WorkspaceId::new(), "Studio", vec![notes]);
             let mut doc = AutoCommit::new();
             desktop_doc::seed(&mut doc, &tree);
             commit(&mut doc, "Ada", 1_000);
@@ -216,7 +216,7 @@ mod tests {
             let first = app(&mut minter, "Notes");
             let second = app(&mut minter, "Sheets");
             let second_id = second.id;
-            let mut tree = crate::desktop::seed_tree(&mut minter, "Studio", vec![first]);
+            let mut tree = crate::desktop::seed_tree(&mut minter, tilo_desktop_model::WorkspaceId::new(), "Studio", vec![first]);
             tree.workspaces[0].strips[0].window_groups[0]
                 .tabs
                 .push(second);

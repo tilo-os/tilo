@@ -418,9 +418,11 @@ mod tests {
         let host =
             tilo_workspace_service::workspaces::fixtures::test_host(dir.path(), &key, &cert).await;
         let workspaces = host.workspaces().clone();
-        let own = tilo_workspace_service::workspaces::person_workspace::found(&workspaces)
-            .await
-            .expect("the person's own workspace");
+        let own = tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            &workspaces,
+        )
+        .await
+        .expect("the person's own workspace");
         let devices = workspaces.follow_record(&own, DEVICES);
         let wifi = Wifi::new(workspaces.clone(), devices.clone(), key.clone());
         let caller =

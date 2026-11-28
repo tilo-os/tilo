@@ -1006,8 +1006,12 @@ impl Surfaces {
             // What the app is of this session: the launch the session records for the process it
             // starts here, and the connection to the session's services it makes for itself, as any
             // app of the session does.
-            .env(APP_ID_ENV, &surface.app_id)
-            .env(WORKSPACE_ENV, workspace);
+            .env(APP_ID_ENV, &surface.app_id);
+        // A session's own view (its lock screen before anyone signs in) runs with no workspace:
+        // it is the session's, not one workspace's, and asks the device's broker for none.
+        if !surface.lock {
+            command.env(WORKSPACE_ENV, workspace);
+        }
         if let Some(display) = &display {
             command.env("WAYLAND_DISPLAY", display.path());
         }

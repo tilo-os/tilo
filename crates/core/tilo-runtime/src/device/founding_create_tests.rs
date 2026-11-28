@@ -84,7 +84,7 @@ async fn keep(workspaces: &ServiceWorkspaces, cert: &DeviceCert) {
 /// as every other device of theirs does, as a member copy of the first's.
 async fn founding_and_desk() -> TwoDevices {
     let devices = two_devices().await;
-    person_workspace::found(devices.first.copies())
+    person_workspace::found_named_by_the_fixture(devices.first.copies())
         .await
         .expect("the person's own workspace");
     devices.first.offer_workspaces_here("Laptop");

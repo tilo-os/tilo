@@ -48,7 +48,7 @@ impl Server {
         let host = Host::of(&person, WORKSPACE_NAME);
         let workspace = host.workspace().to_owned();
         runtime.block_on(async {
-            person_workspace::found(host.workspaces())
+            person_workspace::found_named_by_the_fixture(host.workspaces())
                 .await
                 .expect("the person's own workspace is founded on their server");
             tilo_app_host::test_support::decide_record_reads(host.workspaces());

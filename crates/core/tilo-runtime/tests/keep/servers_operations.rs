@@ -127,9 +127,11 @@ fn person_with_a_server() -> std::pin::Pin<Box<dyn std::future::Future<Output = 
         // needed, enters the server among their servers there, and hands it the
         // workspace as it hands a server any workspace its entry names.
         let admin = person_workspace_id(&alice.user_pk);
-        tilo_workspace_service::workspaces::person_workspace::found(desktop.host.workspaces())
-            .await
-            .unwrap();
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            desktop.host.workspaces(),
+        )
+        .await
+        .unwrap();
         desktop
             .host
             .workspaces()
@@ -442,9 +444,11 @@ async fn a_server_signed_in_twice_and_handed_its_workspace_twice_keeps_one_chang
     let desktop = Box::new(serve_on(&alice, &laptop, WorkSetting::own_person()).await);
     let admin = person_workspace_id(&alice.user_pk);
     let workspace = WorkspaceId::parse(&admin).unwrap();
-    tilo_workspace_service::workspaces::person_workspace::found(desktop.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        desktop.host.workspaces(),
+    )
+    .await
+    .unwrap();
 
     // The server's session signs its row on what the laptop answered it, and keeps it in the
     // server's store as it sends it, before the laptop hands it the workspace: the copy the
@@ -556,9 +560,11 @@ async fn a_server_restarted_after_the_hand_over_signs_its_session_in_after_its_r
     let desktop = Box::new(serve_on(&alice, &laptop, WorkSetting::own_person()).await);
     let admin = person_workspace_id(&alice.user_pk);
     let workspace = WorkspaceId::parse(&admin).unwrap();
-    tilo_workspace_service::workspaces::person_workspace::found(desktop.host.workspaces())
-        .await
-        .unwrap();
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        desktop.host.workspaces(),
+    )
+    .await
+    .unwrap();
     let answered = desktop
         .host
         .workspaces()

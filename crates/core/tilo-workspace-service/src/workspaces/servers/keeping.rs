@@ -400,7 +400,8 @@ impl Workspaces {
     /// Whether this device takes `workspace` in by its person's list: it holds a copy of their
     /// own workspace, which holds the list, and `workspace` is another. A device with no copy of
     /// it (one confined to a workspace, or one that has not taken it in yet), and their own
-    /// workspace itself, which the list never names, it takes in itself.
+    /// workspace itself, which its ticket or its founding enters rather than the list, it takes
+    /// in itself.
     pub async fn takes_in_by_list(&self, workspace: &str) -> bool {
         let cert = self.device_cert();
         let own = person_workspace_id(&cert.user_public_key);

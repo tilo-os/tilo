@@ -1041,8 +1041,8 @@ workspace vault, despite their names.
   where no other person is a member (their agents may be, acting for
   them). There is no second kind of store for it. A device enters the person's
   own workspace from its ticket and certificate, and reads the list of the
-  person's workspaces from it, so that list never names the own workspace
-  itself.
+  person's workspaces from it; that list names their own workspace beside the
+  others, so its name and where it is kept reach every device the same way.
   Which servers keep a workspace is recorded in that workspace, the own one
   included: a server keeping the person's own workspace reads that there. Only
   the person's own devices, their own servers included, hold its keys; a server

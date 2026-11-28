@@ -38,6 +38,21 @@ pub fn write(stream: &mut impl Write, app_id: &str, workspace_id: &str) -> std::
     )
 }
 
+/// Name the app a connection is for where its launch belongs to no workspace: a session's own
+/// view, such as its lock screen before anyone signed in. `workspace_id` reads as null, which
+/// names no workspace at all: the broker admits the connection only where no launch of a
+/// workspace is claimed, and one naming a workspace is attested against that launch as ever.
+pub fn write_without_workspace(stream: &mut impl Write, app_id: &str) -> std::io::Result<()> {
+    write_launch(
+        stream,
+        &serde_json::json!({
+            "protocol": PROTOCOL_VERSION,
+            "app_id": app_id,
+            "workspace_id": serde_json::Value::Null,
+        }),
+    )
+}
+
 /// Name the app, workspace and window instance a collaboration connection the
 /// session makes for one of its windows is for: the broker attests it
 /// against the launch record of exactly that window, so two windows of one

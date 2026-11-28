@@ -208,10 +208,15 @@ impl DeviceLayouts {
         let layout = match self.layout(workspace) {
             LayoutHere::Here(layout) => *layout,
             LayoutHere::Unwritten => {
-                let name = self
-                    .name(workspace)
-                    .unwrap_or_else(|| "Workspace".to_owned());
-                let founded = founded_layout(workspace, &name, person)?;
+                // The name the workspace was founded with, never one made up here: the one its
+                // governance holds, when this device's shell does not show it yet.
+                let copies = self.workspaces.copies().clone();
+                let name = self.name(workspace).or_else(|| {
+                    WorkspaceId::parse(workspace).and_then(|id| {
+                        block_on_owned(async move { copies.workspace_name(id).await })
+                    })
+                });
+                let founded = founded_layout(workspace, &name.unwrap_or_default(), person)?;
                 self.write(workspace, &founded.clone().save())?;
                 founded
             }

@@ -642,7 +642,12 @@ mod tests {
             view: String::new(),
             pinned: false,
         };
-        let tree = seed_tree(&mut minter, "Office", vec![tab]);
+        let tree = seed_tree(
+            &mut minter,
+            tilo_desktop_model::WorkspaceId::new(),
+            "Office",
+            vec![tab],
+        );
         DesktopHandle::new(tree, 7)
     }
 

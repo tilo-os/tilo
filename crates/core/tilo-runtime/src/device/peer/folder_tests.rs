@@ -597,7 +597,9 @@ async fn a_workspace_made_elsewhere_gets_a_folder_that_syncs() {
     // for them, and the laptop lists those under its own key, where its account reads them.
     let person = tilo_test_env::within(
         "the laptop founds the person's own workspace",
-        tilo_workspace_service::workspaces::person_workspace::found(computer.own.copies()),
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            computer.own.copies(),
+        ),
     )
     .await
     .expect("the person's own workspace");

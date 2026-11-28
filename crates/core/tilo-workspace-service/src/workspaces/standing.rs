@@ -54,7 +54,11 @@ pub fn reading(
         .iter()
         .all(|member| member.removed || member.id.person_id() == Some(person.as_str()));
     let is_owner = owner.as_deref() == Some(person.as_str());
-    let not_deletable = if !alone {
+    let not_deletable = if workspace.to_string()
+        == tilo_server_protocol::servers::person_workspace_id(&reader.person)
+    {
+        Some(NotDeletable::PersonsWorkspace)
+    } else if !alone {
         Some(NotDeletable::OthersInIt)
     } else if roster_devices != [reader.device] {
         Some(NotDeletable::OtherDevice)

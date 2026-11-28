@@ -529,9 +529,6 @@ impl DesktopHandle {
             return Ok(());
         }
         let name = self.take_workspace_off(Some(id))?;
-        if self.read(|tree| tree.workspaces.is_empty()) {
-            self.fresh_workspace();
-        }
         // Whoever asked for it — the menu, the settings, an agent — the host hears of the deletion
         // the same way, from the desktop that made it.
         self.ask(DesktopAsk::DeletedWorkspace {
@@ -552,17 +549,6 @@ impl DesktopHandle {
             .ok_or_else(|| t("desktop-workspace-gone"))?;
         self.replace_tree(tree);
         Ok(left.name)
-    }
-
-    /// A new empty workspace after the others, with the strip its first window goes in: what stands
-    /// on the desktop when the last one is deleted.
-    fn fresh_workspace(&self) {
-        let tree = self.read(Clone::clone);
-        let workspace = Workspace::new(
-            WorkspaceId::new(),
-            workspace_names::made(None, &tree.workspaces),
-        );
-        self.open_workspace(tree, workspace, true, true);
     }
 
     /// Put `workspace` after the others and, when `go` , go there, with a strip of its own made

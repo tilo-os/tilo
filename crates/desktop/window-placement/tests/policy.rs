@@ -9,7 +9,7 @@
 )]
 
 use tilo_desktop_model::commands::DesktopCommand;
-use tilo_desktop_model::{GroupId, TileContent, WindowWidth};
+use tilo_desktop_model::{GroupId, TileContent, WindowWidth, WorkspaceId};
 use tilo_desktop_policy::displays::Output;
 use tilo_desktop_policy::{DesktopPolicy, Placement, Window};
 use tilo_session_core::desktop::navigation::{ChromeEffect, LayoutEffect};
@@ -20,7 +20,7 @@ const WIDTH: f64 = 1200.0;
 
 /// A desktop on a screen [`WIDTH`] wide, as the tests measure it.
 fn mount() -> DesktopPolicy {
-    let policy = DesktopPolicy::new(7);
+    let policy = DesktopPolicy::new(WorkspaceId::new(), 7);
     policy.set_viewport_width(WIDTH);
     policy
 }
@@ -1188,7 +1188,7 @@ fn a_stopped_app_says_so_where_its_window_was() {
 #[test]
 fn a_window_launched_into_another_workspace_opens_there() {
     use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
-    let seeded = DesktopPolicy::new(7);
+    let seeded = DesktopPolicy::new(WorkspaceId::new(), 7);
     let mut tree = seeded.handle().read(Clone::clone);
     tree.workspaces
         .push(Workspace::new(WorkspaceId::from_u128(2), "Garden"));

@@ -96,7 +96,7 @@ async fn a_stopped_parts_copy_numbers_no_change_beside_the_next() {
     let dir = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
     let first = test_host_holding(dir.path(), &key, &cert, group_keys()).await;
-    let workspace = person_workspace::found(first.workspaces())
+    let workspace = person_workspace::found_named_by_the_fixture(first.workspaces())
         .await
         .expect("the part founds its person's own workspace");
     assert_eq!(workspace, person_workspace_id(&cert.user_public_key));

@@ -155,7 +155,7 @@ async fn a_plain_ask_on_the_computer_that_founds_the_persons_workspace_answers_t
 
     // The device that made their identity founds it; a plain ask then answers that one.
     assert_eq!(
-        crate::workspaces::person_workspace::found(workspaces).await,
+        crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces).await,
         Ok(own.clone())
     );
     let asked = create_own(&host, &owner, json!({"language": "en-US"}))

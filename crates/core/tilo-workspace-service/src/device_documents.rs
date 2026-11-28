@@ -123,14 +123,46 @@ impl DeviceDocuments for ServiceDocuments {
         let resource = resource.to_owned();
         let since = since.map(<[[u8; 32]]>::to_vec);
         on_its_own(async move {
-            workspaces
-                .own_read(
-                    &workspace,
-                    (&app, &resource),
-                    since.as_deref().unwrap_or_default(),
-                    MAX_DEVICE_DOCUMENT_BYTES,
-                )
+            // A record its app declares is the store's, sealed for the workspace's channel: this
+            // daemon opens it from the store it keeps and serves it in the clear to its own
+            // person's programs, as it answers every record they read. The sealed route answers
+            // the rest (a workspace's layout).
+            match workspaces
+                .resource_document(&workspace, &app, &resource)
                 .await
+            {
+                Ok(Some(bytes)) => {
+                    let mut document =
+                        automerge::AutoCommit::load(&bytes).map_err(|error| error.to_string())?;
+                    let revision =
+                        tilo_peer_state::committed_document_revision(&document.get_heads());
+                    let heads: Vec<[u8; 32]> =
+                        document.get_heads().iter().map(|head| head.0).collect();
+                    let since = since.as_deref().unwrap_or_default();
+                    if !since.is_empty()
+                        && revision
+                            == tilo_peer_state::committed_document_revision(
+                                &since
+                                    .iter()
+                                    .map(|head| automerge::ChangeHash(*head))
+                                    .collect::<Vec<_>>(),
+                            )
+                    {
+                        return Ok(DocumentRead::Unchanged(revision));
+                    }
+                    Ok(DocumentRead::Whole {
+                        revision,
+                        heads,
+                        bytes,
+                        hint: None,
+                    })
+                }
+                Ok(None) => Ok(DocumentRead::Absent),
+                Err(error) if error.to_string().contains("is still arriving") => {
+                    Ok(DocumentRead::Pending)
+                }
+                Err(error) => Err(error.to_string()),
+            }
         })
     }
 

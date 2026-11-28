@@ -1178,6 +1178,17 @@ impl Standing {
         let standing = Arc::downgrade(self);
         let changed = Arc::clone(&self.changed);
         tilo_rt::part().spawn(async move {
+            // Listen, then read the state as it stands: a workspace kept before this loop waited
+            // is read here, never only when something moves after it.
+            let Some(first) = standing.upgrade() else {
+                return;
+            };
+            if tokio::task::spawn_blocking(move || first.read_again())
+                .await
+                .is_err()
+            {
+                return;
+            }
             loop {
                 changed.notified().await;
                 let Some(standing) = standing.upgrade() else {

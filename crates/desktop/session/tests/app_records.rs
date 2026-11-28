@@ -306,13 +306,13 @@ fn lists_task(session: &Session, title: &str) -> bool {
     find(&session.resources(), title)
 }
 
-/// A fresh session founds the workspace it shows on its own service, and its device is enrolled
-/// in that workspace a moment later; the seeded apps' resources move there once it is, and the
-/// workspace takes them under keys the device holds as its founder. Until then the seeded tasks
-/// stay where the session started them: they are listed on every pass while the device enrols,
-/// and once they moved the person's REPL finds them in the workspace's store.
+/// A fresh session starts on the person's own workspace, which its device's daemon keeps, and its
+/// device is enrolled in that workspace a moment later; the seeded apps' resources move there
+/// once it is, and the workspace takes them under keys the device holds. Until then the seeded
+/// tasks stay where the session started them: they are listed on every pass while the device
+/// enrols, and once they moved the person's REPL finds them in the workspace's store.
 #[test]
-fn a_fresh_sessions_seeded_tasks_move_into_the_workspace_it_founds_without_going_missing() {
+fn a_fresh_sessions_seeded_tasks_move_into_the_persons_workspace_without_going_missing() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let mut session = crate::common::on_its_daemon_with(

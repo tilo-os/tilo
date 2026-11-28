@@ -106,7 +106,12 @@ async fn bind_inner(
     };
     observation.phase(Phase::Answer);
     if !launcher.alive()
-        || !authority.attest_executing_process(pid, &peer, &handoff.app_id, &handoff.workspace_id)
+        || !authority.attest_executing_process(
+            pid,
+            &peer,
+            &handoff.app_id,
+            handoff.workspace_id.as_deref().unwrap_or_default(),
+        )
     {
         return Err(refused());
     }
@@ -158,7 +163,7 @@ mod tests {
         CollabLaunchHandoff {
             protocol: 1,
             app_id: "so.tilo.calculator".into(),
-            workspace_id: "workspace".into(),
+            workspace_id: Some("workspace".into()),
             executing_peer: true,
             window_instance: None,
             member: None,

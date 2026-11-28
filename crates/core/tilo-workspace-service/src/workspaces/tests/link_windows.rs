@@ -621,7 +621,7 @@ async fn admitted_guest(
 
 /// The operator's record of blocked keys, which their own workspace holds.
 async fn operator_record(workspaces: &Workspaces) {
-    crate::workspaces::person_workspace::found(workspaces)
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .expect("the operator's own workspace is founded here");
 }

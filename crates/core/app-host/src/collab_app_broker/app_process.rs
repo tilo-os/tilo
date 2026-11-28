@@ -184,7 +184,11 @@ impl LocalAppConnection {
     ) -> Option<Arc<Self>> {
         process.and_then(|process| {
             Self::attested_keeping(
-                (handoff.app_id, handoff.workspace_id, handoff.member),
+                (
+                    handoff.app_id,
+                    handoff.workspace_id.unwrap_or_default(),
+                    handoff.member,
+                ),
                 process,
                 launch,
             )

@@ -13,7 +13,7 @@ async fn a_record_is_read_whole_once_however_often_it_is_written() {
     let root = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
     let desk = test_host_holding(root.path(), &key, &cert, group_keys()).await;
-    let own = person_workspace::found(desk.workspaces())
+    let own = person_workspace::found_named_by_the_fixture(desk.workspaces())
         .await
         .expect("the person's own workspace is founded");
     let app = workspace_list::APP;

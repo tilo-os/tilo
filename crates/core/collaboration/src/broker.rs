@@ -2696,7 +2696,8 @@ pub struct SessionServices {
 
 impl SessionServices {
     /// Connect to the session's services at `socket`, as the launch of
-    /// `app_id` in `workspace` the session recorded for this process.
+    /// `app_id` in `workspace` the session recorded for this process, or, with no workspace, as
+    /// one of the session's own views, such as its lock screen before anyone signed in.
     ///
     /// # Errors
     ///
@@ -2706,12 +2707,19 @@ impl SessionServices {
     pub fn connect(
         socket: &std::path::Path,
         app_id: &str,
-        workspace: &str,
+        workspace: Option<&str>,
     ) -> Result<Self, runtime_portal::NotAvailable> {
         #[cfg(unix)]
         {
             let mut stream = tilo_files::native::socket::connect(socket)?;
-            runtime_portal::launch_handoff::write(&mut stream, app_id, workspace)?;
+            match workspace {
+                Some(workspace) => {
+                    runtime_portal::launch_handoff::write(&mut stream, app_id, workspace)?;
+                }
+                None => {
+                    runtime_portal::launch_handoff::write_without_workspace(&mut stream, app_id)?
+                }
+            }
             let fd = std::os::fd::IntoRawFd::into_raw_fd(stream);
             let transport = CollaborationManager::spawn_sdk(
                 SdkConnectSource::Fd(fd),

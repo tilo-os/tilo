@@ -208,7 +208,9 @@ async fn holds_its_workspace_and_lists_what_the_server_keeps(
     // it to the server, with the change naming the server among its holders.
     let person = tilo_test_env::within(
         "the device founds its own workspace",
-        tilo_workspace_service::workspaces::person_workspace::found(own.copies()),
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            own.copies(),
+        ),
     )
     .await
     .expect("the person's own workspace");

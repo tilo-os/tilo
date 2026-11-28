@@ -460,7 +460,9 @@ mod tests {
         );
         let workspaces = daemon.workspaces().clone();
         tilo_rt::app()
-            .block_on(async move { person_workspace::found(&workspaces).await })
+            .block_on(
+                async move { person_workspace::found_named_by_the_fixture(&workspaces).await },
+            )
             .expect("the runtime runs")
             .expect("the daemon holds the person's own workspace");
         let workspace = tilo_server_protocol::servers::person_workspace_id(&person);
@@ -567,7 +569,9 @@ mod tests {
         let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
         let workspaces = daemon.workspaces().clone();
         tilo_rt::app()
-            .block_on(async move { person_workspace::found(&workspaces).await })
+            .block_on(
+                async move { person_workspace::found_named_by_the_fixture(&workspaces).await },
+            )
             .expect("the runtime runs")
             .expect("the daemon holds the person's own workspace");
         let workspace = tilo_server_protocol::servers::person_workspace_id(&person);

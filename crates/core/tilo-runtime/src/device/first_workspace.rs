@@ -12,7 +12,8 @@ use tilo_desktop_model::WorkspaceId;
 use super::take_work::files::Replicas;
 use super::workspaces::ServiceWorkspaces;
 
-/// What the workspace founded with a person's root is called.
+/// The name the fixture tests found their person's workspace with, where they found it themselves.
+#[cfg(test)]
 pub(crate) const FOUNDED_NAME: &str = "Home";
 
 /// What the daemon does for its person once their workspace is here: what its start does for a
@@ -185,7 +186,7 @@ impl FirstWorkspace {
                 .await;
         let workspace = own_workspace(&self.workspaces.device_cert().user_public_key);
         if self.get().is_none() {
-            self.workspaces.found(workspace, FOUNDED_NAME).await?;
+            self.workspaces.found(workspace, &founded_name()).await?;
             let _ = self.id.set(workspace.to_string());
             // What waits for a workspace to be kept here (host search) looks again.
             self.workspaces.entered().notify_waiters();
@@ -300,6 +301,16 @@ impl FirstWorkspace {
         }
         answer
     }
+}
+
+/// The name the person's own workspace is founded with: the name their identity goes by, and,
+/// before they gave one, their account's, which a new person takes as theirs. Never no name: the
+/// workspace is theirs to rename like any other.
+fn founded_name() -> String {
+    super::services::device_root_record().map_or_else(
+        |_| tilo_identity::provisioning::login_account_display_name(),
+        |record| tilo_identity::store::person_display_name(&record),
+    )
 }
 
 /// `person`'s own workspace, at the id their key names.

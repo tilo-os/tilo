@@ -195,7 +195,7 @@ async fn a_computer_without_the_root_sets_up_its_disk_unlock_through_one_that_ke
     let account_dir = super::services::account_identity_dir(account).unwrap();
     let person = laptop_cert.user_public_key;
     let copies = laptop_service.copies();
-    person_workspace::found(copies)
+    person_workspace::found_named_by_the_fixture(copies)
         .await
         .expect("the person's own workspace is founded here");
     laptop_service

@@ -169,6 +169,9 @@ pub enum NotDeletable {
     OtherDevice,
     /// It belongs to someone else.
     NotOwner,
+    /// It is the person's own workspace, which their devices found with their root: it holds
+    /// what is theirs alone, so it is never deleted.
+    PersonsWorkspace,
 }
 
 /// Who hosts a workspace this device holds, as its record says.

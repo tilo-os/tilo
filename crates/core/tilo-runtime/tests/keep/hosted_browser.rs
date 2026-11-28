@@ -959,9 +959,11 @@ fn unplaced(
         if !tilo_workspace_service::workspaces::person_workspace::holds_person_workspace(workspaces)
             .await
         {
-            tilo_workspace_service::workspaces::person_workspace::found(workspaces)
-                .await
-                .expect("the person's own workspace is founded on their server");
+            tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+                workspaces,
+            )
+            .await
+            .expect("the person's own workspace is founded on their server");
         }
         // The host answers the workspace's open of Browser and the page actions of the window it
         // places through its one dispatch, as production registers it.

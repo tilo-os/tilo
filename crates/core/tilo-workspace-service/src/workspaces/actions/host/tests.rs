@@ -556,7 +556,7 @@ async fn the_operator_blocks_and_unblocks_a_device_and_a_person_as_actions() {
     let laptop = owners_laptop();
     // The record the blocks are written to lives in the operator's own
     // workspace, which their server holds.
-    crate::workspaces::person_workspace::found(workspaces)
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .expect("the operator's own workspace is founded here");
 
@@ -696,7 +696,7 @@ async fn the_servers_person_asks_for_their_workspace_by_no_id_and_is_answered_th
     )
     .await;
     let workspaces = server.workspaces();
-    let own = crate::workspaces::person_workspace::found(workspaces)
+    let own = crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .expect("the server founds its person's own workspace");
     let host = super::super::tests::host_dispatch(workspaces);

@@ -133,7 +133,12 @@ mod tests {
             view: String::new(),
             pinned: false,
         };
-        crate::desktop::seed_tree(&mut minter, "Office", vec![tab])
+        crate::desktop::seed_tree(
+            &mut minter,
+            tilo_desktop_model::WorkspaceId::new(),
+            "Office",
+            vec![tab],
+        )
     }
 
     /// Only what someone else opened in a strip already here is pointed at: not this page's own

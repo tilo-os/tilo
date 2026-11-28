@@ -215,7 +215,7 @@ async fn a_workspaces_vm_keeps_nothing_and_its_host_decides_its_calls() {
         ..
     } = studio(&root, state.path()).await;
     let person = root.verifying_key().to_bytes();
-    let own = person_workspace::found(&hosted)
+    let own = person_workspace::found_named_by_the_fixture(&hosted)
         .await
         .expect("the person's own workspace is on their host");
     let workspace_id = WorkspaceId::parse(&workspace).unwrap();

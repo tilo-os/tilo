@@ -1656,9 +1656,11 @@ fn the_desktop_keeps_what_its_device_says_of_itself_in_the_devices_record() {
     // The person's workspace, as a device keeps it once it was set up.
     assert_eq!(
         runtime
-            .block_on(tilo_workspace_service::workspaces::person_workspace::found(
-                session.workspaces.copies()
-            ))
+            .block_on(
+                tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+                    session.workspaces.copies()
+                )
+            )
             .unwrap(),
         workspace
     );

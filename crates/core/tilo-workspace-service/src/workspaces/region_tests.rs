@@ -28,7 +28,7 @@ async fn a_zone_chosen_on_one_device_is_the_zone_another_device_of_theirs_reads(
         test_host_holding(laptop_state.path(), &laptop_key, &laptop_cert, group_keys()).await;
     let person = laptop_cert.user_public_key;
     let own = laptop.workspaces();
-    let own_id = person_workspace::found(own)
+    let own_id = person_workspace::found_named_by_the_fixture(own)
         .await
         .expect("the laptop founds her own workspace");
     // Another device of hers, holding none of her workspaces: it reads no zone of hers.

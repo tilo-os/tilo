@@ -282,7 +282,11 @@ pub fn genesis(workspace: &str) -> Result<automerge::AutoCommit, String> {
     super::person_workspace::genesis::<Servers>(workspace)
 }
 
-#[resource(kind = "tilo.servers", read_content = tilo_resource::read::fields)]
+#[resource(
+    kind = "tilo.servers",
+    readers = "author",
+    read_content = tilo_resource::read::fields
+)]
 impl Servers {
     /// Plan a machine that is not installed yet: enter the secret-free plan
     /// document `plan` under its own id ([`plan`]), with the nonce of the

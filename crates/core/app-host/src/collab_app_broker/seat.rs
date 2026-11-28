@@ -72,6 +72,13 @@ pub async fn attest(
     let Some(app) = handoff.local_media else {
         return Attested::Unnamed(connection);
     };
+    // A session's own view, such as its lock screen before anyone signed in, belongs to no
+    // workspace and is no launch the daemon ordered: it is admitted as any client that names no
+    // launch is, by what it presents. An app of a workspace is not: it names its workspace, and
+    // is admitted only by the launch the daemon decided for it.
+    if handoff.session_view {
+        return Attested::Unnamed(connection);
+    }
     // The daemon admits the connection by the launch it decided: one the seat started no
     // decided launch for is no app's.
     let Some(ticket) = handoff.launch.map(|launch| launch.ticket) else {

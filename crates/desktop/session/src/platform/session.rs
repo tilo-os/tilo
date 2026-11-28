@@ -366,18 +366,19 @@ impl Session {
         // them; what this device keeps of its own is what it showed.
         let restore = crate::restore::Restore::default();
         let mut tree = handle.read(Clone::clone);
-        // A device that kept no workspace shows the one the shell started with, waiting, until the
-        // device's daemon answers which workspace the person starts in: theirs, or this one
-        // founded as their first.
-        let seed = activity
-            .keeps_no_workspace()
-            .then(|| {
-                tree.workspaces
-                    .first()
-                    .map(tilo_desktop_model::Workspace::id)
-            })
-            .flatten();
-        if activity.show(&mut tree) {
+        let shown = activity.show(&mut tree);
+        // A person has one workspace: their own, which their devices found with their root and
+        // named after them, and it is the one the shell shows them first. A shell kept before it
+        // showed has it added.
+        let added = crate::identity::persons_workspace(&options.person).is_some_and(|own| {
+            if tree.workspaces.iter().any(|held| held.id() == own) {
+                return false;
+            }
+            tree.workspaces
+                .push(tilo_desktop_model::Workspace::new(own, String::new()));
+            true
+        });
+        if shown || added {
             handle.replace_tree(tree);
         }
         // The person's layout: the shell this session holds, whose layout the workspaces keep.
@@ -825,12 +826,6 @@ impl Session {
         // The person's own workspaces, as the list in their own workspace names
         // them: followed at the daemon when this computer knows whose they are.
         let personal = crate::workspaces::personal_for(&daemon, &options.wake.handle());
-        if let (Some(personal), Some(seed)) = (&personal, seed) {
-            personal.borrow_mut().hold_seed(seed);
-        }
-        let personal_seed = personal
-            .as_ref()
-            .map(|personal| personal.borrow().seed_reading());
         // Where this device's member workspaces stand with their hosts, read at the daemon: what
         // each app window in one is told as it opens.
         let workspace_sync = crate::person_store::DaemonReading::follow(
@@ -1030,6 +1025,7 @@ impl Session {
             surfaces.clone(),
             Rc::clone(&shortcuts),
             Rc::clone(&asks),
+            crate::identity::persons_workspace(&options.person),
         );
         published.add(Rc::clone(&chrome_surface));
         // The service the MCP server's connections ask this session's own services on: made before
@@ -1047,15 +1043,6 @@ impl Session {
         // whether or not this session launches apps itself.
         if let Ok(processes) = &device_processes {
             session_services.keep_processes(processes.clone());
-        }
-        // Until the daemon answers which workspace the person starts in, an ask of the workspace
-        // the shell started with waits, and goes to the one it answered. A session with no
-        // identity founds none.
-        if let Some(seed) = seed
-            && personal.is_some()
-            && view.is_some()
-        {
-            session_services.keep_founding(std::collections::BTreeSet::from([seed.to_string()]));
         }
         let task_program_host =
             std::sync::Arc::new(crate::task_programs_host::TaskProgramHost::new(
@@ -2143,7 +2130,6 @@ impl Session {
             landings,
             telling_read: crate::notifications::telling::Reading::default(),
             personal,
-            personal_seed,
             clipboard,
             layout,
             underway: busy,

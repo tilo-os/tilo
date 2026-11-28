@@ -169,9 +169,11 @@ async fn clipboard(
     workspaces: &Arc<ServiceWorkspaces>,
     known: &[(DeviceCert, Vec<std::net::SocketAddr>)],
 ) -> Arc<Clipboard> {
-    tilo_workspace_service::workspaces::person_workspace::found(workspaces.copies())
-        .await
-        .expect("the person's own workspace");
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        workspaces.copies(),
+    )
+    .await
+    .expect("the person's own workspace");
     let person = workspaces.device_cert().user_public_key;
     let workspace = tilo_server_protocol::servers::person_workspace_id(&person);
     for (cert, addrs) in known {

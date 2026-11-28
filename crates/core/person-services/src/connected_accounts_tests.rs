@@ -172,7 +172,7 @@ async fn a_person_connects_their_account_at_an_issuer_an_app_describes() {
     let workspaces = &crate::PersonServices::of(host.workspaces());
     // The device that made the root founds the person's own workspace, where what they
     // connect is kept.
-    person_workspace::found(workspaces)
+    person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .expect("the person's own workspace");
     let (workspace, workspace_id, actions) = hosted(workspaces).await;
@@ -281,7 +281,7 @@ async fn a_person_forgets_an_account_they_connected() {
     let workspaces = &crate::PersonServices::of(host.workspaces());
     // The device that made the root founds the person's own workspace, where what they
     // connect is kept.
-    person_workspace::found(workspaces)
+    person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .expect("the person's own workspace");
     let (_, workspace_id, actions) = hosted(workspaces).await;

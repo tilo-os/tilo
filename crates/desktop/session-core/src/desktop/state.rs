@@ -1125,7 +1125,7 @@ mod tests {
             view: String::new(),
             pinned: false,
         };
-        let tree = seed_tree(&mut minter, "Office", vec![tab]);
+        let tree = seed_tree(&mut minter, WorkspaceId::new(), "Office", vec![tab]);
         DesktopHandle::new(tree, 7)
     }
 

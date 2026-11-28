@@ -124,7 +124,7 @@ fn a_compositor_that_drew_without_a_gpu_pins_its_apps_to_the_software_renderer()
 /// The desktop the apps are started from, as wide as an output: where their tabs and the
 /// answers in them stand.
 fn shell() -> ShellDesktop {
-    let desktop = crate::platform::surfaces::desktop(7);
+    let desktop = crate::platform::surfaces::desktop(tilo_desktop_model::WorkspaceId::new(), 7);
     desktop.with_policy(|policy| policy.set_viewport_width(1200.0));
     desktop
 }

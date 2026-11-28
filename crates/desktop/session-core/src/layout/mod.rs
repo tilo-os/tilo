@@ -1593,7 +1593,7 @@ impl Layout {
 
     /// The person's name as the workspace in front lists them: empty where it lists no name,
     /// which no view shows as their key. A person nobody named yet reads as "You".
-    fn person_name(&self) -> String {
+    pub fn person_name(&self) -> String {
         self.handle
             .read(|tree| {
                 tree.active_workspace()?

@@ -1568,7 +1568,12 @@ mod tests {
             view: String::new(),
             pinned: false,
         };
-        let tree = tilo_session_core::desktop::seed_tree(&mut minter, "Shell", vec![tab]);
+        let tree = tilo_session_core::desktop::seed_tree(
+            &mut minter,
+            WorkspaceId::new(),
+            "Shell",
+            vec![tab],
+        );
         let handle = DesktopHandle::new(tree.clone(), 5);
         assert!(!windows(&tree, &handle)[0].not_responding);
         assert!(handle.set_unresponsive_windows(vec![77]));
@@ -1603,7 +1608,12 @@ mod tests {
         let mut minter = tilo_desktop_model::IdMinter::new(5);
         let first = foreign(&mut minter, 9, "Notes");
         let second = foreign(&mut minter, 10, "Mail");
-        let tree = tilo_session_core::desktop::seed_tree(&mut minter, "Shell", vec![first, second]);
+        let tree = tilo_session_core::desktop::seed_tree(
+            &mut minter,
+            WorkspaceId::new(),
+            "Shell",
+            vec![first, second],
+        );
         let handle = DesktopHandle::new(tree.clone(), 5);
         let read = windows(&tree, &handle);
         assert!(

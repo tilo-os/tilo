@@ -1060,6 +1060,7 @@ fn going(tree: &Layout, view: Option<&WorkspaceView>) -> Going {
 fn not_deletable(reason: crate::workspace_view::NotDeletable) -> String {
     use crate::workspace_view::NotDeletable;
     match reason {
+        NotDeletable::PersonsWorkspace => t("workspace-settings-delete-own"),
         NotDeletable::NotHeld => t("workspace-settings-delete-not-held"),
         NotDeletable::OthersInIt => t("workspace-settings-delete-others"),
         NotDeletable::OtherDevice => t("workspace-settings-delete-elsewhere"),

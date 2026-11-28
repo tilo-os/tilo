@@ -2220,7 +2220,7 @@ pub fn admitted_device_of(person: &str) -> Option<(DeviceCert, ed25519_dalek::Si
 /// The person whose device this is lives in `zone`: their own workspace is founded, and the
 /// zone is the one they chose in their region, as their page chooses it.
 pub async fn lives_in(workspaces: &Workspaces, zone: &str) {
-    crate::workspaces::person_workspace::found(workspaces)
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .expect("the person's own workspace");
     let person = workspaces.device_cert().user_public_key;

@@ -379,6 +379,21 @@ pub(super) struct AuthenticatedHandoff {
     pub(super) local_media: Option<Arc<app_process::LocalAppConnection>>,
     /// The launch that started it, where its host keeps a ticket for it.
     pub(super) launch: Option<workspace_open::ConnectedLaunch>,
+    /// The connection named no workspace: it is one of the session's own views, such as the lock
+    /// screen before anyone signed in, and no launch of a workspace's.
+    pub(super) session_view: bool,
+}
+
+impl AuthenticatedHandoff {
+    /// What authenticating a connection of one of the session's own views established: no launch
+    /// of a workspace's, admitted by what it presents.
+    fn session_view() -> Self {
+        Self {
+            local_media: None,
+            launch: None,
+            session_view: true,
+        }
+    }
 }
 
 pub(super) async fn authenticate_launcher_handoff(
@@ -402,11 +417,15 @@ pub(super) async fn authenticate_launcher_handoff(
     };
     let peer = format!(
         "pid {pid} launching {} in workspace {}",
-        handoff.app_id, handoff.workspace_id
+        handoff.app_id,
+        handoff.workspace_id.as_deref().unwrap_or("none")
     );
     if handoff.protocol != runtime_portal::launch_handoff::PROTOCOL_VERSION
         || handoff.app_id.trim().is_empty()
-        || handoff.workspace_id.trim().is_empty()
+        || handoff
+            .workspace_id
+            .as_deref()
+            .is_some_and(|workspace| workspace.trim().is_empty())
     {
         return Err(LaunchRefusal {
             error: BrokerError::failed(
@@ -461,7 +480,7 @@ pub(super) async fn authenticate_launcher_handoff(
             .map(|ticket| workspace_open::ConnectedLaunch {
                 ticket,
                 app_id: handoff.app_id.clone(),
-                workspace: handoff.workspace_id.clone(),
+                workspace: handoff.workspace_id.clone().unwrap_or_default(),
             });
         return Ok(AuthenticatedHandoff {
             local_media: app_process::LocalAppConnection::from_launch(
@@ -470,20 +489,32 @@ pub(super) async fn authenticate_launcher_handoff(
                 launch,
             ),
             launch: opened,
+            session_view: false,
         });
     }
-    let error = if services.launcher.is_none() {
-        "collaboration launch cannot be attested: this broker has no launcher service"
+    // A connection naming no workspace is one of a session's own views, not an app of a
+    // workspace: it is admitted by what it presents, as a connection that names no launch is.
+    if handoff.workspace_id.is_none() {
+        return Ok(AuthenticatedHandoff::session_view());
+    }
+    Err(LaunchRefusal {
+        error: BrokerError::failed(not_this_computers_launch(services)),
+        peer,
+        answerable: !handoff.executing_peer,
+    })
+}
+
+/// Why a connection that named a launch this computer cannot attest is refused: it names no
+/// launch at all, because this broker runs none, or no launch it made of this live process.
+fn not_this_computers_launch(services: &ProcessServices) -> String {
+    if services.launcher.is_none() {
+        "collaboration launch cannot be attested: this broker has no launcher service".to_owned()
     } else {
         "collaboration launch is not one this computer made: this computer recorded no launch \
          of this live process, app or workspace; start it with `tilo-runtime --run-app <app>`, \
          so this computer launches it"
-    };
-    Err(LaunchRefusal {
-        error: BrokerError::failed(error.into()),
-        peer,
-        answerable: !handoff.executing_peer,
-    })
+            .to_owned()
+    }
 }
 
 /// Tell a refused app why over the wire it speaks: every call it makes is

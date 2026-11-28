@@ -35,6 +35,7 @@ mod link_windows;
 mod lookup;
 mod naming;
 mod one_copy_two_writers;
+mod person_records;
 mod replacing;
 mod sent_message;
 mod stopped_writer;

@@ -120,7 +120,7 @@ async fn a_notice_raised_in_the_daemon_follows_the_person_and_their_answers_reac
     let desk = test_host_holding(dir.path(), &key, &cert, Arc::new(TestGroupKeys::default())).await;
     let workspaces = desk.workspaces().clone();
     mount(&workspaces);
-    let own = person_workspace::found(&workspaces)
+    let own = person_workspace::found_named_by_the_fixture(&workspaces)
         .await
         .expect("the person's own workspace is founded");
     let person = hex::encode(cert.user_public_key);

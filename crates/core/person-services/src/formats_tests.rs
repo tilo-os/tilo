@@ -52,7 +52,7 @@ async fn a_persons_formats_are_a_resource_for_them_alone() {
     let server = test_host(dir.path(), &key, &ada).await;
     let workspaces = &crate::PersonServices::of(server.workspaces());
     // The device that made the root founds the person's own workspace, where their region is.
-    person_workspace::found(workspaces)
+    person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .expect("the person's own workspace");
     let (workspace, workspace_id, service) = hosted(workspaces).await;
@@ -169,7 +169,7 @@ async fn the_browsers_zone_is_taken_until_the_person_chooses_one() {
     let server = test_host(dir.path(), &key, &ada).await;
     let workspaces = &crate::PersonServices::of(server.workspaces());
     // The device that made the root founds the person's own workspace, where their region is.
-    person_workspace::found(workspaces)
+    person_workspace::found_named_by_the_fixture(workspaces)
         .await
         .expect("the person's own workspace");
     let (_, workspace_id, service) = hosted(workspaces).await;

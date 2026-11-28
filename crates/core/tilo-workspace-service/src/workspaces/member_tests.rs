@@ -1689,7 +1689,7 @@ async fn a_folder_opened_before_its_workspace_is_founded_here_stops_waiting_once
         },
     )
     .await;
-    crate::workspaces::person_workspace::found(&copies)
+    crate::workspaces::person_workspace::found_named_by_the_fixture(&copies)
         .await
         .expect("this device founds its person's workspace");
     tilo_test_env::within(

@@ -35,7 +35,11 @@ fn key(device: &str, app: &str, cap: &str) -> Id {
     Id::from_raw(format!("{device}:{app}:{cap}"))
 }
 
-#[resource(kind = "tilo.device-answers", read_content = tilo_resource::read::fields)]
+#[resource(
+    kind = "tilo.device-answers",
+    readers = "author",
+    read_content = tilo_resource::read::fields
+)]
 impl DeviceAnswers {
     /// Keep what the person answered `app` of `cap` on `device`: allowed or refused, until
     /// `until_ms` or until taken back.

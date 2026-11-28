@@ -23,7 +23,7 @@
 //! the person joins is on the list too: the daemon lists it as it joins. Nothing
 //! asks the devices on a timer.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -161,15 +161,6 @@ pub(crate) struct Personal {
     /// The workspaces whose host has not taken this device in yet that the person was told of:
     /// once each, not on every ask that times out.
     told_awaiting: BTreeSet<WorkspaceId>,
-    /// The workspace the shell started with on a device that kept none, while the device's daemon
-    /// has not answered which workspace the person starts in ([`First`]): it stands where theirs
-    /// will, waiting, and is neither founded nor listed meanwhile.
-    seed: Option<WorkspaceId>,
-    /// [`Self::seed`] as the shell reads it at any time ([`Self::seed_reading`]): what the
-    /// workspace in front is asks it while a pass over the list holds the list.
-    seed_shown: Rc<Cell<Option<WorkspaceId>>>,
-    /// The daemon's answer for the workspace the person starts in, once asked.
-    first: Rc<RefCell<First>>,
     /// The writes a pass sent to the list, by action and arguments, while the daemon makes them:
     /// the session never waits on its store. A later pass that would make the same writes takes
     /// them as made once they went.
@@ -219,21 +210,6 @@ pub(crate) fn on_hosts(
         .collect()
 }
 
-/// Where the daemon's answer for the workspace the person's shell starts in stands
-/// (`account/workspaces#first`).
-#[derive(Debug, Default)]
-pub(crate) enum First {
-    /// Not asked yet.
-    #[default]
-    Unasked,
-    /// Asked, and not answered yet.
-    Asked,
-    /// Answered: the workspace, and its name.
-    Answered(WorkspaceId, String),
-    /// Refused at what the daemon last published: asked again once that changes, never on a pass.
-    Refused(u64),
-}
-
 /// The shell's workspaces, by id with their names, in its order.
 fn shown(handle: &DesktopHandle) -> Vec<(WorkspaceId, String)> {
     handle.read(|tree| {
@@ -258,9 +234,6 @@ impl Personal {
             devices: None,
             seen: (0, 0),
             told_awaiting: BTreeSet::new(),
-            seed: None,
-            seed_shown: Rc::default(),
-            first: Rc::default(),
             writing: RefCell::default(),
             choosing: RefCell::default(),
             in_hosted: BTreeSet::new(),
@@ -372,9 +345,9 @@ impl Personal {
         refused
     }
 
-    /// Take back onto `handle`'s shell what the daemon refused to write of it: each listed
-    /// workspace is called what `list` calls it again, and one made here that the list does not
-    /// name comes off the shell, as every workspace the list does not carry does. Its windows move
+    /// Take back onto `handle`'s shell what the daemon refused to write of it: one made here that
+    /// the list does not name comes off the shell, as every workspace the list does not carry
+    /// does; the adoption that follows calls each listed one what the list calls it. Its windows move
     /// into the first workspace the list names, so nothing the person had open is lost. The
     /// workspaces to take off, and where their windows went; the order comes back with the
     /// adoption after.
@@ -386,14 +359,9 @@ impl Personal {
         let mut tree = handle.read(Clone::clone);
         let mut changed = false;
         let mut refused = Vec::new();
-        for workspace in &mut tree.workspaces {
+        for workspace in &tree.workspaces {
             let id = workspace.id();
-            if let Some(listed) = list.get(id) {
-                if !listed.name.trim().is_empty() && listed.name != workspace.name {
-                    workspace.name.clone_from(&listed.name);
-                    changed = true;
-                }
-            } else if !id.is_nil() && self.seed != Some(id) && !self.is_own(id) && !list.went(id) {
+            if list.get(id).is_none() && !id.is_nil() && !self.is_own(id) && !list.went(id) {
                 refused.push(id);
             }
         }
@@ -420,13 +388,6 @@ impl Personal {
                     changed = true;
                 }
             }
-        } else {
-            // The shell keeps the person one workspace: the only one it has waits, as the one a
-            // fresh device starts with does, until the person's workspaces are known.
-            if let [only] = refused.as_slice() {
-                self.hold_seed(*only);
-            }
-            refused.clear();
         }
         if changed {
             handle.replace_tree(tree);
@@ -452,95 +413,14 @@ impl Personal {
         }
     }
 
-    /// Hold `workspace`, the one the shell started with on a device that kept none, until it is
-    /// known whether the person has workspaces of their own ([`Self::seed`]).
-    pub(crate) fn hold_seed(&mut self, workspace: WorkspaceId) {
-        if !workspace.is_nil() {
-            self.seed = Some(workspace);
-            self.seed_shown.set(self.seed);
-        }
-    }
-
     /// Whether `workspace` is the person's own, which holds what is theirs alone (their devices,
-    /// their settings, this list). This device holds it, but the shell never counts it as one to
-    /// work in; the list never names it.
+    /// their settings, this list). Their devices found it with their root, so the shell never
+    /// founds it; the list names it like every workspace of theirs.
     fn is_own(&self, workspace: WorkspaceId) -> bool {
         workspace.to_string()
             == tilo_server_protocol::servers::person_workspace_id(
                 &self.identity.device_cert.user_public_key,
             )
-    }
-
-    /// The workspace the shell started with, while it is not known whether the person has
-    /// workspaces of their own: it is neither founded nor listed meanwhile.
-    pub(crate) const fn seed(&self) -> Option<WorkspaceId> {
-        self.seed
-    }
-
-    /// [`Self::seed`] as the shell reads it at any time, a pass over the list included.
-    pub(crate) fn seed_reading(&self) -> Rc<Cell<Option<WorkspaceId>>> {
-        Rc::clone(&self.seed_shown)
-    }
-
-    /// Settle the workspace the shell started with ([`Self::seed`]) on `handle`'s shell once the
-    /// daemon answered the workspace the person starts in, `first` called `name`, and this device
-    /// holds it (`held`): the shell's own was founded as it when the person had none, and stands
-    /// for it no more otherwise, theirs taking its place with what it showed. The workspace an ask
-    /// of the shell's own goes to from then on, when it is another; `None` while it waits, and
-    /// when it was founded as theirs.
-    pub(crate) fn settle_seed(
-        &mut self,
-        handle: &DesktopHandle,
-        (first, name): (WorkspaceId, &str),
-        held: bool,
-    ) -> Option<(WorkspaceId, WorkspaceId)> {
-        let seed = self.seed?;
-        if !held {
-            return None;
-        }
-        self.seed = None;
-        self.seed_shown.set(None);
-        if first == seed {
-            tracing::info!(target: JOIN_FLOW_TARGET, %seed, "the person had no workspace: the one this shell started with was founded as their first");
-            return None;
-        }
-        let mut tree = handle.read(Clone::clone);
-        if let Some(at) = tree.workspaces.iter().position(|shown| shown.id() == seed) {
-            if tree.workspaces.iter().any(|shown| shown.id() == first) {
-                tree.take_off(seed);
-            } else {
-                let mut theirs = tilo_desktop_model::Workspace::new(first, name);
-                if let Some(standing) = tree.workspaces.get_mut(at) {
-                    // A strip the shell's own showed a window in is the person's, and moves with
-                    // it. One standing empty is the shell's shape alone: the workspace's own
-                    // strip stands for it, never beside it.
-                    standing
-                        .strips
-                        .retain(|strip| !strip.window_groups.is_empty());
-                    theirs.strips = std::mem::take(&mut standing.strips);
-                    *standing = theirs;
-                }
-                if let Some(strip) = tree.active_strip.remove(&seed)
-                    && tree
-                        .workspaces
-                        .get(at)
-                        .is_some_and(|shown| shown.strips.iter().any(|kept| kept.id == strip))
-                {
-                    tree.active_strip.insert(first, strip);
-                }
-            }
-            if tree.active == seed
-                || !tree
-                    .workspaces
-                    .iter()
-                    .any(|shown| shown.id() == tree.active)
-            {
-                tree.active = first;
-            }
-            handle.replace_tree(tree);
-        }
-        tracing::info!(target: JOIN_FLOW_TARGET, %seed, %first, "the person's workspace stands where the one this shell started with did");
-        Some((seed, first))
     }
 
     /// Whether this device is the one that made `workspace` : it hosts it, or the person's `list`
@@ -576,7 +456,7 @@ impl Personal {
         let mut writes = Vec::new();
         for (workspace, name) in &now {
             let id = *workspace;
-            if id.is_nil() || self.seed == Some(id) || self.is_own(id) {
+            if id.is_nil() {
                 continue;
             }
             let held_host = self.hosts.get(&id).copied();
@@ -589,6 +469,11 @@ impl Personal {
                 let gone_elsewhere = list.went(id) && !new_here;
                 let made_here = held_host.is_none_or(|host| host == self.device);
                 if gone_elsewhere || !(new_here || made_here) {
+                    continue;
+                }
+                // A workspace nobody named yet is named by the one that founded it, with the
+                // name it was founded under: the shell's word for it is no name to list.
+                if name.trim().is_empty() {
                     continue;
                 }
                 // Where it is entered is said once this device keeps it ([`Self::say_hints`]).
@@ -686,6 +571,7 @@ impl Personal {
         let present: Vec<WorkspaceId> =
             handle.read(|tree| tree.workspaces.iter().map(Workspace::id).collect());
         let mut shown_here: Vec<WorkspaceId> = Vec::new();
+        let mut names: Vec<(WorkspaceId, String)> = Vec::new();
         for (workspace, listed) in list.listed() {
             if !listed.shows_on(&self.device) {
                 if present.contains(&workspace) {
@@ -695,8 +581,14 @@ impl Personal {
                 continue;
             }
             shown_here.push(workspace);
-            // On this session already, or hosted nowhere else: nothing to show.
-            if present.contains(&workspace) || listed.keepers().all(|host| host == self.device) {
+            // On this session already: called what the list calls it, which is how a rename
+            // reaches every device that shows it, beside the name its workspace records.
+            if present.contains(&workspace) {
+                names.push((workspace, listed.name.clone()));
+                continue;
+            }
+            // Hosted nowhere else: nothing to show.
+            if listed.keepers().all(|host| host == self.device) {
                 continue;
             }
             adoption.show.push(ToShow {
@@ -711,7 +603,10 @@ impl Personal {
                 adoption.release.push(*workspace);
             }
         }
-        adoption.changed = arrange(handle, &present, &shown_here);
+        if name_shown(handle, &names) {
+            adoption.changed = true;
+        }
+        adoption.changed |= arrange(handle, &present, &shown_here);
         adoption
     }
 
@@ -925,6 +820,51 @@ impl Personal {
 
 /// Put this session's workspaces in the person's order: the workspaces the list names, in its
 /// order, then the rest as they were. Whether they moved.
+/// Call the workspaces on `handle`'s shell what their own governance records, each by its id with
+/// its name, whether or not the person's list was read: an empty name is no name and leaves the
+/// shell's own. Whether any was called otherwise.
+pub(crate) fn names_from_their_workspaces(
+    handle: &DesktopHandle,
+    view: &crate::workspace_view::WorkspaceView,
+) -> bool {
+    let present: Vec<WorkspaceId> =
+        handle.read(|tree| tree.workspaces.iter().map(Workspace::id).collect());
+    let names: Vec<(WorkspaceId, String)> = view
+        .listed()
+        .into_iter()
+        .filter_map(|listed| Some((WorkspaceId::parse(&listed.id)?, listed.name)))
+        .filter(|(workspace, name)| present.contains(workspace) && !name.trim().is_empty())
+        .collect();
+    name_shown(handle, &names)
+}
+
+/// Call the workspaces on `handle`'s shell what the person's list calls them, each by its id with
+/// its name: an empty name is no name and leaves the shell's own. Whether any was called
+/// otherwise.
+fn name_shown(handle: &DesktopHandle, names: &[(WorkspaceId, String)]) -> bool {
+    let mut tree = handle.read(Clone::clone);
+    let mut changed = false;
+    for (workspace, name) in names {
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(held) = tree
+            .workspaces
+            .iter_mut()
+            .find(|held| held.id() == *workspace)
+            && held.name != name
+        {
+            name.clone_into(&mut held.name);
+            changed = true;
+        }
+    }
+    if changed {
+        handle.replace_tree(tree);
+    }
+    changed
+}
+
 fn arrange(handle: &DesktopHandle, present: &[WorkspaceId], order: &[WorkspaceId]) -> bool {
     let mut wanted: Vec<WorkspaceId> = order
         .iter()
@@ -987,12 +927,12 @@ pub(crate) fn personal_for(
 
 impl crate::Shared {
     /// Give every workspace on the shell that is nobody's yet the owner its governance names: the
-    /// person at this device for their own — the one seeded here, one made here, or one made on
-    /// another device of theirs — and, for a workspace joined through its API, the owner its
-    /// host's governance has, which this device learns when the workspace comes here. A workspace
-    /// whose owner is not known here keeps none, and never takes this person's: a host's workspace
-    /// is not theirs to claim. One naming someone else keeps that name: ownership moves through the
-    /// workspace's own governance, never here.
+    /// person at this device for their own — the one their devices founded with their root, one
+    /// made here, or one made on another device of theirs — and, for a workspace joined through
+    /// its API, the owner its host's governance has, which this device learns when the workspace
+    /// comes here. A workspace whose owner is not known here keeps none, and never takes this
+    /// person's: a host's workspace is not theirs to claim. One naming someone else keeps that
+    /// name: ownership moves through the workspace's own governance, never here.
     /// Run after every pass, so a session this device kept from before its workspaces were anyone's is
     /// claimed the first time it is shown, and a workspace made here or joined here is claimed as
     /// it arrives. A session kept from before this device had an identity is theirs all the same: one
@@ -1008,7 +948,11 @@ impl crate::Shared {
         // workspace this device is making ([`crate::session_services::SessionServices::hold_founding`]).
         let mut founding = BTreeSet::new();
         for workspace in &mut tree.workspaces {
+            // The person's own workspace is founded once, by the device that made their root
+            // (`devices#found`), and it is the one they work in first: the shell never founds it.
+            let own = self.is_persons_workspace(workspace.id());
             if let Some(view) = &self.view
+                && !own
                 && self
                     .personal
                     .as_ref()
@@ -1024,46 +968,36 @@ impl crate::Shared {
                 && !view.founding_failed(workspace.id())
             {
                 founding.insert(workspace.id().to_string());
-                // The workspace the shell started with is the daemon's to found, when it answers
-                // that the person has none ([`Self::settle_seed`]). Until then an ask of it waits
-                // all the same, and goes to the workspace the daemon answered.
-                let settled = self
-                    .personal
-                    .as_ref()
-                    .is_none_or(|personal| personal.borrow().seed() != Some(workspace.id()));
-                if settled {
-                    // A workspace made on this session is a workspace from here on, not only
-                    // this session's: the device's daemon founds it (`account/workspaces#create`)
-                    // and keeps it, off the loop: the pass after it landed sees it held.
-                    let (view, id) = (std::sync::Arc::clone(view), workspace.id());
-                    // The name it is founded under is the one a person reads: a workspace nobody
-                    // named keeps no name of its own, and a workspace is founded under a name, so
-                    // the word the session reads for it stands in until one is given.
-                    let name = tilo_session_core::desktop::names::workspace(&workspace.name);
-                    let told = name.clone();
-                    let founded =
-                        crate::landing::off_loop(async move { view.found(id, &name).await });
-                    // A founding that failed is tried again when the next one ends, and the person
-                    // hears why the workspace is not on the service yet: never a silent sole copy on
-                    // this layout.
-                    let sync = self.sync.clone();
-                    self.landings.then(founded, {
-                        let notifications = Rc::clone(&self.notifications);
-                        move |outcome| match outcome {
-                            Some(Err(error)) => notifications
-                                .borrow()
-                                .tell(&crate::notices::workspace_not_founded_notice(&told, &error)),
-                            Some(Ok(())) => {
-                                // The workspace is held here now, as one joined is: its live session
-                                // opens, so this device says who is here in it and hears who else is.
-                                if let Some(sync) = &sync {
-                                    sync.workspace_arrived();
-                                }
+                // A workspace made on this session is a workspace from here on, not only
+                // this session's: the device's daemon founds it (`account/workspaces#create`)
+                // and keeps it, off the loop: the pass after it landed sees it held.
+                let (view, id) = (std::sync::Arc::clone(view), workspace.id());
+                // The name it is founded under is the one a person reads: a workspace nobody
+                // named keeps no name of its own, and a workspace is founded under a name, so
+                // the word the session reads for it stands in until one is given.
+                let name = tilo_session_core::desktop::names::workspace(&workspace.name);
+                let told = name.clone();
+                let founded = crate::landing::off_loop(async move { view.found(id, &name).await });
+                // A founding that failed is tried again when the next one ends, and the person
+                // hears why the workspace is not on the service yet: never a silent sole copy on
+                // this layout.
+                let sync = self.sync.clone();
+                self.landings.then(founded, {
+                    let notifications = Rc::clone(&self.notifications);
+                    move |outcome| match outcome {
+                        Some(Err(error)) => notifications
+                            .borrow()
+                            .tell(&crate::notices::workspace_not_founded_notice(&told, &error)),
+                        Some(Ok(())) => {
+                            // The workspace is held here now, as one joined is: its live session
+                            // opens, so this device says who is here in it and hears who else is.
+                            if let Some(sync) = &sync {
+                                sync.workspace_arrived();
                             }
-                            None => {}
                         }
-                    });
-                }
+                        None => {}
+                    }
+                });
             }
             if workspace
                 .policy
@@ -1088,6 +1022,12 @@ impl crate::Shared {
         self.session_services.keep_founding(founding);
         self.session_services.release_founding();
         self.project_governance();
+    }
+
+    /// Whether `workspace` is the person's own, which their devices found with their root: the
+    /// shell never founds it.
+    fn is_persons_workspace(&self, workspace: WorkspaceId) -> bool {
+        crate::identity::persons_workspace(&self.person) == Some(workspace)
     }
 
     /// Who the governance of a workspace names as its owner: its own, when this device holds it,
@@ -1429,9 +1369,15 @@ impl crate::Shared {
         // of theirs listed here (as on a device restored from their identity alone) is the
         // daemon's word, with where its host is reached.
         let view = self.view.as_deref();
+        // What a workspace on the shell is called is what its governance records, read live as
+        // every workspace's name is, and before the list is: the person's own workspace is
+        // founded named after them, so the shell calls it that from the start, and a rename
+        // reaches every device that shows one.
+        if let Some(view) = view {
+            names_from_their_workspaces(&self.handle, view);
+        }
         // The person's workspaces are held only while they are read and written: showing,
-        // releasing and keeping what the shell shows read the workspace in front, which asks them
-        // whether the shell's own workspace still stands in for the person's.
+        // releasing and keeping what the shell shows read the workspace in front.
         let (adoption, refused_choices) = {
             let mut personal = personal.borrow_mut();
             // Until the list is read nothing says which workspaces are the person's: the shell
@@ -1453,11 +1399,7 @@ impl crate::Shared {
                 writes.extend(Personal::say_hints(&list, &view.host_hints()));
             }
             let Some((_, adoption)) = personal.reconcile(&self.handle, list, writes) else {
-                // The workspace the person starts in waits on the daemon's answer and its copy
-                // here, never on this device's writes to their list: one that stays on its way
-                // must not keep the shell on a workspace of its own.
                 tracing::debug!(target: JOIN_FLOW_TARGET, "the person's list waits for this device's writes to it");
-                self.settle_seed(&mut personal, view);
                 return;
             };
             (adoption, personal.refused_choices())
@@ -1510,7 +1452,6 @@ impl crate::Shared {
         }
         let moved = {
             let mut personal = personal.borrow_mut();
-            self.settle_seed(&mut personal, view);
             personal.passed(&self.handle);
             personal.moved()
         };
@@ -1527,76 +1468,6 @@ impl crate::Shared {
                 self.workspace_settings.as_ref(),
                 &self.workspace_settings_feed(),
             );
-        }
-    }
-
-    /// Settle the workspace the shell started with on a device that kept none
-    /// ([`Personal::seed`]) on the device's daemon's answer for the workspace the person starts in
-    /// ([`crate::workspace_view::WorkspaceView::first`]): asked once, and again after a refusal.
-    /// A join under way asks nothing until it lands: the workspace it enters is the person's, and
-    /// the daemon reads it from their list then rather than founding another beside it. Asks of
-    /// the shell's own workspace waited for the answer, and go to the person's once it stands.
-    fn settle_seed(
-        &self,
-        personal: &mut Personal,
-        view: Option<&crate::workspace_view::WorkspaceView>,
-    ) {
-        let (Some(seed), Some(view)) = (personal.seed(), view) else {
-            return;
-        };
-        if self.directory_store.joining().is_some() || self.directory_store.settling() {
-            return;
-        }
-        let first = Rc::clone(&personal.first);
-        #[expect(clippy::match_same_arms, reason = "an ask or a refusal both wait")]
-        let answered = match &*first.borrow() {
-            First::Answered(workspace, name) => Some((*workspace, name.clone())),
-            First::Asked => return,
-            First::Unasked => None,
-            First::Refused(at) if *at == view.revision() => return,
-            First::Refused(_) => None,
-        };
-        let Some((workspace, name)) = answered else {
-            *first.borrow_mut() = First::Asked;
-            // The name the shell's own workspace is founded under, when it is founded: the one a
-            // person reads, as every founding here takes.
-            let named = self.handle.read(|tree| {
-                tree.workspaces
-                    .iter()
-                    .find(|shown| shown.id() == seed)
-                    .map(|shown| tilo_session_core::desktop::names::workspace(&shown.name))
-            });
-            let named = named.unwrap_or_else(|| tilo_session_core::desktop::names::workspace(""));
-            let asked_at = view.revision();
-            let asked = view.first(seed, &named);
-            let answer = crate::landing::off_loop(asked);
-            self.landings.then(answer, move |answer| {
-                *first.borrow_mut() = match answer {
-                    Some(Ok((workspace, name))) => First::Answered(workspace, name),
-                    Some(Err(error)) => {
-                        tracing::warn!(target: JOIN_FLOW_TARGET, %error, "the daemon did not say which workspace the person starts in");
-                        First::Refused(asked_at)
-                    }
-                    None => {
-                        tracing::warn!(target: JOIN_FLOW_TARGET, "the daemon's answer for the workspace the person starts in was dropped");
-                        First::Refused(asked_at)
-                    }
-                };
-            });
-            return;
-        };
-        if let Some((from, to)) =
-            personal.settle_seed(&self.handle, (workspace, &name), view.holds(workspace))
-        {
-            self.session_services
-                .retarget_founding(&from.to_string(), &to.to_string());
-        }
-        // The workspace the person starts in is here: its live session opens, so this device says
-        // who is here in it and hears who else is.
-        if personal.seed().is_none()
-            && let Some(sync) = &self.sync
-        {
-            sync.workspace_arrived();
         }
     }
 
@@ -1726,7 +1597,8 @@ mod tests {
             let workspaces = daemon.workspaces().clone();
             tilo_rt::app()
                 .block_on(async move {
-                    tilo_workspace_service::workspaces::person_workspace::found(&workspaces).await
+                    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(&workspaces)
+                        .await
                 })
                 .expect("the app runtime runs the step")
                 .expect("the daemon holds the person's own workspace");
@@ -1833,7 +1705,7 @@ mod tests {
     fn session() -> DesktopHandle {
         let mut minter = IdMinter::new(1);
         let policy = tilo_desktop_policy::DesktopPolicy::with_tree(
-            seed_tree(&mut minter, "Session", Vec::new()),
+            seed_tree(&mut minter, WorkspaceId::new(), "Session", Vec::new()),
             1,
         );
         policy.handle().clone()
@@ -1862,151 +1734,6 @@ mod tests {
         listed(personal)
             .iter()
             .any(|(listed, _, _)| *listed == workspace)
-    }
-
-    /// A device whose daemon answers that the person starts in a workspace of theirs, which arrives
-    /// late: the shell's own workspace waits where it stands, unfounded and unlisted, until that
-    /// workspace is here, then the person's takes its place with what it showed, and asks of the
-    /// shell's own go to it.
-    #[test]
-    fn the_persons_workspace_takes_the_place_of_the_shells_own_once_it_is_here() {
-        let shell = session();
-        let [seed] = on_shell(&shell)
-            .try_into()
-            .expect("a fresh shell shows one workspace");
-        let mut personal = Personal::open(identity(1, 0x21, "The laptop"));
-        personal.hold_seed(seed);
-        let theirs = WorkspaceId::new();
-
-        // Answered, and not here yet: nothing moves, and the shell's own still waits.
-        assert_eq!(
-            personal.settle_seed(&shell, (theirs, "Studio"), false),
-            None
-        );
-        assert_eq!(
-            personal.seed(),
-            Some(seed),
-            "the shell's workspace still waits"
-        );
-        assert_eq!(on_shell(&shell), [seed]);
-
-        // Here: theirs stands where the shell's own did, in front, and asks follow it.
-        assert_eq!(
-            personal.settle_seed(&shell, (theirs, "Studio"), true),
-            Some((seed, theirs))
-        );
-        assert_eq!(personal.seed(), None);
-        assert_eq!(
-            on_shell(&shell),
-            [theirs],
-            "the person's workspace stands where the shell's own did"
-        );
-        shell.read(|tree| {
-            assert_eq!(tree.active, theirs, "the person's workspace is in front");
-            assert_eq!(tree.workspaces[0].name, "Studio");
-            assert!(
-                tree.workspaces[0].strips.is_empty(),
-                "the empty row the shell started on stays behind, so their workspace's own strip is no second row"
-            );
-        });
-    }
-
-    /// The strip a fresh shell starts on holds no window, and the person's workspace founds a strip
-    /// of its own: the empty row stays behind rather than standing beside it as a second row. A
-    /// strip the shell's own showed a window in is the person's, and arrives with it.
-    #[test]
-    fn an_empty_strip_the_shell_started_on_is_no_row_of_the_persons_workspace() {
-        let shell = session();
-        let [seed] = on_shell(&shell)
-            .try_into()
-            .expect("a fresh shell shows one workspace");
-        let mut personal = Personal::open(identity(1, 0x21, "The laptop"));
-        personal.hold_seed(seed);
-        let theirs = WorkspaceId::new();
-        assert_eq!(
-            personal.settle_seed(&shell, (theirs, "Studio"), true),
-            Some((seed, theirs))
-        );
-        // What founds their workspace gives it a strip of its own: the shell's empty one is no
-        // second row beside it.
-        let mut tree = shell.read(Clone::clone);
-        tree.workspaces[0]
-            .strips
-            .push(tilo_desktop_model::Strip::new(
-                tilo_desktop_model::StripId(1),
-                "Main",
-            ));
-        shell.replace_tree(tree);
-        shell.read(|tree| {
-            assert_eq!(tree.workspaces[0].id(), theirs);
-            assert_eq!(tree.workspaces[0].strips.len(), 1, "one strip, not two");
-        });
-
-        // A window the shell's own showed is the person's: its strip moves with the workspace.
-        let mut minter = IdMinter::new(1);
-        let window = tilo_desktop_model::Tab {
-            id: tilo_desktop_model::TabId::from(7_u64),
-            title: "Notes".to_owned(),
-            tile: tilo_desktop_model::TileContent::LocalApp {
-                app_id: "so.tilo.notes".to_owned(),
-                label: "Notes".to_owned(),
-                note: String::new(),
-            },
-            app_title: None,
-            view: String::new(),
-            pinned: false,
-        };
-        let shell = tilo_desktop_policy::DesktopPolicy::with_tree(
-            seed_tree(&mut minter, "Session", vec![window]),
-            1,
-        )
-        .handle()
-        .clone();
-        let [seed] = on_shell(&shell)
-            .try_into()
-            .expect("a fresh shell shows one workspace");
-        let mut personal = Personal::open(identity(1, 0x22, "The laptop"));
-        personal.hold_seed(seed);
-        let theirs = WorkspaceId::new();
-        assert_eq!(
-            personal.settle_seed(&shell, (theirs, "Studio"), true),
-            Some((seed, theirs))
-        );
-        shell.read(|tree| {
-            let standing = &tree.workspaces[0];
-            assert_eq!(
-                standing.strips.len(),
-                1,
-                "the strip the window stood in arrived"
-            );
-            assert_eq!(standing.strips[0].window_groups.len(), 1);
-            assert_eq!(
-                tree.active_strip.get(&standing.id()),
-                Some(&standing.strips[0].id),
-                "and it is the strip in front"
-            );
-        });
-    }
-
-    /// A person with no workspace: the daemon founds the shell's own as their first, and the shell
-    /// keeps it as it is once it is here.
-    #[test]
-    fn the_shells_workspace_is_the_persons_first_when_the_daemon_founds_it() {
-        let shell = session();
-        let [seed] = on_shell(&shell)
-            .try_into()
-            .expect("a fresh shell shows one workspace");
-        let mut personal = Personal::open(identity(1, 0x21, "The laptop"));
-        personal.hold_seed(seed);
-        assert_eq!(personal.settle_seed(&shell, (seed, "Home"), false), None);
-        assert_eq!(
-            personal.seed(),
-            Some(seed),
-            "it waits until it is founded here"
-        );
-        assert_eq!(personal.settle_seed(&shell, (seed, "Home"), true), None);
-        assert_eq!(personal.seed(), None);
-        assert_eq!(on_shell(&shell), [seed]);
     }
 
     /// A person's laptop with two workspaces of its own, which their desktop then enters at the

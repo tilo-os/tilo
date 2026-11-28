@@ -295,9 +295,10 @@ async fn a_computer_logged_in_with_a_ticket_enters_as_the_persons_device() {
         ..
     } = studio(&root, state.path()).await;
     // The server keeps the person's own workspace too, where their list of workspaces is.
-    let own = tilo_workspace_service::workspaces::person_workspace::found(&hosted)
-        .await
-        .expect("the person's own workspace is founded on their server");
+    let own =
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(&hosted)
+            .await
+            .expect("the person's own workspace is founded on their server");
 
     // `tilo device add` on the laptop: its daemon serves a ticket on its endpoint, its root
     // approving the computer that comes with it.
@@ -524,9 +525,10 @@ async fn a_ticket_logged_in_device_lists_the_persons_workspaces_before_it_holds_
         ..
     } = studio(&root, state.path()).await;
     // The server keeps the person's own workspace too, where their list of workspaces is.
-    let own = tilo_workspace_service::workspaces::person_workspace::found(&hosted)
-        .await
-        .expect("the person's own workspace is founded on their server");
+    let own =
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(&hosted)
+            .await
+            .expect("the person's own workspace is founded on their server");
 
     // `tilo device add` on the laptop serves a ticket; the desk logs in with it.
     let laptop_endpoint = endpoint(&laptop_key).await;
@@ -693,9 +695,10 @@ async fn a_joined_computer_enters_the_persons_workspace_before_it_reads_the_list
         ..
     } = studio(&root, state.path()).await;
     // The person's own workspace, holding their list of workspaces, is kept at their server.
-    let own = tilo_workspace_service::workspaces::person_workspace::found(&hosted)
-        .await
-        .expect("the person's own workspace is founded on their server");
+    let own =
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(&hosted)
+            .await
+            .expect("the person's own workspace is founded on their server");
 
     // The laptop keeps a copy of it there, and serves a ticket with the person's root.
     let laptop_service = super::workspaces::ServiceWorkspaces::open_for_test(
@@ -1496,9 +1499,10 @@ async fn servers_host(root: &SigningKey) -> ServersHost {
         .workspaces()
         .expect("the server holds workspaces")
         .clone();
-    let admin = tilo_workspace_service::workspaces::person_workspace::found(&hosted)
-        .await
-        .expect("the person's Servers workspace is founded");
+    let admin =
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(&hosted)
+            .await
+            .expect("the person's Servers workspace is founded");
     hosted
         .enter(&admin, (&issuer_cert, &issuer_key))
         .await
@@ -2255,9 +2259,11 @@ async fn a_root_holders_login_at_a_server_names_it_among_the_persons_hosts() {
     )
     .await
     .expect("the laptop's service opens");
-    let person = tilo_workspace_service::workspaces::person_workspace::found(service.copies())
-        .await
-        .expect("the laptop's own workspace");
+    let person = tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        service.copies(),
+    )
+    .await
+    .expect("the laptop's own workspace");
     let identity = tempfile::tempdir().unwrap();
     tilo_identity::provisioning::import_single_device_root(
         identity.path(),
@@ -2622,7 +2628,7 @@ impl RevokeAtRoot {
         let copies = issuer.copies();
         // The person's own workspace, where a call that only their root signs waits for a device
         // that keeps it.
-        tilo_workspace_service::workspaces::person_workspace::found(copies)
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(copies)
             .await
             .expect("the person's own workspace is founded here");
         let tickets = |root: RootSource, at: &str, cert: &DeviceCert| {
@@ -3190,7 +3196,7 @@ async fn a_tab_the_root_signs_in_is_listed_with_the_persons_devices() {
     )
     .await
     .expect("the laptop's service opens");
-    tilo_workspace_service::workspaces::person_workspace::found(own.copies())
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(own.copies())
         .await
         .expect("the laptop keeps the person's own workspace");
     let service = own.copies().action_service();
@@ -3381,7 +3387,7 @@ async fn two_computers_logged_in_from_one_device_each_join_and_write() {
     let (issuer, state, issuer_key, issuer_cert, _paths) =
         super::workspaces::ServiceWorkspaces::test_of_person().await;
     // The person's own workspace, founded here as their first device founds it.
-    let own = person_workspace::found(issuer.copies())
+    let own = person_workspace::found_named_by_the_fixture(issuer.copies())
         .await
         .expect("the person's own workspace is founded");
     let place = tilo_device_identity::login::Place::at(

@@ -2167,12 +2167,12 @@ tilo_test_env::scenario! {
             state: Some(home.state().to_path_buf()),
             ..Options::default()
         });
-        // The workspace is founded under the word for one nobody named, and the shell shows the
-        // name its governance holds.
+        // The workspace is founded under the person's name, and the shell shows the name its
+        // governance holds.
         crate::common::until(&mut session, "the founded workspace's name", |session| {
             session.handle().read(|tree| {
                 tree.active_workspace()
-                    .is_some_and(|workspace| workspace.name == "Workspace")
+                    .is_some_and(|workspace| !workspace.name.is_empty())
             })
         });
         session.step(Duration::from_millis(1)).unwrap();

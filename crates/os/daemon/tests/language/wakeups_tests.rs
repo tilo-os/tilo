@@ -172,7 +172,7 @@ async fn an_alarm_for_this_device_rings_from_its_own_wakeup_and_once() {
     let desk = test_host_holding(dir.path(), &key, &cert, Arc::new(TestGroupKeys::default())).await;
     let workspaces = desk.workspaces().clone();
     mount(&workspaces);
-    person_workspace::found(&workspaces)
+    person_workspace::found_named_by_the_fixture(&workspaces)
         .await
         .expect("the person's own workspace is founded");
     let person = hex::encode(cert.user_public_key);
@@ -402,7 +402,9 @@ async fn a_wakeups_snooze_runs_on_the_alarm_with_no_network() {
     let desk = test_host_holding(dir.path(), &key, &cert, Arc::new(TestGroupKeys::default())).await;
     let workspaces = desk.workspaces().clone();
     mount(&workspaces);
-    person_workspace::found(&workspaces).await.unwrap();
+    person_workspace::found_named_by_the_fixture(&workspaces)
+        .await
+        .unwrap();
     let person = hex::encode(cert.user_public_key);
     let here = hex::encode(cert.device_public_key);
     let workspace = workspaces.create("Home").await.unwrap().workspace;

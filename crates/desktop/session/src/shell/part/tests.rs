@@ -2774,7 +2774,12 @@ fn a_float_covers_the_windows_under_it_once_its_window_fills_it() {
         },
         "Notes",
     );
-    let tree = tilo_session_core::desktop::seed_tree(&mut minter, "Studio", vec![filled, waiting]);
+    let tree = tilo_session_core::desktop::seed_tree(
+        &mut minter,
+        tilo_desktop_model::WorkspaceId::new(),
+        "Studio",
+        vec![filled, waiting],
+    );
     let desktop = DesktopHandle::new(tree, minter.salt());
     desktop.set_viewport_width(1280.0);
     let (strip, groups) = desktop.read(|tree| {

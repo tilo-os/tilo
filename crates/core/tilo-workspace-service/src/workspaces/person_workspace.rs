@@ -33,8 +33,15 @@ pub mod tethering;
 pub mod wake;
 pub mod wifi;
 
-/// The name the person's workspace is made with.
-pub const NAME: &str = "Servers";
+/// The name the person's own workspace is founded with: the name `person` goes by, as their
+/// profile keeps it, else `fallback`, the name their caller knows them by. It is theirs to rename
+/// like any other workspace.
+#[must_use]
+pub fn founded_name(workspaces: &Workspaces, person: &[u8; 32], fallback: &str) -> String {
+    workspaces
+        .person_name(person)
+        .unwrap_or_else(|| fallback.to_owned())
+}
 
 /// Whether this device holds its person's workspace: the workspace names it
 /// among its holders, whether it founded the workspace or was taken in.
@@ -143,16 +150,28 @@ pub fn not_held() -> String {
 ///
 /// # Errors
 /// Another device of the person keeps the workspace, or it could not be made.
-pub async fn found(workspaces: &Workspaces) -> Result<String, String> {
+pub async fn found(workspaces: &Workspaces, name: &str) -> Result<String, String> {
     let person = workspaces.device_cert().user_public_key;
     let id = tilo_action_policy::roles::person_workspace_id(&person);
     if holds_person_workspace_of(workspaces, &person).await {
         return Ok(id);
     }
     may_found(workspaces, &person).await?;
-    workspaces.create_for(NAME, Some(&id), person).await?;
+    let name = founded_name(workspaces, &person, name);
+    workspaces.create_for(&name, Some(&id), person).await?;
     workspaces.list_known_for(&person).await;
     Ok(id)
+}
+
+/// [`found`] under the name a test fixture's person goes by: what a test that needs only the
+/// workspace held calls, without naming its person. Production founds with the name the person
+/// goes by, passed by its caller.
+///
+/// # Errors
+/// As [`found`].
+#[cfg(any(test, feature = "test-support"))]
+pub async fn found_named_by_the_fixture(workspaces: &Workspaces) -> Result<String, String> {
+    found(workspaces, "Ada").await
 }
 
 /// Whether this device may found `person`'s workspace: not when their list

@@ -460,7 +460,7 @@ impl TestDaemon {
             .block_on(async move {
                 tokio::time::timeout(
                     std::time::Duration::from_secs(30),
-                    tilo_workspace_service::workspaces::person_workspace::found(&workspaces),
+                    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(&workspaces),
                 )
                 .await
             })

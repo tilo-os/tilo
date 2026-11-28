@@ -1832,12 +1832,14 @@ pub(crate) fn chrome_surface(
     surfaces: crate::device_lists::Surfaces,
     shortcuts: crate::shell::mount::Shortcuts,
     asks: Rc<RefCell<Vec<tilo_session_core::desktop::host::contract::DesktopAsk>>>,
+    own: Option<tilo_desktop_model::WorkspaceId>,
 ) -> tilo_session_core::surfaces::Shared {
     Rc::new(RefCell::new(ShellChrome {
         desktop,
         surfaces,
         shortcuts,
         asks,
+        own,
     }))
 }
 
@@ -1860,6 +1862,9 @@ struct ShellChrome {
     shortcuts: crate::shell::mount::Shortcuts,
     /// What only the session answers: a person's card and the roster.
     asks: Rc<RefCell<Vec<tilo_session_core::desktop::host::contract::DesktopAsk>>>,
+    /// The person's own workspace, which their devices found with their root: deleting it is
+    /// refused there, and the chrome says why wherever it is shown.
+    own: Option<tilo_desktop_model::WorkspaceId>,
 }
 
 impl ShellChrome {
@@ -2092,6 +2097,14 @@ impl tilo_session_core::surfaces::Published for ShellChrome {
         let mut resources = vec![tilo_session_core::desktop::verbs::chrome_resource(
             &self.shortcuts.borrow(),
         )];
+        // The person's own workspace is theirs for good: what is theirs alone is in it, and it is
+        // never deleted. While it is the one shown, deleting a workspace says why it stays.
+        let own_shown = self.own.is_some_and(|own| {
+            self.desktop.read(|tree| {
+                tree.active_workspace()
+                    .is_some_and(|shown| shown.id() == own)
+            })
+        });
         // The shell's own overview answers to what people call it: its words are the action's
         // own search keywords, so the platform's search finds it by any of them.
         for resource in &mut resources {
@@ -2104,6 +2117,15 @@ impl tilo_session_core::surfaces::Published for ShellChrome {
                         action
                             .clone()
                             .with_keywords(["expose", "mission control", "all windows"]);
+                }
+                if own_shown && action.id == "delete-workspace" {
+                    action.type_mut().contract.availability =
+                        tilo_actions::Availability::Unavailable {
+                            code: "persons_workspace".to_owned(),
+                            reason: tilo_session_core::desktop::i18n::t(
+                                "workspace-settings-delete-own",
+                            ),
+                        };
                 }
             }
         }
@@ -2990,7 +3012,8 @@ mod tests {
 
         // The windows' arrival settles at once rather than over frames that now take no time.
         let _settled = tilo_ui_base::motion::testing::settled();
-        let mut desktop = crate::platform::surfaces::desktop(7);
+        let mut desktop =
+            crate::platform::surfaces::desktop(tilo_desktop_model::WorkspaceId::new(), 7);
         let mut policy = desktop.well_policy();
         let output = LayoutRect::new(LayoutPoint::from((0, 0)), (1280, 800).into());
         desktop.cover(&[output]);

@@ -1437,9 +1437,11 @@ mod tests {
             .await
             .unwrap();
             let primary_workspaces = primary.workspaces().expect("the device holds workspaces");
-            tilo_workspace_service::workspaces::person_workspace::found(primary_workspaces)
-                .await
-                .unwrap();
+            tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+                primary_workspaces,
+            )
+            .await
+            .unwrap();
             tilo_workspace_service::workspaces::servers::admit(
                 primary_workspaces,
                 &server_cert,
@@ -1568,9 +1570,11 @@ mod tests {
         .await
         .unwrap();
         let primary_workspaces = primary.workspaces().expect("the device holds workspaces");
-        tilo_workspace_service::workspaces::person_workspace::found(primary_workspaces)
-            .await
-            .unwrap();
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            primary_workspaces,
+        )
+        .await
+        .unwrap();
         // The server runs the packet relay this machine's loopback is reached through:
         // nothing here asks number 0 for one.
         let state_root = temp.path().join("server");
@@ -1734,9 +1738,11 @@ mod tests {
 
         // The desk founds the person's workspace, enters the server among their servers and
         // hands it the workspace, as the person's device hands every server of theirs.
-        tilo_workspace_service::workspaces::person_workspace::found(desk_workspaces)
-            .await
-            .unwrap();
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            desk_workspaces,
+        )
+        .await
+        .unwrap();
         tilo_workspace_service::workspaces::servers::admit(
             desk_workspaces,
             &server_cert,

@@ -6429,6 +6429,14 @@ pub(crate) async fn delete_here(
     device: &DeviceCert,
     workspace: &str,
 ) -> Result<(), ServerError> {
+    // The person's own workspace holds what is theirs alone, and their devices founded it with
+    // their root: it is never deleted, whoever asks.
+    if workspace == person_workspace(&device.user_public_key).to_string() {
+        return Err(ServerError::Refused(
+            "the person's own workspace holds what is theirs alone, and is never deleted"
+                .to_owned(),
+        ));
+    }
     let _ = workspaces
         .copies()
         .claim_own(&device.user_public_key, workspace)

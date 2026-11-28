@@ -865,6 +865,10 @@ pub struct ResourceOwners {
     owners: OwnerIndex,
     /// The types every store of these founds its records by.
     types: RecordTypes,
+    /// A launch that belongs to no workspace, such as a session's lock screen before anyone signed
+    /// in: its records are opened with no workspace on both sides of the open, and none is asked
+    /// for one.
+    without_workspace: bool,
 }
 
 impl ResourceOwners {
@@ -877,6 +881,18 @@ impl ResourceOwners {
             device: None,
             owners: Rc::default(),
             types: RecordTypes::default(),
+            without_workspace: false,
+        }
+    }
+
+    /// [`Self::in_memory`] for a launch that belongs to no workspace: a session's own view, such
+    /// as the lock screen before anyone signed in. Its records live in memory alone, bound to no
+    /// workspace on both sides of every open.
+    #[must_use]
+    pub fn without_workspace() -> Self {
+        Self {
+            without_workspace: true,
+            ..Self::in_memory()
         }
     }
 
@@ -889,6 +905,7 @@ impl ResourceOwners {
             device: None,
             owners: Rc::default(),
             types: RecordTypes::default(),
+            without_workspace: false,
         }
     }
 
@@ -902,6 +919,7 @@ impl ResourceOwners {
             device: None,
             owners: Rc::default(),
             types: RecordTypes::default(),
+            without_workspace: false,
         }
     }
 
@@ -943,7 +961,8 @@ impl ResourceOwners {
         app_id: &str,
         workspace_id: &str,
     ) -> Result<ResourceStore, ResourceOpenError> {
-        if !valid_name(app_id) || !valid_name(workspace_id) {
+        let no_workspace = workspace_id.is_empty() && self.without_workspace;
+        if !valid_name(app_id) || (!no_workspace && !valid_name(workspace_id)) {
             return Err(ResourceOpenError::IdentityMismatch);
         }
         let key = (app_id.to_owned(), workspace_id.to_owned());
