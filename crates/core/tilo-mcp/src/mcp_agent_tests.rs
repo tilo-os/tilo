@@ -73,6 +73,8 @@ pub(super) struct Notes {
     cancelled: Arc<Mutex<std::collections::HashSet<tilo_actions::InvocationId>>>,
     /// The workspace's invocations record, newest last, as its host keeps it of every call.
     runs: Arc<Mutex<Vec<Invocation>>>,
+    /// How many more notes, `Note 0` on, follow the named ones, each with its body.
+    many: usize,
 }
 
 /// The asked record the test app says a call waits in, as a workspace's dispatch names it.
@@ -101,6 +103,7 @@ impl Notes {
             foreign_root: Arc::default(),
             cancelled: Arc::default(),
             runs: Arc::default(),
+            many: 0,
         }
     }
 
@@ -385,6 +388,12 @@ impl Notes {
         // A note's body is published under its note, as the live Notes
         // publishes it: a field's row names its note as its parent, and the
         // search names a row about the body by the note's title.
+        for at in 0..self.many {
+            let (page, label) = (format!("notes.page:{at:08}"), format!("Note {at}"));
+            let body = format!("notes.notebook/page/{at:08}/body");
+            rows.push(self.row(NOTEBOOK, &page, "notes.page", &label, None, true));
+            rows.push(self.row(&page, &body, "tilo.rich-text", &label, None, false));
+        }
         for (page, body, label) in &notes {
             rows.push(self.row(page, body, "tilo.rich-text", label, None, false));
         }
@@ -555,10 +564,19 @@ impl Notes {
         } else {
             rows.retain(|row| host_matches(row, &query.needle));
         }
+        // 512 rows a page, as a host pages a listing too long to send whole.
+        let from: usize = String::from_utf8_lossy(&query.cursor).parse().unwrap_or(0);
+        let end = from.saturating_add(512);
+        let more = rows.len() > end;
         Pending::ready(Ok(CataloguePage {
             revision: "v1".into(),
-            rows,
-            exhausted: true,
+            rows: rows.into_iter().skip(from).take(512).collect(),
+            exhausted: !more,
+            next_cursor: if more {
+                end.to_string().into_bytes()
+            } else {
+                Vec::new()
+            },
             ..CataloguePage::default()
         }))
     }
@@ -1522,6 +1540,10 @@ tilo_test_env::scenario! {
                 "{text}"
             );
             assert!(!text.contains("(old)"), "a hit no directory lists names no path: {text}");
+            // A body far past the pages a listing reads is asked for by name.
+            let paged = Notes { many: 10_000, ..host.clone() };
+            let (text, _) = tool(&agent(&paged), "tilo_find", json!({"query": "9000"})).await;
+            assert!(text.contains("notes/Notebook/Note 9000/body  "), "{text}");
             // A note and the body under it share a title and are named apart.
             let (text, _) = tool(&agent(&host), "tilo_find", json!({"query": "Todo"})).await;
             let body = "notes/Notebook/Todo/body#append-paragraph  Todo";
