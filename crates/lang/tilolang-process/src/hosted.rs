@@ -268,7 +268,12 @@ impl Surface {
                 .with_caller(|| CALLER.with(|caller| caller.borrow().clone())),
         );
         let mut publications = Publications::new(host);
-        if !everything {
+        if everything {
+            // A surface with no window offers what a call can name on it, which is a record of
+            // its own app: what every other package keeps is the directory's, and reading it
+            // here costs the first call the whole workspace.
+            publications.own_app(app);
+        } else {
             // Nothing here is published up front: what an invocation names is published when it
             // names it (`addressed`). A workspace of ten thousand costs an open what it takes.
             publications.window();
@@ -331,8 +336,12 @@ impl Surface {
         let mut out = vec![tilolang_tilo::publish::host_resource()];
         let trees = {
             let mut publications = self.publications.borrow_mut();
-            match shown.filter(|_| !self.everything) {
-                Some(shown) => publications.reached(&self.host, &self.planner, &self.app, shown),
+            match shown {
+                Some(shown) if !self.everything => {
+                    publications.reached(&self.host, &self.planner, &self.app, shown)
+                }
+                // What an instance with no window offers: its own app's records.
+                Some(_) => publications.own(&self.host, &self.planner, &self.app),
                 None => publications.everything(&self.host, &self.planner),
             }
         };

@@ -2050,22 +2050,24 @@ impl Host {
         self.root_resource(app, &ty)
     }
 
+    /// The root `chosen` names in `app` alone ([`Self::root_of_layer`]), without making what this
+    /// device keeps of the app: the root an instance of it holds and a caller names, wanted
+    /// before an action reads any of the device's own.
+    pub fn own_root_of_layer(
+        &self,
+        app: &str,
+        chosen: &RootView,
+    ) -> Result<ResourceRef, HostError> {
+        let ty = self.root_type_of(app, chosen)?;
+        self.own_root_resource(app, &ty)
+    }
+
     /// The package's root resource of the root type `ty` (a type id): what a named root
     /// (`root shell: Shell`) is, by the id the checker gives it, or what
     /// [`Self::root_of_layer`] names. Created the first time it is wanted, as
     /// [`Self::root_of`] does.
     pub fn root_resource(&self, app: &str, ty: &str) -> Result<ResourceRef, HostError> {
-        let app_is_loaded = self
-            .find_in_packages(|package| (package.meta.app == app).then_some(()))
-            .is_some();
-        if !app_is_loaded {
-            return Err(HostError::NotFound(format!("package {app}")));
-        }
-        let device_root = self
-            .find_in_packages(|package| {
-                (package.meta.app == app && package.meta.is_device_root(ty)).then_some(())
-            })
-            .is_some();
+        let device_root = self.device_root_of(app, ty)?;
         // Opening an app makes what this device keeps of it (`device root readings: Readings`):
         // its window is never of those roots, so this is when they are wanted.
         if !device_root {
@@ -2080,6 +2082,34 @@ impl Host {
                 }
             }
         }
+        self.hold_root(app, ty, device_root)
+    }
+
+    /// [`Self::root_resource`] for the root `ty` alone, created the first time it is wanted: what
+    /// an instance holds, without the roots this device keeps of the app, which are made when an
+    /// action reads them.
+    pub fn own_root_resource(&self, app: &str, ty: &str) -> Result<ResourceRef, HostError> {
+        let device_root = self.device_root_of(app, ty)?;
+        self.hold_root(app, ty, device_root)
+    }
+
+    /// Whether `app` is loaded and `ty` is a root this device keeps of its own [`Self::root_resource`].
+    fn device_root_of(&self, app: &str, ty: &str) -> Result<bool, HostError> {
+        let app_is_loaded = self
+            .find_in_packages(|package| (package.meta.app == app).then_some(()))
+            .is_some();
+        if !app_is_loaded {
+            return Err(HostError::NotFound(format!("package {app}")));
+        }
+        Ok(self
+            .find_in_packages(|package| {
+                (package.meta.app == app && package.meta.is_device_root(ty)).then_some(())
+            })
+            .is_some())
+    }
+
+    /// The root resource of `app` of the root type `ty`, made where the store holds none yet.
+    fn hold_root(&self, app: &str, ty: &str, device_root: bool) -> Result<ResourceRef, HostError> {
         let id = if device_root {
             self.inner.runtime.device_root_doc(app, ty)
         } else {
@@ -2416,8 +2446,26 @@ impl Host {
     /// The published documents of the workspace: each resource of a loaded package with its type name.
     #[must_use]
     pub fn records(&self) -> Vec<(Rc<Package>, String, String)> {
+        self.records_of(None)
+    }
+
+    /// The records of the app `app`'s own package ([`Self::records`]): the documents an instance
+    /// of it holds, and the ones a call on it names. Asking only its package's types is what a
+    /// surface with no window publishes, so opening one costs what the app keeps and not what the
+    /// whole workspace does.
+    #[must_use]
+    pub fn records_of_app(&self, app: &str) -> Vec<(Rc<Package>, String, String)> {
+        self.records_of(Some(app))
+    }
+
+    /// Every record [`Self::records`] answers, or only the app `app`'s own.
+    fn records_of(&self, app: Option<&str>) -> Vec<(Rc<Package>, String, String)> {
         let mut out = Vec::new();
-        for package in self.packages() {
+        for package in self
+            .packages()
+            .into_iter()
+            .filter(|package| app.is_none_or(|app| package.meta.app == app))
+        {
             for declared in &package.meta.types {
                 for doc in self
                     .inner

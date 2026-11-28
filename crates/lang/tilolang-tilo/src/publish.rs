@@ -1603,6 +1603,10 @@ pub struct Publications {
     /// A window's surface turns it off ([`Self::window`]) and publishes what it reaches instead
     /// ([`Self::reached`]).
     whole: bool,
+    /// The app whose own documents are published whole, for a surface with no window: a call on
+    /// it names a record of its own app, and what every other package keeps is never what it
+    /// offers. `None` publishes every document of the workspace, as the directory is served.
+    own_app: Option<String>,
     /// How many documents the updates have read, one per document per turn.
     visited: u64,
     /// How many times the updates read every document in full.
@@ -1703,6 +1707,7 @@ impl Publications {
             packages: host.package_ids(),
             fresh: true,
             whole: true,
+            own_app: None,
             visited: 0,
             sweeps: 0,
             moved: 0,
@@ -1721,6 +1726,12 @@ impl Publications {
     /// publishing every document ([`Self::everything`]).
     pub fn window(&mut self) {
         self.whole = false;
+    }
+
+    /// Publish the documents of the app `app` alone, whole: what a surface with no window offers,
+    /// since a call on it names a record of its own app ([`Self::own`]).
+    pub fn own_app(&mut self, app: &str) {
+        self.own_app = Some(app.to_owned());
     }
 
     /// The action types of the package `app`, built once per package and planner, described in
@@ -1788,10 +1799,14 @@ impl Publications {
     }
 
     /// Every document of the workspace: the resources of the loaded packages that no collection
-    /// holds.
-    fn documents(host: &crate::host::Host) -> Vec<String> {
+    /// holds, or, for `app`, only the app's own ([`crate::host::Host::records_of_app`]).
+    fn documents(host: &crate::host::Host, app: Option<&str>) -> Vec<String> {
+        let records = match app {
+            Some(app) => host.records_of_app(app),
+            None => host.records(),
+        };
         let mut seen = BTreeSet::new();
-        host.records()
+        records
             .into_iter()
             .map(|(_, _, doc)| doc)
             .filter(|doc| !doc.contains('/') && seen.insert(doc.clone()))
@@ -1807,8 +1822,31 @@ impl Publications {
         host: &crate::host::Host,
         planner: &Arc<dyn Planner>,
     ) -> Vec<Rc<ResourceSpec>> {
+        self.whole_documents(host, planner, None)
+    }
+
+    /// Every document of the app `app`'s own records, published whole: what a surface with no
+    /// window offers, since a call on it names a record of its own app. A workspace of ten
+    /// thousand costs the first call what the app keeps, never what every loaded package does.
+    pub fn own(
+        &mut self,
+        host: &crate::host::Host,
+        planner: &Arc<dyn Planner>,
+        app: &str,
+    ) -> Vec<Rc<ResourceSpec>> {
+        self.whole_documents(host, planner, Some(app))
+    }
+
+    /// [`Self::everything`] of the documents `app` keeps, or every document of the workspace for
+    /// `None`.
+    fn whole_documents(
+        &mut self,
+        host: &crate::host::Host,
+        planner: &Arc<dyn Planner>,
+        app: Option<&str>,
+    ) -> Vec<Rc<ResourceSpec>> {
         let pending = self.watch.peek();
-        Self::documents(host)
+        Self::documents(host, app)
             .into_iter()
             .filter_map(|doc| {
                 // A whole tree no change reached since it was read is the document as it is.
@@ -1912,7 +1950,7 @@ impl Publications {
         parent: Option<&str>,
     ) -> Level {
         let Some(parent) = parent else {
-            let runs = Self::documents(host)
+            let runs = Self::documents(host, None)
                 .into_iter()
                 .filter_map(|doc| {
                     let types = self.types_of_doc(host, planner, &doc)?;
@@ -2259,7 +2297,7 @@ impl Publications {
         planner: &Arc<dyn Planner>,
         touched: &mut Vec<String>,
     ) {
-        let docs = Self::documents(host);
+        let docs = Self::documents(host, self.own_app.as_deref());
         let now: BTreeSet<&str> = docs.iter().map(String::as_str).collect();
         let gone: Vec<String> = self
             .trees
