@@ -85,6 +85,7 @@ mod mail_recipients;
 mod make_from;
 mod marks;
 mod may_read;
+mod menu_routes;
 mod messages;
 mod migrations;
 mod monitor;

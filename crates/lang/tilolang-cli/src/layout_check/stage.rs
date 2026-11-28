@@ -1421,27 +1421,6 @@ mod tests {
             .expect("the window comes to rest");
     }
 
-    /// The first menu button of the window's composed tree whose rows `wanted` picks, with its node
-    /// and those rows: the menu the app composes as it does at a person's press.
-    fn composed_menu(
-        staged: &mut Staged,
-        wanted: &dyn Fn(&[String]) -> bool,
-    ) -> Option<(tilo_app_window::UiNode, Vec<String>)> {
-        fn find(
-            node: &tilo_app_window::UiNode,
-            wanted: &dyn Fn(&[String]) -> bool,
-        ) -> Option<tilo_app_window::UiNode> {
-            if node.kind == "ui.MenuButton" && wanted(&menu_rows_of(node)) {
-                return Some(node.clone());
-            }
-            node.children.iter().find_map(|child| find(child, wanted))
-        }
-        let root = staged.composed()?;
-        let menu = find(&root, wanted)?;
-        let rows = menu_rows_of(&menu);
-        Some((menu, rows))
-    }
-
     fn menu_rows_of(node: &tilo_app_window::UiNode) -> Vec<String> {
         fn rows(node: &tilo_app_window::UiNode, out: &mut Vec<String>) {
             if node.kind == "ui.MenuItem" {
@@ -1457,6 +1436,49 @@ mod tests {
         let mut out = Vec::new();
         rows(node, &mut out);
         out
+    }
+
+    /// The row of a composed menu that reads `label`.
+    fn menu_row<'a>(
+        node: &'a tilo_app_window::UiNode,
+        label: &str,
+    ) -> Option<&'a tilo_app_window::UiNode> {
+        if node.kind == "ui.MenuItem"
+            && node.props.get("label") == Some(&tilo_app_window::Value::text(label))
+        {
+            return Some(node);
+        }
+        node.children
+            .iter()
+            .find_map(|child| menu_row(child, label))
+    }
+
+    /// Whether the app says the row cannot run now, as it draws it (`disabled`, with its reason).
+    fn refused(row: &tilo_app_window::UiNode) -> bool {
+        row.props.get("disabled") == Some(&tilo_app_window::Value::Bool(true))
+    }
+
+    /// The menu button that files the item it shows: the app names it for the row it stands on, so
+    /// its own label is one of the rows it lists, and one of those files (`Inbox`). A window's
+    /// "…" lists commands of its own and is named for none of them.
+    fn composed_filing_menu(staged: &mut Staged) -> Option<(tilo_app_window::UiNode, Vec<String>)> {
+        fn find(node: &tilo_app_window::UiNode) -> Option<tilo_app_window::UiNode> {
+            if node.kind == "ui.MenuButton" {
+                let rows = menu_rows_of(node);
+                let named_for_a_row = match node.props.get("label") {
+                    Some(Value::Text(label)) => rows.iter().any(|row| row == label),
+                    _ => false,
+                };
+                if named_for_a_row && rows.iter().any(|row| row == "Inbox") {
+                    return Some(node.clone());
+                }
+            }
+            node.children.iter().find_map(find)
+        }
+        let root = staged.composed()?;
+        let menu = find(&root)?;
+        let rows = menu_rows_of(&menu);
+        Some((menu, rows))
     }
 
     /// A row of a menu the app binds to a published action runs that action once, through the same
@@ -1482,21 +1504,30 @@ mod tests {
             .id
             .clone();
         staged.window.harness.relayout();
-        // A task outside the inbox: its page offers the menu that files it back into it.
-        let task = staged
+        // A task outside the inbox: its page offers the menu that files it back into it, and the
+        // Inbox row it offers is one the app can run — a task already in the inbox offers the
+        // same menu with that row refused, saying it is there already.
+        let tasks: Vec<_> = staged
             .resources()
             .into_iter()
-            .find(|resource| resource.ty == task_type)
-            .expect("the scenario holds a task");
-        // Asked for as a page, as its row's menu asks: the page holds the menu that files it.
-        staged.open_with(&task, &page_view);
+            .filter(|resource| resource.ty == task_type)
+            .collect();
+        let mut filed = None;
+        for task in tasks {
+            // Asked for as a page, as its row's menu asks: the page holds the menu that files it.
+            staged.open_with(&task, &page_view);
+            let Some((menu, rows)) = composed_filing_menu(&mut staged) else {
+                continue;
+            };
+            if menu_row(&menu, "Inbox").is_none_or(|row| !refused(row)) {
+                filed = Some((menu, rows));
+                break;
+            }
+        }
+        let (menu, rows) = filed.expect("the scenario holds a task outside the inbox");
         let descriptors = publish_actions(&mut staged);
         // The facts menu files the task into a project, its own included, so filing it back into
         // the inbox is a row bound to that action.
-        let (menu, rows) = composed_menu(&mut staged, &|rows| {
-            rows.iter().any(|row| row == "Inbox") && !rows.iter().any(|row| row == "Reopen")
-        })
-        .expect("the page offers the menu that files the task");
         assert!(
             rows.iter().any(|label| label == "Inbox"),
             "filing the task is one of its menu's rows: {rows:?}"
