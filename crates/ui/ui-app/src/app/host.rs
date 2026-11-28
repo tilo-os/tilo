@@ -665,6 +665,10 @@ fn complete_native_frame_content(app: &mut App, publish_accessibility: impl FnOn
     // shell only then was a page behind the one on screen.
     #[cfg(feature = "native")]
     app.tell_shell_the_drawn_frame();
+    // A surface app has no shell connection: its drawn frame is told over the surface's own
+    // socket, for the same reason and at the same point.
+    #[cfg(all(feature = "native", feature = "model", feature = "local-daemons"))]
+    app.tell_surface_the_drawn_frame();
     #[cfg(feature = "model")]
     {
         app.finish_history_return_frame();

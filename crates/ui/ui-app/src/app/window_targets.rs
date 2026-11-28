@@ -434,4 +434,19 @@ impl App {
         }
         pressed
     }
+
+    /// A surface app's window tells the session the controls the frame it just drew shows, as a
+    /// window tells its shell ([`Self::tell_shell_the_drawn_frame`]): the pass that serves the
+    /// surface runs between frames, when a change the next frame draws already stands, so a
+    /// surface told only there listed the frame before the one on screen — the sheet it drew
+    /// after a press never listed until nothing was left to draw.
+    #[cfg(all(feature = "native", feature = "model", feature = "local-daemons"))]
+    pub(super) fn tell_surface_the_drawn_frame(&mut self) {
+        if !crate::surface_peer::hosted() {
+            return;
+        }
+        if let Some(targets) = self.window_targets_to_tell() {
+            crate::surface_peer::publish_targets(targets);
+        }
+    }
 }
