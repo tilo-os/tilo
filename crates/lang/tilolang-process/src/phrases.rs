@@ -387,6 +387,27 @@ mod tests {
             assert_eq!(english.say("no-such-phrase", &[]), "no-such-phrase");
         }
 
+        phase the_toolkits_time_words_read_in_the_persons_language;
+        // `std.ago` says how long ago something was in the toolkit's words, which are the
+        // toolkit's catalogue beside the host's: a German window reads them German, a count of
+        // one takes its singular, and the buckets are the ones a `ui.Time` draws.
+        {
+            let german = Phrases::new("de_DE.UTF-8");
+            let count = |n: i64| [("count".to_owned(), n.to_string())];
+            assert_eq!(german.say("relative-ago-just-now", &[]), "gerade eben");
+            assert_eq!(german.say("relative-ago-minutes", &count(2)), "vor 2 Min.");
+            assert_eq!(
+                german.say("relative-ago-days", &count(1)),
+                "vor 1 Tag",
+                "a count of one has its own phrasing"
+            );
+            assert_eq!(german.say("relative-ago-years", &count(3)), "vor 3 Jahren");
+            let english = Phrases::new("en-US");
+            assert_eq!(tilo_formats::ago(180, &english), "3 min ago");
+            assert_eq!(tilo_formats::ago(180, &german), "vor 3 Min.");
+            assert_eq!(tilo_formats::ago(90_000, &german), "gestern");
+        }
+
         phase formatted_dates_preserve_zero_padded_fields_like_the_toolkit;
         // `format-date-language` in German writes `{ $day2 }.{ $month2 }.{ $year }`: zero-padded
         // text arguments (`"05"`, `"06"`) must stay text rather than being re-parsed as numbers

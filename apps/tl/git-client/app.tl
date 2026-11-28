@@ -1458,14 +1458,6 @@ fn reflow(body: Text) -> Text {
         .join("\n\n")
 }
 
-fn said_ago(seconds: Int) -> Text {
-    if seconds < 60 {
-        "just now"
-    } else if seconds < 3600 {
-        "{seconds / 60} min ago"
-    } else if seconds < 86400 { "{seconds / 3600} h ago" } else { "{seconds / 86400} d ago" }
-}
-
 fn hunks_of_change(c: Change) -> List<Hunk> {
     hunks_of(texts(c.hunks))
 }
@@ -2022,7 +2014,7 @@ view commit_row(c: WireCommit) {
     ui.ListRow(
         title: c.summary,
         prefix: ref_names(c),
-        secondary: "{c.author_name}, {said_ago(c.age)}",
+        secondary: "{c.author_name}, {std.ago(c.age)}",
         meta: short(c.sha),
         icon: .git_commit_horizontal,
     )

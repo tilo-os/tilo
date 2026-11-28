@@ -407,28 +407,12 @@ view what_this_device_did() {
                 ui.ListRow(
                     title: notice.title,
                     secondary: notice.body,
-                    meta: ago(notice.age_seconds),
+                    meta: std.ago(notice.age_seconds),
                     icon: .bell,
                 )
             }
         }
     }
-}
-
-/// How long ago a notice reached this device, in the words a person reads.
-fn ago(seconds: Int) -> Text {
-    let minutes = seconds / 60
-    let hours = seconds / 3600
-    let days = seconds / 86400
-    if seconds < 60 {
-        std.say("Just now")
-    } else if seconds < 3600 {
-        if minutes == 1 { std.say("1 minute ago") } else { std.say("{minutes} minutes ago") }
-    } else if seconds < 86400 {
-        if hours == 1 { std.say("1 hour ago") } else { std.say("{hours} hours ago") }
-    } else if seconds < 172800 {
-        std.say("Yesterday")
-    } else if days == 1 { std.say("1 day ago") } else { std.say("{days} days ago") }
 }
 
 /// One change: what it was, who made it, where it landed, and which of the person's devices

@@ -951,12 +951,6 @@ d-hrcqmsg3 = Wartende Nachricht
     .w-take-back = Zurücknehmen
     .w-try-again = Erneut versuchen
 
-d-tkbrn5ah = Vor gesagt
-    .w-just-now = gerade eben
-    .w-min-ago = vor { $value } Min.
-    .w-h-ago = vor { $value } Std.
-    .w-d-ago = vor { $value } Tagen
-
 d-5kggz5hr = Geprüft
     .doc = Was ein Gerät, das jetzt hier ist, zuletzt über das Abrufen des Kontos `a` gesagt hat.
     .noun = { $count ->

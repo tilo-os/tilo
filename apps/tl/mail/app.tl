@@ -1909,7 +1909,7 @@ view account_notice(a: Account) {
         }
     } else if let checked = checked_by(a) {
         if checked.device != this_device() {
-            let when = said_ago(checked.seconds)
+            let when = std.ago(checked.seconds)
             stack(padding: .group, gap: .tight) {
                 ui.Text("Checked by {checked.label} {when}", role: .caption, secondary: true)
             }
@@ -1992,15 +1992,6 @@ fn this_device() -> Text {
 /// name it here.
 fn device_label(key: Text) -> Text {
     device.devices.devices.find(d -> d.id == key)?.label ?? key.slice(0, 8)
-}
-
-/// How long ago a check was, in words a person reads.
-fn said_ago(seconds: Int) -> Text {
-    if seconds < 60 {
-        "just now"
-    } else if seconds < 3600 {
-        "{seconds / 60} min ago"
-    } else if seconds < 86400 { "{seconds / 3600} h ago" } else { "{seconds / 86400} d ago" }
 }
 
 /// The mail window: every account's mail. The unified inbox is every account's inbox in one

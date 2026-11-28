@@ -42,7 +42,7 @@ view vpn_pane(page: State<Text>, chosen: State<Text>, s: Settings) {
                         )
                         ui.Property("Sent", "{rate_words(p.sent_rate)} · {bytes_words(p.sent)}")
                         if let seconds = p.handshake {
-                            ui.Property("Last handshake", "{ago_words(seconds)}")
+                            ui.Property("Last handshake", std.ago(seconds))
                         }
                         if p.tor {
                             ui.Property("Tor", "Routed over Tor")
@@ -545,15 +545,6 @@ fn bytes_words(bytes: Int) -> Text {
     } else {
         "{tenths_of(bytes.to_float(), 1000000000.0)} GB"
     }
-}
-
-/// How long ago a count of seconds names: `34 s ago`, `3 min ago`, `2 hr ago`.
-fn ago_words(seconds: Int) -> Text {
-    if seconds < 60 {
-        "{seconds} s ago"
-    } else if seconds < 3600 {
-        "{seconds / 60} min ago"
-    } else if seconds < 86400 { "{seconds / 3600} hr ago" } else { "{seconds / 86400} days ago" }
 }
 
 /// The VPNs in one word for the network page's row.

@@ -11,6 +11,7 @@ mod clock;
 mod currency;
 mod dates;
 mod region;
+mod relative;
 mod shown;
 mod stored;
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub use dates::{
     weekday_name, weekday_short,
 };
 pub use region::{DateStyle, FirstDayOfWeek, NumberStyle, RegionFormats};
+pub use relative::{Ago, ago, ago_bucket, ago_source};
 pub use shown::{day_of, duration_of, sentence, shown};
 pub use stored::{
     clock_from_text, clock_text, compact_date_from_text, compact_date_text,

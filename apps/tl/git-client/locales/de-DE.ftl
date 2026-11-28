@@ -1042,12 +1042,6 @@ d-fw76d6i7 = Verfolgung
     .w-ahead-behind = { $ahead } voraus, { $behind } zurück gegenüber { $up }
     .w-no-upstream-branch = Kein Upstream-Zweig
 
-d-khr57jl2 = Vor gesagt
-    .w-just-now = gerade eben
-    .w-min-ago = vor { $value } Min.
-    .w-h-ago = vor { $value } Std.
-    .w-d-ago = vor { $value } T.
-
 d-lre4z2mt = Festschreiben
 
 d-qmat4wnw = Anlegen

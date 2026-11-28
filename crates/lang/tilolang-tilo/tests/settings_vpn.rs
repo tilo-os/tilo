@@ -293,7 +293,7 @@ fn the_activity_view_shows_traffic_and_the_last_handshake() {
         "Sent",
         "1.2 kB/s · 2.5 MB",
         "Last handshake",
-        "34 s ago",
+        "just now",
     ] {
         assert!(
             shown.iter().any(|text| text == words),

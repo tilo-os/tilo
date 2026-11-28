@@ -846,6 +846,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::ref_id" = "i -> i"
 "IMPORTS::ref_is" = "ii -> i"
 "IMPORTS::ref_lit" = "iii -> i"
+"IMPORTS::relative_ago" = "l -> i"
 "IMPORTS::res_add_f" = "iif -> "
 "IMPORTS::res_add_i" = "iil -> "
 "IMPORTS::res_get_f" = "ii -> f"

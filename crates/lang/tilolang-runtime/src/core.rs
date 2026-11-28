@@ -58,8 +58,8 @@ use Imp::{
     PdfText, PersonNamed, Phrase, Presence, Print, PrintRows, ProposalNote, Query, QueueBlock,
     RandomChoice, RandomFloat, RandomId, RandomInt, RandomShuffle, Ranked, Reach, ReadText,
     ReadWith, RecNew, RecOwn, RecSetF, RecSetH, RecSetI, RecordAt, RefEq, RefId, RefIs, RefLit,
-    ResAddF, ResAddI, ResGetF, ResGetH, ResGetI, ResSetF, ResSetH, ResSetI, ResTextSet,
-    ResourceRef, RichAppended, RichCellWritten, RichEmbed, RichEmpty, RichFromDocument,
+    RelativeAgo, ResAddF, ResAddI, ResGetF, ResGetH, ResGetI, ResSetF, ResSetH, ResSetI,
+    ResTextSet, ResourceRef, RichAppended, RichCellWritten, RichEmbed, RichEmpty, RichFromDocument,
     RichFromHtml, RichFromMarkdown, RichMarkdown, RichMarked, RichNew, RichPart, RichRelinked,
     RichReplaced, RichStyleCopied, RichStyleLook, RichStyleNames, RichStyleRemoved, RichStyleSet,
     RichTableEdited, RichTime, RowKey, RowOpen, RunChanges, SeenBy, SetAdd, SetRemove, Sha256,
@@ -812,7 +812,9 @@ impl Core {
             | FloatToStr | StrCmp | StrFind | StrSlice | StrReplace | StrUrlEncode
             | StrUrlDecode | StrTrim | StrLower | StrUpper | StrStartsWith | StrEndsWith
             | StrContains | StrSplit | StrJoin | StrMatches | StrMisspelled | StrSuggestions
-            | SpellLanguages | DurationText | Sha256 | Blake3 => self.text_import(imp, mem, a),
+            | SpellLanguages | DurationText | RelativeAgo | Sha256 | Blake3 => {
+                self.text_import(imp, mem, a)
+            }
             IntMin | IntMax | IntClamp | IntAbs | FloatMin | FloatMax | FloatClamp | FloatAbs
             | FloatRound | FloatRoundTo | FloatFloor | FloatFloorTo | FloatCeil | FloatCeilTo
             | FloatSqrt | FloatCbrt | FloatPow | FloatExp | FloatLn | FloatLog10 | FloatLog2

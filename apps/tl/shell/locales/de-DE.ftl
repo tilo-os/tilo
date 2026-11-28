@@ -1224,12 +1224,6 @@ d-lpwr6szi = Ungelesen-Zeile
     .w-1-unread = 1 ungelesen
     .w-unread = { $waiting } ungelesen
 
-d-k5yod4ck = Vor gesagt
-    .w-just-now = gerade eben
-    .w-min-ago = vor { $value } Min.
-    .w-h-ago = vor { $value } Std.
-    .w-d-ago = vor { $value } T.
-
 d-76ufqa7r = Bildschirmanzeige-Name
     .w-volume = Lautstärke
     .w-brightness = Helligkeit

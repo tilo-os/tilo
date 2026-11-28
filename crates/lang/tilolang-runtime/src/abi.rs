@@ -34,6 +34,7 @@ imports! {
     (StrToFloat, "str_to_float", "i", "i"),
     (FloatToStr, "float_to_str", "f", "i"),
     (DurationText, "duration_text", "l", "i"),
+    (RelativeAgo, "relative_ago", "l", "i"),
     (StrCmp, "str_cmp", "ii", "i"),
     (StrFind, "str_find", "ii", "i"),
     (StrSlice, "str_slice", "ill", "i"),

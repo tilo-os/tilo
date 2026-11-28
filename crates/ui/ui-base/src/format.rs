@@ -856,34 +856,7 @@ const YEAR: i64 = 365 * DAY;
 /// ```
 #[must_use]
 pub fn relative(secs_ago: i64) -> String {
-    let (key, count) = if secs_ago < 45 {
-        return widget_format("relative-ago-just-now", &[]);
-    } else if secs_ago < 90 {
-        ("relative-ago-minutes", 1)
-    } else if secs_ago < HOUR {
-        ("relative-ago-minutes", secs_ago / MINUTE)
-    } else if secs_ago < 90 * MINUTE {
-        ("relative-ago-hours", 1)
-    } else if secs_ago < DAY {
-        ("relative-ago-hours", secs_ago / HOUR)
-    } else if secs_ago < 2 * DAY {
-        return widget_format("relative-ago-yesterday", &[]);
-    } else if secs_ago < WEEK {
-        ("relative-ago-days", secs_ago / DAY)
-    } else if secs_ago < 2 * WEEK {
-        ("relative-ago-weeks", 1)
-    } else if secs_ago < MONTH {
-        ("relative-ago-weeks", secs_ago / WEEK)
-    } else if secs_ago < 2 * MONTH {
-        ("relative-ago-months", 1)
-    } else if secs_ago < YEAR {
-        ("relative-ago-months", secs_ago / MONTH)
-    } else if secs_ago < 2 * YEAR {
-        ("relative-ago-years", 1)
-    } else {
-        ("relative-ago-years", secs_ago / YEAR)
-    };
-    widget_format(key, &[("count", count.into())])
+    tilo_formats::ago(secs_ago, words())
 }
 
 /// The **relative** style ahead: a future interval (in seconds) as a coarse

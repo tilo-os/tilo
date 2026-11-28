@@ -105,6 +105,11 @@ impl Checker<'_> {
                     if name.name == "sha256" || name.name == "blake3" {
                         return self.builtin_digest(&name.name, args, span);
                     }
+                    // `std.ago(seconds)`: how long ago, in the words a person reads
+                    // (`3 min ago`, `yesterday`), in their language.
+                    if name.name == "ago" {
+                        return self.builtin_ago(args, span);
+                    }
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == RANDOM)
                     && self.lookup(RANDOM).is_none()
@@ -3006,6 +3011,25 @@ impl Checker<'_> {
         }
         let text = self.expr_as(&args[0].value, &Ty::Text);
         Ex::host(imp, vec![text], Ty::Text)
+    }
+
+    /// `std.ago(seconds)`: how long ago a count of seconds was, in the words a person reads
+    /// (`just now`, `3 min ago`, `yesterday`), in their language. No effect: it reads no clock,
+    /// since the caller already counted the seconds.
+    fn builtin_ago(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        if args.len() != 1 || args.first().is_some_and(|a| a.name.is_some()) {
+            self.err(
+                "E022",
+                span,
+                "`std.ago` takes a count of seconds: `std.ago(n.age_seconds)`",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        }
+        let seconds = self.expr_as(&args[0].value, &Ty::Int);
+        Ex::host(Imp::RelativeAgo, vec![seconds], Ty::Text)
     }
 
     /// A method that stands on a type instead of a value: `Date.parse` and `Time.parse` (the day or

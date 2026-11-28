@@ -2890,12 +2890,6 @@ d-ze32dmpz = Kontostatus
     .w-checking-it-now = Wird gerade abgerufen…
     .w-checked-by = Geprüft von { $label }, { $when }
 
-d-fitxnaxo = Vor gesagt
-    .w-just-now = gerade eben
-    .w-min-ago = vor { $value } Min.
-    .w-h-ago = vor { $value } Std.
-    .w-d-ago = vor { $value } Tagen
-
 d-4dz3r5ir = Geschwindigkeitswörter
     .w-b-s = { $to_int } B/s
     .w-kb-s = { $tenths_of } kB/s
@@ -2907,12 +2901,6 @@ d-brqrqv6t = Byte-Wörter
     .w-kb = { $tenths_of } kB
     .w-mb = { $tenths_of } MB
     .w-gb = { $tenths_of } GB
-
-d-cpiulmpf = Zeitangaben
-    .w-s-ago = { $seconds } s zuvor
-    .w-min-ago = { $value } min zuvor
-    .w-hr-ago = { $value } Std. zuvor
-    .w-days-ago = { $value } Tage zuvor
 
 d-zsgf3wtd = Personenname
     .w-you = Du

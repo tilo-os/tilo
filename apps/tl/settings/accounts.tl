@@ -932,7 +932,7 @@ fn account_check_word(a: accounts.AccountView, now: Int) -> Text {
         if let row = newest_live_check(a) {
             let seconds = (now - row.checked_ms) / 1000
             let label = checked_device_label(row.device)
-            let when = said_ago(seconds)
+            let when = std.ago(seconds)
             return "Checked by {label} {when}"
         }
     }
@@ -966,13 +966,4 @@ fn device_online(key: Text) -> Bool {
 /// name it here.
 fn checked_device_label(key: Text) -> Text {
     device.devices.devices.find(d -> d.id == key)?.label ?? key.slice(0, 8)
-}
-
-/// How long ago a check was, in words a person reads.
-fn said_ago(seconds: Int) -> Text {
-    if seconds < 60 {
-        "just now"
-    } else if seconds < 3600 {
-        "{seconds / 60} min ago"
-    } else if seconds < 86400 { "{seconds / 3600} h ago" } else { "{seconds / 86400} d ago" }
 }

@@ -1079,8 +1079,8 @@ fn what_this_device_did_reads_the_sessions_own_notices() {
     );
     assert_eq!(
         notice.props.get("meta"),
-        Some(&Value::text("2 minutes ago")),
-        "the notice says how long ago it reached this device"
+        Some(&Value::text("2 min ago")),
+        "the notice says how long ago it reached this device, in the toolkit's words"
     );
     assert!(
         !words.iter().any(|text| text == "New message"),

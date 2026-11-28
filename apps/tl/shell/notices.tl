@@ -181,7 +181,7 @@ view notice_row(n: device.Notice) {
         secondary: n.body,
         meta: n.from,
         selected: not n.seen,
-        value: said_ago(n.age_seconds),
+        value: std.ago(n.age_seconds),
     ) {
         trailing: {
             if n.kind == "error" {
@@ -383,13 +383,4 @@ view reply_row(n: device.Notice) {
 /// What a list of notices was sent by, each once, in the order the notices came.
 fn groups_of(notices: List<device.Notice>) -> List<Text> {
     return notices.map(n -> n.from).group(g -> g).map(p -> p.key)
-}
-
-/// How long ago a notice arrived, in words: a person reads a moment or a while, not a clock.
-fn said_ago(seconds: Int) -> Text {
-    if seconds < 60 {
-        "Just now"
-    } else if seconds < 3600 {
-        "{seconds / 60} min ago"
-    } else if seconds < 86400 { "{seconds / 3600} h ago" } else { "{seconds / 86400} d ago" }
 }

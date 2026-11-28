@@ -44,6 +44,9 @@ imports! {
     StrToFloat = "str_to_float" ([H] -> [H]);
     FloatToStr = "float_to_str" ([F64] -> [H]);
     DurationText = "duration_text" ([I64] -> [H]);
+    // How long ago a count of seconds was, in the person's words (`3 min ago`): the toolkit's
+    // own buckets, read through the catalogue a host holds.
+    RelativeAgo = "relative_ago" ([I64] -> [H]);
     StrCmp = "str_cmp" ([H, H] -> [I32]);
     StrFind = "str_find" ([H, H] -> [H]);
     StrSlice = "str_slice" ([H, I64, I64] -> [H]);
