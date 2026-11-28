@@ -59,6 +59,64 @@ founds none.
 `$TILO_WORKSPACES_STATE/server.toml`), which the deployment writes when it fixes
 the endpoint's address, a published packet relay or a host name.
 
+### A deployment's own server configuration
+
+A deployment that publishes the server under names of its own (tilo.sh does) writes
+the whole configuration itself and mounts it read-only where `TILO_SERVER_CONFIG`
+points; the entrypoint then writes nothing, and of the settings above reads only
+`TILO_WORKSPACES_STATE`, `TILO_WORKSPACES_ROOT_FILE`, `TILO_WORKSPACES_RESEND_KEY_FILE`,
+`TILO_WORKSPACES_RESEND_URL` and `TILO_WORKSPACES_LOCAL`. The rest is the file's:
+
+```toml
+# The device's own endpoint, at a fixed port the deployment publishes over UDP.
+iroh_listen = "0.0.0.0:7704"
+# The packet relay the server runs, and the URL pages and devices dial it at
+# when an ingress in front of it ends TLS.
+packet_relay = "0.0.0.0:8443"
+packet_relay_url = "https://live.example.org"
+# The site whose pages call the server and whose links it mints.
+web_entry = "https://example.org/"
+# Its own web UI and WebTransport: HTTPS on TCP and HTTP/3 on UDP, one port,
+# published as it is here. Pages reach it at https://<host>:<that port>.
+web_listen = "0.0.0.0:4443"
+# The machine is a cloud provider's, which every member is told.
+rented = true
+
+# A certificate browsers trust for the name pages reach the listener by, read
+# again whenever the files change. Without this table the server serves one its
+# person's local CA issues, which no browser elsewhere trusts.
+[web_tls.files]
+chain = "/run/certs/link.example.org.crt"
+key = "/run/certs/link.example.org.key"
+host = "link.example.org"
+
+# The workspace the server founds on its first start and keeps from then on:
+# listed, and joined by invitation, with its wait list's settings.
+[[kept]]
+id = "00000000-0000-4000-8000-000000000000"
+name = "Lounge"
+entry = "invite"
+default_role = "editor"
+description = "What the public directory says the workspace is"
+wait_list_max = 500
+contact = "hello@example.org"
+mail_from = "Example <hello@example.org>"
+```
+
+Beside the file, the deployment sets `TILO_SERVER_ALLOWED_ORIGINS` (further sites
+whose pages call the server, comma-separated) and `TILO_SECRETS_DIR` (on the state
+volume, when the root filesystem is read-only). The daemon keeps its sockets in
+`XDG_RUNTIME_DIR`, which must be a directory of the image's user alone; a container
+whose `/tmp` belongs to another user (Kubernetes' `emptyDir` does) points it at the
+state directory. The members of a kept workspace, its owner among them, are admitted
+by the workspace's own actions, run in the container as the server's device:
+
+```
+kubectl exec POD -- env TILO_IDENTITY_ROOT=$STATE/identity XDG_STATE_HOME=$STATE/state \
+  HOME=$STATE TILO_RUNTIME_PROFILE=$STATE XDG_RUNTIME_DIR=$STATE \
+  tilo -w WORKSPACE do workspace/members#admit person=KEY role=owner
+```
+
 `TILO_TICKET` is what an empty volume joins with instead: the ticket `tilo device
 add` prints, left on the volume once and spent at the daemon's first start. A
 volume that already holds its identity ignores it. A volume given its owner's root

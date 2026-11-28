@@ -294,13 +294,19 @@ and the API server built from that one commit, published as `dev-<commit>` once 
 `onboarding` and `tilo-sh-admits-a-page` pass against the same build), writes the three digests
 into every pin of them in the tilo/infra checkout, and starts production's pods on this machine
 before pushing (`tools/release/tilo_sh_preflight.py`): the pins tilo/infra has committed on a
-scratch volume, then the release on that same volume, as Argo's rollout replaces them, with
-rootless podman and no network. The preflight refuses a manifest that sets a `TILO_*` variable
-no file of its image mentions (a setting the build renamed or dropped), a pod that does not
-answer its readiness, a web entry whose `TILO_WEB_HOME_HOST_INFO` is not in the form the new
-server prints, and a Lounge whose device key or workspace changed across the upgrade. With
-`--state DIR`, a read-only copy of the live relay's volume, the release starts on that instead,
-and the host the web entry names must be the one the state holds.
+scratch volume, then the release on that same volume, as Argo's rollout replaces them, and
+the release once more, as a restart starts it, with rootless podman and no network. The
+Lounge's server is asked for `/mode` over HTTPS where its server configuration
+(`TILO_SERVER_CONFIG`) listens, against a certificate made for the name its `web_tls` gives.
+The preflight refuses a manifest that sets a `TILO_*` variable no file of its image mentions (a
+setting the build renamed or dropped), a pod that does not answer its readiness, a web entry or
+API server whose host line is not in the form the new server prints, a web entry whose
+`TILO_WEB_HOME_ENTRY` names a workspace the server does not list, and a server that is another
+one after its restart (its endpoint id, person and workspaces, read from the `web-host.json` and
+workspace records it wrote). A release whose server keeps its state where the live one did must
+keep that identity; one that starts afresh in a directory of its own must leave every file of the
+live one's as it was. With `--state DIR`, a read-only copy of the live relay's volume, the release
+starts on that instead, and a release on the live state must be the host the web entry names.
 
 Then it makes one commit on tilo/infra's main with the pins and whatever else the checkout
 changes for this release (a setting the new build reads under another name goes in the same
