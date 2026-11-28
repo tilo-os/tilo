@@ -2,7 +2,7 @@ app so.tilo.video-editor "Video Editor" (
     icon: .film,
     category: .multimedia,
     tagline: "Cuts video and sound into a film",
-    keywords: ["video editor", "video", "film", "timeline", "cut", "trim", "split", "transition", "title", "export", "videobearbeitung", "video schneiden", "film", "zeitleiste", "schnitt", "exportieren"],
+    keywords: ["video editor", "video", "film", "timeline", "cut", "trim", "split", "transition", "title", "export", "videobearbeitung", "video schneiden", "film", "zeitleiste", "schnitt", "exportieren", "kdenlive", "imovie", "pitivi", "clipchamp", "edit video", "videoschnitt", "filmschnitt", "schneiden", "film bearbeiten", "video bearbeiten", "videos schneiden", "rendern", "zusammenschneiden"],
     document: editor.projects,
 )
 

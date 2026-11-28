@@ -2,7 +2,7 @@ app so.tilo.monitor "System Monitor" (
     icon: .activity,
     category: .system,
     tagline: "This computer's processes, and what it uses",
-    keywords: ["monitor", "system monitor", "activity", "processes", "cpu", "memory", "task manager", "ressourcen", "prozesse"],
+    keywords: ["monitor", "system monitor", "activity", "processes", "cpu", "memory", "task manager", "ressourcen", "prozesse", "ram", "htop", "top", "taskmgr", "ksysguard", "load", "usage", "task-manager", "prozessor", "arbeitsspeicher", "leistung", "auslastung", "aktivitätsanzeige", "aktivitaetsanzeige", "systemmonitor"],
     splash_budget: 250,
 )
 

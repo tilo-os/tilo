@@ -22,7 +22,11 @@
     "api",
     "client",
     "debug",
-    "test"
+    "test",
+    "rest-client",
+    "schnittstelle",
+    "anfragen",
+    "api testen"
   ],
   "resource_types": [
     [

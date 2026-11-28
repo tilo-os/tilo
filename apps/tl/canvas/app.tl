@@ -2,7 +2,7 @@ app so.tilo.canvas "Canvas" (
     icon: .image,
     category: .graphics,
     tagline: "Draw and paint that stays editable",
-    keywords: ["draw", "drawing", "paint", "sketch", "whiteboard", "art", "illustration", "canvas", "vector", "watercolour", "oil", "zeichnen", "malen", "skizze", "zeichenbrett", "leinwand", "tafel"],
+    keywords: ["draw", "drawing", "paint", "sketch", "whiteboard", "art", "illustration", "canvas", "vector", "watercolour", "oil", "zeichnen", "malen", "skizze", "zeichenbrett", "leinwand", "tafel", "ms paint", "mspaint", "freeform"],
     document: library.artworks,
 )
 

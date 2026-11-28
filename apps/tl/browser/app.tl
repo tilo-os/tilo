@@ -3,7 +3,7 @@ app so.tilo.browser "Browser" (
     category: .network,
     tagline: "Web browser with ad blocking and Chrome extensions",
     engine: "tilo-runtime/2026.10.23-chromium",
-    keywords: ["web", "internet", "surf", "website", "url", "www", "web browser", "chrome", "safari", "edge", "firefox", "browser", "browsen", "webseite", "internetseite"],
+    keywords: ["web", "internet", "surf", "website", "url", "www", "web browser", "chrome", "safari", "edge", "firefox", "browser", "browsen", "webseite", "internetseite", "webbrowser", "netz", "surfen"],
     schemes: ["http", "https", "web+search"],
 )
 

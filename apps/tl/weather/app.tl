@@ -2,7 +2,7 @@ app so.tilo.weather "Weather" (
     icon: .cloud_sun,
     category: .utility,
     tagline: "Forecasts for the places you follow",
-    keywords: ["weather", "forecast", "temperature", "rain", "wind", "snow", "wetter", "vorhersage", "temperatur", "regen", "schnee"],
+    keywords: ["weather", "forecast", "temperature", "rain", "wind", "snow", "wetter", "vorhersage", "temperatur", "regen", "schnee", "climate", "radar", "sun", "humidity", "meteo", "storm", "uv", "gnome weather", "weather app", "klima", "sonne", "wetterbericht", "regenradar", "unwetter"],
     splash_budget: 250,
     web: ["api.open-meteo.com", "geocoding-api.open-meteo.com", "air-quality-api.open-meteo.com"],
 )

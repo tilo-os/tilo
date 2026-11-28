@@ -2,7 +2,7 @@ app so.tilo.music "Music" (
     icon: .music,
     category: .multimedia,
     tagline: "The music on your devices, and the catalogues that have more",
-    keywords: ["music", "musik", "song", "songs", "titel", "track", "tracks", "album", "alben", "artist", "artists", "künstler", "kuenstler", "playlist", "playlists", "wiedergabe", "player", "audio", "listen", "hören", "hoeren", "spotify", "youtube music", "lyrics", "songtext", "liedtext"],
+    keywords: ["music", "musik", "song", "songs", "titel", "track", "tracks", "album", "alben", "artist", "artists", "künstler", "kuenstler", "playlist", "playlists", "wiedergabe", "player", "audio", "listen", "hören", "hoeren", "spotify", "youtube music", "lyrics", "songtext", "liedtext", "mp3", "itunes", "apple music", "rhythmbox", "elisa", "groove music", "music player", "musikplayer", "musikwiedergabe", "wiedergabeliste", "musikspieler", "lieblingslieder", "lieder"],
     schemes: "music",
 )
 

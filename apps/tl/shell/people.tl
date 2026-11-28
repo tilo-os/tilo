@@ -1,4 +1,5 @@
 use tilo.workspace as workspace
+use so.tilo.history as history
 
 /// Who is here, and their cards. A person's presence on the bar is their face in the group that
 /// opens the roster, where each person's card is; an agent's presence joins the same roster, and
@@ -352,6 +353,15 @@ view person_listed(p: device.Person, board: device.People, group: Text, mirror: 
     ui.ListItem(value: p.key, group: if group != "" { group }) {
         person_row(p, board, mirror)
         menu: {
+            if not recent_of(p).is_empty() {
+                ui.MenuItem("Their changes", icon: .history) {
+                    on choose: session.activity(
+                        workspace: front_workspace(),
+                        view: "explore",
+                        author: .some(p.name),
+                    )
+                }
+            }
             if not p.agent {
                 ui.MenuItem("Wave at {label}", icon: .hand) {
                     on choose: device.wave(device.people, person: p.key)
@@ -450,6 +460,23 @@ view person_row(p: device.Person, board: device.People, mirror: Float) {
         }
         trailing: {
             row(gap: .tight, align: .center) {
+                // The call they are in is one somebody here may join, beside the other things a
+                // row offers without opening it.
+                if p.call != "" and p.call_channel != "" {
+                    ui.Button(
+                        "Join",
+                        icon: .phone,
+                        size: .small,
+                        role: .plain,
+                        description: std.say("Join {name} in {p.call}"),
+                    ) {
+                        on press: device.join_call(
+                            device.people,
+                            person: p.key,
+                            channel: p.call_channel,
+                        )
+                    }
+                }
                 // Follow and Wave stand on the row itself, for any row, software included: an
                 // agent that has published no view yet is followed as it arrives.
                 if not p.agent {
@@ -474,9 +501,15 @@ view person_row(p: device.Person, board: device.People, mirror: Float) {
         }
         below: {
             // Their screen, or the line that says why it is not shown, is part of their row: it
-            // starts in the name's column and moves, hovers and is read with the row.
-            if not p.agent and mirror > 0.0 {
-                screen_under(p, mirror, followed)
+            // starts in the name's column and moves, hovers and is read with the row. Under it,
+            // what they changed here lately, as quiet lines of their row: what the workspace's
+            // history names them in, so a row says what someone is working on beyond the window
+            // they are looking at.
+            stack(gap: .none) {
+                if not p.agent and mirror > 0.0 {
+                    screen_under(p, mirror, followed)
+                }
+                recent_under(p)
             }
         }
         on activate: device.show_person(device.people, person: p.key)
@@ -487,6 +520,41 @@ view person_row(p: device.Person, board: device.People, mirror: Float) {
 /// screen's usual shape, inside the row's margins.
 fn mirror_height(wide: Float) -> Float {
     (wide - 32.0) / 1.6
+}
+
+/// What `p` changed in this workspace lately, newest first, as the workspace's history names
+/// them: at most three, so a row says what someone is on and never becomes a log. The history is
+/// the session's reading of every change ([`recent_under`]); nothing here copies it.
+fn recent_of(p: device.Person) -> List<history.Entry> {
+    if p.name == "" {
+        return []
+    }
+    if let f = history.history.feed {
+        return f.entries.filter(e -> e.author.name == p.name).take(3)
+    }
+    return []
+}
+
+/// When `at_ms` was, as a time a view shows: the epoch plus its whole seconds.
+fn moment(at_ms: Int) -> Time {
+    Time("1970-01-01T00:00:00Z") + Duration(at_ms / 1000)
+}
+
+/// The last things a person changed, under their row as quiet lines with when: what they are
+/// working on beyond the window they are in. A person the history names no change of shows none.
+view recent_under(p: device.Person) {
+    let recent = recent_of(p)
+    if not recent.is_empty() {
+        stack(gap: .none) {
+            for e in recent {
+                row(gap: .related, align: .center) {
+                    ui.Text(e.summary, role: .caption, secondary: true, lines: 1, truncate)
+                    spacer
+                    ui.Time(moment(e.at_ms), role: .caption, past: true, secondary: true)
+                }
+            }
+        }
+    }
 }
 
 /// A person's screen under their row: a picture of where they are, their windows where they stand

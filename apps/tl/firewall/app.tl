@@ -2,7 +2,7 @@ app so.tilo.firewall "Firewall" (
     icon: .shield,
     category: .system,
     tagline: "The firewalld zones and rules this computer enforces, shared with the workspace",
-    keywords: ["firewall", "firewalld", "network", "rules", "security", "ports", "zones", "nftables", "ufw", "gufw", "protection", "filter", "block", "sicherheit", "netzwerk", "brandmauer", "schutz"],
+    keywords: ["firewall", "firewalld", "network", "rules", "security", "ports", "zones", "nftables", "ufw", "gufw", "protection", "filter", "block", "sicherheit", "netzwerk", "brandmauer", "schutz", "windows firewall", "windows defender firewall", "netzwerksicherheit", "ports blockieren"],
     splash_budget: 250,
 )
 

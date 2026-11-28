@@ -2,7 +2,7 @@ app so.tilo.pdf-viewer "PDF Viewer" (
     icon: .file,
     category: .office,
     tagline: "Read, mark up and sign PDFs",
-    keywords: ["pdf", "reader", "document", "annotate", "highlight", "sign", "form", "dokument", "lesen", "kommentieren", "markieren", "unterschreiben", "formular", "pdf-betrachter"],
+    keywords: ["pdf", "reader", "document", "annotate", "highlight", "sign", "form", "dokument", "lesen", "kommentieren", "markieren", "unterschreiben", "formular", "pdf-betrachter", "document viewer", "read pdf", "preview", "evince", "okular", "pdf-leser", "pdf-datei", "dokumentbetrachter", "anzeigen", "pdf öffnen", "pdf oeffnen"],
     document: library.documents,
 )
 

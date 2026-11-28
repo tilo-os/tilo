@@ -485,8 +485,12 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, resizable: Bool) {
             leads: leads,
             square_leading: not leads,
             square_trailing: trailing,
+            control: s.control,
             fill,
         ) {
+            // The control the person pressed for it: the window comes out of the dock icon or
+            // the search row it was asked for from, on the shell's own clock, and goes back into
+            // it when it closes. Empty for a window a shortcut or an agent asked for.
             // The narrowest a drag may leave it is the row's own floor, in the columns it draws
             // with: `44rem` where one rem is the text size the theme sets, never a guess at it.
             // A window edge carried and let go: one arranging action sets the share of its row it

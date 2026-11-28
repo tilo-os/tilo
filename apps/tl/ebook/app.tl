@@ -2,7 +2,7 @@ app so.tilo.ebook "Books" (
     icon: .file_text,
     category: .office,
     tagline: "Reads EPUB books, keeping your place",
-    keywords: ["book", "books", "ebook", "ebooks", "epub", "read", "reading", "reader", "novel", "library", "highlights", "annotations", "buch", "buecher", "bücher", "lesen", "roman", "bibliothek"],
+    keywords: ["book", "books", "ebook", "ebooks", "epub", "read", "reading", "reader", "novel", "library", "highlights", "annotations", "buch", "buecher", "bücher", "lesen", "roman", "bibliothek", "mobi", "apple books", "ibooks", "lesegerät", "lesegeraet", "e-reader", "leser"],
     web: ["gutendex.com", "www.gutenberg.org", "gutenberg.org"],
 )
 

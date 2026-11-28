@@ -2329,6 +2329,7 @@ d-vb456dpi = Liste
 
 d-djpxekrm = Person in der Liste
     .w-someone = Jemand
+    .w-their-changes = Ihre Änderungen
     .w-wave-at = { $label } zuwinken
     .w-stop-following = { $label } nicht mehr folgen
     .w-follow = { $label } folgen
@@ -2336,6 +2337,8 @@ d-djpxekrm = Person in der Liste
 d-vyjuo52r = Zeile einer Person
     .w-someone = Jemand
     .w-joined = Beigetreten um { $joined }
+    .w-join = Beitreten
+    .w-join-in = { $name } in { $call } beitreten
     .w-go-where-works = Dorthin gehen, wo { $name } arbeitet
     .w-go-there = Dorthin
 
@@ -2692,3 +2695,5 @@ d-yt2eannm = Was die Wahl bedeutet
     .w-your-face-never-which-window-or = Dein Gesicht, nie welches Fenster oder dein Zeiger
     .w-you-don-t-appear-and-you = Du erscheinst nicht, und du siehst die Zeiger anderer nicht
     .w-your-face-the-window-you-re = Dein Gesicht, das Fenster, in dem du bist, und dein Zeiger
+
+d-hwde6vlc = Zuletzt geändert

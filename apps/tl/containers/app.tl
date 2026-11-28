@@ -2,7 +2,7 @@ app so.tilo.containers "Containers" (
     icon: .box,
     category: .development,
     tagline: "Linux containers, images, volumes and distroboxes on this computer",
-    keywords: ["containers", "podman", "docker", "oci", "images", "compose", "virtualization", "volumes", "distrobox", "container", "virtualisierung"],
+    keywords: ["containers", "podman", "docker", "oci", "images", "compose", "virtualization", "volumes", "distrobox", "container", "virtualisierung", "abbilder"],
     splash_budget: 250,
 )
 

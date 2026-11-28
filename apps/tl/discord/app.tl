@@ -2,7 +2,7 @@ app so.tilo.discord.preview "Discord" (
     icon: .discord,
     category: .network,
     tagline: "Discord servers in the workspace's conversations",
-    keywords: ["discord", "chat", "server", "channels"],
+    keywords: ["discord", "chat", "server", "channels", "voice chat", "communities", "community servers", "sprachchat", "gemeinschaften", "community-server"],
 )
 
 use tilo.workspace as workspace

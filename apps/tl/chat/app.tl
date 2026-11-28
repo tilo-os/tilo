@@ -2,7 +2,7 @@ app so.tilo.chat "Chat" (
     icon: .message_circle,
     category: .network,
     tagline: "Workspaces for messages, calls and shared work",
-    keywords: ["messenger", "instant messaging", "conversation", "assistant", "personal assistant", "my agent", "main chat", "sub-agents", "supervision"],
+    keywords: ["messenger", "instant messaging", "conversation", "assistant", "personal assistant", "my agent", "main chat", "sub-agents", "supervision", "ai", "llm", "bot", "ai assistant", "copilot", "search the web", "look up online", "read a web page", "assistent", "ki", "künstliche intelligenz", "kuenstliche intelligenz", "helfer", "websuche", "internetsuche", "seite abrufen", "unterhaltung", "plaudern", "gespräch", "gespraech", "kommunikation", "nachrichtendienst"],
     previously: so.tilo.lang.chat,
     splash_budget: 250,
 )
@@ -29,6 +29,11 @@ type Conversations {
     /// Why the last try at making the workspace's assistant made none, in a sentence for the
     /// person: empty once one is made.
     assistant_trouble: Text = ""
+    /// The voice channel a window was asked to join from outside Chat (the shell's roster, a
+    /// script), by the channel's id: the next window of Chat to run joins its call and takes the
+    /// ask back. Joining is the system's call step, which only a window takes, so the ask waits
+    /// here for one rather than being acted on where it was made.
+    join_ask: Text = ""
 }
 
 root conversations: Conversations
@@ -448,6 +453,53 @@ action new_voice_channel(
 ) -> VoiceChannel (icon: .volume_2, label: "New voice channel") {
     let made = VoiceChannel(name: name)
     if let c = category { c.channels.insert(made) } else { all.channels.insert(made) }
+}
+
+/// Asks a window of Chat to join the call held on the voice channel `channel`, by the id
+/// presence names: what the shell's roster, a script or the palette runs to bring this device
+/// into the call a person is in. The ask waits on the conversations ([`Conversations.join_ask`])
+/// and Chat's next window joins it, since a call is joined by a window's own step.
+action join_voice_channel(all: Conversations, channel: Text) -> VoiceChannel (
+    icon: .phone,
+    label: "Join the call",
+) {
+    require channel.trim() != "" "Say which call to join"
+    let key = channel.trim()
+    if let found = voice_named(all, key) {
+        all.join_ask = key
+        found
+    } else { VoiceChannel(name: key) }
+}
+
+/// Takes back the join a window answered ([`Conversations.join_ask`]): the call it joined needs
+/// no second window to join it again.
+action call_joined(all: Conversations) {
+    all.join_ask = ""
+}
+
+/// The voice channel `key` names, in the sidebar or under a category; `.none` for one this
+/// workspace has not. `key` is the id presence names a call by: the record's own item, which is
+/// the end of the id a view reads it by.
+fn voice_named(all: Conversations, key: Text) -> Option<VoiceChannel> {
+    all.channels
+        .flat_map(
+            x -> match x {
+                v: VoiceChannel => if v.id() == key or v.id().ends_with("/{key}") {
+                    [v]
+                } else { [] },
+                c: Category => c.channels.flat_map(
+                    y -> match y {
+                        v: VoiceChannel => if v.id() == key or v.id().ends_with("/{key}") {
+                            [v]
+                        } else { [] },
+                        ch: TextChannel => [],
+                    },
+                ),
+                ch: TextChannel => [],
+                d: Direct => [],
+            },
+        )
+        .first()
 }
 
 /// Starts a skill, called `name`. What it is for and how its work is done are written on its
@@ -1907,6 +1959,13 @@ view sidebar(all: Conversations) {
         .then(open(all, view: start_sub_agent))
     on show supervision "Supervision": set(shown, "/assistant/supervision")
         .then(open(all, view: supervision))
+    // A call a window was asked to join from outside Chat (the shell's roster, a script): the
+    // window joins it as it comes up, then takes the ask back so no other window joins it again.
+    if let v = voice_named(all, all.join_ask) {
+        ui.Timer(after: 0.05) {
+            on tick: join_call(v).then(call_joined(all))
+        }
+    }
     ui.NavShell(content_kind: .page, sidebar_title: "Channels") {
         sidebar: {
             // A workspace with no channel and no one else to talk to says so where its places

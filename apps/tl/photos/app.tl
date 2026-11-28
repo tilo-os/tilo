@@ -2,7 +2,7 @@ app so.tilo.photos "Photos" (
     icon: .image,
     category: .graphics,
     tagline: "Your photos, together",
-    keywords: ["photo", "photos", "picture", "pictures", "image", "images", "album", "albums", "favorites", "gallery", "camera roll", "foto", "fotos", "bild", "bilder", "alben", "favoriten"],
+    keywords: ["photo", "photos", "picture", "pictures", "image", "images", "album", "albums", "favorites", "gallery", "camera roll", "foto", "fotos", "bild", "bilder", "alben", "favoriten", "photo library", "jpeg", "png", "google photos", "apple photos", "image viewer", "shotwell", "gwenview", "eye of gnome", "eog", "loupe", "windows photos", "galerie", "fotoalbum", "bildergalerie", "aufnahmen", "lichtbilder", "fotobibliothek"],
 )
 
 use so.tilo.vision as vision

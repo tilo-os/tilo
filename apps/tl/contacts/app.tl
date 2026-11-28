@@ -2,7 +2,7 @@ app so.tilo.contacts "Contacts" (
     icon: .users,
     category: .office,
     tagline: "The people of the workspace, with how to reach them",
-    keywords: ["contacts", "address book", "people", "phone", "email", "vcard"],
+    keywords: ["contacts", "address book", "people", "phone", "email", "vcard", "phone book", "phonebook", "friends", "gnome contacts", "kaddressbook", "adressbuch", "kontakt", "personen", "telefonbuch", "freunde", "adressen"],
 )
 
 /// One way to reach someone, and what kind it is: a phone number that is theirs at home, a

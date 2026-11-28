@@ -2,7 +2,7 @@ app so.tilo.git-client "Git" (
     icon: .git_branch,
     category: .development,
     tagline: "Change, commit and share a repository",
-    keywords: ["git", "repository", "commit", "branch", "merge", "diff", "stage", "stash", "remote", "version control", "quellcode", "versionierung", "zweig"],
+    keywords: ["git", "repository", "commit", "branch", "merge", "diff", "stage", "stash", "remote", "version control", "quellcode", "versionierung", "zweig", "commits", "repo", "source control", "versionsverwaltung", "versionskontrolle", "quellcodeverwaltung", "repository verwalten"],
 )
 
 op "stage_file" changes device

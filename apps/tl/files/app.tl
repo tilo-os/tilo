@@ -2,7 +2,7 @@ app so.tilo.file-explorer "Files" (
     icon: .folder,
     category: .utility,
     tagline: "Browse your files",
-    keywords: ["files", "file manager", "folder", "folders", "browse", "explorer", "documents", "downloads", "trash", "dateien", "ordner", "durchsuchen"],
+    keywords: ["files", "file manager", "folder", "folders", "browse", "explorer", "documents", "downloads", "trash", "dateien", "ordner", "durchsuchen", "finder", "file explorer", "windows explorer", "nautilus", "dolphin", "thunar", "nemo", "directory", "browse files", "dateimanager", "verzeichnis", "datei-explorer"],
 )
 
 use so.tilo.device as device

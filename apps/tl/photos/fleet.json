@@ -28,7 +28,25 @@
     "bild",
     "bilder",
     "alben",
-    "favoriten"
+    "favoriten",
+    "photo library",
+    "jpeg",
+    "png",
+    "google photos",
+    "apple photos",
+    "image viewer",
+    "shotwell",
+    "gwenview",
+    "eye of gnome",
+    "eog",
+    "loupe",
+    "windows photos",
+    "galerie",
+    "fotoalbum",
+    "bildergalerie",
+    "aufnahmen",
+    "lichtbilder",
+    "fotobibliothek"
   ],
   "resource_types": [
     [

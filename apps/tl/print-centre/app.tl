@@ -2,7 +2,7 @@ app so.tilo.print-centre "Print Centre" (
     icon: .printer,
     category: .system,
     tagline: "The printers, their jobs, and the scanner on this computer",
-    keywords: ["print", "printer", "printing", "scan", "scanner", "cups", "jobs", "print queue", "pdf export", "printers and scanners", "devices and printers", "printer settings", "system-config-printer", "drucken", "drucker", "scannen"],
+    keywords: ["print", "printer", "printing", "scan", "scanner", "cups", "jobs", "print queue", "pdf export", "printers and scanners", "devices and printers", "printer settings", "system-config-printer", "drucken", "drucker", "scannen", "druckauftrag", "druckwarteschlange"],
     splash_budget: 250,
 )
 

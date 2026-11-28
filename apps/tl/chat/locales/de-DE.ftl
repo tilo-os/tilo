@@ -1263,3 +1263,18 @@ d-msyomsn6 = Unterhaltung exportieren
     .doc = Eine Unterhaltung als Markdown-Datei, die das eine Export… anbietet und dort speichert, wo die Person es sagt: jede Nachricht in ihrer Reihenfolge, unter dem Namen, unter dem sie erscheint, und der Zeit, zu der sie geschrieben wurde.
 
 d-msyomsn6-conversation = Unterhaltung
+
+
+d-pmvu5k6b = Beitrittswunsch
+    .doc = Der Sprachkanal, dem ein Fenster von außerhalb von Chat beitreten soll (die Liste der Shell, ein Skript), nach seiner Kennung: Das nächste Fenster von Chat, das läuft, tritt seinem Anruf bei und nimmt den Wunsch zurück.
+
+d-hyqdp5sy = Dem Anruf beitreten
+    .doc = Bittet ein Fenster von Chat, dem Anruf im Sprachkanal `channel` beizutreten, nach der Kennung, die die Präsenz nennt: was die Liste der Shell, ein Skript oder die Befehlspalette ausführt, um dieses Gerät in den Anruf einer Person zu bringen.
+    .w-say-which-call-to-join = Sag, welchem Anruf du beitreten willst
+
+d-hyqdp5sy-channel = Kanal
+
+d-p4nuzly7 = Anruf beigetreten
+    .doc = Nimmt den Beitritt zurück, den ein Fenster beantwortet hat (`Conversations.join_ask`): Der Anruf, dem es beigetreten ist, braucht kein zweites Fenster, das ihm noch einmal beitritt.
+
+d-ouqueh6j = Sprachkanal beitreten~present

@@ -2,7 +2,7 @@ app so.tilo.windows "Windows Apps" (
     icon: .app_window,
     category: .system,
     tagline: "Windows programs on this computer, and the Windows appliance",
-    keywords: ["windows", "wine", "proton", "exe", "msi", "win32", "compatibility", "run windows", "dos", "legacy", "windows apps", "windows-apps", "windows programme", "windows anwendungen"],
+    keywords: ["windows", "wine", "proton", "exe", "msi", "win32", "compatibility", "run windows", "dos", "legacy", "windows apps", "windows-apps", "windows programme", "windows anwendungen", "kompatibilität", "kompatibilitaet", "microsoft", "windows-programme", "exe-dateien", "virtuelle maschine", "windows-anwendungen"],
     splash_budget: 250,
 )
 

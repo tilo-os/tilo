@@ -2,7 +2,7 @@ app so.tilo.db-client "Database Client" (
     icon: .database,
     category: .development,
     tagline: "Connect to databases and run SQL",
-    keywords: ["database", "databases", "sql", "sqlite", "postgres", "postgresql", "mysql", "query", "queries", "tables", "table", "datenbank", "datenbanken", "abfrage", "abfragen", "tabellen"],
+    keywords: ["database", "databases", "sql", "sqlite", "postgres", "postgresql", "mysql", "query", "queries", "tables", "table", "datenbank", "datenbanken", "abfrage", "abfragen", "tabellen", "datenbankclient"],
     splash_budget: 250,
 )
 

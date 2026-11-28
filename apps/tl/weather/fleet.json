@@ -22,7 +22,21 @@
     "vorhersage",
     "temperatur",
     "regen",
-    "schnee"
+    "schnee",
+    "climate",
+    "radar",
+    "sun",
+    "humidity",
+    "meteo",
+    "storm",
+    "uv",
+    "gnome weather",
+    "weather app",
+    "klima",
+    "sonne",
+    "wetterbericht",
+    "regenradar",
+    "unwetter"
   ],
   "resource_types": [
     [

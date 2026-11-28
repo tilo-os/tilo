@@ -2,7 +2,7 @@ app so.tilo.terminal "Terminal" (
     icon: .terminal,
     category: .development,
     tagline: "A shell on this device, in a workspace's environment or on a Linux VM",
-    keywords: ["terminal", "shell", "console", "command line", "bash", "zsh", "fish", "ssh", "konsole", "gnome terminal", "iterm", "windows terminal", "xterm", "terminal emulator", "cli", "prompt", "tty", "commands", "cmd", "powershell", "command prompt", "kommandozeile", "befehlszeile", "eingabeaufforderung"],
+    keywords: ["terminal", "shell", "console", "command line", "bash", "zsh", "fish", "ssh", "konsole", "gnome terminal", "iterm", "windows terminal", "xterm", "terminal emulator", "cli", "prompt", "tty", "commands", "cmd", "powershell", "command prompt", "kommandozeile", "befehlszeile", "eingabeaufforderung", "terminalfenster", "befehle", "shell öffnen"],
     document: session,
 )
 

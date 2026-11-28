@@ -2,7 +2,7 @@ app so.tilo.code-editor "Code Editor" (
     icon: .file_code,
     category: .development,
     tagline: "Reads and changes a project's code, with its language's colours",
-    keywords: ["code editor", "code", "editor", "source", "ide", "programming editor", "code editor online", "notepad", "text editor", "quelltext", "code-editor", "editor", "programmieren", "entwickeln"],
+    keywords: ["code editor", "code", "editor", "source", "ide", "programming editor", "code editor online", "notepad", "text editor", "quelltext", "code-editor", "editor", "programmieren", "entwickeln", "kate", "gedit", "coding", "source code", "developer", "texteditor", "entwicklung", "entwicklungsumgebung"],
     document: project,
     connections: ["lsp"],
 )

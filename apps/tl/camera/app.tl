@@ -2,7 +2,7 @@ app so.tilo.camera "Camera" (
     icon: .camera,
     category: .multimedia,
     tagline: "Photos, clips and codes from this computer's cameras",
-    keywords: ["camera", "photo", "photos", "picture", "video", "record", "code", "qr", "barcode", "scan", "scanner", "document", "webcam", "kamera", "foto", "fotos", "bild", "video", "aufnehmen", "code", "qr", "barcode", "scannen", "scanner", "dokument", "webcam"],
+    keywords: ["camera", "photo", "photos", "picture", "video", "record", "code", "qr", "barcode", "scan", "scanner", "document", "webcam", "kamera", "foto", "fotos", "bild", "video", "aufnehmen", "code", "qr", "barcode", "scannen", "scanner", "dokument", "webcam", "selfie", "video recording", "film", "capture", "take a picture", "photo booth", "cheese", "kamoso", "windows camera", "foto aufnehmen", "aufnahme", "bilder aufnehmen", "videoaufnahme"],
     splash_budget: 250,
 )
 

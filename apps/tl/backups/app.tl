@@ -2,7 +2,7 @@ app so.tilo.backups "Backups" (
     icon: .archive,
     category: .system,
     tagline: "Protects a folder with snapshots you can put back",
-    keywords: ["backup", "backups", "snapshot", "restore", "retention", "archive", "datensicherung", "sicherung", "wiederherstellen"],
+    keywords: ["backup", "backups", "snapshot", "restore", "retention", "archive", "datensicherung", "sicherung", "wiederherstellen", "time machine", "deja dup", "déjà dup", "file history", "timeshift", "backup and restore", "back up"],
     splash_budget: 250,
 )
 

@@ -21,10 +21,24 @@
     "task manager",
     "ressourcen",
     "prozesse",
+    "ram",
+    "htop",
+    "top",
+    "taskmgr",
+    "ksysguard",
+    "load",
+    "usage",
+    "task-manager",
+    "prozessor",
+    "arbeitsspeicher",
+    "leistung",
+    "auslastung",
+    "aktivitätsanzeige",
+    "aktivitaetsanzeige",
+    "systemmonitor",
     "Überwachung",
     "aktivität",
-    "speicher",
-    "task-manager"
+    "speicher"
   ],
   "resource_types": [
     [

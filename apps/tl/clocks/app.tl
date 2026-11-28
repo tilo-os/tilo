@@ -2,7 +2,7 @@ app so.tilo.clocks "Clocks" (
     icon: .clock,
     category: .utility,
     tagline: "World clocks, alarms, timers and a stopwatch",
-    keywords: ["clock", "clocks", "alarm", "alarms", "timer", "timers", "stopwatch", "world clock", "time", "countdown", "wecker", "uhr", "stoppuhr", "weltzeit", "zeit", "countdown"],
+    keywords: ["clock", "clocks", "alarm", "alarms", "timer", "timers", "stopwatch", "world clock", "time", "countdown", "wecker", "uhr", "stoppuhr", "weltzeit", "zeit", "countdown", "gnome clocks", "alarms and clock", "kclock"],
     previously: so.tilo.lang.clocks,
 )
 

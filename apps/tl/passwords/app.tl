@@ -2,7 +2,7 @@ app so.tilo.passwords "Passwords" (
     icon: .key,
     category: .utility,
     tagline: "Keeps your logins and passwords in a vault",
-    keywords: ["password manager", "password", "passwords", "credentials", "logins", "vault", "keychain", "secrets", "passkeys", "1password", "bitwarden", "keepass", "keepassxc", "lastpass", "passwort", "passwörter", "passwortmanager"],
+    keywords: ["password manager", "password", "passwords", "credentials", "logins", "vault", "keychain", "secrets", "passkeys", "1password", "bitwarden", "keepass", "keepassxc", "lastpass", "passwort", "passwörter", "passwortmanager", "kennwort", "kennwörter", "kennwoerter", "zugangsdaten", "tresor", "schlüsselbund", "schluesselbund", "anmeldedaten"],
     splash_budget: 250,
 )
 

@@ -2,7 +2,7 @@ app so.tilo.settings "Settings" (
     icon: .settings,
     category: .system,
     tagline: "This device, your workspace and the accounts they keep",
-    keywords: ["settings", "preferences", "configuration", "einstellungen", "system", "options", "vpn", "wireguard", "openvpn", "tunnel", "proxy", "privacy", "secure connection", "ipsec", "exit node", "anonymous", "theme", "themes", "colors", "colours", "appearance", "wallpaper", "fonts", "accent", "icons", "styling", "skin", "look and feel", "customize", "personalise", "personalize"],
+    keywords: ["settings", "preferences", "configuration", "einstellungen", "system", "options", "vpn", "wireguard", "openvpn", "tunnel", "proxy", "privacy", "secure connection", "ipsec", "exit node", "anonymous", "theme", "themes", "colors", "colours", "appearance", "wallpaper", "fonts", "accent", "icons", "styling", "skin", "look and feel", "customize", "personalise", "personalize", "system settings", "control panel", "config", "setup", "system preferences", "tweaks", "gnome settings", "design", "designs", "farben", "aussehen", "hintergrund", "hintergrundbild", "anpassen", "personalisieren", "schriftarten", "farbschema", "systemeinstellungen", "konfiguration", "optionen", "systemsteuerung", "präferenzen", "praeferenzen", "einrichtung", "einstellung"],
     windows: .personal,
 )
 

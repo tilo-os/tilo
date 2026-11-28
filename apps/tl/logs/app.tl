@@ -2,7 +2,7 @@ app so.tilo.logs "Logs" (
     icon: .file_text,
     category: .system,
     tagline: "This computer's system journal, filtered and followed",
-    keywords: ["logs", "journal", "journalctl", "systemd", "errors", "warnings", "diagnostics", "protokoll", "fehler"],
+    keywords: ["logs", "journal", "journalctl", "systemd", "errors", "warnings", "diagnostics", "protokoll", "fehler", "event viewer", "gnome logs", "ksystemlog", "journal viewer", "log viewer", "ereignisse", "diagnose", "systemprotokoll", "logdateien"],
     splash_budget: 250,
 )
 

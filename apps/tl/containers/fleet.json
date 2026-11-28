@@ -22,7 +22,8 @@
     "volumes",
     "distrobox",
     "container",
-    "virtualisierung"
+    "virtualisierung",
+    "abbilder"
   ],
   "resource_types": [
     [

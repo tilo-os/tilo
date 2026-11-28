@@ -2,7 +2,7 @@ app so.tilo.diffmerge "Diff & Merge" (
     icon: .columns_2,
     category: .development,
     tagline: "Compares two texts, and merges three",
-    keywords: ["diff", "merge", "compare", "comparison", "three-way", "three-way merge", "conflict", "patch", "diff tool", "vergleich", "zusammenführen", "konflikt"],
+    keywords: ["diff", "merge", "compare", "comparison", "three-way", "three-way merge", "conflict", "patch", "diff tool", "vergleich", "zusammenführen", "konflikt", "difference", "filemerge", "vergleichen", "unterschiede", "abgleich", "dateien vergleichen"],
     splash_budget: 250,
     document: library.sessions,
 )

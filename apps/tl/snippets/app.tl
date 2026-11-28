@@ -2,7 +2,7 @@ app so.tilo.snippets "Snippets" (
     icon: .square_pen,
     category: .development,
     tagline: "Text and code to paste again",
-    keywords: ["snippets", "snippet", "textbausteine", "vorlagen", "templates", "code", "clipboard", "zwischenablage", "boilerplate", "schnipsel", "text expander", "canned responses", "abbreviations"],
+    keywords: ["snippets", "snippet", "textbausteine", "vorlagen", "templates", "code", "clipboard", "zwischenablage", "boilerplate", "schnipsel", "text expander", "canned responses", "abbreviations", "textbaustein", "kürzel", "kuerzel", "codeschnipsel"],
     splash_budget: 250,
 )
 

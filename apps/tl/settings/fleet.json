@@ -43,9 +43,13 @@
     "customize",
     "personalise",
     "personalize",
-    "Präferenzen",
-    "Konfiguration",
-    "optionen",
+    "system settings",
+    "control panel",
+    "config",
+    "setup",
+    "system preferences",
+    "tweaks",
+    "gnome settings",
     "design",
     "designs",
     "farben",
@@ -55,7 +59,15 @@
     "anpassen",
     "personalisieren",
     "schriftarten",
-    "farbschema"
+    "farbschema",
+    "systemeinstellungen",
+    "konfiguration",
+    "optionen",
+    "systemsteuerung",
+    "präferenzen",
+    "praeferenzen",
+    "einrichtung",
+    "einstellung"
   ],
   "resource_types": [
     [

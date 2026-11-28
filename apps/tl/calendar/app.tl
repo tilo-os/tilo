@@ -2,7 +2,7 @@ app so.tilo.calendar "Calendar" (
     icon: .calendar,
     category: .office,
     tagline: "The workspace's events: the week, the month, and who is coming",
-    keywords: ["calendar", "events", "schedule", "week", "month", "agenda", "appointments", "meetings", "invitations", "caldav", "ics", "shared calendar"],
+    keywords: ["calendar", "events", "schedule", "week", "month", "agenda", "appointments", "meetings", "invitations", "caldav", "ics", "shared calendar", "ical", "planner", "apple calendar", "gnome calendar", "korganizer", "merkuro", "termine", "termin", "terminplaner", "planer", "ereignisse", "besprechung", "verabredungen"],
 )
 
 use so.tilo.mail as mail

@@ -2,7 +2,7 @@ app so.tilo.scratchpad "Scratchpad" (
     icon: .file_text,
     category: .office,
     tagline: "Text you need only for a moment",
-    keywords: ["scratch", "notepad", "quick note", "jot", "temporary", "sticky notes", "draft", "scribble", "notiz", "notizzettel", "schmierzettel", "schnellnotiz", "entwurf", "notizblock"],
+    keywords: ["scratch", "notepad", "quick note", "jot", "temporary", "sticky notes", "draft", "scribble", "notiz", "notizzettel", "schmierzettel", "schnellnotiz", "entwurf", "notizblock", "kritzelblock", "haftnotizen"],
 )
 
 /// The workspace's one note: what a person writes and nothing else. The app is this resource

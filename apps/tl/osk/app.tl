@@ -2,7 +2,7 @@ app so.tilo.osk "On-Screen Keyboard" (
     icon: .keyboard,
     category: .system,
     tagline: "Types into the field you are in",
-    keywords: ["keyboard", "on-screen keyboard", "touch keyboard", "typing", "swipe", "autocorrect", "suggestions", "emoji", "bildschirmtastatur", "tastatur", "tippen", "wischen"],
+    keywords: ["keyboard", "on-screen keyboard", "touch keyboard", "typing", "swipe", "autocorrect", "suggestions", "emoji", "bildschirmtastatur", "tastatur", "tippen", "wischen", "onscreen keyboard", "onboard", "squeekboard", "screen keyboard", "virtuelle tastatur", "bedienungshilfe", "touch-tastatur"],
 )
 
 use so.tilo.session as session

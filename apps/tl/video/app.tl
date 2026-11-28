@@ -2,7 +2,7 @@ app so.tilo.video "Video" (
     icon: .film,
     category: .multimedia,
     tagline: "Plays the videos on your devices",
-    keywords: ["video", "videos", "player", "movie", "movies", "film", "films", "play", "watch", "clip", "clips", "media", "mp4", "mkv", "webm", "mov", "avi", "video abspielen", "videoplayer", "film ansehen", "filme", "video", "videos", "abspielen", "anschauen", "wiedergabe", "medienspieler", "klipp"],
+    keywords: ["video", "videos", "player", "movie", "movies", "film", "films", "play", "watch", "clip", "clips", "media", "mp4", "mkv", "webm", "mov", "avi", "video abspielen", "videoplayer", "film ansehen", "filme", "video", "videos", "abspielen", "anschauen", "wiedergabe", "medienspieler", "klipp", "dvd", "subtitles", "vlc", "mpv", "quicktime", "totem", "windows media player", "haruna", "showtime", "medienwiedergabe", "mediaplayer", "untertitel"],
 )
 
 use so.tilo.playback as playback

@@ -2,7 +2,7 @@ app so.tilo.disks "Disks" (
     icon: .hard_drive,
     category: .system,
     tagline: "Partitions, formats and mounts drives",
-    keywords: ["disks", "drives", "partitions", "format", "mount", "smart", "laufwerke", "festplatten", "disk", "drive", "partition", "usb", "storage", "ssd", "hard drive", "disk utility", "gnome disks", "disk management", "partition manager", "kde partition manager", "speicher"],
+    keywords: ["disks", "drives", "partitions", "format", "mount", "smart", "laufwerke", "festplatten", "disk", "drive", "partition", "usb", "storage", "ssd", "hard drive", "disk utility", "gnome disks", "disk management", "partition manager", "kde partition manager", "speicher", "laufwerk", "festplatte", "partitionen", "datenträger", "datentraeger", "formatieren", "einbinden"],
     splash_budget: 250,
 )
 

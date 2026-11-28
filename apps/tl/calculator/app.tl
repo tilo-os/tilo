@@ -2,7 +2,7 @@ app so.tilo.calculator "Calculator" (
     icon: .hash,
     category: .utility,
     tagline: "Arithmetic and scientific calculations",
-    keywords: ["calc", "math", "maths", "arithmetic", "scientific calculator", "numbers", "gnome calculator", "kcalc", "qalculate"],
+    keywords: ["calc", "math", "maths", "arithmetic", "scientific calculator", "numbers", "gnome calculator", "kcalc", "qalculate", "taschenrechner", "rechner", "mathe", "rechnen"],
 )
 
 /// One calculation worked out: what was typed, and what it came to. It stands in the calculator's

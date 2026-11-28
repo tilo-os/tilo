@@ -2,7 +2,7 @@ app so.tilo.store "App Store" (
     icon: .store,
     category: .system,
     tagline: "The apps of your workspace, and what they run on this computer",
-    keywords: ["store", "apps", "install", "update", "uninstall", "get", "flatpak", "registry", "repositories", "bots"],
+    keywords: ["store", "apps", "install", "update", "uninstall", "get", "flatpak", "registry", "repositories", "bots", "programs", "programs install", "install programs", "installer", "software", "download apps", "software center", "flathub", "play store", "gnome software", "discover", "app-store", "apps installieren", "software installieren", "anwendungen", "softwarecenter", "programme", "herunterladen", "laden", "programme installieren"],
     web: ["flathub.org"],
     schemes: "tilo-store",
 )

@@ -2,7 +2,7 @@ app so.tilo.chip-design "Chip Design" (
     icon: .cpu,
     category: .development,
     tagline: "Read reported chip evidence and sketch the operators behind it",
-    keywords: ["chip", "chip design", "chip-design", "operator", "operator graph", "hardware", "verification", "report", "evidence", "rtl", "netlist", "silicon", "chip-entwurf", "halbleiter", "nachweis"],
+    keywords: ["chip", "chip design", "chip-design", "operator", "operator graph", "hardware", "verification", "report", "evidence", "rtl", "netlist", "silicon", "chip-entwurf", "halbleiter", "nachweis", "eda", "vlsi", "verilog", "vhdl", "hdl", "fpga", "asic", "circuit", "schematic", "schaltung", "schaltplan", "mikrochip", "schaltkreis"],
     splash_budget: 250,
     document: project,
 )

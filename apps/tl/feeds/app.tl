@@ -2,7 +2,7 @@ app so.tilo.feeds "Feeds" (
     icon: .rss,
     category: .network,
     tagline: "Reads RSS, Atom and Gemini feeds",
-    keywords: ["rss", "atom", "feeds", "feed", "news", "newsreader", "newsfeed", "subscriptions", "akregator", "gemini", "gemtext", "nachrichten", "abos"],
+    keywords: ["rss", "atom", "feeds", "feed", "news", "newsreader", "newsfeed", "subscriptions", "akregator", "gemini", "gemtext", "nachrichten", "abos", "neuigkeiten", "abonnements", "rss-feeds"],
     splash_budget: 250,
     web: ["*"],
 )
