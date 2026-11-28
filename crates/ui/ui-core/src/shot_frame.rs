@@ -10,7 +10,6 @@ use taffy::prelude::{AvailableSpace, NodeId, Size, Style, TaffyTree};
 use vello::Scene;
 use vello::kurbo::{Affine, Point};
 
-use crate::floating_surface::FloatingSurfaceWidgetExt;
 use automerge::AutoCommit;
 use tilo_ui_base::Theme;
 #[cfg(not(target_arch = "wasm32"))]
@@ -184,18 +183,6 @@ impl ShotFrame {
         ));
         self.presence.pop_viewport(previous);
         self.backdrop = recording.finish();
-    }
-
-    /// Paint app-owned floating surfaces onto `scene`, in the order the live compositor stacks them
-    /// above the window.
-    pub fn draw_floating_surfaces(&mut self, widget: &mut dyn Widget, scene: &mut Scene) {
-        widget.draw_floating_surfaces(&mut tilo_ui_base::draw::DrawCtx::new(
-            scene,
-            Affine::IDENTITY,
-            &mut self.text,
-            &self.theme,
-            self.presence.draw_env(),
-        ));
     }
 }
 

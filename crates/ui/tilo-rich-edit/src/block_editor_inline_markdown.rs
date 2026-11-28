@@ -8,7 +8,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::{BlockEditor, BlockKind, EditScope};
 use tilo_ui_base::widget::EventCtx;
-use ui::widget::markdown_input::{self, InlineKind, InlineMatch};
+use tilo_ui_input_widgets::markdown_input::{self, InlineKind, InlineMatch};
 use ui::widget::marks::{self, Mark, MarkSpan};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

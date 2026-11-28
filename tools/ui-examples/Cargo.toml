@@ -11,7 +11,7 @@ autotests = false
 [features]
 # Mirror tilo-ui's defaults so `--no-default-features` on this package still
 # strips the toolkit's native/broker stack (presentation-feedback probes).
-default = ["tilo-ui/native", "tilo-ui/broker-transport"]
+default = ["tilo-ui/native", "tilo-ui/broker-transport", "tilo-ui-chrome/native", "tilo-ui-chrome/local-daemons"]
 # Forward host features the scenario binaries need from tilo-ui.
 portal = ["tilo-ui/portal"]
 presentation-feedback = ["tilo-ui/presentation-feedback"]
@@ -29,7 +29,9 @@ taffy = { workspace = true, features = ["content_size"] }
 tilo-clock = { path = "../../crates/platform/tilo-clock", features = ["test-support"] }
 tilo-ui-base = { version = "0.1.0", path = "../../crates/ui/ui-base", default-features = false }
 tilo-ui = { path = "../../crates/ui/ui-core", default-features = false, features = ["model"] }
+tilo-ui-chrome = { path = "../../crates/ui/ui-chrome", default-features = false, features = ["model"] }
 tilo-ui-controls = { path = "../../crates/ui/ui-controls", default-features = false }
+tilo-ui-input-widgets = { path = "../../crates/ui/ui-input-widgets" }
 tilo-ui-model = { path = "../../crates/ui/ui-model", default-features = false }
 # The shots and perf scenarios drive the toolkit through the app runner.
 tilo-ui-app = { path = "../../crates/ui/ui-app", default-features = false, features = ["model"] }

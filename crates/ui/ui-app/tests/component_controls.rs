@@ -9,15 +9,14 @@
 
 use tilo_ui_app::component_testing::*;
 use tilo_ui_app::headless::harness;
-use tilo_ui_app::{
-    widget::Checkbox, widget::CheckboxProps, widget::Dropdown, widget::DropdownProps,
-    widget::NumberInput, widget::NumberInputProps, widget::Slider, widget::SliderProps,
-    widget::Stepper, widget::StepperProps, widget::Toggle, widget::ToggleGroup,
-    widget::ToggleGroupProps, widget::ToggleProps, widget::ViewTabs, widget::ViewTabsProps,
+use tilo_ui_app::widget::{
+    Checkbox, CheckboxProps, Dropdown, DropdownProps, Slider, SliderProps, Stepper, StepperProps,
+    Toggle, ToggleGroup, ToggleGroupProps, ToggleProps, ViewTabs, ViewTabsProps,
 };
 use tilo_ui_base::component::*;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{component::Component, component::Described, component::Value};
+use tilo_ui_input_widgets::{NumberInput, NumberInputProps};
 
 tilo_test_env::scenario! {
     fn the_controls_read_their_props_and_report_what_a_person_does;

@@ -14,7 +14,7 @@ pub use crate::test_app_widget;
 /// The kind a test app names ([`test_app_widget!`](crate::test_app_widget)), for the macro to name
 /// it where it expands.
 #[doc(hidden)]
-pub use tilo_ui::widget::AppKind;
+pub use tilo_ui_chrome::widget::AppKind;
 
 #[macro_export]
 macro_rules! test_app_widget {
@@ -69,7 +69,7 @@ impl TwoWindows {
         Self {
             tiles: labels.map(|label| {
                 crate::widget::TileHost::new(crate::widget::TileContent::Stub {
-                    kind: tilo_ui::widget::AppKind::Editor,
+                    kind: tilo_ui_chrome::widget::AppKind::Editor,
                     label: label.into(),
                 })
             }),

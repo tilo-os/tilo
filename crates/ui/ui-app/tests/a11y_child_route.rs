@@ -4,9 +4,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 use tilo_ui_base::a11y_child_route::*;
 
-use tilo_ui_app::{widget::Button, widget::Embedded};
+use tilo_ui_app::widget::Button;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_window_widgets::Embedded;
 use vello::kurbo::Rect;
 
 struct Painter {

@@ -37,7 +37,7 @@ impl TileHost {
                 .then(|| tilo_ui::history_api::HistoryControl::of(history.is_open()));
         }
         self.app_history()
-            .and_then(tilo_ui::widget::WindowHistory::window_history_control)
+            .and_then(tilo_ui_chrome::widget::WindowHistory::window_history_control)
     }
 
     pub fn invoke_history_control(

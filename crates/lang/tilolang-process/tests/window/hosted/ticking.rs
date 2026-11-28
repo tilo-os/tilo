@@ -79,7 +79,7 @@ fn a_views_clock_ticks_on_the_device_whose_window_shows_it() {
     );
 
     // Bo's window goes where he cannot see it: its clock waits.
-    ui::widget::set_window_shown(false);
+    ui::inputs::set_window_shown(false);
     for n in 4..=8 {
         settled_at(second(n), [&mut bo, &mut ada]);
     }
@@ -88,7 +88,7 @@ fn a_views_clock_ticks_on_the_device_whose_window_shows_it() {
         3,
         "a window nobody sees ticks nothing"
     );
-    ui::widget::set_window_shown(true);
+    ui::inputs::set_window_shown(true);
     settled_at(second(8), [&mut bo, &mut ada]);
     assert_eq!(
         ada.ticked_by(),

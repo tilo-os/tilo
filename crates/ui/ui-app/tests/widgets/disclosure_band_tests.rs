@@ -14,7 +14,9 @@ use tilo_ui_app::testing::*;
 use tilo_ui_app::time::testing::with_monotonic_time;
 use tilo_ui_app::vello::*;
 use tilo_ui_app::widget::*;
-use tilo_ui_app::widget::{Column, DisclosureBand, Text};
+use tilo_ui_app::widget::{Column, Text};
+use tilo_ui_window_widgets::DisclosureBand;
+
 use tilo_ui_base::a11y::*;
 use tilo_ui_base::component::*;
 use tilo_ui_base::i18n::*;

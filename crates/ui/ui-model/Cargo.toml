@@ -14,12 +14,12 @@ description = "The Tilo UI model layer over the tilo-ui toolkit: applications an
 [features]
 default = ["native"]
 # Each feature is the toolkit's of the same name (see tilo-ui), plus what this layer takes for it.
-native = ["tilo-ui/native", "dep:windows"]
-broker-transport = ["tilo-ui/broker-transport"]
+native = ["tilo-ui/native", "dep:windows", "tilo-ui-chrome/native"]
+broker-transport = ["tilo-ui/broker-transport", "tilo-ui-chrome/local-daemons"]
 # The toolkit's `WebView` widget, which this layer hosts as an app's view.
 webview = ["dep:tilo-ui-webview", "dep:tilo-webview"]
 # The fixtures the tests above this layer drive it with.
-test-support = ["tilo-ui/test-support", "dep:tilo-test-env", "collaboration/test-support"]
+test-support = ["tilo-ui/test-support", "dep:tilo-test-env", "collaboration/test-support", "tilo-ui-chrome/test-support"]
 
 # `tilo-component-scan` is read by build.rs, which an unused-dependency scan does not read.
 [package.metadata.cargo-machete]
@@ -27,6 +27,7 @@ ignored = ["tilo-component-scan"]
 
 [dependencies]
 tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false, features = ["model"] }
+tilo-ui-chrome = { version = "0.1.0", path = "../ui-chrome", default-features = false, features = ["model"] }
 tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
 tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false, features = ["model"] }
 tilo-ui-graph = { version = "0.1.0", path = "../ui-graph" }
@@ -94,6 +95,7 @@ tilo-component-scan = { version = "0.1.0", path = "../tilo-component-scan" }
 [dev-dependencies]
 tilo-ui-model = { path = ".", default-features = false, features = ["test-support", "webview"] }
 tilo-ui = { path = "../ui-core", default-features = false, features = ["test-support", "model", "content"] }
+tilo-ui-chrome = { path = "../ui-chrome", default-features = false, features = ["test-support", "model"] }
 tilo-webview = { version = "0.1.0", path = "../../engines/tilo-webview", features = ["test-support"] }
 tilo-actions = { path = "../../core/actions", features = ["test-support"] }
 collaboration = { package = "tilo-collaboration", path = "../../core/collaboration", features = ["test-support"] }

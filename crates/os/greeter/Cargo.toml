@@ -58,6 +58,7 @@ workspace-hack = { version = "0.1" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 ui = { package = "tilo-ui-app", path = "../../ui/ui-app", features = ["model", "host"] }
 
+tilo-ui-choosers = { version = "0.1.0", path = "../../ui/ui-choosers" }
 [dev-dependencies]
 tilo-test-env = { path = "../../../tools/test-env" }
 tempfile.workspace = true

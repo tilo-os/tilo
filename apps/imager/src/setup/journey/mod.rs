@@ -52,10 +52,11 @@ use tilo_ui_base::{
     widget::AppModel, widget::DrawChild as _, widget::LabelPlacement, widget::ModelPath,
     widget::Spacer, widget::Widget,
 };
-use ui::{
-    widget::Button, widget::ButtonRole, widget::Card, widget::Container, widget::Field,
-    widget::GuidedPage, widget::IconWidget, widget::ListRow, widget::NumberInput, widget::Row,
-    widget::Text, widget::TextInput, widget::TextInputKind,
+use tilo_ui_choosers::GuidedPage;
+use tilo_ui_input_widgets::NumberInput;
+use ui::widget::{
+    Button, ButtonRole, Card, Container, Field, IconWidget, ListRow, Row, Text, TextInput,
+    TextInputKind,
 };
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};

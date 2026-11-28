@@ -103,10 +103,6 @@
     )
 )]
 
-pub mod settings_device;
-pub mod shot_frame;
-pub mod surface_services;
-pub use floating_surface::PaintedActionMarker;
 pub mod author;
 pub mod control_hints;
 pub mod control_notice;
@@ -117,7 +113,9 @@ pub mod jobs;
 /// the runner installs before the app starts.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod presence_line;
-pub mod window_zoom;
+pub mod settings_device;
+pub mod shot_frame;
+pub mod surface_services;
 /// The actions the host publishes itself, named for apps to call through `ui`.
 pub use {tilo_app_id::apps, tilo_app_id::chat};
 pub mod shell;
@@ -149,7 +147,6 @@ pub mod content;
 pub mod element_pictures;
 pub mod files;
 pub mod floating_layer;
-pub mod floating_surface;
 pub mod history_api;
 #[cfg(not(all(windows, feature = "native")))]
 #[path = "host_notifications_unsupported.rs"]
@@ -170,7 +167,6 @@ pub mod operation_target;
 #[cfg(all(feature = "local-daemons", feature = "model"))]
 pub mod own_photo;
 pub mod passcode_keyboard;
-pub mod pick_wire;
 pub mod pictures;
 pub mod served_content;
 /// Where each settings section is kept, and so published: `settings/<section>` for the person's,
@@ -206,13 +202,7 @@ pub mod retained_present;
 /// Rich text as a component shows it: paragraphs with their marks, and how each reference in them reads
 /// (`ui.BlockEditor`'s value), the one model the runtime sends and the window draws.
 pub use tilo_ui_graph::rich;
-pub mod part_row;
-pub mod shell_cards;
 pub mod shell_tabs;
-/// The actions socket a session hands a surface app is a descriptor of a native process: a browser page
-/// is no surface, and no session places its window.
-#[cfg(all(feature = "native", feature = "model", feature = "local-daemons"))]
-pub mod surface_peer;
 pub mod ui_graph;
 pub mod window_link;
 pub mod window_name;
@@ -288,7 +278,6 @@ pub use tilo_actions;
 pub mod autocorrect {
     pub use spellcheck::contraction;
 }
-pub use widget::AppKind;
 /// Whether this build carries the native runner's services (the `native` feature). A widget
 /// above the toolkit that starts a native service, as a declared video starts its media engine,
 /// asks this: the toolkit's features are the toolkit's own.
@@ -324,11 +313,6 @@ pub use physical_input_trace::Trace as NativePhysicalInputTrace;
 pub mod semantic_outline;
 
 pub mod retained_widgets;
-
-pub use {
-    widget::KeyboardMap, widget::KeyboardMapInput, widget::KeyboardMapKey,
-    widget::KeyboardMapSelection,
-};
 
 /// Components as a test builds them: a node with its props, parts and views, without a document.
 #[cfg(any(test, feature = "test-support"))]

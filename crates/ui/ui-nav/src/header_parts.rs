@@ -8,7 +8,7 @@ use tilo_ui_base::num::f32_of_f64;
 use taffy::{NodeId, Size, Style, TaffyTree};
 use vello::kurbo::Rect;
 
-use tilo_ui::widget::window_header::header_row;
+use tilo_ui_chrome::widget::window_header::header_row;
 
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;

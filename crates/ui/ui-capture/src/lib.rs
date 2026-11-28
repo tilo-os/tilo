@@ -82,9 +82,9 @@ pub use {
     screenshot_markup::ScreenshotMarkupCommand,
 };
 
-impl From<tilo_ui::floating_surface::CaptureStudioProtocolMode> for CaptureMode {
-    fn from(mode: tilo_ui::floating_surface::CaptureStudioProtocolMode) -> Self {
-        use tilo_ui::floating_surface::CaptureStudioProtocolMode;
+impl From<tilo_ui_chrome::floating_surface::CaptureStudioProtocolMode> for CaptureMode {
+    fn from(mode: tilo_ui_chrome::floating_surface::CaptureStudioProtocolMode) -> Self {
+        use tilo_ui_chrome::floating_surface::CaptureStudioProtocolMode;
         match mode {
             CaptureStudioProtocolMode::Screenshot => Self::Screenshot,
             CaptureStudioProtocolMode::Recording => Self::Recording,

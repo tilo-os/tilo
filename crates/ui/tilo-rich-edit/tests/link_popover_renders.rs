@@ -37,7 +37,7 @@ fn link_popover_filters_and_commits_page_links() {
     // Motion reads at its end: this test checks the resting frame.
     let _settled = tilo_ui_base::motion::testing::settled();
     {
-        let mut p = tilo_ui::widget::link_popover::LinkPopover::new();
+        let mut p = tilo_ui::widget::LinkPopover::new();
         p.set_items(seed_pages());
         p.set_visible(true);
         p.handle_key(&char_press("w"));
@@ -46,7 +46,7 @@ fn link_popover_filters_and_commits_page_links() {
     }
 
     {
-        let mut p = tilo_ui::widget::link_popover::LinkPopover::new();
+        let mut p = tilo_ui::widget::LinkPopover::new();
         p.set_items(seed_pages());
         p.set_visible(true);
         p.handle_key(&char_press("r"));

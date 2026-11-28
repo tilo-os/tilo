@@ -12,8 +12,10 @@ use tilo_ui_app::kurbo::*;
 use tilo_ui_app::retained_present::*;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::*;
+use tilo_ui_app::widget::Button;
 use tilo_ui_app::widget::*;
-use tilo_ui_app::widget::{Button, GraphCanvas, GraphCanvasConnection, GraphCanvasNode};
+use tilo_ui_drawing::{GraphCanvas, GraphCanvasConnection, GraphCanvasNode};
+
 use tilo_ui_base::a11y::*;
 use tilo_ui_base::component::*;
 use tilo_ui_base::i18n::*;

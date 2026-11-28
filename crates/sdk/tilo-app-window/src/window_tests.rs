@@ -4385,7 +4385,7 @@ fn a_players_picture_in_picture_request_becomes_a_floating_surface() {
 /// engine answers what video it shows, and the window's session keeps the answer.
 fn page_showing_a_video(
     rect: ui::kurbo::Rect,
-) -> (ui::widget::WebView, tilo_ui_webview::PageHandle) {
+) -> (tilo_ui_model::widget::WebView, tilo_ui_webview::PageHandle) {
     let engine = tilo_webview::test_engine::TestEngine::new();
     engine.set_media_element(Some(tilo_webview::MediaElementInfo {
         element_id: "video:1".to_owned(),
@@ -4396,7 +4396,8 @@ fn page_showing_a_video(
     let session: tilo_ui_webview::PageHandle = std::rc::Rc::new(std::cell::RefCell::new(Some(
         tilo_page_engine::PageSession::new(engine.clone()),
     )));
-    let mut view = ui::widget::WebView::new(engine).with_page(Some(std::rc::Rc::clone(&session)));
+    let mut view =
+        tilo_ui_model::widget::WebView::new(engine).with_page(Some(std::rc::Rc::clone(&session)));
     view.place(rect);
     (view, session)
 }
@@ -4677,7 +4678,7 @@ fn coded_picture(person: &str, source: wire::CallPictureSource) -> wire::CallPic
 #[test]
 fn a_call_picture_is_drawn_where_its_tile_reads_and_forgotten_when_it_stops_showing() {
     let person = "ab".repeat(32);
-    let slot = ui::widget::call_slot(&person, CallSource::Camera);
+    let slot = tilo_ui_media_widgets::call_slot(&person, CallSource::Camera);
     ui::live_pictures::forget(&slot);
     let (mut app, mut window) = window();
     send(

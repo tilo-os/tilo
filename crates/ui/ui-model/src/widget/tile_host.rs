@@ -3,9 +3,7 @@ use crate::widget::app_widget::AppWidget;
 use automerge::{AutoCommit, ObjId};
 use std::collections::{HashMap, VecDeque};
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
-use tilo_ui::floating_surface::{FloatingSurfaceProvider, FloatingSurfaceWidgetExt};
 use tilo_ui::time::{Duration, Instant};
-use tilo_ui::widget::AppKind;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::TaffyTreeExt;
@@ -15,6 +13,10 @@ use tilo_ui_base::{
     widget::AudiencePresentationProvider, widget::AudiencePresentationWidgetExt,
     widget::CompleteContentWidgetExt as _, widget::FullscreenProvider, widget::FullscreenWidgetExt,
     widget::Widget,
+};
+use tilo_ui_chrome::widget::AppKind;
+use tilo_ui_chrome::{
+    floating_surface::FloatingSurfaceProvider, floating_surface::FloatingSurfaceWidgetExt,
 };
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect, Shape};
@@ -485,19 +487,21 @@ impl TileHost {
         }
     }
 
-    fn app_history(&self) -> Option<&dyn tilo_ui::widget::WindowHistory> {
+    fn app_history(&self) -> Option<&dyn tilo_ui_chrome::widget::WindowHistory> {
         match &self.content {
             TileContent::App(app) => tilo_ui_base::widget::capability::capability::<
-                dyn tilo_ui::widget::WindowHistory,
+                dyn tilo_ui_chrome::widget::WindowHistory,
             >(app.as_ref() as &dyn Widget),
             TileContent::Stub { .. } | TileContent::Notice { .. } | TileContent::Arriving => None,
         }
     }
 
-    fn app_history_mut(&mut self) -> Option<&mut (dyn tilo_ui::widget::WindowHistory + 'static)> {
+    fn app_history_mut(
+        &mut self,
+    ) -> Option<&mut (dyn tilo_ui_chrome::widget::WindowHistory + 'static)> {
         match &mut self.content {
             TileContent::App(app) => tilo_ui_base::widget::capability::capability_mut::<
-                dyn tilo_ui::widget::WindowHistory,
+                dyn tilo_ui_chrome::widget::WindowHistory,
             >(app.as_mut() as &mut dyn Widget),
             TileContent::Stub { .. } | TileContent::Notice { .. } | TileContent::Arriving => None,
         }
@@ -512,13 +516,13 @@ impl TileHost {
         };
         let app = app.as_mut() as &mut dyn Widget;
         let runtime = tilo_ui_base::widget::capability::capability::<
-            dyn tilo_ui::widget::SearchableWindow,
+            dyn tilo_ui_chrome::widget::SearchableWindow,
         >(&*app)
         .is_some();
         let changed = if runtime {
-            tilo_ui_base::widget::capability::capability_mut::<dyn tilo_ui::widget::SearchableWindow>(
-                app,
-            )
+            tilo_ui_base::widget::capability::capability_mut::<
+                dyn tilo_ui_chrome::widget::SearchableWindow,
+            >(app)
             .is_some_and(|window| window.visit_search_root(visit))
         } else {
             visit(app)
@@ -1182,7 +1186,7 @@ impl FloatingSurfaceProvider for TileHost {
 
     fn take_floating_surface_request(
         &mut self,
-    ) -> Option<tilo_ui::floating_surface::FloatingSurfaceRequest> {
+    ) -> Option<tilo_ui_chrome::floating_surface::FloatingSurfaceRequest> {
         match &mut self.content {
             TileContent::App(widget) => widget.take_floating_surface_request(),
             TileContent::Stub { .. } | TileContent::Notice { .. } | TileContent::Arriving => None,
@@ -1257,7 +1261,7 @@ impl FloatingSurfaceProvider for TileHost {
 
     fn floating_surface_presentations(
         &self,
-    ) -> Vec<tilo_ui::floating_surface::FloatingSurfacePresentation> {
+    ) -> Vec<tilo_ui_chrome::floating_surface::FloatingSurfacePresentation> {
         match &self.content {
             TileContent::App(widget) => widget.floating_surface_presentations(),
             TileContent::Stub { .. } | TileContent::Notice { .. } | TileContent::Arriving => {
@@ -1277,7 +1281,7 @@ impl FloatingSurfaceProvider for TileHost {
 
     fn on_floating_surface_host_message(
         &mut self,
-        message: &tilo_ui::floating_surface::FloatingSurfaceHostMessage,
+        message: &tilo_ui_chrome::floating_surface::FloatingSurfaceHostMessage,
     ) {
         if let TileContent::App(widget) = &mut self.content {
             widget.on_floating_surface_host_message(message);
@@ -1364,7 +1368,7 @@ impl Widget for TileHost {
     tilo_ui_base::provides!(
         dyn tilo_ui_base::widget::FullscreenProvider,
         dyn tilo_ui::widget::Continuable,
-        dyn tilo_ui::floating_surface::FloatingSurfaceProvider,
+        dyn tilo_ui_chrome::floating_surface::FloatingSurfaceProvider,
         dyn tilo_ui_base::widget::AudiencePresentationProvider,
         dyn tilo_ui_base::widget::presence_topology::CollaborationTopology,
         dyn crate::history_mode::capability::FrameworkHistoryTopology,

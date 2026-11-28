@@ -5,10 +5,10 @@
 
 use tilo_ui_app::State;
 use tilo_ui_app::headless::Driver;
-use tilo_ui_app::{widget::Fullscreen, widget::FullscreenProps};
 use tilo_ui_base::component::Described;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{widget::Spacer, widget::Widget};
+use tilo_ui_window_widgets::{Fullscreen, FullscreenProps};
 
 /// A `Fullscreen` over a plain body, laid out at the window's size.
 fn presented(showing: bool) -> Box<dyn Widget> {

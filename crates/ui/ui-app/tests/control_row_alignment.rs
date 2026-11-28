@@ -17,14 +17,13 @@ use std::collections::HashMap;
 use tilo_ui_app::State;
 use tilo_ui_app::headless::Driver;
 use tilo_ui_app::widget::toggle_group::Segment;
-use tilo_ui_app::{
-    widget::Button, widget::Checkbox, widget::Chip, widget::Container, widget::Dropdown,
-    widget::NumberInput, widget::Row, widget::SearchField, widget::TextInput, widget::Toggle,
-    widget::ToggleGroup,
+use tilo_ui_app::widget::{
+    Button, Checkbox, Chip, Container, Dropdown, Row, SearchField, TextInput, Toggle, ToggleGroup,
 };
 use tilo_ui_base::presence::PathSegment;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_input_widgets::NumberInput;
 use vello::kurbo::Rect;
 
 /// Fine-pointer minimum target (HIG §9.6).

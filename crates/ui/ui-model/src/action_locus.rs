@@ -11,7 +11,7 @@ pub fn draw_action_presence(
     viewport: vello::kurbo::Rect,
     (surface, label_of): (&str, &dyn Fn(&str) -> Option<String>),
     now: tilo_ui::time::Instant,
-) -> Vec<tilo_ui::floating_surface::PaintedActionMarker> {
+) -> Vec<tilo_ui_chrome::floating_surface::PaintedActionMarker> {
     let mut painted = Vec::new();
     let occupied = occupied(tree, viewport);
     presence.relabel_items(label_of);
@@ -74,12 +74,12 @@ pub fn draw_action_presence(
         if let Some(marker) = marker
             && user.is_agent()
         {
-            painted.push(tilo_ui::floating_surface::PaintedActionMarker {
+            painted.push(tilo_ui_chrome::floating_surface::PaintedActionMarker {
                 interaction: interaction.clone(),
-                viewport: tilo_ui::floating_surface::protocol_rect_array(viewport),
-                marker: tilo_ui::floating_surface::protocol_rect_array(marker.bounds),
-                locus: tilo_ui::floating_surface::protocol_rect_array(bounds),
-                protected: tilo_ui::floating_surface::protocol_rect_array(
+                viewport: tilo_ui_chrome::floating_surface::protocol_rect_array(viewport),
+                marker: tilo_ui_chrome::floating_surface::protocol_rect_array(marker.bounds),
+                locus: tilo_ui_chrome::floating_surface::protocol_rect_array(bounds),
+                protected: tilo_ui_chrome::floating_surface::protocol_rect_array(
                     bounds.union(marker.bounds),
                 ),
             });

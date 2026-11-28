@@ -381,7 +381,7 @@ impl Dwell {
     }
 }
 
-pub(crate) fn kind_icon(kind: ToastKind) -> tilo_ui_base::icons::Icon {
+pub fn kind_icon(kind: ToastKind) -> tilo_ui_base::icons::Icon {
     match kind {
         ToastKind::Info => crate::widget::BannerKind::Info,
         ToastKind::Success => crate::widget::BannerKind::Success,
@@ -391,7 +391,7 @@ pub(crate) fn kind_icon(kind: ToastKind) -> tilo_ui_base::icons::Icon {
     .default_icon()
 }
 
-pub(crate) fn kind_color(kind: ToastKind, theme: &Theme) -> vello::peniko::Color {
+pub fn kind_color(kind: ToastKind, theme: &Theme) -> vello::peniko::Color {
     match kind {
         ToastKind::Info => theme.tokens.colors.semantic.info,
         ToastKind::Success => theme.tokens.colors.semantic.success,

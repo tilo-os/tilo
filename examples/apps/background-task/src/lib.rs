@@ -27,6 +27,7 @@ pub const APP_TITLE: &str = "Background Task";
 
 pub mod locales;
 
+use ui::inputs::NumberInput;
 use ui::prelude::*;
 
 /// The largest limit accepted.

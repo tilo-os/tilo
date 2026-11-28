@@ -21,7 +21,7 @@ pub struct Press {
     /// The value the view's intent carries: a menu row bound to a value edits it to this.
     edit: Option<crate::component::Value>,
     /// The address a part that runs nothing leads to, opened as a link opens it
-    /// ([`crate::widget::Link`]): a menu row that is a way to a page.
+    /// ([`tilo_ui_input_widgets::Link`]): a menu row that is a way to a page.
     link: Option<Rc<str>>,
 }
 

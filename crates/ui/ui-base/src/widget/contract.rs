@@ -760,7 +760,7 @@ pub trait Widget {
     }
 
     /// Offsets along `axis` that this widget, as a scroll view's content, offers it to settle on,
-    /// measured from its own leading edge: a board's lists ([`crate::widget::Board`]).
+    /// measured from its own leading edge: a board's lists ([`tilo_ui_window_widgets::Board`]).
     fn snap_points(&self, axis: ScrollAxis, out: &mut Vec<f32>) {
         let _ = (axis, out);
     }
@@ -994,7 +994,7 @@ pub trait Widget {
     }
 
     /// Whether this widget lays one retained [`children`](Widget::children) entry out itself (an
-    /// [`Embedded`](crate::widget::Embedded) part of a painted page) rather than through the window's
+    /// [`Embedded`](tilo_ui_window_widgets::Embedded) part of a painted page) rather than through the window's
     /// layout, which then gives it no node.
     fn lays_out_child(&self, _child_index: usize) -> bool {
         false

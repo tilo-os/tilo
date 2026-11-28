@@ -897,7 +897,7 @@ mod tests {
 
     impl tilo_ui_base::widget::ResourceOperations for OwnedRoot {
         fn local_resource_operation_handlers(&self) -> &'static [&'static str] {
-            &[crate::widget::resource_actions::OPERATION_TYPE]
+            &[tilo_ui_assistant::resource_actions::OPERATION_TYPE]
         }
 
         fn start_operation(
@@ -907,7 +907,7 @@ mod tests {
             _: &automerge::ObjId,
         ) -> Result<Option<tilo_ui_base::widget::ResourceOperationStart>, String> {
             let request = op.request();
-            if request.type_id != crate::widget::resource_actions::OPERATION_TYPE {
+            if request.type_id != tilo_ui_assistant::resource_actions::OPERATION_TYPE {
                 return Ok(None);
             }
             if !self.save_allowed {
@@ -958,7 +958,7 @@ mod tests {
 
     impl crate::widget::resources::PublishesResources for OwnedRoot {
         fn resources(&self, _: &automerge::AutoCommit) -> Vec<tilo_actions::ResourceSpec> {
-            vec![crate::widget::resource_actions::resource(
+            vec![tilo_ui_assistant::resource_actions::resource(
                 "test.quit",
                 "Draft",
                 "save",
@@ -1873,14 +1873,14 @@ mod tests {
             {
                 let calls = std::rc::Rc::new(std::cell::Cell::new(0));
                 let observed = calls.clone();
-                let resource = crate::widget::resource_actions::resource(
+                let resource = tilo_ui_assistant::resource_actions::resource(
                     "test.close",
                     "Replacement",
                     "save",
                     "Save",
                 );
                 let address = tilo_actions::ActionAddress::new(resource.id.as_str(), "save");
-                let root = crate::widget::resource_actions::immediate(
+                let root = tilo_ui_assistant::resource_actions::immediate(
                     Box::new(crate::widget::Text::new("replacement")),
                     resource,
                     move |_| {

@@ -24,7 +24,7 @@ fn toolkit_src() -> PathBuf {
 }
 
 /// The sources of the widget crates whose components a window builds besides the toolkit's.
-fn widget_crate_srcs() -> [PathBuf; 14] {
+fn widget_crate_srcs() -> [PathBuf; 21] {
     let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
     [
         ui.join("tilo-rich-edit/src"),
@@ -41,6 +41,13 @@ fn widget_crate_srcs() -> [PathBuf; 14] {
         ui.join("ui-map/src"),
         ui.join("ui-model/src"),
         ui.join("ui-controls/src"),
+        ui.join("ui-chrome/src"),
+        ui.join("ui-drawing/src"),
+        ui.join("ui-media-widgets/src"),
+        ui.join("ui-input-widgets/src"),
+        ui.join("ui-choosers/src"),
+        ui.join("ui-window-widgets/src"),
+        ui.join("ui-assistant/src"),
     ]
 }
 

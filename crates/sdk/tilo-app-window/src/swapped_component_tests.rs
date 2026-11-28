@@ -6,9 +6,9 @@
 use super::*;
 use tilo_render_protocol::patch::{Patch, local};
 use tilo_ui_base::tokens::MotionSource;
+use tilo_ui_window_widgets::Swapped;
 use ui::time::testing::with_monotonic_time as clock;
 use ui::time::{Duration, Instant};
-use ui::widget::Swapped;
 
 /// A view of a `ui.Swapped` that says it shows `shown` and holds a line of `words` in it, keyed by
 /// what it shows: the same nodes a view's two branches make.

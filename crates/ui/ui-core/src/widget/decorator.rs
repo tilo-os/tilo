@@ -22,8 +22,4 @@ use tilo_ui_base::{widget::identity::AsDynWidget, widget::identity::stand_in};
 
 tilo_ui_base::concrete_decorator_widget!(super::nav_list::NavList);
 tilo_ui_base::concrete_decorator_widget!(super::media_transport::MediaTransport);
-tilo_ui_base::concrete_decorator_widget!(super::window_search::QueryView);
-tilo_ui_base::concrete_decorator_widget!(super::TabStrip);
-tilo_ui_base::concrete_decorator_widget!(super::page_slide::PageSlide);
-tilo_ui_base::concrete_decorator_widget!(super::fullscreen_view::Fullscreen);
 tilo_ui_base::concrete_decorator_widget!([M: super::ListModel + 'static] super::VirtualList<M>);

@@ -250,7 +250,7 @@ fn fade_at(
 ) -> Option<(f32, f32)> {
     if let Some(swapped) = widget
         .as_any()
-        .and_then(|any| any.downcast_ref::<ui::widget::Swapped>())
+        .and_then(|any| any.downcast_ref::<tilo_ui_window_widgets::Swapped>())
     {
         let rect = tilo_ui_base::widget::Widget::get_rect(swapped);
         let stands = (rect.x0 - body.x0).abs() < 1.0

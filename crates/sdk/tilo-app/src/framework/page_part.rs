@@ -13,9 +13,10 @@ use std::rc::Rc;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::{widget::Element, widget::Widget};
+use tilo_ui_window_widgets::Embedded;
 use ui_core::vello::kurbo::Rect;
+use ui_core::widget::Column;
 use ui_core::winit::event::WindowEvent;
-use ui_core::{widget::Column, widget::Embedded};
 
 /// Where a part's widgets leave the actions they ask for.
 pub type Asked<A> = Rc<RefCell<Vec<A>>>;

@@ -16,6 +16,7 @@ pub const APP_TITLE: &str = "Bound Controls";
 
 pub mod locales;
 
+use ui::inputs::NumberInput;
 use ui::prelude::*;
 
 /// The regions a profile can choose.

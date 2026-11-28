@@ -11,16 +11,15 @@ use std::sync::Arc;
 use tilo_ui_app::component_testing::*;
 use tilo_ui_app::headless::Driver;
 use tilo_ui_app::headless::harness;
-use tilo_ui_app::{
-    widget::CodeEditor, widget::CodeEditorProps, widget::DescribedCards, widget::DropZone,
-    widget::DropZoneProps, widget::Image, widget::ImageProps, widget::MediaCardProps,
-    widget::MediaGrid, widget::MediaGridProps, widget::PagePreview, widget::PagePreviewProps,
-    widget::QrProps, widget::QrWidget,
+use tilo_ui_app::widget::{
+    CodeEditor, CodeEditorProps, DescribedCards, DropZone, DropZoneProps, Image, ImageProps,
+    MediaCardProps, MediaGrid, MediaGridProps, QrProps, QrWidget,
 };
 use tilo_ui_base::component::*;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{component::Component, component::Described, component::PropType};
+use tilo_ui_window_widgets::{PagePreview, PagePreviewProps};
 
 fn picture(src: &str) -> Value {
     Value::Picture(tilo_ui_app::tilo_ui_graph::component::Picture {

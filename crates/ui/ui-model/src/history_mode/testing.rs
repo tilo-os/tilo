@@ -579,8 +579,8 @@ pub fn native_effect_probe_parts(id: &'static str, operation: &'static str) -> E
     }
 }
 impl crate::widget::AppWidget for LiveOwner {
-    fn app_kind(&self) -> tilo_ui::widget::AppKind {
-        tilo_ui::widget::AppKind::Editor
+    fn app_kind(&self) -> tilo_ui_chrome::widget::AppKind {
+        tilo_ui_chrome::widget::AppKind::Editor
     }
     fn app_title(&self) -> &str {
         "Live effect probe"

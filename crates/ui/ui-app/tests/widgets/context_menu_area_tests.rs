@@ -25,6 +25,7 @@ use tilo_ui_base::text_selection::*;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::*;
 use tilo_ui_base::widget::*;
+use tilo_ui_input_widgets::Link;
 use winit::event::*;
 use winit::keyboard::*;
 /// The other kind of entry: a row that is the widget's own declared action. An agent
@@ -40,7 +41,7 @@ fn an_agent_chooses_a_widgets_own_action_from_its_row() {
     tilo_ui_app::process::scoped(&services, || {
         let area = ContextMenuArea::new(
             Box::new(
-                tilo_ui_app::widget::Link::new("https://example.org/page").with_label("The page"),
+                tilo_ui_input_widgets::Link::new("https://example.org/page").with_label("The page"),
             ),
             |_| {
                 vec![MenuEntry::bound(
@@ -299,7 +300,7 @@ fn a_link_under_the_pointer_offers_its_copy_beside_the_owners_rows() {
     tilo_ui_app::process::scoped(&services, || {
         let area = ContextMenuArea::new(
             Box::new(
-                tilo_ui_app::widget::Link::new("https://example.org/page").with_label("The page"),
+                tilo_ui_input_widgets::Link::new("https://example.org/page").with_label("The page"),
             ),
             |_| {
                 vec![MenuEntry::bound(

@@ -14,7 +14,8 @@ use tilo_ui_app::retained_present::*;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::*;
 use tilo_ui_app::widget::*;
-use tilo_ui_app::widget::{Docked, DockedProps};
+use tilo_ui_window_widgets::{Docked, DockedProps};
+
 use tilo_ui_base::a11y::*;
 use tilo_ui_base::component::Described;
 use tilo_ui_base::component::*;

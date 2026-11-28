@@ -519,6 +519,9 @@ tilo-app-package = { path = "../../core/tilo-app-package" }
 settings-store = { package = "tilo-settings-store", path = "../../desktop/settings", features = ["watch"] }
 tilo-files = { path = "../../platform/tilo-files", features = ["watch"] }
 
+tilo-ui-choosers = { version = "0.1.0", path = "../../ui/ui-choosers" }
+tilo-ui-drawing = { version = "0.1.0", path = "../../ui/ui-drawing" }
+tilo-ui-window-widgets = { version = "0.1.0", path = "../../ui/ui-window-widgets" }
 [dev-dependencies]
 # The notification service's socket, as an app connects it in tests.
 tilo-socket = { version = "0.1.0", path = "../../platform/tilo-socket" }

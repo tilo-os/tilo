@@ -1,0 +1,1587 @@
+//! `NumberInput` — a compact, click-to-type numeric field with steppers: a number you can nudge
+//! with `−`/`+` or click and type directly, parsed, validated and clamped to a range.
+
+use tilo_ui_base::i18n::widget_text;
+use tilo_ui_base::num::f32_of_f64;
+use tilo_ui_base::paint::PaintCtx;
+use tilo_ui_base::text_render::TextRenderer;
+use tilo_ui_base::theme::Theme;
+use tilo_ui_base::widget::DrawChild;
+#[path = "number_input_component.rs"]
+mod component;
+pub use component::NumberInputProps;
+use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
+use tilo_ui_base::widget::TaffyTreeExt;
+use tilo_ui_base::widget::Widget;
+use tilo_ui_base::{
+    widget::ActionEmitter, widget::ControlBindingKind, widget::ControlBindingMetadata,
+};
+use tilo_ui_base::{widget::AppModel, widget::ModelPath};
+use tilo_ui_base::{widget::binding::BoxedBinding, widget::binding::Pulled};
+use tilo_ui_controls::{widget::TextInput, widget::TextInputKind};
+use vello::kurbo::{Point, Rect};
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::keyboard::{Key, NamedKey};
+
+/// Narrowest framed control at 1×. The stepper buttons are `height`-sized
+/// squares; the field takes the remainder.
+const DEFAULT_WIDTH: f64 = 140.0;
+const GAP: f64 = 4.0;
+
+/// What goes between a number and its `unit` in `locale`: nothing before a
+/// percent, per-mille or degree sign in the locales that write them so
+/// (`50%`, `20°`), a no-break space where the locale sets them apart
+/// (`50 %` in German and French), and a space before a word unit (`16 px`).
+fn unit_joiner(locale: &str, unit: &str) -> &'static str {
+    let sign = matches!(unit, "%" | "‰" | "°" | "′" | "″");
+    if !sign {
+        return " ";
+    }
+    let language = locale
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let spaced = unit != "°"
+        && matches!(
+            language.as_str(),
+            "de" | "fr"
+                | "es"
+                | "nb"
+                | "nn"
+                | "no"
+                | "sv"
+                | "fi"
+                | "da"
+                | "cs"
+                | "sk"
+                | "ru"
+                | "et"
+        );
+    if spaced { "\u{a0}" } else { "" }
+}
+
+/// Parse the leading numeric portion of `s` into an `f64`.
+fn parse_leading_number(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let mut end = 0usize;
+    let mut seen_dot = false;
+    let mut seen_digit = false;
+    for (i, c) in s.char_indices() {
+        if (c == '-' || c == '+') && i == 0 {
+            end = i.saturating_add(c.len_utf8());
+            continue;
+        }
+        if c == '.' {
+            if seen_dot {
+                break;
+            }
+            seen_dot = true;
+            end = i.saturating_add(c.len_utf8());
+            continue;
+        }
+        if c.is_ascii_digit() {
+            seen_digit = true;
+            end = i.saturating_add(c.len_utf8());
+            continue;
+        }
+        break;
+    }
+    if !seen_digit {
+        return None;
+    }
+    // `end` is always 0 or the byte offset just past a char boundary
+    // visited above, so this can never actually miss — `.get` keeps the
+    // lint satisfied without asserting that at runtime.
+    s.get(..end).and_then(|leading| leading.parse::<f64>().ok())
+}
+
+/// `i64::MIN`/`MAX` as `f64` *literals* (not casts), so clamping into `i64`'s range below
+/// doesn't itself need a lossy-cast allow.
+const I64_MIN_AS_F64: f64 = -9_223_372_036_854_775_808.0;
+const I64_MAX_AS_F64: f64 = 9_223_372_036_854_775_807.0;
+
+/// Rounds `v` to the nearest `i64`, clamping first so the saturating
+/// float-to-int cast is an explicit, visible step rather than an
+/// implicit one the lint can't see through.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "value is clamped into i64's representable range immediately above"
+)]
+fn round_to_i64(v: f64) -> i64 {
+    v.round().clamp(I64_MIN_AS_F64, I64_MAX_AS_F64) as i64
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepperPart {
+    Decrease,
+    /// The `+` button, at the trailing end.
+    Increase,
+}
+
+/// Immediate-mode number stepper: `− value +`, the face of a [`NumberInput`].
+#[derive(Clone, Copy, Debug)]
+pub struct NumberStepperFace<'a> {
+    rect: Rect,
+    value: &'a str,
+    names: (&'a str, &'a str),
+    control_size: tilo_ui_controls::widget::ControlSize,
+    framed: bool,
+    hovered: Option<StepperPart>,
+    pressed: Option<StepperPart>,
+    /// The buttons that cannot move the value further: the `−` at the range's start, the `+`
+    /// at its end.
+    spent: (bool, bool),
+    disabled: bool,
+}
+
+impl<'a> NumberStepperFace<'a> {
+    /// An inline stepper in `rect` showing `value` (already formatted: a
+    /// number and its unit, or the host's own terms such as a clock time).
+    #[must_use]
+    pub fn new(rect: Rect, value: &'a str) -> Self {
+        Self {
+            rect,
+            value,
+            names: ("Decrease", "Increase"),
+            control_size: tilo_ui_controls::widget::ControlSize::Regular,
+            framed: false,
+            hovered: None,
+            pressed: None,
+            spent: (false, false),
+            disabled: false,
+        }
+    }
+
+    /// What the two buttons are called for assistive technology and
+    /// tooltips, when "Decrease" and "Increase" say less than the host's
+    /// own words ("Earlier", "Later").
+    #[must_use]
+    pub fn names(mut self, decrease: &'a str, increase: &'a str) -> Self {
+        self.names = (decrease, increase);
+        self
+    }
+
+    #[must_use]
+    pub fn control_size(mut self, size: tilo_ui_controls::widget::ControlSize) -> Self {
+        self.control_size = size;
+        self
+    }
+
+    /// The framed control's secondary steppers; the value is the host's
+    /// field, not painted here.
+    #[must_use]
+    pub fn framed(mut self) -> Self {
+        self.framed = true;
+        self
+    }
+
+    #[must_use]
+    pub fn hovered(mut self, part: Option<StepperPart>) -> Self {
+        self.hovered = part;
+        self
+    }
+
+    /// The button held down, which shows pressed until it is let go.
+    #[must_use]
+    pub fn pressed(mut self, part: Option<StepperPart>) -> Self {
+        self.pressed = part;
+        self
+    }
+
+    /// Which buttons have nowhere left to go (the value stands at that end of its range): they
+    /// show unavailable, so the end is seen before it is pressed against.
+    #[must_use]
+    pub fn spent(mut self, decrease: bool, increase: bool) -> Self {
+        self.spent = (decrease, increase);
+        self
+    }
+
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    #[must_use]
+    pub fn height(size: tilo_ui_controls::widget::ControlSize, theme: &Theme) -> f64 {
+        size.height(theme)
+    }
+
+    /// The width an inline stepper of `size` needs so each of `values` fits between its
+    /// steppers without the control changing width as it steps.
+    #[must_use]
+    pub fn width(
+        size: tilo_ui_controls::widget::ControlSize,
+        values: &[&str],
+        text: &mut TextRenderer,
+        theme: &Theme,
+    ) -> f64 {
+        let style = size.label_style(theme).numeric();
+        let padding = f64::from(theme.padding_standard);
+        let value = values
+            .iter()
+            .map(|value| f64::from(text.measure_style(value, None, &style).0))
+            .fold(0.0, f64::max);
+        (value + 2.0 * padding + 2.0 * size.height(theme) + 2.0 * GAP).ceil()
+    }
+
+    /// The `−` and `+` button faces: squares of the rect's height.
+    #[must_use]
+    pub fn steppers(&self) -> (Rect, Rect) {
+        let r = self.rect;
+        let h = r.height();
+        (
+            Rect::new(r.x0, r.y0, r.x0 + h, r.y1),
+            Rect::new(r.x1 - h, r.y0, r.x1, r.y1),
+        )
+    }
+
+    #[must_use]
+    pub fn value_rect(&self) -> Rect {
+        let (minus, plus) = self.steppers();
+        Rect::new(minus.x1 + GAP, self.rect.y0, plus.x0 - GAP, self.rect.y1)
+    }
+
+    #[must_use]
+    pub fn hit_rects(&self, theme: &Theme) -> (Rect, Rect) {
+        let (minus, plus) = self.steppers();
+        (
+            self.button(minus, StepperPart::Decrease).hit_rect(theme),
+            self.button(plus, StepperPart::Increase).hit_rect(theme),
+        )
+    }
+
+    /// The button under `point`, by its pointer target.
+    #[must_use]
+    pub fn part_at(&self, theme: &Theme, point: Point) -> Option<StepperPart> {
+        let (minus, plus) = self.hit_rects(theme);
+        if minus.contains(point) {
+            Some(StepperPart::Decrease)
+        } else if plus.contains(point) {
+            Some(StepperPart::Increase)
+        } else {
+            None
+        }
+    }
+
+    fn button(&self, rect: Rect, part: StepperPart) -> tilo_ui_controls::widget::ButtonFace<'a> {
+        let (icon, name) = match part {
+            StepperPart::Decrease => (tilo_ui_base::icons::Icon::Minus, self.names.0),
+            StepperPart::Increase => (tilo_ui_base::icons::Icon::Plus, self.names.1),
+        };
+        let role = if self.framed {
+            tilo_ui_controls::widget::ButtonRole::Secondary
+        } else {
+            tilo_ui_controls::widget::ButtonRole::Plain
+        };
+        let spent = match part {
+            StepperPart::Decrease => self.spent.0,
+            StepperPart::Increase => self.spent.1,
+        };
+        let live = !self.disabled && !spent;
+        tilo_ui_controls::widget::ButtonFace::icon_only(rect, icon, name)
+            .role(role)
+            .control_size(self.control_size)
+            .hovered(self.hovered == Some(part) && live)
+            .pressed(self.pressed == Some(part) && live)
+            .disabled(spent && !self.disabled)
+    }
+
+    pub fn paint_steppers(&self, ctx: &mut PaintCtx<'_>) {
+        let (minus, plus) = self.steppers();
+        for (rect, part) in [
+            (minus, StepperPart::Decrease),
+            (plus, StepperPart::Increase),
+        ] {
+            tilo_ui_controls::widget::Button::paint(
+                ctx.scene,
+                ctx.transform,
+                ctx.text,
+                ctx.theme,
+                &self.button(rect, part),
+            );
+        }
+    }
+
+    pub fn paint_value(&self, ctx: &mut PaintCtx<'_>) {
+        let style = self.control_size.label_style(ctx.theme).numeric();
+        let (w, h) = ctx.text.measure_style(self.value, None, &style);
+        let centre = self.value_rect().center();
+        let x = centre.x - f64::from(w) / 2.0;
+        let y = centre.y - f64::from(h) / 2.0;
+        ctx.text.draw_style(
+            ctx.scene,
+            self.value,
+            ctx.theme.tokens.colors.text_primary,
+            ctx.transform.pre_translate((x, y).into()),
+            None,
+            &style,
+        );
+    }
+
+    pub fn paint(&self, ctx: &mut PaintCtx<'_>) {
+        if self.disabled {
+            tilo_ui_controls::widget::paint_disabled(ctx.scene, ctx.transform, &self.rect);
+        }
+        self.paint_steppers(ctx);
+        if !self.framed {
+            self.paint_value(ctx);
+        }
+        if self.disabled {
+            ctx.scene.pop_layer();
+        }
+    }
+}
+
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is an independent widget-configuration or ephemeral-UI-state flag (focus/hover/pending/bound/enabled), not a state machine; grouping them would misrepresent orthogonal concerns and ripple through every accessor in this file"
+)]
+pub struct NumberInput {
+    id: String,
+    accessible_name: Option<String>,
+    /// Canonical value — the single source of truth. The embedded field's
+    /// text is a *view* of this (re-synced on every commit); `value` is
+    /// what [`value`](NumberInput::value) reports.
+    value: f64,
+    min: f64,
+    max: f64,
+    step: f64,
+    /// Decimal places used to format the value for display. `0` renders an
+    /// integer (font size, margins); `>0` renders a fixed-precision float
+    /// (line spacing `1.15`, opacity `0.50`).
+    decimals: usize,
+    /// Unit suffix shown after the number (`"px"`, `"%"`, `"pt"`). Purely
+    /// cosmetic — it's baked into the display text and stripped on parse.
+    suffix: String,
+    /// Shows a value in the app's own terms ("Now", "10:57") instead of
+    /// the number and its unit.
+    formatter: Option<Box<dyn Fn(f64) -> String>>,
+    /// Reads typed text back into a value, paired with `formatter`.
+    parser: Option<Box<dyn Fn(&str) -> Option<f64>>>,
+    rect: Rect,
+    field: TextInput,
+    field_rect: Rect,
+    minus_rect: Rect,
+    plus_rect: Rect,
+    last_cursor: Point,
+    is_focused: bool,
+    /// See [`ColorPicker`](crate::color_picker::ColorPicker)'s hex-input focus dance: the embedded
+    /// field isn't in the parent's `node_map`, so when it asks for focus it sets *our* node id.
+    field_focus_pending: bool,
+    minus_hover: bool,
+    /// The stepper the pointer holds down, shown pressed until it is let go.
+    held: Option<StepperPart>,
+    plus_hover: bool,
+    /// One-shot record of the last *committed user change*, drained by
+    /// [`take_changed`](NumberInput::take_changed).
+    changed: Option<f64>,
+    binding: Option<BoxedBinding<f64>>,
+    action: Option<ActionEmitter<f64>>,
+    edits: Option<tilo_ui_base::component::Bound<f64>>,
+    enabled: bool,
+    control_size: tilo_ui_controls::widget::ControlSize,
+    /// An inline stepper (`− value +`) with bare steppers and no field frame, for toolbars
+    /// (zoom, page, point size, copies).
+    compact: bool,
+    /// The footprint and type seen in `build_layout`, for the measured width.
+    minimum: Size<f32>,
+    field_padding: f32,
+    value_style: tilo_ui_base::text_render::TextStyle,
+    interaction: tilo_ui_base::interaction::InteractionEnvironment,
+    /// The values its width was last fitted to, as shown: while they stand, it asks for no
+    /// layout.
+    fitted: Option<[String; 3]>,
+
+    /// Input or a new document value changed what this widget paints: it
+    /// repaints once, and rests after the frame draws it.
+    dirty: bool,
+}
+
+impl NumberInput {
+    fn effectively_enabled(&self) -> bool {
+        self.enabled && self.action.as_ref().is_none_or(ActionEmitter::is_available)
+    }
+    /// Construct a number field showing `value`, with a default range of
+    /// the full `f64` line, `step = 1`, integer display, and no suffix.
+    pub fn new(value: f64) -> Self {
+        let mut s = Self {
+            dirty: true,
+            id: String::new(),
+            accessible_name: None,
+            value,
+            min: f64::NEG_INFINITY,
+            max: f64::INFINITY,
+            step: 1.0,
+            decimals: 0,
+            suffix: String::new(),
+            formatter: None,
+            parser: None,
+            rect: Rect::ZERO,
+            field: TextInput::local().with_kind(TextInputKind::Number),
+            field_rect: Rect::ZERO,
+            minus_rect: Rect::ZERO,
+            plus_rect: Rect::ZERO,
+            last_cursor: Point::ZERO,
+            is_focused: false,
+            field_focus_pending: false,
+            minus_hover: false,
+            held: None,
+            plus_hover: false,
+            changed: None,
+            binding: None,
+            action: None,
+            edits: None,
+            enabled: true,
+            control_size: tilo_ui_controls::widget::ControlSize::Regular,
+            compact: false,
+            minimum: Size::ZERO,
+            field_padding: 0.0,
+            value_style: tilo_ui_base::tokens::typography::stock()
+                .style(tilo_ui_controls::widget::ControlSize::Regular.text_role())
+                .numeric(),
+            interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
+            fitted: None,
+        };
+        s.value = s.value.clamp(s.min, s.max);
+        s.sync_field();
+        s
+    }
+
+    /// Create a true two-way binding to typed process-local numeric state.
+    pub fn from_state(state: &tilo_ui_base::LocalState<f64>) -> Self {
+        let (value, binding) = tilo_ui_base::widget::binding::local(state);
+        Self {
+            dirty: true,
+            binding: Some(binding),
+            ..Self::new(value)
+        }
+    }
+
+    /// Clamp committed + typed values to `[min, max]`. The current value is
+    /// re-clamped immediately.
+    #[must_use]
+    pub fn with_range(mut self, min: f64, max: f64) -> Self {
+        self.min = min;
+        self.max = max;
+        self.value = self.value.clamp(min, max);
+        self.sync_field();
+        self.publish_local_state();
+        self
+    }
+
+    #[must_use]
+    pub fn with_step(mut self, step: f64) -> Self {
+        self.step = step;
+        self
+    }
+
+    /// Decimal places for display (`0` = integer). Also re-formats the
+    /// current value.
+    #[must_use]
+    pub fn with_precision(mut self, decimals: usize) -> Self {
+        self.decimals = decimals;
+        self.sync_field();
+        self
+    }
+
+    /// Show each value in the app's own words (a time stepper's "Now" or "10:57"); `parse`
+    /// reads what the person types back into a value (`None` keeps the current one).
+    #[must_use]
+    pub fn with_value_format(
+        mut self,
+        format: impl Fn(f64) -> String + 'static,
+        parse: impl Fn(&str) -> Option<f64> + 'static,
+    ) -> Self {
+        self.formatter = Some(Box::new(format));
+        self.parser = Some(Box::new(parse));
+        self.sync_field();
+        self
+    }
+
+    fn parse_text(&self, text: &str) -> Option<f64> {
+        match &self.parser {
+            Some(parse) => parse(text),
+            None => parse_leading_number(text),
+        }
+    }
+
+    /// Unit suffix appended to the displayed number (`"px"`, `"%"`, …),
+    /// placed as the locale writes it (`50%` in English, `50 %` in German).
+    #[must_use]
+    pub fn with_suffix(mut self, suffix: &str) -> Self {
+        self.suffix = suffix.to_string();
+        self.sync_field();
+        self
+    }
+
+    /// Override the [`Widget::test_id`]; also used to disambiguate multiple
+    /// number fields in one inspector.
+    #[must_use]
+    pub fn with_id(mut self, id: &str) -> Self {
+        self.id = id.to_string();
+        self
+    }
+
+    /// Name the complete number input for assistive technology.
+    #[must_use]
+    pub fn with_accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.accessible_name = Some(name.into());
+        self
+    }
+
+    /// The control's height and the role of its value (see
+    /// [`ControlSize`](tilo_ui_controls::widget::ControlSize)). The width is always
+    /// measured to hold every value the control can show.
+    #[must_use]
+    pub fn control_size(mut self, size: tilo_ui_controls::widget::ControlSize) -> Self {
+        self.control_size = size;
+        self
+    }
+
+    /// An inline stepper: bare `−` and `+` icon buttons either side of the value, no field
+    /// frame, as wide as the widest value. Clicking the value edits it in place.
+    #[must_use]
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
+    #[must_use]
+    pub fn on_action(mut self, binding: tilo_actions::ActionBinding<f64>) -> Self {
+        self.action = Some(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)));
+        self.changed = None;
+        self
+    }
+
+    #[must_use]
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self.field.set_disabled(!enabled);
+        self
+    }
+
+    /// Change whether it can be changed now; see [`Self::with_enabled`].
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.dirty = true;
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            self.field.set_disabled(!enabled);
+        }
+    }
+
+    /// The current numeric value (always within `[min, max]`).
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+
+    /// Push a value in programmatically. Clamps and re-formats the display, but does NOT report
+    /// a change through [`take_changed`](NumberInput::take_changed).
+    pub fn set_value(&mut self, v: f64) {
+        self.dirty = true;
+        self.value = v.clamp(self.min, self.max);
+        self.sync_field();
+        if self.action.is_none() {
+            self.publish_local_state();
+        }
+    }
+
+    /// Poll for a committed user change since the last call, draining it.
+    /// Returns `Some(value)` after the user commits via Enter / a stepper /
+    /// blur; `None` otherwise.
+    pub fn take_changed(&mut self) -> Option<f64> {
+        self.changed.take()
+    }
+
+    /// Whether the control currently owns keyboard focus (the embedded text
+    /// input is being edited).
+    pub fn is_editing(&self) -> bool {
+        self.field.is_focused()
+    }
+
+    #[must_use]
+    pub fn range(&self) -> (f64, f64) {
+        (self.min, self.max)
+    }
+
+    #[must_use]
+    pub fn is_compact(&self) -> bool {
+        self.compact
+    }
+
+    /// Format `value` for display: `decimals`-precision number plus the
+    /// unit suffix (space-separated when a suffix is present).
+    fn format_value(&self) -> String {
+        self.format_display(self.value)
+    }
+
+    /// `value` formatted exactly as [`Self::format_value`] would show it.
+    /// The value and the ends of its range, as the control shows them: what its width fits.
+    fn shown_values(&self) -> [String; 3] {
+        [self.value, self.min, self.max].map(|value| self.format_display(value))
+    }
+
+    fn format_display(&self, value: f64) -> String {
+        if let Some(format) = &self.formatter {
+            return format(value);
+        }
+        let n = if self.decimals == 0 {
+            format!("{}", round_to_i64(value))
+        } else {
+            format!("{:.*}", self.decimals, value)
+        };
+        if self.suffix.is_empty() {
+            n
+        } else {
+            let locale = tilo_ui_base::i18n::I18nManager::current_locale();
+            format!("{n}{}{}", unit_joiner(&locale, &self.suffix), self.suffix)
+        }
+    }
+
+    /// Control width that holds `display` in the field beside two
+    /// `height`-square steppers: `field_padding` either side of the text,
+    /// the two buttons and the gaps between, never below `minimum.width`.
+    fn required_width(
+        minimum: Size<f32>,
+        field_padding: f32,
+        display: &str,
+        style: &tilo_ui_base::text_render::TextStyle,
+        text: &mut TextRenderer,
+    ) -> f32 {
+        let (value_width, _) = text.measure_style(display, None, style);
+        minimum
+            .width
+            .max(value_width + field_padding * 2.0 + minimum.height * 2.0 + f32_of_f64(GAP * 2.0))
+            .ceil()
+    }
+
+    /// The footprint `build_layout` starts from: the size's height (a
+    /// coarse pointer grows it to the minimum target; a fine one reaches the
+    /// target through the steppers' hit rects) and, for the framed control,
+    /// the reference width at the text scale.
+    fn base_footprint(&self, theme: &Theme) -> Size<f32> {
+        let height = self.control_size.height(theme);
+        let height = if self.interaction.supports_hover() {
+            height
+        } else {
+            height.max(f64::from(self.interaction.minimum_target()))
+        };
+        let width = if self.compact {
+            0.0
+        } else {
+            DEFAULT_WIDTH * f64::from(theme.text_scale)
+        };
+        Size {
+            width: f32_of_f64(width),
+            height: f32_of_f64(height),
+        }
+    }
+
+    /// Width this control needs so **every** value it can show fits — the current value and the
+    /// finite ends of its range, formatted with the configured precision and suffix — beside
+    /// its steppers.
+    pub fn preferred_width(&self, theme: &Theme, text: &mut TextRenderer) -> f64 {
+        let minimum = self.base_footprint(theme);
+        let padding = f32_of_f64(self.field.text_padding_x(theme));
+        let style = self.value_style_in(theme);
+        let widest = [self.value, self.min, self.max]
+            .into_iter()
+            .filter(|value| value.is_finite())
+            .map(|value| {
+                Self::required_width(minimum, padding, &self.format_display(value), &style, text)
+            })
+            .fold(minimum.width, f32::max);
+        f64::from(widest)
+    }
+
+    fn sync_field(&mut self) {
+        self.dirty = true;
+        let t = self.format_value();
+        self.field.set_text(&t);
+    }
+
+    /// Commit whatever is typed: parse the leading number, clamp, adopt it.
+    fn commit_local(&mut self) {
+        if let Some(parsed) = self.parse_text(self.field.value()) {
+            let clamped = parsed.clamp(self.min, self.max);
+            if !clamped.is_nan() && clamped.total_cmp(&self.value).is_ne() {
+                let held = std::mem::replace(&mut self.value, clamped);
+                self.record_user_value(clamped, held);
+            }
+        }
+        // Whether or not the value moved, re-render the canonical text so a
+        // trailing unit is restored and bad input is discarded.
+        self.sync_field();
+    }
+
+    /// Move the value by `delta` (one stepper press / arrow), clamping. Records a change +
+    /// pending write when it actually moves.
+    fn step_by(&mut self, delta: f64) {
+        let next = tilo_ui_base::num::snap_decimal(self.value + delta, &[self.value, delta])
+            .clamp(self.min, self.max);
+        if !next.is_nan() && next.total_cmp(&self.value).is_ne() {
+            let held = std::mem::replace(&mut self.value, next);
+            self.record_user_value(next, held);
+        }
+        self.sync_field();
+    }
+
+    /// Position the control at an externally-computed `rect`, without a
+    /// taffy node — the mirror of [`TextInput::apply_layout_external`].
+    /// Computes the same sub-rects `apply_layout` does.
+    pub fn apply_layout_external(&mut self, rect: Rect) {
+        self.rect = rect;
+        let (x0, y0, x1, y1) = (rect.x0, rect.y0, rect.x1, rect.y1);
+        let h = y1 - y0;
+        self.minus_rect = Rect::new(x0, y0, x0 + h, y1);
+        self.plus_rect = Rect::new(x1 - h, y0, x1, y1);
+        self.field_rect = Rect::new(self.minus_rect.x1 + GAP, y0, self.plus_rect.x0 - GAP, y1);
+        self.field.apply_layout_external(self.field_rect);
+    }
+
+    fn value_style_in(&self, theme: &Theme) -> tilo_ui_base::text_render::TextStyle {
+        if self.compact {
+            self.control_size.label_style(theme).numeric()
+        } else {
+            theme.text(tilo_ui_base::tokens::TextRole::Body)
+        }
+    }
+
+    fn stepper_hit(&self, stepper: Rect) -> Rect {
+        self.interaction.minimum_target_rect(stepper)
+    }
+
+    fn publish_local_state(&mut self) {
+        if let Some(binding) = &mut self.binding {
+            binding.publish(&self.value);
+        }
+    }
+
+    /// Tell the value the person set; one their grants keep from them is sent all the same, to be
+    /// refused with why, and the control goes back to `held`.
+    fn record_user_value(&mut self, value: f64, held: f64) {
+        if let Some(action) = &mut self.action {
+            let refused = !action.is_available();
+            let _ = action.press(value);
+            if refused {
+                self.value = held;
+                return;
+            }
+        } else {
+            self.changed = Some(value);
+            self.publish_local_state();
+        }
+        if let Some(edits) = &self.edits {
+            edits.edited(tilo_ui_base::component::Value::Float(value));
+        }
+    }
+
+    /// Report each committed value to the component binding `edits`, as a described component's
+    /// value control does: a person's typing and steppers, never a value the view gave.
+    #[must_use]
+    pub fn on_edit(mut self, edits: tilo_ui_base::component::Bound<f64>) -> Self {
+        self.edits = Some(edits);
+        self
+    }
+}
+
+impl Widget for NumberInput {
+    tilo_ui_base::described!();
+
+    tilo_ui_base::provides!(dyn tilo_ui_base::widget::controls::ActionControls);
+
+    fn set_interaction_environment(
+        &mut self,
+        environment: tilo_ui_base::interaction::InteractionEnvironment,
+    ) {
+        self.interaction = environment;
+        self.field.set_interaction_environment(environment);
+        self.minus_hover &= environment.supports_hover();
+        self.plus_hover &= environment.supports_hover();
+    }
+
+    fn sync(&mut self, state: &AppModel, root: &ModelPath) {
+        if self.field.is_focused() {
+            return;
+        }
+        if let Some(binding) = &mut self.binding
+            && let Pulled::Value(v) = binding.pull(state, root)
+        {
+            let clamped = v.clamp(self.min, self.max);
+            if !clamped.is_nan() && clamped.total_cmp(&self.value).is_ne() {
+                self.dirty = true;
+                self.value = clamped;
+                self.sync_field();
+            }
+        }
+    }
+
+    fn build_layout(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        theme: &Theme,
+        node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
+    ) -> NodeId {
+        let size = self.base_footprint(theme);
+        self.minimum = size;
+        self.field_padding = f32_of_f64(self.field.text_padding_x(theme));
+        self.value_style = self.value_style_in(theme);
+        let style = Style {
+            size: Size::from_lengths(size.width, size.height),
+            // A fixed target: in a row that overflows, the fluid field beside
+            // it gives, not the stepper (taffy would otherwise squeeze this
+            // leaf below its own size — see `Toggle::build_layout`).
+            flex_shrink: 0.0,
+            ..Default::default()
+        };
+        taffy.widget_leaf(style, node_map, self)
+    }
+
+    /// Every value the control can show fits, so stepping never resizes it: its width follows
+    /// from what it shows, before the first solve.
+    fn size_before_solve(
+        &mut self,
+        tree: &mut TaffyTree<()>,
+        node: NodeId,
+        text: &mut TextRenderer,
+    ) {
+        let width = [self.value, self.min, self.max]
+            .into_iter()
+            .filter(|value| value.is_finite())
+            .map(|value| {
+                Self::required_width(
+                    self.minimum,
+                    self.field_padding,
+                    &self.format_display(value),
+                    &self.value_style,
+                    text,
+                )
+            })
+            .fold(self.minimum.width, f32::max);
+        self.fitted = Some(self.shown_values());
+        let Ok(current) = tree.style(node) else {
+            return;
+        };
+        let mut style = current.clone();
+        style.size.width = Dimension::length(width);
+        if style != *current {
+            let _ = tree.set_style(node, style);
+        }
+    }
+
+    fn is_layout_dirty(&self) -> bool {
+        self.fitted.as_ref() != Some(&self.shown_values())
+    }
+
+    fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
+        self.apply_layout_external(tilo_ui_base::widget::layout_rect(taffy, node, origin));
+    }
+
+    fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        #[allow(
+            unused_variables,
+            unused_mut,
+            reason = "a draw binds only the parts it uses"
+        )]
+        let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
+        let disabled = !self.effectively_enabled();
+        if disabled {
+            tilo_ui_controls::widget::paint_disabled(scene, transform, &self.rect);
+        }
+
+        let shown = self.format_value();
+        let hovered = if self.minus_hover {
+            Some(StepperPart::Decrease)
+        } else if self.plus_hover {
+            Some(StepperPart::Increase)
+        } else {
+            None
+        };
+        let face = NumberStepperFace::new(self.rect, &shown)
+            .control_size(self.control_size)
+            .hovered(hovered)
+            .pressed(self.held)
+            .spent(self.value <= self.min, self.value >= self.max)
+            .disabled(disabled);
+        let face = if self.compact { face } else { face.framed() };
+        let mut ctx = PaintCtx::new(scene, transform, text_renderer, theme);
+        face.paint_steppers(&mut ctx);
+        if self.compact && !self.field.is_focused() {
+            face.paint_value(&mut ctx);
+        } else {
+            self.field
+                .draw_child(ctx.scene, ctx.transform, ctx.text, theme, &env);
+        }
+
+        if disabled {
+            scene.pop_layer();
+        }
+    }
+
+    fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        self.dirty = true;
+        // One whose action the person may not run still takes their steps and typing: what they
+        // set is sent to be refused with why ([`Self::record_user_value`]).
+        if !self.enabled {
+            return;
+        }
+
+        let prev_focus = *ctx.focus_target;
+        self.field.handle_event(event, ctx);
+        if *ctx.focus_target != prev_focus && self.field_rect.contains(self.last_cursor) {
+            self.field_focus_pending = true;
+        }
+
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = ctx.logical(position);
+                self.last_cursor = p;
+                let mh = self.stepper_hit(self.minus_rect).contains(p);
+                let ph = !mh && self.stepper_hit(self.plus_rect).contains(p);
+                if mh != self.minus_hover || ph != self.plus_hover {
+                    self.minus_hover = mh;
+                    self.plus_hover = ph;
+                    *ctx.handled = true;
+                }
+            }
+            WindowEvent::MouseInput {
+                state: el,
+                button: MouseButton::Left,
+                ..
+            } if *el == ElementState::Pressed => {
+                let part = if self.minus_hover {
+                    Some((StepperPart::Decrease, -self.step))
+                } else if self.plus_hover {
+                    Some((StepperPart::Increase, self.step))
+                } else {
+                    None
+                };
+                if let Some((part, delta)) = part {
+                    if self.field.is_focused() {
+                        self.commit_local();
+                        self.field.set_focus(false);
+                    }
+                    self.held = Some(part);
+                    self.step_by(delta);
+                    *ctx.focus_target = Some(ctx.node_id);
+                    *ctx.handled = true;
+                } else if !self.field_rect.contains(self.last_cursor) && self.field.is_focused() {
+                    self.commit_local();
+                    self.field.set_focus(false);
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } if self.held.take().is_some() => {
+                *ctx.handled = true;
+            }
+            WindowEvent::KeyboardInput {
+                event: key_event, ..
+            } if key_event.state == ElementState::Pressed && self.field.is_focused() => {
+                // Page Up and Page Down move ten steps, as a spin button's do.
+                let page = self.step * 10.0;
+                match &key_event.logical_key {
+                    Key::Named(NamedKey::Enter) => {
+                        self.commit_local();
+                        *ctx.handled = true;
+                    }
+                    Key::Named(NamedKey::PageUp) => {
+                        self.commit_local();
+                        self.step_by(page);
+                        *ctx.handled = true;
+                    }
+                    Key::Named(NamedKey::PageDown) => {
+                        self.commit_local();
+                        self.step_by(-page);
+                        *ctx.handled = true;
+                    }
+                    // Escape takes back what was typed and not yet kept; with nothing typed it
+                    // is the window's (a sheet closes).
+                    Key::Named(NamedKey::Escape) if self.field.value() != self.format_value() => {
+                        self.sync_field();
+                        *ctx.handled = true;
+                    }
+                    Key::Named(NamedKey::ArrowUp) => {
+                        self.commit_local();
+                        self.step_by(self.step);
+                        *ctx.handled = true;
+                    }
+                    Key::Named(NamedKey::ArrowDown) => {
+                        self.commit_local();
+                        self.step_by(-self.step);
+                        *ctx.handled = true;
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn wants_pointer_capture(&self) -> bool {
+        self.field.is_dragging()
+    }
+
+    fn needs_redraw(&self) -> bool {
+        tilo_ui_base::widget::redraw_or_children(self.dirty, self)
+    }
+    fn mark_drawn(&mut self) {
+        self.dirty = false;
+        tilo_ui_base::widget::Widget::mark_children_drawn(self);
+    }
+
+    fn name(&self) -> &'static str {
+        "NumberInput"
+    }
+
+    fn test_id(&self) -> Option<&str> {
+        if self.id.is_empty() {
+            Some("number_input")
+        } else {
+            Some(self.id.as_str())
+        }
+    }
+
+    fn get_rect(&self) -> Rect {
+        self.rect
+    }
+
+    fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
+        if !self.effectively_enabled() {
+            return None;
+        }
+        if self.field_rect.contains(point) {
+            Some(winit::window::CursorIcon::Text)
+        } else if self.minus_rect.contains(point) || self.plus_rect.contains(point) {
+            Some(winit::window::CursorIcon::Pointer)
+        } else {
+            None
+        }
+    }
+
+    fn is_focusable(&self) -> bool {
+        self.enabled
+    }
+    fn is_enabled(&self) -> bool {
+        self.effectively_enabled()
+    }
+    fn set_focus(&mut self, focused: bool) {
+        self.dirty = true;
+        if focused {
+            let via_field_click = self.field_focus_pending;
+            self.field_focus_pending = false;
+            self.is_focused = true;
+            self.field.set_focus(true);
+            if via_field_click {
+                self.field.select_all();
+            }
+        } else {
+            self.is_focused = false;
+            if self.field.is_focused() {
+                self.commit_local();
+                self.field.set_focus(false);
+            }
+        }
+    }
+
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        Widget::ime_cursor_rect(&self.field)
+    }
+    fn is_focused(&self) -> bool {
+        self.is_focused || self.field.is_focused()
+    }
+
+    fn ime_edit_fingerprint(&self, key: &[u8; 32]) -> Option<[u8; 32]> {
+        self.ime_cursor_rect()?;
+        self.field.ime_edit_fingerprint(key)
+    }
+
+    fn ime_content(&self) -> Option<tilo_ui_base::ime::InputContent> {
+        // Winit has no numeric purpose yet. Normal still activates the
+        // standard text-input-v3 lifecycle; the field continues to validate
+        // and clamp committed text itself.
+        Some(tilo_ui_base::ime::InputContent::TEXT)
+    }
+
+    /// Reports `Role::SpinButton` with the formatted value; an assistive
+    /// technology can nudge it with Increment / Decrement or jump it with
+    /// `SetValue`, all through the same commit path as pointer/keyboard input.
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
+        let mut node = AccessNode::new(Role::SpinButton)
+            .with_semantic_key(self.test_id().unwrap_or("number_input"))
+            .with_optional_name(self.accessible_name.as_ref().map(|name| widget_text(name)))
+            .with_value(self.format_value())
+            .with_state(
+                AccessState::new()
+                    .focusable(self.is_focusable())
+                    .focused(self.is_focused())
+                    .disabled(!self.effectively_enabled()),
+            );
+        if self.action.is_none() {
+            node = node.with_action_target(self.test_id().unwrap_or("number_input"));
+        }
+        Some(node)
+    }
+
+    fn perform_action(
+        &mut self,
+        action: &tilo_ui_base::a11y::Action,
+        _key_path: &[u64],
+        _state: &mut tilo_ui_base::widget::Edits<'_>,
+        _root: &ModelPath,
+    ) -> bool {
+        use tilo_ui_base::a11y::Action;
+        if !self.effectively_enabled() {
+            return false;
+        }
+        match action {
+            Action::Increment => {
+                self.step_by(self.step);
+                true
+            }
+            Action::Decrement => {
+                self.step_by(-self.step);
+                true
+            }
+            Action::SetValue(v) => {
+                let Some(parsed) = self.parse_text(v) else {
+                    return false;
+                };
+                let clamped = parsed.clamp(self.min, self.max);
+                if !clamped.is_nan() && clamped.total_cmp(&self.value).is_ne() {
+                    let held = std::mem::replace(&mut self.value, clamped);
+                    self.record_user_value(clamped, held);
+                }
+                self.sync_field();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl tilo_ui_base::widget::controls::ActionControls for NumberInput {
+    tilo_ui_base::optional_emitter_controls!();
+    fn control_action_bindings(&self) -> Vec<ControlBindingMetadata> {
+        let control_id = self.test_id().unwrap_or("number_input");
+        if let Some(action) = &self.action {
+            vec![action.metadata(control_id)]
+        } else {
+            vec![ControlBindingMetadata {
+                control_id: control_id.to_string(),
+                kind: ControlBindingKind::SemanticAction(control_id.to_string()),
+            }]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use automerge::AutoCommit;
+    use tilo_ui_controls::testing::dispatch;
+
+    tilo_test_env::scenario! {
+        fn a_number_input_parses_steps_commits_and_announces_its_value;
+
+        phase small_numeric_edits_and_steps_are_not_discarded;
+        {
+            let state = tilo_ui_base::LocalState::new(0.0);
+            let mut number = NumberInput::from_state(&state)
+                .with_precision(18)
+                .with_step(1e-18);
+            number.set_focus(true);
+            number.field.set_text("0.000000000000000001");
+            dispatch(&mut number, &named_key(NamedKey::Enter));
+            assert_eq!(state.get(), 1e-18);
+            assert_eq!(number.take_changed(), Some(1e-18));
+            dispatch(&mut number, &named_key(NamedKey::ArrowUp));
+            assert_eq!(state.get(), 2e-18);
+            assert_eq!(number.take_changed(), Some(2e-18));
+            number.set_focus(false);
+            state.set(3e-18);
+            number.sync(&AutoCommit::new(), &automerge::ROOT);
+            assert_eq!(number.value(), 3e-18);
+            assert_eq!(number.field.value(), "0.000000000000000003");
+        }
+
+        phase decimal_steps_land_on_the_value_shown_and_reach_the_ends;
+        {
+            let mut n = NumberInput::new(0.0)
+                .with_range(0.0, 1.0)
+                .with_step(0.1)
+                .with_precision(1);
+            layout_at(&mut n, 0.0, 0.0);
+            n.field.set_focus(true);
+            for _ in 0..3 {
+                dispatch(&mut n, &named_key(NamedKey::ArrowUp));
+            }
+            assert_eq!(n.value(), 0.3, "three tenths up is 0.3");
+            assert_eq!(n.take_changed(), Some(0.3));
+            for _ in 0..3 {
+                dispatch(&mut n, &named_key(NamedKey::ArrowDown));
+            }
+            assert_eq!(n.value(), 0.0, "three tenths back down is the minimum");
+            assert_eq!(n.take_changed(), Some(0.0));
+            dispatch(&mut n, &named_key(NamedKey::ArrowDown));
+            assert_eq!(
+                n.take_changed(),
+                None,
+                "a step past the minimum moves nothing"
+            );
+            for _ in 0..10 {
+                dispatch(&mut n, &named_key(NamedKey::ArrowUp));
+            }
+            assert_eq!(n.value(), 1.0, "ten tenths reach the maximum");
+            assert_eq!(n.field.value(), "1.0");
+        }
+
+        phase typed_values_commit_clamped_or_revert;
+        {
+            // Case `type_then_enter_parses_clamps_and_commits`.
+            // Typing a value and committing with Enter parses, clamps and reports
+            // the change through the production `handle_event` path.
+            {
+                let mut n = NumberInput::new(16.0)
+                    .with_range(8.0, 72.0)
+                    .with_suffix("px");
+                layout_at(&mut n, 0.0, 0.0);
+
+                n.field.set_focus(true);
+                n.field.set_text("999");
+                dispatch(&mut n, &named_key(NamedKey::Enter));
+
+                assert_eq!(n.value(), 72.0, "typed 999 clamps to max 72");
+                assert_eq!(
+                    n.take_changed(),
+                    Some(72.0),
+                    "commit reports the clamped change"
+                );
+                assert_eq!(n.take_changed(), None, "take_changed drains");
+                assert_eq!(n.field.value(), "72 px");
+            }
+
+            // Case `type_with_unit_suffix_commits_number`.
+            // A valid in-range value commits verbatim; a unit suffix in the typed
+            // text is tolerated by the parser.
+            {
+                let mut n = NumberInput::new(16.0)
+                    .with_range(1.0, 100.0)
+                    .with_suffix("px");
+                layout_at(&mut n, 0.0, 0.0);
+                n.field.set_focus(true);
+                n.field.set_text("24 px");
+                dispatch(&mut n, &named_key(NamedKey::Enter));
+                assert_eq!(n.value(), 24.0);
+                assert_eq!(n.take_changed(), Some(24.0));
+            }
+
+            {
+                let mut n = NumberInput::new(16.0).with_range(8.0, 72.0);
+                layout_at(&mut n, 0.0, 0.0);
+                n.field.set_focus(true);
+                n.field.set_text("abc");
+                dispatch(&mut n, &named_key(NamedKey::Enter));
+                assert_eq!(n.value(), 16.0, "unparseable text keeps the old value");
+                assert_eq!(n.field.value(), "16", "display snapped back to the value");
+                assert_eq!(n.take_changed(), None, "no change to report");
+            }
+
+            {
+                let mut n = NumberInput::new(16.0).with_range(8.0, 72.0);
+                layout_at(&mut n, 0.0, 0.0);
+                n.field.set_focus(true);
+                n.field.set_text("40");
+
+                Widget::set_focus(&mut n, false);
+                assert_eq!(n.value(), 40.0, "blur committed the typed value");
+                assert_eq!(n.take_changed(), Some(40.0));
+            }
+        }
+
+        phase steppers_and_arrow_keys_step_and_clamp;
+        {
+            // Case `steppers_increment_and_clamp`.
+            // Clicking the + / − steppers moves by `step`, clamped, and reports it.
+            {
+                let mut n = NumberInput::new(70.0).with_range(8.0, 72.0).with_step(2.0);
+                layout_at(&mut n, 0.0, 0.0);
+                let plus_c = (
+                    n.plus_rect.x0.midpoint(n.plus_rect.x1),
+                    n.plus_rect.y0.midpoint(n.plus_rect.y1),
+                );
+                let minus_c = (
+                    n.minus_rect.x0.midpoint(n.minus_rect.x1),
+                    n.minus_rect.y0.midpoint(n.minus_rect.y1),
+                );
+
+                // Click + once: 70 → 72.
+                dispatch(&mut n, &cursor_moved(plus_c.0, plus_c.1));
+                dispatch(&mut n, &mouse_press());
+                assert_eq!(n.value(), 72.0);
+                assert_eq!(n.take_changed(), Some(72.0));
+
+                dispatch(&mut n, &mouse_press());
+                assert_eq!(n.value(), 72.0, "clamped at max");
+                assert_eq!(n.take_changed(), None, "no change when already clamped");
+
+                // Click − : 72 → 70.
+                dispatch(&mut n, &cursor_moved(minus_c.0, minus_c.1));
+                dispatch(&mut n, &mouse_press());
+                assert_eq!(n.value(), 70.0);
+                assert_eq!(n.take_changed(), Some(70.0));
+            }
+
+            {
+                let mut n = NumberInput::new(16.0).with_range(1.0, 100.0).with_step(1.0);
+                layout_at(&mut n, 0.0, 0.0);
+                n.field.set_focus(true);
+                dispatch(&mut n, &named_key(NamedKey::ArrowUp));
+                assert_eq!(n.value(), 17.0);
+                dispatch(&mut n, &named_key(NamedKey::ArrowDown));
+                dispatch(&mut n, &named_key(NamedKey::ArrowDown));
+                assert_eq!(n.value(), 15.0);
+            }
+
+            // Case `keyboard_focus_makes_field_editable`.
+            // Keyboard (Tab) focus routes into the editable field so it's typeable
+            // without a mouse — arrows then step it.
+            {
+                let mut n = NumberInput::new(16.0).with_range(1.0, 100.0).with_step(1.0);
+                layout_at(&mut n, 0.0, 0.0);
+                Widget::set_focus(&mut n, true);
+                assert!(
+                    n.is_editing(),
+                    "keyboard focus routes into the editable field"
+                );
+                dispatch(&mut n, &named_key(NamedKey::ArrowUp));
+                assert_eq!(n.value(), 17.0, "arrows step a keyboard-focused field");
+            }
+
+            {
+                let mut n = NumberInput::new(16.0)
+                    .with_range(8.0, 72.0)
+                    .with_enabled(false);
+                layout_at(&mut n, 0.0, 0.0);
+                let before = n.value();
+                let plus_c = (
+                    n.plus_rect.x0.midpoint(n.plus_rect.x1),
+                    n.plus_rect.y0.midpoint(n.plus_rect.y1),
+                );
+                dispatch(&mut n, &cursor_moved(plus_c.0, plus_c.1));
+                dispatch(&mut n, &mouse_press());
+                assert_eq!(n.value(), before, "disabled field ignores stepper clicks");
+                assert!(!Widget::is_focusable(&n));
+            }
+        }
+
+        phase the_ends_of_the_range_and_a_held_stepper_show_and_pages_step_ten;
+        {
+            let mut n = NumberInput::new(8.0).with_range(0.0, 64.0).with_step(4.0);
+            layout_at(&mut n, 0.0, 0.0);
+            n.field.set_focus(true);
+            dispatch(&mut n, &named_key(NamedKey::PageUp));
+            assert_eq!(n.value(), 48.0, "Page Up moves ten steps");
+            dispatch(&mut n, &named_key(NamedKey::PageUp));
+            assert_eq!(n.value(), 64.0, "and stops at the end");
+            dispatch(&mut n, &named_key(NamedKey::PageDown));
+            assert_eq!(n.value(), 24.0, "Page Down moves ten steps back");
+            n.field.set_text("3");
+            dispatch(&mut n, &named_key(NamedKey::Escape));
+            assert_eq!(n.field.value(), n.format_value(), "Escape takes back the typing");
+            assert_eq!(n.value(), 24.0);
+            let face = |n: &NumberInput| {
+                NumberStepperFace::new(n.rect, "")
+                    .pressed(n.held)
+                    .spent(n.value <= n.min, n.value >= n.max)
+            };
+            n.field.set_focus(false);
+            let plus = n.plus_rect.center();
+            dispatch(&mut n, &cursor_moved(plus.x, plus.y));
+            dispatch(&mut n, &mouse_press());
+            assert_eq!(n.held, Some(StepperPart::Increase), "held while down");
+            assert_eq!(face(&n).pressed, Some(StepperPart::Increase));
+            dispatch(&mut n, &mouse_release());
+            assert_eq!(n.held, None, "let go on release");
+            n.set_value(64.0);
+            assert_eq!(face(&n).spent, (false, true), "only + is spent at the end");
+        }
+
+        phase value_bindings_sync_silently_from_models;
+        {
+            // Case `set_value_is_silent`.
+            // `set_value` is programmatic: it clamps + updates the display but does
+            // NOT report a user change.
+            {
+                let mut n = NumberInput::new(16.0).with_range(8.0, 72.0);
+                n.set_value(200.0);
+                assert_eq!(n.value(), 72.0, "clamped");
+                assert_eq!(
+                    n.take_changed(),
+                    None,
+                    "programmatic set is not a user change"
+                );
+                assert_eq!(n.field.value(), "72");
+            }
+
+            {
+                use tilo_ui_base::a11y::Action;
+
+                let state = tilo_ui_base::LocalState::new(16.0);
+                let mut first = NumberInput::from_state(&state)
+                    .with_range(8.0, 72.0)
+                    .with_step(1.0);
+                let mut second = NumberInput::from_state(&state).with_range(8.0, 72.0);
+                let mut document = AutoCommit::new();
+
+                state.set(24.0);
+                Widget::sync(&mut first, &document, &automerge::ROOT);
+                Widget::sync(&mut second, &document, &automerge::ROOT);
+                assert_eq!(first.value(), 24.0);
+                assert_eq!(second.value(), 24.0);
+                assert_eq!(first.take_changed(), None, "model sync is not user intent");
+
+                assert!(Widget::perform_action(
+                    &mut first,
+                    &Action::Increment,
+                    &[],
+                    &mut tilo_ui_base::widget::Edits::lend(&mut document),
+                    &automerge::ROOT,
+                ));
+                assert_eq!(state.get(), 25.0);
+                assert_eq!(first.take_changed(), Some(25.0));
+                Widget::sync(&mut second, &document, &automerge::ROOT);
+                assert_eq!(second.value(), 25.0);
+
+                second.set_value(30.0);
+                assert_eq!(state.get(), 30.0);
+                assert_eq!(second.take_changed(), None);
+                Widget::sync(&mut first, &document, &automerge::ROOT);
+                assert_eq!(first.value(), 30.0);
+            }
+        }
+
+        phase accessibility_reports_spinbutton_and_routes_value_actions;
+        {
+            {
+                use tilo_ui_base::a11y::Role;
+                let n = NumberInput::new(16.0).with_suffix("px");
+                let node = Widget::accessibility(&n).unwrap();
+                assert_eq!(node.role, Role::SpinButton);
+                assert_eq!(node.value.as_deref(), Some("16 px"));
+                assert!(node.state.focusable);
+            }
+
+            {
+                use tilo_ui_base::a11y::Action;
+                let mut doc = AutoCommit::new();
+                let root = automerge::ROOT;
+                let mut n = NumberInput::new(16.0).with_range(8.0, 72.0).with_step(4.0);
+                assert!(Widget::perform_action(
+                    &mut n,
+                    &Action::Increment,
+                    &[],
+                    &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+                    &root
+                ));
+                assert_eq!(n.value(), 20.0);
+                assert!(Widget::perform_action(
+                    &mut n,
+                    &Action::SetValue("100".into()),
+                    &[],
+                    &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+                    &root
+                ));
+                assert_eq!(n.value(), 72.0, "SetValue clamps");
+            }
+
+            {
+                let mut number =
+                    NumberInput::new(10.0).on_action(tilo_ui_controls::widget::test_value_action_binding::<f64>(tilo_actions::ParamType::Number));
+                let mut doc = AutoCommit::new();
+                tilo_ui_base::widget::controls::refresh_control_action_availability(
+                    &mut number,
+                    &std::collections::HashSet::new(),
+                );
+                assert!(!Widget::is_enabled(&number));
+                tilo_ui_base::widget::controls::refresh_control_action_availability(
+                    &mut number,
+                    &std::collections::HashSet::from([tilo_actions::ActionAddress::new(
+                        "test:control",
+                        "set",
+                    )]),
+                );
+                assert!(Widget::is_enabled(&number));
+                assert!(Widget::perform_action(
+                    &mut number,
+                    &tilo_ui_base::a11y::Action::SetValue("42".into()),
+                    &[],
+                    &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+                    &automerge::ROOT
+                ));
+                assert!(doc.get_heads().is_empty(), "the field writes nothing");
+                assert_eq!(number.take_changed(), None);
+                assert_eq!(
+                    tilo_ui_base::widget::controls::take_control_invocation(&mut number)
+                        .unwrap()
+                        .arguments["value"],
+                    42.0
+                );
+            }
+        }
+
+        phase values_read_in_the_apps_words_and_units_sit_where_the_locale_puts_them;
+        {
+            assert_eq!(unit_joiner("en-US", "%"), "");
+            assert_eq!(unit_joiner("de-DE", "%"), "\u{a0}");
+            assert_eq!(unit_joiner("fr", "%"), "\u{a0}");
+            assert_eq!(unit_joiner("de-DE", "°"), "");
+            assert_eq!(unit_joiner("en-US", "px"), " ");
+            let percent = NumberInput::new(50.0).with_suffix("%");
+            assert_eq!(percent.field.value(), "50%");
+
+            let mut time = NumberInput::new(0.0)
+                .with_range(0.0, 1440.0)
+                .with_step(1.0)
+                .with_value_format(
+                    |minutes| {
+                        if minutes == 0.0 {
+                            "Now".to_owned()
+                        } else {
+                            let minutes = round_to_i64(minutes);
+                            format!("{}:{:02}", minutes / 60, minutes % 60)
+                        }
+                    },
+                    |text| {
+                        if text.trim().eq_ignore_ascii_case("now") {
+                            return Some(0.0);
+                        }
+                        let (hours, minutes) = text.trim().split_once(':')?;
+                        Some(hours.parse::<f64>().ok()? * 60.0 + minutes.parse::<f64>().ok()?)
+                    },
+                );
+            assert_eq!(time.field.value(), "Now");
+            time.set_value(657.0);
+            assert_eq!(time.field.value(), "10:57");
+            time.field.set_text("11:05");
+            time.commit_local();
+            assert_eq!(time.value(), 665.0);
+            assert_eq!(time.field.value(), "11:05");
+        }
+    }
+
+    fn layout_at(n: &mut NumberInput, x0: f64, y0: f64) {
+        // The Regular footprint at 1×, placed without a taffy pass.
+        let height = tilo_ui_controls::widget::ControlSize::Regular.height(&Theme::dark());
+        n.apply_layout_external(Rect::new(x0, y0, x0 + DEFAULT_WIDTH, y0 + height));
+    }
+
+    use tilo_ui_base::synthetic_input::cursor_moved;
+    use tilo_ui_base::synthetic_input::mouse_press;
+    use tilo_ui_base::synthetic_input::mouse_release;
+    use tilo_ui_base::synthetic_input::named_key;
+}

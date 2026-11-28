@@ -86,14 +86,15 @@ impl Meter {
 
     /// Where the bar ends, as drawn.
     fn drawn(&mut self) -> f64 {
-        let drawing =
-            tilo_ui_base::widget::find_mut::<ui::widget::Drawing>(self.driver.root_widget_mut());
+        let drawing = tilo_ui_base::widget::find_mut::<tilo_ui_drawing::Drawing>(
+            self.driver.root_widget_mut(),
+        );
         match drawing
             .expect("the meter is drawn")
             .drawn_at(self.now)
             .first()
         {
-            Some(ui::widget::Shape::Rect { w, .. }) => *w,
+            Some(tilo_ui_drawing::Shape::Rect { w, .. }) => *w,
             other => panic!("the meter draws its bar, not {other:?}"),
         }
     }

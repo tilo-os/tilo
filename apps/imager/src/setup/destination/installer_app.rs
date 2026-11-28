@@ -25,9 +25,9 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::Rhythm;
 use tilo_ui_base::tokens::typography::TextRole;
 use tilo_ui_base::{widget::DrawChild as _, widget::Spacer, widget::Widget};
-use ui::{
-    widget::Dropdown, widget::GuidedPage, widget::ListRow, widget::Property, widget::PropertyList,
-    widget::Row, widget::Spinner, widget::Stepper, widget::Text, widget::TextInput,
+use tilo_ui_choosers::GuidedPage;
+use ui::widget::{
+    Dropdown, ListRow, Property, PropertyList, Row, Spinner, Stepper, Text, TextInput,
 };
 
 use install_profile_model::{
@@ -2283,7 +2283,7 @@ impl InstallerApp {
             "installer-storage-use-capacity",
         ))));
         children.push(Box::new(
-            ui::widget::NumberInput::from_state(&self.capacity_gib)
+            tilo_ui_input_widgets::NumberInput::from_state(&self.capacity_gib)
                 .with_range(
                     tilo_ui_base::num::f64_of_u64(crate::backend::MIN_TARGET_BYTES >> 30),
                     tilo_ui_base::num::f64_of_u64(full.free_size_bytes / (1 << 30)),

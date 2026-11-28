@@ -7,7 +7,6 @@ use ::collaboration;
 use tilo_rich_edit::BlockEditor;
 use tilo_ui_app::headless::Driver;
 use tilo_ui_app::{State, accesskit, time, winit};
-use tilo_ui_app::{widget::Stage, widget::StagePinProps, widget::StageProps};
 use tilo_ui_base::Intents;
 use tilo_ui_base::Theme;
 use tilo_ui_base::font_catalog;
@@ -17,6 +16,7 @@ use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{
     component::Described, component::Event, component::Fired, component::Intent, component::Value,
 };
+use tilo_ui_window_widgets::{Stage, StagePinProps, StageProps};
 
 const DEVICE: (u32, u32) = (800, 600);
 /// The page's own size, as a slide's is.

@@ -2374,8 +2374,8 @@ mod cleanup_tests {
 #[cfg(test)]
 mod bound_lifetime_tests {
     use super::*;
-    use tilo_ui::widget::AppKind;
     use tilo_ui_base::widget::Widget;
+    use tilo_ui_chrome::widget::AppKind;
     use tilo_ui_controls::widget::Column;
 
     use taffy::{NodeId, TaffyTree};

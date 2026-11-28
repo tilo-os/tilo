@@ -31,6 +31,7 @@ use tilo_ui_base::text_selection::*;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::*;
 use tilo_ui_base::widget::*;
+use tilo_ui_window_widgets::{DEFAULT_PAN_STEP, DocumentViewport, ViewportState, ViewportZoom};
 use winit::event::*;
 use winit::keyboard::*;
 

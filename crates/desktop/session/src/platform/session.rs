@@ -3009,7 +3009,7 @@ impl Session {
     /// The other people whose pointers the shell drew on this session, as the
     /// last frame drew them: their name and the point, in the surface's
     /// coordinates. Drawn over the window each is on, whatever the roster
-    /// shows: what the shell's views drew ([`ui::widget::PeerPointers`]).
+    /// shows: what the shell's views drew ([`tilo_ui_window_widgets::PeerPointers`]).
     #[must_use]
     pub fn drawn_peer_pointers(&self) -> Vec<(String, (f64, f64))> {
         self.shared.wells.pointers()
@@ -3025,7 +3025,7 @@ impl Session {
 
     /// The frame drawn round the work while this person follows someone: the followed person's
     /// colour, `rrggbb`, and the rectangle it runs round (x, y, width, height), as the shell's
-    /// views drew it over the windows ([`ui::widget::FollowFrame`]). `None` while none is drawn.
+    /// views drew it over the windows ([`tilo_ui_window_widgets::FollowFrame`]). `None` while none is drawn.
     #[must_use]
     pub fn drawn_follow_frame(&self) -> Option<(String, (f64, f64, f64, f64))> {
         self.shared

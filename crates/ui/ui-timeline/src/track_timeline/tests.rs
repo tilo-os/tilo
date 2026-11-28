@@ -10,13 +10,13 @@
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
-use tilo_ui::widget::Ink;
 use tilo_ui_base::a11y::Role;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{
     component::Described, component::Event, component::Fired, component::Intent, component::Value,
 };
+use tilo_ui_drawing::Ink;
 use vello::kurbo::{Point, Rect};
 
 fn area() -> Rect {

@@ -102,7 +102,6 @@ use tilo_ui_base::{
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use tilo_ui::widget::Breadcrumb;
 use tilo_ui::widget::file_table::{
     FileColumn, FileRow, FileTable, FileTableInputs, FileTableMetrics, NameCell,
     paint_icon_and_name,
@@ -114,6 +113,7 @@ use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_chrome::widget::Breadcrumb;
 use tilo_ui_controls::widget::ButtonRole;
 use tilo_ui_controls::{widget::SearchField, widget::TextInput};
 

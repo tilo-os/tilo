@@ -3,7 +3,9 @@
 //! gutter from one page to the next.
 
 use tilo_ui_app::app::driver::Driver;
-use tilo_ui_app::widget::{Column, GuidedPage, Row, Scrollable, Spacer, Stepper, Text};
+use tilo_ui_app::widget::{Column, Row, Scrollable, Spacer, Stepper, Text};
+use tilo_ui_choosers::GuidedPage;
+
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
 

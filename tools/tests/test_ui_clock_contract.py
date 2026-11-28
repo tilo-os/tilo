@@ -60,7 +60,6 @@ class UiClockContractTests(unittest.TestCase):
             self.assertEqual(
                 audited,
                 [
-                    "crates/sdk/tilo-process-services/clippy.toml",
                     "crates/sdk/tilo-process-services/src/b.rs",
                     "crates/ui/ui-core/src/a.rs",
                 ],
@@ -268,6 +267,18 @@ class UiClockContractTests(unittest.TestCase):
         self.assertEqual(self.found(root), [])
 
     def test_crate_clippy_config_repeats_and_may_only_extend_root_policy(self):
+        with self.subTest(phase='a crate with no own file reads the root, which passes'):
+            root = self.fixture({}, crate_clippy=None)
+            self.assertEqual(contract.audit(root), [])
+        with self.subTest(phase='a nearer config is read instead of the crate\'s own'):
+            root = self.fixture({}, crate_clippy=None)
+            (root / "crates/ui").mkdir(parents=True, exist_ok=True)
+            (root / "crates/ui/clippy.toml").write_text(
+                'disallowed-methods = []\n', encoding="utf-8"
+            )
+            reasons = [v.reason for v in contract.audit(root)]
+            self.assertEqual(len(reasons), 1)
+            self.assertIn("allow-unwrap-in-tests", reasons[0])
         with self.subTest(phase='crate clippy config must repeat root keys'):
             root = self.fixture({}, crate_clippy='disallowed-methods = []\n')
             reasons = [v.reason for v in contract.audit(root)]

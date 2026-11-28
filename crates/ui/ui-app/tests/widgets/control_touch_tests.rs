@@ -15,7 +15,9 @@ use tilo_ui_app::retained_present::*;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::*;
 use tilo_ui_app::widget::*;
-use tilo_ui_app::widget::{Autocomplete, Column, Link, ShortcutRecorder, Stepper};
+use tilo_ui_app::widget::{Autocomplete, Column, Stepper};
+use tilo_ui_input_widgets::{Link, ShortcutRecorder};
+
 use tilo_ui_base::a11y::*;
 use tilo_ui_base::component::*;
 use tilo_ui_base::i18n::*;

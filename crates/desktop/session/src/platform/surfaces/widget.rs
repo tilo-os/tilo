@@ -214,7 +214,7 @@ pub struct WidgetSurface {
     wells: Option<ui::widget::Wells>,
     /// The previews the tree's views report to as it lays them out: shared
     /// with what names the windows it pictures to the compositor.
-    previews: Option<ui::widget::Previews>,
+    previews: Option<tilo_ui_window_widgets::Previews>,
     /// The controls the last frame this tree drew showed: what the session lists until a frame
     /// draws the tree as it stands now.
     drawn_controls: Option<Vec<ui::window_targets::WindowControl>>,
@@ -347,10 +347,10 @@ impl WidgetSurface {
         asked
     }
 
-    /// Report the previews of a tree's windows ([`ui::widget::WindowPreview`])
+    /// Report the previews of a tree's windows ([`tilo_ui_window_widgets::WindowPreview`])
     /// to `previews` as it lays them out: the same handle the pictures the
     /// host hands the compositor are read from.
-    pub fn install_previews(&mut self, previews: Option<ui::widget::Previews>) {
+    pub fn install_previews(&mut self, previews: Option<tilo_ui_window_widgets::Previews>) {
         self.previews = previews;
     }
 
@@ -388,7 +388,7 @@ impl WidgetSurface {
         let _previews = self
             .previews
             .clone()
-            .map(ui::widget::window_preview::install);
+            .map(tilo_ui_window_widgets::window_preview::install);
         // Translucent material records what lies below it; the compositor
         // blurs that and hands it back (`set_backdrops`). The images are
         // this tree's, and the toolkit holds one tree's at a time: every

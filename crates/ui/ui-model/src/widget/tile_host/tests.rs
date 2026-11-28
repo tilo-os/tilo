@@ -57,7 +57,7 @@ fn an_unresolved_tile_only_refuses_events_meant_for_it() {
 struct OwnHistoryProbe(std::rc::Rc<std::cell::Cell<Option<bool>>>);
 
 impl Widget for OwnHistoryProbe {
-    tilo_ui_base::provides!(dyn tilo_ui::widget::WindowHistory);
+    tilo_ui_base::provides!(dyn tilo_ui_chrome::widget::WindowHistory);
     fn build_layout(
         &mut self,
         taffy: &mut TaffyTree<()>,
@@ -71,7 +71,7 @@ impl Widget for OwnHistoryProbe {
     }
 }
 
-impl tilo_ui::widget::WindowHistory for OwnHistoryProbe {
+impl tilo_ui_chrome::widget::WindowHistory for OwnHistoryProbe {
     fn set_window_presents_history(&mut self, tab_presents: bool) {
         self.0.set(Some(tab_presents));
     }

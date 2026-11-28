@@ -95,7 +95,7 @@ pub fn surfaces_need_refresh(
     root: &dyn Widget,
     doc: &automerge::AutoCommit,
     fallback_width: f64,
-    status: Option<&tilo_ui::widget::WindowStatus>,
+    status: Option<&tilo_ui_chrome::widget::WindowStatus>,
 ) -> SurfacesWalk {
     let mut walk = SurfacesWalk::default();
     crate::history_mode::capability::visit_framework_history(root, &mut |history, live| {
@@ -194,7 +194,7 @@ pub fn finish_pending_command(
 /// instead of rebuilding.
 pub fn set_sync_status_in_place(
     root: &mut dyn Widget,
-    status: Option<&tilo_ui::widget::WindowStatus>,
+    status: Option<&tilo_ui_chrome::widget::WindowStatus>,
 ) {
     crate::history_mode::capability::visit_framework_history_mut(root, &mut |history, live| {
         if !history.sync_status_matches(status) {
@@ -207,7 +207,7 @@ pub fn refresh(
     root: &mut dyn Widget,
     doc: &automerge::AutoCommit,
     fallback_width: f64,
-    status: Option<&tilo_ui::widget::WindowStatus>,
+    status: Option<&tilo_ui_chrome::widget::WindowStatus>,
 ) {
     crate::history_mode::capability::visit_framework_history_mut(root, &mut |history, live| {
         if history.validate_root(live).is_err() {

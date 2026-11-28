@@ -5,9 +5,9 @@
 use super::*;
 use tilo_render_protocol::patch::{Patch, local};
 use tilo_ui_base::tokens::MotionSource;
+use tilo_ui_window_widgets::Swapped;
 use ui::time::testing::with_monotonic_time as clock;
 use ui::time::{Duration, Instant};
-use ui::widget::Swapped;
 
 /// A page of the stage: a stack keyed by its name, holding a line of its own.
 fn page(name: &str) -> UiNode {

@@ -11,7 +11,6 @@ use tilo_ui_app::kurbo::*;
 use tilo_ui_app::retained_present::*;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::*;
-use tilo_ui_app::widget::internals::page_sidebar::*;
 use tilo_ui_app::widget::*;
 use tilo_ui_base::a11y::*;
 use tilo_ui_base::component::Event;
@@ -27,6 +26,8 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::*;
 use tilo_ui_base::widget::*;
 use tilo_ui_base::{component::Fired, component::Intent};
+use tilo_ui_window_widgets::page_sidebar::*;
+use tilo_ui_window_widgets::{DeclaredRail, PageSidebarProps};
 use winit::event::*;
 use winit::keyboard::*;
 

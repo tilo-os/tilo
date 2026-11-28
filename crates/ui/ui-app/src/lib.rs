@@ -84,6 +84,7 @@
 
 extern crate self as tilo_ui_app;
 pub use tilo_ui::*;
+pub use tilo_ui_chrome::*;
 pub use tilo_ui_controls::*;
 #[cfg(feature = "model")]
 pub use tilo_ui_model::*;
@@ -94,6 +95,7 @@ pub use tilo_ui_model::COMPONENTS;
 /// The toolkit's controls and widgets, and with the model layer the widgets that host an app.
 pub mod widget {
     pub use tilo_ui::widget::*;
+    pub use tilo_ui_chrome::widget::*;
     pub use tilo_ui_controls::widget::*;
     /// The widgets' test-only internals, the toolkit's and the controls'.
     #[cfg(feature = "test-support")]

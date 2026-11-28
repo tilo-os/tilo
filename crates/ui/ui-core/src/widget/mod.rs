@@ -26,10 +26,8 @@ pub use {
 };
 pub use {
     form_composition::Field, form_composition::Form, form_composition::FormPage,
-    form_composition::FormSection, form_composition::Page,
+    form_composition::FormSection, form_composition::Page, form_composition::column_style,
 };
-mod embedded;
-pub use embedded::Embedded;
 mod face_motions;
 pub use face_motions::FaceMotions;
 mod toggle;
@@ -44,39 +42,12 @@ mod document_view;
 pub use document_view::ModelView;
 mod divider;
 pub use {divider::Divider, divider::DividerAxis, divider::RuleEdge, divider::paint_rule};
-mod rule;
-pub use {rule::Rule, rule::RuleProps};
-mod link;
-pub use {link::Link, link::LinkProps};
 pub mod flap;
 pub use {flap::FlapState, flap::SplitLayout};
 mod bottom_sheet;
 pub use {
     bottom_sheet::BottomSheet, bottom_sheet::SheetDetent, bottom_sheet::SheetFrame,
     bottom_sheet::SheetGeometry, bottom_sheet::SheetInput,
-};
-mod page_slide;
-pub use {page_slide::PageSlide, page_slide::PageSlideProps};
-mod fullscreen_view;
-pub use {fullscreen_view::Fullscreen, fullscreen_view::FullscreenProps, fullscreen_view::Screen};
-mod stage;
-pub use {stage::Stage, stage::StagePinProps, stage::StageProps};
-pub mod sidebar;
-pub use {
-    sidebar::DEFAULT_DRAWER_BREAKPOINT, sidebar::DEFAULT_DRAWER_DOCKED_WIDTH,
-    sidebar::DEFAULT_DRAWER_WIDTH, sidebar::SidebarDrawer, sidebar::SidebarSide,
-};
-pub mod window_controls;
-pub mod window_header;
-pub mod window_toolbar_row;
-pub use {
-    window_header::ColumnFrame, window_header::FurnitureControls,
-    window_header::HISTORY_CONTROL_ID, window_header::HeaderStatus, window_header::HistoryOpener,
-    window_header::STATUS_ACTION_ID, window_header::StatusAction, window_header::WindowBar,
-    window_header::WindowBarPart, window_header::WindowHeader, window_header::WindowHistory,
-    window_header::WindowStatus, window_header::merged_row_holds_search,
-    window_header::merged_row_width, window_header::merged_row_width_in,
-    window_header::merged_row_width_with,
 };
 pub mod nav_list;
 pub use nav_list::nav_row;
@@ -86,43 +57,10 @@ pub use {
     nav_list::NavList, nav_list::NavListProps, nav_list::NavPerson, nav_list::NavSearchTerm,
     nav_list::NavSection, nav_list::NavSectionProps,
 };
-mod document_viewport;
-pub use {
-    document_viewport::ContentDraw, document_viewport::DEFAULT_MAX_ZOOM,
-    document_viewport::DEFAULT_MIN_ZOOM, document_viewport::DEFAULT_PADDING,
-    document_viewport::DEFAULT_PAN_STEP, document_viewport::DocumentViewport,
-    document_viewport::PAN_SLOP, document_viewport::SmallContentAlign,
-    document_viewport::ViewportState, document_viewport::ViewportZoom,
-};
-mod floating_window;
-pub use {
-    floating_window::FloatingWindow, floating_window::MIN_HEIGHT, floating_window::MIN_WIDTH,
-    floating_window::TITLE_BAR_HEIGHT,
-};
-mod relative_time;
-pub use {
-    relative_time::RelativeTime, relative_time::TimeProps, relative_time::clock_text,
-    relative_time::next_change, relative_time::relative_text,
-};
-mod money;
-pub use {money::Money, money::MoneyProps};
-mod clock;
-pub use {
-    clock::ClockProps, clock::ClockReading, clock::WallClock, clock::reading as clock_reading,
-};
-mod countdown;
-mod timer;
-pub use {
-    countdown::Countdown, countdown::CountdownProps, countdown::CountdownReading,
-    countdown::reading as countdown_reading,
-};
-pub use {timer::Timer, timer::TimerProps, timer::set_window_shown, timer::window_shown};
 mod when;
 pub use {when::Absent, when::Fitted, when::When, when::optional};
 mod part;
 pub use {part::Part, part::PartHandle, part::Switch};
-mod columns;
-pub use columns::Columns;
 /// The layout primitives: `Stack`, `Row`, `Grid`, `Split`, `Page`, `Layers`.
 pub mod arrange;
 mod image;
@@ -143,40 +81,15 @@ mod editable_label;
 pub use {
     editable_label::EditOutcome, editable_label::EditableLabel, editable_label::EditableLabelProps,
 };
-mod number_input;
-pub use {
-    number_input::NumberInput, number_input::NumberInputProps, number_input::NumberStepperFace,
-    number_input::StepperPart,
-};
 pub mod marks;
 pub use {marks::Mark, marks::MarkSpan};
 pub mod document_line;
 pub mod filter_menu;
-pub mod markdown_input;
 pub mod paint_damage;
 pub use filter_menu::FilterMenu;
 pub mod link_popover;
 pub use {link_popover::LinkPopover, link_popover::PageEntry};
-pub mod page_sidebar;
-pub use {
-    page_sidebar::DeclaredRail, page_sidebar::PageSidebar, page_sidebar::PageSidebarEvent,
-    page_sidebar::PageSidebarProps,
-};
 mod dropdown;
-pub use {
-    dropdown::Dropdown, dropdown::DropdownFace, dropdown::DropdownProps,
-    dropdown::FILTER_MIN_OPTIONS,
-};
-pub mod tabs;
-pub use {
-    tabs::AgentMark, tabs::AppKind, tabs::PresenceFaceProps, tabs::TabAuthorProps, tabs::TabBar,
-    tabs::TabDescriptor, tabs::TabFaceSpec, tabs::TabHolder, tabs::TabItemProps, tabs::TabMark,
-    tabs::TabStrip, tabs::TabStripProps, tabs::draw_app_mark, tabs::pack_point, tabs::unpack_point,
-};
-pub mod board;
-pub use {
-    board::Board, board::BoardCardProps, board::BoardDrop, board::BoardListProps, board::BoardProps,
-};
 pub use {drag_bus::InFlight, drag_bus::Landed};
 pub use {
     drag_run::DragDrop, drag_run::DragRun, drag_run::RunAxis, drag_run::RunGroup, drag_run::RunItem,
@@ -184,6 +97,10 @@ pub use {
 pub use {drag_run_component::DragItemProps, drag_run_component::DragRunProps};
 pub use {drag_source::DragSource, drag_source::DragSourceProps, drag_source::RESOURCE_PAYLOAD};
 pub use {drop_target::DropTarget, drop_target::DropTargetProps};
+pub use {
+    dropdown::Dropdown, dropdown::DropdownFace, dropdown::DropdownProps,
+    dropdown::FILTER_MIN_OPTIONS,
+};
 pub mod drag;
 pub mod drag_bus;
 pub mod drag_run;
@@ -199,17 +116,11 @@ mod overlay_scrollbar;
 pub use overlay_scrollbar::OverlayScrollbar;
 
 pub mod input_hint;
-pub mod shortcut_recorder;
 pub use {
     input_hint::DeclaredInputHint, input_hint::InputDeviceGlyph, input_hint::InputHint,
     input_hint::InputHintProps, input_hint::LegendConventions,
 };
-pub mod canvas_navigation_hint;
-pub use {canvas_navigation_hint::CanvasNavigation, canvas_navigation_hint::CanvasNavigationHint};
-pub use {shortcut_recorder::ShortcutRecorder, shortcut_recorder::ShortcutRecorderProps};
 pub mod primitives;
-mod row_menu;
-pub use row_menu::RowMenu;
 pub use {
     primitives::BarChip, primitives::BarChipFace, primitives::BarChipLayout,
     primitives::BarChipProps, primitives::BarControlFace, primitives::DeclaredModal,
@@ -238,16 +149,11 @@ pub use hover_toolbar::HoverToolbar;
 pub mod canvas_place;
 pub use {canvas_place::CanvasPlace, canvas_place::PLACE_BAND, canvas_place::PlaceProps};
 mod swipe_row;
+pub use swipe_row::SwipeRow;
 pub use {
     attached::Attachments, attached::ContextMenuProps, attached::EmojiBarProps,
     attached::HoverToolbarProps, attached::MenuPart, attached::MenuSeparatorProps,
     attached::SwipeProps,
-};
-mod chat_parts;
-pub use swipe_row::SwipeRow;
-pub use {
-    chat_parts::EmojiPickerButton, chat_parts::EmojiPickerProps, chat_parts::Quote,
-    chat_parts::QuoteProps, chat_parts::ReactionsProps,
 };
 mod pacer;
 pub use pacer::Pacer;
@@ -289,62 +195,29 @@ pub use {overflow_button::OverflowButton, overflow_button::plan as plan_overflow
 mod finger_path;
 pub mod tooltip;
 pub use {tooltip::Tooltip, tooltip::TooltipHost};
-pub mod permission_prompt;
-pub mod toast;
-pub use {
-    permission_prompt::PROMPT_HEIGHT, permission_prompt::PermissionPrompt,
-    permission_prompt::PromptChoice,
-};
-pub mod file_table;
-pub mod page_preview;
-pub use {page_preview::PagePreview, page_preview::PagePreviewProps};
 pub mod date_field;
 pub mod date_picker;
-pub mod enum_field;
-pub mod person_field;
+pub mod file_table;
+pub mod toast;
 pub use {date_field::DateField, date_field::DateFieldProps};
 pub use {
     date_picker::DateFeed, date_picker::DatePicker, date_picker::DatePickerProps,
     date_picker::DateShown, date_picker::ExternalDatePickerHit,
 };
-pub use {enum_field::EnumField, enum_field::EnumFieldProps, enum_field::EnumOptionProps};
-pub use {person_field::PersonField, person_field::PersonFieldProps};
-pub mod time_field;
 pub mod time_picker;
-pub use {time_field::TimeField, time_field::TimeFieldProps};
 pub use {time_picker::TimePicker, time_picker::TimePickerProps, time_picker::TimeValue};
-pub mod color_picker;
 pub mod color_swatch;
 mod curve_editor;
-pub use {
-    color_picker::ColorPicker, color_picker::ColorPickerOutcome, color_picker::ColorPickerProps,
-};
 pub use {
     color_swatch::ColorSwatch, color_swatch::ColorSwatchFace, color_swatch::ColorSwatchPicker,
     color_swatch::ColorSwatchPickerProps, color_swatch::SwatchPainter,
 };
 pub use {curve_editor::CurveEditor, curve_editor::CurveEditorProps};
-pub mod picture;
-pub mod picture_choice;
-pub use {
-    picture_choice::ColourFilter, picture_choice::Picture, picture_choice::PictureChoice,
-    picture_choice::PictureChoiceProps, picture_choice::PictureKind, picture_choice::PictureOption,
-    picture_choice::PictureOptionProps, picture_choice::TouchpadGesture,
-};
-pub mod radio_group;
-pub use {
-    radio_group::RadioGroup, radio_group::RadioGroupProps, radio_group::RadioOption,
-    radio_group::RadioProps,
-};
 pub mod emoji_picker;
+pub mod picture;
 pub use {emoji_picker::EmojiPicker, emoji_picker::PickerEvent};
 mod emoji_pane_component;
 pub use {emoji_pane_component::EmojiPane, emoji_pane_component::EmojiPaneProps};
-pub mod reaction_strip;
-pub use {
-    reaction_strip::ReactionStrip, reaction_strip::ReactionStripWidget,
-    reaction_strip::ReactionToggle, reaction_strip::StripHit,
-};
 pub mod modal_dialog;
 pub use {
     modal_dialog::ModalAction, modal_dialog::ModalDialog, modal_dialog::ModalEmphasis,
@@ -358,8 +231,6 @@ pub use {
 };
 pub mod undo_button;
 pub use undo_button::UndoButton;
-pub mod breadcrumb;
-pub use {breadcrumb::Breadcrumb, breadcrumb::BreadcrumbProps, breadcrumb::BreadcrumbSegmentProps};
 pub mod avatar;
 pub use {avatar::Avatar, avatar::AvatarProps};
 pub mod icon;
@@ -374,32 +245,12 @@ pub use {
     stroke_preview::BrushCharacter, stroke_preview::StrokePreview,
     stroke_preview::StrokePreviewFace, stroke_preview::StrokePreviewProps,
 };
-pub mod level_meter;
-pub use {
-    level_meter::LevelMeter, level_meter::LevelMeterFace, level_meter::LevelMeterProps,
-    level_meter::MeterState,
-};
-pub mod drawing;
-pub use {
-    drawing::Drawing, drawing::DrawingProps, drawing::Ink, drawing::Meaning, drawing::Shape,
-    drawing::Weight,
-};
-pub mod hex_grid;
-pub use {hex_grid::HexColumn, hex_grid::HexGrid, hex_grid::HexGridProps};
-pub mod diff_grid;
-pub use {diff_grid::DiffGrid, diff_grid::DiffGridProps, diff_grid::DiffSide};
 pub mod paint_surface;
 pub use {paint_surface::PaintSurface, paint_surface::PaintSurfaceProps};
 pub mod split_handle;
 pub use {split_handle::SplitHandle, split_handle::SplitOrientation, split_handle::SplitRatio};
 pub mod terminal;
 pub use {terminal::GridEvents, terminal::Terminal, terminal::TerminalProps};
-pub mod image_viewer;
-mod image_viewer_component;
-pub use image_viewer::ImageViewer;
-pub use {image_viewer_component::ImageViewerProps, image_viewer_component::ZoomableImage};
-mod slideshow_component;
-pub use {slideshow_component::Slideshow, slideshow_component::SlideshowProps};
 mod tree_component;
 pub use {
     tree_component::DescribedTreeView, tree_component::RemovedNodes,
@@ -409,6 +260,7 @@ pub use {
 };
 mod row_selection;
 mod rows;
+pub use rows::Clicks;
 pub mod virtual_list;
 pub use {
     virtual_list::AnyModel, virtual_list::DescribedList, virtual_list::DescribedRows,
@@ -434,11 +286,6 @@ pub use {
 };
 pub mod capture_button;
 pub use {capture_button::CaptureButtonFace, capture_button::CaptureKind};
-pub mod call_tile;
-pub use {
-    call_tile::CallSource, call_tile::CallTile, call_tile::CallTileProps, call_tile::call_address,
-    call_tile::call_slot,
-};
 pub mod media_transport;
 mod media_transport_component;
 pub use {
@@ -454,8 +301,6 @@ pub mod now_playing;
 pub use {now_playing::Scrub, now_playing::Song, now_playing::SongFace};
 pub mod drop_zone;
 pub use {drop_zone::DropZone, drop_zone::DropZoneFace, drop_zone::DropZoneProps};
-pub mod file_open;
-pub use {file_open::FileOpenEvent, file_open::FileOpenSurface};
 pub mod skeleton;
 pub use {
     skeleton::Skeleton, skeleton::SkeletonFace, skeleton::SkeletonForm, skeleton::SkeletonProps,
@@ -471,12 +316,8 @@ pub use {
     arriving_view::ArrivingView, arriving_view::ArrivingViewOf, arriving_view::AwaitsContent,
     arriving_view::ReservedShape, arriving_view::Showing,
 };
-pub mod swapped;
-pub use swapped::Swapped;
 pub mod stepper;
 pub use {stepper::Stepper, stepper::StepperFace, stepper::StepperProps};
-pub mod guided_page;
-pub use {guided_page::GuidedPage, guided_page::GuidedPageProps};
 pub mod property_list;
 pub use {
     property_list::Property, property_list::PropertyColumn, property_list::PropertyList,
@@ -504,29 +345,10 @@ pub use {
 };
 pub mod view_tabs;
 pub use view_tabs::ViewTabs;
-pub mod chrome_body;
-pub use {
-    chrome_body::ChromeBody, chrome_body::ChromeEdge, chrome_body::ChromeProps,
-    chrome_body::ChromeShape,
-};
-pub mod magnify;
-pub use {magnify::Magnify, magnify::MagnifyProps};
-pub mod docked;
-pub use {docked::Docked, docked::DockedProps};
 pub mod window_well;
 pub use {window_well::Wells, window_well::WindowWell, window_well::WindowWellProps};
-pub mod window_preview;
-pub use window_preview::{Previews, WindowPreview, WindowPreviewProps};
-pub mod peer_pointers;
-pub use peer_pointers::{PeerPointerProps, PeerPointers, PeerPointersProps};
 pub mod presence_marks;
-pub use presence_marks::{PeerSpot, peer_spot_description};
-pub mod follow_frame;
-pub use follow_frame::{FollowFrame, FollowFrameProps};
-pub mod screen_mirror;
-pub use screen_mirror::{ScreenMirror, ScreenMirrorProps, ScreenMirrorWindowProps};
-pub mod window_frame;
-pub use {window_frame::WindowFrame, window_frame::WindowFrameProps};
+pub use {presence_marks::PeerSpot, presence_marks::peer_spot_description};
 pub mod empty_state;
 pub use {
     empty_state::EmptyState, empty_state::EmptyStateContent, empty_state::EmptyStateLayout,
@@ -538,29 +360,19 @@ pub use {
     find_bar::FindOptions, find_bar::FindScope, find_bar::FindSession, find_bar::Findable,
     find_bar::OwnFind, find_bar::paint_find_match, find_bar::with_findable,
 };
-pub mod find_controls;
-pub use {find_controls::FindControls, find_controls::FindControlsProps};
 pub mod in_place;
 pub use {in_place::InPlace, in_place::Queryable, in_place::with_queryable};
-pub mod window_search;
-pub use {
-    window_search::QueryView, window_search::SearchDriver, window_search::SearchHandoff,
-    window_search::SearchReach, window_search::SearchableWindow, window_search::WindowSearch,
-    window_search::WindowSearchRequest,
-};
 pub mod banner;
 pub use {
     banner::Banner, banner::BannerContent, banner::BannerHit, banner::BannerKind,
     banner::BannerNotice, banner::BannerProps,
 };
-mod disclosure_band;
-pub use {disclosure_band::DisclosureBand, disclosure_band::DisclosureBandProps};
 pub mod change_mark;
 pub use {change_mark::ChangeMark, change_mark::ChangeMarkProps};
 pub mod jump;
 pub mod message_day;
 pub mod section_divider;
-pub use section_divider::{SectionDivider, SectionDividerProps};
+pub use {section_divider::SectionDivider, section_divider::SectionDividerProps};
 pub mod card;
 pub use {
     card::Actions, card::Card, card::CardFace, card::CardGrid, card::CardGridCardProps,
@@ -581,23 +393,11 @@ pub use {
 pub mod name_field;
 pub mod qr;
 mod qr_component;
-pub mod resource_actions;
 pub use qr::QrWidget;
 pub use qr_component::QrProps;
 #[cfg(test)]
 mod a11y_tree_tests;
-pub mod keyboard_map;
-pub use {
-    keyboard_map::KeyboardMap, keyboard_map::KeyboardMapInput, keyboard_map::KeyboardMapKey,
-    keyboard_map::KeyboardMapSelection,
-};
 /// Logical screen topology canvas shared by local and native peer displays.
-mod graph_canvas;
-pub use {
-    graph_canvas::Connection, graph_canvas::GraphCanvas, graph_canvas::GraphCanvasConnection,
-    graph_canvas::GraphCanvasNode, graph_canvas::GraphCanvasProps, graph_canvas::GraphNodeProps,
-    graph_canvas::connection_description,
-};
 
 // The helpers a widget's own tests share with the app runner's tests.
 #[cfg(any(test, feature = "test-support"))]
@@ -610,8 +410,12 @@ pub use context_menu_area::test_support as context_menu_area_test_support;
 #[doc(hidden)]
 pub mod internals {
     pub mod media_transport {
-        pub use crate::widget::media_transport::metrics_local::{Form, Metrics, layout_for_test};
         pub use crate::widget::media_transport::*;
+        pub use {
+            crate::widget::media_transport::metrics_local::Form,
+            crate::widget::media_transport::metrics_local::Metrics,
+            crate::widget::media_transport::metrics_local::layout_for_test,
+        };
     }
     pub mod primitives {
         pub use crate::widget::primitives::surfaces_component::*;
@@ -624,18 +428,14 @@ pub mod internals {
         pub use crate::widget::modal_dialog::*;
     }
     pub mod nav_list {
-        pub use crate::widget::nav_list::model::{NavItemSpec, NavRowKind};
         pub use crate::widget::nav_list::row::NavPaint;
         pub use crate::widget::nav_list::*;
+        pub use {
+            crate::widget::nav_list::model::NavItemSpec, crate::widget::nav_list::model::NavRowKind,
+        };
         pub mod model {
             pub use crate::widget::nav_list::model::*;
         }
-    }
-    pub mod page_sidebar {
-        pub use crate::widget::page_sidebar::*;
-    }
-    pub mod page_slide {
-        pub use crate::widget::page_slide::*;
     }
     pub mod property_list {
         pub use crate::widget::property_list::*;
@@ -646,14 +446,8 @@ pub mod internals {
     pub mod section {
         pub use crate::widget::section::*;
     }
-    pub mod shortcut_recorder {
-        pub use crate::widget::shortcut_recorder::*;
-    }
     pub mod slider {
         pub use crate::widget::slider::*;
-    }
-    pub mod stage {
-        pub use crate::widget::stage::*;
     }
     pub mod toggle {
         pub use crate::widget::toggle::*;
@@ -674,7 +468,6 @@ pub mod internals {
 /// The fixtures and measures a test outside this crate reaches.
 #[cfg(any(test, feature = "test-support"))]
 pub use {
-    board::card_estimate_for_tests,
-    dropdown::{chevron_width_for_tests, menu_min_width_for_tests, pad_x_for_tests},
-    image::fixture_image_path_for_tests,
+    dropdown::chevron_width_for_tests, dropdown::menu_min_width_for_tests,
+    dropdown::pad_x_for_tests, image::fixture_image_path_for_tests,
 };

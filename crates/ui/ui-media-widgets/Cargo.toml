@@ -1,0 +1,49 @@
+[package]
+name = "tilo-ui-media-widgets"
+version = "0.1.0"
+edition = "2024"
+publish = true
+license = "MIT"
+readme = "../../../docs/crates/supporting-crate.md"
+repository.workspace = true
+homepage.workspace = true
+description = "Media widgets for the Tilo UI toolkit: image viewers, slideshows, call tiles, screen mirrors and level meters."
+
+[features]
+test-support = ["tilo-ui/test-support"]
+# The call surfaces a session bridges: a picture source and its name as the wire says.
+model = ["tilo-ui/model"]
+
+# `tilo-component-scan` is read by build.rs, which an unused-dependency scan does not read.
+[package.metadata.cargo-machete]
+ignored = ["tilo-component-scan"]
+
+[dependencies]
+tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false }
+tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
+tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
+tilo-ui-drawing = { version = "0.1.0", path = "../ui-drawing" }
+tilo-actions = { version = "0.1.0", path = "../../core/actions" }
+taffy = { workspace = true, features = ["content_size"] }
+vello.workspace = true
+winit.workspace = true
+
+fluent.workspace = true
+media = { version = "0.1.0", package = "tilo-media", path = "../../engines/tilo-media" }
+
+[build-dependencies]
+tilo-component-scan = { version = "0.1.0", path = "../tilo-component-scan" }
+
+[dev-dependencies]
+tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false, features = ["test-support"] }
+tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false, features = ["test-support"] }
+base64.workspace = true
+vello_encoding.workspace = true
+tilo-test-env = { path = "../../../tools/test-env" }
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The workspace-hack's native feature set does not build for wasm32.
+workspace-hack = { version = "0.1" }

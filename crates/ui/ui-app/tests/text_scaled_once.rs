@@ -26,13 +26,12 @@
 
 use tilo_ui_app::State;
 use tilo_ui_app::headless::{Driver, InspectionNode};
-use tilo_ui_app::{
-    widget::Avatar, widget::Breadcrumb, widget::ChipFace, widget::Column, widget::ShortcutRecorder,
-};
+use tilo_ui_app::widget::{Avatar, Breadcrumb, ChipFace, Column};
 use tilo_ui_base::TextRole;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{widget::AvatarSize, widget::Element};
+use tilo_ui_input_widgets::ShortcutRecorder;
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};
 

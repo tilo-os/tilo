@@ -1958,7 +1958,7 @@ fn the_persons_face_is_pressed_by_the_pointer_on_a_narrow_bar() {
 fn the_switcher_pictures_each_window_above_its_own_title() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let (mut part, link) = part_with(super::tests_support::reading_with_windows());
-    let previews = ui::widget::Previews::new();
+    let previews = tilo_ui_window_widgets::Previews::new();
     // What the compositor holds for each window the reading names: every one but "12", whose
     // app the session left out of the pictures.
     part.show_pictures(
@@ -2109,7 +2109,7 @@ fn the_overview_pictures_every_window_of_a_strip_at_its_share() {
         })
         .collect();
     let (mut part, link) = part_with(reading());
-    let previews = ui::widget::Previews::new();
+    let previews = tilo_ui_window_widgets::Previews::new();
     part.show_pictures(
         previews.clone(),
         std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
@@ -2187,7 +2187,7 @@ fn the_overviews_pictures_fly_from_where_their_windows_stand() {
     part.share_flight(flight.clone());
     motion::note_pointer(ui::kurbo::Point::new(1000.0, 20.0));
     motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
-    let previews = ui::widget::Previews::new();
+    let previews = tilo_ui_window_widgets::Previews::new();
     part.show_pictures(
         previews.clone(),
         std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
@@ -2312,7 +2312,7 @@ fn a_picture_with_nowhere_to_fly_from_comes_in_where_it_rests() {
     part.share_flight(flight.clone());
     motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
     part.show_pictures(
-        ui::widget::Previews::new(),
+        tilo_ui_window_widgets::Previews::new(),
         std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
     );
     super::tests_support::publish_windows(&link, &windows());
@@ -2382,7 +2382,7 @@ fn a_picture_under_reduced_motion_comes_in_where_it_rests() {
     reduced.share_flight(landed_flight.clone());
     motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
     reduced.show_pictures(
-        ui::widget::Previews::new(),
+        tilo_ui_window_widgets::Previews::new(),
         std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
     );
     reduced.set_window_places(&[(7, ui::kurbo::Rect::new(40.0, 60.0, 940.0, 560.0))]);

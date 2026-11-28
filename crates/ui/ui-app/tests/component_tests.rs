@@ -18,7 +18,6 @@ use tilo_ui_app::widget::ListRowProps;
 use tilo_ui_app::widget::*;
 use tilo_ui_base::a11y::*;
 use tilo_ui_base::component::*;
-use tilo_ui_base::component::*;
 use tilo_ui_base::i18n::*;
 use tilo_ui_base::icons::*;
 use tilo_ui_base::interaction::*;
@@ -49,6 +48,7 @@ fn toolkit() -> Registry {
         &tilo_ui_map::COMPONENTS,
         &tilo_ui_model::COMPONENTS,
         &tilo_ui_controls::COMPONENTS,
+        &tilo_ui_chrome::COMPONENTS,
     ])
 }
 
@@ -286,7 +286,8 @@ tilo_test_env::scenario! {
     // props that carried none of their views, so every card showed empty.
     phase a_widget_holding_parts_takes_other_parts_only_by_being_built_again;
     {
-        use tilo_ui_app::{widget::Board, widget::BoardCardProps, widget::BoardListProps, widget::BoardProps, widget::Text};
+        use tilo_ui_app::{widget::Text};
+        use tilo_ui_window_widgets::{Board, BoardCardProps, BoardListProps, BoardProps};
         use tilo_ui_map::{Map, MapPinProps, MapProps};
 
         fn pin(key: &str, body: &str) -> MapPinProps {

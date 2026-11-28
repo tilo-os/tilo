@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use taffy::Size;
 use tilo_keyboard_map::{Drawing, Layout, draw};
 use tilo_ui_base::{widget::AppModel, widget::ModelPath, widget::Widget};
+use tilo_ui_input_widgets::{KeyboardMap, KeyboardMapKey};
 use ui::kurbo::Point;
-use ui::{KeyboardMap, KeyboardMapKey};
 use winit::keyboard::{NativeKeyCode, PhysicalKey};
 
 pub struct KeyboardView {

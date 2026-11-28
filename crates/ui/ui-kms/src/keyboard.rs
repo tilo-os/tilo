@@ -200,6 +200,10 @@ fn key_for(
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test times key events on its own clock"
+)]
 mod tests {
     use super::*;
     use winit::keyboard::NamedKey;

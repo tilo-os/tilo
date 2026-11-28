@@ -33,7 +33,8 @@ use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::Scene;
 use tilo_ui_app::vello::peniko::Fill;
 use tilo_ui_app::vello::*;
-use tilo_ui_app::widget::DocumentViewport;
+use tilo_ui_window_widgets::DocumentViewport;
+
 use tilo_ui_app::widget::*;
 use tilo_ui_base::a11y::*;
 use tilo_ui_base::component::*;

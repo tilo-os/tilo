@@ -1,5 +1,5 @@
 use super::*;
-use crate::widget::NumberInput;
+use tilo_ui_input_widgets::NumberInput;
 
 #[test]
 fn number_input_value_change_resizes_retained_control_on_same_viewport_app_frame() {

@@ -431,6 +431,10 @@ fn shared_english() -> &'static Dictionary {
 
 /// Begin loading `language`'s dictionary before the first field is focused; the warm-up
 /// is best-effort, and a caller can check immediately.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the warm-up thread is this crate's own, started once and best-effort"
+)]
 pub fn warm_up_language(language: &str) {
     static STARTED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     // A browser page has no threads; its first check builds the data.

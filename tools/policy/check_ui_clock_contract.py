@@ -23,8 +23,10 @@ paths:
   not the one a test holds still and a host lends through ``ui::time::now()``
   and ``ui::time::wall()``;
 * Clippy reads only the nearest ``clippy.toml``, so every key of the root file
-  must be repeated in each crate's file with the same value; a list (such as
-  ``disallowed-methods``) may extend the root's list but must keep every entry.
+  must be repeated in the file the linter reads — the crate's own, or the one at
+  its nearest ancestor (``crates/ui/clippy.toml`` for the toolkit and the widgets
+  above it) — with the same value; a list (such as ``disallowed-methods``) may
+  extend the root's list but must keep every entry.
 
 It also keeps the wall clock's two pins in their places: ``pin_wall`` is a
 capture's, held for the rest of the process because a capture draws every
@@ -60,7 +62,13 @@ CRATES = (
     Path("crates/ui/ui-core"),
     Path("crates/ui/ui-render"),
     Path("crates/ui/tilo-rich-edit"),
+    Path("crates/ui/ui-assistant"),
     Path("crates/ui/ui-charts"),
+    Path("crates/ui/ui-choosers"),
+    Path("crates/ui/ui-drawing"),
+    Path("crates/ui/ui-input-widgets"),
+    Path("crates/ui/ui-media-widgets"),
+    Path("crates/ui/ui-window-widgets"),
     Path("crates/ui/ui-webview"),
     Path("crates/ui/ui-conversation"),
     Path("crates/ui/ui-keypad"),
@@ -74,6 +82,7 @@ CRATES = (
     Path("crates/ui/ui-map"),
     Path("crates/ui/ui-model"),
     Path("crates/ui/ui-controls"),
+    Path("crates/ui/ui-chrome"),
     Path("crates/ui/ui-math"),
     Path("crates/sdk/tilo-process-services"),
     Path("crates/core/collaboration"),
@@ -250,8 +259,20 @@ def extends(crate_value: object, root_value: object) -> bool:
     )
 
 
+def nearest_config(files: Judged, crate: Path) -> Path:
+    """The clippy.toml the linter reads for `crate`: its nearest ancestor's."""
+    path = crate
+    while True:
+        candidate = path / "clippy.toml"
+        if (files.root / candidate).is_file():
+            return candidate
+        if str(path) in (".", ""):
+            return crate / "clippy.toml"
+        path = path.parent
+
+
 def audit_clippy_config(files: Judged, crate: Path) -> list[Violation]:
-    crate_config_path = crate / "clippy.toml"
+    crate_config_path = nearest_config(files, crate)
     root_config = tomllib.loads(files.read("clippy.toml", errors="strict"))
     if not (files.root / crate_config_path).is_file():
         return [Violation(str(crate_config_path), 0, "missing")]
@@ -277,9 +298,14 @@ def audit(root: Path = ROOT, staged: bool = False) -> list[Violation]:
     """
     files = judged(root, staged)
     violations: list[Violation] = []
+    seen_configs: set[Path] = set()
     for crate in CRATES:
         if (root / crate).is_dir():
-            violations += audit_clippy_config(files, crate) + audit_sources(files, crate)
+            config = nearest_config(files, crate)
+            if config not in seen_configs:
+                seen_configs.add(config)
+                violations += audit_clippy_config(files, crate)
+            violations += audit_sources(files, crate)
     return violations + audit_reads(files) + audit_pins(files)
 
 

@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 
 use tilo_rich_edit::BlockEditor;
-use tilo_ui::{widget::AppKind, widget::Scrollable};
+use tilo_ui::widget::Scrollable;
 use tilo_ui_app::headless::Driver;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{
     widget::AppModel, widget::EventCtx, widget::ModelPath, widget::ScrollAxis, widget::Widget,
 };
+use tilo_ui_chrome::widget::AppKind;
 use tilo_ui_model::{
     widget::AppWidget, widget::IconDescriptor, widget::TileContent, widget::TileHost,
 };

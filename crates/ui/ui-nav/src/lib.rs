@@ -81,8 +81,6 @@ use winit::keyboard::{Key, NamedKey};
 use tilo_ui::history_api::HistoryControl;
 use tilo_ui::time::Instant;
 use tilo_ui::widget::flap::{FlapState, SplitLayout};
-use tilo_ui::widget::window_header::WindowHeader;
-use tilo_ui::widget::window_header::header_row::HeaderRowMetrics;
 use tilo_ui::{widget::DescribedList, widget::NavList};
 use tilo_ui_base::LocalState;
 use tilo_ui_base::icons::Icon;
@@ -98,6 +96,8 @@ use tilo_ui_base::{
 use tilo_ui_base::{
     widget::manual::ManualContext, widget::manual::ManualInvalidation, widget::manual::ManualPolicy,
 };
+use tilo_ui_chrome::widget::window_header::WindowHeader;
+use tilo_ui_chrome::widget::window_header::header_row::HeaderRowMetrics;
 use tilo_ui_controls::{widget::Button, widget::ButtonRole, widget::SearchField};
 
 mod back;
@@ -878,7 +878,7 @@ pub struct NavShell {
     /// The notice whose button the person pressed, for
     /// [`Self::take_toast_action`].
     notice_pressed: Option<String>,
-    sync_status: tilo_ui::widget::HeaderStatus,
+    sync_status: tilo_ui_chrome::widget::HeaderStatus,
     /// The status changed since the last frame drawn: only where it was
     /// ([`Self::status_drawn`]) and where it is repaint, not the whole shell.
     status_dirty: bool,
@@ -888,7 +888,7 @@ pub struct NavShell {
     status_span: Rect,
     status_action: Option<Button>,
     band: Option<Element>,
-    status_action_spec: Option<tilo_ui::widget::StatusAction>,
+    status_action_spec: Option<tilo_ui_chrome::widget::StatusAction>,
     retired_status_actions: Vec<Button>,
     /// Whether Back goes back now, for a shell made from its description with a `back`
     /// event: taken in place as the description changes.
@@ -1012,7 +1012,7 @@ impl NavShell {
             paint_dirty: true,
             notice: tilo_ui::widget::toast::Transient::new(),
             notice_pressed: None,
-            sync_status: tilo_ui::widget::HeaderStatus::default(),
+            sync_status: tilo_ui_chrome::widget::HeaderStatus::default(),
             status_dirty: false,
             status_drawn: Rect::ZERO,
             status_span: Rect::ZERO,
@@ -2987,7 +2987,7 @@ impl NavShell {
                 continue;
             }
             let local = self.column_theme(theme, Some(column));
-            tilo_ui::widget::window_header::header_row::HeaderRowFace::in_row(
+            tilo_ui_chrome::widget::window_header::header_row::HeaderRowFace::in_row(
                 header,
                 self.inputs.borrow().metrics.row,
             )

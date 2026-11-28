@@ -1,0 +1,49 @@
+[package]
+name = "tilo-ui-input-widgets"
+version = "0.1.0"
+edition = "2024"
+publish = true
+license = "MIT"
+readme = "../../../docs/crates/supporting-crate.md"
+repository.workspace = true
+homepage.workspace = true
+description = "Input widgets for the Tilo UI toolkit: the on-screen key pad and keyboard map, colour, number, radio, enum, person, time and picture fields, shortcut recording, links and the live clocks."
+
+[features]
+test-support = ["tilo-ui/test-support"]
+
+# `tilo-component-scan` is read by build.rs, which an unused-dependency scan does not read.
+[package.metadata.cargo-machete]
+ignored = ["tilo-component-scan"]
+
+[dependencies]
+tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false }
+tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
+tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
+tilo-ui-graph = { version = "0.1.0", path = "../ui-graph" }
+tilo-sort = { version = "0.1.0", path = "../../platform/tilo-sort" }
+tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
+tilo-actions = { version = "0.1.0", path = "../../core/actions" }
+automerge.workspace = true
+taffy = { workspace = true, features = ["content_size"] }
+vello.workspace = true
+winit.workspace = true
+
+jiff.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+tilo-component-scan = { version = "0.1.0", path = "../tilo-component-scan" }
+
+[dev-dependencies]
+tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false, features = ["test-support"] }
+tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false, features = ["test-support"] }
+tilo-test-env = { path = "../../../tools/test-env" }
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The workspace-hack's native feature set does not build for wasm32.
+workspace-hack = { version = "0.1" }

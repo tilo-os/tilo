@@ -92,6 +92,7 @@ fn every_described_component_settles_its_layout() {
         &tilo_ui_map::COMPONENTS,
         &tilo_ui_model::COMPONENTS,
         &tilo_ui_controls::COMPONENTS,
+        &tilo_ui_chrome::COMPONENTS,
     ]);
     let mut problems = Vec::new();
     for entry in registry.entries() {
@@ -197,6 +198,7 @@ fn the_gallery_shows_every_described_component() {
         &tilo_ui_map::COMPONENTS,
         &tilo_ui_model::COMPONENTS,
         &tilo_ui_controls::COMPONENTS,
+        &tilo_ui_chrome::COMPONENTS,
     ])
     .catalogue();
     let coverage = tilo_ui_base::component::gallery::coverage(&catalogue, &sources);

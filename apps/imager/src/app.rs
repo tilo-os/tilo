@@ -22,11 +22,10 @@ use tilo_ui_base::text_render::ParagraphAlign;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{widget::Spacer, widget::Tone, widget::Widget};
-use ui::{
-    widget::Banner, widget::Button, widget::ButtonRole, widget::Column, widget::ControlSize,
-    widget::DropZone, widget::EmptyState, widget::GuidedPage, widget::ListRow,
-    widget::ProgressRing, widget::ProgressRingSize, widget::Property, widget::PropertyList,
-    widget::Row, widget::Section, widget::Text,
+use tilo_ui_choosers::GuidedPage;
+use ui::widget::{
+    Banner, Button, ButtonRole, Column, ControlSize, DropZone, EmptyState, ListRow, ProgressRing,
+    ProgressRingSize, Property, PropertyList, Row, Section, Text,
 };
 
 use crate::export_dialog::ExportDialog;

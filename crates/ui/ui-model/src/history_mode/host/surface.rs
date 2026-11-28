@@ -41,7 +41,7 @@ impl HistoryHost {
         let control = (self.open_button && !self.open && !self.invalid_owner)
             .then_some(tilo_ui::history_api::HistoryControl::Closed);
         let offered = live.as_deref_mut().is_some_and(|live| {
-            tilo_ui::widget::window_header::offer_history_control(live, control)
+            tilo_ui_chrome::widget::window_header::offer_history_control(live, control)
         });
         // An app whose controls are its window bar's slots keeps History
         // there too: whoever shows the slots (the shell's bar, the
@@ -49,9 +49,9 @@ impl HistoryHost {
         let presents =
             offered || (control.is_some() && tilo_ui::window_toolbar::declared().is_some());
         let status = (!self.open).then_some(self.sync_status.as_ref()).flatten();
-        let presents_status = live
-            .as_deref_mut()
-            .is_some_and(|live| tilo_ui::widget::window_header::offer_sync_status(live, status));
+        let presents_status = live.as_deref_mut().is_some_and(|live| {
+            tilo_ui_chrome::widget::window_header::offer_sync_status(live, status)
+        });
         if presents != self.app_presents_button || presents_status != self.app_presents_status {
             self.app_presents_button = presents;
             self.app_presents_status = presents_status;

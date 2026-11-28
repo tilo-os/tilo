@@ -13,7 +13,8 @@ use tilo_ui_app::time::Duration;
 use serde_json::Value;
 use tilo_ui_app::app::driver::Framed;
 use tilo_ui_app::state::State;
-use tilo_ui_app::widget::WebView;
+use tilo_ui_model::widget::WebView;
+
 use tilo_ui_base::Widget;
 use tilo_ui_base::theme::Theme;
 use tilo_webview::chromium::ChromiumEngine;

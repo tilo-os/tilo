@@ -759,11 +759,11 @@ pub struct ShellPart {
     /// launcher, the notifications), is up: the part stands over its output even where a
     /// fullscreen window owns it, so what the person opened shows.
     cover: Cover,
-    /// The previews the part's views name ([`ui::widget::WindowPreview`]), and which of the
+    /// The previews the part's views name ([`tilo_ui_window_widgets::WindowPreview`]), and which of the
     /// compositor's windows each is: the part hands the compositor every window's live picture
     /// where its view would draw it, and none for a window `windows` leaves out (one that may
     /// not be pictured).
-    previews: Option<(ui::widget::Previews, WindowLookup)>,
+    previews: Option<(tilo_ui_window_widgets::Previews, WindowLookup)>,
     /// Where each window the compositor holds stands on the display, by its id, as the session
     /// last read them: the place a picture of it flies from when a view names it.
     window_places: BTreeMap<u64, ui::kurbo::Rect>,
@@ -1303,11 +1303,15 @@ impl ShellPart {
     }
 
     /// Show the live pictures of the windows the part's views name
-    /// ([`ui::widget::WindowPreview`]): each preview's rectangle is where the window it names
+    /// ([`tilo_ui_window_widgets::WindowPreview`]): each preview's rectangle is where the window it names
     /// stands on this display, and `windows` says which of the compositor's windows that key
     /// is — `None` for a window that may not be pictured, which shows its view's own mark
     /// instead.
-    pub fn show_pictures(&mut self, previews: ui::widget::Previews, windows: WindowLookup) {
+    pub fn show_pictures(
+        &mut self,
+        previews: tilo_ui_window_widgets::Previews,
+        windows: WindowLookup,
+    ) {
         self.widgets.install_previews(Some(previews.clone()));
         self.previews = Some((previews, windows));
     }

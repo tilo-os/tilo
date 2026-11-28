@@ -710,6 +710,7 @@ inputs = [
   "crates/ui/ui-base/tests/fixtures/finishes/",
   # The component catalogue scans the controls' sources beside the toolkit's.
   "crates/ui/ui-controls/src/",
+  "crates/ui/ui-chrome/src/",
 ]
 readers = [
   "crates/ui/ui-core/src/activity_wire.rs",
@@ -718,8 +719,14 @@ readers = [
   "crates/ui/ui-core/src/i18n/tests.rs",
   "crates/ui/ui-core/src/widget/color_picker.rs",
   "crates/ui/ui-core/src/widget/floating_window.rs",
-  "crates/ui/ui-core/src/widget/tabs_new_tab_tests.rs",
 ]
+
+
+[[cargo]]
+package = "tilo-ui-chrome"
+# The tab bar's German test reads the base's catalogue.
+inputs = ["crates/ui/ui-base/locales/"]
+readers = ["crates/ui/ui-chrome/src/widget/tabs_new_tab_tests.rs"]
 
 
 [[cargo]]
@@ -847,7 +854,7 @@ readers = [
 package = "tilolang"
 # The multi-package tests resolve and compile the built-in packages, and the coverage check
 # reads the sources of the toolkit, the editor and the charts for the components they describe.
-inputs = ["apps/tl/", "crates/ui/tilo-rich-edit/", "crates/ui/ui-charts/", "crates/ui/ui-conversation/", "crates/ui/ui-keypad/", "crates/ui/ui-timeline/", "crates/ui/ui-capture/", "crates/ui/ui-video/", "crates/ui/ui-secret/", "crates/ui/ui-search/", "crates/ui/ui-file-picker/", "crates/ui/ui-nav/", "crates/ui/ui-map/", "crates/ui/ui-core/", "crates/ui/ui-model/", "crates/ui/ui-controls/"]
+inputs = ["apps/tl/", "crates/ui/tilo-rich-edit/", "crates/ui/ui-charts/", "crates/ui/ui-conversation/", "crates/ui/ui-keypad/", "crates/ui/ui-timeline/", "crates/ui/ui-capture/", "crates/ui/ui-video/", "crates/ui/ui-secret/", "crates/ui/ui-search/", "crates/ui/ui-file-picker/", "crates/ui/ui-nav/", "crates/ui/ui-map/", "crates/ui/ui-core/", "crates/ui/ui-model/", "crates/ui/ui-controls/", "crates/ui/ui-chrome/", "crates/ui/ui-assistant/", "crates/ui/ui-choosers/", "crates/ui/ui-drawing/", "crates/ui/ui-input-widgets/", "crates/ui/ui-media-widgets/", "crates/ui/ui-window-widgets/"]
 readers = [
   "crates/lang/tilolang/tests/it/coverage.rs",
   "crates/lang/tilolang/tests/it/multifile.rs",

@@ -42,6 +42,7 @@ pub fn components() -> &'static tilo_ui_base::component::Registry {
         tilo_ui_base::component::Registry::of(&[
             &ui::component_catalogue::TOOLKIT,
             &tilo_ui_controls::COMPONENTS,
+            &tilo_ui_chrome::COMPONENTS,
             &tilo_ui_model::COMPONENTS,
             &tilo_rich_edit::COMPONENTS,
             &tilo_ui_charts::COMPONENTS,
@@ -55,6 +56,12 @@ pub fn components() -> &'static tilo_ui_base::component::Registry {
             &tilo_ui_file_picker::COMPONENTS,
             &tilo_ui_nav::COMPONENTS,
             &tilo_ui_map::COMPONENTS,
+            &tilo_ui_drawing::COMPONENTS,
+            &tilo_ui_media_widgets::COMPONENTS,
+            &tilo_ui_input_widgets::COMPONENTS,
+            &tilo_ui_choosers::COMPONENTS,
+            &tilo_ui_window_widgets::COMPONENTS,
+            &tilo_ui_assistant::COMPONENTS,
         ])
     })
 }

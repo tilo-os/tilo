@@ -100,6 +100,10 @@ struct Sample {
     stats: Stats,
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the bench times the rasterizer itself"
+)]
 fn run(
     raster: &mut CpuRasterizer,
     encoding: &vello_encoding::Encoding,

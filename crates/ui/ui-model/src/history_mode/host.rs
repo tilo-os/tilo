@@ -104,8 +104,8 @@ pub struct HistoryHost {
     registration: HistoryRegistration,
     assets: media::AssetSession,
     active_scope: usize,
-    sync_status: Option<tilo_ui::widget::WindowStatus>,
-    bar_status: tilo_ui::widget::HeaderStatus,
+    sync_status: Option<tilo_ui_chrome::widget::WindowStatus>,
+    bar_status: tilo_ui_chrome::widget::HeaderStatus,
     restored_source: Option<HistorySourceRegistration>,
     review: Option<review::ReviewPanel>,
     review_request: Option<review::ReviewCommand>,
@@ -386,7 +386,7 @@ impl HistoryHost {
             assets: media::AssetSession::new(),
             active_scope: 0,
             sync_status: None,
-            bar_status: tilo_ui::widget::HeaderStatus::default(),
+            bar_status: tilo_ui_chrome::widget::HeaderStatus::default(),
             restored_source: None,
             review: None,
             review_request: None,
@@ -515,10 +515,13 @@ impl HistoryHost {
     pub fn set_control_domain(&mut self, domain: &tilo_ui_base::ControlDomain) {
         self.control_domain = Some(domain.clone());
     }
-    pub fn sync_status_matches(&self, status: Option<&tilo_ui::widget::WindowStatus>) -> bool {
+    pub fn sync_status_matches(
+        &self,
+        status: Option<&tilo_ui_chrome::widget::WindowStatus>,
+    ) -> bool {
         self.sync_status.as_ref() == status
     }
-    pub fn set_sync_status(&mut self, status: Option<tilo_ui::widget::WindowStatus>) {
+    pub fn set_sync_status(&mut self, status: Option<tilo_ui_chrome::widget::WindowStatus>) {
         self.sync_status = status;
         self.rebuild_toolbar();
     }
@@ -529,13 +532,13 @@ impl HistoryHost {
     /// ([`Self::set_sync_status`]).
     pub fn set_sync_status_in_place(
         &mut self,
-        status: Option<&tilo_ui::widget::WindowStatus>,
+        status: Option<&tilo_ui_chrome::widget::WindowStatus>,
         live: &mut dyn Widget,
     ) -> bool {
         if self.open || self.invalid_owner || !self.app_presents_status {
             return false;
         }
-        if !tilo_ui::widget::window_header::offer_sync_status(live, status) {
+        if !tilo_ui_chrome::widget::window_header::offer_sync_status(live, status) {
             return false;
         }
         self.sync_status = status.cloned();
@@ -2209,14 +2212,14 @@ pub fn press_window_control(
 }
 
 /// The History control a window whose root widget is `root` offers its bar: the History the root
-/// offers ([`tilo_ui::widget::WindowHistory`], a window showing the system's history of what it
+/// offers ([`tilo_ui_chrome::widget::WindowHistory`], a window showing the system's history of what it
 /// shows), else its History API's, `history`.
 pub fn offered_control(
     root: &dyn tilo_ui_base::widget::Widget,
     history: Option<&HistoryHost>,
 ) -> Option<tilo_ui::history_api::HistoryControl> {
-    tilo_ui_base::widget::capability::capability::<dyn tilo_ui::widget::WindowHistory>(root)
-        .and_then(tilo_ui::widget::WindowHistory::window_history_control)
+    tilo_ui_base::widget::capability::capability::<dyn tilo_ui_chrome::widget::WindowHistory>(root)
+        .and_then(tilo_ui_chrome::widget::WindowHistory::window_history_control)
         .or_else(|| history.and_then(window_control))
 }
 
@@ -2226,9 +2229,10 @@ pub fn press_offered(
     history: Option<&mut HistoryHost>,
     control: tilo_ui::history_api::HistoryControl,
 ) -> Result<(), String> {
-    match tilo_ui_base::widget::capability::capability_mut::<dyn tilo_ui::widget::WindowHistory>(
-        root,
-    ) {
+    match tilo_ui_base::widget::capability::capability_mut::<
+        dyn tilo_ui_chrome::widget::WindowHistory,
+    >(root)
+    {
         Some(offered) if offered.window_history_control().is_some() => {
             offered.invoke_window_history_control(control)
         }

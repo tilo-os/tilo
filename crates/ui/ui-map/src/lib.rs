@@ -3962,6 +3962,8 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
+    use tilo_ui_chrome::widget::*;
+    use tilo_ui_chrome::*;
     use tilo_ui_controls::testing::Dispatch;
     use tilo_ui_controls::widget::*;
     use tilo_ui_controls::*;

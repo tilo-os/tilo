@@ -27,6 +27,9 @@ use tilo_ui_base::text_selection::*;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::*;
 use tilo_ui_base::widget::*;
+use tilo_ui_window_widgets::{
+    ChromeBody, ChromeEdge, ChromeProps, ChromeShape, Magnify, MagnifyProps,
+};
 use winit::event::*;
 use winit::keyboard::*;
 /// A row of `count` tile buttons, each in a `Magnify` of `zoom` and a container between them, as
@@ -346,7 +349,8 @@ fn a_size_setting_change_reaches_its_new_height_through_the_frames_between() {
 /// magnifying item, keeps its own height and its foot edge while the item grows over the band.
 #[test]
 fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
-    use tilo_ui_app::widget::chrome_body::{ChromeBody, ChromeEdge, ChromeProps, ChromeShape};
+    use tilo_ui_window_widgets::chrome_body;
+
     use tilo_ui_base::widget::Widget;
     let tile = Button::icon_only("tile", tilo_ui_base::icons::Icon::X, "Tile");
     let magnify = Magnify::from_props(

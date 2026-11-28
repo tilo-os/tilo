@@ -115,7 +115,7 @@ impl Wells {
 
     /// Whether `other` is this same handle: the same wells, as the same part's.
     #[must_use]
-    pub(crate) fn is(&self, other: &Self) -> bool {
+    pub fn is(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.placed, &other.placed) && self.part == other.part
     }
 
@@ -137,7 +137,7 @@ impl Wells {
     }
 
     /// Where the window of place `place` stands on any part: the one laid out with no part first.
-    pub(crate) fn well_anywhere(&self, place: &str) -> Option<Rect> {
+    pub fn well_anywhere(&self, place: &str) -> Option<Rect> {
         let placed = self.placed.borrow();
         placed
             .get(&(String::new(), place.to_owned()))
@@ -335,7 +335,7 @@ impl Wells {
 
 /// The wells installed on this thread, if any: a widget drawn over a window keeps them, to read
 /// where its window stands and report what it drew when it changes between layouts.
-pub(crate) fn current() -> Option<Wells> {
+pub fn current() -> Option<Wells> {
     CURRENT.with(|current| current.borrow().clone())
 }
 

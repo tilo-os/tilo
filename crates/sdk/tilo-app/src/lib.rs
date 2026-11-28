@@ -39,6 +39,27 @@ pub use tilo_rich_edit as rich_edit;
 /// Charts and plots: lines, bars, pies, distributions, hierarchies, flows, ranges and stat tiles.
 pub use tilo_ui_charts as charts;
 
+/// Drawn surfaces: ink and shapes, byte and diff grids, graph canvases.
+pub use tilo_ui_drawing as drawing;
+
+/// Media: image viewers and slideshows, call tiles, screen mirrors and level meters.
+pub use tilo_ui_media_widgets as media;
+
+/// Inputs: colour, number, radio, enum, person, time and picture fields, shortcut
+/// recording, links, the live clocks and money.
+pub use tilo_ui_input_widgets as inputs;
+
+/// The asking surfaces: the file-open surface, find controls, guided pages and the inline
+/// permission prompt.
+pub use tilo_ui_choosers as choosers;
+
+/// Windows and overlays: floating windows, stages, rails and viewports, docks and boards.
+pub use tilo_ui_window_widgets as windows;
+
+/// Assistant surfaces: a model's proposed actions, and the resource and action surface of a
+/// small app.
+pub use tilo_ui_assistant as assistant;
+
 /// The page a window shows: its engine, the page painter and which of its pages a view shows.
 pub use tilo_ui_webview as webview;
 
@@ -293,6 +314,8 @@ pub mod prelude {
     pub use crate::search_results::SearchResultsView;
     pub use ::collaboration;
     pub use settings_model::{DeviceClass, Scope, SettingsSchema};
+    pub use tilo_ui_assistant::resource_actions;
+    pub use tilo_ui_assistant::resource_actions::{ActionForm, ActionValue};
     pub use tilo_ui_base::LatestRequest;
     pub use tilo_ui_base::LatestTask;
     pub use tilo_ui_base::LocalState;
@@ -327,8 +350,6 @@ pub mod prelude {
     pub use ui_core::widget::data_table::{
         ColumnDef, ColumnWidth, DataTable, TableModel, TableModelChange,
     };
-    pub use ui_core::widget::resource_actions;
-    pub use ui_core::widget::resource_actions::{ActionForm, ActionValue};
     pub use ui_core::widget::virtual_list::{ListModel, VirtualList};
     pub use ui_core::widget::{Collaborative, Continuable};
     pub use ui_core::{
@@ -340,9 +361,9 @@ pub mod prelude {
         widget::Container, widget::Dropdown, widget::EmptyState, widget::FilterCount,
         widget::Filterable, widget::Filtered, widget::FindBar, widget::FindMatch,
         widget::FindOptions, widget::FindScope, widget::Findable, widget::ModelView,
-        widget::NavItem, widget::NavList, widget::NavSection, widget::NumberInput,
-        widget::QrWidget, widget::Row, widget::Scrollable, widget::SearchField, widget::Slider,
-        widget::Spinner, widget::Stack, widget::Text, widget::TextInput, widget::Toggle,
-        widget::labeled_check, widget::labeled_field,
+        widget::NavItem, widget::NavList, widget::NavSection, widget::QrWidget, widget::Row,
+        widget::Scrollable, widget::SearchField, widget::Slider, widget::Spinner, widget::Stack,
+        widget::Text, widget::TextInput, widget::Toggle, widget::labeled_check,
+        widget::labeled_field,
     };
 }

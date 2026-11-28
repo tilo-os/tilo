@@ -1405,7 +1405,7 @@ impl<'a> SegmentedFace<'a> {
         )
     }
 
-    pub(crate) fn tab_widths(
+    pub fn tab_widths(
         labels: &[&str],
         size: ControlSize,
         text: &mut TextRenderer,

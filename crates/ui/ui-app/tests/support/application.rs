@@ -3,12 +3,12 @@ use automerge::{AutoCommit, ObjId, ROOT, ReadDoc, transaction::Transactable};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tilo_ui::wake::WakeHandle;
-use tilo_ui::widget::AppKind;
 use tilo_ui_base::TextRole;
 use tilo_ui_base::local_state::LocalState;
 use tilo_ui_base::{permissions::MemberId, permissions::Role, permissions::SharedPermissions};
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 use tilo_ui_base::{widget::NativeViewLifecycle, widget::Widget};
+use tilo_ui_chrome::widget::AppKind;
 use tilo_ui_model::application::{
     AppComponent, ApplicationDefinition, LaunchTarget, ProcessContext, ProcessContextInputs,
     RestoreInput,

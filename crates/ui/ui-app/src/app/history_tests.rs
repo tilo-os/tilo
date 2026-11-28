@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
+use tilo_ui_input_widgets::NumberInput;
 
 #[path = "peer_delivery_tests.rs"]
 mod peer_delivery;

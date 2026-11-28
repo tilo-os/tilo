@@ -131,7 +131,7 @@ fn a_refused_menu_item_says_why() {
     refused_out_loud(
         |binding| {
             Box::new(
-                tilo_ui_app::widget::RowMenu::new("more", "More for Outbox")
+                tilo_ui_window_widgets::RowMenu::new("more", "More for Outbox")
                     .action("Send", binding),
             )
         },
@@ -163,7 +163,7 @@ fn a_refused_link_says_why() {
     refused_out_loud(
         |binding| {
             Box::new(
-                tilo_ui_app::widget::Link::new("https://example.org")
+                tilo_ui_input_widgets::Link::new("https://example.org")
                     .with_label("Send")
                     .on_action(binding),
             )
@@ -282,7 +282,7 @@ fn a_refused_number_step_says_why_and_keeps_the_number() {
     refused_out_loud(
         |binding| {
             Box::new(
-                tilo_ui_app::widget::NumberInput::new(1.0)
+                tilo_ui_input_widgets::NumberInput::new(1.0)
                     .with_accessible_name("Copies")
                     .on_action(binding),
             )

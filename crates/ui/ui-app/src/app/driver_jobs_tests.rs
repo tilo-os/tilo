@@ -509,7 +509,8 @@ fn kept_invocation_results_say_what_each_call_answered_and_never_its_arguments()
 
 /// Two resources whose `edit` a button runs, the same label on both.
 fn editable_pair() -> (Driver, Rc<Cell<u32>>) {
-    use crate::widget::{Button, Column, resource_actions};
+    use crate::widget::{Button, Column};
+    use tilo_ui_assistant::resource_actions;
     let calls = Rc::new(Cell::new(0));
     let mut column = Column::new();
     for id in ["first", "second"] {

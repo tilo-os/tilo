@@ -15,9 +15,8 @@ use std::rc::Rc;
 
 use crate::headless::Driver;
 use crate::state::State;
-use crate::{
-    widget::Button, widget::Column, widget::Scrollable, widget::Text, widget::resource_actions,
-};
+use crate::{widget::Button, widget::Column, widget::Scrollable, widget::Text};
+use tilo_ui_assistant::resource_actions;
 use tilo_ui_base::widget::Widget;
 
 const VIEWPORT: (u32, u32) = (400, 300);

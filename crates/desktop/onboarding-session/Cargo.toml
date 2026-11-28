@@ -49,6 +49,7 @@ tracing.workspace = true
 zeroize.workspace = true
 tilo-device-identity = { version = "0.1.0", path = "../../core/tilo-device-identity" }
 
+tilo-ui-choosers = { version = "0.1.0", path = "../../ui/ui-choosers" }
 [dev-dependencies]
 tilo-api = { path = "../../core/tilo-api", features = ["test-support"] }
 tilo-clock = { path = "../../platform/tilo-clock", features = ["test-support"] }

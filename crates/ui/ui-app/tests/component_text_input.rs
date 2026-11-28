@@ -244,7 +244,7 @@ fn as_editor(
 ) -> tilo_ui_base::permissions::SharedPermissions {
     crate::support::application::decided(
         &definition.app_id,
-        &[tilo_ui::widget::resource_actions::resource(
+        &[tilo_ui_assistant::resource_actions::resource(
             "locus",
             "Exact locus",
             "edit",
@@ -280,7 +280,9 @@ fn locus_component_with_scroll(
     count: usize,
     scroll_gap: Option<f32>,
 ) -> Result<AppComponent, LaunchError> {
-    use tilo_ui_app::widget::{Button, Column, resource_actions};
+    use tilo_ui_app::widget::{Button, Column};
+    use tilo_ui_assistant::resource_actions;
+
     if matches!(target, LaunchTarget::New) {
         context
             .initialize_new_resource(|_| Ok(()))
@@ -593,7 +595,7 @@ impl Widget for WithdrawableResource {
 
 impl tilo_ui_base::host_operation::ResourceOperations for WithdrawableResource {
     fn local_resource_operation_handlers(&self) -> &'static [&'static str] {
-        &[tilo_ui_app::widget::resource_actions::OPERATION_TYPE]
+        &[tilo_ui_assistant::resource_actions::OPERATION_TYPE]
     }
 
     fn start_operation(
@@ -627,7 +629,9 @@ fn component_publication_invocation_cannot_cross_same_instance_owners() {
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
-    use tilo_ui_app::widget::{Column, TileHost, resource_actions};
+    use tilo_ui_app::widget::{Column, TileHost};
+    use tilo_ui_assistant::resource_actions;
+
     let host = ProbeHarness::new();
     let definition = definition(CREATE_LOCUS);
     let mut column = Column::new();

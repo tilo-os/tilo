@@ -820,4 +820,4 @@ mod tests {
 
 mod component;
 pub use component::AvatarProps;
-pub(crate) use component::colour_of;
+pub use component::colour_of;

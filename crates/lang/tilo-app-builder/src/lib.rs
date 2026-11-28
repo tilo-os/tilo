@@ -4293,16 +4293,16 @@ fn check_resource_action_surface(app_dir: &Path, checks: &mut Vec<DoctorCheck>) 
         .collect::<Vec<_>>()
         .join("\n");
     let code = rust_code_only(&source);
-    let toolkit_host = code.contains("ui::widget::resource_actions::immediate(")
-        || code.contains("ui::widget::resource_actions::form(")
+    let toolkit_host = code.contains("ui::assistant::immediate(")
+        || code.contains("ui::assistant::form(")
         || code.contains("resource_actions::immediate(")
         || code.contains("resource_actions::form(");
-    let toolkit_descriptor = code.contains("ui::widget::resource_actions::resource(")
-        || code.contains("ui::widget::resource_actions::typed_resource(")
+    let toolkit_descriptor = code.contains("ui::assistant::resource(")
+        || code.contains("ui::assistant::typed_resource(")
         || code.contains("resource_actions::resource(")
         || code.contains("resource_actions::typed_resource(")
         || code.contains("ActionForm::new(")
-        || code.contains("ui::widget::resource_actions::ActionForm::new(");
+        || code.contains("ui::assistant::ActionForm::new(");
     let custom_catalogue = code.contains("fn resources(") && code.contains("ActionSpec::");
     let custom_invocation = code.contains("fn start_operation(");
     let custom_operation =

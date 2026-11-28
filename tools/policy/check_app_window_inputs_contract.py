@@ -42,7 +42,13 @@ SRCS = (
     Path("crates/ui/ui-app/src"),
     Path("crates/ui/ui-core/src"),
     Path("crates/ui/ui-render/src"),
+    Path("crates/ui/ui-assistant/src"),
     Path("crates/ui/ui-charts/src"),
+    Path("crates/ui/ui-choosers/src"),
+    Path("crates/ui/ui-drawing/src"),
+    Path("crates/ui/ui-input-widgets/src"),
+    Path("crates/ui/ui-media-widgets/src"),
+    Path("crates/ui/ui-window-widgets/src"),
     Path("crates/ui/ui-webview/src"),
     Path("crates/ui/ui-conversation/src"),
     Path("crates/ui/ui-keypad/src"),
@@ -56,6 +62,7 @@ SRCS = (
     Path("crates/ui/ui-map/src"),
     Path("crates/ui/ui-model/src"),
     Path("crates/ui/ui-controls/src"),
+    Path("crates/ui/ui-chrome/src"),
     Path("crates/ui/ui-math/src"),
 )
 BELOW_TOOLKIT = (

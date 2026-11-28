@@ -273,7 +273,8 @@ fn a_menus_text_keeps_its_contrast_over_any_backdrop() {
 #[test]
 fn the_words_menu_of_dark_words_on_a_light_slide_reads_in_the_dark_theme() {
     use tilo_rich_edit::{BlockContent, BlockEditor};
-    use tilo_ui_app::widget::Embedded;
+    use tilo_ui_window_widgets::Embedded;
+
     let _settled = tilo_ui_base::motion::testing::settled();
     let theme = Theme::dark();
     let presence = PresenceCtx::default();

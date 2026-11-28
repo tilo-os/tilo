@@ -833,7 +833,7 @@ impl<L: Layout> Arranged<L> {
     /// Lay the child at `index` out again `by` from where the layout placed it: a layer
     /// that stands where something drawn inside a sibling says (a window's controls on the
     /// trailing end of its app's header row, which only that row's layout knows).
-    pub(crate) fn offset_child(&mut self, tree: &TaffyTree<()>, index: usize, by: Vec2) {
+    pub fn offset_child(&mut self, tree: &TaffyTree<()>, index: usize, by: Vec2) {
         let start = Point::new(self.rect.x0, self.rect.y0);
         let Some(part) = self.parts.get_mut(index) else {
             return;

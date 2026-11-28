@@ -75,7 +75,7 @@ pub(crate) fn choose<K>(
     }
 }
 
-pub(crate) struct Clicks<K> {
+pub struct Clicks<K> {
     last: Option<(K, Instant)>,
 }
 
@@ -97,7 +97,7 @@ impl<K: PartialEq> Clicks<K> {
 
     /// Count a click on `key`: whether it completes a double click, after
     /// which counting starts over.
-    pub(crate) fn register(&mut self, key: K) -> bool {
+    pub fn register(&mut self, key: K) -> bool {
         let double = self.is_double(&key);
         if double {
             self.reset();

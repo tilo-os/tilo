@@ -50,7 +50,7 @@ impl crate::widget::resources::PublishesResources for Projects {
     fn resources(&self, _doc: &automerge::AutoCommit) -> Vec<ResourceSpec> {
         let mut project = ResourceSpec::new("project:root", "test.project", "A project");
         project.app_id = Some("test.projects".to_owned());
-        let file = crate::widget::resource_actions::typed_resource(
+        let file = tilo_ui_assistant::resource_actions::typed_resource(
             "tasks",
             "Tasks",
             "file",
@@ -69,7 +69,7 @@ impl crate::widget::resources::PublishesResources for Projects {
 
 impl tilo_ui_base::widget::ResourceOperations for Projects {
     fn local_resource_operation_handlers(&self) -> &'static [&'static str] {
-        &[crate::widget::resource_actions::OPERATION_TYPE]
+        &[tilo_ui_assistant::resource_actions::OPERATION_TYPE]
     }
 
     fn start_operation(
@@ -79,7 +79,7 @@ impl tilo_ui_base::widget::ResourceOperations for Projects {
         _path: &automerge::ObjId,
     ) -> Result<Option<ResourceOperationStart>, String> {
         let request = op.request();
-        if request.type_id != crate::widget::resource_actions::OPERATION_TYPE {
+        if request.type_id != tilo_ui_assistant::resource_actions::OPERATION_TYPE {
             return Ok(None);
         }
         let arguments = serde_json::from_slice(request.payload).unwrap_or(serde_json::Value::Null);

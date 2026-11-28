@@ -860,7 +860,7 @@ fn content_kept(old: &UiNode, new: &UiNode) -> bool {
 
 /// The pace a stage's swap plays at (its `motion:`, the theme's own otherwise) and the room it
 /// fills, read from the stage's node.
-fn pace_swap(swapped: &mut ui::widget::Swapped, node: &UiNode) {
+fn pace_swap(swapped: &mut tilo_ui_window_widgets::Swapped, node: &UiNode) {
     swapped.set_feel(feel(node).unwrap_or_default());
     let fill = if flag(node, "fill") {
         fill_weight(node).unwrap_or(1.0)
@@ -2271,7 +2271,7 @@ impl Reconciler {
         if crate::adapter::description_of(new_node).is_none()
             && let Some(swapped) = widget
                 .as_any_mut()
-                .and_then(|any| any.downcast_mut::<ui::widget::Swapped>())
+                .and_then(|any| any.downcast_mut::<tilo_ui_window_widgets::Swapped>())
         {
             return self.swapped_in(swapped, old_node, new_node);
         }
@@ -2430,10 +2430,11 @@ impl Reconciler {
 
     /// The view `previous`, built for the page a stage showed, swapped for what `new_node` shows:
     /// the old one stays laid out while it fades out and the new one fades in over it
-    /// ([`ui::widget::Swapped`]), at the pace the stage's `motion:` names.
+    /// ([`tilo_ui_window_widgets::Swapped`]), at the pace the stage's `motion:` names.
     fn swap(&mut self, previous: Element, new_node: &UiNode) -> Element {
         let current = self.build(new_node);
-        let mut swapped = ui::widget::Swapped::new(previous, current).with_id(new_node.key.clone());
+        let mut swapped =
+            tilo_ui_window_widgets::Swapped::new(previous, current).with_id(new_node.key.clone());
         pace_swap(&mut swapped, new_node);
         Box::new(swapped)
     }
@@ -2443,7 +2444,7 @@ impl Reconciler {
     /// while the swap plays and, once it has played, stands on its own with the change.
     fn swapped_in(
         &mut self,
-        swapped: &mut ui::widget::Swapped,
+        swapped: &mut tilo_ui_window_widgets::Swapped,
         old_node: &UiNode,
         new_node: &UiNode,
     ) -> Option<Element> {

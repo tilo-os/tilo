@@ -10,7 +10,8 @@ use tilo_resource::{MemberId, Origin};
 use tilo_ui_base::i18n::ArgValue;
 use tilo_ui_base::widget::Element;
 use tilo_ui_base::{tokens::PresenceHue, tokens::Rhythm, tokens::TextRole};
-use ui_core::{widget::Chip, widget::Container, widget::Link, widget::Row, widget::Text};
+use tilo_ui_input_widgets::Link;
+use ui_core::{widget::Chip, widget::Container, widget::Row, widget::Text};
 
 use super::people::{Actor, People};
 

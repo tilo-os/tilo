@@ -36,6 +36,7 @@ use winit::keyboard::*;
 
 use tilo_ui_base::Intents;
 use tilo_ui_base::component::Event;
+use tilo_ui_window_widgets::{Board, BoardCardProps, BoardListProps, BoardProps};
 
 fn card_props(queue: &Intents<Fired>, key: &str) -> BoardCardProps {
     BoardCardProps {

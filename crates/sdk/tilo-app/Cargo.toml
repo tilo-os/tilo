@@ -80,6 +80,12 @@ settings-model = { package = "tilo-settings-model", version = "0.1.0", path = ".
 # The document editor and its text stack: what an app edits rich text and notes with.
 tilo-rich-edit = { version = "0.1.0", path = "../../ui/tilo-rich-edit" }
 tilo-ui-charts = { version = "0.1.0", path = "../../ui/ui-charts" }
+tilo-ui-drawing = { version = "0.1.0", path = "../../ui/ui-drawing" }
+tilo-ui-media-widgets = { version = "0.1.0", path = "../../ui/ui-media-widgets", features = ["model"] }
+tilo-ui-input-widgets = { version = "0.1.0", path = "../../ui/ui-input-widgets" }
+tilo-ui-choosers = { version = "0.1.0", path = "../../ui/ui-choosers" }
+tilo-ui-window-widgets = { version = "0.1.0", path = "../../ui/ui-window-widgets", features = ["model"] }
+tilo-ui-assistant = { version = "0.1.0", path = "../../ui/ui-assistant" }
 tilo-ui-webview = { version = "0.1.0", path = "../../ui/ui-webview" }
 tilo-ui-conversation = { version = "0.1.0", path = "../../ui/ui-conversation" }
 tilo-ui-keypad = { version = "0.1.0", path = "../../ui/ui-keypad" }

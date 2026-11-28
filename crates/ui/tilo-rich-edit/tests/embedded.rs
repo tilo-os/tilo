@@ -3,7 +3,8 @@
 
 use automerge::AutoCommit;
 use tilo_rich_edit::{BlockContent, BlockEditor};
-use tilo_ui::widget::Embedded;
+use tilo_ui_window_widgets::Embedded;
+
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::theme::Theme;
 use vello::Scene;

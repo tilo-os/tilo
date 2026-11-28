@@ -13,9 +13,9 @@ use taffy::{AvailableSpace, NodeId, Size, TaffyTree};
 use tilo_ui::widget::toggle_group::Segment;
 use tilo_ui::widget::toolbar::Orientation as ToolbarOrientation;
 use tilo_ui::{
-    widget::Avatar, widget::Breadcrumb, widget::ColorPicker, widget::DatePicker,
-    widget::DescribedTreeView, widget::Scrollable, widget::TimePicker, widget::ToggleGroup,
-    widget::Toolbar, widget::TreeViewNodeProps, widget::TreeViewProps,
+    widget::Avatar, widget::DatePicker, widget::DescribedTreeView, widget::Scrollable,
+    widget::TimePicker, widget::ToggleGroup, widget::Toolbar, widget::TreeViewNodeProps,
+    widget::TreeViewProps,
 };
 use tilo_ui_base::i18n::I18nManager;
 use tilo_ui_base::offscreen::OffscreenRenderer;
@@ -25,9 +25,11 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{component::Described, component::ResourceId};
 use tilo_ui_base::{widget::ScrollAxis, widget::Widget};
+use tilo_ui_chrome::widget::Breadcrumb;
 use tilo_ui_controls::{
     widget::Badge, widget::Column, widget::ProgressBar, widget::Row, widget::Spinner, widget::Text,
 };
+use tilo_ui_input_widgets::ColorPicker;
 use vello::Scene;
 use vello::kurbo::{Affine, Point};
 use vello::peniko::{Color, ImageData as PenikoImage};

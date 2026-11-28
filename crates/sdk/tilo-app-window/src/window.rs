@@ -28,22 +28,23 @@ use tilo_render_protocol::patch::validate::{PatchLimits, Validator};
 use tilo_render_protocol::patch::{self as wire, Answer, Level, ToApp, ToUi, Transport, Words};
 use tilo_ui_base::{tokens::MotionSource, tokens::Rhythm};
 use tilo_ui_base::{widget::Element, widget::PictureInPictureAsk, widget::Widget};
+use tilo_ui_choosers::{PermissionPrompt, PromptChoice};
 use tilo_ui_nav::{NavPane, NavShell, SidebarPlacement};
 use ui::floating_surface::{
     FloatingRole, FloatingSource, FloatingSurfaceHostMessage, FloatingSurfacePresentation,
     FloatingSurfaceRequest, protocol_rect,
 };
+use ui::widget::Absent;
 use ui::widget::arrange::{Fit, Part, Stack};
 use ui::widget::toast::ToastKind;
-use ui::{widget::Absent, widget::PermissionPrompt, widget::PromptChoice};
 
 use crate::i18n::{t, t_args};
 use crate::pane::Pane;
 use crate::reconcile::{EventSink, Reconciler, UiEvent};
 use crate::rows::{BoundValues, RemoteRows};
 use crate::shell::{DETAIL, NOTHING_LISTED};
+use tilo_ui_media_widgets::{CallSource, call_slot};
 use ui::call_pictures::CallPictures;
-use ui::widget::{CallSource, call_slot};
 
 use crate::{ResourceRef, UiNode, Value};
 
@@ -716,7 +717,7 @@ impl AppWindow {
     }
 
     /// The system's call pictures reached this window: decode them where it draws, and keep each
-    /// newest frame at the address its tile reads ([`ui::widget::call_slot`]). A picture whose
+    /// newest frame at the address its tile reads ([`tilo_ui_media_widgets::call_slot`]). A picture whose
     /// person or source stopped showing is forgotten, so its tile shows their face again. Whether
     /// the window changed.
     fn call_pictures_arrived(

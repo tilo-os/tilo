@@ -68,6 +68,7 @@ use tilo_ui_app::testing::dispatch;
 use tilo_ui_app::testing::{Seen, TestLeaf};
 use tilo_ui_base::platform::{Platform, PlatformConventions};
 use tilo_ui_base::time::testing::with_monotonic_time;
+use tilo_ui_drawing::Connection;
 
 fn lay_out<C: Widget + 'static>(d: &mut ModalDialog<C>, area: Rect, theme: &Theme) {
     let mut taffy = TaffyTree::<()>::new();

@@ -1,0 +1,76 @@
+[package]
+name = "tilo-ui-chrome"
+version = "0.1.0"
+edition = "2024"
+publish = true
+license = "MIT"
+readme = "../../../docs/crates/supporting-crate.md"
+autotests = false
+autoexamples = false
+repository.workspace = true
+homepage.workspace = true
+description = "The Tilo UI toolkit's window chrome: the window bar and its row, tabs, the window frame and header, window search, the shell-ui connection a window's floating surfaces speak, breadcrumbs, window controls and reaction strips."
+
+[features]
+default = ["native"]
+# Tilo's model under the chrome: the window header's history and the shell-ui messages' schemas.
+model = ["dep:collaboration", "dep:tilo-resource", "dep:tilo-reference", "tilo-ui/model", "tilo-ui-controls/model", "tilo-ui-base/model"]
+# The native runner's window chrome: a floating surface's own process connection.
+native = ["tilo-ui/native", "tilo-ui-base/native"]
+# The session's daemons: the shell-ui connection a launcher hands an app, and the surface peer.
+local-daemons = ["dep:runtime-portal", "collaboration?/local-daemons", "tilo-ui/local-daemons", "tilo-ui-base/local-daemons"]
+test-support = ["dep:tilo-test-env", "tilo-ui/test-support", "tilo-ui-controls/test-support", "tilo-ui-base/test-support", "tilo-process-services/test-support"]
+
+[package.metadata.cargo-machete]
+ignored = ["tilo-component-scan"]
+
+[dependencies]
+tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
+tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false }
+tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
+tilo-ui-paint = { version = "0.1.0", path = "../ui-paint" }
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
+tilo-actions = { version = "0.1.0", path = "../../core/actions" }
+tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
+tilo-presentation = { version = "0.1.0", path = "../../platform/tilo-presentation", features = ["gpu-damage"] }
+tilo-member-types.workspace = true
+tilo-paint-stream = { version = "0.1.0", path = "../../engines/paint-stream" }
+tilo-theme-sdk = { version = "0.1.0", path = "../theme-sdk" }
+tilo-rt.workspace = true
+settings-model = { package = "tilo-settings-model", version = "0.1.0", path = "../../sdk/settings-model", default-features = false }
+collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../../core/collaboration", optional = true }
+runtime-portal = { package = "tilo-runtime-portal", version = "0.1.0", path = "../../core/runtime-portal", optional = true }
+tilo-reference = { version = "0.1.0", path = "../../core/reference", optional = true }
+tilo-resource = { version = "0.1.0", path = "../../core/tilo-resource", optional = true }
+tilo-test-env = { version = "0.1.0", path = "../../../tools/test-env", optional = true }
+accesskit = { version = "0.25.0", features = ["serde"] }
+automerge.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+taffy = { workspace = true, features = ["content_size"] }
+tracing.workspace = true
+uuid.workspace = true
+vello.workspace = true
+winit.workspace = true
+
+[build-dependencies]
+tilo-component-scan = { version = "0.1.0", path = "../tilo-component-scan" }
+
+[dev-dependencies]
+tilo-component-scan = { version = "0.1.0", path = "../tilo-component-scan" }
+tilo-ui-chrome = { path = ".", default-features = false, features = ["test-support", "model"] }
+tilo-ui = { path = "../ui-core", default-features = false, features = ["test-support", "content", "model"] }
+tilo-actions = { path = "../../core/actions", features = ["test-support"] }
+tilo-process-services = { path = "../../sdk/tilo-process-services", features = ["test-support"] }
+tilo-desktop-model = { version = "0.1.0", path = "../../desktop/desktop-model" }
+tilo-test-env = { path = "../../../tools/test-env" }
+jiff.workspace = true
+tempfile.workspace = true
+wat = "1"
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+workspace-hack = { version = "0.1" }

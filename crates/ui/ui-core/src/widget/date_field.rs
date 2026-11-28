@@ -245,7 +245,7 @@ pub(crate) fn with_day(text: &str, day: Option<Date>) -> String {
     }
 }
 
-pub(crate) fn with_time(text: &str, time: Option<Time>) -> String {
+pub fn with_time(text: &str, time: Option<Time>) -> String {
     let Some(time) = time else {
         return String::new();
     };
@@ -271,7 +271,7 @@ pub(crate) fn instant_text(day: Date, time: Time) -> String {
 
 /// The time of day `text` names: the time of day a field holds (`09:00`), or the time of day an
 /// instant falls on; `None` for no time.
-pub(crate) fn time_in(text: Option<&str>) -> Option<Time> {
+pub fn time_in(text: Option<&str>) -> Option<Time> {
     let text = text?;
     if let Ok(time) = Time::strptime("%H:%M", text.trim()) {
         return Some(time);

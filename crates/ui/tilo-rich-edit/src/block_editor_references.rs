@@ -13,12 +13,12 @@ use super::{BlockEditor, Pages};
 use crate::block_editor::{ImageInserter, PictureIn};
 use crate::block_editor_body::BodyBinding;
 use crate::slash_menu::SlashHostCommand;
+use tilo_ui::widget::link_popover::PageEntry;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{
     component::Bound, component::Component, component::Described, component::Event,
     component::Link, component::Value,
 };
-use ui::widget::link_popover::PageEntry;
 use ui::widget::marks::{MentionColors, MentionPaint};
 
 pub const OPEN_REFERENCE: &str = "open_reference";

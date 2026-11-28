@@ -2339,8 +2339,8 @@ mod tests {
 }
 
 impl crate::widget::AppWidget for WebView {
-    fn app_kind(&self) -> tilo_ui::widget::AppKind {
-        tilo_ui::widget::AppKind::Browser
+    fn app_kind(&self) -> tilo_ui_chrome::widget::AppKind {
+        tilo_ui_chrome::widget::AppKind::Browser
     }
     fn app_title(&self) -> &str {
         &self.accessible_name
@@ -2348,8 +2348,8 @@ impl crate::widget::AppWidget for WebView {
     fn app_icon(&self) -> crate::widget::IconDescriptor {
         crate::widget::IconDescriptor::Glyph("W")
     }
-    fn permission_hint(&self) -> Option<tilo_ui::widget::AppKind> {
-        Some(tilo_ui::widget::AppKind::Browser)
+    fn permission_hint(&self) -> Option<tilo_ui_chrome::widget::AppKind> {
+        Some(tilo_ui_chrome::widget::AppKind::Browser)
     }
 }
 

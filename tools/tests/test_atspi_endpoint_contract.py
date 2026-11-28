@@ -104,7 +104,7 @@ class AtspiEndpointContractTests(unittest.TestCase):
                 "apps/tl/settings/tilo-app.toml",
                 "crates/ui/ui-app/src/app/window_targets.rs",
                 "crates/ui/ui-app/src/app/floating.rs",
-                "crates/ui/ui-core/src/floating_surface/wire.rs",
+                "crates/ui/ui-chrome/src/floating_surface/wire.rs",
                 "crates/desktop/session/src/a11y.rs",
                 "crates/desktop/session/src/app_tabs.rs",
                 "tools/atspi_external_client.py",

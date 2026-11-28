@@ -388,7 +388,7 @@ pub struct TrendMarks {
     ids: Vec<String>,
     /// The theme's inks its lines are drawn in, when it was described with them: each line's
     /// colour follows the theme it is drawn with.
-    inks: Vec<tilo_ui::widget::drawing::Ink>,
+    inks: Vec<tilo_ui_drawing::Ink>,
     max: Option<f32>,
     area: bool,
     axis_hi: String,

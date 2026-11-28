@@ -214,7 +214,7 @@ def audit(root: Path = ROOT) -> list[str]:
             "crates/ui/ui-app/src/app/floating.rs: an action a client of the "
             "export asks does not reach the window's assistive action path"
         )
-    wire = (root / "crates/ui/ui-core/src/floating_surface/wire.rs").read_text(
+    wire = (root / "crates/ui/ui-chrome/src/floating_surface/wire.rs").read_text(
         encoding="utf-8"
     )
     for variant, direction in (
@@ -223,7 +223,7 @@ def audit(root: Path = ROOT) -> list[str]:
     ):
         if variant not in wire:
             errors.append(
-                f"crates/ui/ui-core/src/floating_surface/wire.rs: the shell-ui "
+                f"crates/ui/ui-chrome/src/floating_surface/wire.rs: the shell-ui "
                 f"protocol lacks {variant} ({direction})"
             )
     session_a11y = (root / "crates/desktop/session/src/a11y.rs").read_text(

@@ -18,16 +18,16 @@ ignored = ["serde_bytes"]
 [features]
 default = ["native"]
 # Each feature is the toolkit's of the same name (see tilo-ui), plus what the runner takes for it.
-model = ["dep:tilo-ui-model", "dep:tilo-ui-search", "tilo-ui/model", "tilo-ui-base/model", "dep:runtime-collab", "dep:collaboration", "dep:collab-types", "dep:tilo-resource", "dep:tilo-reference"]
+model = ["dep:tilo-ui-model", "dep:tilo-ui-search", "tilo-ui/model", "tilo-ui-base/model", "dep:runtime-collab", "dep:collaboration", "dep:collab-types", "dep:tilo-resource", "dep:tilo-reference", "tilo-ui-chrome/model"]
 # The native runner: the winit event loop with its AccessKit adapter, the platform chrome and
 # the OS search hand-off.
-native = ["tilo-ui/native", "tilo-ui-model?/native", "tilo-ui-nav/native", "tilo-ui-base/native", "dep:accesskit_winit", "dep:tilo-host-search", "dep:objc2", "dep:objc2-app-kit", "dep:windows", "dep:jni", "dep:ndk-context", "tokio/full"]
+native = ["tilo-ui/native", "tilo-ui-model?/native", "tilo-ui-nav/native", "tilo-ui-base/native", "dep:accesskit_winit", "dep:tilo-host-search", "dep:objc2", "dep:objc2-app-kit", "dep:windows", "dep:jni", "dep:ndk-context", "tokio/full", "tilo-ui-chrome/native"]
 x11 = ["tilo-ui/x11"]
 syntax-definitions = ["tilo-ui/syntax-definitions"]
 lazy-highlight = ["tilo-ui/lazy-highlight"]
 lazy-painter = ["tilo-ui/lazy-painter"]
 # The toolkit's clients of the session daemons.
-local-daemons = ["tilo-ui/local-daemons", "tilo-ui-webview?/local-daemons"]
+local-daemons = ["tilo-ui/local-daemons", "tilo-ui-webview?/local-daemons", "tilo-ui-chrome/local-daemons"]
 # The toolkit's `WebView` widget and the device's content store (see tilo-ui).
 webview = ["dep:tilo-ui-webview", "tilo-ui-model?/webview"]
 content = ["tilo-ui/content"]
@@ -39,7 +39,7 @@ content = ["tilo-ui/content"]
 host = ["native", "model", "local-daemons", "broker-transport", "webview", "content", "tilo-ui/host", "dep:runtime-portal", "dep:settings-store", "dep:tilo-content-device", "dep:tilo-webview"]
 broker-transport = ["tilo-ui/broker-transport", "tilo-ui-model?/broker-transport", "local-daemons", "tokio/full"]
 # The headless driver's fixtures, for the tests above the runner.
-test-support = ["tilo-ui/test-support", "tilo-ui-model?/test-support", "tilo-ui-base/test-support", "collaboration?/test-support", "runtime-collab?/settings-host"]
+test-support = ["tilo-ui/test-support", "tilo-ui-model?/test-support", "tilo-ui-base/test-support", "collaboration?/test-support", "runtime-collab?/settings-host", "tilo-ui-chrome/test-support"]
 realtime-video = ["tilo-ui/realtime-video"]
 decode = ["tilo-ui/decode"]
 presentation-feedback = ["tilo-ui/presentation-feedback"]
@@ -59,6 +59,7 @@ tilo-ui-nav = { version = "0.1.0", path = "../ui-nav" }
 tilo-permissions.workspace = true
 tilo-action-types.workspace = true
 tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
+tilo-ui-chrome = { version = "0.1.0", path = "../ui-chrome", default-features = false }
 tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
 # The frame pipeline the runner drives: the render worker, retained targets, strips and pipeline caches.
 tilo-ui-render = { version = "0.1.0", path = "../ui-render", default-features = false }
@@ -66,6 +67,9 @@ tilo-ui-model = { version = "0.1.0", path = "../ui-model", default-features = fa
 # The page painter a window draws its pages and shares them with (`webview`).
 tilo-ui-webview = { version = "0.1.0", path = "../ui-webview", optional = true }
 tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false }
+tilo-ui-assistant = { version = "0.1.0", path = "../ui-assistant" }
+tilo-ui-input-widgets = { version = "0.1.0", path = "../ui-input-widgets" }
+tilo-ui-choosers = { version = "0.1.0", path = "../ui-choosers" }
 tilo-actions = { version = "0.1.0", path = "../../core/actions" }
 tilo-content = { version = "0.1.0", path = "../../core/content", default-features = false }
 # The launcher hands an app its content-store capability (`launch`).
@@ -158,12 +162,19 @@ tilo-ui-app = { path = ".", default-features = false, features = ["test-support"
 serial_test.workspace = true
 # The headless driver and its fixtures are behind `test-support`.
 tilo-ui = { path = "../ui-core", default-features = false, features = ["test-support"] }
+tilo-ui-chrome = { path = "../ui-chrome", default-features = false, features = ["test-support"] }
 tilo-ui-model = { path = "../ui-model", default-features = false, features = ["test-support"] }
 tilo-ui-base = { path = "../ui-base", features = ["test-support"] }
 # The menus and materials a document editor opens, drawn as the toolkit draws them.
 tilo-rich-edit = { path = "../tilo-rich-edit", features = ["test-support"] }
 # The charts and stat tiles the runner's tests mount, and the registry its component tests build.
 tilo-ui-charts = { path = "../ui-charts", features = ["test-support"] }
+tilo-ui-drawing = { path = "../ui-drawing", features = ["test-support"] }
+tilo-ui-media-widgets = { path = "../ui-media-widgets", features = ["test-support"] }
+tilo-ui-input-widgets = { path = "../ui-input-widgets", features = ["test-support"] }
+tilo-ui-choosers = { path = "../ui-choosers", features = ["test-support"] }
+tilo-ui-window-widgets = { path = "../ui-window-widgets", features = ["test-support"] }
+tilo-ui-assistant = { path = "../ui-assistant", features = ["test-support"] }
 tilo-ui-conversation = { path = "../ui-conversation", features = ["test-support"] }
 tilo-ui-keypad = { path = "../ui-keypad", features = ["test-support"] }
 tilo-ui-timeline = { path = "../ui-timeline", features = ["test-support"] }

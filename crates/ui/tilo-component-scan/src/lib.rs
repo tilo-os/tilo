@@ -644,6 +644,33 @@ pub enum Exports {
     Root,
 }
 
+/// A widget crate's build script: scan its sources, tell cargo what to rebuild on, and write the
+/// crate's set of described widgets to `OUT_DIR/component_registry.rs`, which its `lib.rs`
+/// includes. One line in the crate:
+///
+/// ```ignore
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     tilo_component_scan::build(std::path::Path::new("src"), tilo_component_scan::Exports::Root)
+/// }
+/// ```
+///
+/// `exports` says whether each widget is re-exported at the crate root (a crate of widgets above
+/// the toolkit) or through its top module (the toolkit itself).
+pub fn build(src: &Path, exports: Exports) -> Result<(), Box<dyn std::error::Error>> {
+    let scan = scan(src)?;
+    // Each source the scan read, not the directory: an edit to a test does not rebuild the crate.
+    for file in &scan.files {
+        println!("cargo::rerun-if-changed={}", file.display());
+    }
+    let output =
+        std::path::PathBuf::from(std::env::var_os("OUT_DIR").ok_or("missing build output")?);
+    std::fs::write(
+        output.join("component_registry.rs"),
+        registry_source(&scan, "::tilo_ui_base", exports),
+    )?;
+    Ok(())
+}
+
 /// The source of a crate's set of described widgets (`component::Set`): `generated_entries()` and
 /// `GENERATED_PARTS`, naming the toolkit's component module through `toolkit` (`crate` in the
 /// toolkit itself, `::tilo_ui` in a crate of widgets above it).

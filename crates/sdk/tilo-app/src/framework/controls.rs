@@ -15,8 +15,9 @@ use std::cell::Cell;
 
 use tilo_actions::ActionBinding;
 use tilo_resource::{ActionKey, Binds, Edit, Effect, Invoke, Path, Resource, TryMapped};
+use tilo_ui_input_widgets::NumberInput;
 use ui_core::widget::{
-    Button, Checkbox, Dropdown, EditableLabel, EmptyState, NumberInput, Slider, TextInput, Toggle,
+    Button, Checkbox, Dropdown, EditableLabel, EmptyState, Slider, TextInput, Toggle,
 };
 
 /// A toolkit control whose committed value `I` can invoke an action.
@@ -53,12 +54,12 @@ action_control! {
     NumberInput => f64, |control| control.with_enabled(false);
     Dropdown => String, |control| control.with_enabled(false);
     ui_core::widget::ToggleGroup => usize, |control| control.with_enabled(false);
-    ui_core::widget::PictureChoice => usize, |control| control.with_enabled(false);
+    tilo_ui_input_widgets::PictureChoice => usize, |control| control.with_enabled(false);
     // Unavailable, a swatch grid is left unbound, which chooses nothing.
     ui_core::widget::ColorSwatchPicker => usize, |control| control;
-    ui_core::KeyboardMapSelection => String, |control| control.with_enabled(false);
+    tilo_ui_input_widgets::KeyboardMapSelection => String, |control| control.with_enabled(false);
     // Unavailable, a recorder records nothing it could commit.
-    ui_core::widget::ShortcutRecorder => String, |control| control;
+    tilo_ui_input_widgets::ShortcutRecorder => String, |control| control;
     Button => (), |control| control.with_enabled(false);
     // Unavailable, a chip is left unbound, which makes it inert.
     ui_core::widget::Chip => (), |control| control;

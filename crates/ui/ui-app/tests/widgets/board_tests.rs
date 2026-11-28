@@ -31,6 +31,7 @@ use tilo_ui_base::text_selection::*;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::*;
 use tilo_ui_base::widget::*;
+use tilo_ui_window_widgets::{Board, BoardDrop, card_estimate_for_tests};
 use winit::event::*;
 use winit::keyboard::*;
 
@@ -178,7 +179,7 @@ fn a_list_of_ten_thousand_cards_builds_the_few_it_shows_and_more_as_it_scrolls()
     // Before its first layout a list holds the cards of a tall screen; then the nine or so
     // 60 tall cards its 600 tall pane shows, with a margin either side. However long it is.
     let tall_screen = (tilo_ui_base::virtual_viewport::UNPLACED_VIEWPORT
-        / f64::from(tilo_ui_app::widget::card_estimate_for_tests()))
+        / f64::from(tilo_ui_window_widgets::card_estimate_for_tests()))
     .ceil() as usize;
     let opened = built.get();
     assert!(

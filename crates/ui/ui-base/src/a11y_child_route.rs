@@ -1,5 +1,5 @@
 //! Reaching a retained widget that has no layout node of the window. A widget that paints its surface
-//! may lay out retained widgets itself (an [`Embedded`](crate::widget::Embedded) row of buttons, a grid
+//! may lay out retained widgets itself (an [`Embedded`](tilo_ui_window_widgets::Embedded) row of buttons, a grid
 //! of cards): they are its [`children`](crate::widget::Widget::children), and it says so
 //! ([`lays_out_child`](crate::widget::Widget::lays_out_child)), but the window's layout never gave them
 //! a node, so an assistive technology's or an agent's action had nothing to be dispatched to.

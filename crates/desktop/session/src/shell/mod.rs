@@ -545,7 +545,7 @@ impl Shell {
         let handle = self.lists.handle.clone();
         part.carry_floats(handle.clone());
         part.show_pictures(
-            ui::widget::Previews::new(),
+            tilo_ui_window_widgets::Previews::new(),
             Rc::new(move |key: &str| pictured(&handle, key)),
         );
         part.share_flight(Rc::clone(&self.flight));

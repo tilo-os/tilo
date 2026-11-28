@@ -47,7 +47,13 @@ ENGINE_OWNERS = (
     # and marks.
     "crates/core/tilo-resource/",
     "crates/ui/ui-core/",
+    "crates/ui/ui-assistant/",
     "crates/ui/ui-charts/",
+    "crates/ui/ui-choosers/",
+    "crates/ui/ui-drawing/",
+    "crates/ui/ui-input-widgets/",
+    "crates/ui/ui-media-widgets/",
+    "crates/ui/ui-window-widgets/",
     "crates/ui/ui-webview/",
     "crates/ui/ui-conversation/",
     "crates/ui/ui-keypad/",
@@ -61,6 +67,7 @@ ENGINE_OWNERS = (
     "crates/ui/ui-map/",
     "crates/ui/ui-model/",
     "crates/ui/ui-controls/",
+    "crates/ui/ui-chrome/",
     "crates/ui/ui-math/",
     # Toolkit lab/shots scenarios: lived under ui-core (an owner) until moved
     # into this non-default member; they still exercise the same surfaces.

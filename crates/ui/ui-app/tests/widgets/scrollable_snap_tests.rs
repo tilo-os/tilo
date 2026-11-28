@@ -12,7 +12,9 @@ use tilo_ui_app::testing::dispatch;
 use tilo_ui_app::time::testing::with_monotonic_time;
 use tilo_ui_app::time::{Duration, Instant};
 use tilo_ui_app::widget::Scrollable;
-use tilo_ui_app::widget::{Board, Container, Text};
+use tilo_ui_app::widget::{Container, Text};
+use tilo_ui_window_widgets::Board;
+
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{tokens::EffectiveMotion, tokens::Motion, tokens::Rhythm};
 use tilo_ui_base::{widget::Element, widget::Widget};

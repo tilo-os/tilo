@@ -27,7 +27,7 @@ fn shown(frame: &mut tilo_ui_app::headless::Driver) -> Composition {
 /// the page decodes the call's stream into, never a still of the tile's paint.
 #[test]
 fn a_call_tile_is_a_canvas_the_page_decodes_and_never_a_picture() {
-    use tilo_ui_app::widget::{CallSource, CallTile};
+    use tilo_ui_media_widgets::{CallSource, CallTile};
     let person = "ab".repeat(32);
     let tile = CallTile::of(
         tilo_ui_base::component::Person::new(tilo_actions::MemberId::person(&person), "Ada"),
@@ -82,7 +82,7 @@ fn a_picked_date_is_a_time_on_the_page() {
 fn a_link_is_a_link_to_its_address() {
     let mut frame = framed(
         Box::new(
-            tilo_ui_app::widget::Link::new("https://tilo.so/docs").with_label("Read the docs"),
+            tilo_ui_input_widgets::Link::new("https://tilo.so/docs").with_label("Read the docs"),
         ),
         (320, 60),
     );

@@ -16,9 +16,8 @@ use vello::kurbo::Rect;
 
 use crate::headless::Driver;
 use crate::state::State;
-use crate::{
-    widget::Button, widget::Column, widget::Scrollable, widget::TextInput, widget::resource_actions,
-};
+use crate::{widget::Button, widget::Column, widget::Scrollable, widget::TextInput};
+use tilo_ui_assistant::resource_actions;
 use tilo_ui_base::gesture::NavDirection;
 use tilo_ui_base::permissions::MemberId;
 use tilo_ui_base::{widget::Spacer, widget::Widget};
@@ -430,7 +429,8 @@ fn locus_interaction(resource: &str) -> tilo_actions::SemanticInteraction {
 
 #[test]
 fn semantic_locus_refuses_multiple_affordances_for_one_action() {
-    use crate::widget::{Button, Column, resource_actions};
+    use crate::widget::{Button, Column};
+    use tilo_ui_assistant::resource_actions;
     let resource = resource_actions::resource("shared", "Same label", "edit", "Edit");
     let binding = tilo_actions::ActionBinding::unit_for(&resource, "edit").unwrap();
     let root = resource_actions::immediate(
@@ -460,7 +460,8 @@ fn semantic_locus_refuses_multiple_affordances_for_one_action() {
 
 #[test]
 fn semantic_locus_refuses_control_id_reuse_across_distinct_resources() {
-    use crate::widget::{Button, Column, Container, resource_actions};
+    use crate::widget::{Button, Column, Container};
+    use tilo_ui_assistant::resource_actions;
     let mut root = Column::new();
     for kind in ["one", "two"] {
         let resource = resource_actions::resource(kind, "Same label", "edit", "Edit");
@@ -502,7 +503,8 @@ fn semantic_locus_refuses_control_id_reuse_across_distinct_resources() {
 
 #[test]
 fn semantic_locus_refuses_a_control_whose_resource_is_no_longer_published() {
-    use crate::widget::{Button, resource_actions};
+    use crate::widget::Button;
+    use tilo_ui_assistant::resource_actions;
     let resource = resource_actions::resource("stale", "Same label", "edit", "Edit");
     let binding = tilo_actions::ActionBinding::unit_for(&resource, "edit").unwrap();
     let mut driver = Driver::new(

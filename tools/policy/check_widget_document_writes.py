@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WIDGETS = (
     Path("crates/ui/ui-base/src/widget"),
     Path("crates/ui/ui-controls/src/widget"),
+    Path("crates/ui/ui-chrome/src/widget"),
     Path("crates/ui/ui-core/src/widget"),
 )
 

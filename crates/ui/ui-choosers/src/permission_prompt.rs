@@ -1,0 +1,1069 @@
+//! Inline permission prompt — the bar that pops in at the top of the active strip when a
+//! sandboxed app requests a capability.
+
+use std::collections::HashMap;
+use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
+use tilo_ui_base::widget::ModelPath;
+use tilo_ui_base::{i18n::widget_format, i18n::widget_text};
+use vello::kurbo::{Point, Rect, RoundedRect, Vec2};
+use vello::peniko::Fill;
+use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::keyboard::{Key, NamedKey};
+
+use tilo_ui_base::text_metrics::centered_text_top;
+use tilo_ui_base::text_render::TextRenderer;
+use tilo_ui_base::theme::Theme;
+use tilo_ui_base::tokens::TextRole;
+use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::control_size::ControlSize;
+use tilo_ui_controls::{widget::Button, widget::ButtonFace, widget::ButtonRole};
+
+pub const PROMPT_HEIGHT: f64 = 80.0;
+const PADDING_X: f64 = 16.0;
+const BUTTON_GAP: f64 = 8.0;
+const BUTTON_WIDTH: f64 = 110.0;
+const BUTTON_HEIGHT: f64 = 36.0;
+const ICON_SIZE: f64 = 36.0;
+
+/// Stable synthetic-node keys for the four choices.
+const ALLOW_KEY: u64 = 1;
+const SESSION_KEY: u64 = 2;
+const ALWAYS_KEY: u64 = 3;
+const DENY_KEY: u64 = 4;
+const CHOICES: [PromptChoice; 4] = [
+    PromptChoice::Allow,
+    PromptChoice::Session,
+    PromptChoice::Always,
+    PromptChoice::Deny,
+];
+
+/// Mirrors the variants of the shell's consumer-facing `quick_shell::shell::state::GrantScope`
+/// plus an explicit [`PromptChoice::Deny`] for the negative path.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum PromptChoice {
+    /// Don't persist on the workspace.
+    Allow,
+    /// Hold until shell restart.
+    Session,
+    /// Persist; owner-only.
+    Always,
+    /// Subsequent requests prompt again.
+    Deny,
+}
+
+/// Inline permission prompt widget.
+#[derive(Clone, Debug)]
+#[tilo_ui_base::component::not_a_component(
+    system,
+    "only the system asks for a permission; an app must not be able to forge the prompt"
+)]
+pub struct PermissionPrompt {
+    rect: Rect,
+    pub app_id: String,
+    pub capability_label: String,
+    /// Owners see the `Always` button enabled; invited members see it
+    /// dimmed and clicks through it are dropped.
+    pub is_owner: bool,
+    pub pending_choice: Option<PromptChoice>,
+
+    // Updated each draw pass (or by `apply_layout_helper` in tests). All
+    // four are `Rect::ZERO` until the first layout call.
+    allow_rect: Rect,
+    session_rect: Rect,
+    always_rect: Rect,
+    deny_rect: Rect,
+    /// For hover-state contrast and to disambiguate `MouseInput` events (no position payload).
+    last_cursor: Point,
+    /// `None` outside every button rect. Drives the per-button hover background.
+    hover_idx: Option<u8>,
+    /// The explicit decision receiving keyboard/assistive-technology focus.
+    /// A permission request starts on Deny when it receives keyboard focus so
+    /// an accidental Enter cannot grant a capability.
+    focused_choice: Option<PromptChoice>,
+    has_keyboard_focus: bool,
+    local_input: Option<LocalInputPrompt>,
+    /// The choices offered, in order, under their own words, when the
+    /// request is not the usual capability one ([`Self::with_choices`]).
+    own_choices: Option<OwnChoices>,
+    icon: Option<tilo_ui_base::icons::Icon>,
+    /// How it is pressed: a button is never shorter than its smallest target.
+    interaction: tilo_ui_base::interaction::InteractionEnvironment,
+
+    /// Input or a new document value changed what this widget paints: it
+    /// repaints once, and rests after the frame draws it.
+    dirty: bool,
+}
+
+#[derive(Clone, Debug)]
+struct OwnChoices {
+    visible: Vec<PromptChoice>,
+    labels: Vec<String>,
+}
+
+/// Local input consent and controls preserve the editable field's keyboard owner.
+#[derive(Clone, Debug)]
+struct LocalInputPrompt {
+    labels: [&'static str; 2],
+    modal: bool,
+}
+
+impl PermissionPrompt {
+    /// `is_owner` controls whether the `Always` button is interactive.
+    pub fn new(app_id: String, capability_label: String, is_owner: bool) -> Self {
+        Self {
+            dirty: true,
+            rect: Rect::ZERO,
+            app_id,
+            capability_label,
+            is_owner,
+            pending_choice: None,
+            allow_rect: Rect::ZERO,
+            session_rect: Rect::ZERO,
+            always_rect: Rect::ZERO,
+            deny_rect: Rect::ZERO,
+            last_cursor: Point::ZERO,
+            hover_idx: None,
+            focused_choice: None,
+            has_keyboard_focus: false,
+            local_input: None,
+            own_choices: None,
+            icon: None,
+            interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
+        }
+    }
+
+    /// Offer only `choices`, in that order, under their own labels — for a request whose
+    /// answers are not "once / this session / always", such as "this tab / always in this
+    /// workspace / don't allow".
+    #[must_use]
+    pub fn with_choices(mut self, choices: Vec<(PromptChoice, String)>) -> Self {
+        let (visible, labels) = choices.into_iter().unzip();
+        self.own_choices = Some(OwnChoices { visible, labels });
+        self.apply_layout_helper();
+        self
+    }
+
+    /// Two one-shot choices for a trusted local input surface. The translated label keys name
+    /// the affirmative/negative controls.
+    pub fn for_local_input(
+        app_label: String,
+        capability_label: String,
+        labels: [&'static str; 2],
+        modal: bool,
+    ) -> Self {
+        let mut prompt = Self::new(app_label, capability_label, false);
+        prompt.local_input = Some(LocalInputPrompt { labels, modal });
+        prompt
+    }
+
+    #[must_use]
+    pub fn with_icon(mut self, icon: tilo_ui_base::icons::Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    fn visible_choices(&self) -> &[PromptChoice] {
+        if let Some(own) = &self.own_choices {
+            return &own.visible;
+        }
+        if let Some(local) = &self.local_input {
+            if local.labels[0] == local.labels[1] {
+                return &[PromptChoice::Deny];
+            }
+            &[PromptChoice::Allow, PromptChoice::Deny]
+        } else {
+            &CHOICES
+        }
+    }
+
+    fn button_label(&self, choice: PromptChoice) -> String {
+        if let Some(own) = &self.own_choices
+            && let Some(label) = own
+                .visible
+                .iter()
+                .position(|offered| *offered == choice)
+                .and_then(|at| own.labels.get(at))
+        {
+            return label.clone();
+        }
+        if let Some(local) = &self.local_input {
+            match choice {
+                PromptChoice::Allow => return widget_text(local.labels[0]),
+                PromptChoice::Deny => return widget_text(local.labels[1]),
+                _ => {}
+            }
+        }
+        button_label(choice)
+    }
+
+    /// For call-sites that always want the `Always` button enabled.
+    pub fn for_owner(app_id: impl Into<String>, capability_label: impl Into<String>) -> Self {
+        Self::new(app_id.into(), capability_label.into(), true)
+    }
+
+    /// For hosts that paint the prompt as an absolutely-positioned overlay
+    /// without going through `build_layout` / `apply_layout`.
+    pub fn set_rect(&mut self, rect: Rect) {
+        self.rect = rect;
+        self.apply_layout_helper();
+    }
+
+    /// Measure the complete local-input explanation, including enlarged text.
+    /// Absolute overlay hosts apply this height before painting and hit testing.
+    pub fn preferred_height(&self, text_renderer: &mut TextRenderer, theme: &Theme) -> f64 {
+        if self.local_input.is_none() {
+            return PROMPT_HEIGHT;
+        }
+        let width = self.label_width(theme);
+        text_renderer.security_surface(|text_renderer| {
+            let title_style = theme.text(TextRole::Caption);
+            let title = text_renderer.elide_to_width_style(&self.app_id, width, &title_style);
+            let (_, title) = text_renderer.measure_style(&title, None, &title_style);
+            let (_, explanation) = text_renderer.measure_style(
+                &self.capability_label,
+                Some(width),
+                &theme.text(TextRole::Body),
+            );
+            (f64::from(title + explanation)
+                + f64::from(theme.tokens.spacing.s1 + theme.tokens.spacing.s4 * 2.0))
+            .max(PROMPT_HEIGHT)
+        })
+    }
+
+    fn label_width(&self, theme: &Theme) -> f32 {
+        let left = self.rect.x0 + PADDING_X + ICON_SIZE + f64::from(theme.tokens.spacing.s2);
+        let right = if self.allow_rect == Rect::ZERO {
+            self.deny_rect.x0
+        } else {
+            self.allow_rect.x0
+        };
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "bounded screen-space width; f32 precision is sufficient for text layout"
+        )]
+        {
+            (right - f64::from(theme.tokens.spacing.s3) - left).max(1.0) as f32
+        }
+    }
+
+    pub fn apply_layout_helper(&mut self) {
+        let height = BUTTON_HEIGHT.max(f64::from(self.interaction.minimum_target()));
+        let by = self.rect.y0 + (self.rect.height() - height) / 2.0;
+        let slot = |n: f64| {
+            let x1 = self.rect.x1 - PADDING_X - n * (BUTTON_WIDTH + BUTTON_GAP);
+            Rect::new(x1 - BUTTON_WIDTH, by, x1, by + height)
+        };
+        // From the right: Deny, Always, This session, Allow.
+        let slots = [slot(0.0), slot(1.0), slot(2.0), slot(3.0)];
+        [
+            self.deny_rect,
+            self.always_rect,
+            self.session_rect,
+            self.allow_rect,
+        ] = slots;
+        if let Some(own) = &self.own_choices {
+            // The offered choices fill the slots from the right, in order;
+            // the others take no space and no clicks.
+            let mut rects = [Rect::ZERO; 4];
+            for (slot, choice) in slots.iter().zip(own.visible.iter().rev()) {
+                let at = CHOICES.iter().position(|offered| offered == choice);
+                if let Some(target) = at.and_then(|at| rects.get_mut(at)) {
+                    *target = *slot;
+                }
+            }
+            [
+                self.allow_rect,
+                self.session_rect,
+                self.always_rect,
+                self.deny_rect,
+            ] = rects;
+            return;
+        }
+        if self.local_input.is_some() {
+            [_, self.allow_rect, ..] = slots;
+            self.session_rect = Rect::ZERO;
+            self.always_rect = Rect::ZERO;
+            if !self.visible_choices().contains(&PromptChoice::Allow) {
+                self.allow_rect = Rect::ZERO;
+            }
+        }
+    }
+
+    pub fn allow_rect(&self) -> Rect {
+        self.allow_rect
+    }
+    pub fn session_rect(&self) -> Rect {
+        self.session_rect
+    }
+    pub fn always_rect(&self) -> Rect {
+        self.always_rect
+    }
+    pub fn deny_rect(&self) -> Rect {
+        self.deny_rect
+    }
+
+    fn choice_enabled(&self, choice: PromptChoice) -> bool {
+        self.visible_choices().contains(&choice)
+            && (!matches!(choice, PromptChoice::Always) || self.is_owner)
+    }
+
+    fn choose(&mut self, choice: PromptChoice) -> bool {
+        if self.choice_enabled(choice) {
+            self.pending_choice = Some(choice);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn choice_from_index(&self, index: usize) -> Option<PromptChoice> {
+        self.visible_choices().get(index).copied()
+    }
+
+    fn choice_from_key(key: u64) -> Option<PromptChoice> {
+        match key {
+            ALLOW_KEY => Some(PromptChoice::Allow),
+            SESSION_KEY => Some(PromptChoice::Session),
+            ALWAYS_KEY => Some(PromptChoice::Always),
+            DENY_KEY => Some(PromptChoice::Deny),
+            _ => None,
+        }
+    }
+
+    fn key_for_choice(choice: PromptChoice) -> u64 {
+        match choice {
+            PromptChoice::Allow => ALLOW_KEY,
+            PromptChoice::Session => SESSION_KEY,
+            PromptChoice::Always => ALWAYS_KEY,
+            PromptChoice::Deny => DENY_KEY,
+        }
+    }
+
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "the fixed four-choice array bounds current/offset to 0..=4, so these index-cycle operations cannot overflow or underflow"
+    )]
+    fn move_focus(&mut self, forward: bool) {
+        let current = self
+            .focused_choice
+            .and_then(|c| CHOICES.iter().position(|candidate| *candidate == c))
+            .unwrap_or(CHOICES.len().saturating_sub(1));
+        for offset in 1..=CHOICES.len() {
+            let idx = if forward {
+                (current + offset) % CHOICES.len()
+            } else {
+                (current + CHOICES.len() - (offset % CHOICES.len())) % CHOICES.len()
+            };
+            let Some(&choice) = CHOICES.get(idx) else {
+                continue;
+            };
+            if self.choice_enabled(choice) {
+                self.focused_choice = Some(choice);
+                return;
+            }
+        }
+    }
+}
+
+pub fn button_label(choice: PromptChoice) -> String {
+    widget_text(match choice {
+        PromptChoice::Allow => "permission-prompt-allow",
+        PromptChoice::Session => "permission-prompt-session",
+        PromptChoice::Always => "permission-prompt-always",
+        PromptChoice::Deny => "permission-prompt-deny",
+    })
+}
+
+impl Widget for PermissionPrompt {
+    fn build_layout(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        _theme: &Theme,
+        node_map: &mut HashMap<NodeId, *mut dyn Widget>,
+    ) -> NodeId {
+        let style = Style {
+            size: Size {
+                width: Dimension::percent(1.0),
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "PROMPT_HEIGHT is the compile-time constant 80.0, exact in f32"
+                )]
+                height: Dimension::length(PROMPT_HEIGHT as f32),
+            },
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+            ..Default::default()
+        };
+        taffy.widget_leaf(style, node_map, self)
+    }
+
+    fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
+        self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        self.apply_layout_helper();
+    }
+
+    /// Its strip is a fixed height and the width it is given, and it measures its own words as it
+    /// paints them, so it asks layout only until it is placed.
+    fn is_layout_dirty(&self) -> bool {
+        self.rect == Rect::ZERO
+    }
+
+    fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        #[allow(
+            unused_variables,
+            unused_mut,
+            reason = "a draw binds only the parts it uses"
+        )]
+        let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
+        text_renderer.security_surface(|text_renderer| {
+            let radius = f64::from(theme.tokens.radii.control);
+            let body = RoundedRect::from_rect(self.rect, radius);
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                tilo_ui_base::chrome::panel_ground(theme),
+                None,
+                &body,
+            );
+            tilo_ui_base::chrome::shell::paint_panel_edge(
+                scene, transform, self.rect, radius, theme,
+            );
+
+            // Placeholder pulled from the accent ramp until the portal layer
+            // surfaces real icons via the app's `.desktop` file metadata.
+            let icon_x = self.rect.x0 + PADDING_X;
+            let icon_y = self.rect.y0 + (self.rect.height() - ICON_SIZE) / 2.0;
+            let icon_rect = Rect::new(icon_x, icon_y, icon_x + ICON_SIZE, icon_y + ICON_SIZE);
+            let icon_shape =
+                RoundedRect::from_rect(icon_rect, f64::from(theme.tokens.radii.detail));
+            if let Some(icon) = self.icon {
+                icon.draw(
+                    scene,
+                    transform,
+                    icon_rect,
+                    theme.tokens.colors.text_primary,
+                );
+            } else {
+                scene.fill(
+                    Fill::NonZero,
+                    transform,
+                    theme.tokens.colors.intent.accent,
+                    None,
+                    &icon_shape,
+                );
+            }
+
+            // Button geometry first: the label block ends `spacing.s3` before the leftmost
+            // button and is elided to that width, so the two never overlap on a narrow strip
+            // (HIG §7 "Nothing touches").
+            self.apply_layout_helper();
+            let label_x = icon_x + ICON_SIZE + f64::from(theme.tokens.spacing.s2);
+            let label_max_w = self.label_width(theme);
+            let app_id_style = theme.text(TextRole::Caption);
+            let cap_style = theme.text(TextRole::Body);
+            let app_id =
+                text_renderer.elide_to_width_style(&self.app_id, label_max_w, &app_id_style);
+            let wrap_width = self.local_input.as_ref().map(|_| label_max_w);
+            let capability = if wrap_width.is_some() {
+                self.capability_label.clone()
+            } else {
+                text_renderer.elide_to_width_style(&self.capability_label, label_max_w, &cap_style)
+            };
+            let (_, app_id_h) = text_renderer.measure_style(&app_id, None, &app_id_style);
+            let (_, cap_h) = text_renderer.measure_style(&capability, wrap_width, &cap_style);
+            let label_y = centered_text_top(
+                self.rect.y0,
+                self.rect.height(),
+                f64::from(app_id_h) + 4.0 + f64::from(cap_h),
+            );
+            text_renderer.draw_style(
+                scene,
+                &app_id,
+                theme.tokens.colors.text_dim,
+                transform.pre_translate(Vec2::new(label_x, label_y)),
+                None,
+                &app_id_style,
+            );
+            text_renderer.draw_style(
+                scene,
+                &capability,
+                theme.tokens.colors.text_primary,
+                transform.pre_translate(Vec2::new(label_x, label_y + f64::from(app_id_h) + 4.0)),
+                wrap_width,
+                &cap_style,
+            );
+
+            // The first choice offered is the primary (accent) one, unless
+            // refusing is all there is.
+            let primary = self
+                .visible_choices()
+                .first()
+                .copied()
+                .filter(|choice| *choice != PromptChoice::Deny);
+            let buttons = [
+                (self.allow_rect, PromptChoice::Allow),
+                (self.session_rect, PromptChoice::Session),
+                (self.always_rect, PromptChoice::Always),
+                (self.deny_rect, PromptChoice::Deny),
+            ];
+            for (i, (rect, choice)) in buttons.iter().enumerate() {
+                let is_primary = primary == Some(*choice);
+                let is_disabled = matches!(choice, PromptChoice::Always) && !self.is_owner;
+                let is_hover = self.hover_idx.is_some_and(|h| usize::from(h) == i) && !is_disabled;
+                let is_focused = self.has_keyboard_focus && self.focused_choice == Some(*choice);
+                if !self.visible_choices().contains(choice) {
+                    continue;
+                }
+                let label = self.button_label(*choice);
+                let face = ButtonFace::new(*rect, &label)
+                    .role(if is_primary {
+                        ButtonRole::Primary
+                    } else {
+                        ButtonRole::Secondary
+                    })
+                    .control_size(ControlSize::Regular)
+                    .hovered(is_hover)
+                    .focused(is_focused)
+                    .disabled(is_disabled);
+                Button::paint(scene, transform, text_renderer, theme, &face);
+            }
+        });
+    }
+
+    fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        self.dirty = true;
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = ctx.logical(position);
+                self.last_cursor = p;
+                let new_idx = if self.allow_rect.contains(p) {
+                    Some(0)
+                } else if self.session_rect.contains(p) {
+                    Some(1)
+                } else if self.always_rect.contains(p) {
+                    if self.is_owner { Some(2) } else { None }
+                } else if self.deny_rect.contains(p) {
+                    Some(3)
+                } else {
+                    None
+                };
+                if new_idx != self.hover_idx {
+                    self.hover_idx = new_idx;
+                    *ctx.handled = true;
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let p = self.last_cursor;
+                if self.allow_rect.contains(p) {
+                    self.focused_choice = Some(PromptChoice::Allow);
+                    self.choose(PromptChoice::Allow);
+                    if self.local_input.is_none() {
+                        *ctx.focus_target = Some(ctx.node_id);
+                    }
+                    *ctx.handled = true;
+                } else if self.session_rect.contains(p) {
+                    self.focused_choice = Some(PromptChoice::Session);
+                    self.choose(PromptChoice::Session);
+                    if self.local_input.is_none() {
+                        *ctx.focus_target = Some(ctx.node_id);
+                    }
+                    *ctx.handled = true;
+                } else if self.always_rect.contains(p) {
+                    if self.is_owner {
+                        self.focused_choice = Some(PromptChoice::Always);
+                        self.choose(PromptChoice::Always);
+                        if self.local_input.is_none() {
+                            *ctx.focus_target = Some(ctx.node_id);
+                        }
+                        *ctx.handled = true;
+                    }
+                } else if self.deny_rect.contains(p) {
+                    self.focused_choice = Some(PromptChoice::Deny);
+                    self.choose(PromptChoice::Deny);
+                    if self.local_input.is_none() {
+                        *ctx.focus_target = Some(ctx.node_id);
+                    }
+                    *ctx.handled = true;
+                }
+            }
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        state: ElementState::Pressed,
+                        logical_key,
+                        ..
+                    },
+                ..
+            } if self.has_keyboard_focus => match logical_key {
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) => {
+                    self.move_focus(false);
+                    *ctx.handled = true;
+                }
+                Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => {
+                    self.move_focus(true);
+                    *ctx.handled = true;
+                }
+                Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                    if let Some(choice) = self.focused_choice {
+                        *ctx.handled = self.choose(choice);
+                    }
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.focused_choice = Some(PromptChoice::Deny);
+                    *ctx.handled = self.choose(PromptChoice::Deny);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// A host that shows the prompt among its own parts takes the person's choice from it.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn set_interaction_environment(
+        &mut self,
+        environment: tilo_ui_base::interaction::InteractionEnvironment,
+    ) {
+        if self.interaction != environment {
+            self.interaction = environment;
+            self.apply_layout_helper();
+            self.dirty = true;
+        }
+    }
+
+    fn needs_redraw(&self) -> bool {
+        tilo_ui_base::widget::redraw_or_children(self.dirty, self)
+    }
+    fn mark_drawn(&mut self) {
+        self.dirty = false;
+        tilo_ui_base::widget::Widget::mark_children_drawn(self);
+    }
+
+    fn name(&self) -> &'static str {
+        "PermissionPrompt"
+    }
+
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
+        let children = self
+            .visible_choices()
+            .iter()
+            .map(|choice| {
+                AccessNode::new(Role::Button)
+                    .with_name(self.button_label(*choice))
+                    .with_key(Self::key_for_choice(*choice))
+                    .with_state(
+                        AccessState::new()
+                            .focusable(self.choice_enabled(*choice))
+                            .focused(
+                                self.has_keyboard_focus && self.focused_choice == Some(*choice),
+                            )
+                            .disabled(!self.choice_enabled(*choice)),
+                    )
+            })
+            .collect();
+        Some(
+            AccessNode::new(Role::Dialog)
+                .with_name(widget_format(
+                    "permission-prompt-requested",
+                    &[
+                        ("capability", self.capability_label.as_str().into()),
+                        ("app", self.app_id.as_str().into()),
+                    ],
+                ))
+                .with_state(
+                    AccessState::new()
+                        .modal(self.local_input.as_ref().is_none_or(|local| local.modal))
+                        .focusable(true)
+                        .focused(self.has_keyboard_focus),
+                )
+                .with_children(children)
+                // The page's buttons and an assistive technology's reach a
+                // choice by the route its key names.
+                .with_keyed_action_routes("permission-prompt"),
+        )
+    }
+
+    fn get_rect(&self) -> Rect {
+        self.rect
+    }
+
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
+    fn set_focus(&mut self, focused: bool) {
+        self.dirty = true;
+        self.has_keyboard_focus = focused;
+        if focused && self.focused_choice.is_none() {
+            self.focused_choice = Some(PromptChoice::Deny);
+        }
+    }
+
+    fn is_focused(&self) -> bool {
+        self.has_keyboard_focus
+    }
+
+    /// The host maps Enter/Space on a focused retained control to `Activate`.
+    fn traps_focus(&self) -> bool {
+        self.local_input.as_ref().is_none_or(|local| local.modal)
+    }
+
+    fn synthetic_accessibility_rect(&self, path: &[usize]) -> Option<Rect> {
+        let [index] = path else {
+            return None;
+        };
+        match self.choice_from_index(*index)? {
+            PromptChoice::Allow => Some(self.allow_rect),
+            PromptChoice::Session => Some(self.session_rect),
+            PromptChoice::Always => Some(self.always_rect),
+            PromptChoice::Deny => Some(self.deny_rect),
+        }
+    }
+
+    fn focus_synthetic_accessibility(&mut self, path: &[usize]) -> bool {
+        let Some(choice) = path
+            .first()
+            .and_then(|index| self.choice_from_index(*index))
+        else {
+            return false;
+        };
+        if !self.choice_enabled(choice) {
+            return false;
+        }
+        self.has_keyboard_focus = true;
+        self.focused_choice = Some(choice);
+        true
+    }
+
+    fn perform_action(
+        &mut self,
+        action: &tilo_ui_base::a11y::Action,
+        key_path: &[u64],
+        _state: &mut tilo_ui_base::widget::Edits<'_>,
+        _path: &ModelPath,
+    ) -> bool {
+        if key_path.is_empty() {
+            return matches!(action, tilo_ui_base::a11y::Action::Activate)
+                && self
+                    .focused_choice
+                    .is_some_and(|choice| self.choose(choice));
+        }
+
+        let [key] = key_path else {
+            return false;
+        };
+        let Some(choice) = Self::choice_from_key(*key) else {
+            return false;
+        };
+        match action {
+            tilo_ui_base::a11y::Action::Focus => {
+                self.has_keyboard_focus = true;
+                self.focused_choice = Some(choice);
+                self.choice_enabled(choice)
+            }
+            tilo_ui_base::a11y::Action::Activate => {
+                self.focused_choice = Some(choice);
+                self.choose(choice)
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! `apply_layout_helper` populates the hit-test rects from a synthetic
+    //! `self.rect` so tests don't depend on a GPU/text-renderer.
+    use super::*;
+    use automerge::AutoCommit;
+    use tilo_ui_base::presence::PresenceCtx;
+    use vello::Scene;
+    use vello::kurbo::Affine;
+
+    tilo_test_env::scenario! {
+        fn a_permission_prompt_offers_its_own_choices_and_keeps_focus;
+
+        phase local_input_explanation_grows_with_enlarged_text_and_keeps_choices_addressable;
+        {
+            let explanation = "Mikrofon aus · Der Text ist zu lang für einen Einfügeschritt. Für 10 Minuten privat aufbewahrt. Kopieren überträgt den gesamten Text in die Zwischenablage; Verwerfen entfernt ihn.";
+            let mut prompt = PermissionPrompt::for_local_input(
+                "Diktat".into(),
+                explanation.into(),
+                ["dictation-copy-transcript", "dictation-discard-transcript"],
+                true,
+            );
+            prompt.set_rect(Rect::new(16.0, 16.0, 784.0, 96.0));
+            let mut text = TextRenderer::new();
+            let theme = Theme::default().with_text_scale(1.6);
+            let height = prompt.preferred_height(&mut text, &theme);
+            assert!(height > PROMPT_HEIGHT, "the complete explanation must wrap");
+            prompt.set_rect(Rect::new(16.0, 16.0, 784.0, 16.0 + height));
+            prompt.draw(&mut tilo_ui_base::draw::DrawCtx::new(&mut Scene::new(), Affine::IDENTITY, &mut text, &theme, PresenceCtx::default().draw_env()));
+            assert!(prompt.get_rect().contains(prompt.allow_rect().center()));
+            assert!(prompt.get_rect().contains(prompt.deny_rect().center()));
+            let node = prompt.accessibility().unwrap();
+            assert!(node.name.unwrap().contains(explanation));
+            assert_eq!(node.children.len(), 2);
+            assert_eq!(prompt.pending_choice, None);
+        }
+
+        phase local_input_prompt_has_only_one_shot_choices_and_preserves_field_focus;
+        {
+            let mut prompt = PermissionPrompt::for_local_input(
+                "Dictation".into(),
+                "Microphone".into(),
+                ["dictation-record-once", "dictation-cancel"],
+                true,
+            );
+            prompt.set_rect(Rect::new(0.0, 0.0, 600.0, 80.0));
+            let node = prompt.accessibility().unwrap();
+            assert_eq!(node.children.len(), 2);
+            assert_eq!(
+                prompt.synthetic_accessibility_rect(&[1]),
+                Some(prompt.deny_rect())
+            );
+            assert_eq!(prompt.session_rect(), Rect::ZERO);
+            assert_eq!(prompt.always_rect(), Rect::ZERO);
+            let mut doc = AutoCommit::new();
+            for key in [SESSION_KEY, ALWAYS_KEY] {
+                assert!(!prompt.perform_action(
+                    &tilo_ui_base::a11y::Action::Activate,
+                    &[key],
+                    &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+                    &automerge::ROOT
+                ));
+                assert!(prompt.pending_choice.is_none());
+            }
+            let mut tree = TaffyTree::<()>::new();
+            let field = tree.leaf_node(Style::default());
+            let overlay = tree.leaf_node(Style::default());
+            let (mut handled, mut focus) = (false, Some(field));
+            for event in [cursor_at(prompt.allow_rect().center()), mouse_press()] {
+                let sent = tilo_ui_controls::testing::Dispatch::new()
+                    .doc(&mut doc)
+                    .handled(handled)
+                    .focus_target(focus)
+                    .layout(&tree, overlay)
+                    .send(&mut prompt, &event);
+                (handled, focus) = (sent.handled, sent.focus_target);
+            }
+            assert_eq!(prompt.pending_choice, Some(PromptChoice::Allow));
+            assert_eq!(
+                focus,
+                Some(field),
+                "microphone consent must not redirect IME insertion"
+            );
+            let mut single = PermissionPrompt::for_local_input(
+                "Dictation".into(),
+                "Loading".into(),
+                ["dictation-cancel", "dictation-cancel"],
+                false,
+            );
+            single.set_rect(prompt.get_rect());
+            assert_eq!(single.accessibility().unwrap().children.len(), 1);
+            assert!(!single.traps_focus());
+            assert_eq!(single.allow_rect(), Rect::ZERO);
+        }
+
+        phase permission_dialog_semantics_focus_and_owner_only_always;
+        {
+            {
+                use tilo_ui_base::a11y::Role;
+                let p = PermissionPrompt::new("org.gnome.gedit".into(), "Camera access".into(), true);
+                let node = Widget::accessibility(&p).expect("prompt is not presentational");
+                assert_eq!(node.role, Role::Dialog);
+                assert!(node.state.modal, "a permission prompt traps focus");
+                assert!(node.state.focusable);
+                assert_eq!(
+                    node.name.as_deref(),
+                    Some("Camera access requested by org.gnome.gedit")
+                );
+                assert_eq!(node.children.len(), 4, "every decision is exposed");
+                assert_eq!(node.children[0].role, Role::Button);
+                assert_eq!(node.children[0].name.as_deref(), Some("Allow"));
+                assert_eq!(node.children[3].name.as_deref(), Some("Deny"));
+            }
+
+            {
+                let p = prompt_at(false);
+                let node = Widget::accessibility(&p).expect("prompt is semantic");
+                assert!(Widget::traps_focus(&p));
+                assert!(node.children[2].state.disabled);
+                assert!(!node.children[2].state.focusable);
+                assert_eq!(p.synthetic_accessibility_rect(&[0]), Some(p.allow_rect()));
+                assert_eq!(p.synthetic_accessibility_rect(&[3]), Some(p.deny_rect()));
+            }
+
+            {
+                let mut p = prompt_at(false);
+                Widget::set_focus(&mut p, true);
+                let node = Widget::accessibility(&p).expect("prompt is semantic");
+                assert!(node.state.focused);
+                assert!(node.children[3].state.focused, "Deny is the safe default");
+
+                let mut doc = AutoCommit::new();
+                assert!(Widget::perform_action(
+                    &mut p,
+                    &tilo_ui_base::a11y::Action::Activate,
+                    &[],
+                    &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+                    &automerge::ROOT,
+                ));
+                assert_eq!(p.pending_choice, Some(PromptChoice::Deny));
+
+                p.pending_choice = None;
+                assert!(Widget::perform_action(
+                    &mut p,
+                    &tilo_ui_base::a11y::Action::Activate,
+                    &[SESSION_KEY],
+                    &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+                    &automerge::ROOT,
+                ));
+                assert_eq!(p.pending_choice, Some(PromptChoice::Session));
+
+                p.pending_choice = None;
+                assert!(
+                    !Widget::perform_action(
+                        &mut p,
+                        &tilo_ui_base::a11y::Action::Activate,
+                        &[ALWAYS_KEY],
+                        &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+                        &automerge::ROOT,
+                    ),
+                    "a disabled persistent grant cannot be activated through AT"
+                );
+                assert_eq!(p.pending_choice, None);
+            }
+
+            {
+                let mut p = prompt_at(false);
+                let mut taffy = TaffyTree::<()>::new();
+                let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
+                let theme = Theme::dark();
+                let node = p.build_layout(&mut taffy, &theme, &mut node_map);
+                let style = taffy.style(node).unwrap();
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "PROMPT_HEIGHT is the compile-time constant 80.0, exact in f32"
+                )]
+                let expected = Dimension::length(PROMPT_HEIGHT as f32);
+                assert_eq!(style.size.height, expected);
+            }
+        }
+
+        // A request with its own answers offers exactly those, under its own
+        // words: the missing choice takes no space and no clicks, and the
+        // owner-only choice stays the owner's.
+        phase a_prompt_offers_only_its_own_choices_under_its_own_words;
+        {
+            let offered = |is_owner| {
+                let mut p =
+                    PermissionPrompt::new("Terminal".into(), "Control the shell".into(), is_owner)
+                        .with_choices(vec![
+                            (PromptChoice::Session, "This tab".into()),
+                            (PromptChoice::Always, "Always here".into()),
+                            (PromptChoice::Deny, "Don't allow".into()),
+                        ]);
+                p.set_rect(Rect::new(0.0, 0.0, 600.0, 80.0));
+                p
+            };
+            let mut p = offered(true);
+            assert_eq!(p.allow_rect(), Rect::ZERO, "no one-time choice is offered");
+            assert!(p.session_rect().x1 <= p.always_rect().x0);
+            assert!(p.always_rect().x1 <= p.deny_rect().x0);
+            let names: Vec<String> = p
+                .accessibility()
+                .expect("a dialog")
+                .children
+                .iter()
+                .filter_map(|child| child.name.clone())
+                .collect();
+            assert_eq!(names, ["This tab", "Always here", "Don't allow"]);
+            let center = p.session_rect().center();
+            dispatch(&mut p, &cursor_at(center));
+            dispatch(&mut p, &mouse_press());
+            assert_eq!(p.pending_choice, Some(PromptChoice::Session));
+
+            let mut guest = offered(false);
+            let center = guest.always_rect().center();
+            dispatch(&mut guest, &cursor_at(center));
+            dispatch(&mut guest, &mouse_press());
+            assert_eq!(guest.pending_choice, None, "always stays the owner's");
+        }
+
+        phase permission_buttons_set_exactly_their_pending_choice;
+        {
+            {
+                let mut p = prompt_at(false);
+                let center = p.allow_rect().center();
+                dispatch(&mut p, &cursor_at(center));
+                dispatch(&mut p, &mouse_press());
+                assert_eq!(p.pending_choice, Some(PromptChoice::Allow));
+            }
+
+            {
+                let mut p = prompt_at(false);
+                let center = p.session_rect().center();
+                dispatch(&mut p, &cursor_at(center));
+                dispatch(&mut p, &mouse_press());
+                assert_eq!(p.pending_choice, Some(PromptChoice::Session));
+            }
+
+            {
+                let mut p = prompt_at(false);
+                let center = p.always_rect().center();
+                dispatch(&mut p, &cursor_at(center));
+                dispatch(&mut p, &mouse_press());
+                assert_eq!(p.pending_choice, None);
+            }
+
+            {
+                let mut p = prompt_at(true);
+                let center = p.always_rect().center();
+                dispatch(&mut p, &cursor_at(center));
+                dispatch(&mut p, &mouse_press());
+                assert_eq!(p.pending_choice, Some(PromptChoice::Always));
+            }
+
+            {
+                let mut p = prompt_at(false);
+                let center = p.deny_rect().center();
+                dispatch(&mut p, &cursor_at(center));
+                dispatch(&mut p, &mouse_press());
+                assert_eq!(p.pending_choice, Some(PromptChoice::Deny));
+            }
+
+            {
+                let mut p = prompt_at(true);
+                dispatch(&mut p, &cursor_at(Point::new(20.0, 40.0)));
+                dispatch(&mut p, &mouse_press());
+                assert_eq!(p.pending_choice, None);
+            }
+        }
+    }
+
+    fn cursor_at(p: Point) -> WindowEvent {
+        tilo_ui_base::synthetic_input::cursor_moved(p.x, p.y)
+    }
+
+    use tilo_ui_base::synthetic_input::mouse_press;
+    use tilo_ui_controls::testing::dispatch;
+
+    /// 600x80 with computed button rects; `is_owner` is the only
+    /// knob, every other field is fixed.
+    fn prompt_at(is_owner: bool) -> PermissionPrompt {
+        let mut p =
+            PermissionPrompt::new("org.example.app".into(), "Camera access".into(), is_owner);
+        p.rect = Rect::new(0.0, 0.0, 600.0, 80.0);
+        p.apply_layout_helper();
+        p
+    }
+}

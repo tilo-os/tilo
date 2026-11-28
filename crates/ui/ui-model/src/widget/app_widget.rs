@@ -4,8 +4,8 @@
 
 use std::cell::RefCell;
 use std::rc::Weak;
-use tilo_ui::widget::AppKind;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_chrome::widget::AppKind;
 
 /// The person's answer to [`AppProcessIntent::AllowHostShell`]: `None` until they choose, then whether
 /// the device's own shell was allowed.
@@ -173,7 +173,7 @@ pub trait AppWidget: Widget {
     /// Answer a device-owner operation from the authenticated hosting shell.
     fn device_shell_operation(
         &mut self,
-        _operation: &tilo_ui::floating_surface::DeviceShellOperation,
+        _operation: &tilo_ui_chrome::floating_surface::DeviceShellOperation,
     ) -> Result<serde_json::Value, String> {
         Err("This application has no device shell".into())
     }
@@ -306,9 +306,7 @@ mod component_adapter {
 
     use crate::application::AppComponent;
     use crate::widget::IconDescriptor;
-    use tilo_ui::floating_surface::{FloatingSurfaceProvider, FloatingSurfaceWidgetExt};
     use tilo_ui::time::Instant;
-    use tilo_ui::widget::AppKind;
     use tilo_ui_base::widget::DrawChild;
     use tilo_ui_base::widget::Widget;
     use tilo_ui_base::{
@@ -319,6 +317,10 @@ mod component_adapter {
         widget::NodeId, widget::ObjId, widget::PresenceKey, widget::ResourceOperationStart,
         widget::Scene, widget::TaffyTree, widget::TaffyTreeExt, widget::TextRenderer,
         widget::Theme, widget::WindowEvent,
+    };
+    use tilo_ui_chrome::widget::AppKind;
+    use tilo_ui_chrome::{
+        floating_surface::FloatingSurfaceProvider, floating_surface::FloatingSurfaceWidgetExt,
     };
     use tilo_ui_controls::widget::ActionDirectoryResourcePage;
 
@@ -809,7 +811,7 @@ mod component_adapter {
 
         fn take_floating_surface_request(
             &mut self,
-        ) -> Option<tilo_ui::floating_surface::FloatingSurfaceRequest> {
+        ) -> Option<tilo_ui_chrome::floating_surface::FloatingSurfaceRequest> {
             self.in_root_mut(|root| root.take_floating_surface_request())
                 .flatten()
         }
@@ -844,7 +846,7 @@ mod component_adapter {
 
         fn floating_surface_presentations(
             &self,
-        ) -> Vec<tilo_ui::floating_surface::FloatingSurfacePresentation> {
+        ) -> Vec<tilo_ui_chrome::floating_surface::FloatingSurfacePresentation> {
             self.in_root(FloatingSurfaceWidgetExt::floating_surface_presentations)
                 .unwrap_or_default()
         }
@@ -860,7 +862,7 @@ mod component_adapter {
 
         fn on_floating_surface_host_message(
             &mut self,
-            message: &tilo_ui::floating_surface::FloatingSurfaceHostMessage,
+            message: &tilo_ui_chrome::floating_surface::FloatingSurfaceHostMessage,
         ) {
             self.owes_sync = true;
             self.in_root_mut(|root| root.on_floating_surface_host_message(message));
@@ -1021,7 +1023,7 @@ mod component_adapter {
             dyn tilo_ui_base::widget::FullscreenProvider,
             dyn tilo_ui_base::widget::CompleteContentProvider,
             dyn tilo_ui::widget::Continuable,
-            dyn tilo_ui::floating_surface::FloatingSurfaceProvider,
+            dyn tilo_ui_chrome::floating_surface::FloatingSurfaceProvider,
             dyn tilo_ui_base::widget::AudiencePresentationProvider,
             dyn tilo_ui_base::widget::presence_topology::Presences,
             dyn tilo_ui_base::widget::undo_access::CommittedActions,
@@ -1038,7 +1040,7 @@ mod component_adapter {
             dyn crate::component_lifecycle::WindowActivation,
             dyn crate::component_lifecycle::WindowTitle,
             dyn crate::component_lifecycle::HearsElsewhere,
-            dyn tilo_ui::widget::WindowHistory,
+            dyn tilo_ui_chrome::widget::WindowHistory,
             dyn tilo_ui_base::widget::undo_points::UndoPoints,
             dyn tilo_ui_base::widget::ResourceOperations,
             dyn crate::bound_dispatch::BoundWidget,
@@ -1831,11 +1833,11 @@ mod component_adapter {
     /// answers it, so a window whose content names the page it is at is named by that.
     /// The History the component's root offers its window: what a window whose app runs elsewhere
     /// (a tilolang host's instance) shows of the history of what it shows.
-    impl tilo_ui::widget::WindowHistory for BoundAppWidget {
+    impl tilo_ui_chrome::widget::WindowHistory for BoundAppWidget {
         fn set_window_presents_history(&mut self, tab_presents: bool) {
             self.in_root_mut(|root| {
                 if let Some(history) = tilo_ui_base::widget::capability::capability_mut::<
-                    dyn tilo_ui::widget::WindowHistory,
+                    dyn tilo_ui_chrome::widget::WindowHistory,
                 >(root)
                 {
                     history.set_window_presents_history(tab_presents);
@@ -1845,9 +1847,9 @@ mod component_adapter {
 
         fn window_history_control(&self) -> Option<tilo_ui::history_api::HistoryControl> {
             self.in_root(|root| {
-                tilo_ui_base::widget::capability::capability::<dyn tilo_ui::widget::WindowHistory>(
-                    root,
-                )?
+                tilo_ui_base::widget::capability::capability::<
+                    dyn tilo_ui_chrome::widget::WindowHistory,
+                >(root)?
                 .window_history_control()
             })
             .flatten()
@@ -1858,9 +1860,11 @@ mod component_adapter {
             control: tilo_ui::history_api::HistoryControl,
         ) -> Result<(), String> {
             self.in_root_mut(|root| {
-                tilo_ui_base::widget::capability::capability_mut::<dyn tilo_ui::widget::WindowHistory>(root)
-                    .ok_or("History is unavailable")?
-                    .invoke_window_history_control(control)
+                tilo_ui_base::widget::capability::capability_mut::<
+                    dyn tilo_ui_chrome::widget::WindowHistory,
+                >(root)
+                .ok_or("History is unavailable")?
+                .invoke_window_history_control(control)
             })
             .unwrap_or_else(|| Err("History is unavailable".to_owned()))
         }
@@ -2296,7 +2300,7 @@ mod component_adapter {
         }
         fn device_shell_operation(
             &mut self,
-            operation: &tilo_ui::floating_surface::DeviceShellOperation,
+            operation: &tilo_ui_chrome::floating_surface::DeviceShellOperation,
         ) -> Result<serde_json::Value, String> {
             let binding = self.component.callback_binding();
             let _entry = binding

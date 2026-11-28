@@ -1,8 +1,6 @@
 //! Form composition that keeps visible and accessible labels in one contract.
 
-use super::{
-    ColorPicker, DatePicker, Dropdown, NumberInput, Slider, TimePicker, Toggle, ToggleGroup,
-};
+use super::{DatePicker, Dropdown, Slider, TimePicker, Toggle, ToggleGroup};
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_controls::{
@@ -109,12 +107,6 @@ impl FormControl for Slider {
     }
 }
 
-impl FormControl for NumberInput {
-    fn with_form_accessible_name(self, name: &str) -> Self {
-        self.with_accessible_name(name)
-    }
-}
-
 impl FormControl for Dropdown {
     fn with_form_accessible_name(self, name: &str) -> Self {
         self.with_accessible_name(name)
@@ -140,12 +132,6 @@ impl FormControl for DatePicker {
 }
 
 impl FormControl for TimePicker {
-    fn with_form_accessible_name(self, name: &str) -> Self {
-        self.with_accessible_name(name)
-    }
-}
-
-impl FormControl for ColorPicker {
     fn with_form_accessible_name(self, name: &str) -> Self {
         self.with_accessible_name(name)
     }

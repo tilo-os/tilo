@@ -69,7 +69,7 @@ fn press(window: &mut Window, name: &str) {
 fn pages_in_the_stage(widget: &dyn tilo_ui_base::widget::Widget) -> Option<usize> {
     if let Some(swapped) = widget
         .as_any()
-        .and_then(|any| any.downcast_ref::<ui::widget::Swapped>())
+        .and_then(|any| any.downcast_ref::<tilo_ui_window_widgets::Swapped>())
     {
         return Some(if swapped.previous().is_some() { 2 } else { 1 });
     }

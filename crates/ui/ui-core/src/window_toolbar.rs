@@ -1177,7 +1177,7 @@ pub fn shown() -> Option<WindowToolbar> {
 /// `toolbar` with `notice` up in it, `reactions` at its end and its location marked
 /// [`ToolbarLocation::view_only`] when `view_only`, and [`ToolbarLocation::edited`] when
 /// `edited`.
-pub(crate) fn with_window_owned(
+pub fn with_window_owned(
     mut toolbar: Option<WindowToolbar>,
     notice: Option<ToolbarNotice>,
     reactions: Option<ToolbarReactions>,

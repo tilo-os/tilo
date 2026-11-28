@@ -25,7 +25,7 @@ use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_controls::widget::TextInput;
 use tilo_ui_controls::widget::code_editor::TokenKind;
-use ui::widget::markdown_input;
+use tilo_ui_input_widgets::markdown_input;
 use ui::widget::marks::{self, Mark, MarkSegment, MarkSpan, PageId};
 
 /// A stored run size is in points, the unit every document codec writes; the
@@ -70,7 +70,7 @@ pub enum LineSignal {
         caret: usize,
     },
     /// User typed `[[`; parent opens a
-    /// [`LinkPopover`](ui::widget::link_popover::LinkPopover) anchored at `open_at`.
+    /// [`LinkPopover`](tilo_ui::widget::LinkPopover) anchored at `open_at`.
     LinkOpen {
         open_at: usize,
     },

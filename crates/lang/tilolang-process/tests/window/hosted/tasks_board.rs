@@ -776,7 +776,7 @@ fn wakes_after(
         i64::try_from(at.duration_since(ui::time::UNIX_EPOCH).unwrap().as_secs()).unwrap()
     };
     let midnight = secs(midnight);
-    let at = ui::widget::next_change(secs(made), secs(now))
+    let at = ui::inputs::next_change(secs(made), secs(now))
         .map_or(midnight, |change| change.min(midnight));
     ui::time::Duration::from_secs(u64::try_from(at.checked_sub(secs(now)).unwrap()).unwrap())
 }

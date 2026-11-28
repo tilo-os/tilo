@@ -3,10 +3,12 @@
 
 use tilo_ui_app::component_testing::fired;
 use tilo_ui_app::headless::Driver;
-use tilo_ui_app::widget::find_controls::{FindControls, FindControlsProps};
+use tilo_ui_choosers::find_controls;
+
 use tilo_ui_base::Intents;
 use tilo_ui_base::component::{Described, Event, Fired, Intent, Value};
 use tilo_ui_base::theme::Theme;
+use tilo_ui_choosers::{FindControls, FindControlsProps};
 
 /// The controls over a window's find, on a window of `width`: what the person sees and what
 /// each act asks the app for.

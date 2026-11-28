@@ -13,7 +13,6 @@ use tilo_ui_app::kurbo::*;
 use tilo_ui_app::retained_present::*;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::*;
-use tilo_ui_app::widget::internals::page_slide::*;
 use tilo_ui_app::widget::*;
 use tilo_ui_base::a11y::*;
 use tilo_ui_base::component::*;
@@ -27,6 +26,7 @@ use tilo_ui_base::text_selection::*;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::*;
 use tilo_ui_base::widget::*;
+use tilo_ui_window_widgets::page_slide::*;
 use winit::event::*;
 use winit::keyboard::*;
 
@@ -34,6 +34,7 @@ use tilo_ui_app::state::State;
 use tilo_ui_app::time::testing::with_monotonic_time;
 use tilo_ui_app::widget::{Column, Text};
 use tilo_ui_base::component::Described;
+use tilo_ui_window_widgets::{PageSlide, PageSlideProps};
 
 fn rooted(column: Column) -> Driver {
     let mut d = Driver::for_root(State::new(), column, (640, 400), Theme::dark());

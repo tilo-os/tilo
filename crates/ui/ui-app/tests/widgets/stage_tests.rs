@@ -13,7 +13,6 @@ use tilo_ui_app::kurbo::*;
 use tilo_ui_app::retained_present::*;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::*;
-use tilo_ui_app::widget::internals::stage::*;
 use tilo_ui_app::widget::*;
 use tilo_ui_base::a11y::*;
 use tilo_ui_base::component::*;
@@ -27,11 +26,13 @@ use tilo_ui_base::text_selection::*;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::*;
 use tilo_ui_base::widget::*;
+use tilo_ui_window_widgets::stage::*;
 use winit::event::*;
 use winit::keyboard::*;
 
 use tilo_ui_base::synthetic_input;
 use tilo_ui_base::{component::Described, component::Event, component::Intent};
+use tilo_ui_window_widgets::{Stage, StagePinProps, StageProps};
 
 /// A page of the size a slide has, standing in the stage as the editor's does.
 fn stage() -> Stage {

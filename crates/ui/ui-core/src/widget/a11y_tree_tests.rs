@@ -106,49 +106,6 @@ tilo_test_env::scenario! {
             assert!(chosen.supports_action(AkAction::Click));
         }
 
-        fn tab_bar_exposes_each_tab_with_selected_state() {
-            use super::tabs::{TabBar, TabDescriptor};
-            let mut bar = TabBar::new(
-                "grp",
-                vec![
-                    TabDescriptor::new(1, "Overview"),
-                    TabDescriptor::new(2, "Details"),
-                    TabDescriptor::new(3, "History"),
-                ],
-                2, // "Details" active
-            );
-            let nodes = access_nodes(&mut bar);
-
-            let lists = of_role(&nodes, AkRole::TabList);
-            assert_eq!(lists.len(), 1, "one tab list");
-            assert_eq!(
-                lists[0].value(),
-                Some("Details"),
-                "value is the active tab title"
-            );
-
-            let tabs = of_role(&nodes, AkRole::Tab);
-            assert_eq!(tabs.len(), 3, "one Tab per descriptor");
-            let details = by_label(&nodes, AkRole::Tab, "Details");
-            let overview = by_label(&nodes, AkRole::Tab, "Overview");
-            assert_eq!(details.is_selected(), Some(true), "active tab is selected");
-            assert_eq!(
-                overview.is_selected(),
-                Some(false),
-                "inactive tab is not selected"
-            );
-            assert_eq!(details.position_in_set(), Some(2));
-            assert_eq!(details.size_of_set(), Some(3));
-            assert!(
-                details.supports_action(AkAction::Click),
-                "tabs are activatable"
-            );
-            assert!(
-                !details.supports_action(AkAction::ScrollIntoView),
-                "an unpositioned drawn control does not advertise virtual-row scrolling"
-            );
-        }
-
         fn toggle_group_exposes_each_segment_with_checked_state() {
             use super::toggle_group::{Segment, ToggleGroup};
             let mut g = ToggleGroup::new(
@@ -185,7 +142,6 @@ tilo_test_env::scenario! {
         }
 
         color_swatch_picker_exposes_a_selectable_list();
-        tab_bar_exposes_each_tab_with_selected_state();
         toggle_group_exposes_each_segment_with_checked_state();
     }
 

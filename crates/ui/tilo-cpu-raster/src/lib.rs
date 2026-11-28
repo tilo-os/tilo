@@ -600,6 +600,10 @@ impl CpuRasterizer {
 
     /// Decode `encoding` for [`Self::render_prepared`], keeping the scene
     /// decoded before it for [`Self::changed_regions`].
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the rasterizer times its own work"
+    )]
     pub fn prepare(&mut self, encoding: &Encoding) -> Stats {
         let mut stats = Stats::default();
         let start = Instant::now();
@@ -655,6 +659,10 @@ impl CpuRasterizer {
     /// The scene is walked once, listing each draw for the regions it can
     /// paint; every region then draws only its own draws, so a frame costs
     /// what it changed rather than its regions times its draws.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the rasterizer times its own work"
+    )]
     pub fn render_prepared(
         &mut self,
         target: &mut Target<'_>,
@@ -681,6 +689,10 @@ impl CpuRasterizer {
         stats
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the rasterizer times its own work"
+    )]
     fn render_region(
         &mut self,
         target: &mut Target<'_>,

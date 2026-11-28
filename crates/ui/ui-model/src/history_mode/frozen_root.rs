@@ -93,7 +93,7 @@ impl HistoryPreview for FrozenRootPreview {
         // measured, so one pass alone draws the text wider than the live
         // note and its first paragraph under the "Created" line.
         if self.window_search {
-            tilo_ui::widget::window_header::offer_window_search(self.root.as_mut(), true);
+            tilo_ui_chrome::widget::window_header::offer_window_search(self.root.as_mut(), true);
         }
         let mut laid_out = Ok(());
         for _ in 0..tilo_ui_base::widget::SETTLE_FRAMES {

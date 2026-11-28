@@ -5086,6 +5086,7 @@ dependencies = [
  "tilo-tts",
  "tilo-ui-app",
  "tilo-ui-base",
+ "tilo-ui-choosers",
  "tilo-ui-kms",
  "tilo-ui-secret",
  "tilo-vello",
@@ -6478,6 +6479,8 @@ dependencies = [
  "tilo-test-http",
  "tilo-ui-app",
  "tilo-ui-base",
+ "tilo-ui-choosers",
+ "tilo-ui-input-widgets",
  "tilo-unlock-protocol",
  "tilo-user-identity",
  "tilo-vello",
@@ -15400,19 +15403,25 @@ dependencies = [
  "tilo-settings-model",
  "tilo-test-env",
  "tilo-ui-app",
+ "tilo-ui-assistant",
  "tilo-ui-base",
  "tilo-ui-capture",
  "tilo-ui-charts",
+ "tilo-ui-choosers",
  "tilo-ui-conversation",
+ "tilo-ui-drawing",
  "tilo-ui-file-picker",
+ "tilo-ui-input-widgets",
  "tilo-ui-keypad",
  "tilo-ui-map",
+ "tilo-ui-media-widgets",
  "tilo-ui-nav",
  "tilo-ui-search",
  "tilo-ui-secret",
  "tilo-ui-timeline",
  "tilo-ui-video",
  "tilo-ui-webview",
+ "tilo-ui-window-widgets",
  "tilo-workspace-agent",
  "tilo-workspace-emoji",
  "tracing",
@@ -15821,15 +15830,21 @@ dependencies = [
  "tilo-resource",
  "tilo-rich-edit",
  "tilo-ui-app",
+ "tilo-ui-assistant",
  "tilo-ui-base",
  "tilo-ui-capture",
  "tilo-ui-charts",
+ "tilo-ui-choosers",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
  "tilo-ui-conversation",
+ "tilo-ui-drawing",
  "tilo-ui-file-picker",
  "tilo-ui-graph",
+ "tilo-ui-input-widgets",
  "tilo-ui-keypad",
  "tilo-ui-map",
+ "tilo-ui-media-widgets",
  "tilo-ui-model",
  "tilo-ui-nav",
  "tilo-ui-search",
@@ -15837,6 +15852,7 @@ dependencies = [
  "tilo-ui-timeline",
  "tilo-ui-video",
  "tilo-ui-webview",
+ "tilo-ui-window-widgets",
  "tilo-webview",
  "tracing",
  "workspace-hack",
@@ -17369,6 +17385,7 @@ dependencies = [
  "tilo-failure",
  "tilo-session-core",
  "tilo-ui",
+ "tilo-ui-chrome",
  "tilo-ui-model",
  "workspace-hack",
 ]
@@ -19366,6 +19383,7 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui",
  "tilo-ui-base",
+ "tilo-ui-choosers",
  "tilo-ui-file-picker",
  "tilo-user-identity",
  "tilo-vello",
@@ -20260,11 +20278,14 @@ dependencies = [
  "tilo-ui",
  "tilo-ui-app",
  "tilo-ui-base",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
  "tilo-ui-graph",
+ "tilo-ui-input-widgets",
  "tilo-ui-math",
  "tilo-ui-model",
  "tilo-ui-render",
+ "tilo-ui-window-widgets",
  "tilo-vello",
  "tilo-vello-encoding",
  "tilo-winit",
@@ -21097,8 +21118,11 @@ dependencies = [
  "tilo-tray",
  "tilo-ui-app",
  "tilo-ui-base",
+ "tilo-ui-choosers",
+ "tilo-ui-drawing",
  "tilo-ui-render",
  "tilo-ui-webview",
+ "tilo-ui-window-widgets",
  "tilo-user-identity",
  "tilo-vello",
  "tilo-wallpapers",
@@ -22063,14 +22087,20 @@ dependencies = [
  "tilo-tts",
  "tilo-ui",
  "tilo-ui-app",
+ "tilo-ui-assistant",
  "tilo-ui-base",
  "tilo-ui-capture",
  "tilo-ui-charts",
+ "tilo-ui-choosers",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
  "tilo-ui-conversation",
+ "tilo-ui-drawing",
  "tilo-ui-file-picker",
+ "tilo-ui-input-widgets",
  "tilo-ui-keypad",
  "tilo-ui-map",
+ "tilo-ui-media-widgets",
  "tilo-ui-model",
  "tilo-ui-nav",
  "tilo-ui-render",
@@ -22079,6 +22109,7 @@ dependencies = [
  "tilo-ui-timeline",
  "tilo-ui-video",
  "tilo-ui-webview",
+ "tilo-ui-window-widgets",
  "tilo-vello",
  "tilo-vello-encoding",
  "tilo-wasm-aot",
@@ -22093,6 +22124,22 @@ dependencies = [
  "windows 0.62.2",
  "workspace-hack",
  "zeroize",
+]
+
+[[package]]
+name = "tilo-ui-assistant"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tilo-actions",
+ "tilo-automerge-fork",
+ "tilo-component-scan",
+ "tilo-taffy",
+ "tilo-test-env",
+ "tilo-ui",
+ "tilo-ui-base",
+ "tilo-ui-controls",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -22237,6 +22284,7 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui",
  "tilo-ui-base",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
  "tilo-vello",
  "tilo-winit",
@@ -22254,9 +22302,67 @@ dependencies = [
  "tilo-ui",
  "tilo-ui-base",
  "tilo-ui-controls",
+ "tilo-ui-drawing",
  "tilo-ui-graph",
  "tilo-vello",
  "tilo-winit",
+ "workspace-hack",
+]
+
+[[package]]
+name = "tilo-ui-choosers"
+version = "0.1.0"
+dependencies = [
+ "tilo-automerge-fork",
+ "tilo-component-scan",
+ "tilo-taffy",
+ "tilo-test-env",
+ "tilo-ui",
+ "tilo-ui-base",
+ "tilo-ui-controls",
+ "tilo-vello",
+ "tilo-winit",
+ "workspace-hack",
+]
+
+[[package]]
+name = "tilo-ui-chrome"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "jiff 0.2.37",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tilo-actions",
+ "tilo-automerge-fork",
+ "tilo-collaboration",
+ "tilo-component-scan",
+ "tilo-desktop-model",
+ "tilo-lock",
+ "tilo-member-types",
+ "tilo-paint-stream",
+ "tilo-presentation",
+ "tilo-process-services",
+ "tilo-reference",
+ "tilo-resource",
+ "tilo-rt",
+ "tilo-runtime-portal",
+ "tilo-settings-model",
+ "tilo-taffy",
+ "tilo-test-env",
+ "tilo-theme-sdk",
+ "tilo-ui",
+ "tilo-ui-base",
+ "tilo-ui-chrome",
+ "tilo-ui-controls",
+ "tilo-ui-paint",
+ "tilo-vello",
+ "tilo-winit",
+ "tracing",
+ "uuid",
+ "wat",
  "workspace-hack",
 ]
 
@@ -22322,6 +22428,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tilo-ui-drawing"
+version = "0.1.0"
+dependencies = [
+ "tilo-component-scan",
+ "tilo-taffy",
+ "tilo-test-env",
+ "tilo-ui",
+ "tilo-ui-base",
+ "tilo-ui-controls",
+ "tilo-ui-graph",
+ "tilo-vello",
+ "tilo-winit",
+ "workspace-hack",
+]
+
+[[package]]
 name = "tilo-ui-file-picker"
 version = "0.1.0"
 dependencies = [
@@ -22336,6 +22458,7 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui",
  "tilo-ui-base",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
  "tilo-vello",
  "tilo-winit",
@@ -22351,6 +22474,29 @@ dependencies = [
  "thiserror 2.0.21",
  "tilo-action-policy",
  "tilo-member-types",
+ "workspace-hack",
+]
+
+[[package]]
+name = "tilo-ui-input-widgets"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.37",
+ "serde_json",
+ "tilo-actions",
+ "tilo-automerge-fork",
+ "tilo-component-scan",
+ "tilo-lock",
+ "tilo-sort",
+ "tilo-taffy",
+ "tilo-test-env",
+ "tilo-ui",
+ "tilo-ui-base",
+ "tilo-ui-controls",
+ "tilo-ui-graph",
+ "tilo-vello",
+ "tilo-winit",
+ "tracing",
  "workspace-hack",
 ]
 
@@ -22409,6 +22555,7 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui",
  "tilo-ui-base",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
  "tilo-vello",
  "tilo-winit",
@@ -22422,6 +22569,27 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui-base",
  "tilo-vello",
+ "workspace-hack",
+]
+
+[[package]]
+name = "tilo-ui-media-widgets"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "fluent",
+ "tilo-actions",
+ "tilo-component-scan",
+ "tilo-media",
+ "tilo-taffy",
+ "tilo-test-env",
+ "tilo-ui",
+ "tilo-ui-base",
+ "tilo-ui-controls",
+ "tilo-ui-drawing",
+ "tilo-vello",
+ "tilo-vello-encoding",
+ "tilo-winit",
  "workspace-hack",
 ]
 
@@ -22470,6 +22638,7 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui",
  "tilo-ui-base",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
  "tilo-ui-graph",
  "tilo-ui-model",
@@ -22500,6 +22669,7 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui",
  "tilo-ui-base",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
  "tilo-vello",
  "tilo-winit",
@@ -22598,7 +22768,9 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui",
  "tilo-ui-base",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
+ "tilo-ui-drawing",
  "tilo-vello",
  "tilo-winit",
  "workspace-hack",
@@ -22639,6 +22811,28 @@ dependencies = [
  "tilo-ui-base",
  "tilo-vello",
  "tilo-webview",
+ "tracing",
+ "workspace-hack",
+]
+
+[[package]]
+name = "tilo-ui-window-widgets"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tilo-actions",
+ "tilo-automerge-fork",
+ "tilo-collaboration",
+ "tilo-component-scan",
+ "tilo-presentation",
+ "tilo-taffy",
+ "tilo-test-env",
+ "tilo-ui",
+ "tilo-ui-base",
+ "tilo-ui-controls",
+ "tilo-ui-render",
+ "tilo-vello",
+ "tilo-winit",
  "tracing",
  "workspace-hack",
 ]
@@ -23837,6 +24031,7 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui-app",
  "tilo-ui-base",
+ "tilo-ui-window-widgets",
  "tilo-wire-frame",
  "tilo-workspace-emoji",
  "tilo-workspace-search",
@@ -23882,6 +24077,7 @@ dependencies = [
  "tilo-ui-app",
  "tilo-ui-base",
  "tilo-ui-nav",
+ "tilo-ui-window-widgets",
  "tilolang-runtime",
  "tilolang-tilo",
  "workspace-hack",
@@ -25018,7 +25214,9 @@ dependencies = [
  "tilo-ui",
  "tilo-ui-app",
  "tilo-ui-base",
+ "tilo-ui-chrome",
  "tilo-ui-controls",
+ "tilo-ui-input-widgets",
  "tilo-ui-model",
  "tilo-vello",
  "tilo-winit",
