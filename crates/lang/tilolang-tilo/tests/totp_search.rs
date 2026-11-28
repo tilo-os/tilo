@@ -289,7 +289,7 @@ fn chosen_account(entries: Vec<IndexEntry>, root: &ResourceRef, github: &Resourc
     assert_eq!(chosen.address.action, "open");
     let anchor = chosen
         .arguments
-        .get(OPEN_ANCHOR)
+        .get(OPEN_ANCHOR.name.as_ref())
         .and_then(serde_json::Value::as_str)
         .unwrap_or_else(|| panic!("the hit names the account: {chosen:?}"))
         .to_owned();

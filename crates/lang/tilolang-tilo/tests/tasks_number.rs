@@ -116,7 +116,7 @@ fn the_task(needle: &str, ada: &Replica, twelfth: &Value) {
     assert_eq!(chosen.address.action, "open");
     let anchor = chosen
         .arguments
-        .get(OPEN_ANCHOR)
+        .get(OPEN_ANCHOR.name.as_ref())
         .and_then(serde_json::Value::as_str)
         .unwrap_or_else(|| panic!("the hit names the task: {chosen:?}"));
     let Value::Ref(wanted) = twelfth else {

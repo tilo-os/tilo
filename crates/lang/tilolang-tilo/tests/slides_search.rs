@@ -266,7 +266,7 @@ fn anchor_of(hit: &tilo_desktop_search::Hit) -> String {
     };
     assert_eq!(open.address.action, "open");
     open.arguments
-        .get(OPEN_ANCHOR)
+        .get(OPEN_ANCHOR.name.as_ref())
         .and_then(serde_json::Value::as_str)
         .expect("the row names what it opens")
         .to_owned()

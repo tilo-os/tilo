@@ -16,6 +16,7 @@
 //! found through [`crate::providers::Published`], and left out here
 //! ([`Settings::changing_in_place`]).
 
+use fleet_catalogue::parameters::settings::{open_pane, show_setting};
 use settings_store::index;
 use tilo_ui_base::text_match::FieldWeight;
 use ui::search::system::{ResourceKind, provider_score};
@@ -30,13 +31,11 @@ const SETTINGS_RESOURCE: &str = "tl:so.tilo.settings";
 const PAGE_ANCHOR: &str = "settings.section:";
 /// The anchor of one setting, by its id.
 const SETTING_ANCHOR: &str = "settings.setting:";
-/// Settings' action that shows a page, and the parameter naming its slug.
+/// Settings' action that shows a page; [`open_pane`] is the parameter its declaration names the
+/// slug by.
 const OPEN_PANE_ACTION: &str = "open_pane";
-const PAGE_ARGUMENT: &str = "page";
-/// The action Settings publishes to show a setting, and the parameter naming
-/// it.
+/// Settings' action that shows a setting; [`show_setting`] is the parameter naming it.
 const SHOW_SETTING_ACTION: &str = "show_setting";
-const SETTING_ARGUMENT: &str = "setting";
 
 /// Settings the desktop offers as quick actions under the same name
 /// ("Wi-Fi", "Volume"): typing the name does the thing there, so a row
@@ -261,12 +260,14 @@ impl Settings {
 /// The action of Settings that shows `anchor`, run in `workspace`: a page is a
 /// row of Settings' own (`settings.section:<slug>`), which its `open_pane`
 /// shows, told the slug, and a setting is shown by Settings' `show_setting`,
-/// told which setting it is. An anchor neither names opens Settings at it.
+/// told which setting it is. An anchor neither names opens Settings at it. Each
+/// argument is named by the parameter Settings' committed surface declares, not
+/// by a name typed here.
 #[must_use]
 pub fn opening(workspace: &str, anchor: &str) -> InvokeTarget {
     if let Some(slug) = anchor.strip_prefix(PAGE_ANCHOR) {
         return InvokeTarget::action(SETTINGS_APP, workspace, SETTINGS_RESOURCE, OPEN_PANE_ACTION)
-            .with_argument(PAGE_ARGUMENT, slug);
+            .with_argument(&open_pane::PAGE, slug);
     }
     if let Some(setting) = anchor.strip_prefix(SETTING_ANCHOR) {
         return InvokeTarget::action(
@@ -275,7 +276,7 @@ pub fn opening(workspace: &str, anchor: &str) -> InvokeTarget {
             SETTINGS_RESOURCE,
             SHOW_SETTING_ACTION,
         )
-        .with_argument(SETTING_ARGUMENT, setting);
+        .with_argument(&show_setting::SETTING, setting);
     }
     InvokeTarget::open(SETTINGS_APP, workspace, SETTINGS_RESOURCE, anchor)
 }
@@ -395,7 +396,7 @@ mod tests {
                     (
                         SETTINGS_RESOURCE.to_owned(),
                         OPEN_PANE_ACTION.to_owned(),
-                        Some((PAGE_ARGUMENT.to_owned(), "network".to_owned()))
+                        Some((open_pane::PAGE.name.to_string(), "network".to_owned()))
                     ),
                     "the page's own row shows it, told which page"
                 );
@@ -419,7 +420,7 @@ mod tests {
                     SETTINGS_RESOURCE.to_owned(),
                     SHOW_SETTING_ACTION.to_owned(),
                     Some((
-                        SETTING_ARGUMENT.to_owned(),
+                        show_setting::SETTING.name.to_string(),
                         "keyboard.layout".to_owned()
                     ))
                 )

@@ -226,7 +226,7 @@ fn a_paragraph_search_finds_opens_its_note_at_that_paragraph() {
     assert_eq!(open.address.action, "open");
     let anchor = open
         .arguments
-        .get(OPEN_ANCHOR)
+        .get(OPEN_ANCHOR.name.as_ref())
         .and_then(serde_json::Value::as_str)
         .expect("the row names what it opens")
         .to_owned();

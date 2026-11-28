@@ -391,7 +391,7 @@ mod tests {
                 tilo_actions::ActionAddress::new(conversations.as_str(), crate::model::OPEN_ACTION)
             );
             assert_eq!(
-                invoke.arguments[crate::model::OPEN_ANCHOR],
+                invoke.arguments[crate::model::OPEN_ANCHOR.name.as_ref()],
                 format!("{conversations}/c_voice")
             );
             assert_eq!(call.outcome.as_deref(), Some("Open"));

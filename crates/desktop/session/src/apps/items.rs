@@ -143,7 +143,7 @@ impl Apps {
         }
         let (_, app) = application_provider(&target.provider)?;
         let anchor = arguments
-            .get(tilo_desktop_search::OPEN_ANCHOR)
+            .get(tilo_desktop_search::OPEN_ANCHOR.name.as_ref())
             .and_then(serde_json::Value::as_str)
             .unwrap_or(target.address.resource.as_str());
         let named = item_of(app, anchor);

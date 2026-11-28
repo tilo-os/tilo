@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use tilo_app_launch::Launch;
 use tilo_app_launch::routing;
+use tilo_desktop_search::parameters::file_explorer::show::PATH as SHOW_ARGUMENT;
 use tilo_desktop_search::providers::host_apps::HostAppKind;
 use tilo_resource::Effect as _;
 use tilo_session_core::desktop::state::DesktopHandle;
@@ -227,10 +228,8 @@ fn source_of(app: &str, lists: &AppLists) -> Option<AppKind> {
 
 /// The file manager's own record, where it publishes the verb that shows a path.
 const FILES_RESOURCE: &str = "tl:so.tilo.file-explorer";
-/// The file manager's verb that shows a path in it.
+/// The file manager's verb that shows a path in it, its declared parameter naming the path.
 const SHOW_ACTION: &str = "show";
-/// The name that verb takes the path by.
-const SHOW_ARGUMENT: &str = "path";
 
 /// Shows `path` in the file manager: the folder that holds it, with the file itself chosen. What an
 /// app that saved a file offers a press later, and what a link to one opens. The app opens when no
@@ -244,7 +243,7 @@ pub(crate) fn show_in_files(shared: &crate::Shared, path: &str) {
             FILES_RESOURCE,
             SHOW_ACTION,
         )
-        .with_argument(SHOW_ARGUMENT, path),
+        .with_argument(&SHOW_ARGUMENT, path),
     ));
     let shown = shared.search.perform(&workspace, target, &mut |own| {
         shared

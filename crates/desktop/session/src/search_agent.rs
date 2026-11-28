@@ -77,9 +77,9 @@ impl Source for AskAgent {
                     send_to::RESOURCE,
                     send_to::SEND,
                 )
-                .with_argument("to", serde_json::json!([self.to]))
-                .with_argument("text", typed)
-                .with_argument("workspace", self.workspace.as_str()),
+                .with_argument(&send_to::TO, serde_json::json!([self.to]))
+                .with_argument(&send_to::TEXT, typed)
+                .with_argument(&send_to::WORKSPACE, self.workspace.as_str()),
             )),
         }]
     }

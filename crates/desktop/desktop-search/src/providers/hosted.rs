@@ -270,7 +270,7 @@ mod tests {
             matches!(&rows[..], [row] if matches!(&row.target, Target::Invoke(invoke)
                 if invoke.app == "so.tilo.tasks"
                     && invoke.address.action == crate::model::OPEN_ACTION
-                    && invoke.arguments.get(crate::model::OPEN_ANCHOR)
+                    && invoke.arguments.get(crate::model::OPEN_ANCHOR.name.as_ref())
                         == Some(&serde_json::Value::from("notebook/pages/Renew the Acme contract")))),
             "the issue opens in Tasks: {rows:?}"
         );

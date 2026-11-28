@@ -21,6 +21,8 @@ path = "src/lib.rs"
 
 [dependencies]
 tilo-app-id.workspace = true
+# The parameter handle a caller passes an argument with, named by the app's committed surface.
+tilo-actions = { version = "0.1.0", path = "../actions" }
 
 # `build.rs` reads each app's committed `fleet.json`: JSON in, Rust out, no app compiled.
 [build-dependencies]

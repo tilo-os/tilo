@@ -258,7 +258,7 @@ fn a_hit_on_a_page_opens_its_book_turned_to_the_page() {
     assert_eq!(
         chosen
             .arguments
-            .get(OPEN_ANCHOR)
+            .get(OPEN_ANCHOR.name.as_ref())
             .and_then(|anchor| anchor.as_str()),
         Some(page.as_str()),
         "told the page"

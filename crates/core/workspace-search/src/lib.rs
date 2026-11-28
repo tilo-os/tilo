@@ -28,9 +28,6 @@ const MAX_HITS: usize = 256;
 /// How many people, agents and conversations a search asked for them lists: the most recent.
 const MAX_LISTED: usize = 500;
 
-/// The argument an `open` is told the item it shows by.
-const OPEN_ANCHOR: &str = "anchor";
-
 /// Separates the parts of a result's key: an entry's own key may hold anything, so it comes last.
 const KEY_SEPARATOR: char = '\u{1f}';
 
@@ -621,7 +618,10 @@ fn opening(
 ) {
     let anchored = || {
         let mut arguments = serde_json::Map::new();
-        arguments.insert(OPEN_ANCHOR.to_owned(), entry.resource.clone().into());
+        arguments.insert(
+            collab_types::app_actions::OPEN_ANCHOR.name.to_string(),
+            entry.resource.clone().into(),
+        );
         arguments
     };
     match &entry.action {

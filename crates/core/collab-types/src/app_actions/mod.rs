@@ -135,6 +135,15 @@ pub const OUTLINE_ANCHOR: &str = "anchor";
 /// The `outline` parameter asking for the view as a picture.
 pub const OUTLINE_PICTURE: &str = "picture";
 
+/// The framework's `open` parameter naming the item it shows, as [`AppOpen::Open`] declares it:
+/// the handle a caller passes the anchor with, so the parameter and the argument cannot drift
+/// apart.
+pub static OPEN_ANCHOR: tilo_actions::ActionParam = tilo_actions::ActionParam::required(
+    "anchor",
+    tilo_actions::ParamType::Text,
+    "Item to open: the anchor of a search hit",
+);
+
 /// The key of an [`AppOutline::Outline`] answer saying why it has no picture where one was
 /// asked for.
 pub const OUTLINE_PICTURE_UNAVAILABLE: &str = "picture_unavailable";
@@ -552,6 +561,32 @@ mod tests {
             AppOutline::OUTLINE.params(),
             [OUTLINE_ANCHOR, OUTLINE_PICTURE, "scale"],
             "the render operation names the same anchor"
+        );
+    }
+
+    /// The handle a caller passes the framework `open`'s anchor with is the parameter the
+    /// declaration takes: a renamed or retyped parameter cannot leave a caller naming the old one.
+    #[test]
+    fn the_open_anchor_is_the_parameter_the_open_declares() {
+        assert_eq!(AppOpen::OPEN.params(), [OPEN_ANCHOR.name.as_ref()]);
+        let declared = open_spec()
+            .params()
+            .first()
+            .expect("the declaration takes the anchor")
+            .clone();
+        assert_eq!(
+            (
+                declared.name,
+                declared.ty,
+                declared.required,
+                declared.description
+            ),
+            (
+                OPEN_ANCHOR.name.clone(),
+                OPEN_ANCHOR.ty,
+                OPEN_ANCHOR.required,
+                OPEN_ANCHOR.description.clone()
+            )
         );
     }
 

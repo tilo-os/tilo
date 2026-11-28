@@ -7,6 +7,7 @@
 //! no file every app shares is written from all of them. A change to one app's entry rebuilds this
 //! crate; a change to anything else does not.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::error::Error;
 use std::fs;
@@ -75,6 +76,40 @@ struct Entry {
 struct App {
     entry: Entry,
     surface: String,
+}
+
+/// An app's compiled surface (`surface.json`), as far as its actions' parameters are read here.
+#[derive(Deserialize)]
+struct Surface {
+    #[serde(default)]
+    resources: Vec<SurfaceResource>,
+}
+
+/// One kind of record an app declares, and the verbs it publishes on it.
+#[derive(Deserialize)]
+struct SurfaceResource {
+    kind: String,
+    #[serde(default)]
+    verbs: Vec<SurfaceVerb>,
+}
+
+/// One action an app publishes, by the name an address uses.
+#[derive(Deserialize)]
+struct SurfaceVerb {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    params: Vec<SurfaceParam>,
+}
+
+/// One value a verb takes, as its declaration names it.
+#[derive(Clone, Deserialize)]
+struct SurfaceParam {
+    name: String,
+    #[serde(default)]
+    required: bool,
+    #[serde(default, rename = "type")]
+    ty: serde_json::Value,
 }
 
 /// A service whose actions a workspace answers, as the fleet names it: its id, the
@@ -211,6 +246,7 @@ fn render(apps: &[App], services: &[(&str, &str, String)]) -> String {
     let listed: Vec<&App> = apps.iter().filter(|app| app.entry.listed).collect();
     out.push_str(&surfaces(apps, services));
     out.push_str(&surface_names(apps, services));
+    out.push_str(&parameters(apps));
     out.push_str("pub(super) const APPS: &[FleetApp] = &[\n");
     for app in &listed {
         out.push_str(&app_module(app));
@@ -270,6 +306,156 @@ fn surface_names(apps: &[App], services: &[(&str, &str, String)]) -> String {
         );
     }
     out.push_str("];\n\n");
+    out
+}
+
+/// Each parameter an app's actions declare, as the app's committed surface names it: the handle a
+/// caller passes an argument with. A parameter renamed in the app's declaration is gone from here,
+/// so the call site stops compiling instead of the argument going nowhere.
+fn parameters(apps: &[App]) -> String {
+    let mut out = String::from(
+        "/// The parameters each app's actions declare, as its committed surface names them: the\n\
+         /// handle a caller passes an argument with, so a renamed parameter fails where it is\n\
+         /// passed rather than the argument going nowhere. Not edited by hand.\n\
+         pub mod parameters {\n",
+    );
+    for app in apps.iter().filter(|app| !app.surface.is_empty()) {
+        let Ok(surface) = serde_json::from_str::<Surface>(&app.surface) else {
+            continue;
+        };
+        let module = ident(app.entry.id.rsplit('.').next().unwrap_or(&app.entry.id));
+        let mut verbs: BTreeMap<String, Vec<(String, Vec<SurfaceParam>)>> = BTreeMap::new();
+        for resource in &surface.resources {
+            for verb in &resource.verbs {
+                if verb.name.is_empty() || verb.name.starts_with('$') {
+                    continue;
+                }
+                verbs
+                    .entry(verb.name.clone())
+                    .or_default()
+                    .push((resource.kind.clone(), verb.params.clone()));
+            }
+        }
+        let mut app_out = String::new();
+        for (verb, declarations) in &verbs {
+            let signatures: BTreeSet<Vec<(&str, bool, &str)>> = declarations
+                .iter()
+                .map(|(_, params)| {
+                    params
+                        .iter()
+                        .map(|param| (param.name.as_str(), param.required, param_type(&param.ty)))
+                        .collect()
+                })
+                .collect();
+            if signatures.len() <= 1 {
+                let params = declarations.first().map_or(&[][..], |(_, params)| params);
+                app_out.push_str(&parameter_module(&ident(verb), params));
+            } else {
+                // A verb one app publishes on several kinds with different parameters takes them
+                // by the kind's own module, so neither kind's names stand for the other.
+                line(
+                    &mut app_out,
+                    &format!("    /// The `{verb}` of each kind that declares it."),
+                );
+                for (kind, params) in declarations {
+                    let kind = ident(kind.rsplit('.').next().unwrap_or(kind));
+                    line(&mut app_out, &format!("    pub mod {kind} {{"));
+                    app_out.push_str(&parameter_module(&ident(verb), params));
+                    line(&mut app_out, "    }");
+                }
+            }
+        }
+        if app_out.is_empty() {
+            continue;
+        }
+        line(&mut out, &format!("/// {}'s actions.", app.entry.name));
+        line(
+            &mut out,
+            "#[allow(\n    clippy::module_inception,\n    reason = \"a verb declared per kind takes the kind's module, and a kind may share the app's \
+             name\"\n)]",
+        );
+        line(&mut out, &format!("pub mod {module} {{"));
+        out.push_str(&app_out);
+        line(&mut out, "}");
+    }
+    out.push_str("}\n\n");
+    out
+}
+
+/// The module `name` holding one verb's parameters.
+fn parameter_module(name: &str, params: &[SurfaceParam]) -> String {
+    let mut out = String::new();
+    if params.is_empty() {
+        return out;
+    }
+    line(&mut out, &format!("    pub mod {name} {{"));
+    line(
+        &mut out,
+        "        use tilo_actions::{ActionParam, ParamType};",
+    );
+    for param in params {
+        let const_name = ident(&param.name).to_ascii_uppercase();
+        let constructor = if param.required {
+            "required"
+        } else {
+            "optional"
+        };
+        line(
+            &mut out,
+            &format!("        /// `{}`, as the action declares it.", param.name),
+        );
+        line(
+            &mut out,
+            &format!(
+                "        pub static {const_name}: ActionParam = \
+                 ActionParam::{constructor}({}, {}, \"\");",
+                quoted(&param.name),
+                param_type(&param.ty),
+            ),
+        );
+    }
+    line(&mut out, "    }");
+    out
+}
+
+/// The [`ParamType`] a declared type names, as the surface writes it.
+fn param_type(ty: &serde_json::Value) -> &'static str {
+    match ty {
+        serde_json::Value::Object(fields) => {
+            if let Some(inner) = fields.get("option") {
+                param_type(inner)
+            } else if fields.contains_key("resource") {
+                "ParamType::Resource"
+            } else if fields.contains_key("list") {
+                "ParamType::Array"
+            } else {
+                "ParamType::Object"
+            }
+        }
+        serde_json::Value::String(name) => match name.as_str() {
+            "bool" => "ParamType::Boolean",
+            "int" => "ParamType::Integer",
+            "float" => "ParamType::Number",
+            "json" | "map" | "union" => "ParamType::Object",
+            _ => "ParamType::Text",
+        },
+        _ => "ParamType::Text",
+    }
+}
+
+/// `text` as the Rust identifier it is spelled as: one module or constant name.
+fn ident(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_ascii_alphanumeric() || character == '_' {
+            out.push(character.to_ascii_lowercase());
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() || out.starts_with(|character: char| character.is_ascii_digit()) {
+        out.insert(0, '_');
+    }
     out
 }
 

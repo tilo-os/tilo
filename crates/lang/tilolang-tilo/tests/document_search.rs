@@ -183,7 +183,7 @@ fn a_search_inside_one_document_finds_its_lines_and_shows_the_one_chosen() {
     assert_eq!(open.address.action, "open");
     let anchor = open
         .arguments
-        .get(OPEN_ANCHOR)
+        .get(OPEN_ANCHOR.name.as_ref())
         .and_then(serde_json::Value::as_str)
         .expect("the row names what it opens")
         .to_owned();

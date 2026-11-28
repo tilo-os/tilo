@@ -474,8 +474,8 @@ impl Shared {
             action.resource,
             action.action,
         );
-        for (name, value) in action.arguments {
-            invoked = invoked.with_argument(&name, value);
+        for (param, value) in action.arguments {
+            invoked = invoked.with_argument(&param, value);
         }
         let target = tilo_desktop_search::Target::Invoke(Box::new(invoked));
         let carried = self.search.perform(&workspace, target, &mut |own| {

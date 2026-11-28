@@ -200,9 +200,10 @@ pub const WORKSPACE_COMMAND_PREFIX: &str = "desktop.workspace:";
 pub const ALL_APPS_COMMAND: &str = "desktop.all-apps";
 
 /// The action every framework app publishes to show the item at an anchor
-/// (`tilo_app::framework`'s `open`), and its parameter.
+/// (`tilo_app::framework`'s `open`).
 pub const OPEN_ACTION: &str = "open";
-pub const OPEN_ANCHOR: &str = "anchor";
+/// The declaration's handle for that `open`'s parameter naming the item it shows.
+pub use collab_types::app_actions::OPEN_ANCHOR;
 
 /// Where a source's rows stand in the empty palette when it does not say:
 /// after everything that answers where it belongs there
@@ -300,7 +301,7 @@ impl InvokeTarget {
         anchor: impl Into<String>,
     ) -> Self {
         Self::action(app, workspace, resource, OPEN_ACTION)
-            .with_argument(OPEN_ANCHOR, anchor.into())
+            .with_argument(&OPEN_ANCHOR, anchor.into())
     }
 
     /// The action `action` of resource `resource` that `app` publishes in
@@ -369,10 +370,17 @@ impl InvokeTarget {
         }
     }
 
-    /// With argument `name` set to `value`.
+    /// With argument `param`, which the action declares, set to `value`: the parameter names the
+    /// argument, so an action that renames or drops it cannot be handed one by a name nothing
+    /// reads ([`ActionParam`] comes from the app's committed surface or the action's own
+    /// declaration).
     #[must_use]
-    pub fn with_argument(mut self, name: &str, value: impl Into<serde_json::Value>) -> Self {
-        self.arguments.insert(name.to_owned(), value.into());
+    pub fn with_argument(
+        mut self,
+        param: &tilo_actions::ActionParam,
+        value: impl Into<serde_json::Value>,
+    ) -> Self {
+        self.arguments.insert(param.name.to_string(), value.into());
         self
     }
 }
@@ -567,7 +575,7 @@ fn anchor_of(action: &ActionTarget) -> Option<String> {
     action
         .preset
         .as_ref()
-        .filter(|(param, value)| param == OPEN_ANCHOR && !value.is_empty())
+        .filter(|(param, value)| param == OPEN_ANCHOR.name.as_ref() && !value.is_empty())
         .map(|(_, value)| value.clone())
 }
 
@@ -578,7 +586,7 @@ fn opened_anchor(invoke: &InvokeTarget) -> Option<String> {
     }
     invoke
         .arguments
-        .get(OPEN_ANCHOR)
+        .get(OPEN_ANCHOR.name.as_ref())
         .and_then(serde_json::Value::as_str)
         .filter(|anchor| !anchor.is_empty())
         .map(str::to_owned)

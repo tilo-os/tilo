@@ -11,6 +11,7 @@
 
 use crate::desktop::i18n::t;
 use crate::desktop::state::HostAction;
+use tilo_desktop_search::parameters::{chat, console};
 use tilo_ui_base::icons::Icon;
 
 /// The "Open an app" button in the shell's targets and the accessibility tree; a card is
@@ -24,8 +25,9 @@ pub struct LaunchpadAppAction {
     pub display_name: String,
     pub resource: String,
     pub action: String,
-    /// What the action is asked with, by parameter.
-    pub arguments: serde_json::Map<String, serde_json::Value>,
+    /// What the action is asked with: each value by the parameter the action declares, so a
+    /// renamed parameter cannot be passed a name it no longer takes.
+    pub arguments: Vec<(tilo_actions::ActionParam, serde_json::Value)>,
 }
 
 impl LaunchpadAppAction {
@@ -34,14 +36,15 @@ impl LaunchpadAppAction {
     /// each person.
     #[must_use]
     pub fn message_person(root: &str) -> Self {
-        let mut arguments = serde_json::Map::new();
-        arguments.insert("who".to_owned(), serde_json::json!({ "person": root }));
         Self {
             app_id: tilo_app_id::apps::CHAT.to_owned(),
             display_name: "Chat".to_owned(),
             resource: tilo_app_id::chat::CONVERSATIONS.to_owned(),
             action: tilo_app_id::chat::MESSAGE_PERSON.to_owned(),
-            arguments,
+            arguments: vec![(
+                chat::message_person::WHO.clone(),
+                serde_json::json!({ "person": root }),
+            )],
         }
     }
 
@@ -50,14 +53,15 @@ impl LaunchpadAppAction {
     /// call a person is in the same way.
     #[must_use]
     pub fn join_call(channel: &str) -> Self {
-        let mut arguments = serde_json::Map::new();
-        arguments.insert("channel".to_owned(), serde_json::json!(channel));
         Self {
             app_id: tilo_app_id::apps::CHAT.to_owned(),
             display_name: "Chat".to_owned(),
             resource: tilo_app_id::chat::CONVERSATIONS.to_owned(),
             action: tilo_app_id::chat::JOIN_VOICE_CHANNEL.to_owned(),
-            arguments,
+            arguments: vec![(
+                chat::join_voice_channel::CHANNEL.clone(),
+                serde_json::json!(channel),
+            )],
         }
     }
 
@@ -66,9 +70,9 @@ impl LaunchpadAppAction {
     /// and no other. The action makes the client's card and acts on it, one path for every way in.
     #[must_use]
     pub fn ask_agent(client: &str, ask: AgentAsk) -> Self {
-        let mut arguments = serde_json::Map::new();
-        if ask.takes_client() {
-            arguments.insert("client".to_owned(), serde_json::json!(client));
+        let mut arguments = Vec::new();
+        if let Some(param) = ask.client_parameter() {
+            arguments.push((param, serde_json::json!(client)));
         }
         Self {
             app_id: CONSOLE_APP.to_owned(),
@@ -88,7 +92,7 @@ impl LaunchpadAppAction {
             display_name: "Console".to_owned(),
             resource: CONSOLE_RESOURCE.to_owned(),
             action: "show-connect".to_owned(),
-            arguments: serde_json::Map::new(),
+            arguments: Vec::new(),
         }
     }
 }
@@ -205,7 +209,7 @@ impl LaunchpadAction {
                 display_name: "Chat".to_owned(),
                 resource: "chat.workspace".to_owned(),
                 action: "start-call".to_owned(),
-                arguments: serde_json::Map::new(),
+                arguments: Vec::new(),
             }),
             // Console's own Connect place: the commands that add Tilo to an agent, and the agents
             // already let in.
@@ -327,6 +331,19 @@ impl AgentAsk {
     #[must_use]
     pub const fn takes_client(self) -> bool {
         !matches!(self, Self::Card)
+    }
+
+    /// The parameter the action takes the client by, as Console's committed surface names it;
+    /// `None` for opening its card, which takes none.
+    #[must_use]
+    pub fn client_parameter(self) -> Option<tilo_actions::ActionParam> {
+        Some(match self {
+            Self::Card => return None,
+            Self::Stop => console::stop_client::CLIENT.clone(),
+            Self::UndoSession => console::undo_client_session::CLIENT.clone(),
+            Self::TakeOver => console::take_over_client::CLIENT.clone(),
+            Self::Revoke => console::revoke_client::CLIENT.clone(),
+        })
     }
 }
 
@@ -479,9 +496,12 @@ mod tests {
                 "Chat keeps one conversation with each person among the workspace's"
             );
             assert_eq!(
-                ask.arguments.get("who"),
-                Some(&serde_json::json!({ "person": root })),
-                "and is asked for the one with them"
+                ask.arguments,
+                vec![(
+                    chat::message_person::WHO.clone(),
+                    serde_json::json!({ "person": root })
+                )],
+                "and is asked for the one with them, by the parameter Chat declares"
             );
         }
 
@@ -548,13 +568,19 @@ mod tests {
             assert_eq!(stop.resource, CONSOLE_RESOURCE);
             assert_eq!(stop.action, "stop_client");
             assert_eq!(
-                stop.arguments.get("client"),
-                Some(&serde_json::json!("Cursor"))
+                stop.arguments,
+                vec![(
+                    tilo_desktop_search::parameters::console::stop_client::CLIENT.clone(),
+                    serde_json::json!("Cursor")
+                )]
             );
             let theirs = LaunchpadAppAction::ask_agent("Claude Code", AgentAsk::Stop);
             assert_eq!(
-                theirs.arguments.get("client"),
-                Some(&serde_json::json!("Claude Code")),
+                theirs.arguments,
+                vec![(
+                    tilo_desktop_search::parameters::console::stop_client::CLIENT.clone(),
+                    serde_json::json!("Claude Code")
+                )],
                 "each card asks for its own client"
             );
             for (ask, action) in [
@@ -566,8 +592,11 @@ mod tests {
                 let made = LaunchpadAppAction::ask_agent("Cursor", ask);
                 assert_eq!(made.action, action);
                 assert_eq!(
-                    made.arguments.get("client"),
-                    Some(&serde_json::json!("Cursor")),
+                    made.arguments,
+                    vec![(
+                        ask.client_parameter().expect("each of these names a client"),
+                        serde_json::json!("Cursor")
+                    )],
                     "{action} names the client"
                 );
             }

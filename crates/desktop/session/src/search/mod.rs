@@ -1504,7 +1504,7 @@ impl SessionSearch {
                 // The item an `open` shows: the one it is told, else the resource it is of.
                 let item = invoke
                     .arguments
-                    .get(tilo_desktop_search::OPEN_ANCHOR)
+                    .get(tilo_desktop_search::OPEN_ANCHOR.name.as_ref())
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or(invoke.address.resource.as_str())
                     .to_owned();
@@ -1572,19 +1572,21 @@ impl SessionSearch {
                     reason: "The session reaches no workspace store".into(),
                 });
             };
-            let text = |name: &str| {
+            let text = |param: &tilo_actions::ActionParam| {
                 invoke
                     .arguments
-                    .get(name)
+                    .get(param.name.as_ref())
                     .and_then(serde_json::Value::as_str)
-                    .ok_or_else(|| ApiError::InvalidArguments(format!("{action} names its {name}")))
+                    .ok_or_else(|| {
+                        ApiError::InvalidArguments(format!("{action} names its {}", param.name))
+                    })
             };
             if action == reference_rows::REMOVE {
                 return references
-                    .remove(workspace, text(reference_rows::REFERENCE_PARAM)?)
+                    .remove(workspace, text(&reference_rows::REFERENCE_PARAM)?)
                     .map_err(ApiError::Failed);
             }
-            let from = text(reference_rows::WORKSPACE_PARAM)?;
+            let from = text(&reference_rows::WORKSPACE_PARAM)?;
             if from == workspace {
                 return Err(ApiError::InvalidArguments(format!(
                     "the record already lives in {workspace}"
@@ -1594,8 +1596,8 @@ impl SessionSearch {
                 .bring(
                     workspace,
                     from,
-                    text(reference_rows::APP_PARAM)?,
-                    text(reference_rows::RECORD_PARAM)?,
+                    text(&reference_rows::APP_PARAM)?,
+                    text(&reference_rows::RECORD_PARAM)?,
                 )
                 .map_err(|refused| match refused {
                     crate::references::Bring::Unreadable => unreadable(),
@@ -2559,7 +2561,7 @@ mod tests {
         };
         assert_eq!(target.app, "so.tilo.containers");
         assert_eq!(
-            target.arguments[tilo_desktop_search::OPEN_ANCHOR],
+            target.arguments[tilo_desktop_search::OPEN_ANCHOR.name.as_ref()],
             "containers/c1",
             "the window opens at the container's page"
         );
@@ -2609,7 +2611,7 @@ mod tests {
         assert_eq!(invoke.app, "so.tilo.windows");
         assert_eq!(invoke.workspace, "garden");
         assert_eq!(
-            invoke.arguments[tilo_desktop_search::OPEN_ANCHOR],
+            invoke.arguments[tilo_desktop_search::OPEN_ANCHOR.name.as_ref()],
             "windows-apps/adobe-reader",
             "the window opens at the program's page"
         );

@@ -62,6 +62,9 @@ pub fn file_uri(path: &Path) -> String {
     uri
 }
 
+/// The parameter each app's actions declare, as its committed surface names them: the handle a
+/// caller passes an argument with.
+pub use fleet_catalogue::parameters;
 pub use model::{
     ALL_APPS_COMMAND, ActionTarget, CHROME_RESOURCE, DESKTOP_APP, Held, Hit, InvokeTarget,
     LaunchPlace, OPEN_ACTION, OPEN_ANCHOR, RECORD_LAUNCH, SHOW_PEOPLE, SearchStream, Source,

@@ -170,7 +170,7 @@ mod tests {
         };
         assert_eq!(target.app, "so.tilo.containers");
         assert_eq!(target.address.resource, "tl:so.tilo.containers");
-        assert_eq!(target.arguments[OPEN_ANCHOR], "containers/c1");
+        assert_eq!(target.arguments[OPEN_ANCHOR.name.as_ref()], "containers/c1");
 
         assert!(rows.query("zebra").is_empty());
     }

@@ -16,12 +16,30 @@ pub const REFERENCES_RESOURCE: &str = "desktop:references";
 pub const BRING: &str = "bring";
 pub const REMOVE: &str = "remove";
 pub const UNAVAILABLE: &str = "unavailable";
-/// What [`BRING`] is told of the record it brings: where it lives, its app and its id.
-pub const WORKSPACE_PARAM: &str = "workspace";
-pub const APP_PARAM: &str = "app";
-pub const RECORD_PARAM: &str = "record";
+/// What [`BRING`] is told of the record it brings: where it lives, its app and its id. The
+/// declaration is here, so the row that asks and the session that carries it name each by the
+/// same handle.
+pub static WORKSPACE_PARAM: tilo_actions::ActionParam = tilo_actions::ActionParam::required(
+    "workspace",
+    tilo_actions::ParamType::Text,
+    "The workspace the record lives in.",
+);
+pub static APP_PARAM: tilo_actions::ActionParam = tilo_actions::ActionParam::required(
+    "app",
+    tilo_actions::ParamType::Text,
+    "The app that keeps the record.",
+);
+pub static RECORD_PARAM: tilo_actions::ActionParam = tilo_actions::ActionParam::required(
+    "record",
+    tilo_actions::ParamType::Text,
+    "The record's id in its workspace.",
+);
 /// What [`REMOVE`] is told: the reference's id.
-pub const REFERENCE_PARAM: &str = "reference";
+pub static REFERENCE_PARAM: tilo_actions::ActionParam = tilo_actions::ActionParam::required(
+    "reference",
+    tilo_actions::ParamType::Text,
+    "The reference to take out.",
+);
 
 /// The modifier that chooses a row's second action: bringing a record here, or taking a
 /// reference out again.
@@ -32,9 +50,9 @@ pub const BRING_MODIFIER: ui::search::ActivationModifier = ui::search::Activatio
 #[must_use]
 pub fn bring(here: &str, from: &str, app: &str, record: &str) -> InvokeTarget {
     InvokeTarget::action(DESKTOP_APP, here, REFERENCES_RESOURCE, BRING)
-        .with_argument(WORKSPACE_PARAM, from)
-        .with_argument(APP_PARAM, app)
-        .with_argument(RECORD_PARAM, record)
+        .with_argument(&WORKSPACE_PARAM, from)
+        .with_argument(&APP_PARAM, app)
+        .with_argument(&RECORD_PARAM, record)
 }
 
 /// Rows the empty palette lists.
@@ -114,7 +132,7 @@ impl References {
             BRING_MODIFIER,
             t("search-reference-remove"),
             InvokeTarget::action(DESKTOP_APP, &self.workspace, REFERENCES_RESOURCE, REMOVE)
-                .with_argument(REFERENCE_PARAM, reference.id.as_str()),
+                .with_argument(&REFERENCE_PARAM, reference.id.as_str()),
         );
         let readable = reference.opens.is_some();
         Hit {

@@ -1,10 +1,11 @@
 //! What the Tilo fleet's signed manifests tell people about each app, compiled in, so an app that
 //! is not on this device yet is known as fully as one that is: where it runs, the names and words
-//! people know it by, the documents it creates, the actions it offers while closed and the surface
-//! its package ships. Gathered at build time from the catalogue entry every app commits beside
-//! itself (`fleet.json`, written by `tilolang describe --fleet --write`). What the policy reads of
-//! the same entries (which windows and records are a person's own) is `app_fleet`'s, apart from
-//! this, so a change to how an app is listed rebuilds only the search, the Store and the hosts.
+//! people know it by, the documents it creates, the actions it offers while closed, the parameters
+//! its actions declare and the surface its package ships. Gathered at build time from the
+//! catalogue entry every app commits beside itself (`fleet.json`, written by `tilolang describe
+//! --fleet --write`). What the policy reads of the same entries (which windows and records are a
+//! person's own) is `app_fleet`'s, apart from this, so a change to how an app is listed rebuilds
+//! only the search, the Store and the hosts.
 
 /// An action an app offers while closed (`[[offers]]`), as `tilolang surface` writes it from
 /// what the app's code publishes.
@@ -142,6 +143,11 @@ mod default_apps;
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/fleet.rs"));
 }
+
+/// Each parameter the fleet's actions declare, by the app and action that declare it: the handle
+/// a caller passes an argument with, so a parameter an app renames fails where it is passed rather
+/// than the argument reaching nothing.
+pub use generated::parameters;
 
 #[must_use]
 pub fn apps() -> &'static [FleetApp] {

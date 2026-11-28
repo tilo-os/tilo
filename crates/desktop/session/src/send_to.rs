@@ -22,6 +22,7 @@ use serde_json::{Map, Value};
 use tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 use tilo_desktop_search::Target;
 use tilo_desktop_search::model::InvokeTarget;
+use tilo_desktop_search::parameters::chat::{report_problem, send as chat_send, write_to};
 use tilo_resource::Effect;
 use tilo_service::{Service, Started, decode, offer};
 use tilolang_tilo::runtime::blob::FileValue;
@@ -296,6 +297,21 @@ pub use ui::apps::CHAT;
 
 /// The session's own action that sends a message to whom it names.
 pub(crate) const SEND: &str = "send";
+
+/// The parameters the send declares, as its [`SendToAction::Send`] fields name them: what a row
+/// that asks it passes an argument by.
+pub(crate) static TO: tilo_actions::ActionParam = tilo_actions::ActionParam::required(
+    "to",
+    tilo_actions::ParamType::Array,
+    "Who it goes to: kind new-agent, agent, person or conversation, by id or name",
+);
+pub(crate) static TEXT: tilo_actions::ActionParam =
+    tilo_actions::ActionParam::required("text", tilo_actions::ParamType::Text, "The message");
+pub(crate) static WORKSPACE: tilo_actions::ActionParam = tilo_actions::ActionParam::optional(
+    "workspace",
+    tilo_actions::ParamType::Text,
+    "The workspace it is sent in; the one in front without",
+);
 
 impl Shared {
     /// Carry out the sends taken since the last pass ([`SendToService`]): each item named by its
@@ -856,12 +872,12 @@ fn report_target(
         tilo_app_id::chat::CONVERSATIONS,
         tilo_app_id::chat::REPORT_PROBLEM,
     )
-    .with_argument("body", message_body(text, attached)?);
+    .with_argument(&report_problem::BODY, message_body(text, attached)?);
     if let Some(at) = recording {
         let file = files
             .get(at)
             .ok_or("the recording is not among the files")?;
-        target = target.with_argument("recording", file_json(file)?);
+        target = target.with_argument(&report_problem::RECORDING, file_json(file)?);
     }
     let rest: Vec<FileValue> = files
         .iter()
@@ -870,7 +886,7 @@ fn report_target(
         .map(|(_, file)| file.clone())
         .collect();
     if !rest.is_empty() {
-        target = target.with_argument("attachments", files_json(&rest)?);
+        target = target.with_argument(&report_problem::ATTACHMENTS, files_json(&rest)?);
     }
     Ok(Target::Invoke(Box::new(target)))
 }
@@ -927,8 +943,11 @@ fn send_targets(
                     tilo_app_id::chat::CONVERSATIONS,
                     tilo_app_id::chat::WRITE_TO,
                 )
-                .with_argument("who", serde_json::json!({ "person": recipient.id }))
-                .with_argument("body", body.clone()),
+                .with_argument(
+                    &write_to::WHO,
+                    serde_json::json!({ "person": recipient.id }),
+                )
+                .with_argument(&write_to::BODY, body.clone()),
                 RecipientKind::Agent => {
                     // An agent recipient names whose agent it is (`agent:<person>/<id>`), as
                     // Chat's member is the pair.
@@ -942,19 +961,19 @@ fn send_targets(
                         tilo_app_id::chat::CONVERSATIONS,
                         tilo_app_id::chat::WRITE_TO,
                     )
-                    .with_argument("who", serde_json::json!(agent))
-                    .with_argument("body", body.clone())
+                    .with_argument(&write_to::WHO, serde_json::json!(agent))
+                    .with_argument(&write_to::BODY, body.clone())
                 }
                 RecipientKind::Conversation => {
                     InvokeTarget::action(CHAT, workspace, &recipient.id, tilo_app_id::chat::SEND)
-                        .with_argument("body", body.clone())
+                        .with_argument(&chat_send::BODY, body.clone())
                 }
                 RecipientKind::NewAgent | RecipientKind::Feedback => {
                     return Err(format!("{} is no conversation", recipient.name));
                 }
             };
             let target = match &carried {
-                Some(files) => target.with_argument("attachments", files.clone()),
+                Some(files) => target.with_argument(&chat_send::ATTACHMENTS, files.clone()),
                 None => target,
             };
             Ok(Target::Invoke(Box::new(target)))
@@ -1313,6 +1332,31 @@ mod tests {
                 named_in(&listed, &by_id),
                 Ok(by_id.clone()),
                 "an id stands as the caller gave it"
+            );
+        }
+    }
+
+    /// The parameters a row asks the send with are the ones its declaration takes: a send
+    /// renamed in the effect cannot be asked with the old name from here.
+    #[test]
+    fn a_row_asks_the_send_with_the_parameters_it_declares() {
+        let published = published();
+        let send = published
+            .iter()
+            .flat_map(|resource| &resource.actions)
+            .find(|action| action.id == SEND)
+            .expect("the resource publishes its one send");
+        for param in [&TO, &TEXT, &WORKSPACE] {
+            let declared = send
+                .params()
+                .iter()
+                .find(|declared| declared.name == param.name)
+                .unwrap_or_else(|| panic!("the send declares no {}", param.name));
+            assert_eq!(declared.ty, param.ty, "{} is the declared type", param.name);
+            assert_eq!(
+                declared.required, param.required,
+                "{} is required as declared",
+                param.name
             );
         }
     }

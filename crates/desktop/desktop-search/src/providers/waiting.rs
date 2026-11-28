@@ -46,12 +46,23 @@ impl Waiting {
 
     /// What answering `notification` runs; `None` when it asks nothing of
     /// the person.
+    #[allow(
+        clippy::expect_used,
+        reason = "a notification's `invoke` declares the action it runs"
+    )]
     fn answer(&self, notification: &ResourceSpec) -> Option<InvokeTarget> {
         let id = notification.id.as_str();
-        if notification.actions.iter().any(|spec| spec.id == INVOKE) {
+        if let Some(invoke) = notification.actions.iter().find(|spec| spec.id == INVOKE) {
+            // The parameter is the one the notification's own declaration names, so an
+            // invocation cannot hand the action a name its declaration does not take.
+            let param = invoke
+                .params()
+                .iter()
+                .find(|param| param.name == INVOKE_PARAM)
+                .expect("a notification's invoke names the action it runs");
             return Some(
                 InvokeTarget::action(DESKTOP_APP, &self.workspace, id, INVOKE)
-                    .with_argument(INVOKE_PARAM, DEFAULT_ACTION),
+                    .with_argument(param, DEFAULT_ACTION),
             );
         }
         let reply = tilo_actions::api::survey(std::slice::from_ref(notification))
@@ -129,15 +140,35 @@ mod tests {
             },
         );
         for action in actions {
-            resource = resource.with_action(tilo_actions::ActionSpec::immediate_encoded(
-                *action,
-                *action,
-                tilo_actions::ExecutionLocus::ClientLocal,
-                tilo_actions::EncodedAction {
-                    type_id: "test.action".into(),
-                    payload: Vec::new(),
-                },
-            ));
+            // An `invoke` names the action it runs, as the real notification declares it.
+            let spec = if *action == INVOKE {
+                tilo_actions::ActionSpec::prompted_param(
+                    *action,
+                    *action,
+                    tilo_actions::ActionParam::required(
+                        INVOKE_PARAM,
+                        tilo_actions::ParamType::Text,
+                        "The key of one of the notification's actions",
+                    ),
+                    "action",
+                    tilo_actions::ExecutionLocus::ClientLocal,
+                    |_| tilo_actions::EncodedAction {
+                        type_id: "test.action".into(),
+                        payload: Vec::new(),
+                    },
+                )
+            } else {
+                tilo_actions::ActionSpec::immediate_encoded(
+                    *action,
+                    *action,
+                    tilo_actions::ExecutionLocus::ClientLocal,
+                    tilo_actions::EncodedAction {
+                        type_id: "test.action".into(),
+                        payload: Vec::new(),
+                    },
+                )
+            };
+            resource = resource.with_action(spec);
         }
         resource
     }

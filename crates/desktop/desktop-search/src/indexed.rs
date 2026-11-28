@@ -190,7 +190,7 @@ impl IndexedContent {
         });
         let item = found
             .arguments
-            .get(OPEN_ANCHOR)
+            .get(OPEN_ANCHOR.name.as_ref())
             .and_then(serde_json::Value::as_str)
             .unwrap_or(&found.resource);
         let action = found.open.as_deref().unwrap_or(OPEN_ACTION);
@@ -490,7 +490,7 @@ fn recipient(person: &str, found: &Found) -> Option<ui::floating_surface::Recipi
             // The conversation is the resource the row opens: what a message to it is sent in.
             let id = found
                 .arguments
-                .get(OPEN_ANCHOR)
+                .get(OPEN_ANCHOR.name.as_ref())
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or(&found.resource);
             let id = Some(id).filter(|id| !id.is_empty())?;
@@ -742,7 +742,7 @@ mod tests {
                 target.address,
                 tilo_actions::ActionAddress::new("tl:tasks:doc", OPEN_ACTION)
             );
-            assert_eq!(target.arguments[OPEN_ANCHOR], "tl:tasks:doc/t1");
+            assert_eq!(target.arguments[OPEN_ANCHOR.name.as_ref()], "tl:tasks:doc/t1");
         }
 
         phase a_hit_opens_its_app_at_the_entry_by_address;
@@ -765,7 +765,7 @@ mod tests {
                 target.address,
                 tilo_actions::ActionAddress::new("n1", OPEN_ACTION)
             );
-            assert_eq!(target.arguments[OPEN_ANCHOR], "n1");
+            assert_eq!(target.arguments[OPEN_ANCHOR.name.as_ref()], "n1");
         }
 
         phase an_entry_that_names_an_item_carries_its_reference;
@@ -1135,7 +1135,7 @@ mod tests {
             };
             assert_eq!(target.address.resource, "chat.workspace/messages/m_wheel");
             assert_eq!(
-                target.arguments[OPEN_ANCHOR],
+                target.arguments[OPEN_ANCHOR.name.as_ref()],
                 "chat.workspace/messages/m_wheel"
             );
         }

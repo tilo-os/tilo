@@ -82,7 +82,10 @@ impl Source for People {
                             ui::chat::CONVERSATIONS,
                             ui::chat::MESSAGE_PERSON,
                         )
-                        .with_argument("who", serde_json::json!({ "person": person.id })),
+                        .with_argument(
+                            &fleet_catalogue::parameters::chat::message_person::WHO,
+                            serde_json::json!({ "person": person.id }),
+                        ),
                     )),
                 })
             })
