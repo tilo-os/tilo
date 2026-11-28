@@ -170,10 +170,6 @@ type TransferAsk {
 }
 
 // ---------------------------------------------------------------- what a connection is
-fn kind_word(kind: ConnectionKind) -> Text {
-    if kind == .ssh { "SSH" } else if kind == .vnc { "VNC" } else { "RDP" }
-}
-
 fn auth_word(auth: AuthMethod) -> Text {
     if auth == .password { "Password" } else { "Public key" }
 }

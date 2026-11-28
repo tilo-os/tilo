@@ -2,7 +2,7 @@
 //
 // Rust hands over the RGBA frames Camera captures (the pixel format the
 // capture backend produces) and muxes the chunks this class emits into a WebM
-// file (apps/camera/src/webm.rs). Frames are timestamped off `performance.now`
+// file. Frames are timestamped off `performance.now`
 // when they arrive, so the clip's timing is what the person recorded, and one
 // frame per second is asked for as a key frame: WebM clusters start on those,
 // which keeps seeking in the recorded clip working.

@@ -16,7 +16,6 @@
 //! | op | asks | answers |
 //! |---|---|---|
 //! | `cameras` | `{}` | `{devices, prompt}` |
-//! | `frame` | `{device, width, height}` | a file: the newest frame, kept small |
 //! | `still` | `{device, width, height, format}` | a file: the frame as the photo is saved |
 //! | `codes` | `{url, width}` | `{codes: [{text, corners}]}` |
 //! | `ocr` | `{url, language}` | `{text, words, deskew}` |
@@ -43,9 +42,6 @@ pub const APP: &str = "so.tilo.camera";
 
 /// The largest picture a still is kept at, in pixels a side.
 const MAX_STILL_EDGE: u32 = 4096;
-/// The width a viewfinder picture is kept at: enough to fill a window, small enough to keep at
-/// the rate a viewfinder asks.
-const PREVIEW_WIDTH: u32 = 480;
 /// How long a request waits for a camera it just opened to show its first frame.
 const FIRST_FRAME: std::time::Duration = std::time::Duration::from_secs(5);
 /// How often the camera thread looks for a frame while it waits.
@@ -61,7 +57,6 @@ const MAX_CODES: usize = 16;
 fn call(device: &Device, op: &str, input: &str) -> Result<String, String> {
     match op {
         "cameras" => Ok(cameras()),
-        "frame" => frame(device, input),
         "still" => still(device, input),
         "codes" => codes(device, input),
         "codes-live" => codes_live(input),
@@ -344,19 +339,7 @@ fn still(device: &Device, input: &str) -> Result<String, String> {
     } else {
         Encoding::Jpeg { quality: 90 }
     };
-    picture_with(device, &ask.picture, None, encoding, ask.name)
-}
-
-/// The newest frame the camera shows, kept small: what a viewfinder shows while it asks again.
-fn frame(device: &Device, input: &str) -> Result<String, String> {
-    let ask: PictureAsk = reads(input)?;
-    picture_with(
-        device,
-        &ask,
-        Some(PREVIEW_WIDTH),
-        Encoding::Jpeg { quality: 80 },
-        String::new(),
-    )
+    picture_with(device, &ask.picture, encoding, ask.name)
 }
 
 /// The newest frame the camera shows, kept as the picture `encoding` writes and named `name`
@@ -364,18 +347,14 @@ fn frame(device: &Device, input: &str) -> Result<String, String> {
 fn picture_with(
     device: &Device,
     ask: &PictureAsk,
-    max_width: Option<u32>,
     encoding: Encoding,
     name: String,
 ) -> Result<String, String> {
     let frame = ask_frame(ask)?;
-    let image = match max_width {
-        Some(width) => fit(&frame, width),
-        None => DecodedImage {
-            rgba: frame.rgba.clone(),
-            width: frame.width,
-            height: frame.height,
-        },
+    let image = DecodedImage {
+        rgba: frame.rgba.clone(),
+        width: frame.width,
+        height: frame.height,
     };
     let bytes =
         tilo_image_codec::encode_now(&image, encoding).map_err(|error| error.to_string())?;
@@ -391,54 +370,6 @@ fn picture_with(
     };
     let kept = device.keep_content(&name, encoding.mime(), &bytes)?;
     Ok(file_json(&name, encoding.mime(), bytes.len(), &kept.hash))
-}
-
-/// The frame scaled to `width` at most, its aspect kept.
-fn fit(frame: &tilo_capture::Frame, width: u32) -> DecodedImage {
-    let wanted = width.clamp(1, frame.width.max(1));
-    let height = u64::from(frame.height)
-        .saturating_mul(u64::from(wanted))
-        .checked_div(u64::from(frame.width.max(1)))
-        .unwrap_or(0);
-    let height = u32::try_from(height.max(1)).unwrap_or_else(|_| frame.height.max(1));
-    if wanted == frame.width && height == frame.height {
-        return DecodedImage {
-            rgba: frame.rgba.clone(),
-            width: frame.width,
-            height: frame.height,
-        };
-    }
-    let pixels = usize::try_from(wanted)
-        .unwrap_or(usize::MAX)
-        .saturating_mul(usize::try_from(height).unwrap_or(usize::MAX))
-        .saturating_mul(4);
-    let mut rgba = Vec::with_capacity(pixels);
-    for y in 0..height {
-        let source_y = u64::from(y)
-            .saturating_mul(u64::from(frame.height))
-            .checked_div(u64::from(height))
-            .unwrap_or(0);
-        for x in 0..wanted {
-            let source_x = u64::from(x)
-                .saturating_mul(u64::from(frame.width))
-                .checked_div(u64::from(wanted))
-                .unwrap_or(0);
-            let at = source_y
-                .saturating_mul(u64::from(frame.width))
-                .saturating_add(source_x)
-                .saturating_mul(4);
-            let at = usize::try_from(at).unwrap_or(0);
-            match frame.rgba.get(at..at.saturating_add(4)) {
-                Some(pixel) => rgba.extend_from_slice(pixel),
-                None => rgba.extend_from_slice(&[0, 0, 0, 255]),
-            }
-        }
-    }
-    DecodedImage {
-        rgba,
-        width: wanted,
-        height,
-    }
 }
 
 /// A name from the clock, as the captures the app saves are called.

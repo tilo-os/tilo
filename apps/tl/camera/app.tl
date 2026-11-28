@@ -468,14 +468,6 @@ fn facing_words(facing: Facing) -> Text {
     if facing == .front { "Front" } else if facing == .wide { "Ultra-wide" } else { "Rear" }
 }
 
-fn facing_key(facing: Facing) -> Text {
-    if facing == .front { "front" } else if facing == .wide { "wide" } else { "back" }
-}
-
-fn facing_of(name: Text) -> Facing {
-    if name == "front" { .front } else if name == "wide" { .wide } else { .back }
-}
-
 fn next_facing(facing: Facing) -> Facing {
     if facing == .back { .front } else if facing == .front { .wide } else { .back }
 }
