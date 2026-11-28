@@ -2006,6 +2006,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     mod launched {
         use super::*;
+        use tilo_test_env::SpawnUnderEnvLock as _;
 
         /// The variable that makes this test binary the process the test launcher starts, and the
         /// pipe it says what it was handed on.
@@ -2133,7 +2134,7 @@ mod tests {
                     .stdin(theirs)
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
-                    .spawn()
+                    .spawn_locked()
                     .expect("the spare starts");
                 (ours, child)
             }
