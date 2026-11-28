@@ -1212,6 +1212,9 @@ mod tests {
 
         phase what_landed_stays_and_what_did_not_goes_back_when_a_paste_is_undone;
         {
+            // The receipt is kept in the device's records, as the daemon keeps them: this test's
+            // process has them only if it says so, nextest running each test alone.
+            keep_receipts_in(Some(DeviceRecords::held()));
             let dir = scratch("undo");
             let source = dir.path().join("source");
             let destination = dir.path().join("destination");
