@@ -45,6 +45,22 @@ impl LaunchpadAppAction {
         }
     }
 
+    /// The app action that joins the call held on the voice channel `channel`, by the id presence
+    /// names it: Chat's own, so the roster, a script and the palette bring this device into the
+    /// call a person is in the same way.
+    #[must_use]
+    pub fn join_call(channel: &str) -> Self {
+        let mut arguments = serde_json::Map::new();
+        arguments.insert("channel".to_owned(), serde_json::json!(channel));
+        Self {
+            app_id: tilo_app_id::apps::CHAT.to_owned(),
+            display_name: "Chat".to_owned(),
+            resource: tilo_app_id::chat::CONVERSATIONS.to_owned(),
+            action: tilo_app_id::chat::JOIN_VOICE_CHANNEL.to_owned(),
+            arguments,
+        }
+    }
+
     /// The app action that asks `ask` of the agent of `client` ("Claude Code"): Console's own,
     /// by the client its card is of, so the card, a palette and an agent all reach that client
     /// and no other. The action makes the client's card and acts on it, one path for every way in.

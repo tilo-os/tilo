@@ -66,6 +66,9 @@ pub fn shell_packages() -> Result<(Vec<tilolang_tilo::tilolang::Compiled>, bool)
     }
 }
 
+/// A window the compositor holds, as it stands on its display: its id and `x, y, width, height`.
+pub(crate) type WindowPlace = (u64, (i32, i32, i32, i32));
+
 /// The shell on the session, and what feeds it.
 pub(crate) struct Shell {
     lists: DeviceLists,
@@ -153,6 +156,9 @@ pub(crate) struct Shell {
     /// The theme the person's appearance settings make: every part draws in it, and a part made for
     /// a display plugged in later starts in it.
     theme: tilo_ui_base::Theme,
+    /// How far the overview's windows have flown into it, `0` to `1`: each part keeps it as it
+    /// draws the pictures, and the overlays reading publishes it as `overview_flight`.
+    flight: Rc<std::cell::Cell<f64>>,
 }
 
 /// Reconcile the desktop's display partition with the outputs the compositor holds: a display
@@ -387,6 +393,7 @@ impl Shell {
             kept_elsewhere,
             dispatch_refusals: std::sync::Arc::default(),
             theme,
+            flight: Rc::new(std::cell::Cell::new(1.0)),
         };
         shell.person = shell.lists.person.clone();
         shell.follow_outputs(compositor, surfaces, &[]);
@@ -539,6 +546,7 @@ impl Shell {
             ui::widget::Previews::new(),
             Rc::new(move |key: &str| pictured(&handle, key)),
         );
+        part.share_flight(Rc::clone(&self.flight));
         part
     }
 
@@ -615,6 +623,34 @@ impl Shell {
         };
         for (_, part) in &self.parts {
             part.borrow_mut().set_deadline(deadline);
+        }
+    }
+
+    /// How far the overview's windows have flown into it, as the parts keep it: what the overlays
+    /// reading publishes for a view's own pose.
+    pub(crate) fn flight(&self) -> Rc<std::cell::Cell<f64>> {
+        Rc::clone(&self.flight)
+    }
+
+    /// Where each window the compositor holds stands on its display, by its id: every part flies
+    /// a window's picture from there into the place a view gives it when the surface comes up.
+    pub(crate) fn set_window_places(&self, windows: &[WindowPlace]) {
+        let places: Vec<(u64, ui::kurbo::Rect)> = windows
+            .iter()
+            .map(|(id, (x, y, width, height))| {
+                (
+                    *id,
+                    ui::kurbo::Rect::new(
+                        f64::from(*x),
+                        f64::from(*y),
+                        f64::from(x.saturating_add(*width)),
+                        f64::from(y.saturating_add(*height)),
+                    ),
+                )
+            })
+            .collect();
+        for (_, part) in &self.parts {
+            part.borrow_mut().set_window_places(&places);
         }
     }
 

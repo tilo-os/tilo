@@ -37,6 +37,11 @@ impl Shared {
                 people::PeopleAsk::Message { key } => self.message_person(&key),
                 people::PeopleAsk::Agent { who, client, ask } => self.agent_ask(&who, &client, ask),
                 people::PeopleAsk::GoTo { who } => self.go_to_person(&who),
+                people::PeopleAsk::JoinCall { channel, .. } => {
+                    if !channel.is_empty() {
+                        self.invoke_app_action(LaunchpadAppAction::join_call(&channel));
+                    }
+                }
                 people::PeopleAsk::Follow { who, following } => {
                     if let Some(sync) = &self.sync {
                         sync.set_following(following.then_some(who));

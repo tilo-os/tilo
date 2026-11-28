@@ -147,6 +147,11 @@ struct OverlaysSurface {
     /// `launcher`, `centre`, `quick-settings`, `workspaces`, `composer`, `conversation`,
     /// `history` or `people`.
     here: String,
+    /// How far the overview's windows have flown into it, `0` to `1`: the least far any pictured
+    /// window has come, and `1` once they all rest. A view of the overview drives its own pose
+    /// from it, so the column beside the pictures rises and settles as they arrive. `1` at rest,
+    /// and at once where the person asked for less motion.
+    overview_flight: f64,
     /// Whether the switcher's panel shows: a quick Alt+Tab switches windows and draws nothing.
     switcher_revealed: bool,
     /// Which windows the switcher's walk crosses: `workspace` for every window, `app` for the

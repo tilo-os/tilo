@@ -1677,6 +1677,13 @@ mod tests {
                 ("preferences", "so.tilo.settings"),
                 ("excel", "so.tilo.sheets"),
                 ("taschenrechner", "so.tilo.calculator"),
+                // The names of the products an app stands in for are words people use for it:
+                // a person who used to keep their music in iTunes asks for it by that name, and
+                // what opens is Music.
+                ("itunes", "so.tilo.music"),
+                ("kdenlive", "so.tilo.video-editor"),
+                ("google photos", "so.tilo.photos"),
+                ("okular", "so.tilo.pdf-viewer"),
                 // A name of several words is found by its initials: `pv` for PDF Viewer.
                 ("pv", "so.tilo.pdf-viewer"),
                 ("writer", "so.tilo.word-processor"),

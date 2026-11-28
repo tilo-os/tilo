@@ -2163,6 +2163,60 @@ mod tests {
         );
     }
 
+    /// A window a shell's reading places from a control flies out of that control on the shell's
+    /// clock, whatever the pointer did since: the frames between are on its way, not at rest.
+    #[test]
+    fn a_window_placed_from_a_control_flies_out_of_it_between_frames() {
+        let _shown = tilo_ui_base::motion::laying_out_window(true);
+        // The pointer is elsewhere now: only the reading's control places the window.
+        tilo_ui_base::motion::note_pointer(Point::new(1000.0, 20.0));
+        tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
+        let control = Point::new(30.0, 700.0);
+        let mut frame = WindowFrame::from_props(
+            "w",
+            WindowFrameProps {
+                name: Some("A note".to_owned()),
+                focused: true,
+                body: Some(Box::new(Spacer::new())),
+                control: vec![30, 700],
+                ..WindowFrameProps::default()
+            },
+        );
+        let rect = Rect::new(400.0, 40.0, 880.0, 480.0);
+        laid_out(&mut frame, rect);
+        let start = tilo_ui_base::motion::frame_now();
+        let mut frame_at = |after: std::time::Duration| {
+            let _pinned = tilo_ui_base::motion::pin_frame_at(start + after);
+            let now = tilo_ui_base::motion::frame_now();
+            frame.placed.follow(
+                rect,
+                true,
+                Theme::dark().motion(),
+                tilo_ui_base::motion::input_source(),
+                now,
+            );
+            frame.placed.pose(rect, now).drawn_rect(rect)
+        };
+        let began = frame_at(std::time::Duration::ZERO);
+        assert!(
+            (began.center() - control).hypot() < 1.0,
+            "the first frame is a mark at the control the reading names: {began:?}"
+        );
+        let midway = frame_at(std::time::Duration::from_millis(60));
+        assert!(
+            midway != began,
+            "the frames between show it on its way: {began:?} still at 60 ms"
+        );
+        let rested = frame_at(std::time::Duration::from_secs(2));
+        assert!(
+            midway != rested
+                && (rested.center() - rect.center()).hypot() < 1.0
+                && (rested.width() - rect.width()).abs() < 1.0,
+            "it lands where it is laid out: {began:?} then {midway:?} then {rested:?}"
+        );
+        tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Action);
+    }
+
     /// A window the person pressed for comes out of the control they pressed — the dock icon or the
     /// search row — on its way to where it is laid out, and one a shortcut asked for lands where it
     /// stands.

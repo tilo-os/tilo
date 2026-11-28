@@ -262,3 +262,57 @@ fn a_call_handed_from_another_device_joins_the_way_chat_joins() {
         "the call is joined through Chat's own join"
     );
 }
+
+/// A call a window is asked to join from outside Chat — the shell's roster, a script — is joined
+/// by the window that comes up next, which then takes the ask back so no other window joins it
+/// again.
+#[test]
+fn a_window_asked_from_outside_joins_the_call_and_takes_the_ask() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let all = Value::resource(&ada.host.root_of(APP).unwrap());
+    ada.commit();
+    // A voice channel, and its id as presence names a person's call by it.
+    let channel = call(
+        &ada,
+        "new_voice_channel",
+        vec![all.clone(), Value::text("Lounge")],
+    );
+    ada.commit();
+    let id = target(&channel)
+        .item
+        .expect("a channel stands under the conversations");
+    // What the roster runs when the person presses Join on someone in that call.
+    call(
+        &ada,
+        "join_voice_channel",
+        vec![all, Value::text(id.clone())],
+    );
+    ada.commit();
+
+    // Chat's window comes up and shows the ask: the window joins the call, and the ask goes.
+    let mut window = ada.view(APP);
+    let timer = window.tree().of_kind("ui.Timer").first().map_or_else(
+        || panic!("the window that shows takes the ask"),
+        |node| node.key.clone(),
+    );
+    window.fire(&timer, "tick").unwrap();
+    ada.commit();
+    let asked: Vec<(String, CallStep)> = window
+        .poll_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            ViewEvent::Call { target, step } => Some((target.item.unwrap_or_default(), step)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        vec![(id, CallStep::Join)],
+        "the window joins the channel the ask named, as the system's call step"
+    );
+    window.poll_patches().unwrap();
+    assert!(
+        window.tree().of_kind("ui.Timer").is_empty(),
+        "the ask is taken back, so no second window joins it again"
+    );
+}

@@ -106,6 +106,7 @@ people-unfollow = Nicht mehr folgen
 people-wave = Winken
 people-message = Nachricht
 people-go-to = Dorthin gehen, wo sie arbeiten
+people-join-call = Am Anruf teilnehmen
 people-picture = Dein Bild
 people-name = Dein Name
 people-doing = Was du machst

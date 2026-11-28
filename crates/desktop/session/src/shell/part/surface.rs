@@ -30,11 +30,34 @@ impl ShellSurface for ShellPart {
     /// The live pictures the part's views name: each window's own pixels, where the view would
     /// draw it, for the compositor to draw over the part. A part that draws nothing pictures
     /// nothing, and a picture never reaches past the part's own display.
+    ///
+    /// A window already standing on the desktop flies into the place a view gives it
+    /// ([`PictureFlight`] on the view's motion, `Zoom::OVERVIEW`): the surface coming up shows
+    /// the windows moving into it, as the desktop's own overview does, rather than them
+    /// appearing in it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the pictures and the flight that carries them are read in one pass, so a frame \
+                  never sees one without the other"
+    )]
     fn window_pictures(&self) -> Vec<tilo_session_core::surface::WindowPicture> {
+        use tilo_ui_base::motion::{Direction, MotionValue, Zoom};
+        use tilo_ui_base::tokens::MotionSource;
+        use ui::kurbo::Rect;
+
         let Some((previews, windows)) = self.previews.as_ref() else {
+            // No view names a picture: the surface is gone, and the flight is over.
+            self.pictures.borrow_mut().clear();
+            self.flight.set(1.0);
+            self.held_at.set(None);
             return Vec::new();
         };
         if self.hidden() {
+            // A full-screen presenter stands where the part would draw: nothing of the flight
+            // moves meanwhile, and it goes on from where it was once the presenter leaves.
+            if self.held_at.get().is_none() {
+                self.held_at.set(Some(tilo_ui_base::motion::frame_now()));
+            }
             return Vec::new();
         }
         let placement = self.widgets.placement();
@@ -45,27 +68,99 @@ impl ShellSurface for ShellPart {
             f64::from(placement.size.0),
             f64::from(placement.size.1),
         );
-        previews
-            .pictures()
-            .into_iter()
-            .filter_map(|(key, rect)| {
-                let window = windows(&key)?;
-                let at = (
-                    f64::from(ox) + rect.x0,
-                    f64::from(oy) + rect.y0,
-                    rect.width(),
-                    rect.height(),
-                );
-                (rect.width() > 0.0 && rect.height() > 0.0).then_some(
-                    tilo_session_core::surface::WindowPicture {
-                        window,
-                        rect: at,
-                        opacity: 1.0,
-                        clip: Some(display),
-                    },
-                )
-            })
-            .collect()
+        let motion = self.widgets.theme().motion();
+        let now = tilo_ui_base::motion::frame_now();
+        let source = tilo_ui_base::motion::recent_input(now).unwrap_or(MotionSource::Action);
+        let named = previews.pictures();
+        let mut flights = self.pictures.borrow_mut();
+        // What was held while a presenter stood over the part starts from where it stopped.
+        if let Some(held) = self.held_at.take() {
+            let by = now.saturating_duration_since(held);
+            for flight in flights.values_mut() {
+                flight.rect.defer(by);
+                flight.reveal.defer(by);
+                flight.progress.defer(by);
+            }
+        }
+        // A picture no view names any more goes: it has left the surface that showed it.
+        flights.retain(|key, _| named.iter().any(|(named, _)| named == key));
+        let mut out = Vec::with_capacity(named.len());
+        for (key, rect) in named {
+            let Some(window) = windows(&key) else {
+                continue;
+            };
+            let rest = Rect::new(
+                f64::from(ox) + rect.x0,
+                f64::from(oy) + rect.y0,
+                f64::from(ox) + rect.x1,
+                f64::from(oy) + rect.y1,
+            );
+            if rest.width() <= 0.0 || rest.height() <= 0.0 {
+                continue;
+            }
+            let flight = flights.entry(key).or_insert_with(|| {
+                // It comes from where its window stands on the display, in the compositor's own
+                // coordinates, as the place it rests at is too. A window with no place on screen
+                // (another strip, another display), and every window under reduced motion, stays
+                // where its card rests and comes in there.
+                let place = self.window_places.get(&window).copied();
+                let flies = place.is_some() && !motion.reduced();
+                let from = if flies { place.unwrap_or(rest) } else { rest };
+                let timing = if flies {
+                    Zoom::timing(from, rest, Direction::Enter, motion, source)
+                } else {
+                    tilo_ui_base::motion::Timing::Instant
+                };
+                let mut carrying = MotionValue::new(from);
+                carrying.set(rest, timing, now);
+                let mut reveal = MotionValue::new(if flies { 1.0 } else { 0.0 });
+                // What comes in where it rests fades: its change is opacity alone.
+                let fade = Zoom::timing(rest, rest, Direction::Enter, motion, source);
+                reveal.set(1.0, fade, now);
+                let mut progress = MotionValue::new(0.0);
+                progress.set(1.0, if flies { timing } else { fade }, now);
+                super::PictureFlight {
+                    rect: carrying,
+                    reveal,
+                    rest,
+                    progress,
+                }
+            });
+            if flight.rest != rest {
+                let timing = if motion.reduced() {
+                    tilo_ui_base::motion::Timing::Instant
+                } else {
+                    Zoom::timing(flight.rest, rest, Direction::Enter, motion, source)
+                };
+                flight.rect.set(rest, timing, now);
+                flight.rest = rest;
+            }
+            let drawn = flight.rect.get(now);
+            // A picture's opacity is a share of it, 0 to 1: the narrowing loses nothing.
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "an opacity is clamped to 0..=1 before it narrows"
+            )]
+            let opacity = flight.reveal.get(now).clamp(0.0, 1.0) as f32;
+            out.push(tilo_session_core::surface::WindowPicture {
+                window,
+                rect: (drawn.x0, drawn.y0, drawn.width(), drawn.height()),
+                opacity,
+                clip: Some(display),
+            });
+        }
+        // How far the pictures have come: the least of them, so the reading is 1 once the last
+        // window rests, and not before. Nothing flying is a finished flight.
+        let progress = flights
+            .values()
+            .map(|flight| flight.progress.get(now))
+            .fold(f64::INFINITY, f64::min);
+        self.flight.set(if progress.is_finite() {
+            progress.clamp(0.0, 1.0)
+        } else {
+            1.0
+        });
+        out
     }
 
     fn claim_key(&mut self, key: &SurfaceKey, locked: bool, _inhibited: bool) -> KeyClaim {
@@ -318,6 +413,7 @@ impl ShellSurface for ShellPart {
             .next_deadline()
             .into_iter()
             .chain(self.deadline)
+            .chain(self.pictures_settle())
             .min()
     }
 
@@ -326,6 +422,11 @@ impl ShellSurface for ShellPart {
     }
 
     fn prepare_frame(&mut self) -> bool {
+        // A full-screen presenter stands where the part would draw: the pictures it names hold
+        // where they were, and go on from there once it leaves.
+        if self.hidden() && self.held_at.get().is_none() {
+            self.held_at.set(Some(tilo_ui_base::motion::frame_now()));
+        }
         // What the views draw reads its pictures from the content the session lent, and the
         // pictures load on the toolkit's own threads: it is lent for the process, not this call.
         ui::lend_content(self.content.clone());

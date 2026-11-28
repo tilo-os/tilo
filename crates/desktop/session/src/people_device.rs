@@ -720,6 +720,10 @@ impl PeopleDevice {
                 .call
                 .as_ref()
                 .map_or_else(String::new, |call| call.call.name.clone()),
+            call_channel: own
+                .call
+                .as_ref()
+                .map_or_else(String::new, |call| call.call.channel.clone()),
             given,
             colour_slot: u32::try_from(Self::worn_colour(&identity)).ok(),
             colour_id,
@@ -946,6 +950,15 @@ impl PeopleDevice {
                 self.asks.borrow_mut().push(crate::people::PeopleAsk::GoTo {
                     who: person.trim().to_owned(),
                 });
+                self.taken_elsewhere();
+            }
+            PeopleEffect::JoinCall { person, channel } => {
+                self.asks
+                    .borrow_mut()
+                    .push(crate::people::PeopleAsk::JoinCall {
+                        who: person.trim().to_owned(),
+                        channel: channel.trim().to_owned(),
+                    });
                 self.taken_elsewhere();
             }
             PeopleEffect::SetPhoto { picture } => {
@@ -1445,6 +1458,10 @@ fn person_of(
             .call
             .as_ref()
             .map_or_else(String::new, |call| call.name.clone()),
+        call_channel: here
+            .call
+            .as_ref()
+            .map_or_else(String::new, |call| call.channel.clone()),
         // Filled in once every row is read: following is a relation between rows.
         follows: String::new(),
         joined: String::new(),

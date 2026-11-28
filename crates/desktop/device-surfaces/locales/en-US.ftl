@@ -106,6 +106,7 @@ people-unfollow = Stop following
 people-wave = Wave
 people-message = Message
 people-go-to = Go where they are working
+people-join-call = Join the call
 people-picture = Your picture
 people-name = Your name
 people-doing = What you are doing

@@ -315,6 +315,17 @@ impl Session {
         let now = ui::time::now();
         self.windows.step(&mut self.compositor, now);
         steps.step("windows");
+        // Where each window stands now: a view that pictures one (the overview, the switcher)
+        // flies its picture from there rather than showing it appear.
+        if let Some(shell) = &self.shell {
+            let places: Vec<(u64, (i32, i32, i32, i32))> = self
+                .compositor
+                .windows()
+                .into_iter()
+                .map(|(info, rect)| (info.id, rect))
+                .collect();
+            shell.set_window_places(&places);
+        }
         // The session this pass laid out is published before it is drawn: whoever reads the session's
         // state reads the session the frame about to be presented shows, not the one before it.
         self.control.publish(&session(

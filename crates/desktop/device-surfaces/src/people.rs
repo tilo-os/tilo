@@ -236,6 +236,10 @@ pub struct Person {
     pub in_app: String,
     /// The name voice gives them where they are: their voice channel, empty when none.
     pub call: String,
+    /// The call's channel as the app that holds it names it, the id a join names; empty when they
+    /// are in no call.
+    #[serde(default)]
+    pub call_channel: String,
     /// Whom they follow, by that person's presence key, `self` for the person at this device; empty
     /// when they follow nobody here.
     pub follows: String,
@@ -330,6 +334,16 @@ pub enum PeopleEffect {
         /// The person, by their presence key
         #[param("The person, as the roster names them")]
         person: String,
+    },
+    /// Join the call a person is in, in the app that holds it
+    #[effect(kind = "outside", label = "people-join-call")]
+    JoinCall {
+        /// The person, by their presence key
+        #[param("The person, as the roster names them")]
+        person: String,
+        /// The call's channel, as the app that holds it names it
+        #[param("The call to join")]
+        channel: String,
     },
     /// Give this person's own card the name everyone here sees
     #[effect(kind = "undoable", label = "people-name")]

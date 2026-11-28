@@ -2003,6 +2003,269 @@ fn the_overview_pictures_every_window_of_a_strip_at_its_share() {
     );
 }
 
+/// A window already on the desktop flies into the overview's picture of it: the frames between
+/// show it on its way from where it stands to the card it rests in, so the overview's windows
+/// move into it rather than appearing.
+#[test]
+fn the_overviews_pictures_fly_from_where_their_windows_stand() {
+    use tilo_ui_base::motion;
+
+    let windows = serde_json::json!([{
+        "key": "7",
+        "title": "Release planning",
+        "origin_app": "so.tilo.notes",
+        "app_key": "so.tilo.notes",
+        "icon": "app_window",
+        "strip": "Main",
+        "strip_key": "1",
+        "workspace": "Home",
+        "workspace_key": "1",
+        "group_key": "7",
+        "share": 0.5,
+        "place": 0,
+        "recency": 0,
+        "focused": true,
+        "preview": "live",
+    }]);
+    let (mut part, link) = part_with(reading());
+    // The person allows motion, and the press that opened the overview was theirs: what a live
+    // session opening it from the bar or with the key gives the flight.
+    part.set_theme(tilo_ui_base::Theme::dark().with_reduce_motion(false));
+    // What the overlays reading publishes: the flight's progress, which a view's own pose reads.
+    let flight = std::rc::Rc::new(std::cell::Cell::new(0.0));
+    part.share_flight(flight.clone());
+    motion::note_pointer(ui::kurbo::Point::new(1000.0, 20.0));
+    motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
+    let previews = ui::widget::Previews::new();
+    part.show_pictures(
+        previews.clone(),
+        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
+    );
+    // Where its window stands on the display, which the session read from the compositor.
+    let standing = ui::kurbo::Rect::new(40.0, 60.0, 940.0, 560.0);
+    part.set_window_places(&[(7, standing)]);
+    super::tests_support::publish_windows(&link, &windows);
+    super::tests_support::publish_overlays(&link, "overview", false);
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+    let drawn = |part: &super::ShellPart| {
+        let pictures = tilo_session_core::surface::ShellSurface::window_pictures(part);
+        let picture = pictures
+            .first()
+            .unwrap_or_else(|| panic!("the overview pictures its window: {pictures:?}"));
+        let (x, y, width, height) = picture.rect;
+        ui::kurbo::Rect::new(x, y, x + width, y + height)
+    };
+    // The heart of the motion: the first frame of the flight, partway through it, and where it
+    // rests, all read at pinned instants.
+    let start = std::time::Instant::now();
+    let (began, reveal) = {
+        let _pinned = motion::pin_frame_at(start);
+        let began = drawn(&part);
+        let picture = tilo_session_core::surface::ShellSurface::window_pictures(&part)
+            .into_iter()
+            .next()
+            .expect("the window is pictured");
+        (began, picture.opacity)
+    };
+    assert!(
+        began.x0 <= standing.x0 + 1.0 && began.y0 <= standing.y0 + 1.0,
+        "the picture starts where its window stands: {began:?} from {standing:?}"
+    );
+    assert!(
+        (reveal - 1.0).abs() < f32::EPSILON,
+        "it flies whole, not fading: opacity {reveal}"
+    );
+    assert!(
+        flight.get() < 0.2,
+        "the reading the view poses itself by starts at the flight's: {}",
+        flight.get()
+    );
+    let midway = {
+        let _pinned = motion::pin_frame_at(start + std::time::Duration::from_millis(60));
+        drawn(&part)
+    };
+    assert!(
+        flight.get() > 0.05 && flight.get() < 1.0,
+        "and follows it on the way: {}",
+        flight.get()
+    );
+    assert!(
+        midway != began,
+        "the frames between show it on its way: {began:?} still at 60ms"
+    );
+    let rested = {
+        let _pinned = motion::pin_frame_at(start + std::time::Duration::from_secs(2));
+        drawn(&part)
+    };
+    assert!(
+        (flight.get() - 1.0).abs() < f64::EPSILON,
+        "and lands at 1 where the window rests: {}",
+        flight.get()
+    );
+    let target = previews
+        .picture("7")
+        .expect("the overview places the picture");
+    assert!(
+        midway != rested
+            && (rested.x0 - target.x0).abs() <= 1.0
+            && (rested.y0 - target.y0).abs() <= 1.0,
+        "it lands in the card the view gives it: {began:?} then {midway:?} then {rested:?}, \
+         the card at {target:?}"
+    );
+}
+
+/// A window with no place on screen (another strip, another display) comes into the overview
+/// where its card rests, and under reduced motion every window does: its change is a fade, never
+/// a flight.
+#[test]
+fn a_picture_with_nowhere_to_fly_from_comes_in_where_it_rests() {
+    use tilo_ui_base::motion;
+
+    let windows = || {
+        serde_json::json!([{
+            "key": "7",
+            "title": "Release planning",
+            "origin_app": "so.tilo.notes",
+            "app_key": "so.tilo.notes",
+            "icon": "app_window",
+            "strip": "Main",
+            "strip_key": "1",
+            "workspace": "Home",
+            "workspace_key": "1",
+            "group_key": "7",
+            "share": 0.5,
+            "place": 0,
+            "recency": 0,
+            "focused": true,
+            "preview": "live",
+        }])
+    };
+    let read = |part: &super::ShellPart| {
+        let picture = tilo_session_core::surface::ShellSurface::window_pictures(part)
+            .into_iter()
+            .next()
+            .expect("the overview pictures its window");
+        let (x, y, width, height) = picture.rect;
+        (
+            ui::kurbo::Rect::new(x, y, x + width, y + height),
+            picture.opacity,
+        )
+    };
+    // Nowhere to fly from: the window is on no display this part draws.
+    let (mut part, link) = part_with(reading());
+    part.set_theme(tilo_ui_base::Theme::dark().with_reduce_motion(false));
+    let flight = std::rc::Rc::new(std::cell::Cell::new(0.0));
+    part.share_flight(flight.clone());
+    motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
+    part.show_pictures(
+        ui::widget::Previews::new(),
+        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
+    );
+    super::tests_support::publish_windows(&link, &windows());
+    super::tests_support::publish_overlays(&link, "overview", false);
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+    let start = std::time::Instant::now();
+    let (began, _) = {
+        let _pinned = motion::pin_frame_at(start);
+        read(&part)
+    };
+    let (rested, done) = {
+        let _pinned = motion::pin_frame_at(start + std::time::Duration::from_secs(2));
+        read(&part)
+    };
+    assert_eq!(rested, began, "it never leaves the place its card gives it");
+    assert!(
+        (done - 1.0).abs() < f32::EPSILON,
+        "and stands whole once it has come in: {done}"
+    );
+    assert!(
+        (flight.get() - 1.0).abs() < f64::EPSILON,
+        "and the reading lands at 1: {}",
+        flight.get()
+    );
+}
+
+/// Under reduced motion a window with a place on screen does not fly there either: its change is
+/// a fade where its card rests, and the reading a view poses itself by lands at once.
+#[test]
+fn a_picture_under_reduced_motion_comes_in_where_it_rests() {
+    use tilo_ui_base::motion;
+
+    let windows = serde_json::json!([{
+        "key": "7",
+        "title": "Release planning",
+        "origin_app": "so.tilo.notes",
+        "app_key": "so.tilo.notes",
+        "icon": "app_window",
+        "strip": "Main",
+        "strip_key": "1",
+        "workspace": "Home",
+        "workspace_key": "1",
+        "group_key": "7",
+        "share": 0.5,
+        "place": 0,
+        "recency": 0,
+        "focused": true,
+        "preview": "live",
+    }]);
+    let read = |part: &super::ShellPart| {
+        let picture = tilo_session_core::surface::ShellSurface::window_pictures(part)
+            .into_iter()
+            .next()
+            .expect("the overview pictures its window");
+        let (x, y, width, height) = picture.rect;
+        (
+            ui::kurbo::Rect::new(x, y, x + width, y + height),
+            picture.opacity,
+        )
+    };
+    let (mut reduced, link) = part_with(reading());
+    reduced.set_theme(tilo_ui_base::Theme::dark().with_reduce_motion(true));
+    let landed_flight = std::rc::Rc::new(std::cell::Cell::new(0.0));
+    reduced.share_flight(landed_flight.clone());
+    motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
+    reduced.show_pictures(
+        ui::widget::Previews::new(),
+        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
+    );
+    reduced.set_window_places(&[(7, ui::kurbo::Rect::new(40.0, 60.0, 940.0, 560.0))]);
+    super::tests_support::publish_windows(&link, &windows);
+    super::tests_support::publish_overlays(&link, "overview", false);
+    for _ in 0..6 {
+        reduced.prepare_frame();
+        reduced.draw();
+    }
+    let start = std::time::Instant::now();
+    let (first, coming) = {
+        let _pinned = motion::pin_frame_at(start);
+        read(&reduced)
+    };
+    let (landed, whole) = {
+        let _pinned = motion::pin_frame_at(start + std::time::Duration::from_secs(2));
+        read(&reduced)
+    };
+    assert_eq!(
+        first, landed,
+        "it neither travels nor grows: {first:?} then {landed:?}"
+    );
+    assert!(
+        coming < 0.5 && (whole - 1.0).abs() < f32::EPSILON,
+        "it fades in: {coming} then {whole}"
+    );
+    assert!(
+        (landed_flight.get() - 1.0).abs() < f64::EPSILON,
+        "and the reading lands at once, never flying: {}",
+        landed_flight.get()
+    );
+    motion::note_source(tilo_ui_base::tokens::MotionSource::Action);
+}
+
 /// A part on an output at `scale` draws its whole screen at that scale: a
 /// bar on a 2 display paints twice the pixels of a 1 display's, rather than
 /// one scale's worth stretched over twice the area (which is what made

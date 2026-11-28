@@ -1667,10 +1667,13 @@ impl Session {
             Rc::clone(&shortcuts),
             super_peek.clone(),
             emoji.link(),
-            crate::power_menu::Offers {
-                user_switching: options.machine.is_owned(),
-                host_power: options.machine.is_owned(),
-                locking: options.verifier.available(),
+            crate::shell::state::Publishing {
+                power_offers: crate::power_menu::Offers {
+                    user_switching: options.machine.is_owned(),
+                    host_power: options.machine.is_owned(),
+                    locking: options.verifier.available(),
+                },
+                flight: shell.flight(),
             },
             Rc::clone(&commands),
         );

@@ -745,6 +745,19 @@ pub struct ShellPart {
     /// where its view would draw it, and none for a window `windows` leaves out (one that may
     /// not be pictured).
     previews: Option<(ui::widget::Previews, WindowLookup)>,
+    /// Where each window the compositor holds stands on the display, by its id, as the session
+    /// last read them: the place a picture of it flies from when a view names it.
+    window_places: BTreeMap<u64, ui::kurbo::Rect>,
+    /// Each window's picture on its way from where its window stands into the place the views
+    /// give it, by the reading's window key: what a surface coming up shows of the windows that
+    /// are already on the desktop ([`PictureFlight`]).
+    pictures: RefCell<BTreeMap<String, PictureFlight>>,
+    /// How far the overview's windows have flown into it, `0` to `1`, which the overlays
+    /// reading publishes: one cell, shared by the parts and the reading it is served by.
+    flight: Rc<std::cell::Cell<f64>>,
+    /// When the part stopped drawing its pictures, while something full-screen stood over it:
+    /// the flights are held there, and go on from where they were when it draws again.
+    held_at: Cell<Option<std::time::Instant>>,
     /// An instant the session has something of its own to draw at (the switcher's panel
     /// coming up while Alt is held): the part wakes then rather than sleeping over it.
     deadline: Option<std::time::Instant>,
@@ -788,6 +801,23 @@ pub enum FocusStep {
 
 /// Which of the compositor's windows a view's window key names, if it may be pictured.
 type WindowLookup = Rc<dyn Fn(&str) -> Option<u64>>;
+
+/// A window's picture on its way from where its window stands into the place a view gives it:
+/// the window flies into the overview's picture of the workspace rather than appearing in it.
+struct PictureFlight {
+    /// The rect it draws at, springing from the window's place to its rest on the view's motion
+    /// ([`tilo_ui_base::motion::Zoom::OVERVIEW`]).
+    rect: tilo_ui_base::motion::MotionValue<ui::kurbo::Rect>,
+    /// How much of it shows: nothing where it leaves its window, all of it at rest. Under
+    /// reduced motion the rect lands at once and this carries the change.
+    reveal: tilo_ui_base::motion::MotionValue<f64>,
+    /// Where the view last placed it: a rest that moves (a window focused, a place resized) is
+    /// followed without restarting the flight.
+    rest: ui::kurbo::Rect,
+    /// How far the picture has come, `0` to `1`: the least of these is what the overlays reading
+    /// publishes, so a view's own pose arrives with the last window.
+    progress: tilo_ui_base::motion::MotionValue<f64>,
+}
 
 /// Whether the part stands over its output, so a menu or a surface it shows covers it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -844,6 +874,10 @@ impl ShellPart {
     /// The part is the shell's whole screen ([`screen_layer`]): it shows the person's
     /// layout and puts each window in its well.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a part's fields are all set once, in the one place that makes it"
+    )]
     pub fn new(
         identity: ShellIdentity<'_>,
         scale: f64,
@@ -932,6 +966,10 @@ impl ShellPart {
             fullscreen: Vec::new(),
             cover: Cover::Below,
             previews: None,
+            window_places: BTreeMap::new(),
+            pictures: RefCell::new(BTreeMap::new()),
+            flight: Rc::new(std::cell::Cell::new(1.0)),
+            held_at: Cell::new(None),
             deadline: None,
             content: None,
             content_workspace: String::new(),
@@ -1228,6 +1266,49 @@ impl ShellPart {
     pub fn show_pictures(&mut self, previews: ui::widget::Previews, windows: WindowLookup) {
         self.widgets.install_previews(Some(previews.clone()));
         self.previews = Some((previews, windows));
+    }
+
+    /// Where each window the compositor holds stands on its display, by its id: the place the
+    /// picture of one flies from when a view names it, so a surface coming up (the overview)
+    /// shows the windows that are already on the desktop moving into it, and not appearing.
+    pub fn set_window_places(&mut self, places: &[(u64, ui::kurbo::Rect)]) {
+        self.window_places = places.iter().copied().collect();
+    }
+
+    /// Keep the flight's progress in `flight`, shared with the overlays reading: how far the
+    /// overview's windows have flown into it, as this part draws them.
+    pub fn share_flight(&mut self, flight: Rc<std::cell::Cell<f64>>) {
+        self.flight = flight;
+    }
+
+    /// Whether a picture is on its way from where its window stands: the part owes a frame while
+    /// one is, so the flight is drawn step by step rather than landing on the next frame.
+    pub(crate) fn pictures_moving(&self, now: std::time::Instant) -> bool {
+        self.pictures.borrow().values().any(|flight| {
+            flight.rect.is_moving(now)
+                || flight.reveal.is_moving(now)
+                || flight.progress.is_moving(now)
+        })
+    }
+
+    /// When the last picture lands: the frame the part asks for, past every other deadline.
+    pub(crate) fn pictures_settle(&self) -> Option<std::time::Instant> {
+        let now = std::time::Instant::now();
+        self.pictures
+            .borrow()
+            .values()
+            .filter_map(|flight| {
+                [
+                    flight.rect.settles_at(),
+                    flight.reveal.settles_at(),
+                    flight.progress.settles_at(),
+                ]
+                .into_iter()
+                .flatten()
+                .max()
+            })
+            .filter(|at| *at > now)
+            .max()
     }
 
     /// Read its places' pictures from `content`, the session's document media as the workspace
@@ -1823,6 +1904,14 @@ impl ShellPart {
     /// up and nothing changing, the part draws no frame.
     #[allow(dead_code, reason = "a test draws a frame between presses")]
     fn draw(&mut self) -> bool {
+        // A picture flying from its window into a view is the part's own motion, which no widget
+        // tree asks for: the part owes a frame until the last one lands. The tree itself is
+        // unchanged — the compositor draws the pictures where they are this frame.
+        let now = std::time::Instant::now();
+        if self.pictures_moving(now) {
+            self.work.drawn = self.work.drawn.wrapping_add(1);
+            return true;
+        }
         if !self.widgets.wants_frame() {
             return false;
         }

@@ -32,6 +32,10 @@ pub const WRITE_TO: &str = "write_to";
 /// Opens the one direct conversation with `who`, on [`CONVERSATIONS`], and answers it.
 pub const MESSAGE_PERSON: &str = "message_person";
 
+/// Joins the call held on a voice channel of the workspace, on [`CONVERSATIONS`]: `channel` is
+/// the channel's id, the one presence names a person's call by.
+pub const JOIN_VOICE_CHANNEL: &str = "join_voice_channel";
+
 /// Sends `body` in the channel, thread or direct conversation it is invoked on.
 pub const SEND: &str = "send";
 

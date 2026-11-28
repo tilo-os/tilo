@@ -110,6 +110,15 @@ impl ShellState {
     }
 }
 
+/// What the shell publishes of the session beyond its surfaces: the power choices this computer
+/// and this session offer, and how far the overview's windows have flown into it.
+pub(crate) struct Publishing {
+    pub(crate) power_offers: crate::power_menu::Offers,
+    /// The flight's progress, `0` to `1`, which the shell's parts keep as they draw the pictures
+    /// and the overlays reading publishes as `overview_flight`.
+    pub(crate) flight: Rc<std::cell::Cell<f64>>,
+}
+
 /// What the shell offers: the window menu's rows, and the verbs that open,
 /// close and choose from it.
 #[derive(Clone, Debug, PartialEq, Effect)]
@@ -239,6 +248,7 @@ struct Row {
 struct StackReading {
     stack: Vec<Surface>,
     here: &'static str,
+    overview_flight: f64,
     switcher_revealed: bool,
     switcher_scope: &'static str,
     spotlight: String,
@@ -322,6 +332,9 @@ pub struct ShellService {
     power_offers: crate::power_menu::Offers,
     /// The session's own queue: what choosing a row asks of the loop, as the host actions do.
     commands: Rc<std::cell::RefCell<Vec<crate::controls::SessionCommand>>>,
+    /// How far the overview's windows have flown into it, `0` to `1`, as the shell's parts keep
+    /// it: what the reading publishes for a view's own pose.
+    flight: Rc<std::cell::Cell<f64>>,
 }
 
 impl ShellService {
@@ -333,7 +346,7 @@ impl ShellService {
         shortcuts: crate::shell::mount::Shortcuts,
         peek: SuperPeek,
         emoji: EmojiLink,
-        power_offers: crate::power_menu::Offers,
+        publishing: Publishing,
         commands: Rc<std::cell::RefCell<Vec<crate::controls::SessionCommand>>>,
     ) -> Self {
         let copy = tilo_session_core::desktop::about::about_copy(
@@ -358,8 +371,9 @@ impl ShellService {
                     .map(|(label, url)| AboutLink { label, url })
                     .collect(),
             },
-            power_offers,
+            power_offers: publishing.power_offers,
             commands,
+            flight: publishing.flight,
         }
     }
 
@@ -371,7 +385,7 @@ impl ShellService {
         shortcuts: crate::shell::mount::Shortcuts,
         peek: SuperPeek,
         emoji: EmojiLink,
-        power_offers: crate::power_menu::Offers,
+        publishing: Publishing,
         commands: Rc<std::cell::RefCell<Vec<crate::controls::SessionCommand>>>,
     ) {
         services.borrow_mut().add(Box::new(Self::new(
@@ -380,7 +394,7 @@ impl ShellService {
             shortcuts,
             peek,
             emoji,
-            power_offers,
+            publishing,
             commands,
         )));
     }
@@ -792,6 +806,7 @@ impl ShellService {
                 .collect(),
             here,
             place,
+            overview_flight: self.flight.get(),
             switcher_revealed: self.surfaces.overlays.revealed(tilo_clock::now()),
             switcher_scope: self.surfaces.overlays.scope().name(),
             spotlight: self.surfaces.overlays.spotlight(),

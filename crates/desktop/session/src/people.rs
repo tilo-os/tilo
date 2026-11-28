@@ -27,6 +27,9 @@ pub enum PeopleAsk {
     /// Go to where `who` (by its presence key) works: the window of theirs shown here, else their
     /// app, as following them brings it forward once.
     GoTo { who: String },
+    /// Join the call the person `who` (by their presence key) is in: the app that holds it joins
+    /// this device to their voice channel `channel`.
+    JoinCall { who: String, channel: String },
     /// Ask this of the agent of `client`, whose card stands for the member `who` (by its presence
     /// key): an agent this device started is stopped here, anything else through its card in Console.
     Agent {
