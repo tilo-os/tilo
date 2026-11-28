@@ -581,3 +581,95 @@ async fn forget(workspaces: &Workspaces, plans: &[String]) -> Result<(), String>
     let opened = workspaces.open_vault(&workspace).await?;
     workspaces.write_vault(&opened, changes, None, None).await
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a fixture that cannot start is the test's failure"
+)]
+mod role_tests {
+    use super::*;
+
+    /// An issuer that records what it is asked to take in, and answers nothing else.
+    #[derive(Clone, Default)]
+    struct Recording(Arc<Mutex<Vec<Role>>>);
+
+    impl Issuer for Recording {
+        fn serving(&self) -> Result<(Reached, ActionService), String> {
+            Err("a test's issuer serves no tickets".to_owned())
+        }
+
+        fn device(&self) -> Result<(DeviceCert, Arc<dyn DeviceSigner>), String> {
+            Err("a test's issuer is no device".to_owned())
+        }
+
+        fn root(&self) -> Result<Option<Root>, String> {
+            Ok(None)
+        }
+
+        fn entry(&self) -> BoxFuture<'_, Result<Entry, String>> {
+            Box::pin(async { Err("a test's issuer enters nobody".to_owned()) })
+        }
+
+        fn servers(&self) -> Option<Workspaces> {
+            None
+        }
+
+        fn admit<'a>(
+            &'a self,
+            role: &'a Role,
+            _cert: &'a DeviceCert,
+        ) -> BoxFuture<'a, Result<(), String>> {
+            self.0.lock_recover().push(role.clone());
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// A ticket issued for one of the person's devices carries no role, so nothing is taken in
+    /// beside their devices; one issued for a server is, as `server.admit` takes it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_device_ticket_takes_in_nothing_beside_the_persons_devices() {
+        let (_, directory, _, issuer_cert, _daemon) =
+            super::super::workspaces::ServiceWorkspaces::test_of_person().await;
+        let recorded = Recording::default();
+        let tickets = TicketServer::new(Arc::new(recorded.clone()) as Arc<dyn Issuer>);
+        let asked = Asked {
+            user_public_key: issuer_cert.user_public_key,
+            device_public_key: [7; 32],
+            label: "attic".to_owned(),
+            agent: "tilo".to_owned(),
+            ticket: [0; 32],
+            cert: issuer_cert.clone(),
+            digest: [0; 32],
+        };
+        let approver = |role: Option<Role>| RootApprover {
+            root: Arc::new(
+                (super::super::ticket_tests::root_in(directory.path().to_path_buf()))()
+                    .expect("the root reads")
+                    .expect("the person's root is there"),
+            ),
+            device: Arc::new(ed25519_dalek::SigningKey::from_bytes(&[3; 32])),
+            cert: issuer_cert.clone(),
+            role,
+            tickets: Arc::downgrade(&tickets.0),
+        };
+        approver(None)
+            .approve(asked.clone())
+            .await
+            .expect("a device's ticket is approved");
+        assert!(
+            recorded.0.lock_recover().is_empty(),
+            "a ticket issued for a person's device takes in nothing beside their devices"
+        );
+        approver(Some(Role::Server))
+            .approve(asked)
+            .await
+            .expect("a server's ticket is approved");
+        assert_eq!(
+            *recorded.0.lock_recover(),
+            vec![Role::Server],
+            "a server's ticket takes the server in"
+        );
+    }
+}

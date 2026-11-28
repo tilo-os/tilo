@@ -396,6 +396,15 @@ impl Fleet {
     }
 }
 
+/// Where `endpoint` reaches `cert`'s, as a server this device takes in answers there: from its
+/// own view, and none where it knows no address of it — the entry then keeps the server's key
+/// alone, as one that has not started yet is entered.
+async fn reached_of(endpoint: &Endpoint, cert: &DeviceCert) -> Option<iroh::EndpointAddr> {
+    tilo_workspace_service::workspaces::servers::reached(endpoint, &cert.device_public_key)
+        .await
+        .ok()
+}
+
 impl Issuer for Fleet {
     fn serving(&self) -> Result<(Reached, ActionService), String> {
         Ok((
@@ -442,8 +451,12 @@ impl Issuer for Fleet {
             })?;
             let session = service.session();
             match role {
-                // Entered by its key alone: the server says where it answers once it runs.
-                Role::Server => server_entry(service.copies(), (session, cert), None).await,
+                // Entered where this device reaches it, as the exchange runs: the address is
+                // this device's own view of the server, never one the server claims.
+                Role::Server => {
+                    let reached = reached_of(&self.endpoint, cert).await;
+                    server_entry(service.copies(), (session, cert), reached).await
+                }
                 Role::Plan(plan) => plan_entry(service.copies(), session, plan, cert).await,
             }
         })
@@ -453,5 +466,120 @@ impl Issuer for Fleet {
         self.workspaces
             .as_ref()
             .map(|service| service.copies().clone())
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a fixture that cannot start is the test's failure"
+)]
+mod tests {
+    use super::*;
+    use tilo_workspace_service::workspaces::{person_workspace, servers};
+
+    /// The entry the person's servers keep of `key`, as the exchange wrote it.
+    async fn entry_of(workspaces: &Workspaces, key: &SigningKey) -> Option<servers::Server> {
+        servers::read(workspaces)
+            .await
+            .expect("the person's servers read")
+            .servers
+            .get(&tilo_resource::Id::from_raw(hex::encode(
+                key.verifying_key().to_bytes(),
+            )))
+            .cloned()
+    }
+
+    /// A server a ticket takes in is entered among the person's servers where this device
+    /// reaches it, as `server.admit` enters it, and taking it in again writes nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_server_taken_in_is_entered_where_this_device_reaches_it() {
+        let (issuer, directory, issuer_key, issuer_cert, _daemon) =
+            crate::device::workspaces::ServiceWorkspaces::test_of_person().await;
+        let person = issuer_cert.user_public_key;
+        person_workspace::found(issuer.copies())
+            .await
+            .expect("the person's own workspace is founded");
+        let root = (super::super::super::ticket_tests::root_in(directory.path().to_path_buf()))()
+            .expect("the person's root is kept")
+            .expect("the person's root is there");
+        let server_key =
+            SigningKey::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng));
+        let mut server_cert = DeviceCert {
+            user_public_key: person,
+            device_public_key: server_key.verifying_key().to_bytes(),
+            device_label: "attic".to_owned(),
+            capabilities: tilo_user_identity::DeviceCapabilities::member(),
+            issued_at_ns: tilo_clock::unix_now_ns().saturating_sub(1_000_000_000),
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        tilo_user_identity::sign_device_cert(&mut server_cert, &root)
+            .expect("the person's root signs a server's certificate");
+        // This device answers a join on its endpoint, as a daemon serves one, and the server's
+        // endpoint reached it as the exchange that admits it does.
+        let _served =
+            super::super::super::ticket_tests::serve(&issuer, issuer.copies().action_service());
+        let server_endpoint = super::super::super::ticket_tests::endpoint(&server_key).await;
+        let _joined = server_endpoint
+            .connect(
+                issuer.endpoint().addr(),
+                tilo_delivery_protocol::workspace_join::WORKSPACE_JOIN_ALPN,
+            )
+            .await
+            .expect("the server reaches this device");
+        // The address is discovered just after the handshake, as it is by the time a join's
+        // challenge and proof have gone over the connection.
+        let mut reached = None;
+        for _ in 0..100 {
+            if let Some(named) = reached_of(&issuer.endpoint(), &server_cert)
+                .await
+                .filter(|named| named.ip_addrs().next().is_some())
+            {
+                reached = Some(named);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let reached = reached.expect("this device learned where the server is reached");
+        let fleet = Fleet {
+            key: issuer_key,
+            cert: issuer_cert,
+            endpoint: issuer.endpoint(),
+            home: None,
+            root: super::super::super::ticket_tests::root_in(directory.path().to_path_buf()),
+            first: None,
+            workspaces: Some(Arc::clone(&issuer)),
+            service: issuer.copies().action_service(),
+        };
+        fleet
+            .admit(&Role::Server, &server_cert)
+            .await
+            .expect("the server is taken in among the person's servers");
+        let entry = entry_of(issuer.copies(), &server_key)
+            .await
+            .expect("the server is entered among the person's servers");
+        let named: iroh::EndpointAddr =
+            serde_json::from_str(&entry.endpoint).expect("the entry names an endpoint");
+        assert_eq!(
+            named, reached,
+            "the entry names where this device reaches it, not what the server claims"
+        );
+        let before = servers::read(issuer.copies())
+            .await
+            .expect("the person's servers read");
+        fleet
+            .admit(&Role::Server, &server_cert)
+            .await
+            .expect("the server is taken in again");
+        assert_eq!(
+            servers::read(issuer.copies())
+                .await
+                .expect("the person's servers read"),
+            before,
+            "a server already taken in writes nothing a second time"
+        );
     }
 }
