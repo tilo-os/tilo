@@ -929,6 +929,51 @@ fn a_scroll_keeps_the_named_descendant_in_view() {
     );
 }
 
+/// A section of a page is named, and the page's scroll asked for it shows it: a place of the
+/// window that is a section below the fold comes into view, and naming another section of the
+/// page moves to that one.
+#[test]
+fn a_page_scroll_shows_the_section_it_is_asked_for() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let section = |name: &str| {
+        let mut section =
+            crate::widget::Section::new(vec![Box::new(TestLeaf::sized(300.0, 200.0)) as Element]);
+        section.set_named(Some(name.to_owned()));
+        Box::new(section) as Element
+    };
+    let page = Column::new()
+        .push(Box::new(
+            tilo_ui_controls::widget::Container::new().with_size(300.0, 900.0),
+        ))
+        .push(section("rules"))
+        .push(Box::new(
+            tilo_ui_controls::widget::Container::new().with_size(300.0, 900.0),
+        ))
+        .push(section("services"));
+    let mut scroll = Scrollable::new_vertical()
+        .with_height(400.0)
+        .with_child(Box::new(page));
+    host_solve(&mut scroll, 400.0, 400.0);
+    assert!(
+        scroll.offset_y().abs() < f32::EPSILON,
+        "nothing asked, the page stands at its top"
+    );
+    scroll.keep_in_view("rules");
+    host_solve(&mut scroll, 400.0, 400.0);
+    let rules = scroll.offset_y();
+    assert!(
+        rules > 0.0 && rules <= 900.0,
+        "the rules section, 900 down, comes into view: {rules}"
+    );
+    scroll.keep_in_view("services");
+    host_solve(&mut scroll, 400.0, 400.0);
+    let services = scroll.offset_y();
+    assert!(
+        services > rules,
+        "naming another section moves to it: {services}"
+    );
+}
+
 /// A wheel goes to the scroller under the pointer, innermost first: one that does not scroll that
 /// way, or that the pointer stands outside of, leaves it to the one above, as a row of windows
 /// takes the sideways wheel a window's own column is no use for.

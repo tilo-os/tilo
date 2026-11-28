@@ -35,6 +35,10 @@ pub struct SectionProps {
     /// A collapsible section opened or closed: whether it is open now is the value.
     #[component(event(value = bool))]
     pub toggle: Event,
+    /// What a scroll holding it is asked to show it by (`ui.Scroll(keep:)`): a place of the
+    /// window that is a section of its page.
+    #[component(data)]
+    pub name: Option<String>,
 }
 
 impl Described for Section {
@@ -52,12 +56,14 @@ impl Described for Section {
             expanded,
             motion,
             toggle,
+            name,
         } = props;
         let mut section = match title {
             Some(title) if !title.is_empty() => Self::titled(title, content),
             _ => Self::new(content),
         };
         section.set_feel(motion.unwrap_or(tilo_ui_base::motion::Feel::Standard));
+        section.set_named(name);
         if !collapsible {
             return section;
         }
@@ -75,7 +81,9 @@ impl Described for Section {
             expanded,
             motion,
             toggle,
+            name,
         } = props;
+        self.set_named(name);
         self.set_feel(motion.unwrap_or(tilo_ui_base::motion::Feel::Standard));
         let title = title.filter(|title| !title.is_empty());
         if title != self.header {

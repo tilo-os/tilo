@@ -5221,6 +5221,14 @@
               }
             }
           }
+        },
+        {
+          "name": "name",
+          "doc": "What a scroll holding it is asked to show it by (`ui.Scroll(keep:)`): a place of the window that is a section of its page.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
         }
       ],
       "parts": [

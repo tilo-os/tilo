@@ -1131,6 +1131,9 @@ pub struct Section {
     feel: tilo_ui_base::motion::Feel,
     pointer: Option<Rc<Cell<bool>>>,
     structure: tilo_ui_base::widget::StructureChange,
+    /// What the section is called where a scroll is asked to show it (`Scrollable::keep_in_view`):
+    /// a place of the window that is a section of its page.
+    named: Option<String>,
 }
 
 impl Section {
@@ -1149,7 +1152,13 @@ impl Section {
             feel: tilo_ui_base::motion::Feel::Standard,
             pointer: None,
             structure: tilo_ui_base::widget::StructureChange::None,
+            named: None,
         }
+    }
+
+    /// Call the section `name`, which a scroll holding it is asked to show it by.
+    pub fn set_named(&mut self, name: Option<String>) {
+        self.named = name;
     }
 
     /// Play its content arriving and leaving at `feel` rather than the theme's pace.
@@ -1388,6 +1397,10 @@ impl Widget for Section {
 
     fn name(&self) -> &'static str {
         "Section"
+    }
+
+    fn kept_in_view(&self) -> Option<&str> {
+        self.named.as_deref()
     }
 
     fn take_structure_dirty(&mut self) -> bool {

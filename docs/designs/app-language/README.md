@@ -478,6 +478,11 @@ then goes there. Like any action, it is refused on a resource the caller is not 
 A place takes an action's options after its words: `on show images "Images" (key: "2", icon:
 .layers): set(place, "images")`. The key opens it from the window, and search shows the icon.
 
+A place can be a section of a page. The section names itself (`ui.Section("Rules", name:
+"rules")`), the page's scroll keeps the named one in view (`ui.Scroll(keep: section)`), and the
+place names it: `on show rules "Rules": set(section, "rules")`. The page glides to the section
+with the shared scroll motion, and lands on it at once under reduced motion.
+
 An app never declares an action of its own to open one of its places (`open_queue`,
 `show_supervision`). That is a second path beside this one, and a sweep deletes it. A place
 that has to make something first runs the action that makes it in its `on show`. Chat's main
