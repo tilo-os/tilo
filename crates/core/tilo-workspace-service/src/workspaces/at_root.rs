@@ -23,10 +23,12 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 
 use serde_json::Value;
-use tilo_actions::remote::asked::{AT_ROOT, AskedDispatch, AskedFacts, Fact, KeptAsk};
+use tilo_actions::remote::asked::{
+    AT_ROOT, AskedBy, AskedDispatch, AskedFacts, DEVICES_KIND, Fact, KeptAsk,
+};
 use tilo_actions::remote::{ActionCallError, Caller, InvokeArgument, InvokeRequest};
 use tilo_actions::{ActionFailure, ActionOutput, InvocationId, InvocationUpdate};
-use tilo_remote_actions::asked::AskedStore;
+use tilo_remote_actions::asked::{AskedStore, device_adding, device_may_add};
 use tilo_server_protocol::workspaces::{
     CREATE_OWN_WORKSPACE, CreatedWorkspace, HOST_ACTIONS_PROVIDER, HOST_WORKSPACES_RESOURCE,
     WorkspaceLabels, WorkspaceSummary,
@@ -37,6 +39,20 @@ use super::{WeakWorkspaces, Workspaces};
 
 mod found;
 pub use found::{NOT_FOR_THIS_DEVICE, found_target, is_found};
+
+/// The device that wrote `ask` into its workspace, where its signature over the call holds.
+fn written_by(ask: &KeptAsk) -> Option<[u8; 32]> {
+    let (device, signature) = ask.written_by.as_ref()?;
+    let (mut key, mut signed) = ([0; 32], [0; 64]);
+    hex::decode_to_slice(device, &mut key).ok()?;
+    hex::decode_to_slice(signature, &mut signed).ok()?;
+    let signature = ed25519_dalek::Signature::from_bytes(&signed);
+    let verifying = ed25519_dalek::VerifyingKey::from_bytes(&key).ok()?;
+    verifying
+        .verify_strict(&ask.signed_bytes(), &signature)
+        .ok()?;
+    Some(key)
+}
 
 /// A call the host runs at the root, on its way to how it ended.
 pub type RootRun = Pin<Box<dyn Future<Output = InvocationUpdate> + Send>>;
@@ -569,7 +585,9 @@ impl AtRoot {
             // Any other call waits for the person here: the device that asked reads that it
             // reached a device that keeps their root before they answer.
             if !is_found(&ask.request) {
-                if ask.seen.is_none() {
+                if self.adds_unasked(ask) {
+                    ask.taken.clone_from(&here);
+                } else if ask.seen.is_none() {
                     asked.push(ask.at.clone());
                 }
                 continue;
@@ -593,6 +611,35 @@ impl AtRoot {
         for (invocation, why) in refused {
             self.store.settle_for(invocation, failed(invocation, &why));
         }
+    }
+
+    /// Whether `ask` adds a device for a device of the person's they let add theirs, while they
+    /// let it ([`device_may_add`]): it runs at once, and nobody is asked. Who asks is the device
+    /// that wrote the record ([`written_by`]), never what its facts say: its card names that
+    /// device, and an ask no device signed names none to let.
+    fn adds_unasked(&self, ask: &mut KeptAsk) -> bool {
+        let writer = written_by(ask);
+        if ask.facts.kind == DEVICES_KIND
+            && let AskedBy::Device(named) = &mut ask.facts.by
+        {
+            named.id = writer.map(hex::encode).unwrap_or_default();
+        }
+        let adding = device_adding(&ask.request, &ask.facts);
+        let (Some(workspaces), Some(device), None) = (self.workspaces.upgrade(), adding, &ask.seen)
+        else {
+            return false;
+        };
+        let (person, now) = (workspaces.device_cert().user_public_key, tilo_clock::wall());
+        let (workspace, person) = (&ask.at.workspace, hex::encode(person));
+        let may = |access: tilo_action_policy::MemberAccess| {
+            let cx = tilo_action_policy::Context::at_time(now);
+            access.person_id() == Some(person.as_str())
+                && device_may_add(&access.policy.grants, workspace, device, &cx)
+        };
+        let read = workspaces.read_now(workspace, |peer| {
+            peer.permissions(device, now).is_ok_and(may)
+        });
+        ask.person == person && read.is_some_and(|(_, may)| may)
     }
 
     /// What `request` asks, as the person: a new workspace founded once, here, with them as its
@@ -924,6 +971,91 @@ impl AskedDispatch for AtRoot {
                 invocation,
                 message: Some(message.to_owned()),
             },
+        );
+    }
+}
+
+#[cfg(test)]
+mod device_add_tests {
+    #![allow(clippy::unwrap_used, reason = "in a test this is the assertion")]
+    use super::{AT_ROOT, AtRoot, KeptAsk};
+    use crate::workspaces::fixtures::{self, RootIn, hosting_device, member_device, test_host};
+    use ed25519_dalek::{Signer as _, SigningKey};
+    use tilo_actions::remote::asked::{AskedRecords as _, DEVICE_ADD_SPAN_MS, Offer, Resolve};
+
+    /// A device asking to add one of `person`'s in `workspace`, signed by `key` as `device`.
+    fn adding(workspace: &str, person: [u8; 32], by: Option<(&SigningKey, [u8; 32])>) -> KeptAsk {
+        let target = tilo_server_protocol::device_tickets::target("issue");
+        let request = tilo_actions::remote::InvokeRequest::plain(target, serde_json::Map::new());
+        let mut ask: KeptAsk = serde_json::from_value(serde_json::json!({
+            "at": {"workspace": workspace, "record": request.invocation.0.to_string()},
+            "person": hex::encode(person), "askedAtMs": 0, "dispatch": AT_ROOT, "context": null,
+            "caller": tilo_actions::remote::Caller::authenticated(person, [0; 32]).kept(),
+            "request": request, "facts": {"by": {"device": {"id": "", "name": "ci"}},
+                "kind": "tilo.device.devices", "plural": "for 24 hours"},
+        }))
+        .unwrap();
+        let signed = by.map(|(key, device)| (device, key.sign(&ask.signed_bytes()).to_bytes()));
+        ask.written_by = signed.map(|(device, sig)| (hex::encode(device), hex::encode(sig)));
+        ask
+    }
+
+    /// The device the person lets add theirs adds them unasked until they take it back or the
+    /// day ends; another device of theirs, a forged signature and an unsigned ask are asked.
+    #[tokio::test]
+    async fn a_device_let_add_devices_adds_them_unasked_for_a_day() {
+        let state = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let host = test_host(state.path(), &key, &cert).await;
+        let workspaces = host.workspaces();
+        let workspace = workspaces.create("Mine").await.unwrap().workspace;
+        let (other_key, other) = member_device(workspaces, &workspace, &cert, 7).await;
+        let store = workspaces.asked_store().unwrap();
+        let root = std::sync::Arc::new(RootIn(fixtures::persons_root()));
+        let at_root = AtRoot::new(&store, workspaces, root);
+        at_root.serve();
+        let (person, me) = (cert.user_public_key, cert.device_public_key);
+        let asked = |by| {
+            let ask = adding(&workspace, person, by);
+            let at = ask.at.clone();
+            at_root.kept_changed(vec![ask]);
+            store
+                .asked_of(&person)
+                .into_iter()
+                .find(|row| row.record == at)
+        };
+
+        let first = asked(Some((&key, me))).unwrap();
+        assert!(first.offers.contains(&Offer::ApproveAndGrant), "{first:?}");
+        let always = Resolve {
+            resolution: Offer::ApproveAndGrant,
+            ..Resolve::default()
+        };
+        let answering = fixtures::caller(&cert).in_workspace(workspace.clone());
+        let _ = fixtures::settled(store.resolve(&first.record, &answering, &always)).await;
+        let policy = workspaces.policy_of(&workspace).await.unwrap();
+        let mine = tilo_action_policy::Grantee::Device(me);
+        let grant = policy
+            .grants
+            .into_iter()
+            .find(|grant| grant.grantee == mine)
+            .unwrap();
+
+        assert!(asked(Some((&key, me))).is_none(), "it adds unasked");
+        let by_other = Some((&other_key, other.device_public_key));
+        assert!(asked(by_other).is_some(), "only the device let add them");
+        assert!(
+            asked(Some((&other_key, me))).is_some(),
+            "a forged signature"
+        );
+        assert!(asked(None).is_some(), "an unsigned ask");
+        let after_a_day = tilo_clock::unix_now_ms() + DEVICE_ADD_SPAN_MS + 1;
+        let later = tilo_clock::with_wall_ms(after_a_day, || asked(Some((&key, me))));
+        assert!(later.is_some(), "a day later it asks again");
+        fixtures::taken_back(workspaces, &workspace, &cert, [grant.id]).await;
+        assert!(
+            asked(Some((&key, me))).is_some(),
+            "taken back, it asks again"
         );
     }
 }

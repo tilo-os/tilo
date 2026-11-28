@@ -1523,6 +1523,8 @@ fn holder_kind(grantee: &tilo_action_policy::Grantee) -> &'static str {
         Grantee::Member(tilo_member_types::MemberId::Agent { .. }) => "agent",
         Grantee::Member(_) => "person",
         Grantee::App(_) => "app",
+        Grantee::Device(_) => "device",
+        Grantee::Program { .. } => "program",
         Grantee::Role(_) | Grantee::CustomRole(_) | Grantee::AnyKey => "role",
     }
 }

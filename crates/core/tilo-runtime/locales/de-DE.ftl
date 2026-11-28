@@ -135,6 +135,8 @@ unlock-unanswered = Niemand hat rechtzeitig geantwortet, daher wurde das Gerät 
 
 # Ein Programm auf diesem Computer, das seinen Dienst selbst erreicht, fragt nach etwas, das nur
 # die Identität der Person signiert: $path ist die Datei des Programms, wie das System sie nennt.
+devices-add-always-verb = Geräte hinzufügen
+devices-add-always-for = für 24 Stunden
 asked-by-program = ein Programm ({ $path })
 asked-by-a-program = ein Programm
 asked-program-unanswered = Keines deiner Geräte hat geantwortet, daher hat sich nichts geändert.

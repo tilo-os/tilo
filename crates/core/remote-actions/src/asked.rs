@@ -13,15 +13,16 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use tilo_action_policy::Answer;
+use tilo_action_policy::{Answer, Grantee};
+use tilo_action_types::ActionKind;
 use tilo_lock::MutexRecover as _;
 use zeroize::Zeroizing;
 
 use tilo_actions::outcome::InvocationId;
 use tilo_actions::remote::asked::{
     Approval, ApprovalsHanded, Asked, AskedBy, AskedDispatch, AskedFacts, AskedGrants,
-    AskedKeeping, AskedRecords, Giving, KeptAsk, Offer, RecordRef, Resolve, answering_person,
-    asked_person,
+    AskedKeeping, AskedRecords, DEVICE_ADD_SPAN_MS, DEVICES_KIND, Giving, KeptAsk, Offer,
+    RecordRef, Resolve, answering_person, asked_person,
 };
 use tilo_actions::remote::secret_arguments::{
     SecretParameters, restore, secret_arguments, without_secrets,
@@ -176,6 +177,7 @@ impl Record {
             edited: self.edited.clone(),
             pressed: self.pressed.clone(),
             sealed: self.sealed.clone(),
+            written_by: None,
         }
     }
 }
@@ -1168,6 +1170,18 @@ pub fn asked_grant(
     (answer, person): (Answer, &str),
 ) -> Result<tilo_action_policy::Grant, ActionCallError> {
     use tilo_action_policy::agent_answers::{AnswerScope, answer_grant};
+    // A device of the person's lets add their devices for a day, and asks again after.
+    if let Some(device) = device_adding(request, facts) {
+        let until = tilo_clock::unix_now_ms().saturating_add(DEVICE_ADD_SPAN_MS);
+        return Ok(answer_grant(
+            workspace,
+            tilo_action_policy::Grantee::Device(device),
+            (&device_add_scope(), ActionKind::Outside),
+            answer,
+            tilo_action_policy::Grantee::person(person.to_owned()),
+        )
+        .with_lifetime(tilo_action_types::Lifetime::Until(until)));
+    }
     let delegate = match &facts.by {
         AskedBy::Agent(agent) => {
             tilo_action_policy::Grantee::agent(agent.id.clone(), person.to_owned())
@@ -1203,6 +1217,43 @@ pub fn asked_grant(
         answer,
         tilo_action_policy::Grantee::person(person.to_owned()),
     ))
+}
+
+/// The device a question to add one of the person's devices is asked from, by its key: only
+/// for `devices#issue` itself, whatever else its facts say.
+#[must_use]
+pub fn device_adding(request: &InvokeRequest, facts: &AskedFacts) -> Option<[u8; 32]> {
+    let (target, mut key) = (&request.target, [0; 32]);
+    let AskedBy::Device(device) = &facts.by else {
+        return None;
+    };
+    let adds = facts.kind == DEVICES_KIND
+        && target.provider == "tilo.device"
+        && target.address.resource == "devices"
+        && target.address.action == "issue";
+    (adds && hex::decode_to_slice(&device.id, &mut key).is_ok()).then_some(key)
+}
+
+fn device_add_scope() -> tilo_action_policy::agent_answers::AnswerScope {
+    tilo_action_policy::agent_answers::AnswerScope::action("tilo.device", DEVICES_KIND, "issue")
+}
+
+/// Whether `grants`, those of `workspace`, let `device` add its person's devices unasked now.
+#[must_use]
+pub fn device_may_add(
+    grants: &[tilo_action_policy::Grant],
+    workspace: &str,
+    device: [u8; 32],
+    cx: &tilo_action_policy::Context<'_>,
+) -> bool {
+    let (node, grantee) = (device_add_scope().node(workspace), Grantee::Device(device));
+    grants.iter().any(|grant| {
+        grant.grantee == grantee
+            && grant.answer == Answer::Allow
+            && grant.is_live(cx)
+            && grant.kinds.contains(ActionKind::Outside)
+            && cx.covers(&grant.node, &node)
+    })
 }
 
 impl Record {

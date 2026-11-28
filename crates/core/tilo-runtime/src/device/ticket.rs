@@ -993,6 +993,11 @@ impl Tickets {
         }))
     }
 
+    /// This device's certificate.
+    pub(crate) fn cert(&self) -> &DeviceCert {
+        &self.0.cert
+    }
+
     /// The device a ticket made of this computer through these device actions, once one did.
     pub(crate) fn logged_in(&self) -> tokio::sync::watch::Receiver<Option<Box<Device>>> {
         self.0.logged_in.subscribe()

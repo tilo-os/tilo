@@ -181,7 +181,11 @@ fn grant_row(
                 can_revoke: may_revoke,
             });
         }
-        Grantee::Role(_) | Grantee::CustomRole(_) | Grantee::App(_) => return None,
+        Grantee::Role(_)
+        | Grantee::CustomRole(_)
+        | Grantee::App(_)
+        | Grantee::Device(_)
+        | Grantee::Program { .. } => return None,
     };
     let holder_person = holder.person_id();
     if holder_person == Some(person) {

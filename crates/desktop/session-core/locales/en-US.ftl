@@ -464,6 +464,7 @@ workspace-settings-permission-detail = { $allows }, { $grantor }
 workspace-settings-section-apps = Apps
 workspace-settings-section-people = People
 workspace-settings-section-agents = Agents
+workspace-settings-section-devices = Devices and programs
 workspace-settings-section-roles = Roles
 workspace-settings-subject-role = everyone with { $role }
 workspace-settings-grant-network = Network access

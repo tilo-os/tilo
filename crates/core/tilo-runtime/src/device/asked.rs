@@ -283,7 +283,8 @@ impl DeviceAsked {
             return Ok(receipt);
         }
         let workspace = run.workspace();
-        let program = matches!(facts.by, AskedBy::Program { .. });
+        let program =
+            matches!(facts.by, AskedBy::Program { .. }) || caller.handed_program().is_some();
         let at = self
             .at_root
             .write_asked(workspace, caller, request, &facts)

@@ -574,6 +574,12 @@ impl Approval {
     }
 }
 
+/// The resource type a device of the person's asks to add another on: the one question a
+/// device is answered "always" for, and then for [`DEVICE_ADD_SPAN_MS`] alone.
+pub const DEVICES_KIND: &str = "tilo.device.devices";
+/// How long a device the person lets add their devices may: a day.
+pub const DEVICE_ADD_SPAN_MS: u64 = 24 * 60 * 60 * 1000;
+
 /// An answer a person may give an asked record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -588,14 +594,17 @@ pub enum Offer {
 impl Offer {
     /// What a question showing `facts` offers, in the order they are shown: approve, approve
     /// and grant where there is a resource type to name and an agent or an app to grant it
-    /// to, and decline.
+    /// to, or a device of the person's asking to add another ([`DEVICES_KIND`]), and decline.
     #[must_use]
     pub fn of(facts: &AskedFacts) -> Vec<Self> {
         let mut offers = vec![Self::Approve];
-        if facts.plural.is_some()
-            && facts.choices.is_empty()
-            && !matches!(facts.by, AskedBy::Device(_) | AskedBy::Program { .. })
-        {
+        let devices = facts.kind == DEVICES_KIND;
+        let grantable = match facts.by {
+            AskedBy::Device(_) => devices,
+            AskedBy::Program { .. } => false,
+            AskedBy::Agent(_) | AskedBy::App { .. } => !devices,
+        };
+        if facts.plural.is_some() && facts.choices.is_empty() && grantable {
             offers.push(Self::ApproveAndGrant);
         }
         offers.push(Self::Decline);
@@ -875,6 +884,21 @@ pub struct KeptAsk {
     /// of the device that asked alone, and a call kept from before it started again cannot run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sealed: Vec<String>,
+    /// The device that wrote it into its workspace, by its key, and its signature over the call
+    /// ([`Self::signed_bytes`]), both in hex: who asks, as a device that keeps the root reads it,
+    /// whatever its facts say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_by: Option<(String, String)>,
+}
+
+impl KeptAsk {
+    /// What the device that writes this record signs: where it is kept and the call it keeps.
+    #[must_use]
+    pub fn signed_bytes(&self) -> Vec<u8> {
+        let (at, call) = (&self.at, (&self.request.target, &self.request.argument));
+        let kept = serde_json::to_vec(&(&at.workspace, &at.record, call)).unwrap_or_default();
+        [b"tilo kept ask v1\0".as_slice(), &kept].concat()
+    }
 }
 
 /// Where a host keeps the asked records that wait, across its restarts: each kept once it is
@@ -1068,5 +1092,26 @@ mod tests {
         .with_fact("To", "https://visa.example");
         let wire = postcard::to_allocvec(&facts).unwrap();
         assert_eq!(postcard::from_bytes::<AskedFacts>(&wire).unwrap(), facts);
+    }
+
+    /// Adding devices is let "always" only to a device of the person's: never to a program, nor
+    /// to an agent.
+    #[test]
+    fn only_a_device_is_let_add_devices_always() {
+        let always = |by| {
+            let plural = Some("for 24 hours".into());
+            let facts = AskedFacts {
+                kind: DEVICES_KIND.into(),
+                plural,
+                ..AskedFacts::by(by)
+            };
+            Offer::of(&facts).contains(&Offer::ApproveAndGrant)
+        };
+        assert!(always(AskedBy::Device(Named::default())));
+        assert!(!always(AskedBy::Program {
+            name: "/usr/bin/tilo".into(),
+            app_id: None
+        }));
+        assert!(!always(AskedBy::Agent(Named::default())));
     }
 }

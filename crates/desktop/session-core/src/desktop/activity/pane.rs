@@ -3298,7 +3298,7 @@ fn describe_grantee(grantee: &Grantee, app: Option<&tilo_member_types::AppId>) -
         Grantee::Role(_) => t("activity-capability-this-workspace"),
         Grantee::CustomRole(id) => id.clone(),
         Grantee::App(app) => app.clone(),
-        Grantee::AnyKey => grantee.to_string(),
+        Grantee::AnyKey | Grantee::Device(_) | Grantee::Program { .. } => grantee.to_string(),
     };
     match app {
         Some(app) => t_args(

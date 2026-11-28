@@ -48,6 +48,8 @@ pub fn reading_grant_id(grantee: &Grantee, node: &TreePath) -> GrantId {
         Grantee::CustomRole(role) => format!("custom-role:{role}"),
         Grantee::App(app) => format!("app:{app}"),
         Grantee::AnyKey => "any-key".to_owned(),
+        Grantee::Device(key) => format!("device:{}", hex::encode(key)),
+        Grantee::Program { path, .. } => format!("program:{path}"),
     };
     GrantId::new(format!("reads:{who}:{node}"))
 }

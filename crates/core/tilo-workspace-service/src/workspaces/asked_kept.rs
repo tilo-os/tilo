@@ -220,6 +220,19 @@ async fn write_as(
     change: &Change,
 ) -> Result<(), String> {
     let workspace = change.workspace().to_owned();
+    // The device that writes the call signs it, so a device that keeps the root knows who asks.
+    let stamped;
+    let change = match change {
+        Change::Keep(ask) if ask.written_by.is_none() => {
+            let mut ask = ask.clone();
+            let signature = device.signer.sign(ask.signed_bytes()).await;
+            let signature = signature.map_err(|error| error.to_string())?;
+            ask.written_by = Some((hex::encode(device.device()), hex::encode(signature)));
+            stamped = Change::Keep(ask);
+            &stamped
+        }
+        change => change,
+    };
     workspaces
         .author_record_as(device, &workspace, (PROVIDER, KIND, RECORD), |doc| {
             let calls = match doc.get(ROOT, CALLS).map_err(|error| error.to_string())? {

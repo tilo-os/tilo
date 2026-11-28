@@ -33,6 +33,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tilo_action_services::workspace_invocations::Origin;
+use tilo_actions::remote::asked::{AskedBy, DEVICES_KIND, Fact, Named};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, InvocationReceipt,
     InvocationState, InvokeArgument, InvokeRequest, Pending, ReceiptStatus, RemoteActionMessage,
@@ -6528,16 +6529,21 @@ pub(crate) fn device_action(
         return run_device_action(invocations, tickets, caller, asked_by, request, workspace);
     }
     let (done, answer) = tilo_actions::remote::pending();
+    // This device, where it asks to add one of the person's: the card names it.
+    let adding = Tickets::adds_a_device(&request).then(|| Named {
+        id: hex::encode(tickets.cert().device_public_key),
+        name: tickets.cert().device_label.clone(),
+    });
     let (asked, callers, workspace) = (
         asked.cloned(),
-        (caller.clone(), judged.clone()),
+        (caller.clone(), judged.clone(), adding),
         workspace.to_owned(),
     );
     let invocation = request.invocation;
     tickets.root_only_call(workspace.clone(), invocation, move |kept| {
         let answered = Pending::ready(hand_on_to_root(
             asked.as_deref(),
-            (&callers.0, &callers.1),
+            (&callers.0, &callers.1, callers.2),
             &request,
             (workspace, kept),
         ));
@@ -6571,10 +6577,11 @@ fn run_device_action(
 
 /// Keep `request`, which only the person's root signs, for a device of theirs that keeps it, as
 /// the cap of a device that keeps none answers: or follow `kept`, its record kept there already.
-/// `caller` is what the connection carries, and `judged` who asks in its run: the card names it.
+/// `caller` is what the connection carries, and `judged` who asks in its run: the card names it,
+/// or `adding`, this device, where it asks to add one of the person's.
 fn hand_on_to_root(
     asked: Option<&super::asked::DeviceAsked>,
-    (caller, judged): (&Caller, &Caller),
+    (caller, judged, adding): (&Caller, &Caller, Option<Named>),
     request: &InvokeRequest,
     (workspace, kept): (String, Option<tilo_actions::remote::asked::KeptAsk>),
 ) -> Result<InvocationReceipt, ActionCallError> {
@@ -6594,12 +6601,20 @@ fn hand_on_to_root(
         on: listed.map(|action| action.resource_label),
         ..super::boot_unlock::asked_facts(request).unwrap_or_default()
     };
-    // A program's card names the program that asks.
-    if let Some(program) = judged.handed_program() {
-        facts.by = tilo_actions::remote::asked::AskedBy::Program {
-            name: program.to_owned(),
-            app_id: None,
-        };
+    // A device of the person's asking to add another names itself, with the program on it that
+    // asked as a line, so the person may let it add theirs for a day; a program's card elsewhere
+    // names the program, and an agent's the agent.
+    let program = judged.handed_program();
+    if let Some(device) = adding.filter(|_| judged.acting().agent_id().is_none()) {
+        let line = |program: &str| Fact::new(String::new(), program);
+        facts.facts.extend(program.map(line));
+        facts.by = AskedBy::Device(device);
+        DEVICES_KIND.clone_into(&mut facts.kind);
+        facts.verb = crate::i18n::t("devices-add-always-verb");
+        facts.plural = Some(crate::i18n::t("devices-add-always-for"));
+    } else if let Some(program) = program {
+        let name = program.to_owned();
+        facts.by = AskedBy::Program { name, app_id: None };
     }
     // An agent asking for the person's root answers as the agent it is, so the card says who
     // wants it; the person's own call is theirs.

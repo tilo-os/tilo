@@ -183,6 +183,12 @@ pub enum Grantee {
     /// workspace's entry sets these ([`crate::EntryPolicy::visitor_grants`]); nobody grants
     /// one by hand.
     AnyKey,
+    /// One device, by its key: what its person let it do on its own for a while, such as a
+    /// host with no screen adding their computers.
+    Device([u8; 32]),
+    /// One program, by the path its kernel ran it from and the SHA-256 of the image running:
+    /// another binary later at the same path is not it.
+    Program { path: String, sha256: [u8; 32] },
 }
 
 impl Grantee {
@@ -224,7 +230,7 @@ impl Grantee {
     pub fn as_member(&self) -> Option<&tilo_member_types::MemberId> {
         match self {
             Self::Member(member) => Some(member),
-            Self::Role(_) | Self::App(_) | Self::CustomRole(_) | Self::AnyKey => None,
+            _ => None,
         }
     }
 
@@ -261,7 +267,7 @@ impl Grantee {
     pub fn app_id(&self) -> Option<&str> {
         match self {
             Self::App(app) => Some(app),
-            Self::Member(_) | Self::Role(_) | Self::CustomRole(_) | Self::AnyKey => None,
+            _ => None,
         }
     }
 
@@ -269,7 +275,7 @@ impl Grantee {
     pub fn role_of(&self) -> Option<Role> {
         match self {
             Self::Role(role) => Some(*role),
-            Self::Member(_) | Self::App(_) | Self::CustomRole(_) | Self::AnyKey => None,
+            _ => None,
         }
     }
 }
@@ -282,6 +288,8 @@ impl fmt::Display for Grantee {
             Self::CustomRole(id) => write!(f, "role {id}"),
             Self::App(app) => write!(f, "app {app}"),
             Self::AnyKey => f.write_str("any visitor"),
+            Self::Device(key) => write!(f, "device {}", hex::encode(key)),
+            Self::Program { path, .. } => write!(f, "program {path}"),
         }
     }
 }

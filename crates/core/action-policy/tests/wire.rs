@@ -81,7 +81,11 @@ tilo_test_env::scenario! {
 
     phase a_grantee_keeps_its_bytes;
     {
+        let device = [[0x05].as_slice(), &[7; 32]].concat();
+        let program = [[0x06, 0x01, b'p'].as_slice(), &[9; 32]].concat();
         let cases: &[(Grantee, &[u8])] = &[
+            (Grantee::Device([7; 32]), &device),
+            (Grantee::Program { path: "p".into(), sha256: [9; 32] }, &program),
             (Grantee::person("p"), &[0x00, 0x00, 0x01, b'p']),
             (Grantee::agent("a", "p"), &[0x00, 0x01, 0x01, b'a', 0x01, b'p']),
             (Grantee::bot("b"), &[0x00, 0x02, 0x01, b'b']),
@@ -95,7 +99,9 @@ tilo_test_env::scenario! {
                 | Grantee::Role(_)
                 | Grantee::App(_)
                 | Grantee::CustomRole(_)
-                | Grantee::AnyKey => {
+                | Grantee::AnyKey
+                | Grantee::Device(_)
+                | Grantee::Program { .. } => {
                     stored_as!(grantee, golden);
                 }
             }

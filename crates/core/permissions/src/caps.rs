@@ -435,7 +435,9 @@ impl CapOverride {
                     Grantee::Role(_)
                     | Grantee::App(_)
                     | Grantee::CustomRole(_)
-                    | Grantee::AnyKey => false,
+                    | Grantee::AnyKey
+                    | Grantee::Device(_)
+                    | Grantee::Program { .. } => false,
                 },
                 None => false,
             })

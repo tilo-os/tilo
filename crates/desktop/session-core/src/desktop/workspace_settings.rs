@@ -328,6 +328,7 @@ pub fn granted_by_parts(
             false,
         ),
         Grantee::AnyKey => (who.to_string(), "visitor", false),
+        Grantee::Device(_) | Grantee::Program { .. } => (who.to_string(), "device", false),
     }
 }
 
@@ -364,6 +365,8 @@ pub enum RecipientKind {
     Member,
     Agent,
     Role,
+    /// One device or program its person let act on its own for a while.
+    Device,
 }
 
 impl RecipientKind {
@@ -373,6 +376,7 @@ impl RecipientKind {
             RecipientKind::Member => "workspace-settings-section-people",
             RecipientKind::Agent => "workspace-settings-section-agents",
             RecipientKind::Role => "workspace-settings-section-roles",
+            RecipientKind::Device => "workspace-settings-section-devices",
         })
     }
 }
@@ -398,7 +402,7 @@ impl GrantRecipient {
                 None,
             )),
             // A role-wide grant is a policy decision, not a per-workspace click.
-            RecipientKind::Role => None,
+            RecipientKind::Role | RecipientKind::Device => None,
         }
     }
 
@@ -413,6 +417,7 @@ impl GrantRecipient {
                 |member| person_name(ws, local_user, &member),
             ),
             RecipientKind::App => app_display_name(apps, &self.id),
+            RecipientKind::Device => self.id.clone(),
             // A role is listed as the phrase its section reads.
             RecipientKind::Role => ws
                 .policy
@@ -532,7 +537,7 @@ pub fn grant_recipient_key(entry: &GrantRecipient) -> Option<String> {
         RecipientKind::Member => "member",
         RecipientKind::Agent => "agent",
         RecipientKind::App => "app",
-        RecipientKind::Role => return None,
+        RecipientKind::Role | RecipientKind::Device => return None,
     };
     Some(format!("{kind}:{}", entry.id))
 }
@@ -816,7 +821,9 @@ fn grantee_is_person(grantee: &Grantee, user: &str) -> bool {
         | Grantee::Role(_)
         | Grantee::CustomRole(_)
         | Grantee::App(_)
-        | Grantee::AnyKey => false,
+        | Grantee::AnyKey
+        | Grantee::Device(_)
+        | Grantee::Program { .. } => false,
     }
 }
 
@@ -937,6 +944,11 @@ fn classify_grantee(grantee: &Grantee) -> GrantRecipient {
             kind: RecipientKind::Role,
             id: id.clone(),
         },
+        // The device's key or the program's full path: what the person lets act on its own.
+        Grantee::Device(_) | Grantee::Program { .. } => GrantRecipient {
+            kind: RecipientKind::Device,
+            id: grantee.to_string(),
+        },
         // Listed with the entry that sets it, never here (`listed_capabilities`).
         Grantee::AnyKey => GrantRecipient {
             kind: RecipientKind::Role,
@@ -1040,7 +1052,9 @@ pub fn listed_permissions(
                         Grantee::Role(_)
                         | Grantee::App(_)
                         | Grantee::CustomRole(_)
-                        | Grantee::AnyKey => None,
+                        | Grantee::AnyKey
+                        | Grantee::Device(_)
+                        | Grantee::Program { .. } => None,
                     },
                 ),
             };

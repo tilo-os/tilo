@@ -136,6 +136,8 @@ unlock-unanswered = Nobody answered in time, so the device was not unlocked
 
 # A program on this computer that dialled its daemon itself asks for what only the person's root
 # signs: $path is the program's file, as the system names it.
+devices-add-always-verb = add devices
+devices-add-always-for = for 24 hours
 asked-by-program = a program ({ $path })
 asked-by-a-program = a program
 asked-program-unanswered = No device of yours answered, so nothing changed.
