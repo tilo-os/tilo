@@ -691,3 +691,45 @@ fn keys_and_reduced_motion_land_the_thumb() {
         assert!(!s.needs_animation_frame());
     });
 }
+
+/// What shows a value is its fill and, on a slider, its thumb: each stands at the non-text floor
+/// against the ground it is set on, and the fill against the track beside it, on every ground a
+/// card or a panel re-points. The unfilled track is decorative under WCAG 1.4.11, since the fill
+/// already shows the value, so it stays a faint interior and is not held to the floor.
+#[test]
+fn a_value_reads_by_its_fill_and_thumb_on_every_ground() {
+    use tilo_ui_base::a11y::contrast_ratio;
+    use tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST as FLOOR;
+    let mut failures = Vec::new();
+    for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
+        let s = &theme.tokens.colors.surfaces;
+        for ground in [s.content, s.raised, s.sidebar, s.overlay] {
+            let on = theme.on_ground(ground);
+            let c = &on.tokens.colors;
+            let fill = c.intent.value_fill;
+            let (thumb, ring) = thumb_colors(&on, fill, c.surfaces.raised);
+            let thumb_seen = contrast_ratio(thumb, ground).max(contrast_ratio(ring, ground));
+            for (what, ratio) in [
+                ("fill on its ground", contrast_ratio(fill, ground)),
+                (
+                    "fill on a progress track",
+                    contrast_ratio(fill, c.intent.value_track),
+                ),
+                (
+                    "fill on a slider track",
+                    contrast_ratio(fill, c.surfaces.raised),
+                ),
+                ("thumb on its ground", thumb_seen),
+            ] {
+                if ratio < FLOOR {
+                    failures.push(format!("{} on {ground:?}: {what} {ratio:.2}:1", theme.name));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "values that do not read:\n  {}",
+        failures.join("\n  ")
+    );
+}
