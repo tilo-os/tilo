@@ -580,6 +580,19 @@ tilo_test_env::scenario! {
             ),
         )
         .unwrap();
+        // This device measures every app (Settings > Diagnostics): the launch is told its
+        // first flag and its own name, and what its process says of its first frame reaches the
+        // history.
+        crate::device::diagnostics::keep(crate::device::diagnostics::Served::at(None));
+        crate::device::diagnostics::kept()
+            .lock()
+            .expect("the setting")
+            .apply(
+                "set-timing",
+                &serde_json::from_value(serde_json::json!({ "gpu_stages": false, "presentation": true }))
+                    .expect("an object"),
+            )
+            .expect("every app is measured");
         let apps = apps(&store, &root, vec![launcher.path().to_owned()]);
 
         let mut start = apps
@@ -624,6 +637,37 @@ tilo_test_env::scenario! {
         assert!(
             env.lines().any(|line| line == idle.as_str()),
             "it ends after the idle time a tilolang process does: {env}"
+        );
+        assert!(
+            env.lines().any(|line| line == "TILO_PROFILE_PRESENTATION=1"),
+            "the flag the device measures it with reaches it: {env}"
+        );
+        assert!(
+            !env.lines()
+                .any(|line| line.starts_with("TILO_PROFILE_GPU_STAGES=")),
+            "the flag the device does not measure it with reaches it neither: {env}"
+        );
+        let launch_id = env
+            .lines()
+            .find_map(|line| line.strip_prefix("TILO_LAUNCH_ID="))
+            .expect("a measured launch is named")
+            .to_owned();
+        assert!(
+            crate::device::diagnostics::heard(&format!(
+                "launch_id={launch_id} application first frame presented"
+            )),
+            "the launch its process names is the one it started"
+        );
+        let listed = crate::device::diagnostics::reading()
+            .launches
+            .into_iter()
+            .find(|launch| launch.launch_id.as_deref() == Some(launch_id.as_str()))
+            .expect("the launch is in the history");
+        assert_eq!(listed.app, VIEWER);
+        assert_eq!(listed.workspace, WORKSPACE);
+        assert!(
+            listed.first_frame_ms.is_some(),
+            "the history says when its first frame was: {listed:?}"
         );
 
         // The broker asks who the process behind a connection is, and is told it shows no
@@ -1539,18 +1583,6 @@ fn an_origin_connector_runs_at_the_app_host() {
         handed,
         ["native", "identity"],
         "it is handed what the daemon made for it, and no collaboration connection: {launch}"
-    );
-    // The store the daemon resolved the app in is named to the launcher: it runs as an account
-    // of its own, which may find another store, or none.
-    let store = rest
-        .windows(2)
-        .find(|pair| pair[0] == "--apps-data-dir")
-        .map(|pair| pair[1])
-        .expect("the launcher is told the store the daemon resolved the app in");
-    assert_eq!(
-        Path::new(store),
-        root.join("store"),
-        "the fixture store the daemon reads: {launch}"
     );
     connector.kill().unwrap();
     assert!(

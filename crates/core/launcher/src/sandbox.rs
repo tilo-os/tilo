@@ -185,6 +185,14 @@ pub fn push_clean_environment(argv: &mut Vec<String>) {
             argv.extend(["--setenv".into(), name.into(), "1".into()]);
         }
     }
+    // The name of the launch this device measures, when it measures it: what the app says its
+    // first presented frame with, which the device reads back. A name is an app and a number.
+    if let Ok(launch) = std::env::var("TILO_LAUNCH_ID")
+        && !launch.is_empty()
+        && launch.len() <= 200
+    {
+        argv.extend(["--setenv".into(), "TILO_LAUNCH_ID".into(), launch]);
+    }
 }
 
 /// Env var publishing the compositor's privileged Wayland socket.

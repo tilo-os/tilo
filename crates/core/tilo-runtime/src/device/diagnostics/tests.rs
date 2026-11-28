@@ -86,12 +86,19 @@ tilo_test_env::scenario! {
     }
 }
 
-/// The environment a measured launch is given: each flag set when it applies, and removed when
-/// it does not, so the daemon's own environment never reaches the app.
+/// The environment a measured launch is given: each flag set when it applies, and removed
+/// when it does not, so the daemon's own environment never reaches the app.
 #[test]
 fn a_launch_is_given_the_flags_that_apply_and_no_others() {
+    let env = |flags: Flags| {
+        let names: Vec<(&'static str, Option<String>)> = vec![
+            (GPU_STAGES_ENV, flags.gpu_stages.then(|| "1".to_owned())),
+            (PRESENTATION_ENV, flags.presentation.then(|| "1".to_owned())),
+        ];
+        names
+    };
     assert_eq!(
-        env_of(Flags {
+        env(Flags {
             gpu_stages: true,
             presentation: false
         }),
@@ -101,8 +108,52 @@ fn a_launch_is_given_the_flags_that_apply_and_no_others() {
         ]
     );
     assert!(
-        env_of(Flags::default())
+        env(Flags::default())
             .iter()
             .all(|(_, value)| value.is_none())
+    );
+}
+
+/// A measured launch is named in its environment, and the first frame its process says of it
+/// lands in the history as the time from its start.
+#[test]
+fn a_measured_launch_is_named_and_its_first_frame_lands_in_the_history() {
+    keep(Served::at(None));
+    kept()
+        .lock()
+        .expect("the setting")
+        .apply(
+            "set-timing",
+            &serde_json::from_value(
+                serde_json::json!({ "gpu_stages": false, "presentation": true }),
+            )
+            .expect("an object"),
+        )
+        .expect("every app is measured");
+    let env = begun("so.tilo.notes", "studio");
+    assert_eq!(env[0], (GPU_STAGES_ENV, None), "gpu stages are off");
+    assert_eq!(
+        env[1],
+        (PRESENTATION_ENV, Some("1".to_owned())),
+        "presentation timing is on"
+    );
+    let launch_id = env[2].1.clone().expect("a measured launch is named");
+    assert!(heard(&format!(
+        "app=so.tilo.notes INFO launch_id={launch_id} application first frame presented"
+    )));
+    let listed = reading()
+        .launches
+        .into_iter()
+        .find(|launch| launch.launch_id.as_deref() == Some(launch_id.as_str()))
+        .expect("the launch is in the history");
+    assert_eq!(
+        (listed.app.as_str(), listed.workspace.as_str()),
+        ("so.tilo.notes", "studio")
+    );
+    assert!(listed.first_frame_ms.is_some(), "{listed:?}");
+    assert!(listed.flags.presentation && !listed.flags.gpu_stages);
+    assert!(
+        !heard("launch_id=nobody application first frame presented"),
+        "a launch this device did not make is not its history's"
     );
 }

@@ -127,6 +127,7 @@ pub fn device_surfaces() -> Vec<Surface> {
         quick_settings::controls_surface(),
         // This device's server settings, which its daemon changes (`device:server`).
         tilo_runtime::device::server_settings::surface(),
+        tilo_runtime::device::diagnostics::surface(),
         // Who is here, the windows this device shares and the invitations into a workspace.
         people::surface(),
         shares::shares_surface(),

@@ -91,7 +91,7 @@ pub(super) fn launch(
     // What this device's timing diagnostics ask of the app: its flags, and no other's. A
     // launch starts from this list alone, so a flag left out is one it is not measured with.
     env.extend(
-        crate::device::diagnostics::launch_env(&app.app_id)
+        crate::device::diagnostics::begun(&app.app_id, workspace)
             .into_iter()
             .filter_map(|(name, value)| {
                 value.map(|value| (OsString::from(name), OsString::from(value)))

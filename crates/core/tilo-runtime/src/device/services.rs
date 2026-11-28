@@ -4189,6 +4189,12 @@ fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
     let server_settings: Arc<dyn PublishedResources> = Arc::new(
         super::server_settings::Published::new(super::server_settings::Served::this_device()),
     );
+    // This device's timing diagnostics: the setting its launches read their flags from and
+    // the launches it made lately, kept once and served here and to the shell. A first frame
+    // lands off any call, so the service is told of it too.
+    let diagnostics = Arc::new(super::diagnostics::Published::this_device());
+    super::diagnostics::publish_through(&diagnostics);
+    let diagnostics: Arc<dyn PublishedResources> = diagnostics;
     // This computer's journal, which the session's system service serves to the shell and which
     // the daemon serves here when no session does: one read, wherever it is served from.
     let journal: Arc<dyn PublishedResources> = Arc::new(super::journal::Published::new());
@@ -4275,6 +4281,7 @@ fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
             &[super::server_settings::SERVER],
             Arc::clone(&server_settings),
         )
+        .serving(&[super::diagnostics::RESOURCE], Arc::clone(&diagnostics))
         .serving(&[tilo_journal::JOURNAL], Arc::clone(&journal))
         .serving(&[super::nearby::RESOURCE], Arc::clone(&nearby))
         .serving(&[super::clipboard::RESOURCE], Arc::clone(&clipboard))

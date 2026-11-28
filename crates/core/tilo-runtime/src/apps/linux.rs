@@ -120,7 +120,7 @@ fn spawn(
     // environment, and removed where it is measured with none, so the daemon's own never
     // reaches it. The app host is handed the command's environment, so one place covers both
     // launchers.
-    for (name, value) in crate::device::diagnostics::launch_env(&app.app_id) {
+    for (name, value) in crate::device::diagnostics::begun(&app.app_id, workspace) {
         match value {
             Some(value) => command.env(name, value),
             None => command.env_remove(name),
@@ -265,7 +265,7 @@ pub(super) fn window(
         .as_deref()
         .ok_or_else(|| refuse("it names no Tilo runtime".to_owned()))?;
     let (module, surface) = window_files(&original.installed).map_err(refuse)?;
-    let display = tilo_socket::connect(&wayland_socket()?)
+    let display = std::os::unix::net::UnixStream::connect(wayland_socket()?)
         .map_err(|error| refuse(format!("the Wayland display: {error}")))?;
     let (ours, theirs) = runtime_portal::process_link::pair()
         .map_err(|error| refuse(format!("its link: {error}")))?;
@@ -312,7 +312,7 @@ pub(super) fn window(
         }
     }
     // The window process draws the app's first frame, so it is measured as the app is.
-    for (name, value) in crate::device::diagnostics::launch_env(&app.app_id) {
+    for (name, value) in crate::device::diagnostics::begun(&app.app_id, workspace) {
         match value {
             Some(value) => command.env(name, value),
             None => command.env_remove(name),
@@ -394,7 +394,8 @@ fn said_by(
 
 /// What a launch says on its error output, kept (bounded) to answer a start that ends as it
 /// starts, and what hears the rest: `heard` where its caller reads it, otherwise the daemon's own
-/// standard error, its log among them, as when the app wrote there itself.
+/// standard error, its log among them, as when the app wrote there itself. A measured launch's
+/// first-frame line is taken from it on the way ([`crate::device::diagnostics::heard`]).
 fn hearing(
     mut heard: Option<std::io::PipeWriter>,
 ) -> (
@@ -403,6 +404,8 @@ fn hearing(
 ) {
     let stderr = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let captured = std::sync::Arc::clone(&stderr);
+    // The line being read: an app's log line may arrive in pieces.
+    let mut line = String::new();
     (stderr, move |bytes: &[u8]| {
         use std::io::Write as _;
         match heard.as_mut() {
@@ -418,6 +421,16 @@ fn hearing(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if said.len() < 8192 {
             said.push_str(&String::from_utf8_lossy(bytes));
+        }
+        drop(said);
+        line.push_str(&String::from_utf8_lossy(bytes));
+        while let Some(end) = line.find('\n') {
+            let read: String = line.drain(..=end).collect();
+            crate::device::diagnostics::heard(read.trim_end());
+        }
+        // A line that never ends is no line: keep the tail bounded.
+        if line.len() > 8192 {
+            line.clear();
         }
     })
 }
@@ -680,14 +693,6 @@ fn command(
     // The person's grants for this app, in the file the launcher reads them
     // from: the same one a desktop session writes. A capture's directories are its launch's
     // alone, so its file is written apart, where no other launch of the app reads it.
-    // The stores this daemon resolved `app` in, named to the launcher: a launch it starts with
-    // no person's session runs as an account of its own, which may find another store, or none.
-    if let Some(catalog) = apps.catalog.as_ref() {
-        command.arg("--apps-data-dir").arg(catalog.user().root());
-        if let Some(system) = catalog.system() {
-            command.arg("--apps-system-dir").arg(&system.data_dir);
-        }
-    }
     let capabilities = launcher::capabilities::write_capability_file(
         &writes.map_or_else(
             || apps.root.join("tilo/capabilities"),

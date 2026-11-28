@@ -427,8 +427,18 @@ pub fn presents_itself(app: &str) {
 }
 
 /// The first frame of this process's window was presented: said, as a Tilo compositor says it of
-/// the windows it shows, by a process that [`presents_itself`]; nothing otherwise.
+/// the windows it shows, by a process that [`presents_itself`]; and always by a launch the device
+/// measures, which is what reads the line back.
 pub fn own_first_present() {
+    // The device that started this launch named it and asked for its timing: the line carries
+    // the name, and the device reads it from what this process says on its error output.
+    if let Some(launch) = measured_launch() {
+        tracing::info!(
+            target: LAUNCH_LATENCY_TARGET,
+            launch_id = %launch,
+            "application first frame presented"
+        );
+    }
     let Some((app, bound)) = PRESENTS_ITSELF.get() else {
         return;
     };
@@ -438,6 +448,19 @@ pub fn own_first_present() {
         bind_to_first_present_us = bound.elapsed().as_micros(),
         "application first frame presented"
     );
+}
+
+/// The launch this process is, as the device's daemon named it (`TILO_LAUNCH_ID`) when it asked
+/// for its timing: what its first frame is reported by.
+fn measured_launch() -> Option<&'static String> {
+    static LAUNCH: OnceLock<Option<String>> = OnceLock::new();
+    LAUNCH
+        .get_or_init(|| {
+            std::env::var("TILO_LAUNCH_ID")
+                .ok()
+                .filter(|launch| !launch.is_empty() && launch.len() <= 200)
+        })
+        .as_ref()
 }
 
 pub fn launch_window_closed(surface_id: u64) {
