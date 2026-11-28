@@ -455,6 +455,7 @@ pub fn begun(app: &str, workspace: &str) -> Vec<(&'static str, Option<String>)> 
         let mut kept = kept().lock_recover();
         let flags = kept.flags_for(app);
         let launch_id = kept.begun(app, workspace, started_ms, flags);
+        drop(kept);
         (flags, launch_id)
     };
     tell();

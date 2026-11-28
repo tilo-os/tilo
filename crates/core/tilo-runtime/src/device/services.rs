@@ -4245,9 +4245,6 @@ fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
         seat.clone(),
         parts.workspaces.copies().document_writes(),
     );
-    // Everything this device publishes to the apps attached to it: each resource served by the
-    // provider that keeps it, through one table; what the seat's services publish (the sound, the
-    // network, the displays Quick Settings changes) is every other one.
     // The person's MCP server: every agent it let in and the sessions open now, read where
     // this device's workspace service keeps them. Its verbs stay the action API's, which the
     // daemon already answers.
