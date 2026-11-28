@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use tilolang::IdsLock;
 use tilolang_runtime::blob::{BlobHost, FileRequest, FileValue, SaveRequest, Saved};
+use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
 use tilolang_runtime::files::{DocumentApp, Entry, FileTarget, FilesHost, TrashEntry};
 use tilolang_runtime::host_work::{EngineHost, JobHandlers};
 use tilolang_runtime::{Actor, InvokeOutcome, ResourceRef, UiNode, Value, ViewInstance};
@@ -559,6 +560,13 @@ impl Files {
         };
         app.set_readings();
         app
+    }
+
+    /// Files answers the calls it sends the session with `invoker`, as the device's dispatch
+    /// would.
+    fn answering(self, invoker: impl tilolang_runtime::delegate::Invoker + 'static) -> Self {
+        self.host.runtime().set_foreign_invoker(invoker);
+        self
     }
 
     /// What a device publishes of a mounted workspace, attached drives and the apps.
@@ -1859,4 +1867,185 @@ fn a_recent_file_that_is_gone_says_so_and_can_be_removed() {
     );
     let mut window = app.window();
     assert!(!has(&mut window, "plan.md"), "the row is gone");
+}
+
+/// The address a saved shortcut's run is called at.
+const SHORTCUT_RUN: &str = "so.tilo.shortcuts/shortcuts.shortcut:archive#run";
+
+/// A record of `ty`, its fields by their ids.
+fn record(ty: &str, fields: Vec<(&str, Value)>) -> Value {
+    Value::Rec(tilolang_runtime::value::RecordInit {
+        ty: ty.to_owned(),
+        fields: fields
+            .into_iter()
+            .map(|(id, value)| (id.to_owned(), value))
+            .collect(),
+    })
+}
+
+/// What answers Files' calls of the session's action registry: the catalogue offers a shortcut
+/// that runs on a file, which acts on the file it is given, and is refused on a file the person
+/// may not write.
+struct ShortcutAnswers {
+    sent: Sent,
+    home: PathBuf,
+}
+
+impl Invoker for ShortcutAnswers {
+    fn invoke(&self, invocation: &Invocation) -> Invoked {
+        let Invocation::Action {
+            app, name, args, ..
+        } = invocation
+        else {
+            return Invoked::Refused("this test answers actions alone".to_owned());
+        };
+        self.sent.0.borrow_mut().push(invocation.clone());
+        if app != tilolang::ACTIONS_APP {
+            return Invoked::Done(Value::Unit);
+        }
+        if name.as_str() == "catalogue" {
+            let file = record(
+                "actions-param",
+                vec![
+                    ("actions-param-name", Value::text("file")),
+                    ("actions-param-ty", Value::text("text")),
+                    ("actions-param-required", Value::Bool(true)),
+                    ("actions-param-takes", Value::text("file")),
+                ],
+            );
+            let offer = record(
+                "actions-action",
+                vec![
+                    ("actions-address", Value::text(SHORTCUT_RUN)),
+                    ("actions-label", Value::text("Run Archive")),
+                    ("actions-params", Value::List(vec![file])),
+                ],
+            );
+            return Invoked::Done(record(
+                "actions-catalogue",
+                vec![
+                    ("actions-catalogue-offers", Value::List(vec![offer])),
+                    ("actions-catalogue-failure", Value::text("")),
+                ],
+            ));
+        }
+        let arguments = args
+            .iter()
+            .find(|(named, _)| named.as_str() == "arguments")
+            .map(|(_, value)| value);
+        let Some(Value::Json(arguments)) = arguments else {
+            return Invoked::Failed("a call gives its arguments as a document".to_owned());
+        };
+        let path = arguments
+            .get("file")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if path == "~/Notes/locked.txt" {
+            return Invoked::Refused("you may not write that file".to_owned());
+        }
+        let at = self.home.join(path.trim_start_matches("~/"));
+        let mut held = std::fs::read_to_string(&at).unwrap_or_default();
+        held.push_str("run\n");
+        std::fs::write(&at, held).expect("the shortcut acts on the file");
+        Invoked::Done(record(
+            "tilo.invocations#Invocation",
+            vec![(
+                "Invocation.status",
+                Value::Enum(tilolang_runtime::EnumValue {
+                    ty: "tilo.invocations#Status".to_owned(),
+                    variant: "Status.ended".to_owned(),
+                    fields: std::collections::BTreeMap::new(),
+                }),
+            )],
+        ))
+    }
+}
+
+#[test]
+fn a_file_is_offered_the_saved_shortcuts_that_run_on_it_and_one_runs_on_it() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    write(&home, "Notes/today.txt", "note\n");
+    write(&home, "Notes/locked.txt", "kept\n");
+    let answers = ShortcutAnswers {
+        sent: Sent::new(),
+        home: home.clone(),
+    };
+    let sent = answers.sent.clone();
+    let app = app.answering(answers);
+
+    // The catalogue's offer shows on the file's row, and running it acts on that file.
+    app.call(
+        "find_runners",
+        vec![app.root_value(), Files::text("~/Notes/today.txt")],
+    );
+    let mut window = app.window();
+    assert!(
+        has(&mut window, "Run “today.txt” with"),
+        "{:?}",
+        shown(&mut window)
+    );
+    assert!(has(&mut window, "Run Archive"), "{:?}", shown(&mut window));
+    app.call(
+        "run_shortcut",
+        vec![
+            app.root_value(),
+            Value::text("Run Archive"),
+            Value::text(SHORTCUT_RUN),
+            Value::text("file"),
+        ],
+    );
+    assert_eq!(
+        sent.called(),
+        ("tilo.actions".to_owned(), "call".to_owned())
+    );
+    assert_eq!(sent.argument("address"), Value::text(SHORTCUT_RUN));
+    let Value::Json(arguments) = sent.argument("arguments") else {
+        panic!("a call's arguments are a document");
+    };
+    assert_eq!(
+        *arguments,
+        serde_json::json!({ "file": "~/Notes/today.txt" })
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("Notes/today.txt")).expect("the file"),
+        "note\nrun\n",
+        "the shortcut ran on the file the person chose"
+    );
+    let mut window = app.window();
+    assert!(
+        has(&mut window, "Ran “Run Archive” on “today.txt”"),
+        "{:?}",
+        shown(&mut window)
+    );
+
+    // A file the person may not write is refused, and the window says why rather than claiming
+    // the shortcut ran.
+    app.call(
+        "find_runners",
+        vec![app.root_value(), Files::text("~/Notes/locked.txt")],
+    );
+    app.call(
+        "run_shortcut",
+        vec![
+            app.root_value(),
+            Value::text("Run Archive"),
+            Value::text(SHORTCUT_RUN),
+            Value::text("file"),
+        ],
+    );
+    let mut window = app.window();
+    assert!(
+        has(
+            &mut window,
+            "“Run Archive” didn’t run: you may not write that file"
+        ),
+        "{:?}",
+        shown(&mut window)
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("Notes/locked.txt")).expect("the file"),
+        "kept\n",
+        "a refused run changes nothing"
+    );
 }
