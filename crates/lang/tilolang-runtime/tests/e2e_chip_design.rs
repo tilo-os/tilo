@@ -1255,7 +1255,25 @@ mod cases {
             assert!(window.show_place("all").unwrap());
             window.poll_patches().unwrap();
             assert!(!holds(window.tree(), "Report is no longer in this project"));
+        }
 
+        phase two_members_on_one_project_each_keep_their_own_place;
+        {
+            let c = Chip::new();
+            let reports = c.report(REPORT);
+            let mia = tilolang_runtime::Actor::from(tilolang_runtime::ids::MemberId::person("mia"));
+            let root = vec![Value::resource(&c.root)];
+            let mut theirs = c.rt.open_view(&mia, &c.app.view("window"), root).unwrap();
+            let mut mine = c.shown(&reports[0]);
+            theirs.poll_patches().unwrap();
+            // Where one member goes moves only their own window, both ways round.
+            assert!(holds(mine.tree(), "Packed weight bytes"));
+            assert!(!holds(theirs.tree(), "Packed weight bytes"));
+            assert!(theirs.show_place("graph").unwrap());
+            theirs.poll_patches().unwrap();
+            mine.poll_patches().unwrap();
+            assert!(holds(theirs.tree(), "No operators yet"));
+            assert!(holds(mine.tree(), "Packed weight bytes"));
         }
 
         phase the_window_lists_everything_the_project_holds;
