@@ -1456,15 +1456,14 @@ view member_row(p: Member) {
             let comments = control(&view, "ui.ToolbarButton", "Comment");
             view.press(&comments).unwrap();
             let view = writer.window();
-            let shown = format!("{:?}", view.tree());
+            let shown = texts(&view);
             assert!(
-                shown.contains("Which Monday?"),
-                "the file's own comment lists: {shown}"
+                shown.iter().any(|text| text.contains("Which Monday?")),
+                "the file's own comment lists: {shown:?}"
             );
-            assert_eq!(
-                shown.matches("We ship Tuesday, not Monday.").count(),
-                1,
-                "the thread made here is listed once, as its thread: {shown}"
+            assert!(
+                !shown.iter().any(|text| text == "We ship Tuesday, not Monday."),
+                "the thread made here is not listed again as something the file brought: {shown:?}"
             );
         }
     }

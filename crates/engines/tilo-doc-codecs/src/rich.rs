@@ -984,7 +984,7 @@ mod tests {
         let mut written = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).expect("an entry");
-            let name = entry.name().to_owned();
+            let name = entry.name().expect("an entry's name").to_string();
             let mut held = Vec::new();
             entry.read_to_end(&mut held).expect("the entry reads");
             if name == "word/document.xml" {
