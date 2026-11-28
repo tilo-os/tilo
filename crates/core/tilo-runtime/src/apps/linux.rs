@@ -116,6 +116,16 @@ fn spawn(
         original,
         runs.writes.as_ref(),
     )?;
+    // What this device's timing diagnostics ask of the app: each flag in the launch's
+    // environment, and removed where it is measured with none, so the daemon's own never
+    // reaches it. The app host is handed the command's environment, so one place covers both
+    // launchers.
+    for (name, value) in crate::device::diagnostics::launch_env(&app.app_id) {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
     // A held connection runs with no person's session to start it, so where this daemon runs as
     // the device's own account the app host starts it, as an account of its own: never this one.
     let host = apps
@@ -300,6 +310,13 @@ pub(super) fn window(
         for name in launcher::dev_env::DEV_OVERRIDE_VARS {
             command.env_remove(name);
         }
+    }
+    // The window process draws the app's first frame, so it is measured as the app is.
+    for (name, value) in crate::device::diagnostics::launch_env(&app.app_id) {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
     }
     let registration = launcher::launch_hold::install(&mut command)
         .map_err(|error| refuse(format!("the launcher's launch hold: {error}")))?;

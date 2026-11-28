@@ -67,6 +67,7 @@ fn runner_diagnostics() -> super::RunnerDiagnostics {
         debug_overlay: std::env::var_os("TILO_UI_DEBUG").is_some(),
         perf_log: set("TILO_UI_PERF"),
         disable_scroll_fast_path: set("TILO_UI_NO_SCROLL_OPT"),
+        gpu_stages: std::env::var("TILO_PROFILE_GPU_STAGES").is_ok_and(|v| v == "1"),
         gpu_timestamps: std::env::var("VELLO_GPU_TIMESTAMPS").is_ok_and(|v| v == "1"),
         gpu_dispatch_timestamps: std::env::var("VELLO_GPU_DISPATCH_TIMESTAMPS")
             .is_ok_and(|v| v == "1"),

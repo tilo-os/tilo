@@ -88,6 +88,15 @@ pub(super) fn launch(
         .into_iter()
         .map(|(key, value)| (OsString::from(key), OsString::from(value)))
         .collect();
+    // What this device's timing diagnostics ask of the app: its flags, and no other's. A
+    // launch starts from this list alone, so a flag left out is one it is not measured with.
+    env.extend(
+        crate::device::diagnostics::launch_env(&app.app_id)
+            .into_iter()
+            .filter_map(|(name, value)| {
+                value.map(|value| (OsString::from(name), OsString::from(value)))
+            }),
+    );
     env.push((
         OsString::from(tilo_dialogs::confined::PICKER_FD_ENV),
         OsString::from(chooser.app_end.as_raw_fd().to_string()),

@@ -100,6 +100,10 @@ keys-certify-question = Make the key “{ $name }”, which acts as you in { $re
 keys-certify-every-workspace = all your workspaces
 keys-certify-one-workspace = one of your workspaces
 
+## The actions of this device's timing diagnostics
+
+so-tilo-device-diagnostics-set-timing = Measure every app, or one app, with these flags, or stop measuring it
+
 ## The actions of this device's server settings
 
 so-tilo-device-server-set-service = Offer or withdraw a service

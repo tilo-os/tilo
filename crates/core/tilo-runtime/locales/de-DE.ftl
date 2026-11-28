@@ -82,6 +82,10 @@ nearby-send-piece = Ein Stück einer angebotenen Datei lesen
 nearby-send-piece-detail = Liest ein Stück einer Datei, die dieses Gerät angeboten hat, für das Gerät, das sie nimmt.
 nearby-send-keep-question = „{ $name }“ von { $device } behalten?
 
+## The actions of this device's timing diagnostics
+
+so-tilo-device-diagnostics-set-timing = Jede App oder eine App mit diesen Schaltern messen oder das Messen beenden
+
 ## The actions of this device's server settings
 
 so-tilo-device-server-set-service = Einen Dienst anbieten oder zurückziehen

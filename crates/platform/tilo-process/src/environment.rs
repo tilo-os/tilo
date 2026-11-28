@@ -148,6 +148,9 @@ pub struct RunnerDiagnostics {
     pub debug_overlay: bool,
     pub perf_log: bool,
     pub disable_scroll_fast_path: bool,
+    /// Record the timing of each GPU stage ([`gpu_timestamps`](Self::gpu_timestamps) turns the
+    /// timestamps themselves on).
+    pub gpu_stages: bool,
     pub gpu_timestamps: bool,
     pub gpu_dispatch_timestamps: bool,
     pub profile_hud: bool,
