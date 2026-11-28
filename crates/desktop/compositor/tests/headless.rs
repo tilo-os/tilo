@@ -1452,6 +1452,88 @@ fn mapped_pad(action: PadAction) -> InputEvent {
 /// an older serial left out. A mode switch asks the app for new labels, so the old ones go; letting
 /// go of the button, or unplugging the pad, takes the map down.
 #[test]
+fn the_maps_labels_go_when_the_keyboard_leaves_the_app_that_gave_them() {
+    use tilo_compositor::TabletPadControl;
+
+    let mut compositor = headless(Box::new(StackPolicy));
+    let mut painter = mapped_client(&mut compositor, "painter", (200, 100), [255, 0, 0, 255]);
+    let seat = painter.seen.seat.clone().unwrap();
+    painter
+        .seen
+        .tablet_manager
+        .as_ref()
+        .expect("zwp_tablet_manager_v2")
+        .get_tablet_seat(&seat, &painter.queue.handle(), ());
+    pump(&mut compositor, &mut [&mut painter], |_, _| true);
+    compositor.input(mapped_pad(PadAction::Added)).unwrap();
+    pump(&mut compositor, &mut [&mut painter], |_, clients| {
+        clients[0].seen.pad_object.is_some() && !clients[0].seen.pad_rings.is_empty()
+    });
+    compositor
+        .input(mapped_pad(PadAction::ShowMap {
+            button: 2,
+            held: true,
+        }))
+        .unwrap();
+    let object = painter.seen.pad_object.clone().unwrap();
+    object.set_feedback(0, "Undo".into(), painter.seen.pad_serial);
+    pump(&mut compositor, &mut [&mut painter], |compositor, _| {
+        compositor
+            .pad_map()
+            .is_some_and(|map| map.labels == [(TabletPadControl::Button(0), "Undo".to_owned())])
+    });
+
+    // Another window takes the keyboard: the map no longer says what the painter's buttons do.
+    let mut other = mapped_client(&mut compositor, "notes", (200, 100), [0, 0, 255, 255]);
+    pump(
+        &mut compositor,
+        &mut [&mut painter, &mut other],
+        |_, clients| clients[1].seen.keyboard_focused && !clients[0].seen.keyboard_focused,
+    );
+    pump(
+        &mut compositor,
+        &mut [&mut painter, &mut other],
+        |compositor, _| {
+            compositor
+                .pad_map()
+                .is_some_and(|map| map.labels.is_empty() && !map.app_focused)
+        },
+    );
+
+    // Back on the painter, what it said before is for a focus it no longer has.
+    // The painter takes the keyboard back when the person clicks it, alone again at the
+    // middle of the display.
+    drop(other);
+
+    pump(&mut compositor, &mut [&mut painter], |compositor, _| {
+        compositor.windows().len() == 1
+    });
+    compositor
+        .input(InputEvent::PointerMotion { x: 320.0, y: 240.0 })
+        .unwrap();
+    for pressed in [true, false] {
+        compositor
+            .input(InputEvent::PointerButton {
+                button: BTN_LEFT,
+                pressed,
+            })
+            .unwrap();
+    }
+
+    pump(&mut compositor, &mut [&mut painter], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+
+    pump(&mut compositor, &mut [&mut painter], |compositor, _| {
+        compositor.pad_map().is_some_and(|map| map.app_focused)
+    });
+    assert!(
+        compositor.pad_map().unwrap().labels.is_empty(),
+        "the painter names its controls again before the map shows its words"
+    );
+}
+
+#[test]
 fn a_held_map_or_mode_button_shows_the_pad_map_with_the_focused_apps_labels() {
     use tilo_compositor::TabletPadControl;
 

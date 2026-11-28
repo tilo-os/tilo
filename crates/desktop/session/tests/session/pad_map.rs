@@ -148,3 +148,69 @@ fn holding_the_map_button_shows_what_each_control_does_and_letting_go_takes_it_d
         !said(session).contains("Ring 1: Volume")
     });
 }
+
+#[test]
+fn the_map_takes_neither_the_pointer_nor_the_keyboard() {
+    use crate::common::window::{BTN_LEFT, Client, click, window_of};
+
+    let tablet = TabletConfig {
+        pad_map_button: Some(2),
+        ..TabletConfig::default()
+    };
+    let config = tilo_session::SessionConfig {
+        tablets: [("056a:0001:Pen tablet Pad".to_owned(), tablet)].into(),
+        ..tilo_session::SessionConfig::default()
+    };
+    let mut session = crate::common::headless(Options {
+        config,
+        collab: false,
+        ..Options::default()
+    });
+    let mut client = Client::connect(session.compositor());
+    client.pump(&mut session, |_, seen| {
+        seen.wm_base.is_some() && seen.shm.is_some()
+    });
+    let painting = client.map_plain(&mut session, "org.example.Paint", (400, 300));
+    let size = client
+        .seen
+        .size_at(painting)
+        .expect("configured to its tab");
+    client.show(painting, size.0, size.1, [40, 40, 200, 255]);
+    client.pump(&mut session, |session, seen| {
+        seen.keyboard_focused
+            && window_of(session.compositor(), "org.example.Paint")
+                .is_some_and(|(_, rect)| (rect.2, rect.3) == size)
+    });
+    let (_, rect) = window_of(session.compositor(), "org.example.Paint").unwrap();
+
+    session.compositor().input(pad(PadAction::Added)).unwrap();
+    session.compositor().input(map_button(true)).unwrap();
+    client.pump(&mut session, |session, _| {
+        said(session).contains("Button 3: Shows this map")
+    });
+    assert!(
+        client.seen.keyboard_focused,
+        "the map leaves the keyboard on the app"
+    );
+
+    // The card stands in the middle of the screen, over the painting: a press there reaches it.
+    let (width, height) = session
+        .compositor()
+        .outputs()
+        .into_iter()
+        .find_map(|output| output.rect)
+        .map(|rect| (rect.2, rect.3))
+        .expect("a display");
+    let middle = (f64::from(width) / 2.0, f64::from(height) / 2.0);
+    assert!(
+        f64::from(rect.0) < middle.0
+            && middle.0 < f64::from(rect.0 + rect.2)
+            && f64::from(rect.1) < middle.1
+            && middle.1 < f64::from(rect.1 + rect.3),
+        "the painting is under the middle of the screen: {rect:?}"
+    );
+    click(&mut session, middle.0, middle.1);
+    client.pump(&mut session, |_, seen| seen.buttons.contains(&BTN_LEFT));
+    assert!(client.seen.keyboard_focused);
+    assert!(said(&session).contains("Button 3: Shows this map"));
+}
