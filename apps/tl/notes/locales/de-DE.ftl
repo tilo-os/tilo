@@ -408,6 +408,7 @@ d-4aekaz3w = Hinweis
 
 d-hcfwzsp3 = Notizlink kopieren
     .doc = Kopiert den Link einer Notiz als `[[Notiz]]`, wie ihn eine andere Notiz schreibt: die Person fügt ihn dort ein, wo ein Link auf diese Notiz hingehört.
+    .w-link-not-copied-the-clipboard-isn = Link nicht kopiert: Die Zwischenablage ist nicht verfügbar
 
 d-emakj4qz = Schließen
     .doc = Schließt den Hinweis, den die App zuletzt gegeben hat.

@@ -906,3 +906,78 @@ fn a_note_is_searched_by_its_own_words_and_answers_where_they_are() {
         "each paragraph holding the words, in the note's order, the case of the words aside"
     );
 }
+
+/// What the device's clipboard keeps: the media type and bytes last copied.
+type Held = std::rc::Rc<std::cell::RefCell<Option<(String, Vec<u8>)>>>;
+
+/// The person's clipboard, as a device answers it: what was copied, or a copy it refused.
+#[derive(Clone, Default)]
+struct Clipboard {
+    held: Held,
+    refuses: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl Clipboard {
+    fn held(&self) -> Option<(String, Vec<u8>)> {
+        self.held.borrow().clone()
+    }
+
+    fn refuse(&self, refuses: bool) {
+        self.refuses.set(refuses);
+    }
+}
+
+impl tilolang_runtime::clipboard::ClipboardHost for Clipboard {
+    fn copy(&self, mime: &str, bytes: &[u8]) -> bool {
+        if self.refuses.get() {
+            return false;
+        }
+        *self.held.borrow_mut() = Some((mime.to_owned(), bytes.to_vec()));
+        true
+    }
+
+    fn paste(&self, _types: &[&str]) -> Option<(String, Vec<u8>)> {
+        self.held()
+    }
+}
+
+/// A note's link goes onto the person's clipboard, and a device whose clipboard took no copy says
+/// why rather than the note reading as copied.
+#[test]
+fn a_note_link_is_copied_or_says_the_clipboard_is_not_available() {
+    let (ada, notebook) = workspace();
+    let plan = note(&ada, &notebook, "Q3 plan");
+    let clipboard = Clipboard::default();
+    ada.host.runtime().set_clipboard(clipboard.clone());
+
+    call(
+        &ada,
+        "ada",
+        NOTES_APP,
+        "copy_link",
+        vec![Value::resource(&plan)],
+    );
+    assert_eq!(
+        clipboard.held(),
+        Some(("text/plain".to_owned(), b"[[Q3 plan]]".to_vec())),
+        "the note's wiki link is the person's copy"
+    );
+    assert_eq!(
+        ada.read(&notebook, "notice"),
+        Value::text("Copied link to Q3 plan")
+    );
+
+    clipboard.refuse(true);
+    call(
+        &ada,
+        "ada",
+        NOTES_APP,
+        "copy_link",
+        vec![Value::resource(&plan)],
+    );
+    assert_eq!(
+        ada.read(&notebook, "notice"),
+        Value::text("Link not copied: the clipboard isn't available"),
+        "a copy the device refused is said, never read as copied"
+    );
+}

@@ -21,6 +21,10 @@ action copy(b: Board) uses clipboard {
     clipboard.copy(b.text)
 }
 
+action copy_answer(b: Board) -> Bool uses clipboard {
+    clipboard.copy(b.text)
+}
+
 action paste(b: Board) uses clipboard {
     b.text = clipboard.paste() ?? b.text
 }
@@ -56,7 +60,7 @@ action paste_picture(b: Board) uses clipboard {
             rt.set_clipboard(clipboard.clone());
             let app = App::compile(SOURCE, &[]);
             authority.trust(&app.load(&rt));
-            for action in ["copy", "copy_picture"] {
+            for action in ["copy", "copy_answer", "copy_picture"] {
                 authority.grant_outside(&app.action(action));
             }
             let board = rt.create_root("Board").unwrap();
@@ -135,5 +139,28 @@ action paste_picture(b: Board) uses clipboard {
             "a copy of no image says why: `Notes.md` is text/markdown"
         );
         assert_eq!(board.clipboard.text(), "kept", "nothing copied");
+    }
+
+    /// A copy answers whether the device took it: the typed result an app words, so a copy that
+    /// did not happen is never read as one.
+    #[test]
+    fn a_copy_answers_whether_the_device_took_it() {
+        let board = Bench::new();
+        board
+            .call("type_in", Some(Value::text("Lisbon in May")))
+            .unwrap();
+        assert_eq!(
+            board.call("copy_answer", None).unwrap(),
+            InvokeOutcome::Done(Value::Bool(true)),
+            "the device took the copy"
+        );
+        assert_eq!(board.clipboard.text(), "Lisbon in May");
+
+        board.clipboard.refuse(true);
+        assert_eq!(
+            board.call("copy_answer", None).unwrap(),
+            InvokeOutcome::Done(Value::Bool(false)),
+            "a device that refused the copy answers false"
+        );
     }
 }

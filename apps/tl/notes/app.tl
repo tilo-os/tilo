@@ -435,11 +435,15 @@ action keep_image(n: Note, picture: List<Text>) (did: "added an image") {
 }
 
 /// Copies a note's link, as the `[[note]]` another note writes: the person pastes it where a
-/// link to this note belongs.
+/// link to this note belongs. A device whose clipboard took no copy says so, rather than reading
+/// as copied.
 action copy_link(n: Note) uses clipboard (icon: .link, label: "Copy note link") {
     let nb = root Notebook
-    clipboard.copy("[[{n.title}]]")
-    nb.notice = "Copied link to {n.title}"
+    if clipboard.copy("[[{n.title}]]") {
+        nb.notice = "Copied link to {n.title}"
+    } else {
+        nb.notice = std.say("Link not copied: the clipboard isn't available")
+    }
 }
 
 /// Closes the notice the app last said.
