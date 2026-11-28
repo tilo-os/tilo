@@ -492,6 +492,8 @@ struct Files {
     store: Store,
     sent: Sent,
     transfers: Transfers,
+    ids: IdsLock,
+    catalogue: String,
     _home: tempfile::TempDir,
 }
 
@@ -513,9 +515,12 @@ impl Files {
                 .load_foreign(meta.clone())
                 .expect("the device is loaded");
         }
-        let compiled = tilolang::compile_package(SOURCE, &IdsLock::new(), &metas)
+        let ids = IdsLock::parse(include_str!("../../../../apps/tl/files/app.ids"))
+            .expect("the app's ids parse");
+        let compiled = tilolang::compile_package(SOURCE, &ids, &metas)
             .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"));
         let package = host.load_compiled(&compiled).expect("the app loads");
+        let catalogue = tilolang::messages::source_catalogue(&package.meta);
         let view = package
             .meta
             .views
@@ -548,6 +553,8 @@ impl Files {
             store,
             sent,
             transfers,
+            ids,
+            catalogue,
             _home: home,
         };
         app.set_readings();
@@ -654,6 +661,21 @@ impl Files {
             .runtime()
             .invoke_action(&me(), (id.as_str(), args))
             .is_err()
+    }
+
+    /// The app's own catalogue words for `declaration`'s `attribute`, by the id it ships it under.
+    fn words(&self, declaration: &str, attribute: &str, args: &[(&str, &str)]) -> String {
+        let id = self.ids.get(declaration).expect("the app's declaration");
+        let key = format!("{}.{attribute}", tilolang::messages::key_of(id));
+        let pattern = tilolang::messages::one_line_words(&self.catalogue)
+            .into_iter()
+            .find_map(|(at, words)| (at == key).then_some(words))
+            .unwrap_or_else(|| panic!("the catalogue has no {key}"));
+        let pairs = args
+            .iter()
+            .map(|(n, v)| ((*n).into(), (*v).into()))
+            .collect::<Vec<_>>();
+        tilolang::messages::said(&pattern, &pairs)
     }
 
     fn window(&self) -> ViewInstance {
@@ -1365,10 +1387,18 @@ fn a_move_says_how_far_it_got_and_stops_when_asked() {
         !nodes_of(&mut window, "ui.ProgressBar").is_empty(),
         "a bar shows how far it got"
     );
+    // The words the app's catalogue gives it: a size, and the row saying how much of how much.
+    let size = |bytes: i64| {
+        let value = (bytes / 1_000_000).to_string();
+        app.words("size_of", "w-mb", &[("value", &value)])
+    };
+    let (done, total) = (size(1_048_576), size(4_194_304));
+    let sizes = [("size_of", done.as_str()), ("size_of2", total.as_str())];
+    let said = app.words("transfer_row", "w-of", &sizes);
     let words = shown(&mut window);
     assert!(
-        words.iter().any(|word| word == "1 MB of 4 MB"),
-        "it says how much of how much: {words:?}"
+        said.contains(&done) && said.contains(&total) && words.contains(&said),
+        "it says how much of how much: {said:?} in {words:?}"
     );
     let stop = nodes_of(&mut window, "ui.Button")
         .into_iter()
