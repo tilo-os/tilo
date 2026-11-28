@@ -77,9 +77,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use tilo_actions::remote::{
-    ActionProvider, InvokeArgument, InvokeRequest, Pending, RemoteActionTarget,
-};
+#[cfg(feature = "agents")]
+use tilo_actions::remote::Pending;
+use tilo_actions::remote::{ActionProvider, InvokeArgument, InvokeRequest, RemoteActionTarget};
 use tilo_actions::{ActionAddress, InvocationId, Offload};
 
 use crate::workspaces::Workspaces;

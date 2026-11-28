@@ -116,6 +116,7 @@ impl Workspaces {
     /// # Errors
     ///
     /// Who may reach it could not be recorded.
+    #[cfg(feature = "agents")]
     pub(super) async fn discard(
         &self,
         workspace: &str,

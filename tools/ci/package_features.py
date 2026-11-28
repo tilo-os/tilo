@@ -102,6 +102,7 @@ DEFAULT_BUILDS_ALSO_CHECKED = (
     "tilo-model-gateway",
     "tilo-net",
     "tilo-test-env",
+    "tilo-workspace-service",  # no default features: this run lints the apps-only build.
 )
 
 

@@ -433,7 +433,7 @@ args = ["--locked", "--all-targets"]
 trailing = ["-D", "warnings"]
 packages = [
     "tilo-collaboration", "imager", "tilo-crypto", "tilo-model-gateway", "tilo-net",
-    "tilo-test-env",
+    "tilo-test-env", "tilo-workspace-service",
 ]
 
 # `cargo check` alone, when someone wants a package's errors without clippy's lints or a build.

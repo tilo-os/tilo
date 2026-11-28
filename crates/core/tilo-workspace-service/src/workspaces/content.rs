@@ -896,10 +896,10 @@ impl Workspaces {
     /// ([`Self::reads_content`]).
     fn reads(
         &self,
-        workspace: &str,
+        #[cfg(feature = "files")] workspace: &str,
         asking: &Asking,
         asker: &[u8; 32],
-        app_id: &str,
+        #[cfg(feature = "files")] app_id: &str,
         hash: &str,
     ) -> bool {
         #[cfg(feature = "files")]
@@ -912,8 +912,6 @@ impl Workspaces {
                 .read_access(*asker, app_id, &tree, now)
                 .is_ok_and(|access| access.allows(&records, ActionKind::Read, now));
         }
-        #[cfg(not(feature = "files"))]
-        let _ = workspace;
         tilo_actions::content_resource(hash)
             .is_some_and(|address| self.reads_content(asking, asker, &address))
     }
@@ -976,7 +974,15 @@ impl Workspaces {
                 if let Some(code) = self.app_code(workspace, app_id, hash) {
                     return Some(code);
                 }
-                if !self.reads(workspace, asking, asker, app_id, hash) {
+                if !self.reads(
+                    #[cfg(feature = "files")]
+                    workspace,
+                    asking,
+                    asker,
+                    #[cfg(feature = "files")]
+                    app_id,
+                    hash,
+                ) {
                     return None;
                 }
                 let kept = ahead.read(app_id, hash, |app_id, hash| {

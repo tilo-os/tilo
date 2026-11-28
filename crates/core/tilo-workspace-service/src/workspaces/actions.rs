@@ -2495,7 +2495,12 @@ impl Workspaces {
             WEBHOOKS | CREATE_WEBHOOK | DELETE_WEBHOOK => self.webhook_actions(action, call).await,
             WORKSPACE_GRANT_REVOKE => Ok(json!({ "revoked": call.args.required_text("grant")? })),
             WORKSPACE_GRANT_SET => self.set_grant(call).await,
+            #[cfg(feature = "files")]
             WORKSPACE_SHARE_FILE => self.set_file_share(call).await,
+            #[cfg(not(feature = "files"))]
+            WORKSPACE_SHARE_FILE => Err(ActionCallError::refused(
+                "This host serves no workspace files to share",
+            )),
             WORKSPACE_READ_GRANT | WORKSPACE_READ_REVOKE => Ok(json!({
                 "resource": call.args.required_text("resource")?,
                 "reads": action == WORKSPACE_READ_GRANT,
@@ -2795,100 +2800,91 @@ impl Workspaces {
     /// (`workspace/members#share-file`): a role over the tree node the item stands at, so the
     /// person opens that item and nothing beside it. Answers the path and whether anything
     /// changed.
+    #[cfg(feature = "files")]
     async fn set_file_share(&self, call: GovernanceCall<'_>) -> Result<Value, ActionCallError> {
-        #[cfg(not(feature = "files"))]
-        {
-            let _ = call;
-            return Err(ActionCallError::refused(
-                "This host serves no workspace files to share",
+        let path = call
+            .args
+            .required_text("path")?
+            .trim()
+            .trim_matches('/')
+            .to_owned();
+        if path.is_empty() {
+            return Err(ActionCallError::invalid_request(
+                "a share names one file or folder; `grant.set` shares the workspace's parts",
             ));
         }
-        #[cfg(feature = "files")]
-        {
-            let path = call
-                .args
-                .required_text("path")?
-                .trim()
-                .trim_matches('/')
-                .to_owned();
-            if path.is_empty() {
-                return Err(ActionCallError::invalid_request(
-                    "a share names one file or folder; `grant.set` shares the workspace's parts",
-                ));
-            }
-            let member = call
-                .args
-                .object::<tilo_member_types::MemberId>("member")?
-                .ok_or_else(|| {
-                    ActionCallError::invalid_request("`member` names who the item is shared with")
-                })?;
-            let role = call
-                .args
-                .text("role")?
-                .map(|role| {
-                    tilo_action_policy::Role::parse(role)
-                        .filter(|role| {
-                            matches!(
-                                role,
-                                tilo_action_policy::Role::Viewer
-                                    | tilo_action_policy::Role::Commenter
-                                    | tilo_action_policy::Role::Editor
-                            )
-                        })
-                        .ok_or_else(|| {
-                            ActionCallError::invalid_request(format!(
-                                "`{role}` is no role over one item"
-                            ))
-                        })
-                })
-                .transpose()?;
-            let workspace_id = tilo_server_protocol::WorkspaceId::parse(call.workspace)
-                .ok_or_else(|| {
-                    ActionCallError::invalid_request("the workspace has no id this device reads")
-                })?;
-            let tree = self.tree_items(workspace_id);
-            let Some(node) = tree
-                .iter()
-                .find(|(_, at, _)| at == &path)
-                .map(|(node, ..)| node.clone())
-            else {
-                return Err(ActionCallError::invalid_request(format!(
-                    "`{path}` is no file or folder of this workspace"
-                )));
-            };
-            let policy = self.policy_of(call.workspace).await.ok_or_else(|| {
-                ActionCallError::refused("the workspace's policy is not here to decide the share")
+        let member = call
+            .args
+            .object::<tilo_member_types::MemberId>("member")?
+            .ok_or_else(|| {
+                ActionCallError::invalid_request("`member` names who the item is shared with")
             })?;
-            let person = hex::encode(call.device.user_public_key);
-            let acting = tilo_member_types::Acting::person(person.clone());
-            let context = tilo_action_policy::Context::at_time(tilo_clock::wall());
-            if !crate::files::access::reads_path(
-                &policy,
-                call.workspace,
-                &person,
-                &acting,
-                &path,
-                &tree,
-                &context,
-            ) {
-                return Err(ActionCallError::refused(
-                    "You can share only what you can read",
-                ));
-            }
-            let scope = TreePath::workspace(call.workspace)
-                .joined(&fs_protocol::file_action::tree_node())
-                .item(node);
-            let changed = self
-                .set_scoped_role(
-                    call.workspace,
-                    call.device,
-                    (tilo_action_policy::Grantee::member(member), &scope),
-                    role,
-                )
-                .await
-                .map_err(|error| ActionCallError::refused(error.to_string()))?;
-            Ok(json!({ "path": path, "changed": changed }))
+        let role = call
+            .args
+            .text("role")?
+            .map(|role| {
+                tilo_action_policy::Role::parse(role)
+                    .filter(|role| {
+                        matches!(
+                            role,
+                            tilo_action_policy::Role::Viewer
+                                | tilo_action_policy::Role::Commenter
+                                | tilo_action_policy::Role::Editor
+                        )
+                    })
+                    .ok_or_else(|| {
+                        ActionCallError::invalid_request(format!(
+                            "`{role}` is no role over one item"
+                        ))
+                    })
+            })
+            .transpose()?;
+        let workspace_id =
+            tilo_server_protocol::WorkspaceId::parse(call.workspace).ok_or_else(|| {
+                ActionCallError::invalid_request("the workspace has no id this device reads")
+            })?;
+        let tree = self.tree_items(workspace_id);
+        let Some(node) = tree
+            .iter()
+            .find(|(_, at, _)| at == &path)
+            .map(|(node, ..)| node.clone())
+        else {
+            return Err(ActionCallError::invalid_request(format!(
+                "`{path}` is no file or folder of this workspace"
+            )));
+        };
+        let policy = self.policy_of(call.workspace).await.ok_or_else(|| {
+            ActionCallError::refused("the workspace's policy is not here to decide the share")
+        })?;
+        let person = hex::encode(call.device.user_public_key);
+        let acting = tilo_member_types::Acting::person(person.clone());
+        let context = tilo_action_policy::Context::at_time(tilo_clock::wall());
+        if !crate::files::access::reads_path(
+            &policy,
+            call.workspace,
+            &person,
+            &acting,
+            &path,
+            &tree,
+            &context,
+        ) {
+            return Err(ActionCallError::refused(
+                "You can share only what you can read",
+            ));
         }
+        let scope = TreePath::workspace(call.workspace)
+            .joined(&fs_protocol::file_action::tree_node())
+            .item(node);
+        let changed = self
+            .set_scoped_role(
+                call.workspace,
+                call.device,
+                (tilo_action_policy::Grantee::member(member), &scope),
+                role,
+            )
+            .await
+            .map_err(|error| ActionCallError::refused(error.to_string()))?;
+        Ok(json!({ "path": path, "changed": changed }))
     }
 
     /// Making the workspace a public workspace, taking it back, and what its entry

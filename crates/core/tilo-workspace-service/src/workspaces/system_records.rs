@@ -22,6 +22,7 @@ pub struct SystemRecord {
     /// The compiled surface the service declares it by.
     pub surface: fn() -> Surface,
     /// Its id in a workspace, when it is not the one its kind derives.
+    #[cfg(feature = "agents")]
     pub fixed: Option<&'static str>,
     /// Whether this device answers the actions of its typed resources
     /// (`resource_actions::Declared`).
@@ -94,7 +95,7 @@ static CONTACTS_OPEN: RowOpen = RowOpen {
 /// whether this device answers its actions, and what search reads of it.
 fn typed<R: Resource>(
     app: &'static str,
-    fixed: Option<&'static str>,
+    #[cfg(feature = "agents")] fixed: Option<&'static str>,
     answers: bool,
     reading: Option<(&'static RowSpec, &'static RowOpen)>,
 ) -> SystemRecord {
@@ -103,6 +104,7 @@ fn typed<R: Resource>(
         app,
         kind: ResourceKind::of::<R>,
         surface: tilo_resource::surface::surface_of::<R>,
+        #[cfg(feature = "agents")]
         fixed,
         answers,
         rows,
@@ -115,14 +117,26 @@ fn typed<R: Resource>(
 /// A record of `R` that answers search with the rows `$rows`, opened through `$open`.
 macro_rules! reading {
     ($ty:ty, $app:expr, $fixed:expr, $answers:expr, $rows:expr, $open:expr) => {
-        typed::<$ty>($app, $fixed, $answers, Some((&$rows, &$open)))
+        typed::<$ty>(
+            $app,
+            #[cfg(feature = "agents")]
+            $fixed,
+            $answers,
+            Some((&$rows, &$open)),
+        )
     };
 }
 
 /// A record of `R` that publishes no rows of its own.
 macro_rules! kept {
     ($ty:ty, $app:expr, $fixed:expr, $answers:expr) => {
-        typed::<$ty>($app, $fixed, $answers, None)
+        typed::<$ty>(
+            $app,
+            #[cfg(feature = "agents")]
+            $fixed,
+            $answers,
+            None,
+        )
     };
 }
 
@@ -248,6 +262,7 @@ fn kept_records() -> Vec<SystemRecord> {
         app: fs_protocol::tree::FILES_APP,
         kind: ResourceKind::of::<fs_protocol::tree::FilesTree>,
         surface: fs_protocol::tree::declared,
+        #[cfg(feature = "agents")]
         fixed: None,
         answers: false,
         rows: None,

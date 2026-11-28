@@ -775,6 +775,7 @@ impl HostedWorkspace {
     /// agrees on one and the next of the owner's devices takes over when that
     /// one stops serving the workspace; the device it was made on while its
     /// governance names no such device.
+    #[cfg(feature = "agents")]
     fn administers_applications(&self, device: &DeviceCert) -> bool {
         let hosting_device = self
             .peer()
@@ -2448,6 +2449,7 @@ impl Workspaces {
     }
 
     /// How this host starts an app with no window on a record, where its program can.
+    #[cfg(feature = "agents")]
     pub(crate) fn app_starts(&self) -> Option<&AppStarts> {
         self.inner.app_starts.get()
     }
