@@ -185,6 +185,8 @@ d-akcqjax3 = Notizbuch
     .w-write-something = Etwas schreiben
     .w-image = Bild
     .w-page = Seite
+    .w-notes = Notizen
+    .w-dismiss = Schließen
 
 d-aikvtwt5 = Notizen mit Schlagwort
     .w-nothing-carries-yet = Noch trägt nichts { $name }
@@ -208,6 +210,8 @@ d-6wqou47w = Notizeditor
     .w-write-something = Etwas schreiben
     .w-image = Bild
     .w-page = Seite
+    .w-notes = Notizen
+    .w-dismiss = Schließen
 
 d-nki6assy = Notizangaben
     .w-created = Erstellt
@@ -398,3 +402,12 @@ d-hy2uefpy = Dateien importieren
 d-hy2uefpy-files = Dateien
 
 d-i653dg7r = An eine Notiz anhängen~present
+
+d-4aekaz3w = Hinweis
+    .doc = Was die App zuletzt getan hat, in einer Zeile, die die Person liest und schließen kann: ein kopierter Link.
+
+d-hcfwzsp3 = Notizlink kopieren
+    .doc = Kopiert den Link einer Notiz als `[[Notiz]]`, wie ihn eine andere Notiz schreibt: die Person fügt ihn dort ein, wo ein Link auf diese Notiz hingehört.
+
+d-emakj4qz = Schließen
+    .doc = Schließt den Hinweis, den die App zuletzt gegeben hat.

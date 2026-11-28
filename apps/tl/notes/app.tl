@@ -8,6 +8,7 @@ app so.tilo.notes "Notes" (
 
 use so.tilo.lang.discussion as discussion
 use so.tilo.session as session
+use tilo.workspace as workspace
 
 /// A note: a title, a body, the note it stands under, the tags people gave it and the
 /// reactions they left on it.
@@ -64,6 +65,8 @@ type Notebook (label: "Notes", noun: "notebook") {
     /// The tags the notebook's notes carry, one a name notes hold by: a note keeps its tags as
     /// words, and the notebook keeps the list a person names, renames and deletes them from.
     tags: Collection<Tag>
+    /// What the app last did, in a line the person reads and may close: a link copied.
+    notice: Text = ""
 }
 
 /// A tag of the notebook: a name notes carry, listed once so a person reads, renames and
@@ -431,6 +434,19 @@ action keep_image(n: Note, picture: List<Text>) (did: "added an image") {
     }
 }
 
+/// Copies a note's link, as the `[[note]]` another note writes: the person pastes it where a
+/// link to this note belongs.
+action copy_link(n: Note) uses clipboard (icon: .link, label: "Copy note link") {
+    let nb = root Notebook
+    clipboard.copy("[[{n.title}]]")
+    nb.notice = "Copied link to {n.title}"
+}
+
+/// Closes the notice the app last said.
+action dismiss_notice(nb: Notebook) (icon: .x, label: "Dismiss") {
+    nb.notice = ""
+}
+
 /// A note as Markdown: its title, then its body, each picture it shows written beside it as
 /// `<note>/images/<name>`, a path another reader of the file follows and this app reads again
 /// as the address of the picture's bytes.
@@ -578,7 +594,14 @@ action import_markdown(nb: Notebook, file: File) -> Note (
     opens: ["text/markdown", "text/plain", .md, .markdown, .txt],
 ) {
     // A Markdown or plain-text file opens in the notebook with this: Files and the person's own
-    // file system hand the file over as the file it is.
+    // file system hand the file over as the file it is. A file larger than a mebibyte is no
+    // note: it would tell the store to hold what no person writes in one, so it says so instead.
+    if file.size() > 1048576 {
+        if let held = nb.notes.find(n -> n.source == file.url) {
+            return held
+        }
+        return nb.notes.insert(failed_note(file, "The Markdown is larger than 1 MiB"))
+    }
     import_page(nb, file, "", "", "", "", "")
 }
 
@@ -751,6 +774,14 @@ action import_archive(nb: Notebook, file: File) (
                 .filter(f -> f.media == "text/markdown")
                 .filter(p -> not p.name.starts_with("__MACOSX/"))
                 .sort_by(p -> p.name.split("/").len())
+            // An archive of more pages than a person brings over in one go is refused whole,
+            // with its own sentence, as the importer that came before this app did.
+            if pages.len() > 256 {
+                if nb.notes.find(n -> n.source == file.url) == .none {
+                    nb.notes.insert(failed_note(file, "The export holds more than 256 pages"))
+                }
+                return
+            }
             let fresh = pages.filter(p -> note_of(nb, p, came_from) == .none)
             // Every page makes its note before any page is read: a link reaches the note a page
             // written after it made, whichever of the two stands first in the archive.
@@ -1554,6 +1585,11 @@ template view note_page(
     // links here and the discussion. The title, where the note stands and what it
     // holds are one head, closer together.
     stack(gap: .group) {
+        if nb.notice != "" {
+            ui.Banner("Notes", message: nb.notice, kind: .info, action: "Dismiss") {
+                on act: dismiss_notice(nb)
+            }
+        }
         stack(gap: .related) {
             ui.TextInput(bind: n.title, title: true)
             note_details(n)
@@ -1613,11 +1649,37 @@ template view note_page(
                 .then(new_child(n, words))
             on headings(words, levels): set(headings, words).then(set(heading_levels, levels))
         }
+        for f in refused_pictures(n) {
+            ui.StatusLine(f, status: .warning)
+        }
         std.linked(n, compact: true)
         std.after_body {
             discussion.thread(n)
         }
     }
+}
+
+/// What the host said of each picture the note shows and it did not keep: the file's name and
+/// the limit it passed, as one line per picture, so a note never shows a picture that reads as
+/// nothing without saying why.
+fn refused_pictures(n: Note) -> List<Text> {
+    let said: List<Text> = []
+    for address in n.images.keys() {
+        let hash = if let at = address.find("://") {
+            address.slice(at + 3, address.len())
+        } else { address }
+        if let refusal = workspace.content.refusals.find(r -> r.hash == hash) {
+            let name = n.images.get(address) ?? ""
+            said = [
+                said,
+                [
+                    "The host didn't keep {name}: it is more than the {std.mib(refusal.allowed)} this host keeps of one file.",
+                ],
+            ]
+                .flat_map(x -> x)
+        }
+    }
+    said
 }
 
 /// What a note says of itself, as one quiet line under its title: the notes it stands under,

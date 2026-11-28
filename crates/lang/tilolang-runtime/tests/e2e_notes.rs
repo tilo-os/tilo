@@ -36,8 +36,15 @@ mod cases {
         nb: ResourceRef,
         /// The device whose files the notebook reads, as a person's own store holds them.
         device: Files,
+        clipboard: Clipboard,
         /// What the workspace's clock says: when a note is made, and when it is written since.
         clock: Rc<RefCell<String>>,
+    }
+
+    impl Reads for Notes {
+        fn rt(&self) -> &Runtime {
+            &self.rt
+        }
     }
 
     impl Notes {
@@ -47,16 +54,22 @@ mod cases {
 
         /// A notebook whose clock says `now`.
         fn at(now: &str) -> Self {
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let authority = TestAuthority::new();
+            let rt = Runtime::new(AmStore::new(), authority.clone()).unwrap();
             let device = Files::default();
             rt.set_blobs(device.clone());
+            let clipboard = Clipboard::default();
+            rt.set_clipboard(clipboard.clone());
             let clock = Rc::new(RefCell::new(now.to_owned()));
             let reading = Rc::clone(&clock);
             rt.set_clock(move || reading.borrow().clone());
             let discussion = App::compile(DISCUSSION, &[]);
             discussion.load(&rt);
             let app = App::compile(SOURCE, &[discussion.meta().clone()]);
-            app.load(&rt);
+            // The app's code is trusted and the clipboard granted to it, as a person's press of
+            // Copy note link in its window grants it.
+            authority.trust(&app.load(&rt));
+            authority.grant_outside(&app.action("copy_link"));
             // The notebook is the app's root, as the window a person opens on it holds it: an
             // action that names `root Notebook` and one given the notebook act on one resource.
             let nb = rt.create_root("Notebook").unwrap();
@@ -65,6 +78,7 @@ mod cases {
                 app,
                 nb,
                 device,
+                clipboard,
                 clock,
             }
         }
@@ -1880,5 +1894,86 @@ mod cases {
             vec![("action".to_owned(), Value::text("shortcut-help"))],
             "the reference's own id"
         );
+    }
+    /// A note's link is copied as the `[[note]]` another note writes, the app says which note it
+    /// copied, and the person may close that line.
+    #[test]
+    fn a_notes_link_is_copied_and_the_notice_closed() {
+        let notes = Notes::new();
+        let note = notes.new_note();
+        notes.call(
+            "retitle",
+            vec![Value::resource(&note), Value::text("Trip to Lisbon")],
+        );
+        notes.call("copy_link", vec![Value::resource(&note)]);
+        assert_eq!(notes.clipboard.text(), "[[Trip to Lisbon]]");
+        assert_eq!(
+            match notes.rt.read(&notes.nb, "notice").unwrap() {
+                Value::Text(said) => said,
+                other => panic!("the notice reads {other:?}"),
+            },
+            "Copied link to Trip to Lisbon"
+        );
+        notes.call("dismiss_notice", vec![Value::resource(&notes.nb)]);
+        assert_eq!(
+            match notes.rt.read(&notes.nb, "notice").unwrap() {
+                Value::Text(said) => said,
+                other => panic!("the notice reads {other:?}"),
+            },
+            ""
+        );
+    }
+
+    /// A Markdown file larger than a mebibyte is refused with its own sentence: the note it
+    /// would have made says why instead of holding what no person writes in one.
+    #[test]
+    fn a_markdown_file_over_a_mebibyte_is_refused_with_its_sentence() {
+        let notes = Notes::new();
+        let big = Value::file(FileValue::new(
+            "Big.md",
+            "text/markdown",
+            1_048_577,
+            "ab".repeat(32),
+        ));
+        let made =
+            returned_ref(notes.call("import_markdown", vec![Value::resource(&notes.nb), big]));
+        match notes.rt.read(&made, "body").unwrap() {
+            Value::Rich(body) => {
+                assert_eq!(body.written_text(), "The Markdown is larger than 1 MiB");
+            }
+            other => panic!("the note reads {other:?}"),
+        }
+    }
+
+    /// An archive holding more pages than a person brings over in one go is refused whole, with
+    /// its own sentence, and no page of it becomes a note.
+    #[test]
+    fn an_archive_over_256_pages_is_refused_whole() {
+        let notes = Notes::new();
+        let pages: Vec<(String, Vec<u8>)> = (0..257)
+            .map(|i| (format!("page-{i}.md"), b"# A page\n".to_vec()))
+            .collect();
+        let entries: Vec<(&str, &[u8])> = pages
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .collect();
+        let archive = notes.device.archive("Pages.zip", &entries);
+        notes.call(
+            "import_archive",
+            vec![Value::resource(&notes.nb), Value::file(archive)],
+        );
+        let made = match notes.rt.read(&notes.nb, "notes").unwrap() {
+            Value::List(items) if items.len() == 1 => match items.into_iter().next() {
+                Some(Value::Ref(at)) => std::rc::Rc::unwrap_or_clone(at.target),
+                other => panic!("the notes hold {other:?}"),
+            },
+            other => panic!("only the note that says why, not: {other:?}"),
+        };
+        match notes.rt.read(&made, "body").unwrap() {
+            Value::Rich(body) => {
+                assert_eq!(body.written_text(), "The export holds more than 256 pages");
+            }
+            other => panic!("the note reads {other:?}"),
+        }
     }
 }
