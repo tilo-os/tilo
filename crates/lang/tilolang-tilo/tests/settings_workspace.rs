@@ -431,7 +431,7 @@ fn document_rules_and_agent_answers_are_the_workspaces_verbs() {
         );
     }
 
-    let may_read = crate::fixtures::labelled(view.tree(), "ui.MenuItem", "Everyone may read it");
+    let may_read = crate::fixtures::labelled(view.tree(), "ui.MenuItem", "Everyone: may read it");
     view.fire_answering(&host, &me(), &may_read, "choose")
         .expect("the document's rule is set");
     let asked = sent.last_args_on("tilo.workspace", "set-document-access");
@@ -634,5 +634,102 @@ fn the_workspaces_emoji_are_listed_and_removed() {
             .find(|(named, _)| named == "name")
             .map(|(_, value)| value.clone()),
         Some(Value::text("party"))
+    );
+}
+
+/// What the sheet offered beyond the first pass is here too: a role of the workspace's own is
+/// renamed, a document's rule may be no access or back to its app's, and an agent's model is
+/// chosen from its row.
+#[test]
+fn a_role_is_renamed_a_rule_may_be_no_access_and_an_agent_gets_its_model() {
+    let (host, view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+
+    let typed = view
+        .tree()
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("A new name for it")))
+        .expect("the role's new name")
+        .key
+        .clone();
+    view.edit(&typed, &Value::text("Curator"))
+        .expect("the name is typed");
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Rename it"),
+    )
+    .expect("the role is renamed");
+    let asked = sent.last_args_on("tilo.workspace", "define-role");
+    for (named, value) in [
+        ("role", Value::text("planner")),
+        ("name", Value::text("Curator")),
+    ] {
+        assert_eq!(
+            asked
+                .iter()
+                .find(|(asked, _)| asked == named)
+                .map(|(_, value)| value.clone()),
+            Some(value),
+            "the rename names {named}: {asked:?}"
+        );
+    }
+
+    let no_access =
+        crate::fixtures::labelled(view.tree(), "ui.MenuItem", "Everyone: may not read it");
+    view.fire_answering(&host, &me(), &no_access, "choose")
+        .expect("the rule is set");
+    let asked = sent.last_args_on("tilo.workspace", "set-document-access");
+    assert_eq!(
+        asked
+            .iter()
+            .find(|(named, _)| named == "rule")
+            .map(|(_, value)| value.clone()),
+        Some(Value::text("no-access"))
+    );
+    let again =
+        crate::fixtures::labelled(view.tree(), "ui.MenuItem", "Everyone: its app's rule again");
+    view.fire_answering(&host, &me(), &again, "choose")
+        .expect("the rule is taken back");
+
+    let model = view
+        .tree()
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("The model it plans with")))
+        .expect("the model field")
+        .key
+        .clone();
+    view.edit(&model, &Value::text("google/gemini-3-pro"))
+        .expect("the model is typed");
+    let agent = view
+        .tree()
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .find(|node| {
+            node.props.get("placeholder") == Some(&Value::text("The agent, as the list names it"))
+        })
+        .expect("the agent field")
+        .key
+        .clone();
+    view.edit(&agent, &Value::text("a1"))
+        .expect("the agent is named");
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Set its model"),
+    )
+    .expect("the model is set");
+    let asked = sent.last_args_on("tilo.workspace", "set-agent-model");
+    assert_eq!(
+        asked
+            .iter()
+            .find(|(named, _)| named == "model")
+            .map(|(_, value)| value.clone()),
+        Some(Value::Opt(Some(Box::new(Value::text(
+            "google/gemini-3-pro"
+        )))))
     );
 }

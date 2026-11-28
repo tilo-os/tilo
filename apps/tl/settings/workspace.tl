@@ -9,6 +9,7 @@ view workspace_pane(s: Settings) {
     state new_agent: Text = ""
     state limit_agent: Text = ""
     state limit_dollars: Text = ""
+    state agent_model: Text = ""
     state confirming_delete: Bool = false
     state invite_role: Text = "Editor"
     state invite_name: Text = ""
@@ -201,19 +202,7 @@ view workspace_pane(s: Settings) {
                 ui.Text("No role of your own yet.", role: .caption)
             }
             for role in gov.custom_roles {
-                ui.ListRow(role.name, secondary: role.id, icon: .shield) {
-                    trailing: {
-                        ui.Button(
-                            "Remove",
-                            icon: .trash,
-                            icon_only: true,
-                            role: .destructive,
-                            size: .small,
-                        ) {
-                            on press: workspace.access.remove_custom_role(role: role.id)
-                        }
-                    }
-                }
+                custom_role_row(role)
             }
             if gov.can_administer {
                 row(gap: .related, align: .center, wrap: true) {
@@ -299,6 +288,21 @@ view workspace_pane(s: Settings) {
                         } else {
                             .some((limit_dollars.to_int() ?? 0) * 1000000)
                         },
+                    )
+                }
+            }
+            row(gap: .related, align: .center, wrap: true) {
+                ui.TextInput(
+                    bind: limit_agent,
+                    placeholder: "The agent, as the list names it",
+                    fill,
+                )
+                ui.TextInput(bind: agent_model, placeholder: "The model it plans with")
+                ui.Button("Set its model", size: .small) {
+                    on press: workspace.set_agent_model(
+                        workspace.agents,
+                        agent: limit_agent,
+                        model: if agent_model == "" { .none } else { .some(agent_model) },
                     )
                 }
             }
@@ -440,7 +444,15 @@ view workspace_pane(s: Settings) {
                     trailing: {
                         row(gap: .tight, align: .center, wrap: true) {
                             for rule in entry.rules {
-                                ui.Chip("{rule.recipient}: {rule.access}", tone: .neutral)
+                                ui.MenuButton(
+                                    "{who_text(rule.recipient)}: {rule.access}",
+                                    icon: .shield,
+                                ) {
+                                    document_choices(entry, rule.recipient, "view")
+                                    document_choices(entry, rule.recipient, "edit")
+                                    document_choices(entry, rule.recipient, "no-access")
+                                    document_choices(entry, rule.recipient, "inherit")
+                                }
                             }
                             if let gov = access.governance {
                                 if gov.can_administer {
@@ -552,7 +564,7 @@ fn permissions_of(access: workspace.Access) -> List<workspace.AccessEntry> {
 
 /// One choice in a document's rule menus: who is given it, and what.
 view document_choices(entry: workspace.DocumentAccess, who: Text, allowed: Text) {
-    ui.MenuItem("{who_text(who)} may {access_rule_words(allowed)}") {
+    ui.MenuItem("{who_text(who)}: {access_rule_words(allowed)}") {
         on choose: workspace.access.set_document_access(
             who: who,
             app: entry.app,
@@ -574,8 +586,10 @@ fn who_text(who: Text) -> Text {
 /// What access a rule gives, in the person's words.
 fn access_rule_words(access: Text) -> Text {
     if access == "edit" {
-        "change it"
-    } else if access == "view" { "read it" } else { "not read it" }
+        "may change it"
+    } else if access == "view" {
+        "may read it"
+    } else if access == "no-access" { "may not read it" } else { "its app's rule again" }
 }
 
 /// A document's name: its app's and its key, or the workspace's own documents.
@@ -708,4 +722,28 @@ action add_emoji_picture(s: Settings, file: File) (
     label: "Add a picture to the workspace's emoji",
 ) {
     workspace.access.add_emoji(name: "", path: file.url)
+}
+
+/// One of the workspace's own roles: its name, and a field to rename it.
+template view custom_role_row(role: workspace.CustomRole) {
+    state typed: Text = ""
+    ui.ListRow(role.name, secondary: role.id, icon: .shield) {
+        trailing: {
+            row(gap: .related, align: .center, wrap: true) {
+                ui.TextInput(bind: typed, placeholder: "A new name for it")
+                ui.Button("Rename it", size: .small) {
+                    on press: workspace.access.define_role(role: role.id, name: typed)
+                }
+                ui.Button(
+                    "Remove",
+                    icon: .trash,
+                    icon_only: true,
+                    role: .destructive,
+                    size: .small,
+                ) {
+                    on press: workspace.access.remove_custom_role(role: role.id)
+                }
+            }
+        }
+    }
 }

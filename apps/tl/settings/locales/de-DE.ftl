@@ -2952,6 +2952,10 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-administrator = Administrator
     .w-here = Hier
     .w-this-workspace = Dieser Arbeitsbereich
+    .w-a-new-name-for-it = Ein neuer Name dafür
+    .w-rename-it = Umbenennen
+    .w-no-access = kein Zugriff
+    .w-inherit = wie seine App
     .w-emoji = Emoji
     .w-rename = Umbenennen
     .w-name = Name
@@ -2997,6 +3001,8 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-the-agent-as-the-list-names = Der Agent, wie ihn die Liste nennt
     .w-dollars-a-day-empty-for-none = Dollar am Tag; leer für keins
     .w-set-its-limit = Sein Limit setzen
+    .w-the-model-it-plans-with = Das Modell, mit dem es plant
+    .w-set-its-model = Sein Modell setzen
     .w-an-agent-acts-as-the-person = Ein Agent handelt als die Person, für die er arbeitet. Was er hier tun darf, sind die Berechtigungen des Arbeitsbereichs auf ihn, unter „Berechtigungen“ aufgeführt.
     .w-what-agents-may-do = Was Agenten tun dürfen
     .w-what-one-of-the-workspace-s = Was eine der Personen des Arbeitsbereichs für einen Agenten geantwortet hat, App für App. Eine Antwort folgt der Zulassung des Agenten, bis hier eine gegeben wird; sie zurückzunehmen folgt ihr wieder.
@@ -3055,9 +3061,10 @@ d-x5mccl3q = Personenwörter II
     .w-everyone = Jeder
 
 d-funaatll = Wörter einer Zugriffsregel
-    .w-change-it = ändern
-    .w-read-it = lesen
-    .w-not-read-it = nicht lesen
+    .w-may-change-it = darf es ändern
+    .w-may-read-it = darf es lesen
+    .w-may-not-read-it = darf es nicht lesen
+    .w-its-app-s-rule-again = wieder die Regel seiner App
 
 d-phq4z6vy = Dokumentname
     .w-the-workspace-s-own-documents = Die eigenen Dokumente des Arbeitsbereichs
@@ -3070,7 +3077,6 @@ d-n7mvpbmz = Antwort gesagt
     .w-its-admission-s = Die seiner Zulassung
 
 d-rbki6xcr = Dokumentauswahl
-    .w-may = { $who_text } darf es { $access_rule_words }
 
 d-gueg4qbq = Antwortmenü
     .w-allow = Erlauben
@@ -3239,7 +3245,6 @@ d-hmvh4xel-publisher = Herausgeber
 
 
 d-hmvh4xel-surface = Oberfläche
-d-y6o7yd4n-link = Link
 
 d-nqhhqesz = Ein Bild zu den Emoji des Arbeitsbereichs hinzufügen
     .doc = Das Bild aus `file` zu den Emoji des Arbeitsbereichs hinzufügen: die Sitzung liest es auf diesem Gerät, macht es klein und fügt es unter einem Namen aus seinem Dateinamen hinzu.
