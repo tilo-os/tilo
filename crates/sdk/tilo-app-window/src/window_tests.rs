@@ -5538,3 +5538,72 @@ fn a_bar_search_is_named_behind_more() {
         .perform_a11y_action(name, &tilo_ui_base::a11y::Action::Activate)
         .expect("the search is in the frame");
 }
+
+/// A presented view that names a view for the room: the window answers the host's questions about
+/// the room's window for it, wherever in the page it stands, draws the room's view there, and
+/// closing the room's window ends the presentation as the app's own way out does.
+#[test]
+fn the_window_passes_the_rooms_window_on_to_the_presented_view_inside_it() {
+    use tilo_ui_base::fullscreen::{AudiencePresentationRequest, FullscreenTarget};
+    use tilo_ui_base::widget::AudiencePresentationProvider;
+
+    let text = |key: &str, value: &str| {
+        let mut node = UiNode::empty("ui.Text", key);
+        node.props.insert("value".to_owned(), Value::text(value));
+        node
+    };
+    let part = |name: &str, child: UiNode| {
+        let mut node = UiNode::empty("part", &format!("show~{name}"));
+        node.props.insert("name".to_owned(), Value::text(name));
+        node.children.push(child);
+        node
+    };
+    let mut show = UiNode::empty("ui.Fullscreen", "show");
+    show.props.insert("showing".to_owned(), Value::Bool(true));
+    show.events
+        .insert("exit".to_owned(), wire::Event::default());
+    show.children
+        .push(part("body", text("notes", "Speaker notes")));
+    show.children
+        .push(part("audience", text("slide", "The slide")));
+    let mut page = UiNode::empty("stack", "page");
+    page.children.push(show);
+    let (mut app, mut harness) = drawn(&[ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree: page,
+        front: None,
+        capture_protected: false,
+    }]);
+    let window = drawn_window(&mut harness);
+    assert_eq!(
+        window.audience_presentation_request(),
+        Some(AudiencePresentationRequest::new(FullscreenTarget::Largest)),
+        "the presented view asks the host for the room's window"
+    );
+    window.on_audience_presentation_changed(true);
+
+    let theme = tilo_ui_base::Theme::dark();
+    let rect = ui::kurbo::Rect::new(0.0, 0.0, 1920.0, 1080.0);
+    let mut scene = tilo_ui_base::widget::Scene::new();
+    let drawn = tilo_ui_base::text_render::with_layout_renderer(&theme, |text| {
+        window.draw_audience_presentation(
+            &mut scene,
+            ui::kurbo::Affine::IDENTITY,
+            text,
+            &theme,
+            rect,
+        )
+    });
+    assert!(drawn, "the room's window shows the room's view");
+
+    sent(&mut app);
+    window.on_audience_presentation_closed();
+    window.flush();
+    assert!(
+        fired(&mut app)
+            .iter()
+            .any(|message| matches!(message, ToApp::Fire { key, event, .. } if key == "show" && event == "exit")),
+        "closing the room's window ends the presentation"
+    );
+}
