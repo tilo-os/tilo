@@ -490,6 +490,45 @@ mod cases {
             );
         }
 
+        phase the_merge_window_save_chooser_says_what_it_came_to;
+        {
+            let s = Desk::new();
+            let d = s.merge("a\nb\nc\n", "a\nOURS\nc\n", "a\nTHEIRS\nc\n");
+            let mut window = s.window(&d);
+            let save = of_kind(window.tree(), "ui.Button")
+                .into_iter()
+                .find(|button| {
+                    text_prop(button, "label") == "Save…" && button.props.contains_key("key")
+                })
+                .expect("the bar saves the merged result")
+                .key
+                .clone();
+            // The person puts the chooser away: the window says the result was not saved.
+            s.device.cancel_next_save();
+            window.fire(&save, "press").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(
+                s.text(&d, "notice"),
+                "The merged result was not saved",
+                "putting the chooser away says so"
+            );
+            assert_ne!(
+                s.text(&d, "written"),
+                s.text(&d, "merged"),
+                "nothing was written"
+            );
+            // The chooser writes it: the window says where, and the result counts as saved.
+            window.fire(&save, "press").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(s.text(&d, "notice"), "Saved to config.toml");
+            assert_eq!(s.text(&d, "written"), s.text(&d, "merged"));
+            // A chooser that cannot write says why it stood.
+            s.device.refuse_next_save("The disk is full");
+            window.fire(&save, "press").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(s.text(&d, "notice"), "The disk is full");
+        }
+
         phase two_folders_compare_by_what_each_holds_and_a_file_opens_on_both_sides;
         {
             let s = Desk::new();

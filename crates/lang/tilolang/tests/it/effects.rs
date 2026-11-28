@@ -650,7 +650,7 @@ tilo_test_env::scenario! {
 
     phase an_action_handed_the_save_is_accepted;
     {
-        let src = "type P {\n    at: Text\n    refused: Text\n}\naction export(p: P) -> File (label: \"Export\") {\n    File.of_text(\"x.md\", \"x\")\n}\naction exported(p: P, outcome: host.SaveOutcome) {\n    p.at = saved.at\n    p.refused = saved.refused\n}\nview v(p: P) {\n    ui.Button(\"Export\") {\n        on press: file.save(export(p), name: \"x.md\", then: outcome -> exported(p, outcome))\n    }\n}\n";
+        let src = "type P {\n    at: Text\n    refused: Text\n}\naction export(p: P) -> File (label: \"Export\") {\n    File.of_text(\"x.md\", \"x\")\n}\naction exported(p: P, outcome: host.SaveOutcome) {\n    p.at = outcome.at\n    p.refused = outcome.refused\n}\nview v(p: P) {\n    ui.Button(\"Export\") {\n        on press: file.save(export(p), name: \"x.md\", then: outcome -> exported(p, outcome))\n    }\n}\n";
         assert_eq!(codes(src), Vec::<String>::new());
     }
 

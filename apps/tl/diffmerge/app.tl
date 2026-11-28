@@ -817,6 +817,25 @@ fn save_name(s: Session) -> Text {
     if named == "" { "merged.txt" } else { named }
 }
 
+/// What the save chooser came to: where the merged result was written, that the person put the
+/// chooser away, or why it was refused. A save it wrote counts as the merged result saved, so the
+/// badge beside it agrees.
+action saved_merged_answered(s: Session, outcome: host.SaveOutcome (label: "Save result")) (
+    label: "Saving the merged result was cancelled",
+) {
+    if outcome.refused != "" {
+        refuse(s, outcome.refused)
+    } else if outcome.cancelled {
+        s.notice = "The merged result was not saved"
+        s.notice_kind = "info"
+    } else {
+        s.written = s.merged
+        let named = outcome.at.split("/").last() ?? outcome.at
+        s.notice = if named == "" { "The merged result was saved" } else { "Saved to {named}" }
+        s.notice_kind = "success"
+    }
+}
+
 /// Opens the sample comparison and the sample merge, so a person sees how each reads before they
 /// have two files at hand.
 // ---------------------------------------------------------------- samples
@@ -1225,7 +1244,11 @@ view toolbar(s: Session, mode: State<Text>, at: State<Int>, at_hunk: State<Int>)
             if mode == "merge" {
                 ui.MenuSeparator()
                 ui.MenuItem("Save as…", icon: .hard_drive, key: "Ctrl+Shift+S") {
-                    on choose: file.save(save_bytes(s), name: save_name(s))
+                    on choose: file.save(
+                        save_bytes(s),
+                        name: save_name(s),
+                        then: outcome -> saved_merged_answered(s, outcome),
+                    )
                 }
             }
             ui.MenuSeparator()
@@ -1269,7 +1292,11 @@ view toolbar(s: Session, mode: State<Text>, at: State<Int>, at_hunk: State<Int>)
                 key: "Ctrl+S",
             ) {
                 on press: if s.saved_path == "" {
-                    file.save(save_bytes(s), name: save_name(s))
+                    file.save(
+                        save_bytes(s),
+                        name: save_name(s),
+                        then: outcome -> saved_merged_answered(s, outcome),
+                    )
                 } else { save_merged(s, s.saved_path) }
             }
         }
@@ -1960,7 +1987,11 @@ view merged_section(s: Session) {
         )
         row(gap: .related, align: .center) {
             ui.Button("Save…", icon: .save, role: .primary) {
-                on press: file.save(save_bytes(s), name: save_name(s))
+                on press: file.save(
+                    save_bytes(s),
+                    name: save_name(s),
+                    then: outcome -> saved_merged_answered(s, outcome),
+                )
             }
             if s.saved_path != "" {
                 ui.Button("Save to {s.saved_name}", icon: .hard_drive) {

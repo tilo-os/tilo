@@ -153,6 +153,11 @@ d-avjlapbd = Gespeicherter Name
 
 d-nkku72cz = Gespeichertes Ergebnis
 
+d-3mwflk57 = Das Speichern des zusammengeführten Ergebnisses wurde abgebrochen
+    .doc = Was die Dateiauswahl ergab: wohin das zusammengeführte Ergebnis geschrieben wurde, dass die Person die Auswahl geschlossen hat, oder warum nichts geschrieben wurde.
+
+d-3mwflk57-outcome = Speicherergebnis
+
 d-ttqrgoca = Hinweis
     .doc = Was das Fenster zuletzt sagte: ein Ergebnis oder was schiefging.
 

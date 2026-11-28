@@ -25,9 +25,9 @@ action export(s: Saves) -> File (label: "Export") {
 }
 
 action exported(s: Saves, outcome: host.SaveOutcome) {
-    s.at = saved.at
-    s.cancelled = saved.cancelled
-    s.refused = saved.refused
+    s.at = outcome.at
+    s.cancelled = outcome.cancelled
+    s.refused = outcome.refused
     s.asked = true
 }
 
