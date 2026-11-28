@@ -117,9 +117,14 @@ fn preview(input: &str, frames: &Frames) -> Result<String, String> {
     std::thread::Builder::new()
         .name("camera-preview".to_owned())
         .spawn(move || {
-            let Ok(mut capture) = tilo_capture::VideoCapture::open_camera(&ask.request()) else {
-                worker.finished.store(true, Ordering::Relaxed);
-                return;
+            let mut capture = match tilo_capture::VideoCapture::open_camera(&ask.request()) {
+                Ok(capture) => capture,
+                // A stream that cannot open fails as one: a picture the window waits for is never
+                // left saying it is still starting.
+                Err(error) => {
+                    worker.fail(error.to_string());
+                    return;
+                }
             };
             let mut generation = 0_u64;
             loop {
@@ -471,8 +476,25 @@ fn codes(device: &Device, input: &str) -> Result<String, String> {
 /// asks for again and again while it looks.
 fn codes_live(input: &str) -> Result<String, String> {
     let ask: PictureAsk = reads(input)?;
-    let frame = ask_frame(&ask)?;
-    Ok(codes_of(&frame))
+    let handle = keeper().ok_or_else(|| "the camera thread could not start".to_owned())?;
+    let (reply, answered) = std::sync::mpsc::channel();
+    handle
+        .lock()
+        .map_err(|_| "the camera thread is unreadable".to_owned())?
+        .send(Control::Latest {
+            key: ask.key(),
+            ask: ask.request(),
+            reply,
+        })
+        .map_err(|_| "the camera thread is gone".to_owned())?;
+    // A live read answers what the camera has now: a picture still arriving is no picture yet.
+    let frame = answered
+        .recv_timeout(FIRST_FRAME)
+        .map_err(|_| "the camera did not answer".to_owned())?;
+    Ok(match frame {
+        Some(frame) => codes_of(&frame),
+        None => r#"{"codes":[]}"#.to_owned(),
+    })
 }
 
 /// The codes a frame holds, as the app reads them: the text, and the box each covers as the
@@ -659,6 +681,13 @@ enum Control {
         ask: tilo_capture::CameraRequest,
         reply: Sender<Result<tilo_capture::Frame, String>>,
     },
+    /// The newest frame of the camera `key` if one has been taken, opening it when it is not
+    /// the one open and answering none until a frame arrives: a live read never waits for one.
+    Latest {
+        key: String,
+        ask: tilo_capture::CameraRequest,
+        reply: Sender<Option<tilo_capture::Frame>>,
+    },
     /// Begin a clip from the frames the camera thread takes.
     StartRecord {
         ask: tilo_capture::CameraRequest,
@@ -736,6 +765,20 @@ fn keep(rx: &Receiver<Control>) {
                     Some(frame) => reply.send(Ok(frame.clone())),
                     None => reply.send(Err("the camera shows no picture".to_owned())),
                 };
+            }
+            Ok(Control::Latest { key, ask, reply }) => {
+                if open.as_ref().is_none_or(|(opened, _)| *opened != key) {
+                    open = None;
+                    latest = None;
+                    match tilo_capture::VideoCapture::open_camera(&ask) {
+                        Ok(capture) => open = Some((key, capture)),
+                        Err(_) => {
+                            let _ = reply.send(None);
+                            continue;
+                        }
+                    }
+                }
+                let _ = reply.send(latest.clone());
             }
             Ok(Control::StartRecord { ask, reply }) => {
                 let key = format!(

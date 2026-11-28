@@ -338,9 +338,11 @@ d-hx6uqtht = Foto
 d-4g3qth5v = Video
 d-qxmqpf5k = Aufnahme anbieten
     .doc = Nimmt, was die Engine behalten hat, als die Aufnahme, die die App weitergibt.
+    .did = nahm ein Foto oder Video auf
 d-qxmqpf5k-capture = Aufnehmen
 d-7kultry2 = Scan merken
     .doc = Behält einen gescannten Code im Verlauf; derselbe Code rückt beim erneuten Sehen nach vorn statt sich zu wiederholen.
+    .did = scannte einen Code
 d-7kultry2-raw = Roh
 d-t6bp2sdr = Raster setzen
     .doc = Zeigt das Kompositionsraster oder nimmt es weg.
@@ -507,7 +509,8 @@ d-mim6ysmz = Sucher
     .w-scan = Scan
     .w-documents = Documents
     .w-photos = Photos
-    .w-settings = Settings
+    .w-camera-settings = Kamera-Einstellungen
+    .w-open-camera-privacy-settings = Kamera-Datenschutz öffnen
     .w-the-viewfinder = The viewfinder
     .w-recording = Recording
     .w-tap-the-shutter-to-cancel = Tippe auf den Auslöser, um abzubrechen.
@@ -527,8 +530,10 @@ d-bclc7wcv = Scan-Seite
     .w-what-the-camera-shows = What the camera shows
     .w-no-picture-yet = No picture yet
     .w-look-through-the-camera-or-scan = Look through the camera, or scan an image you already have.
+    .w-codes-in-the-picture = Codes im Bild
     .w-detected-code = Detected code
     .w-keep-in-history = Keep in history
+    .w-dismiss = Verwerfen
     .w-recent-codes = Recent codes
 d-c2oiqsed = Dokumentenseite
     .w-photo = Photo
@@ -553,7 +558,8 @@ d-c2oiqsed = Dokumentenseite
     .w-spanish = Spanish
     .w-the-scanner-is-working = The scanner is working
     .w-no-pages-yet = No pages yet
-        .w-pages = Pages
+    .w-pages = Pages
+    .w-page-of = Seite { $value } von { $len }
     .w-text-not-recognized = Text not recognized
     .w-words = { $words } words
     .w-scan-page = Scan page
@@ -575,6 +581,7 @@ d-iswgtf4f = Einstellungsseite
     .w-no-camera-found-connect-one-then = Keine Kamera gefunden. Schließe eine an und suche erneut.
     .w-tilo-asks-this-computer-for-permission = Tilo fragt diesen Computer beim ersten Zugriff auf eine Kamera um Erlaubnis.
     .w-look-for-cameras = Nach Kameras suchen
+    .w-camera-privacy-settings = Kamera-Datenschutz
     .w-capture = Aufnahme
     .w-resolution = Resolution
     .w-photo-format = Photo format
@@ -599,7 +606,24 @@ d-iswgtf4f = Einstellungsseite
     .w-mirror-front-camera-photos = Mirror front-camera photos
     .w-save-location-with-photos = Save location with photos
     .w-tag-photos-with-where-they-were = Tag photos with where they were taken
-
-
 d-hhwoa3mc = Kameras auflisten
     .doc = Fragt dieses Gerät nach seinen Kameras: die Zeilen, die die Einstellungsseite anbietet, eine je Kamera.
+
+d-jf6tobym = Gefundene Codes
+    .doc = Jeder Code, den das Bild enthielt; `found` ist der, auf den das Fenster wirkt.
+
+d-ykb4ii3h = Codes anzeigen
+    .doc = Merkt sich jeden Code, den ein Bild enthielt, und wirkt auf den ersten.
+
+d-ykb4ii3h-codes = Codes
+
+d-wumvnpcn = Code verwenden
+    .doc = Wirkt auf einen der Codes, die das Bild enthielt: seine Aktionen und seine Stelle im Bild.
+
+d-wumvnpcn-code = Code
+
+d-l5tv43bt = Code verwerfen
+    .doc = Legt den gescannten Code weg und lässt seinen Verlauf, wie er war.
+
+d-s3ntj3h3 = Einstellungen sichern
+    .doc = Macht die Aufnahmeeinstellungen dieser Person zu dem Datensatz, an den ihre Einstellungen binden, sodass die Einstellungen auf einem vorhandenen Datensatz öffnen statt auf den Standardwerten, die eine Ansicht liest.

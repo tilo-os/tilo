@@ -103,6 +103,8 @@ type CapturePreferences (readers: author) {
     found_y: Float = 0.0
     found_w: Float = 0.0
     found_h: Float = 0.0
+    /// Every code the picture held, of which `found` is the one the window acts on.
+    found_codes: List<DecodedCode>
     /// The clip being recorded, by its engine job.
     recording: Text = ""
     /// The instant the recording began, while one is being recorded.
@@ -502,13 +504,15 @@ fn session_read(c: Camera) -> ScanSession {
 
 /// Takes what the engine kept as the capture the app hands on.
 // ---------------------------------------------------------------- actions
-action register_capture(c: Camera, capture: SharedCapture) uses time {
+action register_capture(c: Camera, capture: SharedCapture) uses time (
+    did: "took a photo or a video",
+) {
     c.recent = .some(capture)
 }
 
 /// Keeps a scanned code in the history; the same code seen again moves to the front rather than
 /// repeating.
-action record_scan(c: Camera, raw: Text) uses time {
+action record_scan(c: Camera, raw: Text) uses time (did: "scanned a code") {
     if raw == "" {
         return
     }
@@ -536,6 +540,12 @@ action set_level(c: Camera, on: Bool) {
 /// The person's preferences, made the first time they are written.
 action prefs_of(c: Camera) -> CapturePreferences {
     c.preferences.first() ?? c.preferences.insert(CapturePreferences())
+}
+
+/// Makes this person's capture preferences the record their settings bind to, so the settings
+/// open on a record that exists rather than on the defaults a view would read.
+action keep_preferences(c: Camera) {
+    prefs_of(c)
 }
 
 /// The person's document, made the first time it is written.
@@ -656,7 +666,6 @@ action start_look(c: Camera) uses time {
             .ok(answer) => {
                 p.stream = answer.job
                 p.trouble = ""
-                look(c)
             }
             .err(why) => {
                 p.trouble = why
@@ -677,23 +686,13 @@ action stop_look(c: Camera) {
     }
 }
 
-/// Reads the codes the newest frame holds, keeping the first one the scanner view shows.
+/// Reads the codes the newest frame holds, keeping every one the scanner view lists.
 action look(c: Camera) {
     let p = prefs_of(c)
     let ask = FrameAsk(device: p.device, width: 1280, height: 720)
     match engine.call("codes-live", json.encode(ask)) {
         .ok(text) => match json.decode<CodesAnswer>(text) {
-            .ok(answer) => {
-                if let first = answer.codes.first() {
-                    p.found = first.text
-                    p.found_x = first.x
-                    p.found_y = first.y
-                    p.found_w = first.w
-                    p.found_h = first.h
-                } else {
-                    p.found = ""
-                }
-            }
+            .ok(answer) => { show_codes(c, answer.codes) }
             .err(why) => {
                 p.trouble = why
             }
@@ -704,23 +703,13 @@ action look(c: Camera) {
     }
 }
 
-/// Decodes the codes in the picture at `url`, keeping the first one the scanner view shows.
+/// Decodes the codes in the picture at `url`, keeping every one the scanner view lists.
 action read_codes(c: Camera, url: Text) {
     let p = prefs_of(c)
     let ask = CodesAsk(url: url, width: 1024)
     match engine.call("codes", json.encode(ask)) {
         .ok(text) => match json.decode<CodesAnswer>(text) {
-            .ok(answer) => {
-                if let first = answer.codes.first() {
-                    p.found = first.text
-                    p.found_x = first.x
-                    p.found_y = first.y
-                    p.found_w = first.w
-                    p.found_h = first.h
-                } else {
-                    p.found = ""
-                }
-            }
+            .ok(answer) => { show_codes(c, answer.codes) }
             .err(why) => {
                 p.trouble = why
             }
@@ -729,6 +718,27 @@ action read_codes(c: Camera, url: Text) {
             p.trouble = why
         }
     }
+}
+
+/// Keeps every code a picture held, and acts on the first.
+action show_codes(c: Camera, codes: List<DecodedCode>) {
+    let p = prefs_of(c)
+    p.found_codes = codes
+    if let first = codes.first() {
+        use_code(c, first)
+    } else {
+        p.found = ""
+    }
+}
+
+/// Acts on one of the codes the picture held: its actions, and where it is in the picture.
+action use_code(c: Camera, code: DecodedCode) {
+    let p = prefs_of(c)
+    p.found = code.text
+    p.found_x = code.x
+    p.found_y = code.y
+    p.found_w = code.w
+    p.found_h = code.h
 }
 
 /// The shutter: takes a photo now, starts the self-timer, or records. Space presses it, as a
@@ -938,9 +948,12 @@ action shutter_due(c: Camera) uses time {
     capture(c)
 }
 
-/// Opening the camera starts its moving picture and reads what it sees.
+/// Opening the camera starts its moving picture when this device has one to show; what it sees is
+/// read when a person looks for a code, so opening never waits on a frame.
 opened action look_on_open(c: Camera) uses time {
-    start_look(c)
+    let p = prefs_of(c)
+    list_cameras(c)
+    if not p.cameras.is_empty() { start_look(c) }
 }
 
 /// Takes a chosen image as the code to read, without importing it.
@@ -968,6 +981,13 @@ action copy_code(c: Camera, which: Text) uses clipboard {
 /// Keeps the scanned code in the history.
 action keep_scan(c: Camera) uses time {
     record_scan(c, prefs_of(c).found)
+}
+
+/// Puts the scanned code away, leaving its history as it was.
+action dismiss_code(c: Camera) {
+    let p = prefs_of(c)
+    p.found = ""
+    p.found_codes = []
 }
 
 /// Chooses the scanner the document scans with.
@@ -1129,9 +1149,16 @@ action open_photos() uses files {
     session.open_app(app: "so.tilo.photos")
 }
 
-/// Opens this device's camera privacy settings.
+/// Opens this device's camera privacy settings, where a refusal is answered.
 action open_camera_privacy() uses files {
-    session.open_app(app: "so.tilo.settings")
+    session.open_settings(link: "settings://permissions")
+}
+
+/// Whether the last failure was this device refusing the camera, which only the privacy
+/// settings can answer.
+fn refused_the_camera(p: CapturePreferences) -> Bool {
+    let why = p.trouble.lower()
+    why.contains("refused") or why.contains("permission") or why.contains("denied")
 }
 
 // ---------------------------------------------------------------- views
@@ -1156,7 +1183,7 @@ view viewfinder(c: Camera) {
                 on press: use_mode(c, "video")
             }
             ui.Chip("Scan") {
-                on press: open(c, view: scanner_page)
+                on press: open(c, view: scanner_page).then(look(c))
             }
             ui.Chip("Documents") {
                 on press: stop_look(c).then(open(c, view: documents_page))
@@ -1164,8 +1191,8 @@ view viewfinder(c: Camera) {
             ui.Button("Photos", icon: .image) {
                 on press: open_photos()
             }
-            ui.Button("Settings", icon: .settings, icon_only: true) {
-                on press: stop_look(c).then(list_cameras(c)).then(open(c, view: settings_page))
+            ui.Button("Camera settings", icon: .settings, icon_only: true) {
+                on press: stop_look(c).then(keep_preferences(c)).then(open(c, view: settings_page))
             }
         }
         if live_picture(p) != "" {
@@ -1176,6 +1203,15 @@ view viewfinder(c: Camera) {
                 height: .some(420.0),
                 motion: .still,
             )
+        } else if refused_the_camera(p) {
+            ui.EmptyState(
+                no_picture_title(p),
+                icon: .shield,
+                message: no_picture_words(p),
+                action: "Open camera privacy settings",
+            ) {
+                on act: open_camera_privacy()
+            }
         } else {
             ui.EmptyState(no_picture_title(p), message: no_picture_words(p), icon: .camera)
         }
@@ -1284,7 +1320,7 @@ fn viewfinder_shapes(p: CapturePreferences) -> List<ui.Shape> {
 view scanner_page(c: Camera) {
     let p = prefs_read(c)
     let found = p.found
-    stack(gap: .related, fill) {
+    stack(gap: .related) {
         row(gap: .tight, wrap: true, align: .center) {
             ui.Chip("Photo") {
                 on press: open(c, view: viewfinder)
@@ -1316,6 +1352,20 @@ view scanner_page(c: Camera) {
                 message: "Look through the camera, or scan an image you already have.",
                 icon: .camera,
             )
+        }
+        if p.found_codes.len() > 1 {
+            ui.Section("Codes in the picture") {
+                for code in p.found_codes {
+                    ui.ListRow(
+                        code_summary(code.text),
+                        secondary: code_description(code.text),
+                        selected: code.text == found,
+                        icon: .link,
+                    ) {
+                        on activate: use_code(c, code)
+                    }
+                }
+            }
         }
         if found != "" {
             ui.Section("Detected code") {
@@ -1357,6 +1407,9 @@ view scanner_page(c: Camera) {
                     }
                     ui.Button("Keep in history", icon: .archive) {
                         on press: keep_scan(c)
+                    }
+                    ui.Button("Dismiss", icon: .x) {
+                        on press: dismiss_code(c)
                     }
                 }
             }
@@ -1407,7 +1460,7 @@ view documents_page(c: Camera) {
     state crop_edges: List<Float> = [0.0, 0.0, 1.0, 1.0]
     let session = session_read(c)
     let scanners = device.scanners
-    stack(gap: .related, fill) {
+    stack(gap: .related) {
         row(gap: .tight, wrap: true, align: .center) {
             ui.Chip("Photo") {
                 on press: open(c, view: viewfinder)
@@ -1518,6 +1571,11 @@ view documents_page(c: Camera) {
                 }
             }
             if let page = pages.at(session.selected) {
+                ui.Text(
+                    "Page {session.selected + 1} of {pages.len()}",
+                    role: .caption,
+                    secondary: true,
+                )
                 ui.Image(src: page.file.url, alt: page.file.name, fit: .contain, aspect: 0.7727)
                 row(gap: .tight, wrap: true) {
                     ui.Button("Scan page", icon: .scan_line, role: .primary) {
@@ -1583,10 +1641,13 @@ view documents_page(c: Camera) {
 
 view settings_page(c: Camera) {
     let p = prefs_read(c)
-    stack(gap: .related, fill) {
+    stack(gap: .related) {
         row(gap: .tight, wrap: true, align: .center) {
             ui.Button("Back to the camera", icon: .arrow_left) {
                 on press: open(c, view: viewfinder)
+            }
+            ui.Button("Camera privacy settings", icon: .shield) {
+                on press: open_camera_privacy()
             }
         }
         if p.trouble != "" {
@@ -1685,28 +1746,28 @@ view settings_page(c: Camera) {
         ui.Section("Viewfinder and photos") {
             form {
                 field("HDR") {
-                    ui.Toggle(bind: p.hdr, label: "Use HDR") {
-                        on check: set_hdr(c, p.hdr)
+                    ui.Chip("Use HDR", selected: p.hdr) {
+                        on press: set_hdr(c, not p.hdr)
                     }
                 }
                 field("Rule-of-thirds grid") {
-                    ui.Toggle(bind: p.grid, label: "Show the grid") {
-                        on check: set_grid(c, p.grid)
+                    ui.Chip("Show the grid", selected: p.grid) {
+                        on press: set_grid(c, not p.grid)
                     }
                 }
                 field("Level guide") {
-                    ui.Toggle(bind: p.level, label: "Show the level") {
-                        on check: set_level(c, p.level)
+                    ui.Chip("Show the level", selected: p.level) {
+                        on press: set_level(c, not p.level)
                     }
                 }
                 field("Mirror front camera") {
-                    ui.Toggle(bind: p.mirror_front, label: "Mirror front-camera photos") {
-                        on check: set_mirror_front(c, p.mirror_front)
+                    ui.Chip("Mirror front-camera photos", selected: p.mirror_front) {
+                        on press: set_mirror_front(c, not p.mirror_front)
                     }
                 }
                 field("Save location with photos") {
-                    ui.Toggle(bind: p.geotag, label: "Tag photos with where they were taken") {
-                        on check: set_geotag(c, p.geotag)
+                    ui.Chip("Tag photos with where they were taken", selected: p.geotag) {
+                        on press: set_geotag(c, not p.geotag)
                     }
                 }
             }

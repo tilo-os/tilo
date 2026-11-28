@@ -16,29 +16,30 @@
         { "launch": true },
         { "wait_for": "actions" },
         { "targets": true },
-        { "offered": ["Take photo", "Photos", "Settings"] }
+        { "offered": ["Take photo", "Photos", "Camera settings"] }
+      ]
+    },
+    {
+      "id": "grid",
+      "said": "The grid goes on and off from the viewfinder",
+      "ops": [
+        { "press_any": ["Grid"] },
+        { "press_any": ["Grid"] },
+        { "wait_for": { "shown": "Take photo" } }
       ]
     },
     {
       "id": "settings",
       "said": "The capture settings take the self-timer, the format and the lens",
       "ops": [
-        { "press_any": ["Settings"] },
-        { "wait_for": { "shown": "Self-timer" } },
-        { "wait_for": { "shown": "Photo format" } },
+        { "press_any": ["Camera settings"] },
+        { "wait_for": { "shown": "3 seconds" } },
+        { "wait_for": { "shown": "JPEG" } },
         { "press_any": ["3 seconds"] },
-        { "wait_for": { "shown": "10 seconds" } },
-        { "offered": ["Back to the camera"] }
-      ]
-    },
-    {
-      "id": "documents",
-      "said": "The document scanner says it has no scanner rather than inventing pages",
-      "ops": [
-        { "press_any": ["Back to the camera"] },
-        { "wait_for": { "shown": "Take photo" } },
-        { "press_any": ["Documents"] },
-        { "wait_for": { "shown": "No scanner found" } }
+        { "press_any": ["10 seconds"] },
+        { "offered": ["Back to the camera"] },
+        { "offered": ["Camera privacy settings"] },
+        { "offered": ["Look for cameras"] }
       ]
     },
     {
@@ -48,8 +49,18 @@
         { "press_any": ["Back to the camera"] },
         { "wait_for": { "shown": "Take photo" } },
         { "press_any": ["Scan"] },
-        { "wait_for": { "shown": "Look again" } },
-        { "offered": ["Scan an image"] }
+        { "wait_for": { "shown": "Scan an image" } },
+        { "offered": ["Look again"] },
+        { "press_any": ["Photo"] },
+        { "wait_for": { "shown": "Take photo" } }
+      ]
+    },
+    {
+      "id": "documents",
+      "said": "The document scanner says it has no scanner rather than inventing pages",
+      "ops": [
+        { "press_any": ["Documents"] },
+        { "wait_for": { "shown": "No scanner found" } }
       ]
     },
     {
