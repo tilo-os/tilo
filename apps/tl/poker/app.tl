@@ -1128,9 +1128,9 @@ view poker_table(t: Table) {
     }
 }
 
-/// Three seats side by side, centred.
+/// Three seats side by side, centred; on a window too narrow for three, they flow one to a line.
 view seat_row(t: Table, places: List<Int>) {
-    row(gap: .sibling, distribute: .center, align: .stretch) {
+    row(gap: .sibling, distribute: .center, align: .stretch, wrap: true) {
         for place in places {
             seat_view(t, place)
         }
