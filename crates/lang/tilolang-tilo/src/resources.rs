@@ -206,9 +206,6 @@ struct TxnState {
     collections: BTreeMap<DocId, BTreeSet<FieldKey>>,
     /// The key of the item last put at the end of each collection (holder, field) here.
     last_keys: HashMap<(String, String), String>,
-    /// Every key field value this change wrote, by (kind, field, value): the record it wrote
-    /// under it, or `None` for a record it removed or re-keyed, which the index may still answer.
-    keys: HashMap<(String, String, String), Option<String>>,
     /// What [`Inner::local`] held when it began, put back on rollback.
     before: HashMap<String, Before>,
 }
@@ -309,6 +306,11 @@ struct Inner {
     /// The runs open, outermost first, with what to go back to when one fails and the
     /// invocation their writes are stamped with.
     runs: RefCell<Vec<(String, Saved, String)>>,
+    /// Every key field value the change being made wrote, by (kind, field, value): the record it
+    /// wrote under it, or `None` for a record it removed or re-keyed. It spans the invocation,
+    /// not one of its actions, so an action that called another finds what that one wrote before
+    /// the index has it; it drops when the invocation ends.
+    keys: RefCell<HashMap<(String, String, String), Option<String>>>,
     /// What runs that ended inside an open one wrote, by how many stayed open: kept on its failure.
     finished: RefCell<Vec<(usize, Vec<Command>)>>,
     /// What the first commit of a run writes besides what the run does, by the run: the host's
@@ -716,6 +718,7 @@ impl ResourceStore {
                 txn: RefCell::default(),
                 next_txn: StdCell::new(1),
                 runs: RefCell::default(),
+                keys: RefCell::default(),
                 finished: RefCell::default(),
                 run_marks: RefCell::default(),
                 migrating: RefCell::default(),
@@ -2877,7 +2880,7 @@ impl ResourceStore {
         if let Some(kind) = &kind {
             // What this change makes of each key of the record: one it writes is found under it,
             // and one it no longer holds is gone, whatever the store's index still says.
-            self.note_keys(txn, id, kind, before_held.as_ref(), held.as_ref())?;
+            self.note_keys(id, kind, before_held.as_ref(), held.as_ref());
         }
         match kind {
             // An edit of what the index does not hold (a note's body as a person types it)
@@ -2933,53 +2936,42 @@ impl ResourceStore {
         Ok(())
     }
 
-    /// The change `txn` now finds `id` by each key it writes, and no longer by a key it held and
-    /// released: what a key lookup inside the action reads before the store's index answers.
-    fn note_keys(
-        &self,
-        txn: Txn,
-        id: &str,
-        kind: &str,
-        before: Option<&Held>,
-        after: Option<&Held>,
-    ) -> Result<(), StoreError> {
+    /// The change being made now finds `id` by each key it writes, and no longer by a key it held
+    /// and released: what a key lookup inside it reads before the store's index answers.
+    fn note_keys(&self, id: &str, kind: &str, before: Option<&Held>, after: Option<&Held>) {
         let text = |cell: &Cell| match cell {
             Cell::One(Value::Text(text)) => Some(text.clone()),
             _ => None,
         };
-        self.txn_mut(txn, |state| {
-            if let Some(after) = after {
-                for (name, cell) in &after.fields {
-                    if let Some(value) = text(cell) {
-                        state
-                            .keys
-                            .insert((kind.to_owned(), name.clone(), value), Some(id.to_owned()));
-                    }
+        let mut keys = self.inner.keys.borrow_mut();
+        if let Some(after) = after {
+            for (name, cell) in &after.fields {
+                if let Some(value) = text(cell) {
+                    keys.insert((kind.to_owned(), name.clone(), value), Some(id.to_owned()));
                 }
             }
-            if let Some(before) = before {
-                for (name, cell) in &before.fields {
-                    let Some(value) = text(cell) else {
-                        continue;
-                    };
-                    let still = after
-                        .and_then(|after| after.fields.get(name))
-                        .and_then(text)
-                        .is_some_and(|now| now == value);
-                    if still {
-                        continue;
-                    }
-                    let key = (kind.to_owned(), name.clone(), value);
-                    if state
-                        .keys
-                        .get(&key)
-                        .is_none_or(|held| held.as_deref() == Some(id))
-                    {
-                        state.keys.insert(key, None);
-                    }
+        }
+        if let Some(before) = before {
+            for (name, cell) in &before.fields {
+                let Some(value) = text(cell) else {
+                    continue;
+                };
+                let still = after
+                    .and_then(|after| after.fields.get(name))
+                    .and_then(text)
+                    .is_some_and(|now| now == value);
+                if still {
+                    continue;
+                }
+                let key = (kind.to_owned(), name.clone(), value);
+                if keys
+                    .get(&key)
+                    .is_none_or(|held| held.as_deref() == Some(id))
+                {
+                    keys.insert(key, None);
                 }
             }
-        })
+        }
     }
 
     /// The kind of the resource `id`, as written here or read from the store.
@@ -6063,19 +6055,23 @@ impl Store for ResourceStore {
     }
 
     fn key_in(&self, txn: Txn, ty: &TypeId, field: &str, value: &str) -> KeyIn {
+        // The change being made spans the invocation, not the one action `txn` names.
+        let _ = txn;
         let Ok(kind) = self.kind_of_type(ty) else {
             return KeyIn::Unknown;
         };
         let name = self
             .field(ty, field)
             .map_or_else(|| field.to_owned(), |entry| entry.name);
-        let open = self.inner.txn.borrow();
-        let Some(state) = open.as_ref().filter(|state| state.id == txn.0) else {
-            return KeyIn::Unknown;
-        };
-        match state.keys.get(&(kind, name, value.to_owned())) {
+        let held = self
+            .inner
+            .keys
+            .borrow()
+            .get(&(kind, name, value.to_owned()))
+            .cloned();
+        match held {
             Some(Some(id)) => {
-                ResourceRef::parse_id(id, ty.clone()).map_or(KeyIn::Unknown, KeyIn::Found)
+                ResourceRef::parse_id(&id, ty.clone()).map_or(KeyIn::Unknown, KeyIn::Found)
             }
             Some(None) => KeyIn::Gone,
             None => KeyIn::Unknown,
@@ -6263,6 +6259,9 @@ impl Store for ResourceStore {
             }
             runs.truncate(at);
         }
+        if self.inner.runs.borrow().is_empty() {
+            self.inner.keys.borrow_mut().clear();
+        }
         self.settle()
     }
 
@@ -6282,6 +6281,9 @@ impl Store for ResourceStore {
             saved
         };
         let Some((saved, at)) = saved else { return };
+        // What the failed run wrote is gone with it, its keys with it: a lookup goes on to the
+        // index, which holds only what the workspace kept.
+        self.inner.keys.borrow_mut().clear();
         self.restore(saved);
         let mut finished = self.inner.finished.borrow_mut();
         for (depth, commands) in finished.iter_mut().filter(|(depth, _)| *depth > at) {

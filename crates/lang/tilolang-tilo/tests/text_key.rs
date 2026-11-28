@@ -53,6 +53,21 @@ action rerename(b: Book, old: Text, new: Text) -> Text {
     "{gone}|{held}"
 }
 
+/// Writes a card of `uid`: what an action its caller goes on to look a key up for wrote.
+action written_by(b: Book, uid: Text) {
+    b.cards.insert(Card(name: uid, uid: uid))
+}
+
+/// Calls `written_by` and finds the card it wrote in the same action: a key one action of a change
+/// wrote is found by the next, before the store's index has it.
+action called_through(b: Book, uid: Text) -> Text {
+    written_by(b, uid)
+    match Card.key(uid) {
+        .some(found) => found.name,
+        .none => "gone",
+    }
+}
+
 /// Removes the card `uid` names and looks the key up again in the same action: none.
 action dropped(b: Book, uid: Text) -> Text {
     if let card = Card.key(uid) { b.cards.remove(card) }
@@ -148,6 +163,23 @@ tilo_test_env::scenario! {
         assert_eq!(filed(&host, &book, "u2"), "u1", "the new key finds it");
         run(&host, "drop_card", vec![Value::resource(&book), Value::text("u2")]);
         assert_eq!(filed(&host, &book, "u2"), "", "a removed card is not found");
+    }
+
+    phase a_key_an_action_wrote_is_found_by_the_action_that_called_it;
+    {
+        let host = Host::new(me(), || None).expect("a host");
+        host.load_builtin(SOURCE, "").expect("the package loads");
+        let book = new_book(&host);
+        let found = run(
+            &host,
+            "called_through",
+            vec![Value::resource(&book), Value::text("c")],
+        );
+        assert_eq!(
+            found,
+            Value::text("c"),
+            "the card the action it called wrote is found by the key, before the index has it"
+        );
     }
 
     phase every_key_a_change_writes_is_found_by_the_change;

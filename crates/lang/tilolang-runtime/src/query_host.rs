@@ -377,7 +377,20 @@ impl Core {
         if in_view {
             return trap("a key lookup in a view looks outside the resource it shows");
         }
-        let Some((_, info)) = self.registry.borrow().type_info(&ty) else {
+        // A key lookup is a read of the change being made, journaled like any other: a run run
+        // again after a call it waited on answers what it answered then.
+        self.journaled_read(|| self.key_now(&ty, &field, &value, author))
+    }
+
+    /// [`Self::key_of`], without the journal: what the book's own keys answer now.
+    fn key_now(
+        &self,
+        ty: &crate::ids::TypeId,
+        field: &str,
+        value: &str,
+        author: crate::ids::ModuleHash,
+    ) -> HResult<Value> {
+        let Some((_, info)) = self.registry.borrow().type_info(ty) else {
             return trap(format!("key: the type `{ty}` is not declared"));
         };
         // What the change being made wrote of the key stands before what the store's index
@@ -388,7 +401,7 @@ impl Core {
             frames.action().map(|state| state.txn)
         };
         if let Some(txn) = open {
-            match self.store.borrow().key_in(txn, &ty, &field, &value) {
+            match self.store.borrow().key_in(txn, ty, field, value) {
                 KeyIn::Found(found) => {
                     return Ok(Value::some(Value::Ref(RefValue {
                         target: Rc::new(found),
@@ -401,8 +414,8 @@ impl Core {
         }
         let written = tilolang::pred::Pred::Cmp(
             tilolang::pred::CmpOp::Eq,
-            tilolang::pred::Operand::Field(field),
-            tilolang::pred::Operand::Lit(tilolang::pred::Lit::Text(value)),
+            tilolang::pred::Operand::Field(field.to_owned()),
+            tilolang::pred::Operand::Lit(tilolang::pred::Lit::Text(value.to_owned())),
         );
         let Some(pred) = crate::colls::field_reads(&written, &info) else {
             return Ok(Value::none());
@@ -410,7 +423,7 @@ impl Core {
         let found = self
             .store
             .borrow()
-            .first(&ty, &pred, None)
+            .first(ty, &pred, None)
             .map_err(|e| e.to_string())?;
         Ok(found.map_or_else(Value::none, |target| {
             Value::some(Value::Ref(RefValue {
