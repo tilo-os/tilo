@@ -402,4 +402,22 @@ tilo_test_env::scenario! {
         assert_eq!(asked_names(&called), ["add_emoji", "remove_emoji"]);
         assert_eq!(argument(&called, "name"), Value::text("wave"));
     }
+
+    phase a_picture_that_was_not_added_is_put_away;
+    {
+        // The tab says why the last picture was not added; its dismiss is the session's own
+        // action, so the notice goes and the tab is drawn again.
+        let (_host, called, mut sheet) = settings("workspace settings, emoji");
+        let banner = node(
+            sheet.tree(),
+            "ui.Banner",
+            "title",
+            "That picture was not added",
+        )
+        .key
+        .clone();
+        sheet.fire(&banner, "dismiss").unwrap();
+        sheet.poll_patches().unwrap();
+        assert_eq!(asked_names(&called), ["dismiss_emoji_notice"]);
+    }
 }

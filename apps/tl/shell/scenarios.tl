@@ -4990,6 +4990,12 @@ fn staged_ws_as(
             help: "Everyone here can use them.",
             add: "Add emoji",
             can_add: true,
+            notice: .some(
+                device.Refusal(
+                    title: "That picture was not added",
+                    detail: .some("It is larger than an emoji keeps."),
+                ),
+            ),
             emoji: [
                 device.Emoji(
                     name: "wave",
