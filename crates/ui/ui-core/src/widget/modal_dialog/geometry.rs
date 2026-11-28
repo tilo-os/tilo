@@ -17,19 +17,15 @@ use tilo_ui_base::tokens::TextRole;
 use tilo_ui_controls::widget::control_size::ControlSize;
 use tilo_ui_controls::widget::floating_surface;
 
-fn sheet_area(window: Rect, wanted_h: f64, theme: &Theme) -> Rect {
+fn sheet_area(window: Rect, theme: &Theme) -> Rect {
     if uses_full_window(window, theme) {
         return window;
     }
     let pad = pad(theme);
     let header = f64::from(theme.tokens.metrics.header_height);
     let bottom = (window.y1 - pad).max(window.y0);
-    let below_header = (window.y0 + header).min(bottom);
-    let top = if wanted_h <= bottom - below_header {
-        below_header
-    } else {
-        (window.y0 + pad).min(bottom)
-    };
+    // A sheet too tall for the room scrolls its body rather than rising over the header.
+    let top = (window.y0 + header).min(bottom);
     Rect::new(window.x0, top, window.x1, bottom)
 }
 
@@ -112,7 +108,7 @@ pub fn layout_for(
     };
     let chrome_h = pad * 2.0 + title_h + title_gap + header_h + header_gap + footer_h;
     let wanted_h = chrome_h + spec.body_height.max(0.0);
-    let spare = sheet_area(window, wanted_h, theme);
+    let spare = sheet_area(window, theme);
     let avail_h = spare.height();
     let h = if uses_full_window(window, theme) {
         avail_h
