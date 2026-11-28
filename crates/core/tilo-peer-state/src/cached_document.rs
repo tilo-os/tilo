@@ -355,9 +355,13 @@ impl CachedDocument {
     /// [`Self::workspace_policy`] as this state holds it.
     fn held_policy(&self, workspace: &str) -> &Arc<tilo_action_policy::WorkspacePolicy> {
         let policy = self.workspace_policy.get_or_init(|| {
+            // The grants the workspace's operations keep, which the policy a call is decided by
+            // leaves out: an app's is added back for each app `apps` runs.
+            let recorded = crate::members::stored(&self.doc, workspace).grants;
             Arc::new(crate::state::with_installed_apps(
                 self.stored_policy(workspace).clone(),
                 &self.apps(),
+                &recorded,
             ))
         });
         debug_assert_eq!(

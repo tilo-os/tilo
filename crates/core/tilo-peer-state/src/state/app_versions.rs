@@ -202,10 +202,10 @@ impl StatePeer {
     }
 
     /// Write the grant of `app`'s own records, as `caller`, a member the workspace lets install
-    /// apps, installing it: unless the workspace's operations keep it already. Being installed is
-    /// what gives the app its own records ([`with_installed_apps`]); the grant is written all the
-    /// same because the oldest build this one still supports reads it to admit the app's own
-    /// writes. Whether it wrote one.
+    /// apps, installing it: unless the workspace's operations keep it already. Installing gives
+    /// the app its own records, and that grant is how every build reads it
+    /// ([`with_installed_apps`]): a member may take it back, and installing the app again gives
+    /// it once more. Whether it wrote one.
     ///
     /// Kept while the oldest supported build is 61782b0f16a, which reads it.
     ///
@@ -228,8 +228,7 @@ impl StatePeer {
 
     /// Revoke the grant of `app`'s own records, as `caller`, a member the workspace lets install
     /// apps, uninstalling it: where the workspace's operations keep one. Uninstalling is what
-    /// takes the app's own records away; the grant goes too because the oldest build this one
-    /// still supports reads it. Whether it revoked one.
+    /// takes the app's own records away, and the grant goes with it. Whether it revoked one.
     ///
     /// Kept while the oldest supported build is 61782b0f16a, which reads it.
     ///
@@ -371,22 +370,27 @@ pub(crate) fn apps_in_map(doc: &AutoCommit) -> WorkspaceApps {
     WorkspaceApps::new(running, ran)
 }
 
-/// `policy` with the right each app `apps` runs has to its own records: installing an app gives
-/// it ([`roles::app_records_grant`], by the member who installed it) and uninstalling it takes it
-/// away. A grant of that id a policy keeps itself is no part of it: the right is whether the app
-/// is installed, read in one place.
+/// `policy` with the right each app `apps` runs has to its own records: the grant `recorded`
+/// keeps for it ([`roles::app_records_grant`], written by the member who installed it). Both
+/// decide it: the grant stands only while the workspace runs a version of its app, so an app it
+/// names pending (a default app no source offered yet) reaches nothing, and a grant its member
+/// revoked stays revoked.
 pub(crate) fn with_installed_apps(
     mut policy: tilo_action_policy::WorkspacePolicy,
     apps: &WorkspaceApps,
+    recorded: &[tilo_action_policy::Grant],
 ) -> tilo_action_policy::WorkspacePolicy {
-    policy
-        .grants
-        .retain(|grant| !roles::is_app_records_grant(grant));
-    let workspace = policy.workspace.clone();
-    policy.grants.extend(
+    let installed = |app: &str| {
         apps.running
+            .get(app)
+            .is_some_and(|row| row.release.pending.is_none())
+    };
+    policy.grants.extend(
+        recorded
             .iter()
-            .map(|(app, row)| roles::app_records_grant(&workspace, app, &row.installed_by)),
+            .filter(|grant| roles::is_app_records_grant(grant))
+            .filter(|grant| grant.grantee.app_id().is_some_and(installed))
+            .cloned(),
     );
     policy
 }

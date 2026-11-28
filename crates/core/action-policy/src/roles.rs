@@ -575,7 +575,8 @@ pub fn app_records_grant_id(app: &str) -> GrantId {
 /// The right an installed `app` has in `workspace`: reading and changing its own records, the
 /// resources under its app id, when it acts by itself (a trigger, a migration, its own
 /// connection). A workspace's policy carries it for each app the workspace has installed, and
-/// for no other, so uninstalling the app takes it away. It is given by the member who installed
+/// for no other, so uninstalling the app takes it away; a member may take it back too, and it
+/// stays taken back while they have not given it again. It is given by the member who installed
 /// it (`installed_by`) and stands only while that member reaches the app's records themselves
 /// ([`Grant::stands_in`]). Anything beyond the app's own records still asks.
 #[must_use]

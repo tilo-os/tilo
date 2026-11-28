@@ -1544,9 +1544,10 @@ fn two_copies_take_in_the_same_set_aside_changes_whatever_order_they_come_in() {
     );
 }
 
-/// An installed app's right to its own records is whether the workspace runs it: installing
-/// gives it, uninstalling takes it away, and a grant of that id the workspace kept from before
-/// decides nothing.
+/// An installed app's right to its own records is whether the workspace runs it and its grant
+/// stands: installing gives it, uninstalling or a member taking the grant back takes it away, an
+/// app the workspace only names pending has none, and a grant of that id the workspace kept from
+/// before decides nothing.
 #[test]
 fn an_apps_own_records_are_its_while_it_is_installed() {
     use tilo_action_policy::{Answer, Authority, Context, TreePath};
@@ -1592,6 +1593,14 @@ fn an_apps_own_records_are_its_while_it_is_installed() {
         stored(&peer),
         "installing still writes the grant an older build reads"
     );
+    // A member taking it back takes its records away, while the app still runs.
+    peer.revoke_app_records(&owner, APP, &owner_key, at())
+        .unwrap();
+    assert_eq!(
+        may_change(&peer),
+        Answer::Deny,
+        "a grant its member took back stays taken back"
+    );
     run_version(&mut peer, None);
     assert_eq!(
         may_change(&peer),
@@ -1601,6 +1610,20 @@ fn an_apps_own_records_are_its_while_it_is_installed() {
     assert!(
         !stored(&peer),
         "uninstalling still revokes the grant an older build reads"
+    );
+    // An app the workspace names but runs no version of keeps nothing, even with a grant.
+    run_version(
+        &mut peer,
+        Some(crate::workspace_membership::AppRelease {
+            app: APP.into(),
+            pending: Some("No app source offers it yet".into()),
+            ..crate::workspace_membership::AppRelease::default()
+        }),
+    );
+    assert_eq!(
+        may_change(&peer),
+        Answer::Deny,
+        "a pending app runs no version, so it keeps no records"
     );
 }
 

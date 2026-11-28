@@ -738,13 +738,27 @@ pub async fn install_app(
         installed_by: hex::encode(workspaces.signing_device().cert.user_public_key),
         installed_at_ns: tilo_clock::unix_now_ns(),
     };
+    // Installing gives the app its own records, as the `install-app` action records it when it
+    // runs a version: one grant, under the id `revoke_grant` takes back.
+    commit_member_change(
+        workspaces,
+        workspace,
+        Change::Grant(tilo_action_policy::roles::app_records_grant(
+            workspace,
+            app,
+            &installed.installed_by,
+        )),
+    )
+    .await?;
     workspaces
         .write_app_records(workspace, vec![(app.to_owned(), Some(installed))])
         .await
         .map(drop)
 }
 
-/// Uninstall `app` from `workspace` as the person this service's device acts for.
+/// Uninstall `app` from `workspace` as the person this service's device acts for: the app's
+/// record goes, and with it the grant of its own records installing gave it, as the
+/// `uninstall-app` action takes both away.
 ///
 /// # Errors
 /// The workspace refused it.
@@ -753,6 +767,16 @@ pub async fn uninstall_app(
     workspace: &str,
     app: &str,
 ) -> Result<(), String> {
+    // The grant goes while the app still runs, as the `uninstall-app` action takes it back: an
+    // app the workspace gave none has none to take back.
+    let id = tilo_action_policy::roles::app_records_grant_id(app);
+    let given = workspaces
+        .policy_of(workspace)
+        .await
+        .is_some_and(|policy| policy.grants.iter().any(|grant| grant.id == id));
+    if given {
+        revoke_grant(workspaces, workspace, id).await?;
+    }
     workspaces
         .write_app_records(workspace, vec![(app.to_owned(), None)])
         .await
