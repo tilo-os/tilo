@@ -1038,8 +1038,9 @@ impl Reads {
 )]
 impl ServiceWorkspaces {
     /// A service hosting `workspace` alone, on a profile of its own, with a
-    /// synthetic device its host signed: what a test of the runtime's own
-    /// workspace starts from.
+    /// synthetic device its host signed, opened as its daemon opens it: with
+    /// the device's key service beside it, which signs the changes founding
+    /// makes. What a test of the runtime's own workspace starts from.
     pub(crate) async fn test_hosting(workspace: WorkspaceId) -> (Arc<Self>, tempfile::TempDir) {
         use ed25519_dalek::SigningKey;
         use tilo_peer_state::fixture::member_cert;
@@ -1048,36 +1049,28 @@ impl ServiceWorkspaces {
         let key = SigningKey::from_bytes(&[93; 32]);
         let root = SigningKey::from_bytes(&[94; 32]);
         let cert = member_cert(&root, &key, "Synthetic runtime");
-        let identity = DeviceIdentity::kept(cert.clone(), key.clone());
+        let identity = DeviceIdentity::kept(cert, key.clone());
         let endpoint = test_endpoint(&key).await;
-        let service = tilo_workspace_service::own_device::open(
-            directory.path().join("workspace-host"),
-            tilo_workspace_service::own_device::Device {
-                cert: &cert,
-                signer: &identity.signer,
-                itself: None,
-            },
-            endpoint.clone(),
-            tilo_workspace_service::own_device::key_groups(
-                tilo_app_host::workspace_keys::KeyProvider::default(),
-                None,
-                None,
-                None,
-            ),
+        let workspaces = Self::open(Opening {
+            dir: &directory.path().join("profile"),
+            key: &key,
+            identity,
+            endpoint,
+            seal_checks: Arc::new(tilo_workspace_keys::NoSealChecks),
+            apps: None,
             // The fixture's endpoint names no address anywhere: nothing will,
             // so opening does not wait for one.
-            |config| tilo_workspace_service::service::ServiceConfig {
-                reaching: tilo_workspace_service::Reaching::OnItsOwn,
-                tilolang: super::capabilities::tilolang(),
-                registers: vec![tilo_person_services::register],
-                founding_registries: tilo_workspace_service::service::RegistriesFile::default(),
-                ..config
-            },
-        )
+            configure: Some(Box::new(|config| {
+                tilo_workspace_service::service::ServiceConfig {
+                    reaching: tilo_workspace_service::Reaching::OnItsOwn,
+                    ..config
+                }
+            })),
+            founding_registries: Some(tilo_workspace_service::service::RegistriesFile::default()),
+            itself: None,
+        })
         .await
         .unwrap();
-        let service = Arc::new(service);
-        let workspaces = Self::new(Arc::clone(&service), identity, endpoint);
         workspaces.found(workspace, "Home").await.unwrap();
         (workspaces, directory)
     }
