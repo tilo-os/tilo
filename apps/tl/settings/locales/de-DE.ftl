@@ -406,6 +406,28 @@ d-epn7dy5e = Agent models pane
     .w-the-model-such-as-gemini-4 = Das Modell, etwa gemini-4-argon
     .w-sign-in-to-vertex-ai = Bei Vertex AI anmelden
     .w-sign-in-to-gemini = Bei Gemini anmelden
+    .w-more-for-2 = Mehr zu { $label }
+    .w-limits-and-capabilities = Grenzen und Fähigkeiten
+    .w-the-most-one-answer-may-take = Das Maximum einer Antwort, in Tokens
+    .w-the-runtime-context-in-tokens = Der Laufzeitkontext, in Tokens
+    .w-the-plan-s-deadline-in-milliseconds = Die Frist des Plans, in Millisekunden
+    .w-sees-images = Sieht Bilder
+    .w-calls-tools = Ruft Werkzeuge auf
+    .w-no-tools = Keine Werkzeuge
+    .w-a-runtime-context-fits-the-model = Ein Laufzeitkontext passt zum Modell und lässt Raum über seiner Antwort. Ein Agent plant nur mit einem Modell, das Werkzeuge aufruft.
+    .w-restore-its-own-limits = Eigene Grenzen wiederherstellen
+    .w-find-a-model-on-hugging-face = Ein Modell auf Hugging Face finden
+    .w-models-downloaded-here-run-on-this = Hier heruntergeladene Modelle laufen auf diesem Rechner. Die Bedingungen eines geschützten Modells werden auf seiner eigenen Seite akzeptiert, und mit einer hinterlegten Hugging-Face-Anmeldung.
+    .w-qwen-llama-a-model-s-name = qwen, llama, der Name eines Modells
+    .w-gguf-for-llama-cpp = GGUF, für llama.cpp
+    .w-safetensors-for-vllm = safetensors, für vLLM
+    .w-search = Suchen
+    .w-choose = Auswählen
+    .w-commit = Commit
+    .w-its-terms-are-accepted-on-its = Seine Bedingungen werden auf seiner Hugging-Face-Seite akzeptiert.
+    .w-this-model-needs-a-hugging-face = Dieses Modell braucht eine Hugging-Face-Anmeldung: melde dich oben zuerst an.
+    .w-download = Herunterladen
+    .w-no-runtime-here = Keine Laufzeit hier
     .w-the-model-each-kind-of-work = Das Modell für jede Art von Arbeit
     .w-every-kind-of-work-follows-the = Jede Art von Arbeit folgt dem Standard oben, bis sie ein eigenes Modell bekommt.
     .w-a-short-answer = Eine kurze Antwort
@@ -441,7 +463,6 @@ d-epn7dy5e = Agent models pane
     .w-anthropic-s-api = Anthropics API
     .w-save = Speichern
     .w-a-key-is-kept-for-the = Ein Schlüssel gehört zu der Adresse, für die er eingegeben wurde; eine neue Adresse verhindert, dass er gesendet wird, bis sein Schlüssel erneut gespeichert ist.
-    .w-agents-use-this-one = Agenten verwenden diesen
     .w-models-this-computer-runs = Modelle auf diesem Rechner
     .w-installed-here-and-served-by-this = Hier installiert und vom eigenen Modelldienst dieses Rechners bereitgestellt, sodass ihre Antworten von dieser Maschine kommen. Ein anderswo gehaltener Arbeitsbereich betreibt keine.
     .w-this-computer-s-model-service-did = Der Modelldienst dieses Rechners hat nicht geantwortet.
@@ -461,6 +482,15 @@ d-epn7dy5e = Agent models pane
     .w-looking-for-the-models-this-computer = Die Modelle dieses Rechners werden gesucht …
     .w-add-a-provider = Anbieter hinzufügen
     .w-a-provider-where-models-answer-directly = Ein Anbieter, bei dem Modelle direkt antworten: eine gehostete API mit Schlüssel oder ein Server auf diesem Gerät oder in deinem Netz. Der Schlüssel wird im Tresor dieses Arbeitsbereichs gehalten, nie in diesem Fenster.
+
+d-yydkle3t = Modellworte
+    .w-agents-use-this-one = Agenten verwenden diesen
+    .w-no-tools =  · keine Werkzeuge
+    .w-sees-images =  · sieht Bilder
+
+d-hetc367a = Worte zum Hub
+    .w-downloads = { $downloads } Downloads · { $license } · { $join }
+    .w-no-licence-stated = keine Lizenz angegeben
 
 d-oorslcxx = Worte zum Protokoll
     .w-anthropic-s-api = Anthropics API
@@ -1308,6 +1338,7 @@ d-yw775gs7 = Sim properties
     .w-slot = Steckplatz
 
 d-c4tbp74f = Network pane
+    .w-wireguard = WireGuard
     .w-all-networks = Alle Netzwerke
     .w-back = Zurück
     .w-known = Bekannt
@@ -1506,7 +1537,6 @@ d-c4tbp74f = Network pane
     .w-one-that-does-not-say-its = Eines, das seinen Namen nicht sendet
     .w-advanced = Erweitert
     .w-enterprise-networks-and-checks = Unternehmensnetze und Prüfungen
-    .w-wireguard = WireGuard
 
 d-g2tvylph = Arbeitsidentität
     .w-work-or-school-identity = Identität bei der Arbeit oder Schule
@@ -2914,6 +2944,8 @@ d-nxduld2m = Agentenzustand
     .w-retired = Ausgemustert
 
 d-6cpnqhk5 = Arbeitsbereichsseite
+    .w-administrator = Administrator
+    .w-here = Hier
     .w-this-workspace = Dieser Arbeitsbereich
     .w-rename = Umbenennen
     .w-name = Name
@@ -2992,8 +3024,6 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-everyone-2 = Alle
     .w-mine = Meine
     .w-the-workspace-s-access-can-t = Der Zugriff des Arbeitsbereichs kann hier noch nicht gelesen werden; öffne den Arbeitsbereich, und er erscheint.
-    .w-administrator = Administrator
-    .w-here = Here: { $workspace }
 
 
 d-x5mccl3q = Personenwörter II

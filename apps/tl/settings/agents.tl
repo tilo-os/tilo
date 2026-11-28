@@ -24,6 +24,13 @@ view agent_models_pane() {
     state hub_models: List<models.HubModel> = []
     state hub_offer: Option<models.HubModelOffer> = .none
     state hub_note: Text = ""
+    state limited: Text = ""
+    state limit_output: Text = ""
+    state limit_context: Text = ""
+    state limit_plan: Text = ""
+    state limits_vision: Bool = false
+    state limits_tools: Bool = true
+    state limits_note: Text = ""
     let m = settings.agent_models
     let p = models.models
     ui.Section("Agents answer with") {
@@ -452,9 +459,7 @@ view agent_models_pane() {
             for model in provider.models {
                 ui.ListRow(
                     model.label,
-                    secondary: if provider.default_model == .some(model.id) {
-                        "Agents use this one"
-                    } else { model.id },
+                    secondary: model_words(provider, model),
                     selected: provider.default_model == .some(model.id)
                         and p.default_provider == .some(provider.id),
                     icon: .sparkles,
@@ -464,6 +469,129 @@ view agent_models_pane() {
                         provider: provider.id,
                         model: model.id,
                     )
+                    trailing: {
+                        ui.MenuButton(
+                            "More for {model.label}",
+                            icon: .more_horizontal,
+                            icon_only: true,
+                        ) {
+                            if provider.default_model != .some(model.id) {
+                                ui.MenuItem("Make it the default") {
+                                    on choose: models.set_default(
+                                        models.models,
+                                        provider: provider.id,
+                                        model: model.id,
+                                    )
+                                }
+                            }
+                            ui.MenuItem("Limits and capabilities") {
+                                on choose: set(limited, "{provider.id}/{model.id}")
+                                    .then(
+                                        set(limit_output, number_text(model.max_output_tokens)),
+                                    )
+                                    .then(
+                                        set(
+                                            limit_context,
+                                            number_text(model.runtime_context_tokens),
+                                        ),
+                                    )
+                                    .then(
+                                        set(limit_plan, number_text(model.plan_timeout_ms)),
+                                    )
+                                    .then(
+                                        set(limits_vision, model.vision),
+                                    )
+                                    .then(
+                                        set(limits_tools, model.tool_calling),
+                                    )
+                                    .then(set(limits_note, ""))
+                            }
+                        }
+                    }
+                }
+                if limited == "{provider.id}/{model.id}" {
+                    row(gap: .related, align: .center, wrap: true) {
+                        ui.TextInput(
+                            bind: limit_output,
+                            placeholder: "The most one answer may take, in tokens",
+                            fill,
+                        )
+                        ui.TextInput(
+                            bind: limit_context,
+                            placeholder: "The runtime context, in tokens",
+                            fill,
+                        )
+                        ui.TextInput(
+                            bind: limit_plan,
+                            placeholder: "The plan's deadline, in milliseconds",
+                            fill,
+                        )
+                    }
+                    row(gap: .related, align: .center, wrap: true) {
+                        ui.Chip("Sees images", selected: limits_vision) {
+                            on press: set(limits_vision, not limits_vision)
+                        }
+                        ui.Chip("Calls tools", selected: limits_tools) {
+                            on press: set(limits_tools, not limits_tools)
+                        }
+                        if not limits_tools {
+                            ui.Chip("No tools", tone: .warning)
+                        }
+                    }
+                    ui.Text(
+                        if limits_note != "" {
+                            limits_note
+                        } else {
+                            "A runtime context fits the model and leaves room beyond its answer. An agent plans only with a model that calls tools."
+                        },
+                        role: .caption,
+                        secondary: true,
+                    )
+                    row(gap: .related, align: .center, wrap: true) {
+                        ui.Button("Save", role: .primary, size: .small) {
+                            on press: {
+                                models.set_model_request_limits(
+                                    models.models,
+                                    provider: provider.id,
+                                    model: model.id,
+                                    max_output_tokens: number_or_none(limit_output),
+                                    runtime_context_tokens: number_or_none(limit_context),
+                                    plan_timeout_ms: number_or_none(limit_plan),
+                                )
+                                models.set_model_capabilities(
+                                    models.models,
+                                    provider: provider.id,
+                                    model: model.id,
+                                    vision: limits_vision,
+                                    tool_calling: limits_tools,
+                                )
+                                set(limits_note, "Saved.")
+                            }
+                        }
+                        ui.Button("Restore its own limits", size: .small) {
+                            on press: {
+                                models.set_model_request_limits(
+                                    models.models,
+                                    provider: provider.id,
+                                    model: model.id,
+                                    max_output_tokens: .none,
+                                    runtime_context_tokens: .none,
+                                    plan_timeout_ms: .none,
+                                )
+                                models.set_model_capabilities(
+                                    models.models,
+                                    provider: provider.id,
+                                    model: model.id,
+                                    vision: .none,
+                                    tool_calling: .none,
+                                )
+                                set(limited, "")
+                            }
+                        }
+                        ui.Button("Cancel", size: .small) {
+                            on press: set(limited, "")
+                        }
+                    }
                 }
             }
         }
@@ -761,6 +889,26 @@ fn sign_in_words(state: models.SignInState) -> Text {
         .done(provider) => "Signed in: {provider.name} is ready to answer.",
         .failed(reason) => "The sign-in did not finish: {reason}",
     }
+}
+
+/// One model's line under its provider: the default it is, and what it is told of itself.
+fn model_words(provider: models.ProviderView, model: models.OfferedModel) -> Text {
+    let chosen = if provider.default_model == .some(model.id) {
+        "Agents use this one"
+    } else { model.id }
+    let tools = if model.tool_calling { "" } else { " · no tools" }
+    let caps = if model.vision { " · sees images" } else { "" }
+    "{chosen}{tools}{caps}"
+}
+
+/// A limit as a field shows it, empty where it is not set.
+fn number_text(number: Option<Int>) -> Text {
+    if let number = number { "{number}" } else { "" }
+}
+
+/// A typed limit, or none where nothing was typed.
+fn number_or_none(text: Text) -> Option<Int> {
+    if text.trim() == "" { .none } else { text.trim().to_int() }
 }
 
 /// A Hugging Face hit in the words a person reads: its downloads, licence and file families.

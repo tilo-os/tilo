@@ -44,9 +44,10 @@ use tilo_workspace_records::models::{
 
 use crate::model_answers::Models;
 use crate::person_settings::{
-    ProviderKeys, add_provider, answer, argument, keep_local_models_shown, provider_config,
-    providers, remove_key, remove_provider, save_provider_config, set_assignment, set_enabled,
-    set_key, update_provider, view_of,
+    ProviderKeys, add_provider, answer, argument, inspect_model_request_limits,
+    keep_local_models_shown, provider_config, providers, remove_key, remove_provider,
+    save_provider_config, set_assignment, set_enabled, set_key, set_model_capabilities,
+    set_model_request_limits, update_provider, view_of,
 };
 use tilo_workspace_service::workspaces::workspace_stores::Store;
 
@@ -353,6 +354,11 @@ impl crate::PersonServices {
                 answer(&set_reasoning(root, &provider, effort.as_deref()))
             }
             ModelsAction::LinkThisComputer => answer(&self.link_from_this_computer(here)),
+            ModelsAction::InspectModelRequestLimits { provider, model } => {
+                answer(&inspect_model_request_limits(root, &provider, &model))
+            }
+            limits @ (ModelsAction::SetModelRequestLimits { .. }
+            | ModelsAction::SetModelCapabilities { .. }) => answer(&change_one_model(limits, root)),
             ModelsAction::UseLocalModel { model } => {
                 if !self.inner.models.on_a_computer() {
                     return Err(ActionCallError::Refused {
@@ -364,6 +370,34 @@ impl crate::PersonServices {
             // A key named by its vault item is a use of the vault, answered there.
             _ => Err(ActionCallError::UnknownAction),
         }
+    }
+}
+
+/// A change to one model's limits or what it can do, answered as its provider stands.
+fn change_one_model(
+    asked: ModelsAction,
+    root: &Path,
+) -> Result<model_providers::ProviderView, String> {
+    match asked {
+        ModelsAction::SetModelRequestLimits {
+            provider,
+            model,
+            max_output_tokens,
+            runtime_context_tokens,
+            plan_timeout_ms,
+        } => set_model_request_limits(
+            root,
+            &provider,
+            &model,
+            (max_output_tokens, runtime_context_tokens, plan_timeout_ms),
+        ),
+        ModelsAction::SetModelCapabilities {
+            provider,
+            model,
+            vision,
+            tool_calling,
+        } => set_model_capabilities(root, &provider, &model, (vision, tool_calling)),
+        _ => Err("That action changes no provider".to_owned()),
     }
 }
 
@@ -1208,6 +1242,109 @@ pub(crate) mod tests {
             assert!(refused.is_err(), "{slug} is not added by name on a host");
         }
         assert_eq!(providers(root.path()).providers.len(), 4);
+    }
+
+    /// A model's requests are capped by hand within what its provider says it takes, and the
+    /// cap is taken back: the limits are inspected where they stand, and one that does not fit
+    /// is refused with nothing changed.
+    #[test]
+    fn a_models_requests_are_capped_within_its_context_and_restored() {
+        let root = temp_root();
+        let added = add_provider(
+            root.path(),
+            &AddProvider {
+                name: "Our server".into(),
+                protocol: Protocol::OpenAiCompatible,
+                endpoint: "https://models.example.org/v1".into(),
+                headers: Vec::new(),
+            },
+            Destinations::Public,
+        )
+        .expect("a provider is added");
+        let mut config = provider_config(root.path());
+        let profile = config
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.id == added.id)
+            .unwrap();
+        let mut descriptor = ModelDescriptor::new("m");
+        descriptor.context_window = Some(8192);
+        profile.models.push(descriptor);
+        save_provider_config(root.path(), &config).unwrap();
+
+        let capped = set_model_request_limits(
+            root.path(),
+            &added.id,
+            "m",
+            (Some(1024), Some(4096), Some(30_000)),
+        )
+        .expect("the model is capped");
+        assert!(capped.models[0].limits_set, "{capped:?}");
+        assert_eq!(capped.models[0].max_output_tokens, Some(1024));
+        assert_eq!(capped.models[0].runtime_context_tokens, Some(4096));
+        assert_eq!(capped.models[0].plan_timeout_ms, Some(30_000));
+
+        let limits = inspect_model_request_limits(root.path(), &added.id, "m").unwrap();
+        assert_eq!(limits.context_window, Some(8192));
+        assert_eq!(limits.max_output_tokens, Some(1024));
+        assert!(limits.set);
+
+        let refused =
+            set_model_request_limits(root.path(), &added.id, "m", (Some(1024), Some(9000), None));
+        assert!(
+            refused.is_err(),
+            "a runtime context past the model's own is refused"
+        );
+        assert_eq!(
+            inspect_model_request_limits(root.path(), &added.id, "m")
+                .unwrap()
+                .runtime_context_tokens,
+            Some(4096),
+            "the refused cap changed nothing"
+        );
+
+        let restored =
+            set_model_request_limits(root.path(), &added.id, "m", (None, None, None)).unwrap();
+        assert!(!restored.models[0].limits_set, "{restored:?}");
+        assert_eq!(restored.models[0].runtime_context_tokens, None);
+        assert_eq!(restored.models[0].max_output_tokens, None);
+    }
+
+    /// What a model can do is said by hand — it sees images, it does not call tools — and left
+    /// to its provider again, where nothing is said of either.
+    #[test]
+    fn a_models_capabilities_are_set_by_hand_and_left_again() {
+        let root = temp_root();
+        let added = add_provider(
+            root.path(),
+            &AddProvider {
+                name: "Our server".into(),
+                protocol: Protocol::OpenAiCompatible,
+                endpoint: "https://models.example.org/v1".into(),
+                headers: Vec::new(),
+            },
+            Destinations::Public,
+        )
+        .expect("a provider is added");
+        let mut config = provider_config(root.path());
+        let profile = config
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.id == added.id)
+            .unwrap();
+        profile.models.push(ModelDescriptor::new("m"));
+        save_provider_config(root.path(), &config).unwrap();
+
+        let said = set_model_capabilities(root.path(), &added.id, "m", (Some(true), Some(false)))
+            .expect("what it can do is said");
+        assert!(said.models[0].vision, "{said:?}");
+        assert!(!said.models[0].tool_calling, "it calls no tools");
+        assert!(said.models[0].capabilities_from_person);
+
+        let left = set_model_capabilities(root.path(), &added.id, "m", (None, None)).unwrap();
+        assert!(!left.models[0].vision);
+        assert!(left.models[0].tool_calling, "nothing said reads as tools");
+        assert!(!left.models[0].capabilities_from_person);
     }
 
     /// A provider a person added is changed afterwards: its name, the API it is spoken to and

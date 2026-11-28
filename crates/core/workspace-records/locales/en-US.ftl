@@ -88,6 +88,9 @@ tilo-models-remove-local-model = Remove an installed model and its files
 tilo-models-stage-accelerator = Stage the accelerator pack the recommended model needs
 tilo-models-use-local-model = Offer this computer's running model to the workspace
 tilo-models-update-provider = Change a provider it keeps
+tilo-models-set-model-request-limits = Cap one model's request
+tilo-models-inspect-model-request-limits = Read one model's request limits
+tilo-models-set-model-capabilities = Say what a model can do
 
 # A workspace's connected services, kept by the host that keeps the workspace.
 tilo-connections-list = List connections

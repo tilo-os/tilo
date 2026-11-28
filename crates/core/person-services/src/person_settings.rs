@@ -944,6 +944,27 @@ pub(super) fn view_of(profile: &agent_provider_config::ProviderProfile) -> Provi
             .map(|model| OfferedModel {
                 id: model.id.clone(),
                 label: model.label.clone(),
+                context_window: model.context_window.map(i64::from),
+                max_output_tokens: model
+                    .request_limits
+                    .as_ref()
+                    .map(|limits| i64::from(limits.max_output_tokens))
+                    .or_else(|| model.max_output_tokens.map(i64::from)),
+                runtime_context_tokens: model
+                    .request_limits
+                    .as_ref()
+                    .and_then(|limits| limits.runtime_context_tokens)
+                    .map(i64::from),
+                plan_timeout_ms: model
+                    .request_limits
+                    .as_ref()
+                    .and_then(|limits| limits.plan_timeout_ms)
+                    .map(i64::from),
+                vision: model.vision,
+                tool_calling: model.tool_calling,
+                capabilities_from_person: model.capabilities_from
+                    == agent_provider_config::CapabilitySource::Person,
+                limits_set: model.request_limits.is_some(),
             })
             .collect(),
         default_model: profile.default_model.clone(),
@@ -1251,6 +1272,158 @@ pub(super) fn update_provider(
     let view = view_of(profile);
     save_provider_config(root, &config)?;
     Ok(view)
+}
+
+/// The model `model` of `provider`, changed in place, and the provider as kept.
+fn changed_model(
+    root: &Path,
+    provider: &str,
+    model: &str,
+    change: impl FnOnce(&mut agent_provider_config::ModelDescriptor) -> Result<(), String>,
+) -> Result<ProviderView, String> {
+    let mut config = provider_config(root);
+    let kept = config
+        .profiles
+        .iter_mut()
+        .find(|profile| profile.id == provider)
+        .ok_or_else(|| "That provider is not kept here".to_owned())?;
+    let descriptor = kept
+        .models
+        .iter_mut()
+        .find(|descriptor| descriptor.id == model)
+        .ok_or_else(|| "That provider does not offer that model".to_owned())?;
+    change(descriptor)?;
+    let view = view_of(kept);
+    save_provider_config(root, &config)?;
+    Ok(view)
+}
+
+/// Cap one model's requests: the most an answer may take, the runtime context it is asked in,
+/// and the plan's deadline. All three left out, it answers within its own limits again.
+pub(super) fn set_model_request_limits(
+    root: &Path,
+    provider: &str,
+    model: &str,
+    (max_output_tokens, runtime_context_tokens, plan_timeout_ms): (
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+    ),
+) -> Result<ProviderView, String> {
+    changed_model(root, provider, model, |descriptor| {
+        if max_output_tokens.is_none()
+            && runtime_context_tokens.is_none()
+            && plan_timeout_ms.is_none()
+        {
+            descriptor.request_limits = None;
+            return Ok(());
+        }
+        let output = match max_output_tokens {
+            Some(tokens) => u32::try_from(tokens)
+                .map_err(|_| "Output allowance must be between 1 and 65536 tokens.".to_owned())?,
+            None => descriptor
+                .max_output_tokens
+                .or_else(|| {
+                    descriptor
+                        .request_limits
+                        .as_ref()
+                        .map(|limits| limits.max_output_tokens)
+                })
+                .ok_or_else(|| "Name the most one answer may take".to_owned())?,
+        };
+        let limits = agent_provider_config::ModelRequestLimits {
+            max_output_tokens: output,
+            runtime_context_tokens: runtime_context_tokens
+                .map(|tokens| {
+                    u32::try_from(tokens).map_err(|_| {
+                        "Runtime context must fit the model and leave room beyond output."
+                            .to_owned()
+                    })
+                })
+                .transpose()?,
+            plan_timeout_ms: plan_timeout_ms
+                .map(|millis| {
+                    u32::try_from(millis).map_err(|_| {
+                        "Plan timeout must be between 1 and 900000 milliseconds.".to_owned()
+                    })
+                })
+                .transpose()?,
+        };
+        limits
+            .validate(descriptor.context_window)
+            .map_err(str::to_owned)?;
+        descriptor.request_limits = Some(limits);
+        Ok(())
+    })
+}
+
+/// One model's request limits as they stand.
+pub(super) fn inspect_model_request_limits(
+    root: &Path,
+    provider: &str,
+    model: &str,
+) -> Result<model_providers::ModelLimits, String> {
+    let config = provider_config(root);
+    let profile = config
+        .profiles
+        .iter()
+        .find(|profile| profile.id == provider)
+        .ok_or_else(|| "That provider is not kept here".to_owned())?;
+    let descriptor = profile
+        .models
+        .iter()
+        .find(|descriptor| descriptor.id == model)
+        .ok_or_else(|| "That provider does not offer that model".to_owned())?;
+    Ok(model_providers::ModelLimits {
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        context_window: descriptor.context_window.map(i64::from),
+        max_output_tokens: descriptor
+            .request_limits
+            .as_ref()
+            .map(|limits| i64::from(limits.max_output_tokens))
+            .or_else(|| descriptor.max_output_tokens.map(i64::from)),
+        runtime_context_tokens: descriptor
+            .request_limits
+            .as_ref()
+            .and_then(|limits| limits.runtime_context_tokens)
+            .map(i64::from),
+        plan_timeout_ms: descriptor
+            .request_limits
+            .as_ref()
+            .and_then(|limits| limits.plan_timeout_ms)
+            .map(i64::from),
+        set: descriptor.request_limits.is_some(),
+    })
+}
+
+/// Say what one model can do, by hand: whether it sees images and whether it calls tools. Both
+/// left out, its provider's list or its family decides again.
+pub(super) fn set_model_capabilities(
+    root: &Path,
+    provider: &str,
+    model: &str,
+    (vision, tool_calling): (Option<bool>, Option<bool>),
+) -> Result<ProviderView, String> {
+    changed_model(root, provider, model, |descriptor| {
+        match (vision, tool_calling) {
+            (None, None) => {
+                descriptor.vision = false;
+                descriptor.tool_calling = true;
+                descriptor.capabilities_from = agent_provider_config::CapabilitySource::Unknown;
+            }
+            (vision, tool_calling) => {
+                if let Some(vision) = vision {
+                    descriptor.vision = vision;
+                }
+                if let Some(tool_calling) = tool_calling {
+                    descriptor.tool_calling = tool_calling;
+                }
+                descriptor.capabilities_from = agent_provider_config::CapabilitySource::Person;
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Offer `setting`'s provider to the workspace's agents, or stop offering it, and answer the

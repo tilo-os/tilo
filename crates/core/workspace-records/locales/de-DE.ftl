@@ -88,6 +88,9 @@ tilo-models-remove-local-model = Ein installiertes Modell und seine Dateien entf
 tilo-models-stage-accelerator = Das Beschleuniger-Paket bereitstellen, das das empfohlene Modell braucht
 tilo-models-use-local-model = Das laufende Modell dieses Rechners dem Arbeitsbereich anbieten
 tilo-models-update-provider = Einen gehaltenen Anbieter ändern
+tilo-models-set-model-request-limits = Die Anfrage eines Modells begrenzen
+tilo-models-inspect-model-request-limits = Die Anfragegrenzen eines Modells lesen
+tilo-models-set-model-capabilities = Sagen, was ein Modell kann
 
 # A workspace's connected services, kept by the host that keeps the workspace.
 tilo-connections-list = Verbindungen auflisten

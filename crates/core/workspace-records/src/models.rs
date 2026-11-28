@@ -166,6 +166,48 @@ pub enum ModelsAction {
         #[param("The model's id, as the provider's API names it.")]
         model: String,
     },
+    /// Cap one model's request
+    ///
+    /// The most one answer may take, the runtime context it is asked in, and the deadline its
+    /// plan runs to. All three left out, the model answers within its own limits again.
+    #[effect(kind = "undoable", returns = ProviderView)]
+    SetModelRequestLimits {
+        #[param("The provider's id.")]
+        provider: String,
+        #[param("The model's id.")]
+        model: String,
+        #[param("The most one answer may take, in tokens.")]
+        max_output_tokens: Option<i64>,
+        #[param("The runtime context it is asked in, in tokens.")]
+        runtime_context_tokens: Option<i64>,
+        #[param("The deadline its plan runs to, in milliseconds.")]
+        plan_timeout_ms: Option<i64>,
+    },
+    /// Read one model's request limits
+    ///
+    /// What its provider says it takes, and what the person set.
+    #[effect(kind = "read", returns = ModelLimits)]
+    InspectModelRequestLimits {
+        #[param("The provider's id.")]
+        provider: String,
+        #[param("The model's id.")]
+        model: String,
+    },
+    /// Say what a model can do
+    ///
+    /// Whether it sees images and whether it calls tools, which an agent needs it to do. Both
+    /// left out, the model's provider or its family decides again.
+    #[effect(kind = "undoable", returns = ProviderView)]
+    SetModelCapabilities {
+        #[param("The provider's id.")]
+        provider: String,
+        #[param("The model's id.")]
+        model: String,
+        #[param("Whether it sees images.")]
+        vision: Option<bool>,
+        #[param("Whether it calls tools.")]
+        tool_calling: Option<bool>,
+    },
     /// Choose the model work runs on
     #[effect(kind = "undoable")]
     SetDefault {
@@ -351,7 +393,8 @@ ids! {
     SET_REASONING, BEGIN_SIGN_IN, WAIT_SIGN_IN, CANCEL_SIGN_IN, SEARCH_HUB_MODELS,
     SHOW_HUB_MODEL, INSTALL_HUB_MODEL, LINK_THIS_COMPUTER, ASK, LOCAL_MODELS,
     INSTALL_LOCAL_MODEL, START_LOCAL_MODEL, STOP_LOCAL_MODEL, REMOVE_LOCAL_MODEL,
-    STAGE_ACCELERATOR, USE_LOCAL_MODEL, UPDATE_PROVIDER
+    STAGE_ACCELERATOR, USE_LOCAL_MODEL, UPDATE_PROVIDER, SET_MODEL_REQUEST_LIMITS,
+    INSPECT_MODEL_REQUEST_LIMITS, SET_MODEL_CAPABILITIES
 }
 
 /// The declaration of the action `action`, when it is one of [`ModelsAction`].
@@ -395,6 +438,10 @@ pub enum Protocol {
 }
 
 /// One model a provider offers.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says one fact of the model a page shows, and none implies another"
+)]
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
 )]
@@ -402,6 +449,31 @@ pub enum Protocol {
 pub struct OfferedModel {
     pub id: String,
     pub label: String,
+    /// The input the provider says the model takes, in tokens, where it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<i64>,
+    /// The most one answer may take, in tokens: the person's allowance where they set one,
+    /// else the model's own declared limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<i64>,
+    /// The runtime context the person capped it to ([`SET_MODEL_REQUEST_LIMITS`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_context_tokens: Option<i64>,
+    /// The planning deadline the person set, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_timeout_ms: Option<i64>,
+    /// Whether the model sees images.
+    #[serde(default)]
+    pub vision: bool,
+    /// Whether the model calls tools, which an agent plans with.
+    #[serde(default)]
+    pub tool_calling: bool,
+    /// Whether the person said what it can do, rather than its provider or its family.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub capabilities_from_person: bool,
+    /// Whether the person set its request limits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub limits_set: bool,
 }
 
 /// One provider, as [`LIST`] and the changing actions answer it.
@@ -739,6 +811,25 @@ pub struct HubModelShown {
     pub problem: Option<String>,
 }
 
+/// One model's request limits as [`INSPECT_MODEL_REQUEST_LIMITS`] answers them: what its
+/// provider says it takes, and what the person set.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelLimits {
+    pub provider: String,
+    pub model: String,
+    /// The input the provider says the model takes, in tokens, where it says.
+    pub context_window: Option<i64>,
+    /// The most one answer may take: the person's allowance, else the model's own.
+    pub max_output_tokens: Option<i64>,
+    pub runtime_context_tokens: Option<i64>,
+    pub plan_timeout_ms: Option<i64>,
+    /// Whether the person set these, rather than the model answering on its own limits.
+    pub set: bool,
+}
+
 /// A model this computer's model manager runs, or offers to run.
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
@@ -886,6 +977,7 @@ mod tests {
             models: vec![OfferedModel {
                 id: "gpt".into(),
                 label: "GPT".into(),
+                ..OfferedModel::default()
             }],
             default_model: None,
             reasoning: None,
