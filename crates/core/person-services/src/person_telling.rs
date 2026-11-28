@@ -29,6 +29,8 @@ use crate::person_settings::{answer, argument};
 pub mod addresses;
 mod asks;
 pub mod declared;
+/// One reading of the log, as every surface that shows it keeps it.
+pub mod reading;
 pub mod records;
 mod told;
 

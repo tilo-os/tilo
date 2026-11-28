@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use serde_json::{Map, Value};
+use tilo_person_services::person_telling::reading::Reader;
 use tilo_person_services::person_telling::{self, Kind, Offered, Told, ToldAction, ToldList};
 use tilo_resource::Effect as _;
 use tilo_service::notice::Place;
@@ -51,12 +52,10 @@ pub(crate) struct Invocation {
 /// The person's log of what their assistant told them, as the centre shows it.
 #[derive(Default)]
 pub(crate) struct Telling {
-    /// The place in the log read up to.
-    after: Cell<u64>,
+    /// What the log says now, as every surface that shows it reads it.
+    reading: RefCell<Reader>,
     /// The notice each thing stands as, by the thing's id.
     numbers: RefCell<BTreeMap<String, u64>>,
-    /// The thing each notice stands for, by the notice's number.
-    things: RefCell<BTreeMap<u64, Told>>,
     /// What the person did, to ask the daemon on the next pass.
     asks: RefCell<Vec<Invocation>>,
     /// Where the person asked to go, with the workspace it is in.
@@ -68,7 +67,7 @@ pub(crate) struct Telling {
 impl Telling {
     /// The place in the log this has read up to.
     pub(crate) fn after(&self) -> u64 {
-        self.after.get()
+        self.reading.borrow().after()
     }
 
     /// Take what the log says into the centre: a thing still waiting stands there (or is brought
@@ -85,21 +84,28 @@ impl Telling {
         if !workspace.is_empty() {
             workspace.clone_into(&mut self.place.borrow_mut());
         }
-        self.after.set(self.after.get().max(list.newest));
-        for told in list.told {
-            if told.waits() {
+        let changes = self.reading.borrow_mut().take(list);
+        for (told, _) in changes.stood {
+            // A mention is the record's own news in this session, told once ([`crate::mentions`]).
+            if told.kind != Kind::Mention {
                 self.show(&told, desktop, quiet);
-            } else {
-                // The notice the person is reading whole stays while they read it, even though
-                // the log says they have seen it.
-                self.withdraw(&told.id, desktop, keep);
             }
+        }
+        for id in changes.went {
+            // The notice the person is reading whole stays while they read it, even though the
+            // log says they have seen it.
+            self.withdraw(&id, desktop, keep);
         }
     }
 
     /// The thing the notice `number` stands for, while it stands for one.
     pub(crate) fn of(&self, number: u64) -> Option<Told> {
-        self.things.borrow().get(&number).cloned()
+        let numbers = self.numbers.borrow();
+        let id = numbers
+            .iter()
+            .find(|(_, n)| **n == number)
+            .map(|(id, _)| id.clone())?;
+        self.reading.borrow().told(&id).cloned()
     }
 
     /// The person opened the notice `number`: they saw the thing, and went where it says.
@@ -228,7 +234,6 @@ impl Telling {
             desktop.post(notification);
         }
         self.numbers.borrow_mut().insert(told.id.clone(), number);
-        self.things.borrow_mut().insert(number, told.clone());
     }
 
     /// Take the notice the thing `id` stands as out of the centre.
@@ -252,7 +257,6 @@ impl Telling {
             self.numbers.borrow_mut().insert(id.to_owned(), number);
             return;
         }
-        self.things.borrow_mut().remove(&number);
         desktop.withdraw(number);
     }
 

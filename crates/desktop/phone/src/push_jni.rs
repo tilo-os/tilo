@@ -13,10 +13,10 @@ use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString};
 use jni::sys::jobjectArray;
 
-/// Open the push `body` and answer `[tag, title, body]`, then each button's label and link, the
-/// title and body empty where what it showed waits no more; null where this device does not read
-/// it. `files` is the app's `getFilesDir()`: a push may start the process with no activity, and so with none of the launch
-/// environment the app's own places are read from.
+/// Open the push `body` and answer `[tag, title, body, activation]`, then each button's label and
+/// link, the title, body and activation empty where what it showed waits no more; null where this
+/// device does not read it. `files` is the app's `getFilesDir()`: a push may start the process with
+/// no activity, and so with none of the launch environment the app's own places are read from.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_so_tilo_android_TiloPush_nativePush<'local>(
     mut env: JNIEnv<'local>,
@@ -34,10 +34,10 @@ pub extern "system" fn Java_so_tilo_android_TiloPush_nativePush<'local>(
     }
 }
 
-/// What the push says the home-screen widget shows, kept where the widget reads it: the app is
-/// closed, so nothing else of the phone writes it.
+/// What the push says the home-screen widget shows, kept where the widget reads it: the push is
+/// the one tell the phone receives, whether its app runs or not.
 fn remember(data: &Path, push: &crate::unified_push::Push) -> Result<(), String> {
-    crate::telling::Snapshot::remember(&data.join(crate::telling::WIDGET_FILE), push)
+    crate::widget::Snapshot::remember(&data.join(crate::widget::WIDGET_FILE), push)
 }
 
 fn open<'local>(
@@ -61,25 +61,25 @@ fn open<'local>(
     if let Err(error) = remember(&data, &push) {
         tracing::warn!(%error, "a push is not kept for the widget");
     }
-    let tag = crate::telling::tag_named(&push.tag);
-    let mut fields = vec![tag.clone()];
+    let tag = crate::unified_push::tag_named(&push.tag);
+    let link = crate::unified_push::link_named(&tag);
+    let mut fields = vec![tag];
     if push.gone {
-        fields.extend([String::new(), String::new()]);
+        fields.extend([String::new(), String::new(), String::new()]);
     } else {
-        fields.extend([push.title, push.body]);
+        // The title, the body, and the link the notification's own body opens: the same link the
+        // app's reading of the log opens, so a tap records the thing seen once the app opens.
+        fields.extend([push.title, push.body, link.clone()]);
         // Each button answers as one the app shows while it runs: by the link it opens.
-        let thing = hex::encode(&tag);
         for button in push
             .actions
             .iter()
             .take(tilo_process_services::notify::MAX_BUTTONS)
         {
-            let link = format!(
-                "{}{thing}/{}",
-                crate::telling::LINK,
-                hex::encode(&button.id)
-            );
-            fields.extend([button.label.clone(), link]);
+            fields.extend([
+                button.label.clone(),
+                format!("{link}/{}", hex::encode(&button.id)),
+            ]);
         }
     }
     let len = i32::try_from(fields.len()).unwrap_or_default();

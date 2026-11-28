@@ -13,7 +13,7 @@ use tilo_person_services::person_telling;
 use tilo_process_services::notify::Notifier;
 use tilo_runtime::in_process::{App, Device, Devices, FileWatch};
 
-use crate::telling::Watching;
+use crate::notifications::Notices;
 use crate::unified_push;
 
 /// How long the worker waits for an ask before reading the device again: a login another device
@@ -290,7 +290,7 @@ fn serve(
 ) {
     // The workspace the person picked in the shell's view, while they have picked one.
     let mut picked: Option<String> = None;
-    let mut watching = Watching::default();
+    let mut watching = Notices::default();
     let mut tapped: Option<String> = None;
     // Why the person's last sign-in or start was refused: said until they ask again, not only
     // until the next reading of the device, which would take the banner away before it is read.
@@ -390,7 +390,7 @@ fn serve(
 /// Hand this device's push endpoint to the host, once it is one no address was handed over with:
 /// the `UnifiedPush` distributor leaves it where the app's Android half writes it, and a tap or a
 /// push elsewhere uses the same key.
-fn register(device: &Device, workspace: &str, watching: &mut Watching) {
+fn register(device: &Device, workspace: &str, watching: &mut Notices) {
     let (Some(path), Some(data)) = (unified_push::endpoint_file(), tilo_paths::data_dir()) else {
         return;
     };
@@ -430,7 +430,7 @@ fn register(device: &Device, workspace: &str, watching: &mut Watching) {
 fn tap(
     device: &Device,
     workspace: Option<&str>,
-    watching: &Watching,
+    watching: &Notices,
     link: &str,
     open: &Mutex<Option<String>>,
 ) {

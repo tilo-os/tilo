@@ -18,11 +18,14 @@
 pub mod bundles;
 // The receiver's call into Rust is Android's; it is compiled on the host too by the unit
 // tests, which type-check it without a device.
+/// What the person was told, as the phone's notifications show it.
+pub mod notifications;
 #[cfg(any(target_os = "android", test))]
 mod push_jni;
-pub mod telling;
 pub mod unified_push;
 pub mod view;
+/// What the home-screen card shows of what waits for the person.
+pub mod widget;
 pub mod worker;
 /// The person's workspace files as the phone's file provider shows them.
 pub mod workspace_files;

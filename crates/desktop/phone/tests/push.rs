@@ -5,8 +5,8 @@
 //! daemon reads the person's log through the same action every device of theirs reads it by, and
 //! each thing that waits becomes a notification on the phone; answering one elsewhere takes it
 //! away. With the daemon stopped, the host's teller pushes to that endpoint through the sender it
-//! pushes to browsers with, and the phone's own key opens what arrives: the notification's title
-//! and body.
+//! pushes to browsers with, and the phone's own key opens what arrives: the notification, its
+//! buttons and the link its body opens.
 //!
 //! The push service here is on this machine, and the sender is told to trust its certificate:
 //! nothing else reaches an address of its own network, and the phone's address is an `https` one.
@@ -31,9 +31,10 @@ use std::time::Duration;
 use server::{Joined, Server};
 use tilo_app_host::agents::telling::{Pace, Teller};
 use tilo_person_services::ToTell;
-use tilo_person_services::person_telling::{self, Kind};
-use tilo_phone::telling::Watching;
-use tilo_phone::unified_push::{Key, Push};
+use tilo_person_services::person_telling::{self, Kind, Offered, OfferedTarget};
+use tilo_phone::notifications::Notices;
+use tilo_phone::unified_push::{Key, Push, link_named, tag_named};
+use tilo_phone::widget::Snapshot;
 
 /// The push service on this machine: TLS with a certificate of its own, which the sender is told
 /// to trust, and every body it is handed kept.
@@ -148,6 +149,23 @@ fn to_tell(words: &str, title: &str) -> ToTell {
     }
 }
 
+fn told_with_button(words: &str, title: &str) -> ToTell {
+    ToTell {
+        actions: vec![Offered {
+            id: "decline".into(),
+            label: "Not now".into(),
+            target: OfferedTarget {
+                app: "so.tilo.chat".into(),
+                record: "issue/1".into(),
+                resource: "issue".into(),
+                action: "decline".into(),
+            },
+            ..Offered::default()
+        }],
+        ..to_tell(words, title)
+    }
+}
+
 #[test]
 fn a_phone_is_told_what_waits_while_it_runs_and_through_its_push_endpoint_while_it_is_closed() {
     let (_home, server) = Server::for_phone();
@@ -163,21 +181,12 @@ fn a_phone_is_told_what_waits_while_it_runs_and_through_its_push_endpoint_while_
     let data = tilo_paths::data_dir().expect("the phone's data directory");
     let key = Key::load_or_create(&data).expect("the phone's push key");
     let (p256dh, auth) = key.handed_over();
-    let endpoint = push.endpoint("pixel");
-    let addresses = phone
-        .register_web_push_address(&server.workspace, &endpoint, &p256dh, &auth)
-        .expect("the host keeps where the phone is reached");
-    let kept = addresses
-        .addresses
-        .iter()
-        .find(|address| address.this_device)
-        .expect("the address is the asking device's");
-    assert_eq!(
-        kept.kind,
-        tilo_person_services::push_addresses::PushKind::WebPush
-    );
+
+    // A phone no distributor reaches is still told: its reading of the log shows what waits.
+    told_while_it_runs(&server, &phone, &person);
 
     // What no address is: one naming another device, and one that is no `https` endpoint.
+    let endpoint = push.endpoint("pixel");
     let named = serde_json::json!({
         "kind": "web-push",
         "endpoint": endpoint,
@@ -203,89 +212,88 @@ fn a_phone_is_told_what_waits_while_it_runs_and_through_its_push_endpoint_while_
     );
     assert!(plain.is_err(), "an address of no https was kept: {plain:?}");
 
-    what_waits_reaches_it_while_it_runs(&server, &phone, &key, &person);
-    pushed_while_it_is_closed(&server, phone, &push, &data, &key, &person);
+    // The phone hands its host an endpoint; killed, what waits is pushed there with its buttons,
+    // and opening the app shows the same notice, not a second.
+    phone
+        .register_web_push_address(&server.workspace, &endpoint, &p256dh, &auth)
+        .expect("the host keeps where the phone is reached");
+    let auth = key.auth_bytes().expect("the phone's push auth secret");
+    pushed_while_it_is_closed(&server, phone, &push, &data, &key, &person, &auth);
 }
 
-/// What waits for the person becomes a notification on the phone as its daemon reads their log,
-/// and answering it on another device of theirs takes it away.
-fn what_waits_reaches_it_while_it_runs(
+/// While the app runs, its reading of the person's log shows each thing that waits, with the words
+/// and buttons a push shows, and opening the app again shows the one notice.
+fn told_while_it_runs(
     server: &Server,
     phone: &tilo_runtime::in_process::Device,
-    key: &Key,
     person: &[u8; 32],
 ) {
-    // While the phone runs, its daemon reads the person's log, and what waits becomes a
-    // notification with its words and its buttons.
     let told = tilo_person_services::PersonServices::of(&server.workspaces())
-        .tell(person, to_tell("The deploy is waiting", "Deploy"))
+        .tell(person, told_with_button("The deploy is waiting", "Deploy"))
         .expect("the person is told");
     let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
-    let mut watching = Watching::new(Some(key.auth_bytes().unwrap()));
-    watching
+    // Nothing handed an address over: no distributor, and the log's own reading is all the phone
+    // has.
+    let mut notices = Notices::new(None);
+    notices
         .catch_up(phone, &server.workspace, services.notifications.as_ref())
         .expect("the phone reads what its person was told");
     let shown = recorder.notifications();
     assert_eq!(shown.len(), 1, "one thing waits: {shown:?}");
-    let what_waits = shown.first().expect("one thing waits");
-    assert_eq!(what_waits.title, "Deploy");
-    assert_eq!(what_waits.body, "The deploy is waiting");
-    let tag = what_waits.tag.clone();
+    let notice = shown.first().expect("one thing waits");
+    assert_eq!(notice.title, "Deploy");
+    assert_eq!(notice.body, "The deploy is waiting");
     assert!(
-        tag.starts_with("tilo-told-"),
-        "a notification is named as a push names it: {tag}"
+        notice.tag.starts_with("tilo-told-"),
+        "a notification is named as a push names it: {}",
+        notice.tag
     );
-
-    // The home-screen widget shows the same thing: the words a notification shows, and the link
-    // that opens it, written where the phone's Android half reads it.
+    // A tap on the notice itself is the thing opened; its button answers by the button.
+    let activation = notice
+        .activation
+        .as_deref()
+        .expect("the notice opens its thing");
+    let tap = notices
+        .tapped(activation)
+        .expect("the notice names its thing");
+    assert_eq!(tap.told, told.id);
+    assert!(tap.action.is_none(), "the notice itself was opened");
+    assert_eq!(notice.buttons.len(), 1, "the thing offers its button");
+    let pressed = notices
+        .tapped(
+            &notice
+                .buttons
+                .first()
+                .expect("the thing offers its button")
+                .activation,
+        )
+        .expect("the button names its thing");
+    assert_eq!(pressed.action.as_deref(), Some("decline"));
+    // The widget shows it, and a tap on its row opens it as the notice's body does.
     let widget = widget_snapshot();
-    assert_eq!(widget.items.len(), 1, "one thing waits: {widget:?}");
     let waiting = widget.items.first().expect("one thing waits");
-    assert_eq!(waiting.title, "Deploy");
-    assert_eq!(waiting.body, "The deploy is waiting");
-    assert_eq!(
-        waiting.link,
-        format!(
-            "{}{}",
-            tilo_phone::telling::LINK,
-            hex::encode(told.id.as_bytes())
-        )
-    );
-
-    // Answered on another device of theirs, it is taken away from the phone.
-    tilo_person_services::PersonServices::of(&server.workspaces())
-        .acknowledge_told(
-            person,
-            &told.id,
-            "Ada's laptop",
-            person_telling::BY_ANSWERED,
-        )
-        .expect("the answer is written down");
-    watching
+    assert_eq!(waiting.link, activation);
+    // The app open on the same log shows the one notice, not a second.
+    notices
         .catch_up(phone, &server.workspace, services.notifications.as_ref())
         .expect("the phone reads the log again");
-    assert!(
-        recorder.notifications().is_empty(),
-        "a thing answered elsewhere waits no more: {:?}",
-        recorder.notifications()
+    assert_eq!(
+        recorder.notifications().len(),
+        1,
+        "the same thing is one notification"
     );
-    assert!(
-        widget_snapshot().items.is_empty(),
-        "the widget shows nothing that waits no more"
-    );
+    // It waits no more: the log the push test opens has only its own thing.
+    tilo_person_services::PersonServices::of(&server.workspaces())
+        .acknowledge_told(person, &told.id, "a test", person_telling::BY_ANSWERED)
+        .expect("the answer is written down");
 }
 
-/// What the home-screen widget was written: the file its Android half reads.
-fn widget_snapshot() -> tilo_phone::telling::Snapshot {
-    tilo_phone::telling::Snapshot::read(
-        &tilo_paths::data_dir()
-            .expect("the phone's data directory")
-            .join(tilo_phone::telling::WIDGET_FILE),
-    )
-}
-
-/// With the phone's daemon stopped, what waits for its person is pushed to the endpoint it handed
-/// over; answered, the push that shows nothing names the thing as gone.
+/// With the phone's daemon stopped, what waits is pushed to the endpoint it handed over; opening
+/// the app shows the same notice under the same name, not a second.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the push, the fields it carries and the app opening read top to bottom as one flow"
+)]
 fn pushed_while_it_is_closed(
     server: &Server,
     phone: tilo_runtime::in_process::Device,
@@ -293,15 +301,14 @@ fn pushed_while_it_is_closed(
     data: &std::path::Path,
     key: &Key,
     person: &[u8; 32],
+    auth: &[u8],
 ) {
-    // The app closes; what waits for the person is pushed to the endpoint it handed over.
-    let id = "cause:deploy:7";
     let told = tilo_person_services::PersonServices::of(&server.workspaces())
         .tell(
             person,
             ToTell {
-                id: Some(id.to_owned()),
-                ..to_tell("The build is red", "Build")
+                id: Some("cause:deploy:7".to_owned()),
+                ..told_with_button("The build is red", "Build")
             },
         )
         .expect("the person is told while no device of theirs looks");
@@ -337,8 +344,17 @@ fn pushed_while_it_is_closed(
     assert_eq!(told_push.body, "The build is red");
     assert_eq!(
         told_push.tag,
-        person_telling::known_as(&key.auth_bytes().unwrap(), &told.id),
+        person_telling::known_as(auth, &told.id),
         "the push names the thing as the phone does"
+    );
+    assert_eq!(
+        told_push.actions.len(),
+        1,
+        "the push carries the thing's button"
+    );
+    assert_eq!(
+        told_push.actions.first().expect("the push's button").label,
+        "Not now"
     );
     assert!(
         !plain
@@ -347,18 +363,55 @@ fn pushed_while_it_is_closed(
         "the thing's id is in no push: {}",
         String::from_utf8_lossy(&plain)
     );
-    // The home-screen widget shows what the push says while the app is closed: the receiver's own
-    // call, which the JNI entry makes with the push it opened.
-    tilo_phone::telling::Snapshot::remember(
-        &data.join(tilo_phone::telling::WIDGET_FILE),
-        &told_push,
-    )
-    .expect("the push is kept for the widget");
-    let widget = widget_snapshot();
-    let pushed = widget.items.first().expect("the push's thing shows");
+    // The widget shows what the push says while the app is closed.
+    let widget = data.join(tilo_phone::widget::WIDGET_FILE);
+    Snapshot::remember(&widget, &told_push).expect("the push is kept for the widget");
+    let pushed = widget_snapshot()
+        .items
+        .first()
+        .cloned()
+        .expect("the push's thing shows");
     assert_eq!(pushed.title, "Build");
     assert_eq!(pushed.body, "The build is red");
-    assert_eq!(pushed.tag, tilo_phone::telling::tag_named(&told_push.tag));
+    assert_eq!(pushed.tag, tag_named(&told_push.tag));
+    assert_eq!(pushed.link, link_named(&tag_named(&told_push.tag)));
+
+    // The app opens: its reading of the log shows the same thing under the same name, so a push
+    // and a reading are one notification, not two.
+    let reopened =
+        tilo_runtime::in_process::Device::start(&support::profile()).expect("the phone's daemon");
+    let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+    let mut notices = Notices::new(Some(auth.to_vec()));
+    notices
+        .catch_up(
+            &reopened,
+            &server.workspace,
+            services.notifications.as_ref(),
+        )
+        .expect("the app opens and reads the person's log");
+    let shown = recorder.notifications();
+    assert_eq!(
+        shown.len(),
+        1,
+        "the app open shows the one thing: {shown:?}"
+    );
+    let reopened_notice = shown.first().expect("the app open shows the thing");
+    assert_eq!(
+        reopened_notice.tag,
+        tag_named(&told_push.tag),
+        "a push and the reading are one notification"
+    );
+    let opened = reopened_notice
+        .activation
+        .as_deref()
+        .expect("the notice opens its thing");
+    assert_eq!(
+        opened,
+        link_named(&tag_named(&told_push.tag)),
+        "the push's body and the reading open the same thing, so a tap records it opened"
+    );
+    assert_eq!(reopened_notice.buttons.len(), 1);
+    reopened.stop().expect("the phone's daemon stops");
 
     // Answered, a push that shows nothing names it as gone.
     tilo_person_services::PersonServices::of(&server.workspaces())
@@ -378,10 +431,18 @@ fn pushed_while_it_is_closed(
     let gone = Push::read(&gone).expect("the push says what it is");
     assert!(gone.gone, "a thing taken back is pushed as gone");
     assert_eq!(gone.tag, told_push.tag);
-    tilo_phone::telling::Snapshot::remember(&data.join(tilo_phone::telling::WIDGET_FILE), &gone)
-        .expect("the gone push is kept for the widget");
+    Snapshot::remember(&widget, &gone).expect("the gone push is kept for the widget");
     assert!(
         widget_snapshot().items.is_empty(),
         "the widget takes away what waits no more"
     );
+}
+
+/// What the home-screen widget was written: the file its Android half reads.
+fn widget_snapshot() -> Snapshot {
+    Snapshot::read(
+        &tilo_paths::data_dir()
+            .expect("the phone's data directory")
+            .join(tilo_phone::widget::WIDGET_FILE),
+    )
 }

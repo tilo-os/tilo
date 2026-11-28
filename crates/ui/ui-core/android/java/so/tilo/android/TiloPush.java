@@ -212,7 +212,7 @@ public class TiloPush extends BroadcastReceiver {
             Log.w(TAG, "a push could not be opened: " + e);
             return;
         }
-        if (shown == null || shown.length < 3 || shown[0] == null) {
+        if (shown == null || shown.length < 4 || shown[0] == null) {
             Log.w(TAG, "a push is not one Tilo reads");
             return;
         }
@@ -224,14 +224,15 @@ public class TiloPush extends BroadcastReceiver {
         // A push says nothing of where the thing is: a tap opens Tilo, which reads the person's own
         // log, and a button answers by the link it opens, as one shown while Tilo runs does.
         String words = shown[2] != null ? shown[2] : "";
-        int buttons = (shown.length - 3) / 2;
+        String activation = shown[3] != null ? shown[3] : "";
+        int buttons = (shown.length - 4) / 2;
         String[] labels = new String[buttons];
         String[] links = new String[buttons];
         for (int i = 0; i < buttons; i++) {
-            labels[i] = shown[3 + 2 * i];
-            links[i] = shown[4 + 2 * i];
+            labels[i] = shown[4 + 2 * i];
+            links[i] = shown[5 + 2 * i];
         }
-        TiloNotifications.show(context, shown[0], shown[1], words, "", labels, links);
+        TiloNotifications.show(context, shown[0], shown[1], words, activation, labels, links);
     }
 
     /** Load the app's Rust library, which the activity loads too when it runs. */
@@ -251,8 +252,9 @@ public class TiloPush extends BroadcastReceiver {
     }
 
     /**
-     * Open `body` with this device's key: its tag, title and body, or a tag alone for a gone
-     * thing. `files` is the app's own files, where the key is kept.
+     * Open `body` with this device's key: its tag, title, body and the link its body opens, then
+     * each button's label and link; a tag alone for a gone thing. `files` is the app's own files,
+     * where the key is kept.
      */
     private static native String[] nativePush(String files, byte[] body);
 }

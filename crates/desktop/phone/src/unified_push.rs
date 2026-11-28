@@ -29,6 +29,53 @@ const KEY_FILE: &str = "tilo/push.json";
 /// The most a push's plain text may be: one record of the sender's.
 const MAX_PLAIN: usize = 4_000;
 
+/// How the link a notification opens begins: `tilo-phone://told/<thing>[/<button>]`.
+pub const LINK: &str = "tilo-phone://told/";
+
+/// The notification a thing this device knows as `name` stands under, a push's or the log's.
+#[must_use]
+pub fn tag_named(name: &str) -> String {
+    format!("tilo-told-{name}")
+}
+
+/// The link a thing this device knows as `tag` opens: a notification's body or button, or a
+/// widget row. `tag` is the full name its notification stands under.
+#[must_use]
+pub fn link_named(tag: &str) -> String {
+    format!("{LINK}{}", hex::encode(tag.as_bytes()))
+}
+
+/// A tap on one of the phone's notifications: what it is about, as its notification names it, and
+/// the button pressed where one was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tap {
+    /// The thing, under the name this device's notification stands under.
+    pub told: String,
+    /// The button pressed, by its id; none for a tap on the notification itself.
+    pub action: Option<String>,
+}
+
+impl Tap {
+    /// What a link one of the phone's notifications opens names: none for a link this app does
+    /// not open. A push's link names the thing as its notification does, never by its id.
+    #[must_use]
+    pub fn read(link: &str) -> Option<Self> {
+        let rest = link.trim().strip_prefix(LINK)?;
+        let (thing, action) = match rest.split_once('/') {
+            Some((thing, action)) => (thing, Some(action)),
+            None => (rest, None),
+        };
+        let decode = |text: &str| {
+            let bytes = hex::decode(text).ok()?;
+            String::from_utf8(bytes).ok()
+        };
+        Some(Self {
+            told: decode(thing)?,
+            action: action.and_then(decode),
+        })
+    }
+}
+
 /// This device's push key, its auth secret, and the endpoint it handed the host last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
