@@ -245,7 +245,7 @@ fn the_overview_answers_to_the_words_people_use_for_it() {
 
 /// The person's first search: typing a name, then Enter, opens what the first row names. This is
 /// the walk's `launcher/open-settings` step: the search's own first row is chosen without an arrow,
-/// and the launcher leaves for what it opened.
+/// and one pressed before the search answered opens the app the shown row names.
 #[test]
 fn a_search_for_settings_opens_it_on_enter() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -262,8 +262,19 @@ fn a_search_for_settings_opens_it_on_enter() {
         )
         .expect("search runs");
     until(&mut session, "the search's Settings row", |session| {
-        labels(session).contains("Settings")
+        session.read("session:search").is_some_and(|search| {
+            search["open"] == json!(true)
+                && search["query"] == json!("Settings")
+                && search["groups"]
+                    .as_array()
+                    .is_some_and(|groups| !groups.is_empty())
+        })
     });
+    // Enter takes the row the launcher shows, so let the launcher take the search's answer in:
+    // the first row the person sees is then the search's own, not the instant app row.
+    for _ in 0..10 {
+        session.step(Duration::from_millis(16)).expect("step");
+    }
     key(&mut session, KEY_ENTER);
     until(&mut session, "what the first row opened", |_| {
         !asked.invoked.borrow().is_empty()
@@ -275,6 +286,28 @@ fn a_search_for_settings_opens_it_on_enter() {
     );
     until(&mut session, "the launcher to leave", |session| {
         !labels(session).contains("Search apps, windows, actions and files")
+    });
+
+    // A person who presses Enter at once, on the row the launcher shows before the search answers,
+    // still gets Settings: that row names the app, and choosing it opens it.
+    let asked = Rc::new(Asked::default());
+    let mut session = session_with(Rc::clone(&asked), &[("so.tilo.settings", "Settings")]);
+    until(&mut session, "the shell to stand", |s| {
+        !s.accessible_labels().is_empty()
+    });
+    session
+        .invoke(
+            SHELL_RESOURCE,
+            "search",
+            &arguments(json!({ "query": "Settings" })),
+        )
+        .expect("search runs");
+    until(&mut session, "the launcher to draw", |s| {
+        labels(s).contains("Search apps, windows, actions and files")
+    });
+    key(&mut session, KEY_ENTER);
+    until(&mut session, "Settings to open at once", |s| {
+        !asked.invoked.borrow().is_empty() || labels(s).contains("Close Settings")
     });
 }
 

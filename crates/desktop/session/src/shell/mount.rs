@@ -50,8 +50,6 @@ pub(crate) struct KeyContext {
     pub(crate) sheets: crate::keys::SheetKeys,
     /// What stands over the shell, which Escape closes from the top.
     pub(crate) overlays: Overlays,
-    /// The desktop's handle where the shell draws its own launcher, whose rows the keys walk here.
-    pub(crate) launcher: Option<tilo_session_core::desktop::state::DesktopHandle>,
     /// The surfaces the shell draws over its windows, which Escape puts away from the top.
     pub(crate) surfaces: Option<crate::device_lists::Surfaces>,
 }
@@ -81,7 +79,6 @@ pub(crate) fn mount_controls(
         controller_keys,
         sheets,
         overlays,
-        launcher,
         surfaces,
     }: KeyContext,
 ) -> Controls {
@@ -112,7 +109,6 @@ pub(crate) fn mount_controls(
                 own: controller_keys,
             },
         )
-        .with_launcher(launcher)
         .with_surfaces(surfaces),
         portal,
         Rc::clone(&commands),

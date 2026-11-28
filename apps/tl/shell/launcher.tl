@@ -21,6 +21,7 @@
 /// The launcher, with the person's last query in the field.
 view launcher() {
     state query: Text = device.overlays.spotlight
+    state typed_text: Text = device.overlays.spotlight
     let search = device.search
     let typed = query.trim() != ""
     // The search's rows are for what is typed now, not for an earlier query: a query typed on
@@ -49,8 +50,8 @@ view launcher() {
                 chosen: narrowed,
                 selected: armed,
             ) {
-                on change(text): launcher_query(text)
-                on accept(choice): choose_launcher_row(choice, current)
+                on change(text): set(typed_text, text).then(launcher_query(text))
+                on accept(choice): set(query, typed_text).then(choose_launcher_row(choice, current))
                 on alternate(choice): choose_launcher_row_as(choice, current)
                 on filter_kind(kind): filter_search(kind)
                 on adjust(step): step_level(step)
@@ -168,10 +169,16 @@ view launcher() {
 }
 
 /// The layout's windows whose name holds what the person typed (or the recent ones, with nothing
-/// typed): the instant half of the launcher.
+/// typed): the instant half of the launcher, filtered as text: `app:` is no filter of a window.
 fn launcher_windows(query: Text, typed: Bool) -> List<device.Window> {
     if typed {
-        return device.windows.all.matching(query).sort_by(w -> w.recency).take(8)
+        let needle = query.trim().lower()
+        return device.windows.all
+            .filter(
+                w -> w.title.lower().contains(needle) or w.origin_app.lower().contains(needle),
+            )
+            .sort_by(w -> w.recency)
+            .take(8)
     }
     return device.windows.all.sort_by(w -> w.recency).take(6)
 }
@@ -344,7 +351,7 @@ action choose_launcher_row(choice: Text, current: Bool) {
         } else if let a = apps_matching(choice).first() {
             session.open_app(app: a.key)
             close_launcher()
-        } else if let w = device.windows.all.matching(choice).sort_by(w -> w.recency).first() {
+        } else if let w = launcher_windows(choice, true).first() {
             session.focus(window(w))
             close_launcher()
         } else { session.search(query: choice) }

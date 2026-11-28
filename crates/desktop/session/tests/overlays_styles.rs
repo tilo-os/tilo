@@ -437,5 +437,23 @@ fn the_launcher_lists_apps_filters_and_opens_notes_on_enter() {
         if crate::common::shell_here(&session) != "none" {
             close(&mut session, "launcher");
         }
+        // A colon is text, never the search's query language: `app:` typed in the field keeps the
+        // launcher drawn, its field and rows in place.
+        show(&mut session, "launcher");
+        press(&mut session, field);
+        type_text(&mut session, "app");
+        assert!(session.compositor().type_char(':').expect("a key types it"));
+        session.step(Duration::from_millis(16)).expect("step");
+        session.step(Duration::from_millis(16)).expect("step");
+        let drawn = session.accessible_labels().join("\n");
+        assert!(
+            drawn.contains(field) && !drawn.contains("This couldn't be shown"),
+            "{style}: `app:` is text and the launcher still draws: {drawn:?}"
+        );
+        // Clear whatever the field holds, so the next style opens the launcher at rest.
+        for _ in 0..32 {
+            crate::common::key(&mut session, KEY_BACKSPACE);
+        }
+        close(&mut session, "launcher");
     }
 }

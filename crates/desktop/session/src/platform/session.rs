@@ -1240,7 +1240,6 @@ impl Session {
                     modal: modal_sheets,
                 },
                 overlays: overlays.clone(),
-                launcher: Some(handle.clone()),
                 surfaces: Some(surfaces),
             },
         );

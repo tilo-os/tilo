@@ -22,7 +22,7 @@ use tilo_actions::ActionAddress;
 use tilo_session_core::surface::{KeyClaim, KeyModifiers};
 
 use tilo_session_core::desktop::osd::OsdKind;
-use tilo_session_core::desktop::overlays::{Overlay, Overlays, Part, SwitcherScope};
+use tilo_session_core::desktop::overlays::{Overlays, Part, SwitcherScope};
 use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
 use tilo_session_core::shell::OVERLAYS;
 use tilo_sheets::shortcut_guide::{Caught, State as GuideState};
@@ -346,16 +346,9 @@ pub(crate) struct SessionKeys {
     overlays: Overlays,
     /// Alt+Tab's keys: the chord that opens the session's walk, and the keys it answers while it is up.
     switcher: WalkKeys,
-    /// The desktop handle of a shell that draws its own launcher, whose rows the keys walk here:
-    /// nothing draws the desktop's palette under such a shell, so its own view lists the rows and
-    /// the session answers Enter and the arrows over them.
-    launcher: Option<tilo_session_core::desktop::state::DesktopHandle>,
     /// The surfaces the shell draws over its windows: the one stack every view opens and closes
     /// through, which Escape puts away from the top.
     surfaces: Option<crate::device_lists::Surfaces>,
-    /// The row the launcher's keys reached, and the query it was reached in: a new search starts
-    /// again from its first row.
-    launcher_at: RefCell<(String, Option<usize>)>,
     /// The shortcut resources whose chords are held down, by key.
     held: RefCell<BTreeMap<u32, String>>,
     /// The controller the person last drove the desktop with, which a press of their own replaces:
@@ -367,17 +360,6 @@ pub(crate) struct SessionKeys {
 }
 
 impl SessionKeys {
-    /// The shell's launcher, whose Enter and arrows this session answers over the rows the search
-    /// published: a shell that draws its own screen has no surface of the desktop's to hear them.
-    #[must_use]
-    pub(crate) fn with_launcher(
-        mut self,
-        launcher: Option<tilo_session_core::desktop::state::DesktopHandle>,
-    ) -> Self {
-        self.launcher = launcher;
-        self
-    }
-
     /// The surfaces the shell draws over its windows, as the keys see them: Escape puts away the
     /// topmost one through the same walk every view closes through.
     #[must_use]
@@ -410,9 +392,7 @@ impl SessionKeys {
             guide,
             switcher: WalkKeys::new(session.overlays.clone()),
             overlays: session.overlays,
-            launcher: None,
             surfaces: None,
-            launcher_at: RefCell::new((String::new(), None)),
             held: RefCell::new(BTreeMap::new()),
             controller,
             controller_keys,
@@ -644,54 +624,9 @@ impl SessionKeys {
 
     /// How the session claims `press`, offered before the focused window or panel gets it.
     pub(crate) fn claim(&self, press: &Press, locked: bool, inhibited: bool) -> KeyClaim {
-        // A shell drawing its own launcher has no palette surface of the desktop's to hear the
-        // keys: while the launcher is the surface the stack has up, the session walks the rows the
-        // search published and opens the one Enter reached, as the palette would.
-        if let Some(handle) = &self.launcher
-            && !locked
-            && self.overlays.here() == Overlay::Launcher
-            && press.pressed
-            && !press.repeat
-            && !press.modifiers.ctrl
-            && !press.modifiers.alt
-            && !press.modifiers.logo
-        {
-            let (query, rows) = handle.search_rows();
-            let mut reached = self.launcher_at.borrow_mut();
-            if reached.0 != query {
-                *reached = (query, None);
-            }
-            let first_app = rows.iter().position(|row| row.kind == "Apps");
-            let chosen = match press.bare {
-                Key::Named(NamedKey::ArrowDown) => Some(match reached.1 {
-                    Some(at) => (at.saturating_add(1)).min(rows.len().saturating_sub(1)),
-                    None => 0,
-                }),
-                Key::Named(NamedKey::ArrowUp) => Some(match reached.1 {
-                    Some(at) => at.saturating_sub(1),
-                    None => rows.len().saturating_sub(1),
-                }),
-                Key::Named(NamedKey::Enter) => {
-                    let at = reached.1.or(first_app).unwrap_or(0);
-                    if !rows.is_empty() {
-                        handle.choose_search_row(at.min(rows.len().saturating_sub(1)), None, None);
-                        // The shell's launcher is its own surface over the shell: choosing a row
-                        // leaves it, as the palette leaves search.
-                        self.overlays
-                            .show(tilo_session_core::desktop::overlays::Overlay::Rest);
-                    }
-                    reached.1 = None;
-                    return KeyClaim::Take;
-                }
-                _ => None,
-            };
-            if let Some(at) = chosen
-                && !rows.is_empty()
-            {
-                reached.1 = Some(at);
-                return KeyClaim::Take;
-            }
-        }
+        // The launcher's keys are its own field's, as the Rust shell's palette's were: the shell
+        // covers the outputs while the launcher is up and its field takes Enter's row, or what was
+        // typed. A session that claimed Enter swallowed it when the search had no row yet.
         // A question over the shell is modal: what is pressed is its answer, and no chord of the
         // desktop's acts beneath it (the overview, a strip, search would open under the question
         // and could not be used). A chord under Super is held back rather than answering the
@@ -804,6 +739,7 @@ mod tests {
     use crate::platform::keys::{
         CALCULATOR, CAPTURE_STUDIO, KEY_XF86_RFKILL, MEDIA, NETWORK, NativeKeys, SLEEP, SOUND,
     };
+    use tilo_session_core::desktop::overlays::Overlay;
     use tilo_session_core::surface::{ShellSurface, SurfaceKey};
     use xkeysym::key as keysyms;
 
