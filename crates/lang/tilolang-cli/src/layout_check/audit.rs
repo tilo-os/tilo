@@ -312,7 +312,10 @@ fn floats(widget: &str) -> bool {
 /// Whether a widget the window's top layer paints: it stands against the window it floats in, not
 /// the box that opened it, so it neither widens what its owner holds nor reaches past it.
 fn floats_in_window(widget: &str) -> bool {
-    matches!(widget, "ContextMenu" | "Tooltip" | "Popover")
+    matches!(
+        widget,
+        "ContextMenu" | "Tooltip" | "Popover" | "ModalDialog"
+    )
 }
 
 fn held(node: &InspectionNode) -> Option<Rect> {
@@ -507,7 +510,7 @@ fn stands_as_window(node: &InspectionNode) -> bool {
 fn floats_opaque(node: &InspectionNode) -> bool {
     matches!(
         node.widget.as_str(),
-        "FloatingPanel" | "Popover" | "ContextMenu" | "Tooltip"
+        "FloatingPanel" | "Popover" | "ContextMenu" | "Tooltip" | "ModalDialog"
     ) || (!node.children.is_empty()
         && node.children.iter().all(|child| {
             floats_opaque(child)

@@ -281,6 +281,16 @@ action copy_filled(lib: Library, fill: Fill) uses clipboard (
     }
 }
 
+/// Copies the filling the window holds, as the sheet's Copy does; nothing while none is open.
+action copy_fill(lib: Library) {
+    if let sheet = lib.fills.first() { copy_filled(lib, sheet) }
+}
+
+/// Puts away the filling the window holds without copying.
+action dismiss_fill(lib: Library) {
+    if let sheet = lib.fills.first() { cancel_fill(sheet) }
+}
+
 /// Puts the filling away without copying.
 action cancel_fill(fill: Fill) (label: "Cancel") {
     clear_fill(fill)
@@ -477,11 +487,6 @@ fn in_folder(lib: Library, folder: Text) -> Int {
 
 fn in_tag(lib: Library, tag: Text) -> Int {
     lib.snippets.filter(s -> s.tags.contains(tag)).len()
-}
-
-/// The fill a window has open, as its snippet.
-fn filling(fill: Option<Fill>) -> Option<Snippet> {
-    fill?.snippet
 }
 
 /// One snippet's row: its language badge, its star, what it is for, and its variables.
@@ -688,26 +693,37 @@ view snippet_page(snippet: Snippet) {
     }
 }
 
-/// The sheet a person fills a snippet's variables in, with the body it will copy under it.
-view fill_sheet(lib: Library, fill: Fill) {
+/// The sheet a person fills a snippet's variables in, with the body it will copy under it. The
+/// window draws it with the filling in hand, so a copy asked for anywhere opens here.
+view fill_sheet(lib: Library) {
+    let fill = lib.fills.first()
+    let open = if let sheet = fill { sheet.snippet != .none } else { false }
     ui.ModalDialog(
         title: "Fill in and copy",
         description: "What each variable stands for",
-        open: true,
+        open: open,
         primary: "Copy",
         secondary: "Cancel",
     ) {
-        on act_primary: copy_filled(lib, fill)
-        on act_secondary: cancel_fill(fill)
-        on dismiss: cancel_fill(fill)
+        on act_primary: copy_fill(lib)
+        on act_secondary: dismiss_fill(lib)
+        on dismiss: dismiss_fill(lib)
         stack(gap: .related) {
-            for value in fill.values {
-                field(value.name) {
-                    ui.TextInput(bind: value.value, placeholder: "")
+            if let sheet = fill {
+                for value in sheet.values {
+                    field(value.name) {
+                        ui.TextInput(bind: value.value, placeholder: "")
+                    }
                 }
-            }
-            if let snippet = fill.snippet {
-                ui.Text(expanded(snippet.body, fill), role: .code, lines: 8)
+                if let snippet = sheet.snippet {
+                    // A long line scrolls beside the fields rather than widening the sheet, and
+                    // where the sheet has the window's whole page the fields have the room.
+                    if not space.compact {
+                        ui.Scroll(across: true) {
+                            ui.Text(expanded(snippet.body, sheet), role: .code, lines: 8)
+                        }
+                    }
+                }
             }
         }
     }
@@ -724,7 +740,6 @@ view snippets_window(lib: Library) {
     let listed = place_snippets(lib, place)
     let shown = if found.is_empty() { listed } else { listed.matching(found) }
     let open_now = opened ?? shown.first()
-    let fill = lib.fills.first()
     ui.NavShell(
         content_kind: .page,
         sidebar_title: "Snippets",
@@ -742,32 +757,30 @@ view snippets_window(lib: Library) {
             snippet_list(lib, place, shown, opened)
         }
         content: {
-            if lib.snippets.is_empty() {
-                ui.EmptyState(
-                    "No snippets yet",
-                    message: "Keep the text and code you paste often: commands, replies, code. A snippet with variables asks for them when you copy it.",
-                    icon: .square_pen,
-                    action: "New snippet",
-                ) {
-                    on act: new_snippet(lib)
-                }
-            } else if let snippet = open_now {
-                // One view in the column, scrolling: where it is filed, above its page, which
-                // a narrow window carries past the edge rather than squeezing.
-                ui.Scroll {
-                    stack(gap: .group) {
-                        filed_under(snippet, place, opened)
-                        snippet_page(snippet)
+            layers {
+                if lib.snippets.is_empty() {
+                    ui.EmptyState(
+                        "No snippets yet",
+                        message: "Keep the text and code you paste often: commands, replies, code. A snippet with variables asks for them when you copy it.",
+                        icon: .square_pen,
+                        action: "New snippet",
+                    ) {
+                        on act: new_snippet(lib)
                     }
+                } else if let snippet = open_now {
+                    // One view in the column, scrolling: where it is filed, above its page, which
+                    // a narrow window carries past the edge rather than squeezing.
+                    ui.Scroll {
+                        stack(gap: .group) {
+                            filed_under(snippet, place, opened)
+                            snippet_page(snippet)
+                        }
+                    }
+                } else {
+                    ui.EmptyState("Choose a snippet", icon: .square_pen)
                 }
-            } else {
-                ui.EmptyState("Choose a snippet", icon: .square_pen)
+                fill_sheet(lib)
             }
-        }
-    }
-    if let sheet = fill {
-        if filling(.some(sheet)) != .none {
-            fill_sheet(lib, sheet)
         }
     }
 }

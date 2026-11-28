@@ -367,6 +367,9 @@ pub struct DescribedRows {
     ungrouped: Option<String>,
     /// What the list read of the rows it holds, until they change.
     kept: Rc<RefCell<facts::KeptReads>>,
+    /// The badges the rows lead with, read once for the list: every row keeps the one column,
+    /// so their titles stand on one edge however long each badge is.
+    badges: Rc<RefCell<Option<Rc<[String]>>>>,
 }
 
 /// The rows of a list that stand in for items removed unseen: [`ListItemProps`] marked
@@ -429,6 +432,7 @@ impl PartType for DescribedRows {
 
     fn fill(&mut self, source: &mut dyn Source, part: &str) -> Result<(), String> {
         self.kept.borrow_mut().clear();
+        *self.badges.borrow_mut() = None;
         if let Some(rows) = source.rows(part) {
             self.held = Held::Rendered(rows);
             return Ok(());
@@ -501,7 +505,38 @@ impl DescribedRows {
             removed: Rc::clone(&self.removed),
             ungrouped: self.ungrouped.clone(),
             kept: Rc::clone(&self.kept),
+            badges: Rc::clone(&self.badges),
         }
+    }
+
+    /// The badges the rows lead with, each once, as the column every row's title stands after:
+    /// the list reads them once and keeps them until its rows change.
+    fn badge_column(&self) -> Option<Rc<[String]>> {
+        if let Some(badges) = &*self.badges.borrow() {
+            return (!badges.is_empty()).then(|| Rc::clone(badges));
+        }
+        let mut found: Vec<String> = Vec::new();
+        for index in 0..self.held_len() {
+            let Some(key) = self.key_at(index) else {
+                continue;
+            };
+            let badge = self
+                .with_props(&key, |item| match &item.row {
+                    ItemRow::Row(row) => row.badge.clone(),
+                    ItemRow::View(_) | ItemRow::None => None,
+                })
+                .flatten();
+            if let Some(badge) = badge
+                && !badge.is_empty()
+                && !found.contains(&badge)
+            {
+                found.push(badge);
+            }
+        }
+        let badges: Rc<[String]> = found.into();
+        let column = (!badges.is_empty()).then(|| Rc::clone(&badges));
+        *self.badges.borrow_mut() = Some(badges);
+        column
     }
 
     /// Whether `key` is a row in place of a removed item.
@@ -738,6 +773,7 @@ impl ListModel for DescribedRows {
                 let changes = rows.take_changes();
                 if !changes.is_empty() {
                     self.kept.borrow_mut().retain(|key| rows.revision(key));
+                    *self.badges.borrow_mut() = None;
                 }
                 changes
             }
@@ -1249,6 +1285,9 @@ pub fn bare_row(
         })
         .flatten()
     });
+    // The badges the list's rows lead with, measured into one column: a row's title stands after
+    // it however long its own badge is, as the rows of a list read alike.
+    let badges = rows.badge_column();
     rows.with_item(key, |item| {
         let ListItemProps {
             presence,
@@ -1296,6 +1335,9 @@ pub fn bare_row(
                 // // The row's own figure stands unless the tree's count takes that column.
                 let value_free = props.value.is_none();
                 let mut row = ListRow::from_props(key, *props);
+                if let Some(badges) = &badges {
+                    row = row.badge_column(Rc::clone(badges));
+                }
                 if let Some(person) = presence {
                     row = row.presence(&person);
                 }
@@ -1364,6 +1406,9 @@ pub fn bare_row(
             }
             (true, ItemRow::Row(props)) => {
                 let mut document = ListRow::from_props(key, *props);
+                if let Some(badges) = &badges {
+                    document = document.badge_column(Rc::clone(badges));
+                }
                 if let Some(mark) = page_mark.and_then(ChangeMarkProps::row) {
                     document = document.change(mark.by, mark.spoken, mark.said, mark.show);
                 }

@@ -205,6 +205,12 @@ d-5w7vbjxg = Abbrechen
 d-hnseelrx = Füllung leeren
     .doc = Leert eine Füllung, sodass das Blatt schließt.
 
+d-mpjow556 = Füllung kopieren
+    .doc = Kopiert die Füllung, die das Fenster hält, wie es „Kopieren“ im Blatt tut; nichts, solange keine offen ist.
+
+d-s5vdhnza = Füllung verwerfen
+    .doc = Legt die Füllung, die das Fenster hält, ohne Kopieren weg.
+
 d-eevndwdi = Verwendungswörter
     .w-copied-once = Einmal kopiert
     .w-never-copied = Nie kopiert

@@ -1826,6 +1826,20 @@ impl Widget for ModalDialog<dyn Widget> {
         self.structure_dirty = false;
         self.detached = None;
         let content_node = self.content.build_layout(taffy, theme, node_map);
+        // The body is measured as wide as the sheet holds, not as wide as the window: what it
+        // wraps or scrolls is laid out at the width it stands in, and a piece of its own that
+        // asks for a smaller width still keeps the smaller one.
+        if let Ok(mut style) = taffy.style(content_node).cloned() {
+            style.size.width = taffy::Dimension::percent(1.0);
+            let widest = f64::from(theme.tokens.metrics.panel_width_sheet);
+            let held = body_width(
+                Rect::new(0.0, 0.0, widest * 4.0, widest * 4.0),
+                self.max_width,
+                theme,
+            );
+            style.max_size.width = taffy::Dimension::length(tilo_ui_base::num::f32_of_f64(held));
+            let _ = taffy.set_style(content_node, style);
+        }
         self.host_content = Some(content_node);
         self.header_detached = None;
         let header_node = self
@@ -1854,6 +1868,7 @@ impl Widget for ModalDialog<dyn Widget> {
         for key in &mut self.keys {
             children.push(key.build_layout(taffy, theme, node_map));
         }
+        let inset = tilo_ui_base::num::f32_of_f64(pad(theme));
         let node = taffy.parent_node(
             Style {
                 display: taffy::Display::Block,
@@ -1863,6 +1878,12 @@ impl Widget for ModalDialog<dyn Widget> {
                     top: taffy::LengthPercentageAuto::length(0.0),
                     right: taffy::LengthPercentageAuto::auto(),
                     bottom: taffy::LengthPercentageAuto::auto(),
+                },
+                padding: taffy::Rect {
+                    left: taffy::LengthPercentage::length(inset),
+                    right: taffy::LengthPercentage::length(inset),
+                    top: taffy::LengthPercentage::length(0.0),
+                    bottom: taffy::LengthPercentage::length(0.0),
                 },
                 size: Size::from_percent(1.0, 1.0),
                 ..Default::default()
@@ -1901,14 +1922,15 @@ impl Widget for ModalDialog<dyn Widget> {
                 }
             });
         let body_w = body_width(window, self.max_width, &self.layout_theme);
-        let pad = tilo_ui_base::num::f32_of_f64((node_w - body_w).max(0.0));
+        let side = tilo_ui_base::num::f32_of_f64(((node_w - body_w) / 2.0).max(0.0));
         let Ok(mut style) = taffy.style(node).cloned() else {
             return false;
         };
-        let wanted = taffy::LengthPercentage::length(pad.floor());
-        if style.padding.right == wanted {
+        let wanted = taffy::LengthPercentage::length(side.floor());
+        if style.padding.left == wanted && style.padding.right == wanted {
             return false;
         }
+        style.padding.left = wanted;
         style.padding.right = wanted;
         taffy.set_style(node, style).is_ok()
     }
