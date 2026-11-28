@@ -302,6 +302,7 @@ fn workspace_members_share_mail_and_the_viewer_cannot_archive_it() {
         .address
         .clone();
     let invoke = |id: u64, actor: &str| CollabEvent::Invocation {
+        role: None,
         id,
         invocation: tilo_actions::InvocationId::new(),
         resource: archive.resource.clone(),
@@ -374,6 +375,7 @@ fn sent_reply() -> (Rc<Bus>, String) {
         .address
         .clone();
     ada.inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
         id: 1,
         invocation: tilo_actions::InvocationId::new(),
         resource: send.resource.clone(),

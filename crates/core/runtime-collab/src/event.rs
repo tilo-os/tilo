@@ -126,6 +126,9 @@ pub enum CollabEvent<C: EndpointOwnership = NoOwner> {
         /// resource and action remain authoritative; this only supplies the
         /// surrounding purpose and work-group for durable history.
         context: Option<Box<tilo_actions::ActionContext>>,
+        /// The role the invoker holds in the workspace, as the device that admitted the call
+        /// decided it ([`crate::wire::Invocation::role`]).
+        role: Option<tilo_actions::policy::Role>,
     },
     /// The invocation owner requested cooperative cancellation. Delivered at
     /// most once; the app-side job decides the next safe stopping boundary.

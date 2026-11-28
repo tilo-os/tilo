@@ -285,6 +285,7 @@ tilo_test_env::scenario! {
         );
         let arguments = serde_json::json!({ "anchor": entry.resource }).to_string();
         inbox.borrow_mut().push_back(CollabEvent::Invocation {
+            role: None,
             id: 42,
             invocation: tilo_actions::InvocationId::new(),
             resource: open.resource,
@@ -674,6 +675,7 @@ impl Shell {
             self.today_inbox
                 .borrow_mut()
                 .push_back(CollabEvent::Invocation {
+                    role: None,
                     id: self.delivered,
                     invocation: press.invocation,
                     resource: press.target.address.resource.clone(),
@@ -759,6 +761,7 @@ impl Shell {
         self.tasks_inbox
             .borrow_mut()
             .push_back(CollabEvent::Invocation {
+                role: None,
                 id: self.delivered,
                 invocation,
                 resource: address.resource.clone(),

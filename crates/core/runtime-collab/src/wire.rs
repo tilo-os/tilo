@@ -198,6 +198,11 @@ pub struct Invocation {
     /// log.
     #[serde(default)]
     pub typed: Typed,
+    /// The role the invoker holds in the workspace, as the device that admitted the call decided
+    /// it: what the app's code reads as its invoker's role, and decides `require` by. The device
+    /// admitted the call itself; this is never the security boundary. `None` where it said none.
+    #[serde(default)]
+    pub role: Option<tilo_actions::policy::Role>,
 }
 
 /// What a person typed answering an ask, wiped when dropped and never printed.

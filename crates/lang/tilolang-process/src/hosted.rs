@@ -2227,6 +2227,8 @@ struct Delivered {
     argument: Option<String>,
     actor: tilo_actions::Actor,
     context: Option<Box<tilo_actions::ActionContext>>,
+    /// The role the invoker holds, as the device that admitted the call decided it.
+    role: Option<tilo_actions::policy::Role>,
 }
 
 /// End the runs an earlier host over `store` left waiting on a child call, through `host`, the
@@ -4021,7 +4023,7 @@ impl Hosted {
             }
             return true;
         }
-        let (id, invocation, resource, action, argument, actor, context) = match event {
+        let (id, invocation, resource, action, argument, actor, context, role) = match event {
             CollabEvent::Invocation {
                 id,
                 invocation,
@@ -4030,6 +4032,7 @@ impl Hosted {
                 argument,
                 actor,
                 context,
+                role,
             } => {
                 // The caller stopped waiting before this frame ran it: the app's code does not
                 // run, nothing is written, and the broker, which cancelled it, expects no answer.
@@ -4037,7 +4040,9 @@ impl Hosted {
                     tracing::debug!(id, "an invocation cancelled before it ran is not run");
                     return false;
                 }
-                (id, invocation, resource, action, argument, actor, context)
+                (
+                    id, invocation, resource, action, argument, actor, context, role,
+                )
             }
             CollabEvent::Handoff { request } => {
                 self.handoff(&request);
@@ -4098,6 +4103,7 @@ impl Hosted {
             argument,
             actor,
             context,
+            role,
         })
     }
 
@@ -4112,6 +4118,7 @@ impl Hosted {
             argument,
             actor,
             context,
+            role,
         } = delivered;
         // A press of the person's, handed back: it ran here when they pressed, and is answered
         // with how it came out, never run again.
@@ -4172,9 +4179,18 @@ impl Hosted {
         // The person's own press on the system's surfaces made it, as the host that admitted it
         // attested: what its code calls of its own runs as their act.
         let pressed = attributed.as_ref().is_some_and(|context| context.pressed);
+        // The app's code reads the invoker's role as the device that admitted the call decided it,
+        // for this call alone.
+        let carried = role.zip(self.instance.host());
+        if let Some((role, host)) = &carried {
+            host.authority().carry_role(&invoker.acting.by, *role);
+        }
         let outcome = tilolang_tilo::page::answering((approval, pressed), || {
             self.invoke(&address, argument.as_deref(), &invoker, attributed.as_ref())
         });
+        if let Some((_, host)) = &carried {
+            host.authority().drop_role(&invoker.acting.by);
+        }
         SERVING.with(|slot| *slot.borrow_mut() = None);
         self.store.serve(None);
         self.store.serve_signed(None);

@@ -80,6 +80,251 @@ fn the_bars_new_channel_makes_one() {
     );
 }
 
+/// Chat in a workspace of its own on `bus`, holding one channel the bar's New channel made, as
+/// the workspace's owner Ada makes it: the channel, as a reference.
+fn chatting_with_a_channel(
+    bus: &Rc<Bus>,
+) -> (
+    TilolangProcess,
+    Window,
+    Sent,
+    Inbox,
+    RouteSpec,
+    tilolang_tilo::runtime::value::RefValue,
+) {
+    let (mut host, mut window, sent, inbox, route) = running_on(
+        "ada",
+        CHAT,
+        shipped(&shipped_dir().join("chat")).1,
+        Rc::default(),
+        bus,
+    );
+    settle(&mut host, &mut window);
+    let new_channel = host
+        .instances()
+        .next()
+        .expect("the instance runs")
+        .published()
+        .iter()
+        .find(|action| action.action_label == "New channel")
+        .expect("the app publishes New channel")
+        .address
+        .clone();
+    window.send(&[ToApp::Invoke {
+        address: new_channel,
+        argument: None,
+    }]);
+    settle(&mut host, &mut window);
+    let Value::Ref(channel) = channels_of(&runtime(&host))[0].clone() else {
+        panic!("a channel is a resource");
+    };
+    (host, window, sent, inbox, route, channel)
+}
+
+/// `channel` renamed to `name`, as the action's address takes it.
+fn rename(
+    channel: &tilolang_tilo::runtime::value::RefValue,
+    name: &str,
+) -> (tilo_actions::ActionAddress, String) {
+    (
+        tilo_actions::ActionAddress::new(
+            tilolang_tilo::naming::resource_id(CHAT, &channel.target.id_string()),
+            "rename_channel",
+        ),
+        format!(
+            "{}{}",
+            tilo_actions::ARGUMENTS_JSON_PREFIX,
+            serde_json::json!({ "name": name })
+        ),
+    )
+}
+
+/// `actor`'s call of `call`, delivered as the device that admitted it hands it on: with the role
+/// it decided `actor` holds.
+fn deliver_as(
+    inbox: &Inbox,
+    id: u64,
+    (address, argument): (tilo_actions::ActionAddress, String),
+    actor: tilo_actions::MemberId,
+    role: tilo_action_policy::Role,
+) {
+    inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        id,
+        invocation: tilo_actions::InvocationId::new(),
+        resource: address.resource,
+        action: address.action,
+        argument: Some(argument),
+        actor: actor.into(),
+        context: None,
+        role: Some(role),
+    });
+}
+
+/// The name `channel` has now.
+fn name_of(host: &TilolangProcess, channel: &tilolang_tilo::runtime::value::RefValue) -> Value {
+    runtime(host)
+        .runtime()
+        .read(&channel.target, "name")
+        .expect("its name")
+}
+
+/// Whether the call `id` was refused with `reason`.
+fn refused_with(sent: &Sent, id: u64, reason: &str) -> bool {
+    matches!(
+        answered(sent, id),
+        Some(tilo_actions::InvocationUpdate::Failed { error, .. })
+            if format!("{error:?}").contains(reason)
+    )
+}
+
+/// Ada's access in `workspace`, which Bob owns, as `role`.
+fn ada_as(workspace: &str, role: tilo_action_policy::Role) -> tilo_action_policy::MemberAccess {
+    let mut policy = tilo_action_policy::WorkspacePolicy::new(workspace, "bob");
+    policy.members.insert("ada".to_owned(), role.into());
+    tilo_action_policy::MemberAccess::person(policy, "ada")
+}
+
+const ONLY_MODERATORS: &str = "Only the workspace's moderators rename a channel";
+
+/// A moderator renames a channel, whoever is at the window; a member the device says is no
+/// moderator is refused, and reads why.
+#[test]
+fn a_moderator_renames_a_channel_and_anyone_else_reads_why_not() {
+    let bus = Rc::new(Bus::default());
+    let (mut host, mut window, sent, inbox, _route, channel) = chatting_with_a_channel(&bus);
+
+    deliver_as(
+        &inbox,
+        7,
+        rename(&channel, "general"),
+        tilo_actions::MemberId::person("bo"),
+        tilo_action_policy::Role::Moderator,
+    );
+    settle(&mut host, &mut window);
+    assert!(
+        matches!(
+            answered(&sent, 7),
+            Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+        ),
+        "a moderator's rename goes in: {:?}",
+        answered(&sent, 7)
+    );
+    assert_eq!(name_of(&host, &channel), Value::text("general"));
+
+    deliver_as(
+        &inbox,
+        8,
+        rename(&channel, "random"),
+        tilo_actions::MemberId::person("cy"),
+        tilo_action_policy::Role::Editor,
+    );
+    settle(&mut host, &mut window);
+    assert!(
+        refused_with(&sent, 8, ONLY_MODERATORS),
+        "an editor's rename is refused, saying why: {:?}",
+        answered(&sent, 8)
+    );
+    assert_eq!(name_of(&host, &channel), Value::text("general"));
+}
+
+/// Ada's device makes her a viewer while her window is open: her rename is refused at once.
+/// Made a moderator, her rename goes in, in the same window.
+#[test]
+fn a_role_changed_while_the_window_is_open_decides_the_next_rename() {
+    let bus = Rc::new(Bus::default());
+    let (mut host, mut window, _sent, _inbox, route, channel) = chatting_with_a_channel(&bus);
+    let workspace = route.cluster_id.to_string();
+    let press = |window: &mut Window, name: &str| {
+        let (address, argument) = rename(&channel, name);
+        window.send(&[ToApp::Invoke {
+            address,
+            argument: Some(argument),
+        }]);
+    };
+
+    bus.set_access(
+        &route,
+        "ada",
+        ada_as(&workspace, tilo_action_policy::Role::Viewer),
+    );
+    settle(&mut host, &mut window);
+    press(&mut window, "general");
+    settle(&mut host, &mut window);
+    assert_eq!(
+        name_of(&host, &channel),
+        Value::text("new-channel"),
+        "a viewer's rename is refused: the app said {:?}",
+        window.notices
+    );
+
+    bus.set_access(
+        &route,
+        "ada",
+        ada_as(&workspace, tilo_action_policy::Role::Moderator),
+    );
+    settle(&mut host, &mut window);
+    press(&mut window, "general");
+    settle(&mut host, &mut window);
+    assert_eq!(
+        name_of(&host, &channel),
+        Value::text("general"),
+        "made a moderator, her rename goes in: the app said {:?}",
+        window.notices
+    );
+}
+
+/// An agent calling through the app is held to its own role, never to that of the person at the
+/// window: refused as an editor while Ada, the owner, watches; admitted as a moderator while Ada
+/// is only a viewer.
+#[test]
+fn an_agents_call_is_decided_by_its_own_role_not_the_viewers() {
+    let bus = Rc::new(Bus::default());
+    let (mut host, mut window, sent, inbox, route, channel) = chatting_with_a_channel(&bus);
+    let agent = tilo_actions::MemberId::agent("helper", "ada");
+
+    deliver_as(
+        &inbox,
+        7,
+        rename(&channel, "general"),
+        agent.clone(),
+        tilo_action_policy::Role::Editor,
+    );
+    settle(&mut host, &mut window);
+    assert!(
+        refused_with(&sent, 7, ONLY_MODERATORS),
+        "an editor agent is refused though the owner is at the window: {:?}",
+        answered(&sent, 7)
+    );
+    assert_eq!(name_of(&host, &channel), Value::text("new-channel"));
+
+    bus.set_access(
+        &route,
+        "ada",
+        ada_as(
+            &route.cluster_id.to_string(),
+            tilo_action_policy::Role::Viewer,
+        ),
+    );
+    settle(&mut host, &mut window);
+    deliver_as(
+        &inbox,
+        8,
+        rename(&channel, "general"),
+        agent,
+        tilo_action_policy::Role::Moderator,
+    );
+    settle(&mut host, &mut window);
+    assert!(
+        matches!(
+            answered(&sent, 8),
+            Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+        ),
+        "a moderator agent's rename goes in though a viewer is at the window: {:?}",
+        answered(&sent, 8)
+    );
+    assert_eq!(name_of(&host, &channel), Value::text("general"));
+}
+
 // A member's picture, as the picture the toolkit's fixture carries: the image's own bytes.
 fn picture() -> collab_types::AvatarBytes {
     collab_types::AvatarBytes(

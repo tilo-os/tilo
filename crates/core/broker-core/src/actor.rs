@@ -527,6 +527,14 @@ impl BrokerActor {
         Ok((asks, spent))
     }
 
+    /// The role this actor holds in `workspace` at `now`, as its answers there describe it
+    /// ([`MemberAccess::role`]): what the app it calls reads as its invoker's role.
+    #[must_use]
+    pub fn role_in(&self, workspace: &Workspace, now: u64) -> tilo_action_policy::Role {
+        self.access_in(workspace)
+            .role(&tilo_action_policy::Context::at_secs(now))
+    }
+
     pub(crate) fn verdict_in(
         &self,
         workspace: &Workspace,

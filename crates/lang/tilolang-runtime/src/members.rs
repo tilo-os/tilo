@@ -572,7 +572,11 @@ impl Core {
             Imp::ActorRole => {
                 let who = self.actor_arg(a.h(0)?)?;
                 let _ = self.read_members();
-                let role = self.member(&who).and_then(|member| member.role);
+                // Whoever decides here says it; the policy the host gave answers otherwise.
+                let role = self
+                    .authority
+                    .role_of(&who)
+                    .unwrap_or_else(|| self.member(&who).and_then(|member| member.role));
                 self.ret_h(role.map_or_else(Value::none, |role| {
                     Value::some(Value::Text(role.key().to_owned()))
                 }))

@@ -118,6 +118,7 @@ fn poked(
 ) -> String {
     let served = InvocationId::new();
     inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
         id,
         invocation: served,
         resource: poke.resource.clone(),
@@ -163,6 +164,7 @@ tilo_test_env::scenario! {
         let look = published(&host, "look");
         let served = InvocationId::new();
         inbox.borrow_mut().push_back(CollabEvent::Invocation {
+            role: None,
             id: 1,
             invocation: served,
             resource: look.resource.clone(),
@@ -260,6 +262,7 @@ fn refused_call(
     poke: &tilo_actions::ActionAddress,
 ) {
     inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
         id: 3,
         invocation: InvocationId::new(),
         resource: poke.resource.clone(),

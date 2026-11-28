@@ -80,6 +80,7 @@ fn deliver_check(
     check_id: &str,
 ) {
     inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
         id,
         invocation,
         resource: address.resource.clone(),

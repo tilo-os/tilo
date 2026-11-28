@@ -795,6 +795,7 @@ impl FakeHost {
                                     context: Some(invocation.context_json)
                                         .filter(|context| !context.is_empty()),
                                     typed: invocation.typed,
+                                    role: invocation.role,
                                 }));
                             }
                             None => tokio::time::sleep(Duration::from_millis(1)).await,

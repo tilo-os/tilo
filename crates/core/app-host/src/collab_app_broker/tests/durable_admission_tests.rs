@@ -226,6 +226,7 @@ async fn the_host_learns_each_invocation_an_app_is_handed() {
                     "ada",
                 )),
                 context: None,
+                role: None,
             })
             .unwrap();
             stream.next().await.unwrap();

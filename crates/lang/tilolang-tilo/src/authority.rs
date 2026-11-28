@@ -70,6 +70,9 @@ struct State {
     outside: HashMap<String, HashSet<String>>,
     /// The `(app, host)` the workspace took away: a request to one answers as a value.
     revoked_web: HashSet<(String, String)>,
+    /// The role each invoker being served holds, as the device that admitted their call decided
+    /// it ([`TiloAuthority::carry_role`]).
+    carried_roles: HashMap<Actor, tilo_action_policy::Role>,
 }
 
 /// The platform's authority. Clones share their state.
@@ -221,6 +224,20 @@ impl TiloAuthority {
         self.state.borrow_mut().runs.insert(actor.clone(), run);
     }
 
+    /// While `invoker`'s delivered call runs, they hold `role`, as the device that admitted the
+    /// call decided it: what the app's code reads as their role, whoever is at the window.
+    pub fn carry_role(&self, invoker: &Actor, role: tilo_action_policy::Role) {
+        self.state
+            .borrow_mut()
+            .carried_roles
+            .insert(invoker.clone(), role);
+    }
+
+    /// `invoker`'s call ended: their role is what their device says again, if anything.
+    pub fn drop_role(&self, invoker: &Actor) {
+        self.state.borrow_mut().carried_roles.remove(invoker);
+    }
+
     /// The access of the person at the window it decides by now, when it has one.
     #[must_use]
     pub fn access(&self) -> Option<MemberAccess> {
@@ -324,6 +341,25 @@ impl Authority for TiloAuthority {
                         && cx.covers(&grant.node, &node)
                 }),
         )
+    }
+
+    /// The role of whoever's delivered call runs is the one the device that admitted it carried
+    /// ([`Self::carry_role`]). The role of the person at a window is what their device says, as
+    /// everything they may do is: a window keeps no access of its own. A host that keeps the
+    /// workspace's access (a workspace's records, the shell's own parts) answers by its policy
+    /// instead.
+    fn role_of(&self, who: &Actor) -> Option<Option<tilo_actions::policy::Role>> {
+        if let Some(role) = self.state.borrow().carried_roles.get(who) {
+            return Some(Some(*role));
+        }
+        if (self.access)().is_some() || *who != self.viewer {
+            return None;
+        }
+        let verdicts = self.verdicts.borrow();
+        let verdicts = verdicts.as_ref()?;
+        Some(tilo_actions::shown::held_role(|question| {
+            verdicts(&question.node, question.kind_needed)
+        }))
     }
 
     /// The decision on the invoker's own call, with no code between them and the action: what

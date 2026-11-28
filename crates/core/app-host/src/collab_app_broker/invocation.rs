@@ -18,6 +18,8 @@ pub struct InvocationEnvelope {
     pub(super) argument: Option<String>,
     pub actor: tilo_actions::Actor,
     pub(super) context: Option<tilo_actions::ActionContext>,
+    /// The role the invoker holds in the workspace, as this device decided it admitting the call.
+    pub(super) role: Option<tilo_actions::policy::Role>,
 }
 
 impl InvocationEnvelope {
@@ -438,6 +440,7 @@ impl InvocationEnvelope {
                     .map(|approval| approval.typed.clone())
                     .unwrap_or_default(),
             ),
+            role: self.role,
         })
     }
 }

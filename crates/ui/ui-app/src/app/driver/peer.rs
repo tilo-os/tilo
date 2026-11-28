@@ -168,6 +168,7 @@ impl Peer {
             .borrow_mut()
             .inbound
             .push_back(CollabEvent::Invocation {
+                role: None,
                 id,
                 invocation,
                 resource: resource.to_owned(),

@@ -85,4 +85,11 @@ pub trait Authority {
     fn may_reach(&self, _app: &str, _capability: &str) -> Option<bool> {
         Some(true)
     }
+
+    /// The role `who` holds in the workspace, where whoever decides here said it: `Some(None)`
+    /// for someone given none. `None` where this authority says nothing of roles, and the
+    /// workspace's policy the host gave answers instead ([`crate::Runtime::set_member_policy`]).
+    fn role_of(&self, _who: &Actor) -> Option<Option<tilo_actions::policy::Role>> {
+        None
+    }
 }

@@ -328,6 +328,7 @@ fn twice(hosted: &Hosted) -> (String, String) {
 /// Deliver the broker's invocation `id` of the action `address` to the instance.
 fn serve(inbox: &Inbox, id: u64, invocation: InvocationId, address: &(String, String)) {
     inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
         id,
         invocation,
         resource: address.0.clone(),
@@ -704,6 +705,7 @@ fn deliver(
         })),
     };
     inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
         id,
         invocation,
         resource,

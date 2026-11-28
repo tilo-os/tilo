@@ -982,6 +982,7 @@ impl App {
                 argument,
                 actor,
                 context,
+                role: _,
             } => {
                 self.invoke_published_action(
                     id,

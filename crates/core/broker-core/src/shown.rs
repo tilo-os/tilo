@@ -32,6 +32,12 @@ impl BrokerActor {
         ) {
             return verdict;
         }
+        // The role the actor holds, as the workspace's answers for them describe it.
+        if let Some(verdict) =
+            tilo_actions::shown::role_verdict(action, || Some(self.role_in(workspace, now)))
+        {
+            return verdict;
+        }
         let node = workspace.policy.node().join(&action.node);
         match self.verdict_in(workspace, &node, action.kind_needed, action.privileged, now) {
             (Answer::Allow, spent) if spent.is_empty() => ActionVerdict::Allowed,

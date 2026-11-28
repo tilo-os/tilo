@@ -645,6 +645,7 @@ fn delivery(
         }
     };
     collaboration::CollabEvent::Invocation {
+        role: None,
         id,
         invocation: call.invocation,
         resource: call.target.address.resource.clone(),

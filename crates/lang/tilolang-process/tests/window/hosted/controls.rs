@@ -741,6 +741,7 @@ impl super::Session {
         self.inbox()
             .borrow_mut()
             .push_back(CollabEvent::Invocation {
+                role: None,
                 id,
                 invocation: ui::tilo_actions::InvocationId::new(),
                 resource,

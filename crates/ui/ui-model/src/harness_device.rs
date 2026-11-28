@@ -128,6 +128,11 @@ impl HarnessDevice {
             {
                 return verdict;
             }
+            if let Some(verdict) =
+                tilo_ui::shown_actions::role_verdict(action, || Some(access.role(&context)))
+            {
+                return verdict;
+            }
             let node = access.node(&action.node);
             match policy::answer_at(
                 &access.authority(),

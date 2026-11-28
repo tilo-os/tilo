@@ -233,6 +233,7 @@ impl SurfacePeer {
                 let argument = request.argument.to_slot();
                 self.asked.insert(id, request.invocation);
                 self.received.push_back(CollabEvent::Invocation {
+                    role: None,
                     id,
                     invocation: request.invocation,
                     resource: request.target.address.resource,

@@ -43,6 +43,7 @@ pub(super) fn native_history_invocation_fixture(
                     actor: tilo_actions::MemberId::person("fixture-user").into(),
                     context_json: String::new(),
                     typed: runtime_collab::wire::Typed::default(),
+                    role: None,
                 })
         }),
         received: Box::new(move || captures.lock().unwrap().received_invocations),

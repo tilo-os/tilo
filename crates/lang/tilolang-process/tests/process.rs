@@ -684,6 +684,7 @@ tilo_test_env::scenario! {
             .clone();
         let invocation = tilo_actions::InvocationId::new();
         inbox.borrow_mut().push_back(CollabEvent::Invocation {
+            role: None,
             id: 7,
             invocation,
             resource: increment.resource.clone(),
@@ -748,6 +749,7 @@ fn answered(sent: &Sent, id: u64) -> Option<tilo_actions::InvocationUpdate> {
 
 fn deliver(inbox: &Inbox, id: u64, address: &tilo_actions::ActionAddress, actor: &str) {
     inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
         id,
         invocation: tilo_actions::InvocationId::new(),
         resource: address.resource.clone(),
@@ -1990,6 +1992,7 @@ fn deliver_as(
     context: Option<Box<tilo_actions::ActionContext>>,
 ) {
     inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
         id,
         invocation,
         resource: address.resource.clone(),

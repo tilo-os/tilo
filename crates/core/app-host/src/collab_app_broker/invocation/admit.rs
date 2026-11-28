@@ -216,7 +216,7 @@ impl AppBrokerState {
         // Every check of this admission is decided on one committed sample,
         // so a policy change cannot land between the action check and the
         // record check.
-        let (asks, spent) = self
+        let (asks, spent, role) = self
             .membership
             .as_ref()
             .ok_or("workspace authority unavailable")?
@@ -239,11 +239,13 @@ impl AppBrokerState {
                         answered = copy;
                         &answered
                     };
-                    if held.is_some() {
+                    let admitted = if held.is_some() {
                         actor.admit_kept_elsewhere_in(workspace, now, (&offered.0, &offered.1))
                     } else {
                         actor.admit_published_in(workspace, now, (&offered.0, &offered.1))
-                    }
+                    };
+                    // The app's code reads the invoker's role as this device decides it here.
+                    admitted.map(|(asks, spent)| (asks, spent, actor.role_in(workspace, now)))
                 },
             )??;
 
@@ -511,6 +513,7 @@ impl AppBrokerState {
             argument: argument.map(str::to_string),
             actor: actor.actor().clone(),
             context,
+            role: Some(role),
         };
         Ok(StagedJob {
             admitted,

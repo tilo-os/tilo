@@ -1085,6 +1085,7 @@ impl InvocationStream {
                 actor: invocation.actor,
                 context_json: invocation.context.unwrap_or_default(),
                 typed: invocation.typed,
+                role: invocation.role,
             }),
             other => Err(unexpected_event(&other)),
         }

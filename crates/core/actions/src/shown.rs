@@ -38,6 +38,9 @@ const ANY_RECORD: &str = "\u{1}any record";
 /// What the action of a [`ShownAction::reach`] question starts with, before the capability.
 const REACH: &str = "\u{1}reach ";
 
+/// What the action of a [`ShownAction::role`] question starts with, before the role's key.
+const ROLE: &str = "\u{1}role ";
+
 /// One question a window shows the answer to: whether its person may take an action of a kind
 /// at a node of the workspace's tree. A published action's node is where every API decides it
 /// ([`crate::action_node`]); a window also asks about its app's, a record's or the workspace's
@@ -142,6 +145,33 @@ impl ShownAction {
         let app = self.node.id_at(Level::App)?;
         let capability = self.node.id_at(Level::Action)?.strip_prefix(REACH)?;
         Some((app, capability))
+    }
+
+    /// Whether the person at the window holds `role` in the workspace: what an app's code reads as
+    /// `p.role()` and decides `require` by. Their device says it, as it says what they may do;
+    /// the window works it out from nothing it reads ([`role_verdict`]).
+    #[must_use]
+    pub fn role(role: tilo_action_policy::Role) -> Self {
+        Self::at(
+            TreePath::root()
+                .kind(tilo_action_policy::roles::WORKSPACE_KIND)
+                .action(format!("{ROLE}{}", role.key())),
+            ActionKind::Read,
+        )
+    }
+
+    /// The question of each role the person at the window may hold: one of them is allowed.
+    pub fn roles() -> impl Iterator<Item = Self> {
+        tilo_action_policy::Role::ALL.into_iter().map(Self::role)
+    }
+
+    /// The role a [`Self::role`] question asks about.
+    #[must_use]
+    pub fn role_asked(&self) -> Option<tilo_action_policy::Role> {
+        let key = self.node.id_at(Level::Action)?.strip_prefix(ROLE)?;
+        tilo_action_policy::Role::ALL
+            .into_iter()
+            .find(|role| role.key() == key)
     }
 
     /// One of the workspace's own actions (inviting someone, changing its settings).
@@ -318,6 +348,8 @@ pub fn declared_by(app: &str, resources: &[crate::surface::Surface]) -> Vec<Show
             .into_iter()
             .map(|kind| ShownAction::app(app, kind)),
     );
+    // And the role the person holds, which the app's code decides `require` by.
+    actions.extend(ShownAction::roles());
     actions.sort();
     actions.dedup();
     actions
@@ -357,6 +389,36 @@ pub fn reach_verdict<'a>(
     } else {
         ActionVerdict::Allowed
     })
+}
+
+/// What a device says of a [`ShownAction::role`] question for someone holding `held` (worked out
+/// only for such a question): allowed for the role they hold in the workspace, refused for every
+/// other. `None` for any other question.
+#[must_use]
+pub fn role_verdict(
+    question: &ShownAction,
+    held: impl FnOnce() -> Option<tilo_action_policy::Role>,
+) -> Option<ActionVerdict> {
+    let asked = question.role_asked()?;
+    Some(if held() == Some(asked) {
+        ActionVerdict::Allowed
+    } else {
+        ActionVerdict::Refused(NOT_ROLE.into())
+    })
+}
+
+/// What a person reads of a role they do not hold.
+pub const NOT_ROLE: &str = "You don't hold this role in this workspace.";
+
+/// The role `verdicts` says the person at the window holds, of the [`ShownAction::roles`]
+/// questions: `None` until their device said, and for someone it gives no role.
+#[must_use]
+pub fn held_role(
+    verdict: impl Fn(&ShownAction) -> Option<tilo_action_policy::Answer>,
+) -> Option<tilo_action_policy::Role> {
+    tilo_action_policy::Role::ALL
+        .into_iter()
+        .find(|role| verdict(&ShownAction::role(*role)) == Some(tilo_action_policy::Answer::Allow))
 }
 
 /// What a person reads when the workspace took an app's outside reach back.

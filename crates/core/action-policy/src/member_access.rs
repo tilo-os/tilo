@@ -303,6 +303,24 @@ impl MemberAccess {
     pub fn allows(&self, node: &TreePath, kind: ActionKind, now: SystemTime) -> bool {
         self.answer(node, kind, &Context::at_time(now)) == Answer::Allow
     }
+
+    /// The role this access holds in its workspace, as its answers at the nodes that tell one
+    /// describe it ([`crate::roles::telling_nodes`]): what an app's code reads as the role of
+    /// whoever acts, and decides its `require` by. The acting's own, whatever app it acts
+    /// through: an agent holds what its own grants and its person's give it.
+    #[must_use]
+    pub fn role(&self, cx: &Context<'_>) -> crate::Role {
+        let whole = Self {
+            app_kinds: None,
+            ..self.clone()
+        };
+        let authority = whole.authority();
+        crate::roles::role_answered(
+            crate::roles::telling_nodes(self.workspace()).map(|node| {
+                authority.decide(&node, ActionKind::Undoable, cx).answer == Answer::Allow
+            }),
+        )
+    }
 }
 
 #[cfg(test)]

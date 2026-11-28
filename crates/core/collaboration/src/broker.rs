@@ -4451,6 +4451,7 @@ async fn spawn_invocation_stream(
                             argument: invocation.argument,
                             actor: invocation.actor,
                             context: context.map(Box::new),
+                            role: invocation.role,
                         },
                         Some(EventTurn::Invocation(
                             turn.map(|turn| turn.permits).unwrap_or_default(),
