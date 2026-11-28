@@ -363,6 +363,44 @@ impl Core {
         ))
     }
 
+    /// `key_of(ty, field, value)`: the record of the type `ty` whose key field `field` holds
+    /// `value`, or none (search.md, "A key a record is addressed by"). The store answers it from
+    /// the index it keeps by that field, wherever the record lives. A view may not ask it, as it
+    /// may not ask about every resource of a type.
+    pub(crate) fn key_of(&self, ty: i32, field: i32, value: i32) -> HResult<Value> {
+        let (ty, field, value) = (self.text(ty)?, self.text(field)?, self.text(value)?);
+        let (author, in_view) = {
+            let frames = self.frames.borrow();
+            let top = frames.top()?;
+            (top.module.clone(), frames.view().is_some())
+        };
+        if in_view {
+            return trap("a key lookup in a view looks outside the resource it shows");
+        }
+        let Some((_, info)) = self.registry.borrow().type_info(&ty) else {
+            return trap(format!("key: the type `{ty}` is not declared"));
+        };
+        let written = tilolang::pred::Pred::Cmp(
+            tilolang::pred::CmpOp::Eq,
+            tilolang::pred::Operand::Field(field),
+            tilolang::pred::Operand::Lit(tilolang::pred::Lit::Text(value)),
+        );
+        let Some(pred) = crate::colls::field_reads(&written, &info) else {
+            return Ok(Value::none());
+        };
+        let found = self
+            .store
+            .borrow()
+            .first(&ty, &pred, None)
+            .map_err(|e| e.to_string())?;
+        Ok(found.map_or_else(Value::none, |target| {
+            Value::some(Value::Ref(RefValue {
+                target: Rc::new(target),
+                author: Some(author),
+            }))
+        }))
+    }
+
     /// `filters(ty)`: the filters of the type `ty`, each a `Filter<ty>` (key, label, icon,
     /// query, toggle); an enum's is one per case.
     pub(crate) fn filters_import(&self, ty: i32) -> HResult<Value> {

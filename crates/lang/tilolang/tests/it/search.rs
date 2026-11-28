@@ -1067,3 +1067,88 @@ tilo_test_env::scenario! {
         assert!(concealed.contains("concealed"), "{concealed}");
     }
 }
+
+/// A type addressed by a key: `key uid` names the Text field a record is found by, and
+/// `T.key(value)` reads that record or none (search.md, "A key a record is addressed by").
+const ADDRESSED: &str = r"/// Who a card is about.
+type Card {
+    name: Text
+    uid: Text
+    starred: Bool = false
+
+    search {
+        key uid
+    }
+}
+
+/// The card kept for the contact `uid`, when the book holds one.
+fn held(uid: Text) -> Option<Card> {
+    Card.key(uid)
+}
+";
+
+/// A keyed card, for the lookups whose call is wrong.
+const KEYED_CARD: &str = "type Card {\n    name: Text\n    uid: Text\n    starred: Bool = false\n\n    search { key uid }\n}\n";
+
+tilo_test_env::scenario! {
+    /// The key a type addresses its records by.
+    fn a_type_addresses_its_records_by_a_key;
+
+    phase the_key_is_the_text_fields_id_and_the_defaults_stay;
+    {
+        let meta = compile_body(ADDRESSED).meta;
+        let card = type_meta(&meta, "Card");
+        assert_eq!(
+            card.search.key.as_deref(),
+            Some(field_id(card, "uid").as_str()),
+            "the key is the field's id"
+        );
+        // A block that only says how a record is addressed keeps the default filters and order.
+        assert!(!card.search.declared, "no filter is declared here");
+        let keys: Vec<&str> = card.search.filters.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(keys, ["starred"], "the flag stays a filter of the default set");
+        // The declaration is printed back as it was written.
+        let src = format!("app t.x \"X\"\n{ADDRESSED}\n");
+        let printed = print_module(&parse(&src).expect("parses"));
+        assert!(printed.contains("key uid"), "{printed}");
+        assert_eq!(print_module(&parse(&printed).expect("parses")), printed);
+    }
+
+    phase a_key_field_is_a_text_the_type_never_conceals;
+    {
+        let number = first_message(
+            "type Task {\n    number: Int\n    title: Text\n\n    search {\n        key number\n    }\n}",
+        );
+        assert!(number.contains("E104") && number.contains("not a Text"), "{number}");
+        let twice = first_message(
+            "type Card {\n    uid: Text\n    name: Text\n\n    search {\n        key uid\n        key name\n    }\n}",
+        );
+        assert!(twice.contains("E104"), "{twice}");
+        assert!(twice.contains("says its `key` once"), "{twice}");
+        let concealed = first_message(
+            "type Card {\n    uid: Text\n    name: Text\n\n    search {\n        key uid\n        conceal uid\n    }\n}",
+        );
+        assert!(concealed.contains("E104") && concealed.contains("concealed"), "{concealed}");
+    }
+
+    phase a_lookup_is_typed_against_a_key_the_type_declares;
+    {
+        let none = first_message(
+            "type Card {\n    name: Text\n    uid: Text\n}\n\naction find(c: Card) {\n    let card = Card.key(c.uid)\n}",
+        );
+        assert!(none.contains("E105"), "{none}");
+        assert!(
+            none.contains("declares none") && none.contains("search { key uid }"),
+            "{none}"
+        );
+        let wrong = first_message(&format!(
+            "{KEYED_CARD}action find(c: Card) {{\n    let card = Card.key(c.starred)\n}}"
+        ));
+        assert!(wrong.contains("E020"), "{wrong}");
+        // `T.key(value)` answers an option: what it cannot find is none, not a Card.
+        let not_a_card = first_message(&format!(
+            "{KEYED_CARD}action find(uid: Text) -> Card {{\n    Card.key(uid)\n}}"
+        ));
+        assert!(not_a_card.contains("E020"), "{not_a_card}");
+    }
+}

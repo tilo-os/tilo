@@ -48,8 +48,8 @@ use Imp::{
     FloatToDegrees, FloatToRadians, FloatToStr, FloatTrunc, FontFamilies, ForeignRef, Grep,
     GroupBy, HeldClose, HeldOpen, HeldSaid, HeldSend, IdentPart, IntAbs, IntClamp, IntMax, IntMin,
     IntToStr, InvocationPop, InvocationPush, Invoke, Invoked, Invoker, IsError, IsSome, JsonDecode,
-    JsonEncode, JsonParse, Keep, KeptGet, Lenses, LinesRun, Links, ListAvg, ListConcat, ListEnd,
-    ListGetF, ListGetH, ListGetI, ListIndexOf, ListLen, ListNew, ListPrevious, ListPushF,
+    JsonEncode, JsonParse, Keep, KeptGet, KeyOf, Lenses, LinesRun, Links, ListAvg, ListConcat,
+    ListEnd, ListGetF, ListGetH, ListGetI, ListIndexOf, ListLen, ListNew, ListPrevious, ListPushF,
     ListPushH, ListPushI, ListReverse, ListSortByKey, ListSumF, ListSumI, MadeFrom, MapGetH,
     MapGetValue, MapKeys, MapKeysValue, MapNew, MapPut, MapPutValue, MapRemove, MapRemoveValue,
     MapSetAdd, MapSetRemove, MatchGroup, MayRead, Me, Members, Mentions, MetaOf, MissingV,
@@ -816,6 +816,7 @@ impl Core {
             CollValues => self.ret_h(self.coll_values(a.h(0)?, a.h(1)?)?),
             CollOrdered => self.ret_h(self.coll_ordered(a.h(0)?, a.h(1)?)?),
             Query => self.ret_h(self.query_import(a.h(0)?, a.h(1)?, a.h(2)?, a.h(3)?)?),
+            KeyOf => self.ret_h(self.key_of(a.h(0)?, a.h(1)?, a.h(2)?)?),
             Filters | FilterLit | SortLit => self.catalogue_import(imp, a),
             IdentPart => self.ret_h(self.ident_part(a.h(0)?, a.h(1)?)?),
             Today | TimeDay | TimeDayIn | TimeFromWall | TimeWall | TimeOfDay | TimeClock

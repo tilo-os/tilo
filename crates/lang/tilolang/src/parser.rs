@@ -1738,8 +1738,8 @@ impl<'a> Parser<'a> {
 
     fn search_entry(&mut self) -> PResult<SearchEntry> {
         let start = self.span();
-        let word =
-            self.ident("`filter`, `sort`, `hide`, `conceal`, `kind`, `people` or `identity`")?;
+        let word = self
+            .ident("`filter`, `sort`, `hide`, `conceal`, `kind`, `people`, `identity` or `key`")?;
         let kind = match word.name.as_str() {
             "filter" => {
                 if matches!(self.peek(), Tok::Str(_)) {
@@ -1788,11 +1788,14 @@ impl<'a> Parser<'a> {
             "identity" => SearchEntryKind::Identity {
                 field: self.ident("the Int field a resource is named by")?,
             },
+            "key" => SearchEntryKind::Key {
+                field: self.ident("the Text field a record is addressed by")?,
+            },
             other => {
                 return self.fail(
                     word.span,
                     format!(
-                        "a search block holds `filter`, `sort`, `hide`, `conceal`, `kind`, `people` and `identity` lines; `{other}` is none of them"
+                        "a search block holds `filter`, `sort`, `hide`, `conceal`, `kind`, `people`, `identity` and `key` lines; `{other}` is none of them"
                     ),
                 );
             }

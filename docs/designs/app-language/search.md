@@ -77,7 +77,23 @@ type Message {
   says it once, and the field is an `Int` it does not conceal: a number a person types must be
   found. The number is the workspace's: a workspace the person may not read answers none of its
   numbers.
-- A block of only `kind`, `people` and `identity` lines keeps the default filters and order.
+- `key uid` names the `Text` field a record is addressed by (a contact id, a feed's URL, a
+  message's message-id). The store indexes each record of the type by it wherever it lives, so
+  `Card.key(id)` answers the record or none from the index, not the records: ten thousand cards
+  cost one lookup. The type says it once, over a `Text` it does not conceal. Two records can hold
+  one key, since a merge cannot refuse an offline insert: the lookup answers the one first in the
+  type's order, ties by id, so every device agrees. The key is an index a lookup reads, not a rule.
+- A block of only `kind`, `people`, `identity` and `key` lines keeps the default filters and order.
+
+```
+type Card {
+    name: Text
+    uid: Text
+
+    search { key uid }
+}
+Card.key("urn:uuid:5a2c")  // the card holding that contact id, or none
+```
 
 ```
 type Direct {

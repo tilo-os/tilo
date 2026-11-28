@@ -195,6 +195,11 @@ impl Checker<'_> {
                     }
                 }
                 if let Some(Ty::Record(key)) = self.type_named(base)
+                    && name.name == "key"
+                {
+                    return self.key_lookup(&key, args, span);
+                }
+                if let Some(Ty::Record(key)) = self.type_named(base)
                     && let Some(ex) = self.filter_value(&key, name, Some(args), span)
                 {
                     return ex;

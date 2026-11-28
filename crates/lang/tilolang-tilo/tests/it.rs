@@ -168,6 +168,7 @@ mod tasks_settles;
 mod tasks_time;
 mod tasks_today;
 mod terminal_environments;
+mod text_key;
 mod totp_search;
 mod triggers;
 mod tube;

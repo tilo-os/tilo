@@ -281,6 +281,9 @@ pub enum SearchEntryKind {
     /// both `#12` and `12`, so typing either finds the resource and opens it (search.md, "A number
     /// a resource is named by").
     Identity { field: Ident },
+    /// `key uid`: the `Text` field a record is addressed by, which `T.key(value)` reads in place
+    /// of scanning the type's records (search.md, "A key a record is addressed by").
+    Key { field: Ident },
 }
 
 /// `enum Name { a, b(x: T, y: U), c }`: values are written `.a`, `.b(x: 1, y: 2)`.

@@ -16,8 +16,9 @@ use crate::pred::{CmpOp, Float, Lit, Operand, Pred};
 use crate::resolve::{Env, FieldInfo, TypeInfo, sentence_case};
 use crate::types::Ty;
 
-/// The words of a typed search that a filter's key cannot be: `is:done`, `sort:-due`, `in:list`.
-pub const RESERVED_KEYS: &[&str] = &["is", "sort", "in", "text"];
+/// The words of a typed search that a filter's key cannot be: `is:done`, `sort:-due`, `in:list`,
+/// and `key`, which addresses a record by its key field.
+pub const RESERVED_KEYS: &[&str] = &["is", "sort", "in", "text", "key"];
 
 /// What a filter on a field of type `ty` is: its kind, whether it may hold no value (an option or a
 /// set) and whether it holds several (a set). `None` for a type no filter compares.
@@ -306,6 +307,7 @@ pub fn resolve(
             SearchEntryKind::Kind { .. }
                 | SearchEntryKind::People { .. }
                 | SearchEntryKind::Identity { .. }
+                | SearchEntryKind::Key { .. }
         )
     });
     let mut ctx = Ctx { info, env, diags };
@@ -399,6 +401,44 @@ pub fn resolve(
                 }
                 out.identity = Some(id);
             }
+            SearchEntryKind::Key { field } => {
+                let Some(f) = ctx.field(field, "`key`") else {
+                    continue;
+                };
+                let (id, ty) = (f.id.clone(), f.ty.clone());
+                if ty != Ty::Text {
+                    let msg = format!(
+                        "`key {}`: the field is {}, not a Text; a key is a Text a record is addressed by, as a contact's `uid`",
+                        field.name,
+                        ty.display(&env.app)
+                    );
+                    ctx.err("E104", field.span, msg);
+                    continue;
+                }
+                let concealed = block.entries.iter().any(|entry| {
+                    matches!(
+                        &entry.kind,
+                        SearchEntryKind::Conceal { field: kept } if kept.name == field.name
+                    )
+                });
+                if concealed {
+                    let msg = format!(
+                        "`key {}`: search never holds a concealed field, so nothing could look a record up by it",
+                        field.name
+                    );
+                    ctx.err("E104", field.span, msg);
+                    continue;
+                }
+                if out.key.is_some() {
+                    let msg = format!(
+                        "{} says its `key` once; a record has one field it is addressed by",
+                        about(info)
+                    );
+                    ctx.err("E104", entry.span, msg);
+                    continue;
+                }
+                out.key = Some(id);
+            }
             _ => {}
         }
     }
@@ -443,7 +483,8 @@ pub fn resolve(
             }
             SearchEntryKind::Kind { .. }
             | SearchEntryKind::People { .. }
-            | SearchEntryKind::Identity { .. } => {}
+            | SearchEntryKind::Identity { .. }
+            | SearchEntryKind::Key { .. } => {}
             SearchEntryKind::Hide { field } => {
                 if let Some(f) = ctx.field(field, "`hide`") {
                     let id = f.id.clone();

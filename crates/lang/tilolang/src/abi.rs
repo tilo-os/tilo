@@ -382,6 +382,9 @@ imports! {
     CollWhereWith = "coll_where_with" ([H, H, H] -> [H]);
     CollMoveTo = "coll_move_to" ([H, H, H, I64] -> []);
     Query = "query" ([H, H, H, H] -> [H]);
+    // `key_of(ty, field, value)`: the record of the type whose key field holds the value, or
+    // none, answered from the store's index (search.md, "A key a record is addressed by").
+    KeyOf = "key_of" ([H, H, H] -> [H]);
     Filters = "filters" ([H] -> [H]);
     FilterLit = "filter_lit" ([H, H, H] -> [H]);
     SortLit = "sort_lit" ([H, H] -> [H]);

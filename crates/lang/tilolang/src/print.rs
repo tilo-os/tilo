@@ -1369,6 +1369,7 @@ impl Printer<'_> {
                 SearchEntryKind::Kind { kind } => format!("kind {}", kind.name),
                 SearchEntryKind::People { field } => format!("people {}", field.name),
                 SearchEntryKind::Identity { field } => format!("identity {}", field.name),
+                SearchEntryKind::Key { field } => format!("key {}", field.name),
             };
             self.line(&text);
         }

@@ -322,6 +322,7 @@ imports! {
     (CollWhereWith, "coll_where_with", "iii", "i"),
     (CollMoveTo, "coll_move_to", "iiil", ""),
     (Query, "query", "iiii", "i"),
+    (KeyOf, "key_of", "iii", "i"),
     (Filters, "filters", "i", "i"),
     (FilterLit, "filter_lit", "iii", "i"),
     (SortLit, "sort_lit", "ii", "i"),

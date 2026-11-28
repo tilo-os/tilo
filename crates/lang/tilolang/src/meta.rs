@@ -476,6 +476,10 @@ pub struct SearchMeta {
     /// index keeps as `#12` and `12`, so either finds the resource and opens it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    /// The field a record is addressed by (`key uid`), by id: a `Text` the store indexes by its
+    /// value, so `T.key(value)` reads the record without scanning the type's records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 /// What a resource is to the system's search: it draws a row of the kind as one, and a message
@@ -517,6 +521,7 @@ impl SearchMeta {
             && self.kind.is_none()
             && self.people.is_empty()
             && self.identity.is_none()
+            && self.key.is_none()
     }
 
     pub fn filter(&self, key: &str) -> Option<&FilterMeta> {

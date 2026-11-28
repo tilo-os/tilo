@@ -154,6 +154,60 @@ impl Checker<'_> {
         ))
     }
 
+    /// `T.key(value)`: the record of the type `T` whose key field holds `value`, or none.
+    ///
+    /// The type names its key with `key uid` in its search block (search.md, "A key a record is
+    /// addressed by"). The store answers from the index it keeps by that field, wherever the
+    /// record lives, instead of reading each record of `T`.
+    pub(super) fn key_lookup(&mut self, key: &TypeKey, args: &[ast::Arg], span: Span) -> Ex {
+        let env = self.env;
+        let Some(info) = env.type_info(key) else {
+            return Ex::error();
+        };
+        let id = info.id.clone();
+        let Some(field) = info.search.key.clone() else {
+            let msg = format!(
+                "`{}.key(value)` looks a record up by its key, and {} declares none: name the Text field a record is addressed by in its search block, `search {{ key uid }}`",
+                key.name, key.name
+            );
+            self.err("E105", span, msg);
+            return Ex::error();
+        };
+        let [one] = args else {
+            self.err(
+                "E022",
+                span,
+                format!(
+                    "`{}.key` takes the key as one value: `{}.key(uid)`",
+                    key.name, key.name
+                ),
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        };
+        if one.name.is_some() {
+            self.err(
+                "E022",
+                one.value.span,
+                format!(
+                    "`{}.key` takes its key by position: `{}.key(uid)`",
+                    key.name, key.name
+                ),
+            );
+        }
+        let value = self.expr_as(&one.value, &Ty::Text);
+        if value.ty.is_error() {
+            return Ex::error();
+        }
+        Ex::host(
+            Imp::KeyOf,
+            vec![Ex::str(&id), Ex::str(&field), value],
+            Ty::Option(Box::new(Ty::Record(key.clone()))),
+        )
+    }
+
     /// What choosing the filter value `v` asks, as search writes it: `is:today`, `project:<id>`.
     pub(super) fn filter_query(v: Ex) -> Ex {
         let at = crate::host::value_field("Filter", "query")
