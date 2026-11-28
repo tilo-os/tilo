@@ -1,28 +1,63 @@
 /// A chip design project's window: the structural operator graph, or the engineering evidence the
 /// project imported.
 view window(p: Project) {
+    // What this window shows: `all`, `graph`, `report` or `receipt`, the digest of the report or
+    // receipt, and the stage and placement macro it holds open. They are the window's own, so
+    // two people reading one project never move each other's view.
+    state selected: Text = "all"
+    state subject: Text = ""
+    state stage: Text = ""
+    state macro: Text = ""
+    on show graph "Operator graph" (icon: .git_branch): set(selected, "graph")
+        .then(set(subject, ""))
+        .then(set(stage, ""))
+        .then(set(macro, ""))
+    on show all "All reports" (icon: .list): set(selected, "all")
+        .then(set(subject, ""))
+        .then(set(stage, ""))
+        .then(set(macro, ""))
+    on show(r: Report): set(selected, "report")
+        .then(set(subject, r.digest))
+        .then(set(stage, ""))
+        .then(set(macro, ""))
+    on show(v: Receipt): set(selected, "receipt")
+        .then(set(subject, v.digest))
+        .then(set(stage, ""))
+        .then(set(macro, ""))
+    on show(s: Stage): set(selected, "receipt")
+        .then(set(subject, receipt_digest_of_stage(project, s.key)))
+        .then(set(stage, s.key))
+        .then(set(macro, ""))
+    on show(m: Macro): set(selected, "receipt")
+        .then(set(subject, receipt_digest_of_macro(project, m.slot)))
+        .then(set(stage, stage_key_of_macro(project, m.slot)))
+        .then(set(macro, m.slot))
+    on show(op: Operator): set(selected, "graph")
+        .then(set(subject, ""))
+        .then(set(stage, ""))
+        .then(set(macro, ""))
     ui.NavShell(
-        content_kind: if p.selected == "graph" { .canvas } else { .page },
-        title: window_title(p),
+        content_kind: if selected == "graph" { .canvas } else { .page },
+        title: window_title(p, selected, subject),
         sidebar_title: "Chip Design",
     ) {
         sidebar_actions: {
             ui.Button("Operator graph", icon: .git_branch, icon_only: true) {
-                on press: show_graph(p)
+                on press: set(selected, "graph").then(set(subject, ""))
             }
             ui.Button("Import report", icon: .file_plus, icon_only: true) {
                 on press: file.choose(import_file(p), accept: ["application/json"])
             }
         }
         sidebar: {
-            places(p)
+            places(p, selected, subject, stage, macro)
         }
         actions: {
             ui.Button("Operator graph", icon: .git_branch) {
-                on press: show_graph(p)
+                on press: set(selected, "graph").then(set(subject, ""))
             }
             ui.Button("All reports", icon: .list) {
-                on press: show_all(p)
+                on press: set(selected, "all").then(set(subject, ""))
             }
             ui.Button("Import report", icon: .file_plus) {
                 on press: file.choose(import_file(p), accept: ["application/json"])
@@ -45,13 +80,13 @@ view window(p: Project) {
                         on act: dismiss(p)
                     }
                 }
-                if p.selected == "graph" {
+                if selected == "graph" {
                     graph_body(p)
-                } else if let r = shown_receipt(p) {
-                    receipt_body(p, r)
-                } else if let r = shown_report(p) {
+                } else if let r = shown_receipt(p, subject) {
+                    receipt_body(p, r, stage, macro)
+                } else if let r = shown_report(p, subject) {
                     report_body(r)
-                } else if p.subject != "" {
+                } else if subject != "" {
                     // What the window held was removed, here or by someone it is shared with.
                     ui.EmptyState(
                         "Report is no longer in this project",
@@ -59,15 +94,15 @@ view window(p: Project) {
                         message: "Someone you share this project with removed it.",
                         action: "Show all",
                     ) {
-                        on act: show_all(p)
+                        on act: set(selected, "all").then(set(subject, ""))
                     }
                 } else {
-                    evidence_list(p)
+                    evidence_list(p, selected, subject, stage, macro)
                 }
             }
         }
         inspector: {
-            if p.selected == "graph" {
+            if selected == "graph" {
                 if let op = chosen_operator(p) {
                     // The inspector holds one view: the operator's facts stack as one page.
                     stack(gap: .group) {
@@ -80,10 +115,16 @@ view window(p: Project) {
 }
 
 /// The places down the side: the graph, everything imported, and each report and receipt.
-view places(p: Project) {
-    ui.NavList(selected: p.selected) {
+view places(
+    p: Project,
+    selected: State<Text>,
+    subject: State<Text>,
+    stage: State<Text>,
+    macro: State<Text>,
+) {
+    ui.NavList(selected: nav_key(selected, subject)) {
         ui.NavItem("graph", "Operator graph", icon: .git_branch, count: p.operators.len()) {
-            on select: show_graph(p)
+            on select: set(selected, "graph").then(set(subject, ""))
         }
         ui.NavItem(
             "all",
@@ -91,13 +132,16 @@ view places(p: Project) {
             icon: .list,
             count: p.reports.len() + p.verifications.len(),
         ) {
-            on select: show_all(p)
+            on select: set(selected, "all").then(set(subject, ""))
         }
         if not p.reports.is_empty() {
             ui.NavSection("Reports", collapsible: true) {
                 for r in p.reports.sort_by(r -> r.model) {
                     ui.NavItem("report:{r.digest}", r.model, icon: .file_text, item: r) {
-                        on select: inspect_report(p, r)
+                        on select: set(selected, "report")
+                            .then(set(subject, r.digest))
+                            .then(set(stage, ""))
+                            .then(set(macro, ""))
                     }
                 }
             }
@@ -111,7 +155,10 @@ view places(p: Project) {
                         icon: if v.status == .failed { .triangle_alert } else { .shield_check },
                         item: v,
                     ) {
-                        on select: inspect_receipt(p, v)
+                        on select: set(selected, "receipt")
+                            .then(set(subject, v.digest))
+                            .then(set(stage, ""))
+                            .then(set(macro, ""))
                     }
                 }
             }
@@ -119,12 +166,17 @@ view places(p: Project) {
     }
 }
 
-fn window_title(p: Project) -> Text {
-    if p.selected == "graph" {
+/// The sidebar row of what the window shows: the graph, everything, or one report or receipt.
+fn nav_key(selected: Text, subject: Text) -> Text {
+    if selected == "report" or selected == "receipt" { "{selected}:{subject}" } else { selected }
+}
+
+fn window_title(p: Project, selected: Text, subject: Text) -> Text {
+    if selected == "graph" {
         "Operator graph"
-    } else if let r = shown_report(p) {
+    } else if let r = shown_report(p, subject) {
         r.model
-    } else if let v = shown_receipt(p) { receipt_name(v) } else { "Chip Design" }
+    } else if let v = shown_receipt(p, subject) { receipt_name(v) } else { "Chip Design" }
 }
 
 fn receipt_name(r: Receipt) -> Text {
@@ -132,21 +184,49 @@ fn receipt_name(r: Receipt) -> Text {
 }
 
 /// The report the window shows, by the digest it is published under.
-fn shown_report(p: Project) -> Option<Report> {
-    if p.subject == "" {
-        .none
-    } else {
-        p.reports.find(r -> r.digest == p.subject)
-    }
+fn shown_report(p: Project, subject: Text) -> Option<Report> {
+    if subject == "" { .none } else { p.reports.find(r -> r.digest == subject) }
 }
 
 /// The verification receipt the window shows, by the digest it is published under.
-fn shown_receipt(p: Project) -> Option<Receipt> {
-    if p.subject == "" {
+fn shown_receipt(p: Project, subject: Text) -> Option<Receipt> {
+    if subject == "" {
         .none
     } else {
-        p.verifications.find(r -> r.digest == p.subject)
+        p.verifications.find(r -> r.digest == subject)
     }
+}
+
+/// The digest of the receipt that holds the stage `key`, or nothing when none does.
+fn receipt_digest_of_stage(p: Project, key: Text) -> Text {
+    if let r = p.verifications.find(r -> r.stages.any(held -> held.key == key)) {
+        r.digest
+    } else { "" }
+}
+
+/// The digest of the receipt whose placement holds the macro `slot`.
+fn receipt_digest_of_macro(p: Project, slot: Text) -> Text {
+    if let r = p.verifications.find(r -> r.stages.any(held -> held.macros.any(m -> m.slot == slot))) {
+        r.digest
+    } else { "" }
+}
+
+/// The stage whose placement holds the macro `slot`.
+fn stage_key_of_macro(p: Project, slot: Text) -> Text {
+    for r in p.verifications {
+        if let held = r.stages.find(held -> held.macros.any(m -> m.slot == slot)) {
+            return held.key
+        }
+    }
+    ""
+}
+
+/// The slot of the macro the placement drawing's `index`-th shape stands for, counted from 1.
+fn macro_slot_at(s: Stage, index: Int) -> Text {
+    if index <= 0 {
+        return ""
+    }
+    if let m = s.macros.sort_by(m -> m.name).at(index - 1) { m.slot } else { "" }
 }
 
 fn chosen_operator(p: Project) -> Option<Operator> {
@@ -158,14 +238,20 @@ fn chosen_operator(p: Project) -> Option<Operator> {
 }
 
 /// The stage of `r` the window holds open, when the person opened one.
-fn chosen_stage(p: Project, r: Receipt) -> Option<Stage> {
-    if p.stage == "" { .none } else { r.stages.find(s -> s.key == p.stage) }
+fn chosen_stage(r: Receipt, stage: Text) -> Option<Stage> {
+    if stage == "" { .none } else { r.stages.find(s -> s.key == stage) }
 }
 
 // ---------------------------------------------------------------------------
 // Everything the project holds
 // ---------------------------------------------------------------------------
-view evidence_list(p: Project) {
+view evidence_list(
+    p: Project,
+    selected: State<Text>,
+    subject: State<Text>,
+    stage: State<Text>,
+    macro: State<Text>,
+) {
     if p.reports.is_empty() and p.verifications.is_empty() and p.operators.is_empty() {
         ui.EmptyState(
             "Nothing in this project yet",
@@ -173,7 +259,7 @@ view evidence_list(p: Project) {
             icon: .cpu,
             action: "Open the operator graph",
         ) {
-            on act: show_graph(p)
+            on act: set(selected, "graph")
         }
     } else {
         ui.StatGroup {
@@ -191,7 +277,10 @@ view evidence_list(p: Project) {
                         icon: .file_text,
                         item: r,
                     ) {
-                        on activate: inspect_report(p, r)
+                        on activate: set(selected, "report")
+                            .then(set(subject, r.digest))
+                            .then(set(stage, ""))
+                            .then(set(macro, ""))
                     }
                 }
             }
@@ -207,7 +296,10 @@ view evidence_list(p: Project) {
                         icon: if v.status == .failed { .triangle_alert } else { .shield_check },
                         item: v,
                     ) {
-                        on activate: inspect_receipt(p, v)
+                        on activate: set(selected, "receipt")
+                            .then(set(subject, v.digest))
+                            .then(set(stage, ""))
+                            .then(set(macro, ""))
                     }
                 }
             }
@@ -289,12 +381,14 @@ template view report_body(r: Report) {
 // One verification receipt
 // ---------------------------------------------------------------------------
 view receipt_page(r: Receipt) {
+    state stage: Text = ""
+    state macro: Text = ""
     std.document(r) {
-        receipt_body(project, r)
+        receipt_body(project, r, stage, macro)
     }
 }
 
-template view receipt_body(p: Project, r: Receipt) {
+template view receipt_body(p: Project, r: Receipt, stage: State<Text>, macro: State<Text>) {
     ui.ObjectHeader(title: receipt_name(r), caption: r.evidence, icon: .shield_check)
     ui.Text(receipt_disclaimer(r), role: .caption, secondary: true)
     receipt_scope(r)
@@ -339,7 +433,7 @@ template view receipt_body(p: Project, r: Receipt) {
         study_page(r)
     }
     if r.flow {
-        flow_body(p, r)
+        flow_body(p, r, stage, macro)
     }
     ui.Button("Remove verification receipt", icon: .trash_2, role: .destructive) {
         on press: remove_verification(p, r)
@@ -603,7 +697,7 @@ fn stage_of(name: Text) -> StageKind {
 // ---------------------------------------------------------------------------
 // The reported evidence flow and its placements
 // ---------------------------------------------------------------------------
-view flow_body(p: Project, r: Receipt) {
+view flow_body(p: Project, r: Receipt, stage: State<Text>, macro: State<Text>) {
     ui.Section(title: "Reported evidence flow") {
         ui.ObjectHeader(title: r.flow_title, caption: "Reported evidence only", icon: .git_branch)
         ui.PropertyList {
@@ -621,9 +715,9 @@ view flow_body(p: Project, r: Receipt) {
             column_width: .some(280.0),
             connections: evidence_connections(r),
         ) {
-            for stage in r.stages.sort_by(s -> s.key) {
-                ui.GraphNode(stage.key, width: .some(260.0)) {
-                    evidence_stage_card(p, r, stage)
+            for chosen in r.stages.sort_by(s -> s.key) {
+                ui.GraphNode(chosen.key, width: .some(260.0)) {
+                    evidence_stage_card(stage, chosen)
                 }
             }
             for link in r.subflows.sort_by(s -> s.key) {
@@ -638,8 +732,8 @@ view flow_body(p: Project, r: Receipt) {
             secondary: true,
         )
     }
-    if let stage = chosen_stage(p, r) {
-        stage_body(p, .some(r), stage)
+    if let held = chosen_stage(r, stage) {
+        stage_body(p, .some(r), held, macro)
     }
     ui.Section(title: "Original artifact references") {
         for artifact in r.artifacts.sort_by(a -> a.name) {
@@ -648,15 +742,15 @@ view flow_body(p: Project, r: Receipt) {
     }
 }
 
-view evidence_stage_card(p: Project, r: Receipt, s: Stage) {
+view evidence_stage_card(stage: State<Text>, s: Stage) {
     ui.ListRow(
         title: s.title,
         secondary: observation_words(s.observed),
         meta: status_words(s.status),
         meta_tone: if s.status == .failed { .danger } else { .success },
-        selected: p.stage == s.key,
+        selected: stage == s.key,
     ) {
-        on activate: inspect_stage(p, r, s)
+        on activate: set(stage, s.key)
     }
 }
 
@@ -674,8 +768,9 @@ fn evidence_connections(r: Receipt) -> List<ui.Connection> {
 // One stage of a reported flow
 // ---------------------------------------------------------------------------
 view stage_page(s: Stage) {
+    state macro: Text = ""
     std.document(s) {
-        stage_body(project, receipt_of_stage(project, s), s)
+        stage_body(project, receipt_of_stage(project, s), s, macro)
     }
 }
 
@@ -684,7 +779,7 @@ fn receipt_of_stage(p: Project, s: Stage) -> Option<Receipt> {
     p.verifications.find(r -> r.stages.any(held -> held.key == s.key))
 }
 
-template view stage_body(p: Project, r: Option<Receipt>, s: Stage) {
+template view stage_body(p: Project, r: Option<Receipt>, s: Stage, macro: State<Text>) {
     ui.ObjectHeader(title: s.title, caption: s.key, icon: .git_branch)
     ui.PropertyList {
         ui.Property("Reported stage result", status_words(s.status))
@@ -728,7 +823,7 @@ template view stage_body(p: Project, r: Option<Receipt>, s: Stage) {
         stage_facts(s.facts)
     }
     if s.placed {
-        placement_body(p, r, s)
+        placement_body(s, macro)
     }
 }
 
@@ -822,7 +917,7 @@ fn units_of(p: Project, m: Macro) -> Int {
     1
 }
 
-template view placement_body(p: Project, r: Option<Receipt>, s: Stage) {
+template view placement_body(s: Stage, macro: State<Text>) {
     ui.Section(title: "Reported macro placement") {
         ui.Text(
             "Macro footprints only; other instances are omitted. Reported geometry does not establish layout authentication or signoff. Coordinates are in micrometers, with the physical origin at the lower left.",
@@ -838,33 +933,28 @@ template view placement_body(p: Project, r: Option<Receipt>, s: Stage) {
             )
         }
         ui.Drawing(
-            placement_shapes(s, p.macro),
+            placement_shapes(s, macro),
             meaning: .chart,
             label: .some("Reported macro placement"),
             height: .some(320.0),
             motion: .calm,
         ) {
-            on press(i): tap_macro(p, s, i)
+            on press(i): set(macro, macro_slot_at(s, i))
         }
         for item in s.macros.sort_by(m -> m.name) {
             ui.ListRow(
                 title: item.name,
                 secondary: item.master,
                 meta: item.placement,
-                selected: p.macro == item.slot,
+                selected: macro == item.slot,
             ) {
-                on activate: inspect_seen_macro(p, r, s, item)
+                on activate: set(macro, item.slot)
             }
-            if p.macro == item.slot {
+            if macro == item.slot {
                 macro_properties(item, s.dbu_per_micron)
             }
         }
     }
-}
-
-/// Shows one macro the person picked from the placement's own list.
-action inspect_seen_macro(p: Project, r: Option<Receipt>, s: Stage, m: Macro) {
-    if let held = r { inspect_macro(p, held, m) }
 }
 
 template view macro_properties(m: Macro, per_micron: Int) {

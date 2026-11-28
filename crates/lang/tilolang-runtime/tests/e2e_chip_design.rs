@@ -155,6 +155,26 @@ mod cases {
             window
         }
 
+        /// A window asked to show `target`, as a search hit, a link or an agent asks: it goes to
+        /// the report, receipt, stage or macro in its own view, and moves no one else's.
+        fn shown(&self, target: &ResourceRef) -> ViewInstance {
+            let mut window = self.window();
+            assert!(
+                window.show(target).unwrap(),
+                "the window shows {target:?} in place"
+            );
+            window.poll_patches().unwrap();
+            window
+        }
+
+        /// A window opened at the operator graph, by the place it publishes.
+        fn on_graph(&self) -> ViewInstance {
+            let mut window = self.window();
+            assert!(window.show_place("graph").unwrap(), "the graph is a place");
+            window.poll_patches().unwrap();
+            window
+        }
+
         /// One stage's own page, as a person opens it.
         fn stage_page(&self, stage: &ResourceRef) -> ViewInstance {
             let mut page = self
@@ -552,15 +572,17 @@ mod cases {
         phase a_first_run_starts_empty_and_opens_the_graph;
         {
             let c = Chip::new();
-            assert_eq!(c.text(&c.root, "selected"), "all");
             assert!(c.records(&c.root, "reports").is_empty());
             assert!(c.records(&c.root, "operators").is_empty());
             let window = c.window();
             assert!(holds(window.tree(), "Nothing in this project yet"));
-            c.done("show_graph", vec![Value::resource(&c.root)]);
-            assert_eq!(c.text(&c.root, "selected"), "graph");
-            let window = c.window();
-            assert!(holds(window.tree(), "No operators yet"));
+            let graph = c.on_graph();
+            assert!(holds(graph.tree(), "No operators yet"));
+            // The place is the window's own, never the project's.
+            assert!(
+                c.app.meta().action_named("show_graph").is_none(),
+                "the project keeps no verb that moves every window"
+            );
         }
 
         phase an_imported_report_keeps_its_provenance_and_is_removed_by_its_own_action;
@@ -581,10 +603,7 @@ mod cases {
                     .iter()
                     .any(|v| v == "coding_quality")
             );
-            assert_eq!(c.text(&c.root, "selected"), "report");
-            assert_eq!(c.text(&c.root, "subject"), c.text(r, "digest"));
-
-            let window = c.window();
+            let window = c.shown(r);
             assert!(holds(window.tree(), "Synthetic/Contract-Example"));
             assert!(holds(window.tree(), "Packed weight bytes"));
             assert!(holds(window.tree(), "Verification scope"));
@@ -594,7 +613,6 @@ mod cases {
                 vec![Value::resource(&c.root), Value::resource(r)],
             );
             assert!(c.records(&c.root, "reports").is_empty());
-            assert_eq!(c.text(&c.root, "selected"), "all");
         }
 
         phase the_same_imported_bytes_keep_one_record;
@@ -637,7 +655,7 @@ mod cases {
             );
             assert_eq!(c.records(r, "tools").len(), 2);
             assert!(!c.text(r, "source").contains("/private/device"));
-            let window = c.window();
+            let window = c.shown(r);
             assert!(holds(window.tree(), "Reported passed"));
             c.done(
                 "remove_verification",
@@ -660,7 +678,7 @@ mod cases {
                     .iter()
                     .all(|o| c.is_case(o, "kind", "ObservationKind.rms_norm"))
             );
-            let window = c.window();
+            let window = c.shown(r);
             assert!(holds(window.tree(), "Reported numerical observations"));
             assert!(holds(window.tree(), "FP32 words compared exactly"));
         }
@@ -674,7 +692,7 @@ mod cases {
             assert_eq!(c.text(r, "reported_library_area"), "123.5");
             assert!(c.flag(r, "has_manufacturable"));
             assert!(!c.flag(r, "manufacturable"));
-            let window = c.window();
+            let window = c.shown(r);
             assert!(holds(window.tree(), "Nonmanufacturable research library"));
 
             let mut forged: serde_json::Value = serde_json::from_str(MAPPING).unwrap();
@@ -695,7 +713,7 @@ mod cases {
             assert_eq!(c.number(r, "generic_cell_count"), 9940);
             assert_eq!(c.number(r, "external_scalar_comparisons"), 32);
             assert!(!c.records(r, "generic_cells").is_empty());
-            let window = c.window();
+            let window = c.shown(r);
             assert!(holds(window.tree(), "SUPERBLOCK_PASS"));
             assert!(holds(window.tree(), "Reported generic cell count"));
         }
@@ -715,31 +733,19 @@ mod cases {
             assert_eq!(c.text(&stage, "title"), "Physical");
 
             // The window draws the flow and, with the stage opened, its placement.
-            c.done(
-                "inspect_stage",
-                vec![
-                    Value::resource(&c.root),
-                    Value::resource(r),
-                    Value::resource(&stage),
-                ],
-            );
-            let window = c.window();
+            let window = c.shown(&stage);
             assert!(holds(window.tree(), "Reported macro placement"));
             assert!(holds(window.tree(), "SRAM0"));
             assert!(holds(window.tree(), "Reported evidence flow"));
 
             let macros = c.records(&stage, "macros");
             let macro_ref = macros.into_iter().next().unwrap();
-            c.done(
-                "inspect_macro",
-                vec![
-                    Value::resource(&c.root),
-                    Value::resource(r),
-                    Value::resource(&macro_ref),
-                ],
+            let window = c.shown(&macro_ref);
+            assert_eq!(
+                window.view_state("macro"),
+                Some(Value::text(c.text(&macro_ref, "slot"))),
+                "the window holds the macro open"
             );
-            assert_eq!(c.text(&c.root, "macro"), c.text(&macro_ref, "slot"));
-            let window = c.window();
             assert!(holds(window.tree(), "sram_1rw"));
         }
 
@@ -860,7 +866,7 @@ mod cases {
             let variant = variants.into_iter().next().unwrap();
             assert!(c.flag(&variant, "synthesis"));
             assert_eq!(c.records(&variant, "memories").len(), 1);
-            let window = c.window();
+            let window = c.shown(r);
             assert!(holds(window.tree(), "Producer-reported stage checks"));
             assert!(holds(window.tree(), "Preparation"));
         }
@@ -872,15 +878,13 @@ mod cases {
         phase the_graph_zooms_and_says_how_far;
         {
             let c = Chip::new();
-            c.done("show_graph", vec![Value::resource(&c.root)]);
             assert_eq!(c.number(&c.root, "zoom"), 100);
             c.done(
                 "zoom_graph",
                 vec![Value::resource(&c.root), Value::text("in")],
             );
             assert_eq!(c.number(&c.root, "zoom"), 125);
-            let mut window = c.window();
-            window.poll_patches().unwrap();
+            let window = c.on_graph();
             assert!(
                 holds(window.tree(), "125%"),
                 "the graph says how far it is zoomed: {}",
@@ -1186,8 +1190,7 @@ mod cases {
             );
             assert_eq!(c.text(&c.root, "output_node"), "x");
             assert_eq!(c.text(&c.root, "output_port"), "value");
-            c.done("show_graph", vec![Value::resource(&c.root)]);
-            let window = c.window();
+            let window = c.on_graph();
             assert!(holds(
                 window.tree(),
                 "Connecting from the Value output of Input"
@@ -1199,7 +1202,6 @@ mod cases {
             let c = Chip::new();
             c.add_operator("x", "input", vec![4, 8], 0, 0, 0);
             c.add_operator("rms", "rms_norm", vec![4, 8], 0, 280, 0);
-            c.done("show_graph", vec![Value::resource(&c.root)]);
             c.done(
                 "zoom_graph",
                 vec![Value::resource(&c.root), Value::text("in")],
@@ -1214,7 +1216,7 @@ mod cases {
             // The first shape of the canvas is the first operator's box.
             c.done("tap_graph", vec![Value::resource(&c.root), Value::Int(0)]);
             assert_eq!(c.text(&c.root, "node"), "rms");
-            let window = c.window();
+            let window = c.on_graph();
             assert!(holds(window.tree(), "Node identity"));
             assert!(holds(window.tree(), "Apply shape"));
         }
@@ -1232,6 +1234,28 @@ mod cases {
                 c.text(&c.root, "failure"),
                 "An operator with that identity already exists"
             );
+        }
+
+        phase a_report_removed_while_a_window_shows_it_says_so;
+        {
+            let c = Chip::new();
+            let reports = c.report(REPORT);
+            let mut window = c.shown(&reports[0]);
+            // Someone the project is shared with removes it, while this window shows it.
+            let mia = tilolang_runtime::Actor::from(tilolang_runtime::ids::MemberId::person("mia"));
+            let remove = c.app.action("remove_report");
+            let args = vec![Value::resource(&c.root), Value::resource(&reports[0])];
+            assert!(matches!(
+                c.rt.invoke_action(&mia, (remove.as_str(), args)),
+                Ok(InvokeOutcome::Done(_))
+            ));
+            assert!(c.records(&c.root, "reports").is_empty());
+            window.poll_patches().unwrap();
+            assert!(holds(window.tree(), "Report is no longer in this project"));
+            assert!(window.show_place("all").unwrap());
+            window.poll_patches().unwrap();
+            assert!(!holds(window.tree(), "Report is no longer in this project"));
+
         }
 
         phase the_window_lists_everything_the_project_holds;
@@ -1263,12 +1287,6 @@ mod cases {
                 "remove_operator",
                 "connect",
                 "disconnect",
-                "show_graph",
-                "show_all",
-                "inspect_report",
-                "inspect_receipt",
-                "inspect_stage",
-                "inspect_macro",
                 "open_subflow",
                 "zoom_graph",
                 "select_output",

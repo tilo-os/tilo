@@ -756,12 +756,6 @@ d-qajzmqsz = Operatoren
 
 d-ij6pw4z7 = Verbindungen
 
-d-lmh6n2cu = Ausgewählt
-    .doc = Was das Fenster zeigt: `all`, `graph`, `report` oder `receipt`.
-
-d-iwadzlgx = Gegenstand
-    .doc = Der Kennwert des Berichts oder Belegs, den das Fenster zeigt.
-
 d-u7dhnpij = Knoten
     .doc = Der Operator, dessen eigene Fakten das Fenster zeigt.
 
@@ -772,12 +766,6 @@ d-ocvjm3oh = Ausgangsport
 
 d-vrtmdnei = Zoom
     .doc = Wie weit der Graph gezoomt ist, in Prozent.
-
-d-3oydn2gz = Stufe
-    .doc = Die Nachweisstufe, die der gezeigte Beleg offen hält.
-
-d-uuloznl2 = Makro
-    .doc = Das Platzierungsmakro, das die gezeigte Stufe offen hält.
 
 d-yl422q4s = Fehlschlag
     .doc = Warum das Letzte, was eine Person verlangte, abgelehnt wurde, in den Worten des Geräts.
@@ -1037,36 +1025,6 @@ d-zzpfsfn4 = Prüfbeleg entfernen
 
 d-zzpfsfn4-r = R
 
-d-rhugesq6 = Operatorgraph
-    .doc = Öffnet den Operatorgraphen.
-
-d-sbus2usu = Alle Berichte
-    .doc = Listet jeden Bericht und Beleg, den das Projekt hält.
-
-d-u7uj5e5v = Bericht prüfen
-    .doc = Zeigt einen Bericht.
-
-d-u7uj5e5v-r = R
-
-d-5hgiywn5 = Prüfbeleg prüfen
-    .doc = Zeigt einen Prüfbeleg.
-
-d-5hgiywn5-r = R
-
-d-lkubu4by = Nachweis prüfen
-    .doc = Zeigt eine Stufe des Belegs, den das Fenster offen hält.
-
-d-lkubu4by-r = R
-
-d-lkubu4by-s = S
-
-d-fk62azrb = Platzierung prüfen
-    .doc = Zeigt ein Makro der Platzierung, die das Fenster offen hält.
-
-d-fk62azrb-r = R
-
-d-fk62azrb-m = M
-
 d-bovpll5i = Unterfluss öffnen
     .doc = Öffnet den Beleg, den der Unterflussverweis eines Nachweisfusses nennt, wenn seine Zusammenfassung importiert ist.
 
@@ -1138,13 +1096,6 @@ d-verclot2 = Ausgangsbreite anwenden
 
 d-verclot2-op = Operator
 
-d-qixmmh5c = Makro antippen
-    .doc = Zeigt ein Platzierungsmakro der Stufe, die das Fenster offen hält.
-
-d-qixmmh5c-s = S
-
-d-qixmmh5c-index = Index
-
 d-hafquklm = Matrix-Ausgangsbreite festlegen
     .did = änderte die Matrix-Ausgabebreite eines Operators
     .doc = Legt die Matrix-Ausgangsbreite eines Operators fest.
@@ -1196,15 +1147,6 @@ d-mtz3jwsi = Graph anwenden
     .doc = Hält die Ports und Verbindungsergebnisse, die das Gerät antwortete, sodass das Fenster nach der eigenen Auflösung der Gestaltung zeichnet und ablehnt.
 
 d-mtz3jwsi-answer = Antwort
-
-d-kuhuzr64 = Gesehenes Makro prüfen
-    .doc = Zeigt ein Makro, das die Person aus der eigenen Liste der Platzierung gewählt hat.
-
-d-kuhuzr64-r = R
-
-d-kuhuzr64-s = S
-
-d-kuhuzr64-m = M
 
 d-2i4xepvu = Graph antippen
     .doc = Ein Druck auf das Zeichenfeld: der Titel eines Operators öffnet seine Fakten, ein Ausgang ist das, wovon der nächste Eingang verbindet, und ein Eingang verbindet oder öffnet seinen Operator.
@@ -1371,18 +1313,35 @@ d-frkvs7gt = Fenster
     .w-report-is-no-longer-in-this = Dieser Bericht ist nicht mehr in diesem Projekt
     .w-someone-you-share-this-project-with = Jemand, mit dem du dieses Projekt teilst, hat ihn entfernt.
     .w-show-all = Alle anzeigen
-d-i4fiqfpg = Orte
-    .w-operator-graph = Operatorgraph
-    .w-all-reports = Alle Berichte
     .w-reports = Berichte
     .w-verifications = Prüfbelege
-
-d-rnmryklx = Nachweisliste
-    .w-nothing-in-this-project-yet = In diesem Projekt ist noch nichts
+    .w-reported-evidence-flow = Gemeldeter Nachweisfuss
+    .w-reported-evidence-only = Nur gemeldete Nachweise
+    .w-declared-input-identity-sha-256 = Angegebene Eingabeidentität SHA-256
+    .w-version-executable = Version { $version }, ausführbare Datei { $executable_sha256 }
+    .w-reported-evidence-only-artifacts-are-not = Nur gemeldete Nachweise. Artefakte werden weder authentifiziert noch ausgeführt. Schätzungen der Bibliothek sind keine Siliziummessungen, Freigabe, Fertigungsgenehmigung oder Modellqualität.
+    .w-reported-stage-result = Gemeldetes Stufenergebnis
+    .w-observation = Beobachtung
+    .w-original-receipt-artifact = Originalbeleg-Artefakt
+    .w-declared-artifact-sha-256 = Angegebenes Artefakt SHA-256
+    .w-placement-database-artifact = Platzierungsdatenbank-Artefakt
+    .w-placement-observation-artifact = Platzierungsbeobachtungs-Artefakt
+    .w-declared-producer-sha-256 = Angegebener Hersteller SHA-256
+    .w-scope-limitation = Grenze des Umfangs
+    .w-declared-dependency = Angegebene Abhängigkeit
+    .w-feeds-artifact = { $from } speist { $to }, { $dependency_words }, Artefakt { $artifact }
+    .w-reported-macro-placement = Gemeldete Makro-Platzierung
+    .w-macro-footprints-only-other-instances-are = Nur Makro-Fußabdrücke; andere Instanzen fehlen. Die gemeldete Geometrie belegt weder Layout-Authentizität noch Freigabe. Koordinaten sind in Mikrometern, mit dem physikalischen Ursprung unten links.
+    .w-total-reported-instances = Gemeldete Instanzen insgesamt
+    .w-instances-omitted-from-this-view = Instanzen, die in dieser Ansicht fehlen
+    .w-die-bounds-m = Die-Grenzen (µm)
+    .w-cell-master = Zell-Master
+    .w-macro-bounds-m = Makro-Grenzen (µm)
+    .w-orientation = Ausrichtung
+    .w-placement-status = Platzierungsstatus
+    .w-original-artifact-references = Referenzen auf die Originalartefakte
     .w-sketch-the-operators-in-the-operator = Skizziere die Operatoren im Operatorgraphen oder importiere einen technischen Bericht (JSON), um die aufgezeichneten Nachweise zu lesen.
     .w-open-the-operator-graph = Den Operatorgraphen öffnen
-    .w-reports = Berichte
-    .w-verifications = Prüfbelege
     .w-operators = Operatoren
 
 d-xfrgv6rb = Berichtsseite
@@ -1421,6 +1380,31 @@ d-znn6bjwe = Belegseite
     .w-verification-exclusion = Ausschluss aus der Prüfung
     .w-reported-numerical-observations = Gemeldete numerische Beobachtungen
     .w-remove-verification-receipt = Prüfbeleg entfernen
+    .w-reported-evidence-flow = Gemeldeter Nachweisfuss
+    .w-reported-evidence-only = Nur gemeldete Nachweise
+    .w-declared-input-identity-sha-256 = Angegebene Eingabeidentität SHA-256
+    .w-version-executable = Version { $version }, ausführbare Datei { $executable_sha256 }
+    .w-reported-evidence-only-artifacts-are-not = Nur gemeldete Nachweise. Artefakte werden weder authentifiziert noch ausgeführt. Schätzungen der Bibliothek sind keine Siliziummessungen, Freigabe, Fertigungsgenehmigung oder Modellqualität.
+    .w-reported-stage-result = Gemeldetes Stufenergebnis
+    .w-observation = Beobachtung
+    .w-original-receipt-artifact = Originalbeleg-Artefakt
+    .w-declared-artifact-sha-256 = Angegebenes Artefakt SHA-256
+    .w-placement-database-artifact = Platzierungsdatenbank-Artefakt
+    .w-placement-observation-artifact = Platzierungsbeobachtungs-Artefakt
+    .w-declared-producer-sha-256 = Angegebener Hersteller SHA-256
+    .w-scope-limitation = Grenze des Umfangs
+    .w-declared-dependency = Angegebene Abhängigkeit
+    .w-feeds-artifact = { $from } speist { $to }, { $dependency_words }, Artefakt { $artifact }
+    .w-reported-macro-placement = Gemeldete Makro-Platzierung
+    .w-macro-footprints-only-other-instances-are = Nur Makro-Fußabdrücke; andere Instanzen fehlen. Die gemeldete Geometrie belegt weder Layout-Authentizität noch Freigabe. Koordinaten sind in Mikrometern, mit dem physikalischen Ursprung unten links.
+    .w-total-reported-instances = Gemeldete Instanzen insgesamt
+    .w-instances-omitted-from-this-view = Instanzen, die in dieser Ansicht fehlen
+    .w-die-bounds-m = Die-Grenzen (µm)
+    .w-cell-master = Zell-Master
+    .w-macro-bounds-m = Makro-Grenzen (µm)
+    .w-orientation = Ausrichtung
+    .w-placement-status = Platzierungsstatus
+    .w-original-artifact-references = Referenzen auf die Originalartefakte
 
 d-gynnzyfj = Umfang des Belegs
     .w-reported-verification-scope = Gemeldeter Umfang der Prüfung
@@ -1506,35 +1490,6 @@ d-beykirjy = Studienseite
     .w-fully-initialized = Vollständig initialisiert
     .w-yes = Ja
     .w-no = Nein
-
-d-j65hkz24 = Flusskörper
-    .w-reported-evidence-flow = Gemeldeter Nachweisfuss
-    .w-reported-evidence-only = Nur gemeldete Nachweise
-    .w-declared-input-identity-sha-256 = Angegebene Eingabeidentität SHA-256
-    .w-version-executable = Version { $version }, ausführbare Datei { $executable_sha256 }
-    .w-reported-evidence-only-artifacts-are-not = Nur gemeldete Nachweise. Artefakte werden weder authentifiziert noch ausgeführt. Schätzungen der Bibliothek sind keine Siliziummessungen, Freigabe, Fertigungsgenehmigung oder Modellqualität.
-    .w-reported-stage-result = Gemeldetes Stufenergebnis
-    .w-observation = Beobachtung
-    .w-original-receipt-artifact = Originalbeleg-Artefakt
-    .w-declared-artifact-sha-256 = Angegebenes Artefakt SHA-256
-    .w-placement-database-artifact = Platzierungsdatenbank-Artefakt
-    .w-placement-observation-artifact = Platzierungsbeobachtungs-Artefakt
-    .w-declared-producer-sha-256 = Angegebener Hersteller SHA-256
-    .w-scope-limitation = Grenze des Umfangs
-    .w-declared-dependency = Angegebene Abhängigkeit
-    .w-feeds-artifact = { $from } speist { $to }, { $dependency_words }, Artefakt { $artifact }
-    .w-reported-macro-placement = Gemeldete Makro-Platzierung
-    .w-macro-footprints-only-other-instances-are = Nur Makro-Fußabdrücke; andere Instanzen fehlen. Die gemeldete Geometrie belegt weder Layout-Authentizität noch Freigabe. Koordinaten sind in Mikrometern, mit dem physikalischen Ursprung unten links.
-    .w-total-reported-instances = Gemeldete Instanzen insgesamt
-    .w-instances-omitted-from-this-view = Instanzen, die in dieser Ansicht fehlen
-    .w-die-bounds-m = Die-Grenzen (µm)
-    .w-cell-master = Zell-Master
-    .w-macro-bounds-m = Makro-Grenzen (µm)
-    .w-orientation = Ausrichtung
-    .w-placement-status = Platzierungsstatus
-    .w-original-artifact-references = Referenzen auf die Originalartefakte
-
-d-hus44a4k = Nachweisstufenkarte
 
 d-sze4ff2m = Unterflusskarte
     .w-subflow-reference = Verweis auf einen Unterfluss
@@ -1625,3 +1580,7 @@ d-lcswi4co = Graphkörper
     .w-no-operators-yet = Noch keine Operatoren
     .w-add-one-to-start-designing = Füge einen hinzu, um zu gestalten.
     .w-the-structural-operator-design = Die strukturelle Operatorgestaltung
+
+d-7xsknovi = Operatorgraph
+
+d-u4uy2gt3 = Alle Berichte

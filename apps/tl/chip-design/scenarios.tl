@@ -5,9 +5,8 @@ scenario "nothing in this project yet" {
 }
 
 /// A structural design: an RMS-norm block wired into a gated multiply.
-scenario "the operator graph" {
+scenario "the operator graph" -> Operator {
     let p = root Project
-    p.selected = "graph"
     p.node = "rms"
     let x = p.operators.insert(
         Operator(node: "input", kind: .input, shape: [4, 8], normalization_width: 8, x: 0, y: 0),
@@ -150,18 +149,18 @@ scenario "the operator graph" {
             reason: "input_occupied",
         ),
     )
+    rms
 }
 
 /// A structural design with the person connecting from the RMS output.
 scenario "connecting two operators" {
     let p = root Project
-    p.selected = "graph"
     p.output_node = "weighted"
     p.output_port = "result"
 }
 
 /// An imported analytical storage report, as a person reads it.
-scenario "a storage report" {
+scenario "a storage report" -> Report {
     let p = root Project
     let report = p.reports.insert(
         Report(
@@ -207,12 +206,11 @@ scenario "a storage report" {
     report.assumptions.weight_bits = 4
     report.assumptions.kv_bits = 16
     report.assumptions.context_tokens = 64
-    p.selected = "report"
-    p.subject = report.digest
+    report
 }
 
 /// An imported checkpoint verification receipt, with the checks and identities it reports.
-scenario "a checkpoint verification" {
+scenario "a checkpoint verification" -> Receipt {
     let p = root Project
     let r = p.verifications.insert(
         Receipt(
@@ -261,12 +259,11 @@ scenario "a checkpoint verification" {
             sha256: "ff66aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44ee55ff66aa11bb22cc33",
         ),
     )
-    p.selected = "receipt"
-    p.subject = r.digest
+    r
 }
 
 /// A reported research-library mapping, with its declared scope and observations.
-scenario "a research mapping" {
+scenario "a research mapping" -> Receipt {
     let p = root Project
     let r = p.verifications.insert(
         Receipt(
@@ -319,12 +316,11 @@ scenario "a research mapping" {
             sha256: "ff66aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44ee55ff66aa11bb22cc33",
         ),
     )
-    p.selected = "receipt"
-    p.subject = r.digest
+    r
 }
 
 /// A reported Q4_K superblock receipt, with the generic cells it observed.
-scenario "a q4k superblock" {
+scenario "a q4k superblock" -> Receipt {
     let p = root Project
     let r = p.verifications.insert(
         Receipt(
@@ -388,12 +384,11 @@ scenario "a q4k superblock" {
     r.generic_cells.insert(CellCount(name: "$_ANDNOT_", count: 2367))
     r.generic_cells.insert(CellCount(name: "$_XOR_", count: 4312))
     r.generic_cells.insert(CellCount(name: "$_MUX_", count: 3261))
-    p.selected = "receipt"
-    p.subject = r.digest
+    r
 }
 
 /// A reported evidence flow with a placed physical stage.
-scenario "an evidence flow" {
+scenario "an evidence flow" -> Macro {
     let p = root Project
     let r = p.verifications.insert(
         Receipt(
@@ -516,7 +511,7 @@ scenario "an evidence flow" {
     physical.die_top = 80000
     physical.total_instances = 1842
     physical.omitted_instances = 1838
-    physical.macros.insert(
+    let sram = physical.macros.insert(
         Macro(
             slot: "sram-0",
             name: "SRAM0",
@@ -584,14 +579,11 @@ scenario "an evidence flow" {
             sha256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
         ),
     )
-    p.selected = "receipt"
-    p.subject = r.digest
-    p.stage = "physical"
-    p.macro = "sram-0"
+    sram
 }
 
 /// A reported architecture comparison across two variants.
-scenario "an architecture study" {
+scenario "an architecture study" -> Receipt {
     let p = root Project
     let r = p.verifications.insert(
         Receipt(
@@ -698,14 +690,5 @@ scenario "an architecture study" {
             fixed_initialized_bits: 1024,
         ),
     )
-    p.selected = "receipt"
-    p.subject = r.digest
-}
-
-/// A report another member removed while this window was showing it: the window says so.
-scenario "a report removed by someone else" -> Project {
-    let p = root Project
-    p.selected = "report"
-    p.subject = "removed-by-someone-else"
-    p
+    r
 }

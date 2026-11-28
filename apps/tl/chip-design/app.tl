@@ -464,10 +464,6 @@ type Project (untitled: "Chip Design") {
     verifications: Collection<Receipt>
     operators: Collection<Operator>
     connections: Collection<Connection>
-    /// What the window shows: `all`, `graph`, `report` or `receipt`.
-    selected: Text = "all"
-    /// The digest of the report or receipt the window shows.
-    subject: Text = ""
     /// The operator whose own facts the window shows.
     node: Text = ""
     /// The output a person chose to connect from.
@@ -475,10 +471,6 @@ type Project (untitled: "Chip Design") {
     output_port: Text = ""
     /// How far the graph is zoomed, in percent.
     zoom: Int = 100
-    /// The evidence stage the shown receipt holds open.
-    stage: Text = ""
-    /// The placement macro the shown stage holds open.
-    macro: Text = ""
     /// Why the last thing a person asked for was refused, in the engine's words.
     failure: Text = ""
     /// What last happened, said plainly.
@@ -536,7 +528,7 @@ type GraphAsk {
 // ---------------------------------------------------------------------------
 // Importing engineering evidence
 // ---------------------------------------------------------------------------
-action import_file(p: Project, file: File) (
+action import_file(p: Project, file: File) -> host.Resource (
     icon: .file_plus,
     label: "Import report",
     opens: ["application/json", .json],
@@ -546,14 +538,14 @@ action import_file(p: Project, file: File) (
         .ok(text) => text,
         .err(why) => {
             p.failure = why
-            return
+            return p
         }
     }
     take_in(p, document)
 }
 
 /// Imports an analytical storage report from its JSON.
-action import_report(p: Project, document: Text) (
+action import_report(p: Project, document: Text) -> host.Resource (
     icon: .file_plus,
     label: "Import analytical report",
     did: "imported an analytical storage report",
@@ -562,7 +554,7 @@ action import_report(p: Project, document: Text) (
 }
 
 /// Imports a hardware verification receipt from its JSON.
-action import_verification(p: Project, document: Text) (
+action import_verification(p: Project, document: Text) -> host.Resource (
     icon: .shield_check,
     label: "Import verification receipt",
     did: "imported a hardware verification receipt",
@@ -572,12 +564,12 @@ action import_verification(p: Project, document: Text) (
 
 /// Takes in one imported document, whichever it is: the device checks it first, and what it
 /// holds reaches the project only once its own contract accepts it.
-action take_in(p: Project, document: Text) {
+action take_in(p: Project, document: Text) -> host.Resource {
     p.failure = ""
     p.notice = ""
     if document.len() > 1048576 {
         p.failure = "The report exceeds the 1 MiB import limit"
-        return
+        return p
     }
     let asked = json.encode(ImportAsk(json: document))
     match engine.call("import", asked) {
@@ -598,26 +590,26 @@ action take_in(p: Project, document: Text) {
                             if not p.reports.any(r -> r.digest == id) {
                                 if p.reports.len() >= 128 {
                                     p.failure = "The project's report limit is reached"
-                                    return
+                                    return p
                                 }
                                 keep_report(p, id, stored, facts)
                             }
-                            p.selected = "report"
-                            p.subject = id
                             p.notice = "The report is imported."
+                            if let kept = p.reports.find(r -> r.digest == id) {
+                                return kept
+                            }
                         } else {
                             if not p.verifications.any(r -> r.digest == id) {
                                 if p.verifications.len() >= 128 {
                                     p.failure = "The project's verification limit is reached"
-                                    return
+                                    return p
                                 }
                                 keep_receipt(p, id, stored, facts)
                             }
-                            p.selected = "receipt"
-                            p.subject = id
-                            p.stage = ""
-                            p.macro = ""
                             p.notice = "The receipt is imported."
+                            if let kept = p.verifications.find(r -> r.digest == id) {
+                                return kept
+                            }
                         }
                     } else {
                         p.failure = "The device answered no report."
@@ -626,6 +618,7 @@ action take_in(p: Project, document: Text) {
             }
         }
     }
+    p
 }
 
 /// Keeps one analytical storage report and the assumptions and scope it states.
@@ -1103,8 +1096,6 @@ action remove_report(p: Project, r: Report) (
 ) {
     let digest = r.digest
     p.reports.remove_where(held -> held.digest == digest)
-    p.selected = "all"
-    p.subject = ""
     p.notice = "The report is removed."
 }
 
@@ -1116,82 +1107,20 @@ action remove_verification(p: Project, r: Receipt) (
 ) {
     let digest = r.digest
     p.verifications.remove_where(held -> held.digest == digest)
-    p.selected = "all"
-    p.subject = ""
-    p.stage = ""
-    p.macro = ""
     p.notice = "The receipt is removed."
 }
 
-/// Opens the operator graph.
-// ---------------------------------------------------------------------------
-// What the window shows
-// ---------------------------------------------------------------------------
-action show_graph(p: Project) (icon: .git_branch, label: "Operator graph") {
-    p.selected = "graph"
-    p.subject = ""
-    p.stage = ""
-    p.macro = ""
-}
-
-/// Lists every report and receipt the project holds.
-action show_all(p: Project) (icon: .list, label: "All reports") {
-    p.selected = "all"
-    p.subject = ""
-    p.stage = ""
-    p.macro = ""
-}
-
-/// Shows one report.
-action inspect_report(p: Project, r: Report) (icon: .file_text, label: "Inspect report") {
-    p.selected = "report"
-    p.subject = r.digest
-    p.stage = ""
-    p.macro = ""
-    p.notice = ""
-}
-
-/// Shows one verification receipt.
-action inspect_receipt(p: Project, r: Receipt) (
-    icon: .shield_check,
-    label: "Inspect verification receipt",
-) {
-    p.selected = "receipt"
-    p.subject = r.digest
-    p.stage = ""
-    p.macro = ""
-    p.notice = ""
-}
-
-/// Shows one stage of the receipt the window holds open.
-action inspect_stage(p: Project, r: Receipt, s: Stage) (
-    icon: .file_search,
-    label: "Inspect evidence",
-) {
-    p.selected = "receipt"
-    p.subject = r.digest
-    p.stage = s.key
-    p.macro = ""
-}
-
-/// Shows one macro of the placement the window holds open.
-action inspect_macro(p: Project, r: Receipt, m: Macro) (icon: .square, label: "Inspect placement") {
-    p.selected = "receipt"
-    p.subject = r.digest
-    p.macro = m.slot
-}
-
 /// Opens the receipt an evidence flow's subflow reference names, when its summary is imported.
-action open_subflow(p: Project, r: Receipt, s: Subflow) {
+action open_subflow(p: Project, r: Receipt, s: Subflow) -> host.Resource {
     if let digest = artifact_digest(r, s.summary_artifact) {
         if let target = p.verifications.find(
                 other -> other.flow and other.imported_bytes_sha256 == digest,
             ) {
-            inspect_receipt(p, target)
-            return
+            return target
         }
     }
     p.failure = "The referenced summary has not been imported. No execution claim is made for this reference."
+    p
 }
 
 /// The digest a receipt reports for one artifact.
@@ -1388,19 +1317,6 @@ fn parsed_shape(text: Text) -> List<Int> {
     let parts = text.replace("[", "").replace("]", "").split(",")
     let numbers: List<Int> = parts.map(part -> part.trim().to_int() ?? 0)
     if numbers.len() > 4 or numbers.any(n -> n <= 0) { [] } else { numbers }
-}
-
-/// Shows one placement macro of the stage the window holds open.
-action tap_macro(p: Project, s: Stage, index: Int) {
-    if index <= 0 {
-        return
-    }
-    let placed = s.macros.sort_by(m -> m.name).at(index - 1)
-    if let m = placed {
-        if let r = p.verifications.find(held -> held.stages.any(stage -> stage.key == s.key)) {
-            inspect_macro(p, r, m)
-        }
-    }
 }
 
 /// Sets the matrix output width of one operator.

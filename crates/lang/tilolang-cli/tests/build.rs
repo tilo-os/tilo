@@ -915,6 +915,14 @@ fn sections_are_offered_as_places_with_their_icons() {
         ],
         "the sections of the firewall's zone page"
     );
+    assert_eq!(
+        places_offered("chip-design", "so.tilo.chip-design"),
+        [
+            place("show-graph", "Operator graph", "git-branch"),
+            place("show-all", "All reports", "list"),
+        ],
+        "Chip Design's graph and everything it imported"
+    );
 }
 
 /// A check builds what is committed: `--locked` refuses a package whose ids lock its sources have
