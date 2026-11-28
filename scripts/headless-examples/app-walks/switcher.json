@@ -80,8 +80,7 @@
       "said": "Walk the switcher one window back: all three windows are listed",
       "ops": [
         {
-          "do": [
-            "so.tilo.session",
+          "act": [
             "desktop:overlays",
             "walk-switcher",
             {
@@ -103,8 +102,7 @@
       "said": "Let go: the chosen window comes to the front",
       "ops": [
         {
-          "do": [
-            "so.tilo.session",
+          "act": [
             "desktop:overlays",
             "commit-switcher"
           ]

@@ -1185,6 +1185,11 @@ pub(crate) struct SessionServices {
     /// their records are read and changed on the loop's pass. Every other app's are the
     /// workspace's, which a connection reads without waiting for a pass.
     kept: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// The resources the session's services publish, each at any depth, as the loop's last pass
+    /// read them ([`Self::keep_served`]): a call at the session's own provider whose resource is
+    /// one of these is answered telling the caller it stands at the services' own provider, not
+    /// refused as an action that does not exist.
+    served: std::sync::Mutex<Vec<String>>,
     /// The app wire's link, which reads what the session's services publish ([`Self::keep_published`]).
     published: std::sync::OnceLock<Arc<dyn tilo_app_host::services::PublishedResources>>,
     /// Why the apps of each shell workspace this device holds but is not admitted to yet run
@@ -1201,6 +1206,15 @@ pub(crate) struct SessionServices {
     /// The services' revision the follows were last woken at: a pass that published nothing new
     /// wakes none.
     readings_at: std::sync::Mutex<u64>,
+}
+
+/// Every resource of `resources` and of their children, each by its id, in the order a lookup
+/// reads them: what the session's services publish, at any depth.
+fn served_ids(resources: &[tilo_actions::ResourceSpec], out: &mut Vec<String>) {
+    for resource in resources {
+        out.push(resource.id.as_str().to_owned());
+        served_ids(&resource.children, out);
+    }
 }
 
 /// An ask of a workspace this session is founding, held until the founding lands: the broker
@@ -1284,6 +1298,23 @@ impl SessionServices {
         self.kept.lock_recover().contains(app)
     }
 
+    /// Keep the resources the session's services publish, each at any depth, as the loop's last
+    /// pass read them: what a call at the session's own provider for one of them is pointed at the
+    /// services' provider for, rather than refused as an action that does not exist.
+    pub(crate) fn keep_served(&self, resources: &[tilo_actions::ResourceSpec]) {
+        let mut ids = Vec::new();
+        served_ids(resources, &mut ids);
+        *self.served.lock_recover() = ids;
+    }
+
+    /// Whether `resource` is one of the session's services', as its last pass read them.
+    fn serves(&self, resource: &str) -> bool {
+        self.served
+            .lock_recover()
+            .iter()
+            .any(|served| served == resource)
+    }
+
     /// Address an action of a record the session's services keep (a package it runs itself) to
     /// the session's own provider: the session is that record's origin, so its action is one of
     /// the session's own steps.
@@ -1305,6 +1336,7 @@ impl SessionServices {
             tabs: std::sync::Mutex::new(HashMap::new()),
             workspaces: std::sync::Mutex::new(Vec::new()),
             kept: std::sync::Mutex::default(),
+            served: std::sync::Mutex::default(),
             published: std::sync::OnceLock::new(),
             awaiting: std::sync::Mutex::default(),
             awaited_at: std::sync::Mutex::default(),
@@ -1989,6 +2021,10 @@ impl Host {
                 tilo_actions::remote::names_app(provider) && **provider != wire_provider()
             })
             .map(|app| (app.clone(), String::new()));
+        // Whether the call named the session's own provider itself, before a kept app's record is
+        // addressed to it: a call that names it for an action its services answer is told where
+        // the action stands ([`Self::invoke_within`]'s refusal below).
+        let named_own = request.target.provider == wire_provider();
         self.session.address_kept(&mut request);
         // An app of a workspace this device is not admitted to yet takes part in nothing there:
         // asked of it, an action would wait for an app that never answers. It is refused now, with
@@ -2001,6 +2037,24 @@ impl Host {
         // person at this device is nobody's delegate.
         let own = request.target.provider == wire_provider();
         let person = caller.acting().is_person();
+        // An action the session's services answer stands once, at the services' own provider on
+        // the device's dispatch: a call that names the session's own provider for it is told where
+        // it lives, not refused as an action that does not exist. A desktop with no dispatch has
+        // no services' provider, so there the loop is where such a step is answered instead.
+        if named_own
+            && self.state.is_some()
+            && self.placed(&request).is_none()
+            && self.session.serves(&request.target.address.resource)
+        {
+            return Pending::ready(Err(ActionCallError::Refused {
+                reason: format!(
+                    "{}#{} is served by the session's services; ask it at the {} provider",
+                    request.target.address.resource,
+                    request.target.address.action,
+                    crate::services::app_wire::SERVICES_PROVIDER,
+                ),
+            }));
+        }
         // An agent works in one workspace: a shell window of another is not its to read or act on,
         // whatever it names it by.
         if !person

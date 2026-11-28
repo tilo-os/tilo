@@ -4192,6 +4192,20 @@ class Walk:
                 self.on_device(device, self.reset_one)
         self.reset_one()
 
+    def invoke_listed(self, resource: str, action: str,
+                      args: dict | None = None) -> dict | str:
+        """Invoke `resource`'s `action` at the provider the person's listing names for it
+        now, as an agent looking the action up would: an address stands at the provider
+        that answers it, which is not always the session's own (`session:notifications`
+        and the surface stack are the session's services'). A refusal is the caller's to
+        read, as [`Session.invoke`](real_apps.Session.invoke) answers it."""
+        row = until_value(
+            f"the action {resource}#{action}",
+            lambda: row_for(self.session.actions(action), resource, action),
+            30,
+        )
+        return self.session.invoke_row(row, args)
+
     def reset_one(self) -> None:
         for _ in range(2):
             try:
@@ -4214,7 +4228,7 @@ class Walk:
                     # its key does.
                     self.session.invoke(SHELL, SHELL_RESOURCE, "search", {})
                 else:
-                    self.session.invoke(SHELL, "desktop:overlays", "close-surface", {"part": part})
+                    self.invoke_listed("desktop:overlays", "close-surface", {"part": part})
             except Failed as error:
                 print(f"  reset: closing {part} was refused: {error}", file=sys.stderr)
         try:
@@ -4228,7 +4242,7 @@ class Walk:
             except Failed:
                 pass
         try:
-            self.session.invoke(SHELL, "session:notifications", "clear")
+            self.invoke_listed("session:notifications", "clear")
         except Failed:
             pass
         self.set_dark(False)

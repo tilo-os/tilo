@@ -42,8 +42,7 @@
       "said": "Lock the screen: the lock screen covers the desktop",
       "ops": [
         {
-          "do": [
-            "so.tilo.session",
+          "act": [
             "session:screen",
             "lock"
           ]

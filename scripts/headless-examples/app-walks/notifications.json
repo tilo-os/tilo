@@ -41,8 +41,7 @@
       "said": "A notification arrives: its banner shows the title and the text",
       "ops": [
         {
-          "do": [
-            "so.tilo.session",
+          "act": [
             "session:notifications",
             "notify",
             {
@@ -108,8 +107,7 @@
       "said": "Clear it: the centre is empty",
       "ops": [
         {
-          "do": [
-            "so.tilo.session",
+          "act": [
             "session:notifications",
             "clear"
           ]

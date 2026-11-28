@@ -3293,16 +3293,18 @@ impl Session {
         // What the session's services publish stands on the device's dispatch under their own
         // provider ([`crate::services::app_wire::SERVICES_PROVIDER`]): the session's own actions
         // offer the surfaces it draws — the layout, its windows, its sheets — and not their
-        // second copy, so one address has one entry. A call of a service's action made at an
-        // address still runs it where a turn or a shortcut names it here; only the listing goes.
-        let served: std::collections::BTreeSet<String> = self
-            .shared
-            .services
-            .borrow()
-            .resources()
-            .into_iter()
+        // second copy, so one address has one entry. A turn or a shortcut still runs a service's
+        // action on the loop as it always did; a call naming the session's own provider for one is
+        // told where it stands instead of being refused as an action that does not exist.
+        let served_resources = self.shared.services.borrow().resources();
+        let served: std::collections::BTreeSet<String> = served_resources
+            .iter()
             .map(|resource| resource.id.as_str().to_owned())
             .collect();
+        // A call at the session's own provider for one of these is answered with where the action
+        // stands, rather than as an action that does not exist
+        // ([`crate::mcp_server::SessionServices`]).
+        self.shared.session_services.keep_served(&served_resources);
         let mut resources = self.shared.published.resources();
         resources.retain(|resource| !served.contains(resource.id.as_str()));
         // What the session offers moved is handed to the daemon by the provider itself
