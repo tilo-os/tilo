@@ -90,4 +90,56 @@ fn a_views_strip_shows_the_front_tabs_close_and_a_changed_tabs_dot_at_once() {
             "{what} is drawn at {at:?}: {r} on a ground of {ground}"
         );
     }
+    // A close chip's rect stands only where its glyph is drawn: the reserve ends at the fade's end.
+    let r = Rect::new(0.0, 0.0, 120.0, 32.0);
+    let zone = CLOSE_HIT_PX + CHIP_FADE_PX - 0.01;
+    assert_eq!(
+        chip_rects(r, zone, false, CLOSE_W, CLOSE_INSET, ACTION_W, ACTION_W).0,
+        Rect::ZERO,
+        "a close chip still inside its fade reports no rect"
+    );
+}
+
+/// No tab-cluster pixel lands past the bar's pill cap: at 1280 px a strip's tabs fill its row and
+/// its "+" stands at the row's end, an edge inset before the bar's trailing cap.
+#[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test pixels"
+)]
+fn no_tab_cluster_pixel_lands_past_the_bar_pill_cap_at_1280() {
+    const WIDTH: u32 = 1280;
+    let theme = Theme::light();
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    let mut b = TabBar::new(
+        "g1",
+        (1..=12u64)
+            .map(|i| TabDescriptor::new(i, format!("Window with a long enough name {i}")))
+            .collect(),
+        1,
+    );
+    b.set_show_maximize(false);
+    tests::lay_out_at_width_with(&mut b, f64::from(WIDTH), &theme);
+    let mut scene = vello::Scene::new();
+    Widget::draw(
+        &mut b,
+        &mut tilo_ui_base::draw::DrawCtx::new(
+            &mut scene,
+            vello::kurbo::Affine::IDENTITY,
+            &mut text,
+            &theme,
+            tilo_ui_base::presence::PresenceCtx::default().draw_env(),
+        ),
+    );
+    let cap = (f64::from(WIDTH) - crate::widget::window_controls::EDGE_INSET) as u32;
+    let rgba = tilo_ui_base::offscreen::OffscreenRenderer::new(WIDTH, 60)
+        .render(&scene, vello::peniko::Color::WHITE);
+    for (x, y) in (cap..WIDTH).flat_map(|x| (0..44).map(move |y| (x, y))) {
+        let (value, ..) = tilo_ui_base::offscreen::OffscreenRenderer::sample(&rgba, WIDTH, x, y);
+        assert_eq!(
+            value, 255,
+            "a tab-cluster pixel at ({x}, {y}) lies past the pill cap at {cap}"
+        );
+    }
 }

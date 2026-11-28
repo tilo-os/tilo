@@ -2057,7 +2057,7 @@ impl TabBar {
             .tabs
             .get(i)
             .is_some_and(|t| self.history.contains_key(&t.id));
-        if has_history && search.area() > 0.0 && effective >= HISTORY_CHIP_REACH {
+        if has_history && search.area() > 0.0 && effective >= HISTORY_CHIP_REACH + CHIP_FADE_PX {
             shift_rect(search, vello::kurbo::Vec2::new(-CHIP_PITCH, 0.0))
         } else {
             Rect::ZERO
@@ -3203,7 +3203,9 @@ impl TabBar {
     }
 
     /// The span the pills are laid out across: the bar, or on a docked strip the strip less the
-    /// inset its pills keep from its ends, so the strip's capsule is concentric with them.
+    /// inset its pills keep from its ends, so the strip's capsule is concentric with them. Its
+    /// trailing end stops where the bar's trailing cap does, so no pill, close chip or "+" is
+    /// drawn past it.
     fn pill_row(&self) -> Rect {
         let tab_row = self.tab_row();
         let row = if self.on_strip && tab_row.width() > 2.0 * TAB_PILL_INSET_Y {
@@ -3211,11 +3213,11 @@ impl TabBar {
         } else {
             tab_row
         };
-        if !self.window_controls {
-            return row;
-        }
-        let lead = WINDOW_BAR_LEAD_PX;
-        let x0 = row.x0 + lead;
+        let x0 = if self.window_controls {
+            row.x0 + WINDOW_BAR_LEAD_PX
+        } else {
+            row.x0
+        };
         let x1 = (self.tab_row_limit(row) - self.search_control.unwrap_or(0.0)).max(x0);
         Rect::new(x0, row.y0, x1, row.y1)
     }
@@ -3431,13 +3433,14 @@ const HISTORY_CHIP_REACH: f64 = CHIP_CLUSTER_W + CHIP_PITCH;
 // so a press on what the eye sees as maximize never closes the tab.
 const _: () = assert!(CLOSE_HIT_PX / 2.0 + CHIP_PITCH - ACTION_W / 2.0 > CLOSE_HIT_PX);
 
-/// Gap between title and trailing chip; must be at least [`CHIP_FADE_PX`] for
-/// a settled pill to paint its cluster at full opacity.
+/// Gap between title and trailing chip. A chip's fade fills the very gap the
+/// reserve keeps for it, so a settled pill ends exactly where its chip is at
+/// full strength, and its rect stands only there.
 const TITLE_CHIP_GAP: f64 = 10.0;
 
 /// How far past a chip the trailing zone must open before it's at full
 /// strength — without it the chips arrive as hard pops, not a resolve.
-const CHIP_FADE_PX: f64 = 10.0;
+const CHIP_FADE_PX: f64 = TITLE_CHIP_GAP;
 
 /// A pill's trailing-zone width is also what controls it shows — one value drives both, so a
 /// pill is always exactly as wide as what it draws.

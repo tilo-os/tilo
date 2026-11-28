@@ -235,16 +235,18 @@ impl WindowControls {
         )
     }
 
+    /// Where the row's content stops: `EDGE_INSET` before the cap that ends the row's trailing
+    /// furniture — the pill's leading cap, or the bar's own trailing cap where the window has no
+    /// controls — so nothing the content draws reaches past that cap.
     #[must_use]
     pub fn content_limit(&self, row: Rect) -> f64 {
-        let lead = if self.pill.area() > 0.0 {
-            self.pill.x0
-        } else {
-            self.iter()
-                .map(|(_, at)| at.x0)
-                .fold(row.x1 + LEAD_GAP, f64::min)
-        };
-        lead - LEAD_GAP
+        if self.pill.area() > 0.0 {
+            return self.pill.x0 - EDGE_INSET;
+        }
+        self.iter()
+            .map(|(_, at)| at.x0)
+            .reduce(f64::min)
+            .map_or(row.x1 - EDGE_INSET, |lead| lead - EDGE_INSET)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (WindowControl, Rect)> {
@@ -531,7 +533,11 @@ mod tests {
             let c = WindowControls::lay_out(Rect::ZERO);
             assert_eq!(c, WindowControls::default());
             assert_eq!(c.iter().count(), 0);
-            assert_eq!(c.content_limit(row()), row().x1);
+            assert_eq!(
+                c.content_limit(row()),
+                row().x1 - EDGE_INSET,
+                "a row with no controls still stops its content at the trailing cap"
+            );
         }
     }
 }

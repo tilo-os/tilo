@@ -1,7 +1,8 @@
 //! Fitting a row of tabs into its width, and placing each pill's chips.
 
 use super::{
-    ACTION_HIT_INSET_Y, CHIP_CLUSTER_W, CHIP_PITCH, CLOSE_HIT_PX, MAX_CHIP_REACH, PILL_GAP,
+    ACTION_HIT_INSET_Y, CHIP_CLUSTER_W, CHIP_FADE_PX, CHIP_PITCH, CLOSE_HIT_PX, MAX_CHIP_REACH,
+    PILL_GAP,
 };
 use vello::kurbo::Rect;
 
@@ -80,6 +81,10 @@ pub(super) fn row_gaps(n: usize) -> f64 {
 
 /// Chip rects (close, maximize, search) for a pill of rect `r` whose reveal zone has opened to
 /// `effective` px. A pinned pill never gets chips.
+///
+/// A chip's rect is its pointer target, so it stands only once the trailing zone has opened past
+/// the chip's fade: a chip is never clickable before it is drawn, and a pill at rest never reports
+/// a chip whose glyph the paint withholds.
 pub(super) fn chip_rects(
     r: Rect,
     effective: f64,
@@ -101,7 +106,7 @@ pub(super) fn chip_rects(
     let close_cx = close_x0 + close_w / 2.0;
     let max_x0 = close_cx - CHIP_PITCH - max_w / 2.0;
     let search_x0 = close_cx - 2.0 * CHIP_PITCH - search_w / 2.0;
-    let close = if effective >= CLOSE_HIT_PX {
+    let close = if effective >= CLOSE_HIT_PX + CHIP_FADE_PX {
         // The close glyph remains an 18px visual, centred in the larger pill.
         // Its 32px pointer target is derived separately in `apply_layout`.
         let close_glyph_y0 = r.center().y - close_w / 2.0;
@@ -114,12 +119,12 @@ pub(super) fn chip_rects(
     } else {
         Rect::ZERO
     };
-    let max_rect = if effective >= MAX_CHIP_REACH {
+    let max_rect = if effective >= MAX_CHIP_REACH + CHIP_FADE_PX {
         Rect::new(max_x0, chip_y0, max_x0 + max_w, chip_y1)
     } else {
         Rect::ZERO
     };
-    let search_rect = if effective >= CHIP_CLUSTER_W {
+    let search_rect = if effective >= CHIP_CLUSTER_W + CHIP_FADE_PX {
         Rect::new(search_x0, chip_y0, search_x0 + search_w, chip_y1)
     } else {
         Rect::ZERO
