@@ -541,9 +541,17 @@ impl Link {
         crate::frame::write_frame(&mut send, &hello)
             .await
             .map_err(|error| LinkError::Unavailable(error.to_string()))?;
-        let answer = crate::frame::read_answer(&mut recv, MAX_HANDSHAKE_BYTES)
-            .await
-            .map_err(|error| LinkError::Unavailable(error.to_string()))?;
+        // Something that took the connection and never answers (a server still starting, or one
+        // that went) is no host: given up on as a dial nothing answered, never waited on.
+        let answer = n0_future::time::timeout(
+            DIAL_DEADLINE,
+            crate::frame::read_answer(&mut recv, MAX_HANDSHAKE_BYTES),
+        )
+        .await
+        .map_err(|_| {
+            LinkError::Unavailable("the host did not answer the handshake in time".into())
+        })?
+        .map_err(|error| LinkError::Unavailable(error.to_string()))?;
         let now = tilo_clock::unix_now_ns();
         let revocations = tilo_user_identity::RevocationList::new();
         let ack: HelloAck = match answer {
