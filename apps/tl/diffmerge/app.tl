@@ -1070,6 +1070,11 @@ view library(lib: Library) {
                 ui.Button("Compare files", icon: .file_plus, role: .primary) {
                     on press: new_comparison(lib)
                 }
+                // A person with nothing open sees how a comparison reads without two files at
+                // hand: the sample stands beside the way to compare their own.
+                ui.Button("Load sample", icon: .sparkles) {
+                    on press: load_sample(lib)
+                }
                 ui.MenuButton("More", icon: .ellipsis, icon_only: true) {
                     ui.MenuItem("Load sample", icon: .sparkles) {
                         on choose: load_sample(lib)
