@@ -547,10 +547,30 @@ class Session:
         if founded:
             return "no person", founded + "\n" + daemon_tail(self.log)
         self._phase("found", started)
-        # The device answers before its person's part runs, but the build and the install are
-        # the person's own act: `tilolang build --dev` asks the daemon for the id it compiles
-        # the app as, and an answer before that part runs is the device's alone, which refuses a
-        # development build. Both come once it serves the workspace it starts.
+        if source is not None:
+            # The development build is compiled for the id this device's daemon names for it,
+            # which only that daemon answers: `tilolang build --dev` asks it, in this profile's
+            # environment.
+            source_dir, runtime_id = source
+            started = time.monotonic()
+            built = subprocess.run(
+                [str(args.bin_dir / "tilolang"), "build", str(source_dir), "--dev",
+                 "--search", str(source_dir.parent), "--out", str(tmp),
+                 "--tilo-runtime", runtime_id],
+                # From the app's own directory: the tool finds this checkout, and the packages the
+                # app reads, by it.
+                env=env, cwd=source_dir, capture_output=True, text=True, timeout=900,
+            )
+            if built.returncode != 0:
+                # The build's own words last: a log keeps its end, and the daemon's is long.
+                return "could not build", (
+                    daemon_tail(self.log) + "\n— the build's own output —\n"
+                    + built.stdout + built.stderr)
+            self._phase("build", started)
+        # The device answers its installs before its person's part runs, but an app starts in
+        # the workspace that part serves, and a development build is installed there too only
+        # while it serves it: the builds are installed once it does, which it began while the
+        # build ran.
         started = time.monotonic()
         deadline = time.monotonic() + 120
         while not daemon_serving(socket):
@@ -558,35 +578,6 @@ class Session:
                 return "no workspace", "the device serves no workspace\n" + daemon_tail(self.log)
             time.sleep(0.1)
         self._phase("serving", started)
-        if source is not None:
-            # The development build is compiled for the id this device's daemon names for it,
-            # which only that daemon answers: `tilolang build --dev` asks it, in this profile's
-            # environment. Until the person's part answers, the device answers as itself — the
-            # system's, which refuses a development build — so it is asked again while that part
-            # comes up, and no longer.
-            source_dir, runtime_id = source
-            started = time.monotonic()
-            deadline = time.monotonic() + 180
-            while True:
-                built = subprocess.run(
-                    [str(args.bin_dir / "tilolang"), "build", str(source_dir), "--dev",
-                     "--search", str(source_dir.parent), "--out", str(tmp),
-                     "--tilo-runtime", runtime_id],
-                    # From the app's own directory: the tool finds this checkout, and the packages
-                    # the app reads, by it.
-                    env=env, cwd=source_dir, capture_output=True, text=True, timeout=900,
-                )
-                refused = "a development build is installed by the person" in (
-                    built.stdout + built.stderr)
-                if built.returncode == 0 or not refused or time.monotonic() >= deadline:
-                    break
-                time.sleep(0.5)
-            if built.returncode != 0:
-                # The build's own words last: a log keeps its end, and the daemon's is long.
-                return "could not build", (
-                    daemon_tail(self.log) + "\n— the build's own output —\n"
-                    + built.stdout + built.stderr)
-            self._phase("build", started)
         # The staging holds the app and every package it reads, each compiled for the id this
         # device names it: all of them are installed, as `tilolang dev` installs them, and the
         # app is the one of its own id.
