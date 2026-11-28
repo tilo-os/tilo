@@ -65,10 +65,12 @@ view switcher() {
                     )
                 } else {
                     stack(gap: .section) {
-                        // A wall of windows: each card keeps the gap cards stand by.
+                        // A wall of windows: each card keeps the gap cards stand by. On a phone
+                        // the card's call fills its line, so the wall stands one to a line at the
+                        // panel's width and a title too long for it is elided inside the card.
                         row(gap: .sibling, align: .center, distribute: .center, wrap: true) {
                             for w in shown {
-                                window_card(w, walk_place(windows, w) - 1, compact)
+                                window_card(w, walk_place(windows, w) - 1, compact, fill: compact)
                             }
                         }
                         row(gap: .related, align: .center, distribute: .center, wrap: true) {
