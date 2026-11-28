@@ -717,3 +717,28 @@ fn a_selection_shows_and_toned_facts_stay_legible_in_every_theme() {
         }
     }
 }
+
+/// A lifted row's selection stays inside its frame by a hairline on each side, so a panel's edge
+/// and its hairline are never painted over, while the row's top and bottom still join its
+/// neighbours.
+#[test]
+fn a_lifted_row_keeps_the_edge_of_the_panel_that_holds_it() {
+    let frame = Rect::new(16.0, 8.0, 336.0, 48.0);
+    let inside = super::paint::selection_rect(frame, 1.0);
+    assert_eq!(
+        (inside.y0, inside.y1),
+        (frame.y0, frame.y1),
+        "rows join up and down"
+    );
+    assert_eq!(inside.x0, frame.x0 + 1.0, "one side keeps the panel's edge");
+    assert_eq!(inside.x1, frame.x1 - 1.0, "the other too");
+    assert!(
+        inside.x0 >= frame.x0 && inside.x1 <= frame.x1,
+        "inside the row's frame"
+    );
+
+    // A frame narrower than two hairlines is no rect at all: nothing paints outside it.
+    let squeezed = super::paint::selection_rect(Rect::new(0.0, 0.0, 1.0, 1.0), 2.0);
+    assert!(squeezed.width() >= 0.0);
+    assert!(squeezed.x0 >= 0.0 && squeezed.x1 <= 1.0);
+}

@@ -38,6 +38,14 @@ pub(super) struct TextFrame {
     pub(super) facts_cy: f64,
 }
 
+/// The rect a row's selection paints in: its frame, less `hairline` on each side. A panel's edge
+/// and the hairline it draws there stay the panel's, so a lifted row inside it never paints over
+/// them, while rows that join keep one continuous band.
+pub(super) fn selection_rect(frame: Rect, hairline: f64) -> Rect {
+    let x0 = (frame.x0 + hairline).min(frame.x1);
+    Rect::new(x0, frame.y0, (frame.x1 - hairline).max(x0), frame.y1)
+}
+
 pub(super) fn paint_badge(ctx: &mut PaintCtx<'_>, _m: &RowMetrics, column: Rect, badge: &str) {
     paint_code_badge(ctx.scene, ctx.transform, ctx.text, ctx.theme, column, badge);
 }
@@ -153,10 +161,11 @@ impl ListRowFace<'_> {
             let lifted = self.selected || self.interaction.pressed;
             let hovered = self.interaction.hovered && !self.interaction.disabled;
             let pressed = self.interaction.pressed && !self.selected;
+            let hairline = 1.0 / f64::from(tilo_ui_base::widget::device_scale());
             paint_row_selection_joined(
                 ctx.scene,
                 ctx.transform,
-                frame_row,
+                selection_rect(frame_row, hairline),
                 SelectionState::new(self.selected, hovered, pressed),
                 ground,
                 theme,
