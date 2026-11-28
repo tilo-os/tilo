@@ -718,6 +718,11 @@ pub fn dev_build_admitted(
     if personal && caller.is_system() {
         return Ok(());
     }
+    // This computer's own daemon for its account: that account reaches it alone, so a program
+    // of theirs — a build tool, `tilolang dev` — asks for a build of their own device's.
+    if personal && caller.is_own_accounts_program() {
+        return Ok(());
+    }
     Err(
         "a development build is installed by the person on this device's own daemon \
          connection, never by a key, a visitor, an agent or the system"
@@ -1555,5 +1560,17 @@ mod tests {
             super::dev_build_admitted(&Caller::local_system(), true).is_ok(),
             "this computer's own daemon answers its account as the device"
         );
+        // A program of the account asks for its own device's build on its own daemon; on the
+        // computer's daemon, or as a key's or an agent's, it asks for none.
+        let program = Caller::local_person(String::from("person")).from_program("tilo-install");
+        assert!(super::dev_build_admitted(&program, true).is_ok());
+        assert!(super::dev_build_admitted(&program, false).is_err());
+        for program in [
+            Caller::authenticated([7; 32], [8; 32]).from_program("a-key"),
+            Caller::local_agent(String::from("an-agent"), String::from("person"))
+                .from_program("an-agent"),
+        ] {
+            assert!(super::dev_build_admitted(&program, true).is_err());
+        }
     }
 }
