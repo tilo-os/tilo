@@ -696,6 +696,23 @@ def until(check, what: str, deadline: float, step: float = 0.1):
         time.sleep(step)
 
 
+def launch(session: Session, plan: Plan) -> None:
+    """Open the app, and answer the question it asks before its process starts: an installed app
+    whose manifest declares the network is held until the person answers what it may reach, and
+    the answer is a control the shell offers ("Allow"). The app's window comes after it."""
+    session.open(plan.app_id)
+    began = time.monotonic()
+    while time.monotonic() - began < 120:
+        allow = next(iter(session.targets(prefixes=["Allow"])), None)
+        if allow is not None and (allow.get("name") or "").startswith("Allow"):
+            session.click_named(allow["name"])
+            break
+        # An app that asks nothing starts as it opens.
+        if window_of(session, plan.app_id) is not None:
+            break
+        time.sleep(0.05)
+
+
 def run_situation(session: Session, plan: Plan, situation: Situation, size: str,
                   app_dir: Path, viewport: tuple[int, int]) -> dict:
     """Open the app in `session`, reach the situation and take its pictures."""
@@ -703,7 +720,7 @@ def run_situation(session: Session, plan: Plan, situation: Situation, size: str,
     status, log = 0, ""
     shots: list[dict] = []
     try:
-        session.launch(plan.app_id)
+        launch(session, plan)
         # The window's process drew before its instance answers actions: a step that arrived
         # earlier would reach a store that does not know the app's records yet.
         session.answering(plan.app_id)
