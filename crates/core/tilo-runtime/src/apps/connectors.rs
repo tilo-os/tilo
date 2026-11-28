@@ -40,10 +40,6 @@ use tilo_lock::MutexRecover as _;
 #[cfg(target_os = "linux")]
 const UP_BY: Duration = Duration::from_secs(2);
 
-/// How long after a connector ended its word of being up may still be read off its socket.
-#[cfg(target_os = "linux")]
-const UP_WORD: Duration = Duration::from_millis(100);
-
 /// How long a connector that ended has to have written its last error line.
 #[cfg(target_os = "linux")]
 const SAID_BY: Duration = Duration::from_secs(2);
@@ -367,6 +363,18 @@ impl Drop for Connectors {
 /// ended first, which a start must not count as started.
 #[cfg(target_os = "linux")]
 fn came_up(child: &mut Process, socket: &Descriptor) -> Result<(), ()> {
+    came_up_reading(child, socket, |watcher| {
+        origin_connector::heard_ready(watcher)
+    })
+}
+
+/// [`came_up`], with the word read off the socket by `read`, on a thread of its own.
+#[cfg(target_os = "linux")]
+fn came_up_reading(
+    child: &mut Process,
+    socket: &Descriptor,
+    read: impl FnOnce(&Descriptor) -> std::io::Result<Option<u8>> + Send + 'static,
+) -> Result<(), ()> {
     use std::sync::mpsc::RecvTimeoutError;
     // The word comes on the socket the connector was started with, read on a thread of its own
     // so the wait can look at the process too.
@@ -377,7 +385,7 @@ fn came_up(child: &mut Process, socket: &Descriptor) -> Result<(), ()> {
     if std::thread::Builder::new()
         .name("connector-up".into())
         .spawn(move || {
-            let _ = sender.send(origin_connector::heard_ready(&watcher));
+            let _ = sender.send(read(&watcher));
         })
         .is_err()
     {
@@ -396,17 +404,20 @@ fn came_up(child: &mut Process, socket: &Descriptor) -> Result<(), ()> {
             Ok(Ok(None) | Err(_)) | Err(RecvTimeoutError::Disconnected) => return Err(()),
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if !alive(child) {
-            // It ended, and may have said it was up just before: its word is still on the
-            // socket, and the reader answers with it before the end. Give it that moment.
-            return match receiver.recv_timeout(UP_WORD) {
+        let ended = !alive(child);
+        let hung_up = runtime_portal::process_link::hung_up(socket);
+        if ended && hung_up {
+            // It ended and let go of its socket, and may have said it was up just before: what
+            // it said stays queued on the socket, and with no one left to write, the reader
+            // takes it, or the socket's end, without waiting on anyone, however late it runs.
+            return match receiver.recv() {
                 Ok(Ok(Some(_))) => Ok(()),
                 _ => Err(()),
             };
         }
-        let_go |= runtime_portal::process_link::hung_up(socket);
+        let_go |= hung_up;
         if std::time::Instant::now() >= by {
-            return if let_go { Err(()) } else { Ok(()) };
+            return if let_go || ended { Err(()) } else { Ok(()) };
         }
     }
 }
@@ -588,6 +599,34 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(started.load(Ordering::SeqCst), 2);
+    }
+
+    /// A connector that said it was up and ended before this device's reader got to its word
+    /// came up all the same: the word stays on its socket, and the start reads it however late
+    /// the reader runs. One that ended saying nothing did not come up.
+    #[test]
+    fn a_connectors_word_counts_however_late_it_is_read_after_it_ended() {
+        let late = |watcher: &Descriptor| {
+            std::thread::sleep(Duration::from_millis(300));
+            origin_connector::heard_ready(watcher)
+        };
+        for said_up in [true, false] {
+            let (ours, theirs) = origin_connector::pair().unwrap();
+            if said_up {
+                origin_connector::say_ready(&theirs).unwrap();
+            }
+            drop(theirs);
+            let mut child = std::process::Command::new("/bin/true")
+                .spawn_locked()
+                .map(Process::here)
+                .unwrap();
+            child.wait().unwrap();
+            assert_eq!(
+                came_up_reading(&mut child, &ours, late),
+                if said_up { Ok(()) } else { Err(()) },
+                "said it was up: {said_up}"
+            );
+        }
     }
 
     /// A connector does not start where this device hands no app its actions, and a launch that
