@@ -255,6 +255,61 @@ struct MenuPanel {
     title: Option<String>,
 }
 
+/// One span a view marks on the seek bar: where it starts and ends as shares of the video, the
+/// colour it is drawn in, and what it is, which assistive technology announces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Marker {
+    pub start_permille: u16,
+    pub end_permille: u16,
+    pub colour: String,
+    pub label: String,
+}
+
+/// The spans a view's JSON names: `[{"start":0.1,"end":0.3,"colour":"#00d400","label":"Sponsor"}]`.
+/// A list that does not read marks nothing, so a bad prop never spoils the player.
+fn parse_markers(json: &str) -> Vec<Marker> {
+    #[derive(serde::Deserialize)]
+    struct Named {
+        start: f64,
+        end: f64,
+        #[serde(default)]
+        colour: String,
+        #[serde(default)]
+        label: String,
+    }
+    let permille = |share: f64| (share.clamp(0.0, 1.0) * 1000.0).round() as u16;
+    serde_json::from_str::<Vec<Named>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|named| named.end > named.start)
+        .map(|named| Marker {
+            start_permille: permille(named.start),
+            end_permille: permille(named.end),
+            colour: named.colour,
+            label: named.label,
+        })
+        .collect()
+}
+
+/// The colour a view names as `#rrggbb` (or `#rgb`); none for anything else, so a mark in a
+/// colour a view made up is left out rather than painted black.
+fn colour_of(colour: &str) -> Option<Color> {
+    let hex = colour.strip_prefix('#')?;
+    let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+    match hex.len() {
+        6 => Some(Color::from_rgb8(byte(0)?, byte(2)?, byte(4)?)),
+        3 => {
+            let nibble = |at: usize| {
+                u8::from_str_radix(hex.get(at..at + 1)?, 16)
+                    .ok()
+                    .map(|value| value * 17)
+            };
+            Some(Color::from_rgb8(nibble(0)?, nibble(1)?, nibble(2)?))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NowPlaying {
     pub track_id: String,
@@ -296,6 +351,10 @@ pub struct VideoPlayer {
     /// The words of the caption track that is on, drawn over the picture as the playhead
     /// reaches them; empty when captions are off or the track has none.
     captions: Vec<CaptionCue>,
+    /// Spans of the video a view marks in its own colour on the seek bar: a community
+    /// segment's kind, a chapter's range. They never move the playhead; they say what plays
+    /// where.
+    markers: Vec<Marker>,
     transport_enabled: bool,
     fullscreen: bool,
     fullscreen_touched: bool,
@@ -409,6 +468,7 @@ impl VideoPlayer {
             muted: false,
             rate: 1.0,
             captions: Vec::new(),
+            markers: Vec::new(),
             transport_enabled: true,
             fullscreen: false,
             fullscreen_touched: false,
@@ -864,6 +924,22 @@ impl VideoPlayer {
     }
 
     /// Show the words of `vtt`, a WebVTT document, over the picture; `None` turns captions off.
+    /// Marks the spans of the video a view names, as its JSON: each an object of `start` and
+    /// `end` (shares, `0..=1`), `colour` (`#rrggbb`) and `label`, which assistive technology
+    /// announces. An unreadable list marks nothing.
+    pub fn set_markers(&mut self, markers: Option<&str>) {
+        let parsed = markers.map(parse_markers).unwrap_or_default();
+        if parsed != self.markers {
+            self.markers = parsed;
+            self.dirty = true;
+        }
+    }
+
+    /// The spans the seek bar marks, in the order the view named them.
+    pub fn markers(&self) -> &[Marker] {
+        &self.markers
+    }
+
     pub fn set_captions(&mut self, vtt: Option<&str>) {
         let cues = vtt.map(parse_vtt).unwrap_or_default();
         if cues != self.captions {
@@ -2017,6 +2093,28 @@ impl VideoPlayer {
                 layout.ink_dim,
                 None,
                 &RoundedRect::from_rect(buffered, SCRUB_TRACK_HEIGHT * 0.5),
+            );
+        }
+        // What the view marks stands in its own colour over the track, so a sponsor read or an
+        // ignored kind is seen where it plays.
+        for marker in &self.markers {
+            let x0 = track.x0 + track.width() * f64::from(marker.start_permille) / 1000.0;
+            let x1 = track.x0 + track.width() * f64::from(marker.end_permille) / 1000.0;
+            let Some(colour) = colour_of(&marker.colour) else {
+                continue;
+            };
+            if x1 <= x0 {
+                continue;
+            }
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                colour,
+                None,
+                &RoundedRect::from_rect(
+                    Rect::new(x0, track.y0, x1, track.y1),
+                    SCRUB_TRACK_HEIGHT * 0.25,
+                ),
             );
         }
         let frac = self.playhead_fraction();

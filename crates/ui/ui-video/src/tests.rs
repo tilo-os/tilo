@@ -934,3 +934,29 @@ fn over_media_chrome_is_legible_and_dark_in_every_theme() {
         );
     }
 }
+
+/// A view marks spans of a video on the seek bar: the marks read from its JSON, in order, with
+/// where each stands as permille and the colour it is drawn in; a list that does not read marks
+/// nothing, so a bad prop never spoils the player.
+#[test]
+fn the_spans_a_view_marks_are_read_and_drawn_on_the_track() {
+    let mut vp = VideoPlayer::new();
+    vp.set_markers(Some(
+        r##"[{"start":0.1,"end":0.3,"colour":"#00d400","label":"Sponsor"},
+            {"start":0.5,"end":0.5,"colour":"#ffff00","label":"Empty"}]"##,
+    ));
+    let marks = vp.markers();
+    assert_eq!(
+        marks.len(),
+        1,
+        "a span that ends where it starts marks nothing"
+    );
+    assert_eq!((marks[0].start_permille, marks[0].end_permille), (100, 300));
+    assert_eq!(marks[0].colour, "#00d400");
+    assert_eq!(marks[0].label, "Sponsor");
+
+    vp.set_markers(None);
+    assert!(vp.markers().is_empty(), "no list marks nothing");
+    vp.set_markers(Some("not json"));
+    assert!(vp.markers().is_empty(), "an unreadable list marks nothing");
+}

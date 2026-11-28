@@ -367,6 +367,9 @@ type YouTube (origin: youtube.client, label: "YouTube", noun: "channel") {
     /// Why the client is not in step now: YouTube cannot be reached, or what it said could not
     /// be saved; empty while it is.
     trouble: Text = ""
+    /// What the app last did, in a line the person reads and may close: a link copied, a
+    /// segment skipped, a link that names nothing.
+    notice: Text = ""
     /// Whether YouTube answered the last time it was asked.
     online: Bool = true
     /// The Grayjay devices this client is paired with, waiting or approved.
@@ -564,6 +567,73 @@ fn segment_kinds() -> List<Text> {
     ["sponsor", "selfpromo", "interaction", "intro", "outro", "preview", "music_offtopic", "filler"]
 }
 
+/// What a kind of segment stands in on the seek bar: the colours SponsorBlock marks its kinds
+/// with, so a sponsor read and an intro are told apart at a glance.
+fn kind_colour(category: Text) -> Text {
+    if category == "sponsor" {
+        "#00d400"
+    } else if category == "selfpromo" {
+        "#ffff00"
+    } else if category == "interaction" {
+        "#cc00ff"
+    } else if category == "intro" {
+        "#00ffff"
+    } else if category == "outro" {
+        "#0202ed"
+    } else if category == "preview" {
+        "#008fd6"
+    } else if category == "music_offtopic" { "#ff9400" } else { "#7a00ff" }
+}
+
+/// One span the player marks on its seek bar, as its JSON wants it.
+type Mark {
+    start: Float
+    end: Float
+    colour: Text
+    label: Text
+}
+
+/// The segments of `v` whose kinds the person sees marked, as the JSON the player draws on its
+/// seek bar: one span each, in its kind's colour, where it plays.
+fn segment_marks(yt: YouTube, v: Video, who: Actor) -> Text {
+    let pref = prefs_for(yt, who)
+    if not (pref?.sponsorblock ?? true) or v.duration <= 0 {
+        return "[]"
+    }
+    let marks = yt.segments
+        .filter(s -> s.video_key == v.key and kind_mode(pref, s.category) != "disabled")
+        .map(
+            s -> Mark(
+                start: s.start.to_float() / v.duration.to_float(),
+                end: s.end.to_float() / v.duration.to_float(),
+                colour: kind_colour(s.category),
+                label: kind_name(s.category),
+            ),
+        )
+    json.encode(marks)
+}
+
+/// What a kind of marked segment is, in the settings' words: what the community marks it for.
+fn kind_blurb(category: Text) -> Text {
+    if category == "sponsor" {
+        "Paid promotion, paid referrals and direct advertisements."
+    } else if category == "selfpromo" {
+        "Unpaid self-promotion, merch and donations."
+    } else if category == "interaction" {
+        "Asking people to like and subscribe, without other content."
+    } else if category == "intro" {
+        "An interval without actual content: a pause, an animation or an intro."
+    } else if category == "outro" {
+        "Credits or the end of the video: endcards and outros."
+    } else if category == "preview" {
+        "A quick recap of earlier episodes or a preview of what comes next."
+    } else if category == "music_offtopic" {
+        "The parts of a music video without music, for listening to the music."
+    } else {
+        "Tangential scenes that only make the video longer."
+    }
+}
+
 /// What handling `mode` is called, as the settings offer it.
 fn mode_name(mode: Text) -> Text {
     if mode == "skip" { "Skip" } else if mode == "show" { "Show" } else { "Off" }
@@ -625,7 +695,10 @@ fn found_playlists(yt: YouTube) -> List<Playlist> {
 }
 
 /// Subscribes to the channel, or unsubscribes: the button says which it will do.
-action subscribe(c: Channel, subscribed: Bool = true) (icon: .bell) {
+action subscribe(c: Channel, subscribed: Bool = true) (
+    icon: .bell,
+    did: if subscribed { "subscribed to a creator" } else { "unsubscribed from a creator" },
+) {
     let yt = root YouTube
     if subscribed {
         if not yt.subscriptions.any(s -> s.key == c.key) {
@@ -650,6 +723,7 @@ action like(v: Video, liked: Bool = not v.liked) (
     label: if v.liked { "Unlike" } else { "Like" },
     icon: .thumbs_up,
     on: v.liked,
+    did: if liked { "liked a video" } else { "took back a like" },
 ) {
     v.liked = liked
 }
@@ -663,6 +737,7 @@ action watch_later(
     label: if queued(root YouTube, v.key) { "Remove from the queue" } else { "Watch later" },
     icon: .bookmark,
     on: queued(root YouTube, v.key),
+    did: if saved { "added a video to the watch queue" } else { "removed a video from the watch queue" },
 ) {
     let yt = root YouTube
     if saved {
@@ -818,6 +893,7 @@ action skip_segment(v: Video, at: Float) uses time (
     let yt = root YouTube
     if let segment = segment_at(yt, v, at, invoker) {
         if v.duration > 0 {
+            yt.notice = "Skipped {kind_name(segment.category)} ({clock(segment.start)}–{clock(segment.end)})"
             progress(v, segment.end.to_float() / v.duration.to_float())
         }
     }
@@ -829,13 +905,31 @@ action skip_marked(v: Video, at: Float) uses time (icon: .skip_forward, label: "
     let yt = root YouTube
     if let segment = segment_offered(yt, v, at, invoker) {
         if v.duration > 0 {
+            yt.notice = "Skipped {kind_name(segment.category)} ({clock(segment.start)}–{clock(segment.end)})"
             progress(v, segment.end.to_float() / v.duration.to_float())
         }
     }
 }
 
+/// Copies a video's link, and says which one it copied.
+action copy_link(v: Video) uses clipboard (icon: .link, label: "Copy link") {
+    let yt = root YouTube
+    let url = "https://youtu.be/{v.key}"
+    clipboard.copy(url)
+    yt.notice = "Link copied: {url}"
+}
+
+/// Closes the notice the app last said.
+action dismiss_notice(yt: YouTube) (icon: .x, label: "Dismiss") {
+    yt.notice = ""
+}
+
 /// Takes one video out of the person's own history.
-destructive action forget(v: Video) (icon: .trash, label: "Delete from history") {
+destructive action forget(v: Video) (
+    icon: .trash,
+    label: "Delete from history",
+    did: "deleted a video from the watch history",
+) {
     let yt = root YouTube
     let mine = invoker
     yt.history.remove_where(h -> h.key == v.key and (h.member == .some(mine) or h.member == .none))
@@ -843,11 +937,16 @@ destructive action forget(v: Video) (icon: .trash, label: "Delete from history")
 
 /// Deletes the person's own watch history, and the entries carried from before it recorded
 /// members, which this history shows them; nobody else's.
-destructive action delete_history(yt: YouTube) (icon: .trash, label: "Delete history") {
+destructive action delete_history(yt: YouTube) (
+    icon: .trash,
+    label: "Delete history",
+    did: "deleted the watch history",
+) {
     let mine = invoker
     yt.history.remove_where(h -> h.member == .some(mine) or h.member == .none)
     // An earlier history is not imported over the delete: it is theirs to keep.
     yt.history_cleared = true
+    yt.notice = "Watch history cleared for this profile"
 }
 
 /// Asks the service for where the video's bytes play from again, after the player could not show
@@ -910,6 +1009,7 @@ action refresh_comments(v: Video) (icon: .refresh, label: "Refresh comments") {
 action reply_to_comment(c: Comment, text: Text) -> Reply uses time (
     icon: .message_square,
     label: "Reply",
+    did: "replied to a comment",
 ) {
     require text != "" "Type something to reply with"
     let yt = root YouTube
@@ -920,7 +1020,11 @@ action reply_to_comment(c: Comment, text: Text) -> Reply uses time (
 
 /// Takes back a reply the person wrote. A reply the native app kept is the workspace's, and any
 /// member may take it back.
-destructive action retract_reply(r: Reply) (icon: .trash, label: "Delete reply") {
+destructive action retract_reply(r: Reply) (
+    icon: .trash,
+    label: "Delete reply",
+    did: "retracted a reply",
+) {
     require r.member == .some(invoker) or r.member == .none "Only the person who wrote a reply takes it back"
     let yt = root YouTube
     yt.replies.remove_where(x -> x.id() == r.id())
@@ -1490,7 +1594,14 @@ action open_link(yt: YouTube, link: Text) -> host.Resource {
     let query = link_after(link, "tube:search?q=")
     if query != "" { search(yt, query) }
     // A link that names nothing the client holds shows the client itself rather than a window
-    // that took nothing.
+    // that took nothing, and says what is gone.
+    if video != "" {
+        yt.notice = "That video is no longer available"
+    } else if channel != "" {
+        yt.notice = "That creator is no longer available"
+    } else if playlist != "" {
+        yt.notice = "That playlist is no longer available"
+    }
     yt
 }
 
@@ -1499,6 +1610,7 @@ action open_link(yt: YouTube, link: Text) -> host.Resource {
 action like_comment(yt: YouTube, c: Comment, liked: Bool = not yt.liked_comments.contains(c.key)) (
     icon: .heart,
     label: "Like the comment",
+    did: if liked { "liked a comment" } else { "took back a comment like" },
 ) {
     if liked { yt.liked_comments.add(c.key) } else { yt.liked_comments.remove(c.key) }
 }
@@ -1573,6 +1685,11 @@ view feed(yt: YouTube) {
                     // YouTube unreachable says so over whichever place the person stands on, in
                     // the service's own words, and the way to ask again: what the workspace
                     // keeps is still here to watch, queue and read.
+                    if yt.notice != "" {
+                        ui.Banner("YouTube", message: yt.notice, kind: .info, action: "Dismiss") {
+                            on act: dismiss_notice(yt)
+                        }
+                    }
                     if not yt.online or yt.trouble != "" {
                         std.service_banner(
                             "YouTube",
@@ -1593,6 +1710,13 @@ view feed(yt: YouTube) {
                     } else if here == "history" {
                         history_list(yt, in_column: false)
                     } else if here == "later" {
+                        if later.len() < yt.queue.len() {
+                            text(
+                                "{yt.queue.len() - later.len()} more queued videos will show once their details load.",
+                                role: .caption,
+                                secondary: true,
+                            )
+                        }
                         if later.is_empty() {
                             ui.EmptyState(
                                 "Nothing on the watch queue",
@@ -1991,6 +2115,9 @@ view video_page(v: Video) {
                         duration: v.duration.to_float(),
                         rate: speed,
                         caption_language: caption_language,
+                        markers: segment_marks(yt, v, mine),
+                        qualities: ["auto", "1080p", "720p", "480p"],
+                        playing_quality: quality_of(yt, mine),
                         live: v.live,
                         fill,
                     ) {
@@ -2140,6 +2267,9 @@ view comments_section(
                             if c.pinned {
                                 ui.Chip("Pinned", icon: .pin)
                             }
+                            if c.hearted {
+                                ui.Chip("Liked by the creator", icon: .heart)
+                            }
                             spacer()
                             if c.likes > 0 {
                                 text(count_text(c.likes), role: .caption)
@@ -2271,7 +2401,10 @@ view settings_page(yt: YouTube) {
             row(gap: .tight, align: .center, wrap: true) {
                 text("Preferred quality", role: .caption)
                 for choice in ["auto", "1080p", "720p", "480p"] {
-                    ui.Button(choice, toggled: quality == choice) {
+                    ui.Button(
+                        if choice == "auto" { "Automatic" } else { choice },
+                        toggled: quality == choice,
+                    ) {
                         on press: set_quality(yt, choice)
                     }
                 }
@@ -2287,13 +2420,16 @@ view settings_page(yt: YouTube) {
             // Each kind the community marks is handled on its own: skipped, marked with a Skip
             // button, or ignored.
             for kind in segment_kinds() {
-                row(gap: .tight, align: .center, wrap: true) {
-                    text(kind_name(kind), role: .caption, fill: 1.0)
-                    for mode in ["skip", "show", "disabled"] {
-                        ui.Button(mode_name(mode), toggled: kind_mode(prefs, kind) == mode) {
-                            on press: set_segment_mode(yt, kind, mode)
+                stack(gap: .tight) {
+                    row(gap: .tight, align: .center, wrap: true) {
+                        text(kind_name(kind), role: .label, fill: 1.0)
+                        for mode in ["skip", "show", "disabled"] {
+                            ui.Button(mode_name(mode), toggled: kind_mode(prefs, kind) == mode) {
+                                on press: set_segment_mode(yt, kind, mode)
+                            }
                         }
                     }
+                    text(kind_blurb(kind), role: .caption, secondary: true)
                 }
             }
             ui.Toggle(
@@ -2310,6 +2446,11 @@ view settings_page(yt: YouTube) {
                     on check(on): set_dearrow_thumbnails(yt, on)
                 }
             }
+            text(
+                "Segments are marked by the SponsorBlock community, in their colour on the seek bar.",
+                role: .caption,
+                secondary: true,
+            )
             text(
                 "Dislike counts come from Return YouTube Dislike, as its users voted.",
                 role: .caption,

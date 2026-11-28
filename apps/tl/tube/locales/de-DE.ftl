@@ -175,6 +175,10 @@ d-thwdswkk-filter-online = Online
 
 d-tmam46un = Abonnieren
     .doc = Abonniert den Kanal oder kündigt das Abonnement: der Knopf sagt, was er tun wird.
+    .did = { $subscribed ->
+        [true] hat einen Kanal abonniert
+       *[other] hat ein Abonnement zurückgenommen
+    }
 
 d-tmam46un-subscribed = Abonniert
 
@@ -185,6 +189,10 @@ d-hcgvcroq = Abonnieren
 
 d-weyz2uyl = Gefällt mir
     .doc = Markiert das Video mit „Gefällt mir“ oder nimmt die Markierung zurück.
+    .did = { $liked ->
+        [true] hat einem Video gefallen
+       *[other] hat „Gefällt mir“ zurückgenommen
+    }
     .w-unlike = Gefällt mir zurücknehmen
     .w-like = Gefällt mir
 
@@ -192,6 +200,10 @@ d-weyz2uyl-liked = Gefällt mir
 
 d-yw4tuoq4 = Später ansehen
     .doc = Setzt das Video auf die Warteschlange des Workspace oder nimmt es herunter. Ein neu hinzugefügtes Video steht hinter den schon wartenden, sodass die Warteschlange in der Reihenfolge abgespielt wird, in der Videos hinzugefügt wurden.
+    .did = { $saved ->
+        [true] hat ein Video zur Warteschlange hinzugefügt
+       *[other] hat ein Video aus der Warteschlange genommen
+    }
     .w-remove-from-the-queue = Von der Warteschlange entfernen
     .w-watch-later = Später ansehen
 
@@ -210,9 +222,11 @@ d-jxokfijg-at = Bei
 
 d-oqumfxkj = Aus dem Verlauf löschen
     .doc = Nimmt ein Video aus dem eigenen Verlauf.
+    .did = hat ein Video aus dem Wiedergabeverlauf gelöscht
 
 d-wzt3qvyb = Verlauf löschen
     .doc = Löscht den eigenen Verlauf, und den niemandes sonst.
+    .did = hat den Wiedergabeverlauf gelöscht
 
 d-6lgqby4s = Suchen
     .doc = Durchsucht YouTube: der Dienst antwortet mit Kanälen, Wiedergabelisten und Videos, geschrieben, wo die Suchansicht sie auflistet.
@@ -270,6 +284,8 @@ d-h6g3amy7 = Suchen~present
 
 d-mufcicuu = Feed
     .w-your-queue-and-history-are-still = Deine Warteschlange und dein Verlauf sind noch hier.
+    .w-dismiss = Schließen
+    .w-more-queued-videos-will-show-once = { $count } weitere vorgemerkte Videos erscheinen, sobald ihre Angaben geladen sind.
     .w-youtube = YouTube
     .w-search-youtube = YouTube durchsuchen
     .w-subscriptions = Abonnements
@@ -345,6 +361,10 @@ d-yh23kjna = Kanalseite
 
 d-mygihjop = Kommentar gefällt mir
     .doc = Gefällt einen Kommentar oder nimmt das Gefallen zurück: das eigene der Person, beim Arbeitsbereich behalten, da YouTube keine App als die Person handeln lässt.
+    .did = { $liked ->
+        [true] hat einem Kommentar gefallen
+       *[other] hat „Gefällt mir“ bei einem Kommentar zurückgenommen
+    }
 
 d-mygihjop-c = Kommentar
 
@@ -355,6 +375,11 @@ d-5oxdbju7 = Gefällt mir
 
 d-w7mpbzm4 = Videoseite
     .w-skip = { $kind_name } überspringen
+    .w-liked-by-the-creator = Vom Kanal geliked
+    .w-auto = Automatisch
+    .w-1080p = 1080p
+    .w-720p = 720p
+    .w-480p = 480p
     .w-like-the-comment = Kommentar gefällt mir
     .w-play = Abspielen
     .w-unsubscribe = Abonnement beenden
@@ -556,6 +581,7 @@ d-gp3basiz = Mit Herz markiert
 
 d-gzpeyx2d = Antwort löschen
     .doc = Nimmt eine Antwort zurück, die die Person geschrieben hat.
+    .did = hat eine Antwort zurückgenommen
     .w-only-the-person-who-wrote-a = Nur wer eine Antwort geschrieben hat, nimmt sie zurück
 
 d-ha6vpfhz = Antworten
@@ -580,6 +606,7 @@ d-j7wuhxg5 = Stimmen
 
 d-jw35ym2c = Antworten
     .doc = Antwortet auf einen Kommentar: der Arbeitsbereich behält die Antwort selbst, neben dem Kommentar, den sie beantwortet, da YouTube keine App als die Person schreiben lässt.
+    .did = hat auf einen Kommentar geantwortet
     .w-type-something-to-reply-with = Tippe etwas zum Antworten
 d-jw35ym2c-text = Text
 
@@ -692,6 +719,8 @@ d-qynvz25p-filter-speed = Geschwindigkeit
 d-pol5o6e3 = Einstellungen
     .w-replace-titles = Titel ersetzen
     .w-replace-pictures = Bilder ersetzen
+    .w-automatic = Automatisch
+    .w-segments-are-marked-by-the-sponsorblock = Abschnitte markiert die SponsorBlock-Community, in ihrer Farbe auf dem Suchbalken.
     .w-playback = Wiedergabe
     .w-play-the-next-video-on-its = Nächstes Video von selbst abspielen
     .w-show-comments = Kommentare zeigen
@@ -971,3 +1000,44 @@ d-ts6c2joa-at = Bei
 d-qynvz25p-filter-dearrow_titles = DeArrow-Titel
 
 d-qynvz25p-filter-dearrow_thumbnails = DeArrow-Vorschaubilder
+
+d-wd57h6sj = Hinweis
+    .doc = Was die App zuletzt getan hat, in einer Zeile, die die Person liest und schließen kann: ein kopierter Link, ein übersprungener Abschnitt, ein Link, der nichts nennt.
+
+d-yfq4vjou = Markierung
+    .doc = Ein Bereich, den der Player auf seinem Suchbalken markiert, wie sein JSON ihn will.
+    .noun = { $count ->
+        [one] Markierung
+       *[other] Markierungen
+    }
+
+d-yfq4vjou-filter-start = Anfang
+
+d-yfq4vjou-filter-end = Ende
+
+d-qfhxacs2 = Anfang
+
+d-d5gbfrel = Ende
+
+d-fobtwecd = Farbe
+
+d-46trohtv = Bezeichnung
+
+d-iual7x4i = Link kopieren
+    .doc = Kopiert den Link eines Videos und sagt, welchen es kopiert hat.
+
+d-erphjvjl = Schließen
+    .doc = Schließt den Hinweis, den die App zuletzt gegeben hat.
+
+d-on4wjrrs = Artbeschreibung
+    .w-paid-promotion-paid-referrals-and-direct = Bezahlte Werbung, bezahlte Empfehlungen und direkte Anzeigen.
+    .w-unpaid-self-promotion-merch-and-donations = Unbezahlte Eigenwerbung, Merch und Spenden.
+    .w-asking-people-to-like-and-subscribe = Bitten, zu liken und zu abonnieren, ohne anderen Inhalt.
+    .w-an-interval-without-actual-content-a = Eine Pause ohne echten Inhalt: ein Halten, eine Animation oder ein Intro.
+    .w-credits-or-the-end-of-the = Abspann oder das Ende des Videos: Endkarten und Outros.
+    .w-a-quick-recap-of-earlier-episodes = Eine kurze Zusammenfassung früherer Folgen oder ein Ausblick auf das Kommende.
+    .w-the-parts-of-a-music-video = Die Teile eines Musikvideos ohne Musik, zum Hören der Musik.
+    .w-tangential-scenes-that-only-make-the = Abschweifende Szenen, die das Video nur länger machen.
+
+d-la4er4iw = Qualität von
+    .w-auto = Automatisch

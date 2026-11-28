@@ -65,6 +65,11 @@ pub struct VideoPlayerProps {
     /// The words of the chosen track, as the WebVTT document it is: drawn over the picture as
     /// the playhead reaches each cue.
     pub captions: Option<String>,
+    /// Spans of the video the view marks on its seek bar, as JSON: each an object of `start` and
+    /// `end` (shares, `0..=1`), `colour` (`#rrggbb`) and `label`, which assistive technology
+    /// announces.
+    #[component(data)]
+    pub markers: Option<String>,
     /// Whether it begins again when it ends.
     pub repeat: bool,
     /// The audio track by its index in `audio_tracks`; absent leaves the engine's choice.
@@ -152,6 +157,8 @@ pub struct DeclaredVideo {
     /// The address the player was opened at: a view that answers with another one for the same
     /// video (what asking the service again does) opens that one.
     source: Option<String>,
+    /// The marks the view last named, so only a list that moved is applied.
+    markers_text: Option<String>,
     /// The controls the view asks for now, and the ones the engine has.
     wanted: Applied,
     applied: Applied,
@@ -221,6 +228,7 @@ impl DeclaredVideo {
             caption_tracks,
             caption_language,
             captions,
+            markers,
             repeat,
             audio_track,
             subtitle_track,
@@ -248,6 +256,7 @@ impl DeclaredVideo {
         if let Some(vtt) = captions.as_deref() {
             player.set_captions(Some(vtt));
         }
+        player.set_markers(markers.as_deref());
         if let Some(engine) = engine {
             player.set_engine(engine);
         }
@@ -322,6 +331,7 @@ impl DeclaredVideo {
             quality_labels: Vec::new(),
             caption_keys: Vec::new(),
             captions_text: captions,
+            markers_text: markers,
             progress,
             length,
             audio_tracks,
@@ -886,6 +896,7 @@ impl Described for DeclaredVideo {
             caption_tracks,
             caption_language,
             captions,
+            markers,
             repeat,
             audio_track,
             subtitle_track,
@@ -936,6 +947,10 @@ impl Described for DeclaredVideo {
         if captions.as_deref() != self.captions_text.as_deref() {
             self.player.set_captions(captions.as_deref());
             self.captions_text = captions;
+        }
+        if markers.as_deref() != self.markers_text.as_deref() {
+            self.player.set_markers(markers.as_deref());
+            self.markers_text = markers;
         }
         if let Some(duration) = duration {
             self.player.set_duration_ms(seconds_to_ms(duration));

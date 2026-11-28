@@ -22,6 +22,7 @@ mod cases {
         app: App,
         yt: ResourceRef,
         dispatch: Dispatch,
+        clipboard: Clipboard,
     }
 
     impl Watch {
@@ -38,12 +39,15 @@ mod cases {
             app.load(&rt);
             let dispatch = Dispatch::new();
             rt.set_foreign_invoker(dispatch.clone());
+            let clipboard = Clipboard::default();
+            rt.set_clipboard(clipboard.clone());
             let yt = rt.create_root("YouTube").unwrap();
             Self {
                 rt,
                 app,
                 yt,
                 dispatch,
+                clipboard,
             }
         }
 
@@ -149,6 +153,16 @@ mod cases {
                 .filter(|entry| entry.capability == capability)
                 .map(|entry| entry.payload)
                 .collect()
+        }
+
+        /// The text `field` of `at` reads.
+        fn text(&self, at: &ResourceRef, field: &str) -> String {
+            self.rt
+                .read(at, field)
+                .unwrap_or_else(|why| panic!("{field}: {why}"))
+                .as_text()
+                .unwrap_or_default()
+                .to_owned()
         }
 
         fn channel(&self, key: &str, name: &str) -> ResourceRef {
@@ -1199,5 +1213,223 @@ mod cases {
             };
         }
         0.0
+    }
+    tilo_test_env::scenario! {
+        fn the_community_marks_take_their_colours_and_what_they_skip_is_said;
+
+        phase the_seek_bar_marks_the_kinds_the_person_sees_and_not_the_ones_they_ignore;
+        {
+            let w = Watch::new();
+            w.channel("mkbhd", "MKBHD");
+            let video = w.video("v1", "A week on one charge", "mkbhd", "MKBHD");
+            w.segment("s-intro", "v1", "intro", 0, 60);
+            w.segment("s-sponsor", "v1", "sponsor", 120, 180);
+            let marks = |page: &ViewInstance| match page
+                .tree()
+                .first_of_kind("ui.VideoPlayer")
+                .and_then(|player| player.props.get("markers"))
+            {
+                Some(Value::Text(marks)) => marks.clone(),
+                other => panic!("the player's marks read {other:?}"),
+            };
+            w.call_and_approve("play", vec![Value::resource(&video)]);
+            let page = w.open("video_page", vec![Value::resource(&video)]);
+            let marked = marks(&page);
+            assert!(
+                marked.contains("#00d400"),
+                "the sponsor read in its green: {marked}"
+            );
+            assert!(
+                marked.contains("#00ffff"),
+                "the intro in its cyan: {marked}"
+            );
+            assert!(marked.contains("Sponsor"), "and named: {marked}");
+
+            w.call(
+                "set_segment_mode",
+                vec![
+                    Value::resource(&w.yt),
+                    Value::text("intro"),
+                    Value::text("disabled"),
+                ],
+            );
+            let page = w.open("video_page", vec![Value::resource(&video)]);
+            let marked = marks(&page);
+            assert!(
+                !marked.contains("#00ffff"),
+                "an ignored kind is not marked: {marked}"
+            );
+            assert!(
+                marked.contains("#00d400"),
+                "the sponsor read still is: {marked}"
+            );
+
+            w.call(
+                "set_sponsorblock",
+                vec![Value::resource(&w.yt), Value::Bool(false)],
+            );
+            let page = w.open("video_page", vec![Value::resource(&video)]);
+            assert_eq!(marks(&page), "[]", "nothing is marked while the marks are off");
+        }
+
+        phase a_skipped_segment_says_which_one_it_skipped;
+        {
+            let w = Watch::new();
+            w.channel("mkbhd", "MKBHD");
+            let video = w.video("v1", "A week on one charge", "mkbhd", "MKBHD");
+            w.segment("s-sponsor", "v1", "sponsor", 120, 180);
+            w.call_and_approve(
+                "skip_segment",
+                vec![Value::resource(&video), Value::Float(0.25)],
+            );
+            assert_eq!(
+                w.text(&w.yt, "notice"),
+                "Skipped Sponsor (2:00–3:00)",
+                "the notice names the kind and where it ran"
+            );
+            w.call("dismiss_notice", vec![Value::resource(&w.yt)]);
+            assert_eq!(w.text(&w.yt, "notice"), "", "and the person may close it");
+        }
+
+        phase a_videos_link_is_copied_and_a_dead_one_says_so;
+        {
+            let w = Watch::new();
+            w.channel("mkbhd", "MKBHD");
+            let video = w.video("v1", "A week on one charge", "mkbhd", "MKBHD");
+            w.call_and_approve("copy_link", vec![Value::resource(&video)]);
+            assert_eq!(
+                w.clipboard.text(),
+                "https://youtu.be/v1",
+                "the link is on the clipboard"
+            );
+            assert_eq!(
+                w.text(&w.yt, "notice"),
+                "Link copied: https://youtu.be/v1"
+            );
+            w.call_and_approve(
+                "open_link",
+                vec![Value::resource(&w.yt), Value::text("tube:watch?v=gone")],
+            );
+            assert_eq!(
+                w.text(&w.yt, "notice"),
+                "That video is no longer available"
+            );
+        }
+
+        phase a_comment_the_creator_liked_says_so;
+        {
+            let w = Watch::new();
+            w.channel("mkbhd", "MKBHD");
+            let video = w.video("v1", "A week on one charge", "mkbhd", "MKBHD");
+            seed_origin(
+                &w.rt,
+                "youtube.comment",
+                &w.yt,
+                &field_id(&w.app, "YouTube", "comments"),
+                &type_id(&w.app, "Comment"),
+                vec![
+                    ("key", Value::text("c1")),
+                    ("video_key", Value::text("v1")),
+                    ("author", Value::text("Nils")),
+                    ("text", Value::text("The ferry was late")),
+                    ("likes", Value::Int(3)),
+                    ("published", Value::text("2026-11-02T08:00:00Z")),
+                    ("hearted", Value::Bool(true)),
+                ],
+            );
+            let page = w.open("video_page", vec![Value::resource(&video)]);
+            let chips: Vec<String> = of_kind(page.tree(), "ui.Chip")
+                .into_iter()
+                .filter_map(|chip| match chip.props.get("label") {
+                    Some(Value::Text(label)) => Some(label.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                chips.iter().any(|chip| chip == "Liked by the creator"),
+                "a hearted comment says so: {chips:?}"
+            );
+        }
+
+        phase what_each_change_did_is_a_sentence_the_history_reads;
+        {
+            let w = Watch::new();
+            let did = |action: &str| {
+                w.app
+                    .meta()
+                    .action_named(action)
+                    .and_then(|action| action.did.clone())
+            };
+            // The change each action makes says what it did, both ways where it goes both.
+            for (action, said) in [
+                ("subscribe", "unsubscribed from a creator"),
+                ("like", "took back a like"),
+                ("watch_later", "removed a video from the watch queue"),
+                ("like_comment", "took back a comment like"),
+                ("reply_to_comment", "replied to a comment"),
+                ("retract_reply", "retracted a reply"),
+                ("forget", "deleted a video from the watch history"),
+                ("delete_history", "deleted the watch history"),
+            ] {
+                assert_eq!(did(action).as_deref(), Some(said), "{action}'s words");
+            }
+            // A change that goes both ways picks its words by the parameter.
+            for action in ["subscribe", "like", "watch_later", "like_comment"] {
+                assert!(
+                    w.app.meta().action_named(action).is_some_and(|a| a.did_by.is_some()),
+                    "{action} says what it did whichever way it went"
+                );
+            }
+        }
+
+        phase the_settings_describe_each_kind_of_marked_segment;
+        {
+            let w = Watch::new();
+            let page = w.open("settings_page", vec![Value::resource(&w.yt)]);
+            let said = Watch::texts(&page);
+            for words in [
+                "Paid promotion, paid referrals and direct advertisements.",
+                "Tangential scenes that only make the video longer.",
+                "Segments are marked by the SponsorBlock community, in their colour on the seek bar.",
+            ] {
+                assert!(
+                    said.iter().any(|said| said == words),
+                    "{words}: {said:?}"
+                );
+            }
+            let buttons: Vec<String> = of_kind(page.tree(), "ui.Button")
+                .into_iter()
+                .filter_map(|button| text_prop(button, "label").into())
+                .collect();
+            assert!(
+                buttons.iter().any(|label| label == "Automatic"),
+                "the quality row says Automatic: {buttons:?}"
+            );
+        }
+
+        phase the_queue_counts_the_videos_whose_details_are_not_here;
+        {
+            let w = Watch::new();
+            w.channel("mkbhd", "MKBHD");
+            let video = w.video("v1", "A week on one charge", "mkbhd", "MKBHD");
+            w.call("watch_later", vec![Value::resource(&video)]);
+            seed_origin(
+                &w.rt,
+                "youtube.queued",
+                &w.yt,
+                &field_id(&w.app, "YouTube", "queue"),
+                &type_id(&w.app, "QueuedVideo"),
+                vec![("key", Value::text("elsewhere"))],
+            );
+            let mut page = w.open("feed", vec![Value::resource(&w.yt)]);
+            page.set_view_state("place", Value::text("later"));
+            page.poll_patches().expect("the place draws");
+            let said = Watch::texts(&page);
+            assert!(
+                said.iter()
+                    .any(|t| t.contains("1 more queued videos will show once")),
+                "the queue counts what waits for its details: {said:?}"
+            );
+        }
     }
 }
