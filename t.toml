@@ -4333,9 +4333,10 @@ name = "rpm-snapshot-{arch}"
 # key.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443"], pinned = true }
 run = "bash tools/ci/publish/rpm-snapshot-ref.sh {arch} /target/publish/rpm-snapshot/{arch}"
-# Its name gives the architecture whose snapshot it resolves: it runs on a node of that
-# architecture, where it has always run.
-requires = ["arch={arch}"]
+# Its name gives the architecture whose snapshot it resolves; resolving it is a registry query
+# for that architecture's tag, so it runs wherever its image does. ci-fast is an x86_64 image
+# (`image-ci-fast` builds it on one), so both architectures' snapshots resolve on an x86_64 node.
+requires = ["arch=x86_64"]
 needs = ["signing-tools"]
 optional_needs = ["publish-rpms-{arch}"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
