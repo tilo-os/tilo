@@ -4035,8 +4035,7 @@ pub use component::NavShellProps;
 impl NavShell {
     /// The commands behind each column's "…" while its menu is shut: what a row did not give
     /// room is named there for a screen reader, an agent and a tool that presses it by name,
-    /// exactly as it is once the menu opens. They stand at the button they wait behind, since
-    /// they are drawn nowhere until it opens.
+    /// exactly as it is once the menu opens. They stand nowhere until it opens.
     fn more_accessibility(&self) -> Vec<tilo_ui_base::a11y::AccessNode> {
         use tilo_ui_base::a11y::{AccessNode, AccessState, Role};
         let mut nodes = Vec::new();
@@ -4060,7 +4059,6 @@ impl NavShell {
                 let mut item = AccessNode::new(Role::MenuItem)
                     .with_name(name)
                     .with_action_target(format!("{MORE_TARGET}{}:{index}", column.key()))
-                    .with_bounds(header.more.target_rect())
                     .with_position(index.saturating_add(1), count)
                     .with_state(AccessState {
                         // It is drawn nowhere until the menu opens, so it takes the keyboard

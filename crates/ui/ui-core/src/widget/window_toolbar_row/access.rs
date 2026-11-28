@@ -338,9 +338,9 @@ impl ToolbarRow {
             })
     }
 
-    /// The rows of a menu `entries` names: each where the open menu draws it, or at `anchor`
-    /// while the menu is shut. `hidden` keeps them out of a reader's way where their menu is a
-    /// control's own (a File menu), rather than what the row could not fit.
+    /// The rows of a menu `entries` names: each where the open menu draws it, and nowhere while
+    /// the menu is shut — named there for a screen reader and a press by name, no control of the
+    /// screen. `hidden` keeps a control's own menu (a File menu) out of a reader's way.
     pub(super) fn entry_nodes(
         &self,
         entries: &[MenuEntry],
@@ -362,22 +362,20 @@ impl ToolbarRow {
                             .position(|row| row.as_ref() == Some(entry))
                             .and_then(|row| self.menu.item_rect(row))
                     })
-                    .flatten()
-                    .unwrap_or(anchor);
-                Some(
-                    AccessNode::new(Role::MenuItem)
-                        .with_name(name)
-                        .with_action_target(target)
-                        .with_bounds(rect)
-                        .with_position(position.saturating_add(1), count)
-                        .with_state(AccessState {
-                            focusable: enabled && open,
-                            disabled: !enabled,
-                            checked,
-                            hidden,
-                            ..Default::default()
-                        }),
-                )
+                    .flatten();
+                let mut node = AccessNode::new(Role::MenuItem)
+                    .with_name(name)
+                    .with_action_target(target)
+                    .with_position(position.saturating_add(1), count)
+                    .with_state(AccessState {
+                        focusable: enabled && open,
+                        disabled: !enabled,
+                        checked,
+                        hidden,
+                        ..Default::default()
+                    });
+                node.bounds = rect.or(open.then_some(anchor)).map(Into::into);
+                Some(node)
             })
             .collect()
     }

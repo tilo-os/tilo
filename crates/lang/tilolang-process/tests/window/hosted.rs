@@ -51,6 +51,8 @@ mod availability;
 
 #[path = "hosted/packages.rs"]
 mod packages;
+#[path = "hosted/place_switch.rs"]
+mod place_switch;
 
 use packages::{package, package_of};
 

@@ -498,10 +498,9 @@ tilo_test_env::scenario! {
             !import.state.hidden && !import.state.disabled,
             "a shut menu's item is still reachable by name"
         );
-        assert_eq!(
-            import.bounds,
-            more.bounds,
-            "it waits at the button it stands behind"
+        assert!(
+            import.bounds.is_none(),
+            "it stands nowhere until the menu opens"
         );
         let target = import.action_target.clone().unwrap();
         let mut closed = address_book_row(false, 900.0);
