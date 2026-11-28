@@ -569,6 +569,10 @@ d-femxsmri = Druckverlauf
 
 d-x7ix7hae = Ein Dokument drucken
 
+d-wsnucdsm = Druckerdiagnose
+
+d-vqncp6um = Drucker suchen
+
 d-apnoqrhc = Scanner
 
 d-homrycev = Druckerkarte

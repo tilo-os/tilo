@@ -815,6 +815,8 @@ fn an_apps_places_are_offered_in_its_manifest() {
             ("show-queue", "Print queue"),
             ("show-history", "Print history"),
             ("show-print", "Print a document"),
+            ("show-diagnostics", "Printer diagnostics"),
+            ("show-discover", "Find printers"),
             ("show-scan", "Scanner"),
         ],
         "every place the window declares, in its order and words"

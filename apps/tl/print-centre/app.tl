@@ -807,6 +807,8 @@ view window(p: PrintCentre) {
     on show queue "Print queue": set(place, "queue").then(leave_handed(p))
     on show history "Print history": set(place, "history").then(leave_handed(p))
     on show print "Print a document": set(place, "print").then(leave_handed(p))
+    on show diagnostics "Printer diagnostics": set(place, "diagnostics").then(leave_handed(p))
+    on show discover "Find printers": set(place, "discover").then(leave_handed(p))
     on show scan "Scanner": set(place, "scan").then(leave_handed(p))
     ui.NavShell(content_kind: .page, title: "Print Centre", sidebar_title: "Print Centre") {
         sidebar: {

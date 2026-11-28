@@ -369,10 +369,14 @@ fn has(view: &ViewInstance, wanted: &str) -> bool {
     shown(view).iter().any(|text| text == wanted)
 }
 
-/// Pick `value` for the window's `state`, as the person does, and let the view run again: the
-/// window draws what the person picked at its next turn.
-fn pick(window: &mut ViewInstance, state: &str, value: Value) {
-    window.set_view_state(state, value);
+/// Open the window at its place `place` by the place's own address, as the sidebar, search, a
+/// link and an agent all do, and let the view run again: the window draws the place at its next
+/// turn.
+fn open_at(window: &mut ViewInstance, place: &str) {
+    assert!(
+        window.show_place(place).expect("the place opens"),
+        "the window declares the place {place}"
+    );
     window.poll_patches().expect("the window runs again");
 }
 
@@ -434,11 +438,11 @@ fn the_overview_shows_the_printers_their_supplies_and_what_prints() {
 fn the_queue_shows_the_active_jobs_and_the_history_the_finished_ones() {
     let app = Installed::new();
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("queue"));
+    open_at(&mut window, "queue");
     assert!(contains(&window, "Report"));
     assert!(!contains(&window, "Invoice"), "a printed job is history");
 
-    pick(&mut window, "place", Value::text("history"));
+    open_at(&mut window, "history");
     assert!(contains(&window, "Invoice"));
     assert!(contains(&window, "Lost"));
 }
@@ -447,7 +451,7 @@ fn the_queue_shows_the_active_jobs_and_the_history_the_finished_ones() {
 fn diagnostics_names_how_each_printer_stands_and_its_scanners() {
     let app = Installed::new();
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("diagnostics"));
+    open_at(&mut window, "diagnostics");
     for wanted in [
         "Accepting jobs",
         "Reachable",
@@ -471,7 +475,7 @@ fn diagnostics_names_how_each_printer_stands_and_its_scanners() {
 fn found_printers_are_offered_to_add() {
     let app = Installed::new();
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("discover"));
+    open_at(&mut window, "discover");
     assert!(has(&window, "Add"));
     assert!(contains(&window, "Studio printer"));
     let add = window
@@ -499,7 +503,7 @@ fn found_printers_are_offered_to_add() {
 fn the_print_form_offers_the_printer_and_what_it_reports() {
     let app = Installed::new();
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("print"));
+    open_at(&mut window, "print");
     assert!(contains(&window, "Choose a document"));
     assert!(contains(&window, "studio"));
 }
@@ -526,7 +530,7 @@ fn choosing_a_document_on_a_printer_asks_the_engine_for_its_options() {
     let asked = app.engine.asked.borrow().clone();
     assert!(asked.iter().any(|(op, _)| op == "options"), "{asked:?}");
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("print"));
+    open_at(&mut window, "print");
     assert!(
         contains(&window, "A4"),
         "the printer's paper: {:?}",
@@ -631,7 +635,7 @@ fn a_scan_keeps_the_page_the_scanner_answered() {
         ),
     );
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("scan"));
+    open_at(&mut window, "scan");
     assert!(contains(&window, "Page"), "{:?}", shown(&window));
 }
 
@@ -648,7 +652,7 @@ fn a_page_is_turned_read_copied_and_removed() {
         ),
     );
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("scan"));
+    open_at(&mut window, "scan");
     for wanted in ["Turn", "Read its text", "Remove", "Save this page"] {
         assert!(has(&window, wanted), "{wanted} shows: {:?}", shown(&window));
     }
@@ -759,7 +763,7 @@ fn a_scanned_page_is_cropped_to_the_part_kept_and_its_text_is_stale() {
     let page = first_page(&app);
     app.call("recognize", vec![Value::resource(&page)]);
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("scan"));
+    open_at(&mut window, "scan");
     assert!(
         contains(&window, "Hello from the page"),
         "{:?}",
@@ -781,7 +785,7 @@ fn a_scanned_page_is_cropped_to_the_part_kept_and_its_text_is_stale() {
         ],
     );
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("scan"));
+    open_at(&mut window, "scan");
     let after = pictures(window.tree())
         .first()
         .and_then(|node| node.props.get("src").cloned())
@@ -808,7 +812,7 @@ fn a_new_scanned_document_clears_the_pages_and_is_refused_while_scanning() {
     );
     app.call("new_scanned_document", vec![app.root_value()]);
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("scan"));
+    open_at(&mut window, "scan");
     assert!(!contains(&window, "Save this page"), "{:?}", shown(&window));
     // The change is the person's own: history takes it back.
     app.host
@@ -816,7 +820,7 @@ fn a_new_scanned_document_clears_the_pages_and_is_refused_while_scanning() {
         .undo_last(Some(&me()))
         .expect("the change is taken back");
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("scan"));
+    open_at(&mut window, "scan");
     assert!(contains(&window, "Save this page"), "{:?}", shown(&window));
     // A page being scanned is never thrown away.
     app.call("scan_page", vec![app.root_value()]);
@@ -826,7 +830,7 @@ fn a_new_scanned_document_clears_the_pages_and_is_refused_while_scanning() {
         "a scan in flight refuses the reset: {refused:?}"
     );
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("scan"));
+    open_at(&mut window, "scan");
     assert!(contains(&window, "Save this page"), "{:?}", shown(&window));
 }
 
@@ -896,7 +900,7 @@ fn printers_their_paper_queue_and_failures_are_kept_in_one_place() {
     // What still prints can be cancelled; what printed or failed cannot, and the failed one can
     // be tried again. Cancelling asks first: the document is taken out of the printer's queue,
     // which is not a change this workspace can take back.
-    pick(&mut window, "place", Value::text("queue"));
+    open_at(&mut window, "queue");
     let cancel = buttons(&window, "Cancel").first().map_or_else(
         || panic!("the printing job can be cancelled: {:?}", shown(&window)),
         |button| button.key.clone(),
@@ -928,7 +932,7 @@ fn printers_their_paper_queue_and_failures_are_kept_in_one_place() {
             .any(|value| matches!(value, Value::Text(text) if text == "studio-7")),
         "the printing job is the one cancelled: {asked:?}"
     );
-    pick(&mut window, "place", Value::text("history"));
+    open_at(&mut window, "history");
     assert!(
         buttons(&window, "Cancel").is_empty(),
         "nothing finished is cancelled"
@@ -988,7 +992,7 @@ fn a_long_documents_pages_are_stepped_through_in_the_form() {
         ],
     );
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("print"));
+    open_at(&mut window, "print");
     assert!(
         contains(&window, "Preparing document preview"),
         "the form says the preview is being drawn: {:?}",
@@ -1074,7 +1078,7 @@ fn a_page_range_is_checked_before_the_document_leaves_the_window() {
         ],
     );
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("print"));
+    open_at(&mut window, "print");
     let field = pages_field(&window);
     window
         .edit(&field, &Value::text("12-3"))
@@ -1105,7 +1109,7 @@ fn a_page_range_is_checked_before_the_document_leaves_the_window() {
 
     // A range the printer takes is the range it is asked for.
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("print"));
+    open_at(&mut window, "print");
     let field = pages_field(&window);
     window
         .edit(&field, &Value::text("1-3,5"))
@@ -1129,7 +1133,7 @@ fn a_page_range_is_checked_before_the_document_leaves_the_window() {
 fn a_finished_document_is_printed_again_from_the_history() {
     let app = Installed::new();
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("history"));
+    open_at(&mut window, "history");
     let again = buttons(&window, "Print again").first().map_or_else(
         || panic!("the printed document: {:?}", shown(&window)),
         |button| button.key.clone(),
@@ -1159,7 +1163,7 @@ fn a_captured_page_counts_towards_its_document() {
         ),
     );
     let mut window = app.window();
-    pick(&mut window, "place", Value::text("scan"));
+    open_at(&mut window, "scan");
     assert!(
         contains(
             &window,
