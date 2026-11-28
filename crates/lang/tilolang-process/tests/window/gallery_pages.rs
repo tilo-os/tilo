@@ -549,3 +549,32 @@ fn places_open_in_the_light_turns_dark_whole_when_the_session_says_so() {
         );
     }
 }
+
+/// The person's Reduce transparency reaches a window the session tells it to: the window frame's
+/// pill on the Places canvas stops sampling what lies below it.
+#[test]
+fn a_window_told_reduce_transparency_samples_no_backdrop() {
+    crate::support::installed("gallery");
+    let mut app = TestApp::<TlApp>::drive_at("basics", (1280, 800)).expect("the scenario stages");
+    let harness = app.harness();
+    let _ = pick(harness, "Places");
+    let mut sampled = |reduce: bool| {
+        let theme = ui::Theme::light().with_reduce_transparency(reduce);
+        let window = tilo_ui_base::WindowAppearance::default();
+        let told = ui::floating_surface::FloatingSurfaceHostMessage::appearance_with_theme(
+            &window, &theme, None,
+        );
+        harness.app_mut().test_deliver_host_message(told);
+        harness.settle_for_capture(ui::time::Duration::from_millis(600));
+        let (width, height) = harness.device_size();
+        let mut renderer = tilo_ui_base::offscreen::OffscreenRenderer::new(width, height);
+        drop(harness.render_rgba_with(&mut renderer, ui::vello::peniko::Color::WHITE));
+        renderer.backdrop_stats().substituted
+    };
+    assert_eq!(sampled(false), 1, "the pill samples the canvas below it");
+    assert_eq!(
+        sampled(true),
+        0,
+        "under Reduce transparency nothing is sampled"
+    );
+}

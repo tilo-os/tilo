@@ -1359,7 +1359,10 @@ impl App {
                     }
                     if let Some(theme) = message.configured_theme() {
                         self.floating.host_theme = Some(theme.clone());
-                        if self.accessibility.base_theme.document != theme.document {
+                        let base = &self.accessibility.base_theme;
+                        if base.document != theme.document
+                            || base.reduce_transparency != theme.reduce_transparency
+                        {
                             self.set_theme(theme);
                         }
                     }

@@ -2487,6 +2487,7 @@ mod tests {
                 your_colour: None,
                 workspace_sync: None,
                 corner_radius: None,
+                reduce_transparency: false,
             }
         };
         let theme = message(document.clone(), Some(bundle.path()))

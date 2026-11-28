@@ -315,6 +315,7 @@ struct Link {
 struct Delivered {
     window: WindowAppearance,
     theme: ThemeDocument,
+    reduce_transparency: bool,
     theme_bundle: Option<String>,
     network: Option<HostNetworkStatus>,
     sync: Option<WorkspaceSync>,
@@ -963,6 +964,7 @@ impl AppTabs {
             let unchanged = link.told.as_ref().is_some_and(|last| {
                 last.window == window
                     && last.theme == theme.document
+                    && last.reduce_transparency == theme.reduce_transparency
                     && last.theme_bundle.as_deref() == theme_bundle
                     && last.network == network
                     && last.sync == sync
@@ -995,6 +997,7 @@ impl AppTabs {
             link.told = Some(Delivered {
                 window,
                 theme: theme.document.clone(),
+                reduce_transparency: theme.reduce_transparency,
                 theme_bundle: theme_bundle.map(str::to_owned),
                 network,
                 sync,

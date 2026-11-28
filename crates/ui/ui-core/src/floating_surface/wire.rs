@@ -535,6 +535,9 @@ pub enum FloatingSurfaceHostMessage {
         /// shells.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         corner_radius: Option<f32>,
+        /// The person's Reduce transparency, which the theme document does not carry.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reduce_transparency: bool,
     },
     /// This shell draws the views windows embed of other apps' resources
     /// ([`FloatingSurfaceClientMessage::Embeds`]): sent when the app connects, so the app draws no
@@ -603,6 +606,7 @@ impl FloatingSurfaceHostMessage {
             your_colour: appearance.your_colour.map(|hue| hue.id().to_owned()),
             workspace_sync: None,
             corner_radius: appearance.corner_radius.filter(|radius| radius.is_finite()),
+            reduce_transparency: false,
         }
     }
 
@@ -618,10 +622,12 @@ impl FloatingSurfaceHostMessage {
         if let Self::Appearance {
             theme: document,
             theme_bundle: staged,
+            reduce_transparency,
             ..
         } = &mut message
         {
             *document = serde_json::to_value(&theme.document).ok();
+            *reduce_transparency = theme.reduce_transparency;
             staged.clone_from(&theme_bundle.map(str::to_owned));
         }
         message
@@ -636,6 +642,7 @@ impl FloatingSurfaceHostMessage {
         let Self::Appearance {
             theme: Some(document),
             theme_bundle,
+            reduce_transparency,
             ..
         } = self
         else {
@@ -657,6 +664,7 @@ impl FloatingSurfaceHostMessage {
         let document: tilo_ui_base::theme_document::ThemeDocument =
             serde_json::from_value(document.clone()).ok()?;
         tilo_ui_base::Theme::from_document(&document)
+            .map(|theme| theme.with_reduce_transparency(*reduce_transparency))
     }
 
     /// What an [`Self::Appearance`] message says, `None` for any other.
