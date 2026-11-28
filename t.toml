@@ -3027,6 +3027,23 @@ timeout_secs = 7200
 on = ["dispatch"]
 
 [[check]]
+# One person's two boxes lend each other a camera, a microphone, a scanner and a game controller
+# over the live link between them, each asked and answered on the lending box's shell, on real VMs
+# with real capture programs at the edges (scripts/e2e-remote/remote_use.py).
+name = "e2e-remote-use"
+# dnf installs from Fedora's mirrors, which are no fixed host list.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/e2e-remote.sh remote-use"
+needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/e2e-remote-use/**"]
+cache = false
+git = true
+timeout_secs = 7200
+on = ["dispatch"]
+
+[[check]]
 name = "vm-cohort-x86_64"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/vm-cohort.sh produce"

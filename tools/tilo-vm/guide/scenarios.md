@@ -194,6 +194,25 @@ restarts it through actions. As in `four-devices`, a capability nobody has
 built ends its step naming that capability; the server's disk is optional, and
 its steps say so when it is absent.
 
+## Two devices lending hardware: `e2e-remote-use`
+
+```sh
+t test e2e-remote-use                 # this tree's dev disk, two boxes, in a micro-VM with KVM
+t test e2e-remote-use --test hold     # and keep the boxes up for an hour after
+```
+
+One person's two devices use each other's camera, microphone, scanner and game controller over
+the live link between them (`scripts/e2e-remote/remote_use.py`, driven by
+`tools/ci/e2e-remote.sh remote-use`). Box A is made by onboarding and branched into box B with
+`tilo-vm vm branch`, so the two are certified devices of one person. B gets a camera (a
+v4l2loopback device fed GStreamer's test pattern), a microphone (a PipeWire source playing a
+tone) and a scanner (SANE's `test` backend); A gets a uinput game pad. A asks through the
+shell's devices action, B's person answers the question on B's shell, and the run reads what
+arrives: frames on A's "Tilo Remote Camera", the tone on A's virtual microphone, a PNG in A's
+Documents/Scans, presses on B's virtual pad. It also declines, ends uses by bringing another app
+to the front, and turns the Continuity switches off. A real webcam, microphone, document-feeder
+scanner and controller are left to physical hardware.
+
 ## The console channel
 
 The installer and the greeter run under `cage`, straight from greetd, before

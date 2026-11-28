@@ -11,6 +11,9 @@
 # on a home network do.
 #
 #   e2e-remote.sh           what the e2e-remote check runs
+#   e2e-remote.sh remote-use  what e2e-remote-use runs: A and B lend each other a camera, a
+#                           microphone, a scanner and a game controller over the live link
+#                           between them (scripts/e2e-remote/remote_use.py)
 #
 # `t test e2e-remote --test hold`, or a scripts/e2e-remote/HOLD in the working tree, keeps the
 # micro-VM and its guests up for an hour after the run, whatever its outcome, for `t vm ssh`
@@ -20,15 +23,20 @@
 set -euo pipefail
 
 arch=x86_64
-work=/var/tmp/e2e-remote
+case ${1:-} in
+  '') name=e2e-remote script=scripts/e2e-remote/run.py ;;
+  remote-use) name=e2e-remote-use script=scripts/e2e-remote/remote_use.py ;;
+  *) echo "unknown scenario: $1" >&2; exit 2 ;;
+esac
+work=/var/tmp/$name
 # The run writes its report and logs on the guest's own disk, and they are copied to the output
 # share once it ends: a file held open on /target's virtio-fs share can turn EBADF mid-run.
-outputs=${CARGO_TARGET_DIR:-/target}/e2e-remote
+outputs=${CARGO_TARGET_DIR:-/target}/$name
 out=$work/out
 check=/target/publish/os-dev-disk/$arch/disk
 tilo_vm=/target/tilo-vm-bin/tilo-vm
 run_user=acceptance
-phase() { echo "e2e-remote: $1 at ${SECONDS}s"; }
+phase() { echo "$name: $1 at ${SECONDS}s"; }
 
 bash tools/ci/install-packages.sh tools/ci/packages/vm-acceptance.txt tools/ci/packages/e2e-remote.txt
 command -v virsh qemu-system-x86_64 qemu-img passt ssh sudo ip >/dev/null
@@ -116,7 +124,7 @@ if [[ ${T_TEST_FILTER:-} == *hold* || -e scripts/e2e-remote/HOLD ]]; then
 fi
 status=0
 as_user env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
-  python3 scripts/e2e-remote/run.py "${args[@]}" || status=$?
+  python3 "$script" "${args[@]}" || status=$?
 cp -a "$out/." "$outputs/" || true
 # A working tree holding scripts/e2e-remote/DEBUG (never committed) passes whatever the boxes did,
 # so t keeps its outputs (the boxes' logs, shots and listings) to read.
