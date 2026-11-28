@@ -1018,6 +1018,21 @@ impl Session {
                     tilo_speaker_service::remote_audio::handle_action(fabric.as_ref(), &envelope)
                         || tilo_speaker_service::groups::handle_action(fabric.as_ref(), &envelope);
                 if !handled {
+                    // A session another of the person's devices hands this one is the continuity
+                    // the app in front already travels by: offered at the bar's chip, asked about
+                    // when nobody is at a locked device to take it.
+                    if matches!(
+                        &envelope.action,
+                        tilo_network_actor::fabric::PersonalFabricAction::ResumeMedia { .. }
+                    ) {
+                        self.shared.continuity.borrow_mut().receive_media(
+                            &self.shared,
+                            fabric,
+                            &envelope,
+                            self.compositor.locked(),
+                        );
+                        continue;
+                    }
                     tracing::debug!(
                         device = %peer.as_str(),
                         "an action the person's other device sent is none this session serves"

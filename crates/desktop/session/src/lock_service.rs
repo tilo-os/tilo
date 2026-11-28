@@ -357,6 +357,9 @@ mod tests {
         let offer = crate::hosted::MediaOffer {
             request_id: "0123456789abcdef0123456789abcdef".to_owned(),
             package_id: "so.tilo.music".to_owned(),
+            workspace: String::new(),
+            session: "so.tilo.music:mpris:0123456789abcdef".to_owned(),
+            peer: String::new(),
             title: "Tea".to_owned(),
             source_label: "Laptop".to_owned(),
             source: media::handoff::HandoffSource::RemoteStream {

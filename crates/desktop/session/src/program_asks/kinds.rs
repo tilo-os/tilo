@@ -376,6 +376,8 @@ pub(crate) fn put(
         #[cfg(target_os = "linux")]
         crate::record_offers::KIND => take_offered(details)?,
         #[cfg(target_os = "linux")]
+        crate::continuity::MEDIA_KIND => continue_media(details)?,
+        #[cfg(target_os = "linux")]
         crate::app_sheets::ADD_KIND => add_app(details)?,
         #[cfg(target_os = "linux")]
         crate::app_sheets::UNINSTALL_KIND => uninstall(details)?,
@@ -620,6 +622,26 @@ fn remote_use(details: Value) -> Kind {
     );
     facts.verb = crate::i18n::t("session-remote-ask-allow");
     facts.decline = Some(crate::i18n::t("session-remote-ask-decline"));
+    facts.by = desktop();
+    Some((facts, Reply::Confirm))
+}
+
+/// "Continue Clair de lune here?": another of the person's devices handed this one what it played,
+/// while nobody was at this device's screen to press the chip it offered.
+#[cfg(target_os = "linux")]
+fn continue_media(details: Value) -> Kind {
+    let asked: crate::continuity::ContinueQuestion = serde_json::from_value(details).ok()?;
+    let args = [
+        ("media", tilo_ui_base::i18n::ArgValue::Text(asked.title)),
+        ("app", tilo_ui_base::i18n::ArgValue::Text(asked.app)),
+        ("device", tilo_ui_base::i18n::ArgValue::Text(asked.device)),
+    ];
+    let mut facts = asking(
+        crate::i18n::t_args("session-media-ask-title", &args[..1]),
+        Some(crate::i18n::t_args("session-media-ask-body", &args)),
+    );
+    facts.verb = crate::i18n::t("session-media-ask-continue");
+    facts.decline = Some(crate::i18n::t("session-media-ask-decline"));
     facts.by = desktop();
     Some((facts, Reply::Confirm))
 }

@@ -95,6 +95,9 @@ tilo_test_env::scenario! {
         let offer = Offer {
             request_id: "0123456789abcdef0123456789abcdef".to_owned(),
             package_id: "so.tilo.music".to_owned(),
+            workspace: "w1".to_owned(),
+            session: "so.tilo.music:mpris:0123456789abcdef".to_owned(),
+            peer: "laptop".to_owned(),
             title: "Tea".to_owned(),
             source_label: "Laptop".to_owned(),
             source: tilo_media::handoff::HandoffSource::RemoteStream {

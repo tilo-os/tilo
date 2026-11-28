@@ -19,12 +19,19 @@ use std::rc::Rc;
 
 use serde_json::{Map, Value};
 use tilo_actions::{ActionAddress, Actor, ApiError, MemberId, ResourceSpec};
-use tilo_service::{Service, Started, decode, offer, reading};
+use tilo_network_actor::fabric::MediaHandoffFailure;
+use tilo_service::{Asked, Question, Service, Started, decode, offer, reading};
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_service::workspaces::person_workspace::devices::{ContinuityOffer, Devices};
 
 use crate::followed_resource::FollowedResource;
-use crate::platform::fabric::Continuity;
+use crate::hosted::MediaOffer;
+use crate::i18n::{t, t_args};
+use crate::platform::fabric::{
+    Continuity, DeviceId, MediaSourceLocator, PersonalFabricAction, PersonalFabricActionEnvelope,
+    SharedLink,
+};
+use crate::platform::notice::Notice;
 
 pub use tilo_device_surfaces::continuity::{ContinuityAction, ContinuityView};
 
@@ -38,6 +45,21 @@ const HOLD_MS: i64 = 60 * 60 * 1_000;
 /// How long after it was written an unchanged front window's offer is written again, ms: the
 /// device that keeps the app in front goes on offering it, without the record moving as it types.
 const RENEW_MS: i64 = 30 * 60 * 1_000;
+
+/// The question's kind, as the person at a locked device is asked whether to continue the session
+/// another of their devices handed this one ([`crate::program_asks`]).
+pub(crate) const MEDIA_KIND: &str = "devices.continue-media";
+
+/// What that question shows: what another device played, the app that played it, and the device.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ContinueQuestion {
+    pub(crate) title: String,
+    pub(crate) app: String,
+    pub(crate) device: String,
+}
+
+/// The prefix the reading names a handed-over session by, as the chip's verbs take or dismiss it.
+const MEDIA_PREFIX: &str = "media:";
 
 /// The offer resource's own row, as the session declares it.
 #[derive(tilo_resource::Row)]
@@ -90,6 +112,22 @@ pub(crate) struct Across {
     /// The windows other devices showed here that this device opened, by the device and the
     /// moment: each is opened once, before the record carries its answer back.
     opened: BTreeSet<(String, i64)>,
+    /// The session another of the person's devices handed this one, until they continue or leave
+    /// it: what plays there and where, which the lock card and the bar's chip both offer.
+    media: Option<Handed>,
+    /// The handed-over session the person took here, and the one they left there, for the loop.
+    taken_media: Option<MediaOffer>,
+    left_media: Option<MediaOffer>,
+}
+
+/// A session another of the person's devices handed this one: what it played, where it stopped,
+/// and the question a locked device asks about it.
+struct Handed {
+    offer: MediaOffer,
+    /// When it was handed here, ms: the newest offer is the one the chip draws.
+    shown_ms: i64,
+    /// The question this device's person is asked while the screen is locked, until they answer.
+    asking: Option<Asked>,
 }
 
 impl Across {
@@ -183,11 +221,26 @@ impl Across {
 
     /// The newest offer another of the person's devices makes that this device has neither taken
     /// nor put away, and when it stops standing: what the bar's chip draws, and `None` while there
-    /// is nothing to continue.
+    /// is nothing to continue. A session handed over is one of those offers, carrying
+    /// `now_playing`'s state; the newest of them is the one the chip shows.
     fn showing(&self, now_ms: i64) -> (ContinuityView, Option<i64>) {
-        let Some(attached) = self.attached() else {
-            return (ContinuityView::default(), None);
-        };
+        match (self.record_showing(now_ms), self.media_showing(now_ms)) {
+            (Some((record, until, shown)), Some((media, media_until, media_shown))) => {
+                if media_shown > shown {
+                    (media, Some(media_until))
+                } else {
+                    (record, Some(until))
+                }
+            }
+            (Some((record, until, _)), None) => (record, Some(until)),
+            (None, Some((media, until, _))) => (media, Some(until)),
+            (None, None) => (ContinuityView::default(), None),
+        }
+    }
+
+    /// The newest app offer in the record another device made, while the person lets apps continue.
+    fn record_showing(&self, now_ms: i64) -> Option<(ContinuityView, i64, i64)> {
+        let attached = self.attached()?;
         let local = hex::encode(attached.local);
         let record = attached.devices.get();
         let labels: BTreeMap<String, String> = record
@@ -213,10 +266,8 @@ impl Across {
                 best = Some((from, kept));
             }
         }
-        let Some((from, kept)) = best else {
-            return (ContinuityView::default(), None);
-        };
-        (
+        let (from, kept) = best?;
+        Some((
             ContinuityView {
                 offer: offer_id(from, kept.shown_ms),
                 app: kept.app_name.clone(),
@@ -225,8 +276,33 @@ impl Across {
                 resource: kept.resource.clone(),
                 view: kept.view.clone(),
             },
-            Some(kept.until_ms),
-        )
+            kept.until_ms,
+            kept.shown_ms,
+        ))
+    }
+
+    /// The session another device handed this one, while the person lets what plays continue.
+    fn media_showing(&self, now_ms: i64) -> Option<(ContinuityView, i64, i64)> {
+        let attached = self.record.as_ref()?;
+        if !attached.continuity.media_permitted() {
+            return None;
+        }
+        let handed = self.media.as_ref()?;
+        let until = handed.shown_ms.saturating_add(HOLD_MS);
+        (now_ms < until).then(|| {
+            (
+                ContinuityView {
+                    offer: format!("{MEDIA_PREFIX}{}", handed.offer.request_id),
+                    app: handed.offer.title.clone(),
+                    app_id: handed.offer.package_id.clone(),
+                    device: handed.offer.source_label.clone(),
+                    resource: String::new(),
+                    view: String::new(),
+                },
+                until,
+                handed.shown_ms,
+            )
+        })
     }
 
     /// The windows another device of the person's showed on this one that it has not opened yet,
@@ -287,6 +363,173 @@ impl Across {
             return None;
         }
         Some((from, kept.clone()))
+    }
+
+    /// Take in the session `envelope` hands this device: it becomes the offer the bar's chip and
+    /// the lock card show, and one no app here opens is refused to the sending device and said. A
+    /// hand-over only asks its person when they are not at this device: with the screen locked the
+    /// question is raised as an asked record, so a device nobody is looking at opens nothing on its
+    /// own.
+    pub(crate) fn receive_media(
+        &mut self,
+        shared: &crate::Shared,
+        fabric: &SharedLink,
+        envelope: &PersonalFabricActionEnvelope,
+        locked: bool,
+    ) {
+        let PersonalFabricAction::ResumeMedia {
+            session_id,
+            app_id,
+            workspace_id,
+            title,
+            locator,
+            position_ms,
+            resume_playing,
+            ..
+        } = &envelope.action
+        else {
+            return;
+        };
+        let peer = envelope.source.as_str().to_owned();
+        // What continues on this device follows the same switch as what leaves it.
+        if fabric.require_media().is_err() {
+            refuse(
+                fabric,
+                &peer,
+                envelope.request_id,
+                session_id,
+                MediaHandoffFailure::DestinationUnavailable,
+            );
+            return;
+        }
+        let device = label(fabric, &envelope.source);
+        // A hand-over carries a source this device opens itself: a stream, or a file a workspace of
+        // the person's holds. What the sending app keeps as its own resource is the app's to
+        // resolve here, which a source that names a playhead is not.
+        let Some(source) = openable_source(locator) else {
+            refuse(
+                fabric,
+                &peer,
+                envelope.request_id,
+                session_id,
+                MediaHandoffFailure::OpenFailed,
+            );
+            notice(shared, title, &device);
+            return;
+        };
+        let offer = MediaOffer {
+            request_id: hex::encode(envelope.request_id),
+            package_id: app_id.clone(),
+            workspace: workspace_id.clone(),
+            session: session_id.clone(),
+            peer: peer.clone(),
+            title: title.clone(),
+            source_label: device.clone(),
+            source,
+            position_ms: u64_to_f64(*position_ms),
+            playing: *resume_playing,
+        };
+        // The app that played it is what plays it here too: a hand-over no app of this device opens
+        // is refused before it is offered.
+        if !can_play(&shared.lists.latest(), &offer) {
+            refuse(
+                fabric,
+                &peer,
+                envelope.request_id,
+                session_id,
+                MediaHandoffFailure::OpenFailed,
+            );
+            notice(shared, title, &device);
+            return;
+        }
+        *shared.handoff.borrow_mut() = Some(offer.clone());
+        // Nobody is at a locked device to press the chip: its person is asked, and answers when
+        // they are back.
+        let asking = locked.then(|| {
+            shared.asker.ask(Question {
+                handle: format!("{MEDIA_KIND}:{}", offer.request_id),
+                kind: MEDIA_KIND.to_owned(),
+                app_id: None,
+                label: offer.title.clone(),
+                details: serde_json::to_value(ContinueQuestion {
+                    title: offer.title.clone(),
+                    app: offer.package_id.clone(),
+                    device: offer.source_label.clone(),
+                })
+                .unwrap_or_default(),
+            })
+        });
+        self.media = Some(Handed {
+            offer,
+            shown_ms: now_ms(),
+            asking,
+        });
+    }
+
+    /// Follow the question a locked device asked: a yes hands the session to the loop to continue
+    /// here, a no hands it over to leave there. An offer the chip already answered takes its
+    /// question with it.
+    pub(crate) fn pump_media(&mut self) {
+        let Some(handed) = self.media.as_mut() else {
+            return;
+        };
+        let Some(asked) = handed.asking.as_mut() else {
+            return;
+        };
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        let answered = match std::pin::Pin::new(asked).poll(&mut context) {
+            std::task::Poll::Ready(answer) => Some(answer.is_some()),
+            std::task::Poll::Pending => None,
+        };
+        let Some(yes) = answered else {
+            return;
+        };
+        if let Some(handed) = self.media.take() {
+            if yes {
+                self.taken_media = Some(handed.offer);
+            } else {
+                self.left_media = Some(handed.offer);
+            }
+        }
+    }
+
+    /// The person took the handed-over session `id` names here: what the loop continues.
+    fn take_media(&mut self, id: &str) -> bool {
+        if !self.names_media(id) {
+            return false;
+        }
+        if let Some(handed) = self.media.take() {
+            self.taken_media = Some(handed.offer);
+        }
+        true
+    }
+
+    /// The person left the handed-over session `id` names there: what the loop refuses.
+    fn leave_media(&mut self, id: &str) -> bool {
+        if !self.names_media(id) {
+            return false;
+        }
+        if let Some(handed) = self.media.take() {
+            self.left_media = Some(handed.offer);
+        }
+        true
+    }
+
+    /// Whether `id` names the handed-over session this device holds now.
+    fn names_media(&self, id: &str) -> bool {
+        self.media
+            .as_ref()
+            .is_some_and(|handed| id == format!("{MEDIA_PREFIX}{}", handed.offer.request_id))
+    }
+
+    /// The handed-over session the person took here, for the loop.
+    pub(crate) fn take_taken_media(&mut self) -> Option<MediaOffer> {
+        self.taken_media.take()
+    }
+
+    /// The handed-over session the person left there, for the loop.
+    pub(crate) fn take_left_media(&mut self) -> Option<MediaOffer> {
+        self.left_media.take()
     }
 }
 
@@ -382,20 +625,26 @@ impl Service for Served {
         }
         match decode::<ContinuityAction>(&self.resources(), resource, action, arguments)? {
             ContinuityAction::Take { offer } => {
-                let (from, kept) = self.answering(&offer)?;
-                self.answer(&from, kept.shown_ms, true)?;
-                self.across.borrow_mut().asked.push(Front {
-                    app_id: kept.app_id,
-                    app_name: kept.app_name,
-                    resource: kept.resource,
-                    view: kept.view,
-                });
+                // A session another device handed this one is continued by the loop, as the app
+                // offers in the record are opened by it; the chip goes at once either way.
+                if !self.across.borrow_mut().take_media(&offer) {
+                    let (from, kept) = self.answering(&offer)?;
+                    self.answer(&from, kept.shown_ms, true)?;
+                    self.across.borrow_mut().asked.push(Front {
+                        app_id: kept.app_id,
+                        app_name: kept.app_name,
+                        resource: kept.resource,
+                        view: kept.view,
+                    });
+                }
                 self.answered = Some(offer);
                 self.read = None;
             }
             ContinuityAction::Dismiss { offer } => {
-                let (from, kept) = self.answering(&offer)?;
-                self.answer(&from, kept.shown_ms, false)?;
+                if !self.across.borrow_mut().leave_media(&offer) {
+                    let (from, kept) = self.answering(&offer)?;
+                    self.answer(&from, kept.shown_ms, false)?;
+                }
                 self.answered = Some(offer);
                 self.read = None;
             }
@@ -502,6 +751,22 @@ impl crate::Shared {
     /// A window another device showed here opens without asking, and the record hears whether it
     /// opened, and why not.
     pub(crate) fn carry_out_continuity(&self) {
+        // A question a locked screen asked about a session another device handed here, and what the
+        // person answered at the chip: continued here, or left there.
+        let (continued, left) = {
+            let mut across = self.continuity.borrow_mut();
+            across.pump_media();
+            (across.take_taken_media(), across.take_left_media())
+        };
+        if let Some(offer) = continued
+            && let Err(error) = self.continue_media(&offer)
+        {
+            let words = media_failed(&offer, &error);
+            self.refuse_media(&offer, MediaHandoffFailure::OpenFailed, Some(words));
+        }
+        if let Some(offer) = left {
+            self.refuse_media(&offer, MediaHandoffFailure::Cancelled, None);
+        }
         let takes = self.continuity.borrow_mut().take_asked();
         let shown = self.continuity.borrow_mut().shown_here(now_ms());
         let shown = shown.into_iter().map(|offer| {
@@ -618,4 +883,250 @@ impl crate::Shared {
             ],
         )
     }
+
+    /// Continue `offer`, the session another of the person's devices handed this one: open the app
+    /// that played it on the source it played, ask the audio service to drive its player to the
+    /// playhead, and tell the sending device it continued.
+    fn continue_media(&self, offer: &MediaOffer) -> Result<(), String> {
+        let open = match &offer.source {
+            media::handoff::HandoffSource::RemoteStream { url } => {
+                tilo_app_launch::Open::Uri(url.clone())
+            }
+            media::handoff::HandoffSource::LocalFile { path } => {
+                tilo_app_launch::Open::File(path.clone())
+            }
+            // A workspace path is a file of the workspace on this device.
+            media::handoff::HandoffSource::Workspace { path } => {
+                tilo_app_launch::Open::File(media::Source::workspace_root().join(path))
+            }
+            media::handoff::HandoffSource::AppResource { .. } => {
+                return Err(t("session-media-gone"));
+            }
+        };
+        let mut arguments = Map::new();
+        arguments.insert("request".into(), offer.request_id.clone().into());
+        arguments.insert("app".into(), offer.package_id.clone().into());
+        arguments.insert("position_ms".into(), u64_of(offer.position_ms).into());
+        arguments.insert("playing".into(), offer.playing.into());
+        match &offer.source {
+            media::handoff::HandoffSource::RemoteStream { url } => {
+                arguments.insert("url".into(), url.clone().into());
+            }
+            media::handoff::HandoffSource::LocalFile { path } => {
+                arguments.insert("path".into(), path.to_string_lossy().into_owned().into());
+            }
+            media::handoff::HandoffSource::Workspace { path } => {
+                arguments.insert(
+                    "path".into(),
+                    media::Source::workspace_root()
+                        .join(path)
+                        .to_string_lossy()
+                        .into_owned()
+                        .into(),
+                );
+            }
+            media::handoff::HandoffSource::AppResource { .. } => {
+                return Err(t("session-media-gone"));
+            }
+        }
+        // The app starts on the source first, so the player the audio service drives is there; a
+        // device that holds no way to start apps still resumes an app that is already running.
+        if let Some(apps) = &self.launch {
+            let launch = tilo_app_launch::Launch::Package {
+                app: offer.package_id.clone(),
+                open: Some(open),
+            };
+            if let Err(error) = apps.start(&launch, &apps.workspace_named(&offer.workspace)) {
+                tracing::warn!(%error, app = %offer.package_id, "the app a hand-over named did not start");
+            }
+        }
+        match self
+            .services
+            .borrow_mut()
+            .invoke(crate::MEDIA, "resume", &arguments)
+        {
+            Some(Ok(_)) => {}
+            Some(Err(error)) => return Err(format!("{error}")),
+            None => return Err(t("session-media-no-player")),
+        }
+        *self.handoff.borrow_mut() = None;
+        if let Some(fabric) = &self.fabric
+            && let Ok(peer) = DeviceId::new(offer.peer.clone())
+        {
+            let _ = tilo_failure::ignored!(
+                "the sending device's own reading is what its press answers; a session continued here plays whether or not it heard",
+                fabric.try_send_personal_fabric_action(
+                    &peer,
+                    PersonalFabricAction::MediaAccepted {
+                        request_id: request_of(offer),
+                        session_id: offer.session.clone(),
+                    },
+                )
+            );
+        }
+        Ok(())
+    }
+
+    /// Refuse `offer` to the sending device, saying `words` when the person should know why.
+    fn refuse_media(
+        &self,
+        offer: &MediaOffer,
+        failure: MediaHandoffFailure,
+        words: Option<(String, String)>,
+    ) {
+        *self.handoff.borrow_mut() = None;
+        if let Some(fabric) = &self.fabric {
+            refuse(
+                fabric,
+                &offer.peer,
+                request_of(offer),
+                &offer.session,
+                failure,
+            );
+        }
+        if let Some((title, body)) = words {
+            tell(self, title, body);
+        }
+    }
+}
+
+/// What the person is told when no app here opens what another device played.
+fn notice(shared: &crate::Shared, media: &str, device: &str) {
+    tell(
+        shared,
+        t("session-media-no-app-title"),
+        t_args(
+            "session-media-no-app-body",
+            &[
+                ("media", media.to_owned().into()),
+                ("device", device.to_owned().into()),
+            ],
+        ),
+    );
+}
+
+/// What the person is told when a hand-over could not continue here.
+fn media_failed(offer: &MediaOffer, error: &str) -> (String, String) {
+    (
+        t_args(
+            "session-media-failed-title",
+            &[("media", offer.title.clone().into())],
+        ),
+        t_args(
+            "session-media-failed-body",
+            &[
+                ("app", offer.package_id.clone().into()),
+                ("error", error.to_owned().into()),
+            ],
+        ),
+    )
+}
+
+/// Tell the person something their devices did, from the Devices section's own name.
+fn tell(shared: &crate::Shared, title: String, body: String) {
+    shared
+        .notifications
+        .borrow()
+        .tell(&Notice::new(t("session-devices"), 1, title, body));
+}
+
+/// Whether `app` opens a source of this kind as its own: a link of its scheme, or a file of its
+/// extension, which the device's lists say it declared.
+fn can_play(lists: &crate::lists::AppLists, offer: &MediaOffer) -> bool {
+    let kind = match &offer.source {
+        media::handoff::HandoffSource::RemoteStream { url } => {
+            let Some((scheme, _)) = url.split_once(':') else {
+                return false;
+            };
+            desktop_policy::ResourceKind::scheme(scheme).ok()
+        }
+        media::handoff::HandoffSource::LocalFile { path }
+        | media::handoff::HandoffSource::Workspace { path } => path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .and_then(|extension| desktop_policy::ResourceKind::extension(extension).ok()),
+        media::handoff::HandoffSource::AppResource { .. } => None,
+    };
+    let Some(kind) = kind else {
+        return false;
+    };
+    lists.candidates.iter().any(|candidate| {
+        candidate.package_id == offer.package_id && candidate.resources.contains(&kind)
+    })
+}
+
+/// The source `locator` names here, when this device opens it as it is.
+fn openable_source(locator: &MediaSourceLocator) -> Option<media::handoff::HandoffSource> {
+    match locator {
+        MediaSourceLocator::RemoteStream { url } => {
+            Some(media::handoff::HandoffSource::RemoteStream { url: url.clone() })
+        }
+        MediaSourceLocator::Workspace { path } => Some(media::handoff::HandoffSource::Workspace {
+            path: std::path::PathBuf::from(path.as_str()),
+        }),
+        MediaSourceLocator::RetiredPersonalTransfer { .. }
+        | MediaSourceLocator::AppResource { .. } => None,
+    }
+}
+
+/// What the person calls `device`, as the Devices section lists it.
+fn label(fabric: &SharedLink, device: &DeviceId) -> String {
+    fabric.known().devices().get(device).map_or_else(
+        || device.as_str().to_owned(),
+        |known| known.about.label.clone(),
+    )
+}
+
+/// The 16 bytes `offer` names its hand-over by: what this session put there when it offered it.
+fn request_of(offer: &MediaOffer) -> [u8; 16] {
+    let bytes = tilo_failure::ignored!(
+        "the request id is 32 hex digits this session wrote",
+        hex::decode(&offer.request_id).ok()
+    );
+    bytes
+        .and_then(|bytes| <[u8; 16]>::try_from(bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Refuse `request` to `peer`: why the sending device's press did nothing.
+fn refuse(
+    fabric: &SharedLink,
+    peer: &str,
+    request: [u8; 16],
+    session_id: &str,
+    failure: MediaHandoffFailure,
+) {
+    let Ok(peer) = DeviceId::new(peer.to_owned()) else {
+        return;
+    };
+    let _ = tilo_failure::ignored!(
+        "the sending device's own reading is what its press answers",
+        fabric.try_send_personal_fabric_action(
+            &peer,
+            PersonalFabricAction::MediaRejected {
+                request_id: request,
+                session_id: session_id.to_owned(),
+                failure,
+            },
+        )
+    );
+}
+
+/// `value` as the offer holds a playhead.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a playhead in milliseconds needs no more than f64's 52-bit mantissa"
+)]
+fn u64_to_f64(value: u64) -> f64 {
+    value as f64
+}
+
+/// `value`, an offer's playhead, as whole milliseconds the audio service resumes at.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a playhead the audio service handed over is never negative nor past u64"
+)]
+fn u64_of(value: f64) -> u64 {
+    value.max(0.0) as u64
 }

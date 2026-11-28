@@ -173,6 +173,15 @@ pub struct Offer {
     pub request_id: String,
     /// The app that plays it, by package id.
     pub package_id: String,
+    /// The workspace the app plays it in, by its key: where continuing it here opens the app.
+    #[serde(default)]
+    pub workspace: String,
+    /// The session the sending device knows it by: the id this device accepts it with.
+    #[serde(default)]
+    pub session: String,
+    /// The sending device's key, in hex: what continuing or refusing it here answers.
+    #[serde(default)]
+    pub peer: String,
     pub title: String,
     /// The device it comes from, as the person knows it.
     pub source_label: String,

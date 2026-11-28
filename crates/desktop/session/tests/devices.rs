@@ -83,19 +83,29 @@ impl AppActions for Host {
 }
 
 /// The player the session hosts: what plays here, published as the audio service publishes it, and
-/// whether that reading moved since the session last read it.
+/// whether that reading moved since the session last read it. What the session asks of it — a
+/// session another device handed here, continued — is kept.
 struct Player {
     playing: Rc<RefCell<Option<serde_json::Value>>>,
     moved: Rc<Cell<bool>>,
+    invoked: Rc<RefCell<Vec<(String, Arguments)>>>,
 }
 
 impl tilo_session::Service for Player {
     fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
-        vec![tilo_actions::ResourceSpec::new(
-            tilo_session::MEDIA,
-            "media",
-            "Player",
-        )]
+        vec![
+            tilo_actions::ResourceSpec::new(tilo_session::MEDIA, "media", "Player").with_action(
+                tilo_actions::ActionSpec::immediate_encoded(
+                    "resume",
+                    "Resume",
+                    tilo_actions::ExecutionLocus::ClientLocal,
+                    tilo_actions::EncodedAction {
+                        type_id: "media.resume".into(),
+                        payload: Vec::new(),
+                    },
+                ),
+            ),
+        ]
     }
 
     fn read(&self, resource: &str) -> Option<serde_json::Value> {
@@ -109,8 +119,14 @@ impl tilo_session::Service for Player {
         &mut self,
         resource: &str,
         action: &str,
-        _arguments: &Arguments,
+        arguments: &Arguments,
     ) -> Result<tilo_service::Started, ApiError> {
+        if resource == tilo_session::MEDIA && action == "resume" {
+            self.invoked
+                .borrow_mut()
+                .push((action.to_owned(), arguments.clone()));
+            return Ok(tilo_service::Started::Accepted);
+        }
         Err(ApiError::Unknown(tilo_actions::ActionAddress::new(
             resource, action,
         )))
@@ -134,6 +150,10 @@ struct Harness {
     playing: Rc<RefCell<Option<serde_json::Value>>>,
     /// Whether that moved since the session read it.
     moved: Rc<Cell<bool>>,
+    /// What the session asked the player: a session another device handed here, continued.
+    invoked: Rc<RefCell<Vec<(String, Arguments)>>>,
+    /// The questions the session asks this device's person, as it asks one at a locked screen.
+    questions: tilo_service::AskReceiver,
 }
 
 /// Keep `device` in the person's record, saying it shows when `display`.
@@ -175,16 +195,18 @@ fn keep_silent(daemon: &TestDaemon, device: [u8; 32], label: &str, display: bool
 /// A session on a daemon holding the person's own workspace, with this computer and `devices` in
 /// their record: each a name, a label, whether it is online and whether it shows.
 fn session(devices: &[(&str, &str, bool, bool)], host: Rc<Host>) -> Harness {
-    session_with(devices, host, true, &[])
+    session_with(devices, host, true, &[], true)
 }
 
 /// [`session`], with media continuity on or off as the person set it on this device, and the
-/// devices its daemon hears on this machine's network.
+/// devices its daemon hears on this machine's network; `music` lists an app here that opens
+/// streams, as one installed on this device does.
 fn session_with(
     devices: &[(&str, &str, bool, bool)],
     host: Rc<Host>,
     media: bool,
     nearby: &[&str],
+    music: bool,
 ) -> Harness {
     let mut home = tilo_test_env::TestHome::new().expect("a home");
     // The settings this session reads: its own home's, installed before a test turns anything off,
@@ -220,6 +242,31 @@ fn session_with(
     let person = daemon.certificate().user_public_key;
     let playing: Rc<RefCell<Option<serde_json::Value>>> = Rc::default();
     let moved: Rc<Cell<bool>> = Rc::default();
+    let invoked: Rc<RefCell<Vec<(String, Arguments)>>> = Rc::default();
+    let (asker, questions) = tilo_service::asks::channel();
+    let mut lists = AppLists {
+        applications: vec![AppEntry {
+            id: "so.tilo.settings".into(),
+            title: "Settings".into(),
+            category: None,
+        }],
+        ..AppLists::default()
+    };
+    if music {
+        lists.applications.push(AppEntry {
+            id: "so.tilo.music".into(),
+            title: "Music".into(),
+            category: None,
+        });
+        lists.candidates.push(desktop_policy::AppCandidate::package(
+            "so.tilo.music".into(),
+            "Music".into(),
+            &[],
+            &[],
+            &["https".to_owned()],
+            false,
+        ));
+    }
     let session = crate::common::headless_on(
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
         Options {
@@ -227,16 +274,11 @@ fn session_with(
             services: vec![Box::new(Player {
                 playing: Rc::clone(&playing),
                 moved: Rc::clone(&moved),
+                invoked: Rc::clone(&invoked),
             })],
-            lists: Lists::fixed(AppLists {
-                applications: vec![AppEntry {
-                    id: "so.tilo.settings".into(),
-                    title: "Settings".into(),
-                    category: None,
-                }],
-                ..AppLists::default()
-            }),
+            lists: Lists::fixed(lists),
             apps: Some(host),
+            asks: Some((asker, questions.clone())),
             person: hex::encode(person),
             state: Some(home.state().to_path_buf()),
             shell_link: Some(daemon.shell_link()),
@@ -252,6 +294,8 @@ fn session_with(
         local,
         playing,
         moved,
+        invoked,
+        questions,
     };
     // The send a press makes goes over the link the session asks its daemon for as it starts.
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -425,6 +469,7 @@ fn a_device_on_the_local_network_is_listed_as_nearby() {
         Rc::new(Host::default()),
         true,
         &["laptop"],
+        true,
     );
     // The reading the session follows moves when the daemon says so again.
     harness.daemon.set_nearby([owner_id("laptop")]);
@@ -732,6 +777,7 @@ fn pressing_a_device_with_nothing_playing_opens_its_settings() {
         Rc::clone(&host),
         false,
         &[],
+        true,
     );
     harness.playing();
     for _ in 0..4 {
@@ -1225,4 +1271,248 @@ fn a_revocation_that_reaches_no_daemon_fails_and_says_so() {
         !reading.refused.is_empty(),
         "what went wrong is the daemon's own words"
     );
+}
+
+/// What the laptop hands over: the stream it plays, at the point it stood, addressed to this
+/// device.
+fn handed_over(harness: &Harness) -> PersonalFabricActionEnvelope {
+    PersonalFabricActionEnvelope {
+        request_id: [0x33; 16],
+        source: laptop(),
+        target: DeviceId::new(hex::encode(harness.local)).expect("a device id"),
+        issued_unix_ms: ui::time::unix_now_ms(),
+        action: PersonalFabricAction::ResumeMedia {
+            session_id: "so.tilo.music:mpris:0123456789abcdef".into(),
+            app_id: "so.tilo.music".into(),
+            workspace_id: "w-1".into(),
+            title: "Clair de lune".into(),
+            locator: MediaSourceLocator::RemoteStream {
+                url: "https://media.example/clair.flac".into(),
+            },
+            position_ms: 72_000,
+            resume_playing: true,
+            has_video: false,
+        },
+    }
+}
+
+/// The chip the bar draws for a session another device hands this one, while one is offered.
+fn offered(harness: &Harness) -> Option<serde_json::Value> {
+    let reading = harness.session.read(tilo_session::continuity::RESOURCE)?;
+    (!reading["offer"].as_str().unwrap_or_default().is_empty()).then_some(reading)
+}
+
+/// The offer the person answers at the chip: its id, as the reading names it.
+fn offer_id(harness: &Harness) -> String {
+    offered(harness)
+        .and_then(|reading| reading["offer"].as_str().map(str::to_owned))
+        .expect("the chip names the session another device hands here")
+}
+
+/// Take or put away the offer the chip names, as the bar does: the continuity resource's own verb.
+fn answer_chip(harness: &mut Harness, verb: &str) {
+    let offer = offer_id(harness);
+    harness
+        .session
+        .invoke(
+            tilo_session::continuity::RESOURCE,
+            verb,
+            &serde_json::from_value(serde_json::json!({ "offer": offer })).expect("arguments"),
+        )
+        .expect("the chip's answer is taken");
+    for _ in 0..4 {
+        harness.step();
+    }
+}
+
+/// What the person is told now, as `session:notifications` lists it.
+fn notices(harness: &Harness) -> Vec<serde_json::Value> {
+    harness
+        .session
+        .read("session:notifications")
+        .and_then(|centre| centre["notices"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// A session another of the person's devices hands this one is the same continuity the app in
+/// front travels by: the bar's chip offers it beside that app's, and taking it plays it here at
+/// the point it stopped, on the app stream and at the playhead. The sending device is told.
+#[test]
+fn a_hand_over_continues_here_at_the_point_it_stopped() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut harness = session(
+        &[("laptop", "Laptop", true, true)],
+        Rc::new(Host::default()),
+    );
+    harness.hearing(&handed_over(&harness));
+
+    until(&mut harness, |harness| offered(harness).is_some());
+    let chip = offered(&harness).expect("the chip");
+    assert_eq!(chip["app"], "Clair de lune");
+    assert_eq!(chip["app_id"], "so.tilo.music");
+    assert_eq!(chip["device"], "Laptop");
+    assert!(
+        harness.questions.pending().is_empty(),
+        "the person is at this device: the chip is their answer, not a question"
+    );
+
+    answer_chip(&mut harness, "take");
+    let asked = harness.invoked.borrow().clone();
+    let (action, arguments) = asked.first().expect("the player was asked to resume");
+    assert_eq!(action, "resume");
+    assert_eq!(arguments["app"], "so.tilo.music");
+    assert_eq!(arguments["url"], "https://media.example/clair.flac");
+    assert_eq!(arguments["position_ms"], 72_000, "it plays on from 1:12");
+    assert_eq!(arguments["playing"], true);
+    assert_eq!(
+        arguments["request"], "33333333333333333333333333333333",
+        "the hand-over's own request names it"
+    );
+
+    let sent = harness.sent();
+    assert_eq!(sent.len(), 1, "one answer: {sent:?}");
+    let (target, answered) = sent.first().expect("the answer");
+    assert_eq!(target, &laptop());
+    assert_eq!(
+        answered,
+        &PersonalFabricAction::MediaAccepted {
+            request_id: [0x33; 16],
+            session_id: "so.tilo.music:mpris:0123456789abcdef".into(),
+        }
+    );
+    until(&mut harness, |harness| offered(harness).is_none());
+}
+
+/// Leaving the hand-over there is the person's no at the same chip: nothing opens here, and the
+/// sending device is told why its press did nothing.
+#[test]
+fn a_hand_over_the_person_leaves_there_is_refused() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut harness = session(
+        &[("laptop", "Laptop", true, true)],
+        Rc::new(Host::default()),
+    );
+    harness.hearing(&handed_over(&harness));
+    until(&mut harness, |harness| offered(harness).is_some());
+
+    answer_chip(&mut harness, "dismiss");
+    assert!(
+        harness.invoked.borrow().is_empty(),
+        "nothing plays here on a no"
+    );
+    let sent = harness.sent();
+    assert_eq!(sent.len(), 1, "one answer: {sent:?}");
+    assert_eq!(
+        sent.first().expect("the answer").1,
+        PersonalFabricAction::MediaRejected {
+            request_id: [0x33; 16],
+            session_id: "so.tilo.music:mpris:0123456789abcdef".into(),
+            failure: tilo_network_actor::fabric::MediaHandoffFailure::Cancelled,
+        }
+    );
+    until(&mut harness, |harness| offered(harness).is_none());
+}
+
+/// A hand-over no app here can play is refused before it is offered, and the person is told why
+/// the sender's press did nothing.
+#[test]
+fn a_hand_over_no_app_can_play_is_refused_and_said() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut harness = session_with(
+        &[("laptop", "Laptop", true, true)],
+        Rc::new(Host::default()),
+        true,
+        &[],
+        false,
+    );
+    harness.hearing(&handed_over(&harness));
+
+    let sent = harness.sent();
+    assert_eq!(sent.len(), 1, "one answer: {sent:?}");
+    assert_eq!(
+        sent.first().expect("the answer").1,
+        PersonalFabricAction::MediaRejected {
+            request_id: [0x33; 16],
+            session_id: "so.tilo.music:mpris:0123456789abcdef".into(),
+            failure: tilo_network_actor::fabric::MediaHandoffFailure::OpenFailed,
+        }
+    );
+    assert!(offered(&harness).is_none(), "it is never offered here");
+    assert!(
+        harness.invoked.borrow().is_empty(),
+        "and no player is asked to play it"
+    );
+    until(&mut harness, |harness| {
+        notices(harness)
+            .iter()
+            .any(|notice| notice["title"] == "No app here can play it")
+    });
+    let notice = notices(&harness)
+        .into_iter()
+        .find(|notice| notice["title"] == "No app here can play it")
+        .expect("the notice");
+    assert_eq!(
+        notice["body"],
+        "Clair de lune from Laptop needs an app this device does not have."
+    );
+    assert_eq!(notice["from"], "Devices", "the Devices section says it");
+}
+
+/// Nobody is at a locked screen to press the chip: the same hand-over is a question there, and
+/// its yes continues it here at the playhead, as taking the chip does.
+#[test]
+fn a_hand_over_at_a_locked_screen_is_asked_and_continues_on_yes() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut harness = session(
+        &[("laptop", "Laptop", true, true)],
+        Rc::new(Host::default()),
+    );
+    harness
+        .session
+        .invoke(tilo_session::SESSION_RESOURCE, "lock", &Arguments::new())
+        .expect("the session locks");
+    until(&mut harness, |harness| {
+        harness.session.compositor().locked()
+    });
+
+    harness.hearing(&handed_over(&harness));
+    until(&mut harness, |harness| {
+        harness
+            .questions
+            .pending()
+            .iter()
+            .any(|question| question.kind == "devices.continue-media")
+    });
+    assert!(
+        harness.invoked.borrow().is_empty(),
+        "nothing opens at a locked screen before its person answers"
+    );
+    let question = harness
+        .questions
+        .pending()
+        .into_iter()
+        .find(|question| question.kind == "devices.continue-media")
+        .expect("the question");
+    assert_eq!(question.label, "Clair de lune");
+    assert!(
+        harness
+            .questions
+            .answer(&question.handle, tilo_service::Answer::default()),
+        "the person says yes"
+    );
+
+    until(&mut harness, |harness| !harness.invoked.borrow().is_empty());
+    let asked = harness.invoked.borrow().clone();
+    let (action, arguments) = asked.first().expect("the player was asked to resume");
+    assert_eq!(action, "resume");
+    assert_eq!(arguments["position_ms"], 72_000);
+    let sent = harness.sent();
+    assert_eq!(
+        sent.first().expect("the answer").1,
+        PersonalFabricAction::MediaAccepted {
+            request_id: [0x33; 16],
+            session_id: "so.tilo.music:mpris:0123456789abcdef".into(),
+        }
+    );
+    until(&mut harness, |harness| offered(harness).is_none());
 }
