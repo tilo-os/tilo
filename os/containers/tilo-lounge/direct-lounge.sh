@@ -133,7 +133,14 @@ answer = json.loads(answer)
 result = answer.get("result", {})
 structured = result.get("structuredContent") or {}
 if not structured:
-    structured = json.loads(result["content"][0]["text"])
+    content = result.get("content")
+    if not content or not isinstance(content, list) or "text" not in content[0]:
+        print(
+            f"devices#info answered neither structuredContent nor content text: {json.dumps(answer)}",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    structured = json.loads(content[0]["text"])
 people = (structured.get("result") or {}).get("people")
 if people is None:
     print(f"devices#info answered no people: {json.dumps(answer)}", file=sys.stderr)
