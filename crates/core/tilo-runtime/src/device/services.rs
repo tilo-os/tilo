@@ -4216,6 +4216,10 @@ struct PublishedHere {
 
 /// The resources this device publishes: each served by the provider that keeps it, through one
 /// table, and the seat's own services beside them.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one entry per resource this device publishes"
+)]
 fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
     // This device's server settings: the one copy its daemon keeps, read and changed by the apps
     // attached to it here and by a desktop session's apps over the shell link.
