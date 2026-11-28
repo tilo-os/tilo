@@ -67,8 +67,8 @@ pub struct NotHere {
 }
 
 /// How long the first attempt again waits after a workspace the list shows here was not taken
-/// in; each next waits twice as long, up to [`LAST_RETRY`].
-const FIRST_RETRY: Duration = Duration::from_secs(2);
+/// in: about one dial's time, each next doubling it, up to [`LAST_RETRY`].
+const FIRST_RETRY: Duration = Duration::from_millis(250);
 /// The longest a workspace not taken in waits for the next attempt.
 const LAST_RETRY: Duration = Duration::from_secs(60);
 /// How long a join waits for this device's follower of the person's list to hold what it joined
@@ -169,6 +169,14 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
                 why: "none of your devices has said yet where it is kept".to_owned(),
             }),
         }
+    }
+    // A join leaves from this device's relay: wake one and wait for it to be named, where it names none yet.
+    let host = &workspaces.inner.host;
+    if host.endpoint.addr().relay_urls().next().is_none()
+        && host.reaching != crate::Reaching::OnItsOwn
+        && let Some(named) = host.reachability.reached_addr("joining a workspace")
+    {
+        named.await;
     }
     let failed = workspaces.hold_as_members(entering.iter().cloned()).await;
     for (workspace, _) in entering {
@@ -487,7 +495,7 @@ impl Workspaces {
         };
         let person = person_workspace_id(&self.device_cert().user_public_key);
         runtime.spawn(async move {
-            let mut wait = FIRST_RETRY;
+            let mut failures = 0_u32;
             loop {
                 let unsettled = {
                     let Some(inner) = workspaces.upgrade() else {
@@ -508,11 +516,11 @@ impl Workspaces {
                     }
                 };
                 let again = if unsettled {
-                    let again = wait;
-                    wait = wait.saturating_mul(2).min(LAST_RETRY);
+                    let again = retry_wait(failures);
+                    failures = failures.saturating_add(1);
                     Some(again)
                 } else {
-                    wait = FIRST_RETRY;
+                    failures = 0;
                     None
                 };
                 let retry = after(again);
@@ -544,7 +552,7 @@ impl Workspaces {
                         () = &mut retry => break,
                     };
                     if changed {
-                        wait = FIRST_RETRY;
+                        failures = 0;
                         break;
                     }
                 }
@@ -558,5 +566,27 @@ async fn after(wait: Option<Duration>) {
     match wait {
         Some(wait) => tokio::time::sleep(wait).await,
         None => std::future::pending().await,
+    }
+}
+
+/// The wait before the pass after `failures` passes in a row left a workspace missing.
+fn retry_wait(failures: u32) -> Duration {
+    FIRST_RETRY
+        .saturating_mul(1_u32.checked_shl(failures.min(8)).unwrap_or(u32::MAX))
+        .min(LAST_RETRY)
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::{LAST_RETRY, retry_wait};
+    use std::time::Duration;
+    /// A workspace that is not here is tried again one dial's time after the pass that missed
+    /// it, long before the person reads it as missing, twice as long each time after.
+    #[test]
+    fn a_workspace_not_here_is_tried_again_soon_and_then_less_often() {
+        assert_eq!(retry_wait(0), Duration::from_millis(250));
+        assert_eq!(retry_wait(1), Duration::from_millis(500));
+        assert_eq!(retry_wait(2), Duration::from_millis(1000));
+        assert_eq!(retry_wait(20), LAST_RETRY);
     }
 }
