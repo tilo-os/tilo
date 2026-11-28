@@ -16,6 +16,7 @@
 
 use tilo_ui_base::Theme;
 use tilolang_runtime::UiNode;
+use tilolang_runtime::Value;
 
 use crate::shell_staged::StagedWindow;
 
@@ -182,5 +183,46 @@ fn a_notice_it_may_not_preview_says_so_and_a_long_page_scrolls_on_a_phone() {
     assert!(
         after < before - 1.0,
         "PageDown pages the words: {before} → {after}"
+    );
+}
+
+/// The centre's list as the person meets it: every notice stands under the sender that told it,
+/// long titles read whole, and a row's dismiss is the notification's own verb, naming the notice
+/// it puts away.
+#[test]
+fn the_centre_lists_many_notices_and_a_rows_dismiss_names_the_notice() {
+    let mut shell = staged("the notification centre", Theme::light(), (1280, 900));
+    for words in [
+        "The release board moved to Review",
+        "Calendar: Standup in 10 minutes",
+        "Fieldwork is waiting for you",
+    ] {
+        assert!(
+            shell.shows(words),
+            "the list says `{words}`: {:?}",
+            shell.said()
+        );
+    }
+    assert!(
+        shell.shows("Fieldwork"),
+        "a group names the sender that told it: {:?}",
+        shell.said()
+    );
+    shell.press("Dismiss");
+    let calls = shell.called.calls();
+    let (action, args) = calls
+        .iter()
+        .find(|(name, _)| name == "dismiss")
+        .cloned()
+        .unwrap_or_else(|| panic!("a row's dismiss ran the notification's verb: {calls:?}"));
+    assert_eq!(action, "dismiss", "the notification centre's own verb");
+    assert!(
+        args.iter().any(|(named, value)| named == "notification"
+            && match value {
+                Value::Int(number) => *number > 0,
+                Value::Opt(Some(number)) => matches!(**number, Value::Int(number) if number > 0),
+                _ => false,
+            }),
+        "the dismiss names the notice it puts away: {args:?}"
     );
 }

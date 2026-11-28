@@ -10,7 +10,6 @@ mod disclosure_row;
 mod facts;
 mod floating_panel;
 mod key_hint;
-mod notification_list;
 mod status_cluster;
 mod surface;
 #[path = "surfaces_component.rs"]
@@ -26,10 +25,6 @@ pub use bar_control::{BarControlFace, IconButton};
 pub use control_row_paint::{control_fill, control_radius, paint_control_row, paint_severity_rail};
 pub use disclosure_row::{DisclosureGroup, DisclosureRow, DisclosureRowProps, DisclosureState};
 pub use facts::{Fact, FactMark, FactProps, Facts, FactsFace, FactsProps};
-pub use notification_list::{
-    NotificationListControl, NotificationListLayout, NotificationListRow, NotificationListView,
-    NotificationRowControls,
-};
 pub use surfaces_component::{
     DeclaredModal, DeclaredPanel, DeclaredPopover, DeclaredPopoverButton, FloatingPanelProps,
     ModalProps, PopoverButtonProps, PopoverProps,
