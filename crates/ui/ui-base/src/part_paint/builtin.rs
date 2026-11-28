@@ -177,6 +177,8 @@ impl PartPainter for Stock {
         let light = self.light(tokens);
         let tint = tokens.param("tint", 1.0);
         let mut scene = PartScene::new();
+        // A bar body is a band: a bar or a dock, whose light falls across its thickness.
+        let band = part == Part::BarBody;
         match part {
             Part::WindowGround | Part::FloatingPanel | Part::BarBody => {
                 let blur = tokens.param("blur", 0.0);
@@ -193,13 +195,13 @@ impl PartPainter for Stock {
                                 ..Lens::default()
                             },
                             fallback: tokens.fill,
-                            glaze: sheen(&body, light).into_iter().collect(),
+                            glaze: sheen(&body, light, band).into_iter().collect(),
                         },
                     );
                     scene.fill(path, Brush::Solid(tokens.fill.with_alpha(tint)));
                 } else {
                     scene.fill(path, Brush::Solid(tokens.fill));
-                    scene.ops.extend(sheen(&body, light));
+                    scene.ops.extend(sheen(&body, light, band));
                 }
                 scene.ops.extend(rim(&body, light, tokens.flush));
             }
@@ -216,7 +218,7 @@ impl PartPainter for Stock {
                 if fill.components[3] > 0.0 {
                     scene.fill(path, Brush::Solid(fill));
                     if rest {
-                        scene.ops.extend(sheen(&body, light));
+                        scene.ops.extend(sheen(&body, light, band));
                         scene.ops.extend(rim(&body, light, tokens.flush));
                     }
                 }
@@ -716,19 +718,25 @@ fn body(size: Size, tokens: &PartTokens) -> RoundedRect {
     )
 }
 
-/// The sheen a glass body catches across its upper body: the theme's light at `specular` opacity at the
-/// top-left, gone past the body's middle.
-fn sheen(body: &RoundedRect, light: Light) -> Option<Op> {
+/// The sheen a glass body catches across its upper body: the theme's light at `specular` opacity at
+/// the top-left, gone past the body's middle. A band — a bar or a dock, `band` — catches it across
+/// its thickness instead, so a dock up an edge wears the sheen a dock on the foot does.
+fn sheen(body: &RoundedRect, light: Light, band: bool) -> Option<Op> {
     let rect = body.rect();
     let specular = light.specular;
     if specular <= 0.0 || rect.width() <= 2.0 || rect.height() <= 2.0 {
         return None;
     }
+    let end = match (band, rect.width() >= rect.height()) {
+        (false, _) => Point::new(rect.x0 + rect.width() * 0.3, rect.y0 + rect.height() * 0.6),
+        (true, true) => Point::new(rect.x0, rect.y0 + rect.height() * 0.6),
+        (true, false) => Point::new(rect.x0 + rect.width() * 0.6, rect.y0),
+    };
     Some(Op::Fill {
         path: body.to_path(0.1),
         brush: Brush::Linear {
             start: Point::new(rect.x0, rect.y0),
-            end: Point::new(rect.x0 + rect.width() * 0.3, rect.y0 + rect.height() * 0.6),
+            end,
             stops: vec![
                 Stop {
                     offset: 0.0,

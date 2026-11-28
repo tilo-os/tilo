@@ -550,6 +550,37 @@ tilo_test_env::scenario! {
             Some(painted),
             "the painter reads the light it is handed"
         );
+        // A band catches the light across its thickness, whichever way it lies: a dock up an
+        // edge wears the sheen a dock along the foot does, and neither ramps along its length.
+        let lit = |width: f64, height: f64| {
+            builtin::glass_set()
+                .painter()
+                .paint(
+                    Part::BarBody,
+                    Size::new(width, height),
+                    PartState::settled(States::REST),
+                    1.0,
+                    &tokens,
+                )
+                .expect("glass draws a bar body")
+                .scene
+                .ops
+                .iter()
+                .find_map(|op| match op {
+                    Op::Fill {
+                        brush: Brush::Linear { start, end, .. },
+                        ..
+                    } => Some((*start, *end)),
+                    _ => None,
+                })
+                .expect("a glass band catches light")
+        };
+        let (start, end) = lit(272.0, 48.0);
+        let across = Point::new(start.x, start.y + 48.0 * 0.6);
+        assert!((end - across).hypot() < 0.5, "{start:?}..{end:?}");
+        let (start, end) = lit(48.0, 272.0);
+        let across = Point::new(start.x + 48.0 * 0.6, start.y);
+        assert!((end - across).hypot() < 0.5, "{start:?}..{end:?}");
     }
 
     phase a_flush_bar_lights_no_rim_on_the_display_edges;
