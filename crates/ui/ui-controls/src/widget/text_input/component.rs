@@ -53,6 +53,9 @@ pub struct TextInputProps {
     /// field's line.
     #[component(event(value = String))]
     pub submit: Event,
+    /// What that action is called, as the person reads it ("New item", "Send"): the field's
+    /// accessibility default action is labelled with it, as the on-screen keyboard's Return is.
+    pub submit_label: Option<String>,
     /// The selection settled (a drag let go, a double click, a select all, shift and an arrow
     /// key): carries the run selected as `<start>:<end>`, byte offsets into the text, or nothing
     /// when the selection collapsed. A read-only field reports it so what reads it — a message
@@ -115,6 +118,7 @@ impl Default for TextInputProps {
             entry: false,
             key: None,
             submit: Event::None,
+            submit_label: None,
             select: Event::None,
             cancel: Event::None,
             begin: Event::None,
@@ -187,6 +191,7 @@ impl Described for TextInput {
             entry,
             key: _,
             submit,
+            submit_label,
             select,
             cancel,
             begin,
@@ -245,6 +250,9 @@ impl Described for TextInput {
         if !submit.is_none() {
             input = input.on_submit(move |text| submit.fire(Some(Value::Text(text.to_owned()))));
         }
+        if let Some(label) = submit_label {
+            input.submit_name = Some(label);
+        }
         input.set_begin_event(begin);
         input.set_changed_event(changed);
         input.set_blur_event(blur);
@@ -289,6 +297,7 @@ impl Described for TextInput {
             entry,
             key: _,
             submit,
+            submit_label,
             select,
             cancel,
             begin,
@@ -302,6 +311,8 @@ impl Described for TextInput {
             mistakes,
         } = props;
         let read_only = read_only || text.is_some();
+        self.repaint = true;
+        self.submit_name = submit_label;
         if !self.follows(&value.state) {
             self.follow(&value.state);
         }

@@ -8332,6 +8332,13 @@
           "data": true
         },
         {
+          "name": "submit_label",
+          "doc": "What that action is called, as the person reads it (\"New item\", \"Send\"): the field's accessibility default action is labelled with it, as the on-screen keyboard's Return is.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "invalid",
           "doc": "What was typed was refused (a password that did not unlock): the field's edge says so, and it shakes once as it turns.",
           "type": "bool"

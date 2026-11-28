@@ -634,3 +634,47 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+tilo_test_env::scenario! {
+    /// Enter in a plain field runs the `on submit` action it names, and the field's accessibility
+    /// default action runs the same submit: one action, run either way.
+    fn enter_and_the_default_action_run_one_submit;
+
+    phase enter_and_the_default_action_run_one_submit;
+    {
+        use tilo_ui_base::component::{Described as _, Event, Fired, Intent};
+        let queue: tilo_ui_base::Intents<Fired> = tilo_ui_base::Intents::default();
+        let mut field = TextInput::from_props(
+            "query",
+            TextInputProps {
+                submit: Event::View(Intent::new(&queue, "query", "submit")),
+                submit_label: Some("New item".to_owned()),
+                ..TextInputProps::default()
+            },
+        );
+        field.set_text("Branch mail");
+        Widget::set_focus(&mut field, true);
+        let mut doc = AutoCommit::new();
+        assert!(drive(
+            &mut field,
+            &mut doc,
+            &named_key(NamedKey::Enter),
+            mods(false, false)
+        ));
+        let root = automerge::ROOT;
+        assert!(field.perform_semantic_action(
+            SUBMIT_TARGET,
+            &tilo_ui_base::a11y::Action::Activate,
+            &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+            &root,
+        ));
+        let run = queue.take();
+        assert_eq!(run.len(), 2, "Enter and the default action each submitted: {run:?}");
+        assert_eq!(run[0].value, run[1].value, "one action, run either way");
+        assert_eq!(
+            run[1].value,
+            Some(tilo_ui_base::component::Value::Text("Branch mail".to_owned())),
+            "the words it held are the submit's"
+        );
+    }
+}

@@ -27,6 +27,11 @@ pub use floating_surface::{publish_host_part, surface_action_target};
 /// from their taffy node id, and structural fallback ids are large offsets
 /// — see `widget_node_id`.
 pub const ROOT_ID: AkNodeId = AkNodeId(0);
+
+/// The target a text field's submit action answers at: the field's accessibility default action,
+/// a control drawn nowhere that a press runs, which the on-screen keyboard labels its Return key
+/// by. One string, so the field, the session and the keyboard name the same action.
+pub const SUBMIT_TARGET: &str = "tilo.submit";
 const WALK_ID_BASE: u64 = 1u64 << 48;
 const TEXT_RUN_ID_BASE: u64 = 1u64 << 62;
 /// Resource and action nodes occupy reserved ranges above synthetic widget nodes and below text-run

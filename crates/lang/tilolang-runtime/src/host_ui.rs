@@ -998,6 +998,10 @@ impl Core {
                 ));
             }
         };
+        // A field whose `submit` runs an action names it, as the person reads it: its
+        // accessibility default action is labelled with the name, as the keyboard's Return is.
+        let submit_event = event == "submit";
+        let submit_label = submit_event.then(|| self.submit_label_of(&act)).flatten();
         // A control bound to an action that cannot run now stands disabled, saying why: the
         // action's own `require`, or the availability the host publishes of its app's action
         // (a Rust app refuses the press with the same reason, and the person reads it before
@@ -1017,6 +1021,15 @@ impl Core {
         self.with_view(|vs| {
             let at = vs.nodes.get_mut(node).ok_or("unknown ui node")?;
             at.events.insert(event, act);
+            // A field that named its own action keeps that name: the action's is the default.
+            if submit_event
+                && at.kind == "ui.TextInput"
+                && !at.props.contains_key("submit_label")
+                && let Some(label) = &submit_label
+            {
+                at.props
+                    .insert("submit_label".to_owned(), Value::text(label));
+            }
             if let Some(reason) = refused {
                 // Only what the component declares: a window refuses a whole patch that hands a
                 // component a prop it does not know, so a swipe or a row that has no way to stand
@@ -1039,6 +1052,18 @@ impl Core {
             Ok(())
         })?;
         ret_void()
+    }
+
+    /// What the action `value` runs is called: a `then` names the first action a package declares.
+    fn submit_label_of(&self, value: &Value) -> Option<String> {
+        let Value::Action(run) = value else {
+            return None;
+        };
+        if run.action == crate::value::THEN_ACTION {
+            return run.args.iter().find_map(|arg| self.submit_label_of(arg));
+        }
+        let declared = self.registry.borrow().action_package(&run.action).is_some();
+        declared.then(|| self.action_label(&run.action))
     }
 
     /// `ui_choose`: the press of the case option `a(0)` takes the case `a(1)` into the field the

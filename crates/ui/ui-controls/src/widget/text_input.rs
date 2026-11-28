@@ -501,6 +501,9 @@ pub struct TextInput {
     /// again, so its width follows the words.
     caret_measured: Option<String>,
     on_submit: Option<TextChangeCallback>,
+    /// What the submit action is called, as the person reads it: the field publishes it as its
+    /// accessibility default action, which the on-screen keyboard labels its Return key by.
+    submit_name: Option<String>,
     /// Shift+Enter was pressed ([`Self::set_on_shift_submit`]): a search that steps back with
     /// it, where Enter asks for the next match.
     on_shift_submit: Option<TextChangeCallback>,
@@ -615,6 +618,8 @@ pub enum AccessoryAction {
 }
 
 const ACCESSORY_TARGET: &str = "text-input-accessory";
+
+pub use tilo_ui_base::accesskit_bridge::SUBMIT_TARGET;
 
 struct Accessory {
     icon: tilo_ui_base::icons::Icon,
@@ -823,6 +828,7 @@ impl TextInput {
             caret: false,
             caret_measured: None,
             on_submit: None,
+            submit_name: None,
             on_shift_submit: None,
             on_find_chord: None,
             selection_event: None,
@@ -3622,6 +3628,11 @@ impl TextInput {
         std::mem::take(&mut self.submit_requested)
     }
 
+    /// Whether Enter runs an action: the field's submit.
+    fn can_submit(&self) -> bool {
+        self.on_submit.is_some() || self.submit_action.is_some()
+    }
+
     #[must_use]
     pub fn disabled(mut self, on: bool) -> Self {
         self.set_disabled(on);
@@ -5821,6 +5832,16 @@ impl Widget for TextInput {
                     .with_action_target(ACCESSORY_TARGET),
             ]);
         }
+        if let Some(name) = self.submit_name.as_ref().filter(|_| self.can_submit()) {
+            // The field's default action, as the accessibility tree names it: a control drawn
+            // nowhere that runs the same submit Enter does, labelled with the action's name.
+            node.children.push(
+                AccessNode::new(Role::Button)
+                    .with_name(widget_text(name))
+                    .with_action(SUBMIT_TARGET)
+                    .with_action_target(SUBMIT_TARGET),
+            );
+        }
         if let Some(drawer) = self.completion.access() {
             node.children.push(drawer);
         }
@@ -5843,6 +5864,11 @@ impl Widget for TextInput {
         state: &mut tilo_ui_base::widget::Edits<'_>,
         root: &ModelPath,
     ) -> bool {
+        // The field's accessibility default action runs the same submit Enter does.
+        if target == SUBMIT_TARGET {
+            self.fire_submit();
+            return self.can_submit();
+        }
         if self.semantic_target().as_deref() == Some(target)
             || (!self.id.is_empty() && self.id == target)
         {
