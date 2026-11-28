@@ -8,13 +8,14 @@
 //! scenario, which [`tilo_session::seeded_apps::seeded`] does.
 //! The packages are copied to a scratch directory before they are built: a build writes each
 //! package's ids lock and source catalogue, and a test never writes the tree it runs from.
-//! The build is made once for the test processes of a run ([`built`]): a run starts a process
-//! per test, and each built the same packages again before its first line.
+//! The build of the apps a test asks for is made once for the test processes of a run, and read
+//! again by a later run that would build the same ([`built`]): a run starts a process per test,
+//! and each built the same packages again before its first line.
 //! Every process still installs the packages into a store of its own.
 
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use tilo_app_package::pack::SigningIdentity;
@@ -64,91 +65,154 @@ const PUBLISHER: &str = "publisher.json";
 /// is whole.
 const BUILT: &str = "apps";
 
-/// How long a build is kept once another takes its place: a build is made anew whenever the
-/// packages or this program change, and for every run ([`revision`]), so the ones before it are
-/// of no use to anyone. No run lasts as long, so none is removed under a process that reads it.
+/// How long a build is kept once another takes its place: a build is made anew whenever the apps
+/// it makes or this program change, so the ones before it are of no use to anyone. No run lasts
+/// as long, so none is removed under a process that reads it.
 const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The publisher key every package of the run is built and signed with: the test run's own, kept
-/// beside the apps it built ([`built`]), so the store believes one publisher for the run. The key
-/// file is the one [`tilolang_cli::identity_at`] writes; each build reads it again, since
-/// `SigningIdentity` is not `Clone`.
+/// in a directory named for the program that signs with it, so every build of the run is signed
+/// by one publisher whatever packages it makes. The key file is the one
+/// [`tilolang_cli::identity_at`] writes; each build reads it again, since `SigningIdentity` is
+/// not `Clone`.
 fn publisher() -> SigningIdentity {
-    tilolang_cli::identity_at(&built().dir.join(PUBLISHER)).expect("a publisher key")
+    tilolang_cli::identity_at(&publisher_dir().join(PUBLISHER)).expect("a publisher key")
 }
 
-/// One build of [`APPS`] and [`EXTRA`]: where it stands, and each app's package id with its
-/// signed `.tapp`, in the order they were built, with the directory each was built from.
+/// Where the run's publisher key stands: the program that signs with it is the run, so a build
+/// made by the same program reads the same key however many packages it makes.
+fn publisher_dir() -> PathBuf {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let program = std::env::current_exe().expect("this test's program");
+    let compiled = std::fs::metadata(&program).expect("this test's program reads");
+    program.hash(&mut hasher);
+    compiled.len().hash(&mut hasher);
+    compiled.modified().ok().hash(&mut hasher);
+    builds().join(format!("publisher-{:016x}", hasher.finish()))
+}
+
+/// One build of a set of apps: where it stands, and each app's package id with its signed
+/// `.tapp`, in the order they were built.
 struct Built {
     dir: PathBuf,
     apps: Vec<(String, PathBuf)>,
-    from: Vec<String>,
 }
 
-impl Built {
-    /// The package ids of the apps built from `dirs`, directories of `apps/tl`.
-    fn ids_from(&self, dirs: &[&str]) -> Vec<&str> {
-        self.apps
-            .iter()
-            .zip(&self.from)
-            .filter(|(_, from)| dirs.contains(&from.as_str()))
-            .map(|((app, _), _)| app.as_str())
-            .collect()
-    }
+/// The directories under `apps/tl` that build the packages `ids` name: what a test installs
+/// names an app by its package id (`so.tilo.file-explorer` is `apps/tl/files`).
+fn app_dirs(ids: &[&str]) -> Vec<String> {
+    static DIRS: OnceLock<std::collections::HashMap<String, String>> = OnceLock::new();
+    let known = DIRS.get_or_init(|| {
+        let mut known = std::collections::HashMap::new();
+        for entry in std::fs::read_dir(packages())
+            .expect("the packages read")
+            .filter_map(Result::ok)
+        {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if let Some(id) = declared_id(&dir) {
+                known.insert(id, name.to_owned());
+            }
+        }
+        known
+    });
+    ids.iter()
+        .map(|id| {
+            known
+                .get(*id)
+                .unwrap_or_else(|| panic!("apps/tl builds no app {id}"))
+                .clone()
+        })
+        .collect()
 }
 
-/// [`APPS`] built from this tree into signed `.tapp`s, once for every test process of a run that
-/// would build the same: the build stands in a directory named for what it is made from
-/// ([`revision`]), under the build tree's own temporary directory, which the processes of a run
-/// share. A process that finds it whole reads it. One that does not builds the packages where a
-/// test's own files go, as every process did, copies what it built beside the others and moves
-/// the copy into place, so a build is only ever seen whole, and two processes that build at once
-/// both end with a whole one.
+/// The package id an app directory declares: its `app <id> "Name"` line.
+fn declared_id(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("app.tl")).ok()?;
+    text.lines().find_map(|line| {
+        let rest = line.strip_prefix("app ")?.trim_start();
+        let (id, after) = rest.split_once(char::is_whitespace)?;
+        after.contains('"').then(|| id.to_owned())
+    })
+}
+
+/// The apps `apps` (directories under `apps/tl`) built from this tree into signed `.tapp`s, once
+/// for every test process of a run that would build the same: the build stands in a directory
+/// named for the set and what its apps are made from ([`revision`]), under the build tree's own
+/// temporary directory, which the processes of a run share. A process that finds it whole reads
+/// it. One that does not builds the apps where a test's own files go, copies what it built beside
+/// the others and moves the copy into place, so a build is only ever seen whole, and two processes
+/// that build at once both end with a whole one. Two sets of apps are two directories, so
+/// processes that install different apps never write over each other.
 ///
 /// # Panics
 /// A package does not compile, or a file cannot be written.
-fn built() -> &'static Built {
-    static BUILD: OnceLock<Built> = OnceLock::new();
-    BUILD.get_or_init(|| {
-        let builds = builds();
-        let dir = builds.join(revision());
-        if !dir.join(BUILT).is_file() {
-            forget_old(&builds, &dir);
-            // The build writes a few hundred small files, and the build tree's disk is slower
-            // than the test's own temporary directory: only the packages are kept there.
-            let scratch = tempfile::tempdir().expect("a directory to build the apps in");
-            build_into(scratch.path());
-            let staging = tempfile::Builder::new()
-                .prefix(".building-")
-                .tempdir_in(&builds)
-                .expect("a directory beside the builds");
-            copy_tree(scratch.path(), staging.path());
-            let staged = staging.keep();
-            // Another process may have finished the same build first: either is whole, so the one
-            // that stands is the one read.
-            if std::fs::rename(&staged, &dir).is_err() {
-                std::fs::remove_dir_all(&staged).ok();
-            }
+fn built_dirs(apps: &[&str]) -> Arc<Built> {
+    static BUILDS: OnceLock<Mutex<std::collections::HashMap<String, Arc<Built>>>> = OnceLock::new();
+    let mut requested = apps.to_vec();
+    requested.sort_unstable();
+    requested.dedup();
+    let key = revision(&requested);
+    let cache = BUILDS.get_or_init(Default::default);
+    if let Some(held) = cache
+        .lock()
+        .expect("the builds this process made")
+        .get(&key)
+    {
+        return Arc::clone(held);
+    }
+    let builds = builds();
+    let dir = builds.join(&key);
+    if !dir.join(BUILT).is_file() {
+        forget_old(&builds, &dir);
+        // The build writes a few hundred small files, and the build tree's disk is slower
+        // than the test's own temporary directory: only the packages are kept there.
+        let scratch = tempfile::tempdir().expect("a directory to build the apps in");
+        build_into(scratch.path(), &requested);
+        let staging = tempfile::Builder::new()
+            .prefix(".building-")
+            .tempdir_in(&builds)
+            .expect("a directory beside the builds");
+        copy_tree(scratch.path(), staging.path());
+        let staged = staging.keep();
+        // Another process may have finished the same build first: either is whole, so the one
+        // that stands is the one read.
+        if std::fs::rename(&staged, &dir).is_err() {
+            std::fs::remove_dir_all(&staged).ok();
         }
-        let list = std::fs::read_to_string(dir.join(BUILT))
-            .unwrap_or_else(|error| panic!("the build at {} is whole: {error}", dir.display()));
-        let (apps, from) = list
-            .lines()
-            .map(|line| {
-                let mut parts = line.splitn(3, '\t');
-                let (Some(from), Some(app), Some(tapp)) =
-                    (parts.next(), parts.next(), parts.next())
-                else {
-                    panic!("a built app names its directory, its id and its package: {line}");
-                };
-                (
-                    (app.to_owned(), dir.join("tapps").join(tapp)),
-                    from.to_owned(),
-                )
-            })
-            .unzip();
-        Built { dir, apps, from }
-    })
+    }
+    let list = std::fs::read_to_string(dir.join(BUILT))
+        .unwrap_or_else(|error| panic!("the build at {} is whole: {error}", dir.display()));
+    let apps = list
+        .lines()
+        .map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let (Some(_from), Some(app), Some(tapp)) = (parts.next(), parts.next(), parts.next())
+            else {
+                panic!("a built app names its directory, its id and its package: {line}");
+            };
+            (app.to_owned(), dir.join("tapps").join(tapp))
+        })
+        .collect();
+    let held = Arc::new(Built { dir, apps });
+    cache
+        .lock()
+        .expect("the builds this process made")
+        .entry(key)
+        .or_insert_with(|| Arc::clone(&held));
+    held
+}
+
+/// [`built_dirs`] for the apps `ids` name by their package ids.
+fn built(ids: &[&str]) -> Arc<Built> {
+    let dirs = app_dirs(ids);
+    let dirs: Vec<&str> = dirs.iter().map(String::as_str).collect();
+    built_dirs(&dirs)
 }
 
 /// Where the builds stand: the build tree's temporary directory, which Cargo gives every test
@@ -165,11 +229,11 @@ fn builds() -> PathBuf {
     own
 }
 
-/// What a build is made from, as one word: every file of the packages under `apps/tl` , by its
-/// path and what it holds, the program that compiles them, which is this test binary, and the
-/// run the process is one of, where the runner names it. Two processes answer the same word only
-/// where they would build the same packages with the same compiler in the same run.
-fn revision() -> String {
+/// What a build of `apps` is made from, as one word: the set, every file of the packages each app
+/// reads, by its path and what it holds, and the program that compiles them, which is this test
+/// binary. Two processes answer the same word only where they would build the same apps from the
+/// same sources with the same compiler, however many runs apart they are.
+fn revision(apps: &[&str]) -> String {
     fn files_below(dir: &Path, files: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("the packages read") {
             let path = entry.expect("the packages' entries read").path();
@@ -186,20 +250,25 @@ fn revision() -> String {
     program.hash(&mut hasher);
     compiled.len().hash(&mut hasher);
     compiled.modified().ok().hash(&mut hasher);
-    // The run, as nextest names it to every test process it starts. A build is then read by the
-    // run that made it and by none after: a program whose path, size and time do not tell it
-    // from the one before it is never handed the packages that one's compiler made, and a build
-    // old enough to be removed ([`forget_old`]) has no reader left. Run without it (`cargo
-    // test`, one process for all of a binary's tests), the packages and the program name the
-    // build.
-    std::env::var_os("NEXTEST_RUN_ID").hash(&mut hasher);
     let packages = packages();
+    for app in apps {
+        app.hash(&mut hasher);
+    }
+    // What each app is made of: the package and the packages it uses, as the build resolves them
+    // (the same resolution it copies to its scratch directory).
     let mut files = Vec::new();
-    files_below(&packages, &mut files);
+    for app in apps {
+        let dirs = tilolang_cli::package_dirs(&packages.join(app), std::slice::from_ref(&packages))
+            .unwrap_or_else(|error| panic!("{app}'s packages resolve: {error}"));
+        for dir in dirs {
+            files_below(&dir, &mut files);
+        }
+    }
     files.sort();
+    files.dedup();
     for file in files {
         file.strip_prefix(&packages)
-            .expect("a file below the packages")
+            .unwrap_or(&file)
             .hash(&mut hasher);
         std::fs::read(&file)
             .expect("a package's file reads")
@@ -228,17 +297,18 @@ fn forget_old(builds: &Path, dir: &Path) {
     }
 }
 
-/// Build [`APPS`] from this tree into signed `.tapp`s under `dir` , with a publisher key made
-/// there, and end with the list of what was built ([`BUILT`]).
+/// Build `apps` (directories under `apps/tl`) from this tree into signed `.tapp`s under `dir` ,
+/// signed with the run's publisher key ([`publisher`]), and end with the list of what was built
+/// ([`BUILT`]).
 ///
 /// # Panics
 /// A package does not compile, or a file cannot be written.
-fn build_into(dir: &Path) {
+fn build_into(dir: &Path, apps: &[&str]) {
     let source = dir.join("tl");
     let out = dir.join("tapps");
-    let publisher = tilolang_cli::identity_at(&dir.join(PUBLISHER)).expect("a publisher key");
-    let mut apps: Vec<(&str, String, String)> = Vec::new();
-    for app in APPS.into_iter().chain(EXTRA) {
+    let publisher = publisher();
+    let mut made: Vec<(&str, String, String)> = Vec::new();
+    for app in apps {
         // A build writes the package's ids lock and source catalogue, so the tree's own copy is
         // never built: a scratch copy of the package and of the packages it uses.
         let dirs = tilolang_cli::package_dirs(&packages().join(app), &[packages()])
@@ -272,14 +342,14 @@ fn build_into(dir: &Path) {
             .into_iter()
             .last()
             .unwrap_or_else(|| panic!("{app} builds no package"));
-        if !apps.iter().any(|(_, built, _)| *built == named.app) {
+        if !made.iter().any(|(_, built, _)| *built == named.app) {
             let tapp = named
                 .tapp
                 .file_name()
                 .expect("a built .tapp is named")
                 .to_string_lossy()
                 .into_owned();
-            apps.push((app, named.app, tapp));
+            made.push((app, named.app, tapp));
         }
     }
     // What a build leaves beside its `.tapp`s is of no use once they are packed: the copied
@@ -294,7 +364,7 @@ fn build_into(dir: &Path) {
         std::fs::remove_dir_all(&staged).ok();
     }
     let mut list = String::new();
-    for (from, app, tapp) in &apps {
+    for (from, app, tapp) in &made {
         list.push_str(from);
         list.push('\t');
         list.push_str(app);
@@ -313,7 +383,13 @@ fn build_into(dir: &Path) {
 /// # Panics
 /// A package does not compile, the store refuses one, or a file cannot be written.
 pub fn install(store: &Path, _scratch: &Path) -> Vec<String> {
-    install_named(store, &built().ids_from(&APPS))
+    let built = built_dirs(&APPS);
+    let mut installed = Vec::new();
+    for (app, tapp) in &built.apps {
+        install_tapp(tapp, store);
+        installed.push(app.clone());
+    }
+    installed
 }
 
 /// The signed package of `app`, by its package id, as this run built it ([`built`]): what a
@@ -322,7 +398,8 @@ pub fn install(store: &Path, _scratch: &Path) -> Vec<String> {
 /// # Panics
 /// The run built no such app, or its package does not read.
 pub fn package(app: &str) -> Vec<u8> {
-    let (_, tapp) = built()
+    let built = built(&[app]);
+    let (_, tapp) = built
         .apps
         .iter()
         .find(|(built, _)| built == app)
@@ -336,7 +413,7 @@ pub fn package(app: &str) -> Vec<u8> {
 /// # Panics
 /// The run built no app of a name, the store refuses one, or a file cannot be written.
 pub fn install_named(store: &Path, apps: &[&str]) -> Vec<String> {
-    let built = built();
+    let built = built(apps);
     let mut installed: Vec<String> = Vec::new();
     for name in apps {
         let (app, tapp) = built
