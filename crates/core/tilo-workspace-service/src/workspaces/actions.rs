@@ -5219,6 +5219,21 @@ mod surface_tests {
                     { "name": "app", "required": true, "schema": { "type": "string" } },
                 ],
             },
+            {
+                "id": "add-emoji",
+                "kind": "outside",
+                "params": [
+                    { "name": "name", "required": true, "schema": { "type": "string" } },
+                    { "name": "path", "required": true, "schema": { "type": "string" } },
+                ],
+            },
+            {
+                "id": "remove-emoji",
+                "kind": "outside",
+                "params": [
+                    { "name": "name", "required": true, "schema": { "type": "string" } },
+                ],
+            },
         ]);
         resource["fields"] = json!([
             { "path": "known", "type": "bool", "readonly": true },
@@ -5255,6 +5270,11 @@ mod surface_tests {
             {
                 "path": "agent_answers",
                 "type": { "list": { "named": "AgentAnswer" } },
+                "readonly": true,
+            },
+            {
+                "path": "emoji",
+                "type": { "option": { "named": "WorkspaceEmoji" } },
                 "readonly": true,
             },
         ]);
@@ -5434,6 +5454,25 @@ mod surface_tests {
                 "fields": [
                     { "name": "recipient", "type": "text", "title": "everyone, role:<key>, or member:<person id>." },
                     { "name": "access", "type": "text", "title": "What it allows: read, change, or nothing." },
+                ],
+            },
+            {
+                "name": "WorkspaceEmoji",
+                "doc": "The workspace's own emoji, as the person at this desktop reads them.",
+                "fields": [
+                    { "name": "can_add", "type": "bool", "title": "Whether the person reading it adds emoji here." },
+                    { "name": "emoji", "type": { "list": { "named": "CustomEmoji" } }, "title": "Each of the workspace's emoji, by name." },
+                ],
+            },
+            {
+                "name": "CustomEmoji",
+                "doc": "One of the workspace's emoji.",
+                "fields": [
+                    { "name": "name", "type": "text", "title": "Its name, said between colons in text." },
+                    { "name": "picture", "type": "text", "title": "Its picture, PNG or WebP, base64." },
+                    { "name": "added_by", "type": "text", "title": "Who added it, by their member id." },
+                    { "name": "mine", "type": "bool", "title": "Whether the person reading it added it." },
+                    { "name": "can_remove", "type": "bool", "title": "Whether the person reading it removes it." },
                 ],
             },
             {

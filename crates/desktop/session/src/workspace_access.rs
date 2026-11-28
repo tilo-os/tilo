@@ -22,18 +22,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::followed_resource::FollowedResource;
 use serde_json::{Map, Value};
 use tilo_action_policy::Grantee;
 use tilo_actions::{ApiError, ResourceSpec};
+use tilo_app::tilo_workspace_emoji::{
+    EmojiImage, WorkspaceEmoji as EmojiRecord, workspace_emoji as emoji_actions,
+};
 use tilo_desktop_model::Workspace;
 use tilo_dialogs::chosen::{AppKey, ChosenTable, Kind as ChosenKind};
 use tilo_service::{Service, Started};
+use tilo_session_client::daemon_documents::DaemonShell;
 use tilo_session_client::daemon_documents::DaemonWritesFeed;
 use tilo_session_core::desktop::authority::WorkspaceAuthority as _;
 use tilo_session_core::desktop::state::DesktopHandle;
 use tilo_session_core::desktop::workspace_settings::{
     AppDirectory, apply_revoke, listed_permissions, may_revoke,
 };
+use tilo_ui_base::workspace_emoji::{Small, make_small};
 
 use crate::i18n::t;
 use crate::workspace_view::WorkspaceView;
@@ -194,6 +200,25 @@ pub enum AccessEffect {
         #[param("allow, ask, deny, or empty to follow its admission again.")]
         answer: String,
     },
+    /// Add a picture as one of the workspace's emoji, shrunk to what one keeps.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-add-emoji")]
+    AddEmoji {
+        /// What the emoji is called, without colons; its file's name when empty.
+        #[param("What the emoji is called, without colons; its file's name when empty.")]
+        name: String,
+        /// The picture on this device, as a path or a file: URL.
+        #[param("The picture on this device, as a path or a file: URL.")]
+        path: String,
+    },
+    /// Remove one of the workspace's emoji.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-remove-emoji")]
+    RemoveEmoji {
+        /// The emoji, by its name.
+        #[param("The emoji, by its name.")]
+        name: String,
+    },
     /// Return an agent's answers in one app to its admission's.
     #[effect(kind = "outside")]
     #[effect(label = "session-access-reset-agent-answers")]
@@ -272,6 +297,7 @@ struct Inputs {
     chosen: u64,
     mounts: u64,
     outside: u64,
+    emoji: u64,
 }
 
 /// The outside capabilities each app's package on this device declares, by app, as the surfaces
@@ -315,6 +341,22 @@ pub(crate) struct Served {
     last: RefCell<Option<Value>>,
     /// The host path each record was last found at, and the mounts' revision it was read at.
     paths: RefCell<Paths>,
+    /// The device's daemon, where the workspace's emoji are read and their actions run; `None`
+    /// where a host keeps no daemon of its own (a test).
+    daemon: Option<DaemonShell>,
+    /// Wakes the loop when the emoji moved.
+    wake: tilo_service::Wake,
+    /// The emoji record followed for the workspace and person in front.
+    emoji: RefCell<Option<EmojiOpen>>,
+}
+
+/// The workspace's emoji, followed as the person at this desktop: the record, and the workspace
+/// and policy it was followed for.
+struct EmojiOpen {
+    workspace: String,
+    person: String,
+    policy: tilo_action_policy::WorkspacePolicy,
+    record: FollowedResource<EmojiRecord>,
 }
 
 /// The host paths record ids were read as, at the mounts' revision they were read at.
@@ -351,6 +393,8 @@ impl Served {
         chosen: Option<Arc<ChosenTable>>,
         outside: std::rc::Rc<DeclaredOutside>,
         mounts: MountMoves,
+        daemon: Option<DaemonShell>,
+        wake: tilo_service::Wake,
     ) -> Self {
         Self {
             handle,
@@ -362,6 +406,9 @@ impl Served {
             read_from: RefCell::new(None),
             last: RefCell::new(None),
             paths: RefCell::new(Paths::default()),
+            daemon,
+            wake,
+            emoji: RefCell::new(None),
         }
     }
 
@@ -375,6 +422,11 @@ impl Served {
             // What the packages declare moves only when a surface is named or arrives here: the
             // count of those is read, never the declarations rebuilt and compared each pass.
             outside: collab_types::app_surface::Surfaces::process().registered(),
+            emoji: self
+                .emoji
+                .borrow()
+                .as_ref()
+                .map_or(0, |open| open.record.revision()),
         }
     }
 
@@ -390,7 +442,7 @@ impl Served {
         let outside = (self.outside)();
         let view = self.view.clone();
         let mut paths = self.paths.borrow_mut();
-        self.handle.read(|tree| {
+        let mut reading = self.handle.read(|tree| {
             reading_of_view(
                 tree,
                 person,
@@ -400,7 +452,159 @@ impl Served {
                 mounts,
                 view.as_deref(),
             )
+        });
+        let workspace = self.handle.read(|tree| tree.active_workspace().cloned());
+        let emoji = self.emoji_reading(workspace.as_ref());
+        if let Value::Object(fields) = &mut reading {
+            fields.insert("emoji".to_owned(), emoji);
+        }
+        reading
+    }
+
+    /// The workspace's own emoji, as the person at this desktop reads them: each one's name, its
+    /// picture, and who added it.
+    fn emoji_reading(&self, workspace: Option<&Workspace>) -> Value {
+        let Some(workspace) = workspace else {
+            return Value::Null;
+        };
+        let Some(record) = self.emoji_record(workspace) else {
+            return Value::Null;
+        };
+        let read = record.get();
+        let me = record.me().clone();
+        let rows: Vec<Value> =
+            read.names()
+                .into_iter()
+                .filter_map(|name| {
+                    let emoji = read.get(name)?;
+                    let mine = emoji.added_by == me;
+                    let can_remove =
+                        (mine && record.may(
+                            tilo_session_core::desktop::workspace_settings::emoji_pane::REMOVE_OWN,
+                        )) || record.may(
+                            tilo_session_core::desktop::workspace_settings::emoji_pane::REMOVE_ANY,
+                        );
+                    Some(serde_json::json!({
+                        "name": name,
+                        "picture": emoji.image.to_base64(),
+                        "added_by": emoji.added_by.to_string(),
+                        "mine": mine,
+                        "can_remove": can_remove,
+                    }))
+                })
+                .collect();
+        serde_json::json!({
+            "can_add": record.may(
+                tilo_session_core::desktop::workspace_settings::emoji_pane::ADD,
+            ),
+            "emoji": rows,
         })
+    }
+
+    /// The workspace's emoji record, followed for the workspace in front and this person.
+    fn emoji_record(&self, workspace: &Workspace) -> Option<FollowedResource<EmojiRecord>> {
+        let daemon = self.daemon.as_ref()?;
+        let workspace_id = workspace.id().to_string();
+        let mut held = self.emoji.borrow_mut();
+        if let Some(open) = held.as_ref().filter(|open| {
+            open.workspace == workspace_id
+                && open.person == self.person
+                && open.policy == workspace.policy
+        }) {
+            return Some(open.record.clone());
+        }
+        let id = collab_types::workspace_document_id(tilo_app::tilo_workspace_emoji::KIND);
+        let record = FollowedResource::<EmojiRecord>::follow(
+            daemon,
+            (&workspace_id, tilo_app::tilo_workspace_emoji::OWNER, &id),
+            &self.person,
+            Arc::clone(&self.wake),
+        );
+        *held = Some(EmojiOpen {
+            workspace: workspace_id,
+            person: self.person.clone(),
+            policy: workspace.policy.clone(),
+            record: record.clone(),
+        });
+        Some(record)
+    }
+
+    /// Add the picture at `path` as one of the workspace's emoji, shrunk to what an emoji keeps;
+    /// `name` names it, or its file's name does.
+    fn add_emoji(&self, name: &str, path: &str) -> Result<Started, ApiError> {
+        let path = path.strip_prefix("file://").unwrap_or(path);
+        let bytes = std::fs::read(path)
+            .map_err(|error| ApiError::Failed(format!("the picture could not be read: {error}")))?;
+        let small = make_small(&bytes);
+        let Small::Ready(png) = small else {
+            return Err(ApiError::Failed(
+                "the picture is not a PNG or WebP that fits an emoji".to_owned(),
+            ));
+        };
+        let mut tree = self.handle.read(Clone::clone);
+        let workspace = tree
+            .active_workspace_mut()
+            .ok_or_else(|| ApiError::Failed(t("session-workspace-access-no-workspace")))?;
+        let record = self.emoji_record(workspace).ok_or_else(|| {
+            ApiError::Failed("this desktop reaches no daemon keeping its emoji".to_owned())
+        })?;
+        let stem = std::path::Path::new(path)
+            .file_stem()
+            .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+        let name = if name.trim().is_empty() {
+            record.get().free_name(&stem).ok_or_else(|| {
+                ApiError::Failed("the picture's name cannot name an emoji".to_owned())
+            })?
+        } else {
+            name.trim().to_owned()
+        };
+        let image = EmojiImage(png).to_base64();
+        record
+            .invoke(&EmojiRecord::ADD_EMOJI.with(emoji_actions::AddEmoji {
+                name: name.clone(),
+                image,
+            }))
+            .map_err(ApiError::Failed)?;
+        Ok(Started::Done(tilo_actions::ActionOutput {
+            value: Some(serde_json::json!({ "emoji": name })),
+            resources: Vec::new(),
+        }))
+    }
+
+    /// Remove the workspace's emoji `name`, as the person at this desktop: their own, or anyone's
+    /// as a moderator.
+    fn remove_emoji(&self, name: &str) -> Result<Started, ApiError> {
+        let mut tree = self.handle.read(Clone::clone);
+        let workspace = tree
+            .active_workspace_mut()
+            .ok_or_else(|| ApiError::Failed(t("session-workspace-access-no-workspace")))?;
+        let record = self.emoji_record(workspace).ok_or_else(|| {
+            ApiError::Failed("this desktop reaches no daemon keeping its emoji".to_owned())
+        })?;
+        let Some(emoji) = record.get().get(name).cloned() else {
+            return Err(ApiError::Failed(format!("there is no emoji :{name}:")));
+        };
+        let invoke = if emoji.added_by == *record.me()
+            && record.may(tilo_session_core::desktop::workspace_settings::emoji_pane::REMOVE_OWN)
+        {
+            EmojiRecord::REMOVE_EMOJI.with(emoji_actions::RemoveEmoji {
+                name: name.to_owned(),
+            })
+        } else if record.may(tilo_session_core::desktop::workspace_settings::emoji_pane::REMOVE_ANY)
+        {
+            EmojiRecord::REMOVE_ANY_EMOJI.with(emoji_actions::RemoveAnyEmoji {
+                name: name.to_owned(),
+            })
+        } else {
+            return Err(ApiError::Failed(
+                "the workspace does not let this person remove that emoji".to_owned(),
+            ));
+        };
+        record.invoke(&invoke).map_err(ApiError::Failed)?;
+        Ok(Started::Done(tilo_actions::ActionOutput {
+            value: Some(serde_json::json!({ "removed": name })),
+            resources: Vec::new(),
+        }))
     }
 
     /// The reading, read again when what it is made from moved since it was last read.
@@ -1026,6 +1230,8 @@ impl Service for Served {
             AccessEffect::ResetAgentAnswers { agent, person, app } => {
                 self.reset_agent_answers(&agent, &person, &app)
             }
+            AccessEffect::AddEmoji { name, path } => self.add_emoji(&name, &path),
+            AccessEffect::RemoveEmoji { name } => self.remove_emoji(&name),
         }
     }
 }
@@ -1586,6 +1792,11 @@ mod tests {
         Paths::default()
     }
 
+    /// A wake for a service a test drives itself, which nothing wakes.
+    fn test_wake() -> tilo_service::Wake {
+        Arc::new(|| {})
+    }
+
     /// Nothing outside is declared: the reading a test of grants alone is made from.
     fn no_outside() -> std::rc::Rc<DeclaredOutside> {
         std::rc::Rc::new(Vec::new)
@@ -1739,6 +1950,8 @@ mod tests {
             None,
             no_outside(),
             MountMoves::default(),
+            None,
+            test_wake(),
         );
         let define = Map::from_iter([
             ("role".to_owned(), serde_json::json!("")),
@@ -1795,6 +2008,8 @@ mod tests {
             None,
             no_outside(),
             MountMoves::default(),
+            None,
+            test_wake(),
         );
         let answer = Map::from_iter([
             ("agent".to_owned(), serde_json::json!("a1")),
@@ -1842,6 +2057,8 @@ mod tests {
             None,
             no_outside(),
             MountMoves::default(),
+            None,
+            test_wake(),
         );
         let set_role = Map::from_iter([
             ("person".to_owned(), serde_json::json!("cy")),
@@ -1917,6 +2134,8 @@ mod tests {
             None,
             no_outside(),
             MountMoves::default(),
+            None,
+            test_wake(),
         );
         let published = served.resources();
         assert_eq!(published.len(), 1);
@@ -1993,6 +2212,8 @@ mod tests {
             None,
             std::rc::Rc::new(move || declared.clone()),
             MountMoves::default(),
+            None,
+            test_wake(),
         );
         let state = |served: &Served| {
             let read = served.read(RESOURCE).expect("the reading");
@@ -2064,6 +2285,8 @@ mod tests {
             None,
             std::rc::Rc::new(move || declared.clone()),
             MountMoves::default(),
+            None,
+            test_wake(),
         );
         let mut args = set_outside_args(&workspace, false);
         args.insert(
@@ -2093,6 +2316,8 @@ mod tests {
             None,
             no_outside(),
             MountMoves::default(),
+            None,
+            test_wake(),
         );
         assert!(served.poll(), "the first reading is published");
         assert_eq!(
@@ -2124,6 +2349,8 @@ mod tests {
             Some(Arc::clone(&table)),
             no_outside(),
             MountMoves::default(),
+            None,
+            test_wake(),
         );
         assert!(served.poll(), "the first reading is published");
         assert_eq!(
@@ -2249,6 +2476,8 @@ mod tests {
             None,
             no_outside(),
             MountMoves::default(),
+            None,
+            test_wake(),
         );
         let shares = |served: &Served| {
             served.read(RESOURCE).expect("the reading")["shares"]

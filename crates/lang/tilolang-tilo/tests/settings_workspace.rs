@@ -88,6 +88,12 @@ const ACCESS: &str = r#"{
     {"app": "so.tilo.notes", "document": "board",
      "rules": [{"recipient": "everyone", "access": "view"}]}
   ],
+  "emoji": {
+    "can_add": true,
+    "emoji": [
+      {"name": "party", "picture": "", "added_by": "ada", "mine": true, "can_remove": true}
+    ]
+  },
   "agent_answers": [
     {"agent": "a1", "person": "ada", "app": "so.tilo.mail",
      "read": "allow", "change": "ask", "outside": "deny"}
@@ -598,5 +604,35 @@ fn an_invitation_is_made_through_the_sessions_invite() {
             .iter()
             .any(|invocation| invocation.contains("session:invite")),
         "the session's invite is asked: {asked:?}"
+    );
+}
+
+/// The workspace's own emoji are listed with their names, and removing one is the workspace's
+/// verb; a person who may add one is offered the picture picker.
+#[test]
+fn the_workspaces_emoji_are_listed_and_removed() {
+    let (host, view) = access_page();
+    let shown = texts(&view);
+    for words in ["Emoji", ":party:", "Yours", "Add a picture"] {
+        assert!(
+            shown.iter().any(|text| text.contains(words)),
+            "{words} shows on the page: {shown:?}"
+        );
+    }
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Remove :party:"),
+    )
+    .expect("the emoji is removed");
+    let asked = sent.last_args_on("tilo.workspace", "remove-emoji");
+    assert_eq!(
+        asked
+            .iter()
+            .find(|(named, _)| named == "name")
+            .map(|(_, value)| value.clone()),
+        Some(Value::text("party"))
     );
 }

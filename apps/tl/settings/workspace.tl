@@ -309,6 +309,53 @@ view workspace_pane(s: Settings) {
             )
         }
     }
+    if let emoji = access.emoji {
+        ui.Section("Emoji") {
+            ui.Text(
+                "Pictures of the workspace's own, drawn wherever :name: is said in any app of the workspace. A picture is kept small; the workspace's own service makes it fit.",
+                role: .caption,
+                secondary: true,
+            )
+            if emoji.can_add {
+                ui.Button("Add a picture", icon: .image_plus) {
+                    on press: file.choose(
+                        add_emoji_picture(s),
+                        accept: ["image/png", "image/jpeg", "image/webp"],
+                    )
+                }
+            }
+            if emoji.emoji.is_empty() {
+                ui.Text("The workspace has no emoji of its own yet.", role: .caption)
+            }
+            for one in emoji.emoji {
+                ui.ListRow(
+                    ":{one.name}:",
+                    secondary: if one.mine { "Yours" } else { "Added by someone here" },
+                    icon: .smile,
+                ) {
+                    trailing: {
+                        row(gap: .related, align: .center, wrap: true) {
+                            ui.Avatar(
+                                name: ":{one.name}:",
+                                picture: "data:image/png;base64,{one.picture}",
+                            )
+                            if one.can_remove {
+                                ui.Button(
+                                    "Remove :{one.name}:",
+                                    icon: .trash,
+                                    icon_only: true,
+                                    role: .destructive,
+                                    size: .small,
+                                ) {
+                                    on press: workspace.access.remove_emoji(name: one.name)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     if not access.agent_answers.is_empty() {
         ui.Section("What agents may do") {
             ui.Text(
@@ -652,4 +699,13 @@ fn invitation_link(value: json.Value) -> Text {
 /// Put an invitation's link on the clipboard, to hand to whoever is being invited.
 action copy_invite(link: Text) uses clipboard (icon: .copy, label: "Copy the invitation link") {
     clipboard.copy(link)
+}
+
+/// Add the picture `file` holds to the workspace's emoji: the session reads it on this device,
+/// makes it small and adds it under a name from its file name.
+action add_emoji_picture(s: Settings, file: File) (
+    icon: .image_plus,
+    label: "Add a picture to the workspace's emoji",
+) {
+    workspace.access.add_emoji(name: "", path: file.url)
 }

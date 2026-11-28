@@ -2952,6 +2952,7 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-administrator = Administrator
     .w-here = Hier
     .w-this-workspace = Dieser Arbeitsbereich
+    .w-emoji = Emoji
     .w-rename = Umbenennen
     .w-name = Name
     .w-its-own = Eigen
@@ -2975,6 +2976,7 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-take-back = { $name } zurücknehmen
     .w-give = { $name } geben
     .w-remove = { $person_name } entfernen
+    .w-remove-3 = :{ $name }: entfernen
     .w-roles-of-the-workspace-s-own-2 = Eigene Rollen des Arbeitsbereichs
     .w-roles-this-workspace-defines-for-itself = Rollen, die dieser Arbeitsbereich für sich festlegt, jede mit ihren eigenen Regeln: gib eine von der Zeile einer Person aus.
     .w-no-role-of-your-own-yet = Noch keine eigene Rolle.
@@ -3040,6 +3042,13 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-make-an-invitation = Eine Einladung machen
     .w-the-invitation = Die Einladung
     .w-copy-the-link = Den Link kopieren
+    .w-pictures-of-the-workspace-s-own = Eigene Bilder des Arbeitsbereichs, gezeichnet, wo :name: in einer App des Arbeitsbereichs gesagt wird. Ein Bild bleibt klein; der Dienst des Arbeitsbereichs macht es passend.
+    .w-add-a-picture = Ein Bild hinzufügen
+    .w-the-workspace-has-no-emoji-of = Der Arbeitsbereich hat noch kein eigenes Emoji.
+    .w-added-by-someone-here = Von jemandem hier hinzugefügt
+    .w-data-image-png-base64 = data:image/png;base64,
+    .w-yours-2 = Deins
+
 
 
 d-x5mccl3q = Personenwörter II
@@ -3230,3 +3239,9 @@ d-hmvh4xel-publisher = Herausgeber
 
 
 d-hmvh4xel-surface = Oberfläche
+d-y6o7yd4n-link = Link
+
+d-nqhhqesz = Ein Bild zu den Emoji des Arbeitsbereichs hinzufügen
+    .doc = Das Bild aus `file` zu den Emoji des Arbeitsbereichs hinzufügen: die Sitzung liest es auf diesem Gerät, macht es klein und fügt es unter einem Namen aus seinem Dateinamen hinzu.
+d-nqhhqesz-file = Datei
+

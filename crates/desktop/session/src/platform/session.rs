@@ -1754,6 +1754,11 @@ impl Session {
                     .map(|desktop| std::sync::Arc::clone(desktop.chosen())),
                 std::rc::Rc::new(crate::workspace_access::declared_outside),
                 mounts,
+                Some(tilo_session_client::daemon_documents::DaemonShell::new(
+                    daemon_link.clone(),
+                    tilo_rt::app().handle().clone(),
+                )),
+                options.wake.handle(),
             )));
         // The layouts this machine installs and the keys of the one inspected, drawn for a pane.
         services
