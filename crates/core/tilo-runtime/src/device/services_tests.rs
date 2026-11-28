@@ -2718,6 +2718,41 @@ fn founding_on_a_persons_device_is_told_it_has_one() {
     }
 }
 
+const FIRST_LOGIN_TEST: &str =
+    "device::services::tests::a_computers_first_login_founds_its_workspace_as_its_person_serves";
+
+/// A fresh computer, whose root this process just made, founds the person's workspace as the
+/// start serves them, and the founding call waiting for it is answered served, well inside the
+/// bound: a founding login is never told its workspace is not bound.
+#[test]
+fn a_computers_first_login_founds_its_workspace_as_its_person_serves() {
+    let Some(root) = isolated_root(FIRST_LOGIN_TEST) else {
+        return;
+    };
+    let keys = tilo_identity::provisioning::collaboration_identity_paths();
+    let taken = tilo_device_identity::persist::take_device_key(&keys).unwrap();
+    let device = taken.key().verifying_key().to_bytes();
+    let person = tilo_device_identity::login::served_cert(&keys)
+        .expect("the person made here certified this device")
+        .user_public_key;
+    let founding = Arc::new(crate::device::unclaimed::Founding::default());
+    let waiting = Arc::clone(&founding);
+    let call = std::thread::spawn(move || {
+        tilo_rt::app()
+            .handle()
+            .block_on(waiting.issue(person, &[], |_| {}))
+    });
+    let began = Instant::now();
+    let daemon = Daemon::start_locked(&root, &mut |_| {}, false, (device, None), &founding, None)
+        .expect("the person's services start on the computer that made their root");
+    let answer = call.join().expect("the founding call's wait ends");
+    let took = began.elapsed();
+    assert!(answer.is_ok(), "answered served: {answer:?}");
+    assert!(took < Duration::from_secs(20), "under the bound: {took:?}");
+    assert!(daemon.workspace().is_ok(), "the founded workspace is here");
+    assert_eq!(taken.key().verifying_key().to_bytes(), device);
+}
+
 const ROOT_ALONE_TEST: &str =
     "device::services::tests::a_computer_given_the_persons_root_founds_no_second_workspace";
 
