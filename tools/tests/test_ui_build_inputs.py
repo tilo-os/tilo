@@ -33,6 +33,7 @@ class BuildInputs:
         self.addCleanup(self.temporary.cleanup)
         self.package = Path(self.temporary.name) / self.SOURCE.relative_to(ROOT)
         (self.package / "src").mkdir(parents=True)
+        (self.package / "tests").mkdir(exist_ok=True)
         manifest = (
             '[package]\nname = "ui-build-inputs"\nversion = "0.0.0"\n'
             'edition = "2024"\nautotests = false\n[workspace]\n'
@@ -127,9 +128,15 @@ class UiBuildInputs(BuildInputs, unittest.TestCase):
     SOURCE = ROOT / "crates/ui/ui-core"
     FIXTURES = {
         "tests/fixtures/test_image.png.hex": "test_image.png",
-        "../../engines/paint-stream/tests/fixtures/layers.top.png.hex": "layers.top.png",
     }
     SCANS = True
+
+
+class UiWebviewBuildInputs(BuildInputs, unittest.TestCase):
+    SOURCE = ROOT / "crates/ui/ui-webview"
+    FIXTURES = {
+        "../../engines/paint-stream/tests/fixtures/layers.top.png.hex": "layers.top.png",
+    }
 
 
 if __name__ == "__main__":
