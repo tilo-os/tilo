@@ -661,6 +661,11 @@ view accounts_pane() {
                 }
                 ui.TextInput(bind: cloud_name, placeholder: "The name shown for it", fill)
             }
+            if cloud_kind == "nextcloud" or cloud_kind == "webdav" {
+                ui.Text("Such as https://cloud.example.org", role: .caption, secondary: true)
+            } else if cloud_kind == "caldav" {
+                ui.Text("Such as dav.example.org", role: .caption, secondary: true)
+            }
             if cloud_kind == "caldav" {
                 row(gap: .related, align: .center) {
                     ui.Toggle(bind: cloud_read_only)
