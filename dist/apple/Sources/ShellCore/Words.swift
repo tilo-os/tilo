@@ -4,7 +4,7 @@ import Foundation
 /// English. The page's own words are the page's; these are the menus, the screens the
 /// shell shows when there is no page, and what the system shows for it.
 ///
-/// Two apps are built from these sources, so no sentence names one: where the app's own name
+/// One app is built from these sources, so no sentence names it: where the app's own name
 /// belongs a sentence has `{app}`, and the name is the bundle's. Where a sentence names the
 /// site the app opens it has `{site}`.
 public enum Words: String, CaseIterable, Sendable {

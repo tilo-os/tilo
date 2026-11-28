@@ -21,12 +21,12 @@ tilo_automerge_isolate::test_worker!();
 mod server;
 mod support;
 
-use server::{Server, WORKSPACE_NAME};
+use server::WORKSPACE_NAME;
 
 #[test]
 fn a_phone_signs_in_with_a_ticket_and_sees_its_workspace_and_its_apps() {
-    let (_home, server) = Server::for_phone();
-    let laptop = server.laptop();
+    let (_home, server) = server::for_phone();
+    let laptop = server::laptop(&server);
     let scratch = tempfile::tempdir().unwrap();
     // The workspace runs Notes, its host keeping the package; the phone lists it once it joins.
     server.install(&server::notes_tapp(scratch.path()));
@@ -92,10 +92,18 @@ fn a_phone_signs_in_with_a_ticket_and_sees_its_workspace_and_its_apps() {
     });
     assert_eq!(devices.own.as_deref(), Some(own.as_str()));
 
+    // Nothing is installed on the phone: the app the workspace runs is the only one that runs,
+    // and every other app the workspace names still waits for a source.
     let apps = server::notes_listed(&phone, &server.workspace);
-    assert!(
-        apps.iter().any(|app| app.name == "Notes"),
-        "Notes is listed by its name: {apps:?}"
+    let running: Vec<_> = apps
+        .iter()
+        .filter(|app| app.pending.is_none())
+        .map(|app| (app.key.as_str(), app.name.as_str()))
+        .collect();
+    assert_eq!(
+        running,
+        [(server::NOTES, "Notes")],
+        "the app the workspace runs: {apps:?}"
     );
 
     phone.stop().expect("the phone's daemon stops");

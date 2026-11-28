@@ -86,14 +86,15 @@ tempfile.workspace = true
 tracing-subscriber.workspace = true
 # The phone's places, set as its launch sets them and put back after the test.
 tilo-test-env = { path = "../../../tools/test-env" }
-# The person's laptop that prints the phone's ticket, and the server it enters.
+# The device keys a phone's daemon took, as a session's sign-in reaches them.
 tilo-api = { path = "../../../crates/core/tilo-api", features = ["test-support"] }
 tilo-device-identity = { path = "../../../crates/core/tilo-device-identity" }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
-# The person's server the phone signs in to, and the `keep_app_file` that hands it a package
-# without a device's session.
+# The person's server the phone signs in to, with Notes installed into its workspace.
 test-server = { path = "../../../tools/test-server" }
 tilo-workspace-service = { path = "../../../crates/core/tilo-workspace-service", features = ["files", "test-support", "agents"] }
+# The person's list record, which a test writes as the device keeping their root does.
+tilo-server-protocol = { path = "../../../crates/core/tilo-server-protocol" }
 tilo-person-services = { path = "../../../crates/core/person-services", features = ["test-support", "agents"] }
 tilo-app-host = { path = "../../../crates/core/app-host", features = ["files", "test-support", "agents"] }
 # The host's WebPush sender, which reaches a push service on this machine in tests, and the
@@ -103,16 +104,13 @@ tilo-runtime = { path = "../../../crates/core/tilo-runtime", features = ["test-s
 rcgen.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
-tilo-server-protocol = { path = "../../../crates/core/tilo-server-protocol" }
-tilo-user-identity = { path = "../../../crates/core/tilo-user-identity" }
 tilo-clock = { path = "../../../crates/platform/tilo-clock" }
 ed25519-dalek.workspace = true
-iroh.workspace = true
 # Notes, built from the tree and installed into the workspace the phone joins, and the store a
 # first start installs the packages its APK carries into.
 tilolang-cli = { path = "../../../crates/lang/tilolang-cli" }
 package-store = { package = "tilo-package-store", path = "../../../crates/core/package-store", features = ["store"] }
-# A workspace that runs Notes: its package, installed through the workspace's published action.
+# The members a workspace's records name, as a device's tests write them.
 tilo-actions = { path = "../../../crates/core/actions" }
 hex.workspace = true
 # The server's Automerge workers are this test binary, started again.

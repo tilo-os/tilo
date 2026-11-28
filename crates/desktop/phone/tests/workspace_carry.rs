@@ -49,10 +49,10 @@ fn a_phone_carries_what_it_kept_before_sign_in_into_the_workspace() {
     // The APK carries Notes: this phone's first start installs it into its store, and the
     // person's own workspace starts with it, so what the app kept before anyone signed in is
     // carried into a workspace that runs it.
-    server::Server::install_on_device(&notes.tapp);
+    server::install_on_device(&notes.tapp);
     let server = Server::start();
     home.relay(&server.relay_url());
-    server.serving_tilolang();
+    server::serving_tilolang(&server);
     let own = server.own();
     // The workspace runs Notes before the phone ever joins it.
     server.install(&notes.tapp);
@@ -82,7 +82,7 @@ fn a_phone_carries_what_it_kept_before_sign_in_into_the_workspace() {
         laptop,
         phone,
         devices,
-    } = server.joined();
+    } = server::joined(&server);
     // The phone is in the person's own workspace, which every device of theirs finds by their
     // key alone: there is where what they kept before sign-in goes.
     assert_eq!(devices.own.as_deref(), Some(own.as_str()));

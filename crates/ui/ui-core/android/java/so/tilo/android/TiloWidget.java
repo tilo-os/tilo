@@ -6,7 +6,6 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.net.Uri;
 import android.util.Log;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -91,17 +90,6 @@ public class TiloWidget extends AppWidgetProvider {
     private static PendingIntent tap(Context context, String link, int request) {
         Intent launch =
                 context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-        if (launch == null) return null;
-        Intent open = new Intent(launch);
-        if (link != null && !link.isEmpty()) {
-            open.putExtra(TiloNotifications.EXTRA_TOLD, link);
-            open.setData(Uri.parse(link));
-        }
-        open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        return PendingIntent.getActivity(
-                context,
-                request,
-                open,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return launch == null ? null : TiloNotifications.pending(context, launch, link, request);
     }
 }

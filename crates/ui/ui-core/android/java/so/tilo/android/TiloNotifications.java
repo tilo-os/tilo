@@ -88,7 +88,7 @@ public final class TiloNotifications {
     }
 
     /** The activity a tap on the notification, or on one of its buttons, starts. */
-    private static PendingIntent pending(
+    static PendingIntent pending(
             Context context, Intent launch, String link, int request) {
         Intent intent = new Intent(launch);
         if (link != null && !link.isEmpty()) {

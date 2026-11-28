@@ -174,15 +174,15 @@ fn armed_once(
 
 #[test]
 fn an_alarm_set_for_the_phone_rings_there_with_no_network() {
-    let (_home, server) = Server::for_phone();
+    let (_home, server) = server::for_phone();
     // The person's server runs the language its program links, as a computer's daemon does.
-    server.serving_tilolang();
+    server::serving_tilolang(&server);
     // The phone mounts on its daemon what its app does, its platform's notifications among it.
     let platform = Arc::new(Platform::default());
     tilo_runtime::device::capabilities::mount(tilo_phone::worker::capabilities(
         Arc::clone(&platform) as Arc<dyn Notifier>,
     ));
-    let Joined { laptop, phone, .. } = server.joined();
+    let Joined { laptop, phone, .. } = server::joined(&server);
     let (key, _) =
         tilo_device_identity::persist::load_or_create_device_key(&tilo_api::calls::device_keys())
             .expect("the phone's key");

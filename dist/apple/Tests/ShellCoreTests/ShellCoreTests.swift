@@ -409,7 +409,7 @@ final class WordsTests: XCTestCase {
         }
     }
 
-    private static let apps = ["Tilo Shell", "Tilo Assistant"]
+    private static let apps = ["Tilo Shell"]
 
     func testSentencesFollowTheDesignLanguage() {
         for app in Self.apps {
@@ -421,7 +421,7 @@ final class WordsTests: XCTestCase {
                 let unquoted = english.replacing(/“[^”]*”/, with: "")
                 let later = unquoted.split(separator: " ").dropFirst().filter { $0.first?.isUppercase == true }
                     .map { $0.trimmingCharacters(in: .punctuationCharacters) }
-                XCTAssertTrue(later.allSatisfy { ["Tilo", "Shell", "Assistant", "Mac"].contains($0) }, english)
+                XCTAssertTrue(later.allSatisfy { ["Tilo", "Shell", "Mac"].contains($0) }, english)
                 // No facts joined by a dot or a dash, nothing shouted.
                 for joined in [" · ", " - ", " – ", " — ", "!"] {
                     XCTAssertFalse(english.contains(joined), english)
@@ -430,12 +430,10 @@ final class WordsTests: XCTestCase {
         }
     }
 
-    func testEachAppSaysItsOwnNameAndNeverTheOthers() {
+    func testTheAppSaysItsOwnNameAndNoSentenceNamesIt() {
         for words in Words.allCases {
-            // No sentence names an app by itself: the name is the bundle's.
-            for word in ["Shell", "Assistant"] {
-                XCTAssertFalse(words.english.contains(word), words.english)
-            }
+            // No sentence names the app by itself: the name is the bundle's.
+            XCTAssertFalse(words.english.contains("Shell"), words.english)
             for app in Self.apps {
                 let said = words.said(as: app, site: "https://tilo.example")
                 XCTAssertFalse(said.contains("{") || said.contains("%"), said)
@@ -448,15 +446,14 @@ final class WordsTests: XCTestCase {
         XCTAssertEqual(Words.noLink.said(as: "Tilo Shell", site: "http://tilo.localhost:24120"),
                        "The clipboard holds no link into http://tilo.localhost:24120, the Tilo site this app opens.")
         XCTAssertEqual(Words.quit.said(as: "Tilo Shell"), "Quit Tilo Shell")
-        XCTAssertEqual(Words.quit.said(as: "Tilo Assistant"), "Quit Tilo Assistant")
         // The name a person reads under the icon, before the bundle's short one.
-        XCTAssertEqual(Words.appName(info: ["CFBundleDisplayName": "Tilo Assistant", "CFBundleName": "Short"]), "Tilo Assistant")
+        XCTAssertEqual(Words.appName(info: ["CFBundleDisplayName": "Tilo Shell", "CFBundleName": "Short"]), "Tilo Shell")
         XCTAssertEqual(Words.appName(info: ["CFBundleDisplayName": "", "CFBundleName": "Tilo Shell"]), "Tilo Shell")
     }
 
-    /// What a bundle says of itself is written by the build, for the app it builds: a file
-    /// that named one app would say that name in the other.
-    func testNoFileOfABundleNamesOneOfTheTwoApps() throws {
+    /// What a bundle says of itself is written by the build, for the app it builds: no file of it
+    /// names the app.
+    func testNoFileOfABundleNamesTheApp() throws {
         let folder = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Bundle")

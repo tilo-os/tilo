@@ -168,14 +168,14 @@ fn told_with_button(words: &str, title: &str) -> ToTell {
 
 #[test]
 fn a_phone_is_told_what_waits_while_it_runs_and_through_its_push_endpoint_while_it_is_closed() {
-    let (_home, server) = Server::for_phone();
+    let (_home, server) = server::for_phone();
     let person = server.person.verifying_key().to_bytes();
     let push = PushService::start(&server.runtime);
     let Joined {
         laptop: _laptop,
         phone,
         ..
-    } = server.joined();
+    } = server::joined(&server);
 
     // The phone's own key, kept in its files, is what it hands its host and what opens its pushes.
     let data = tilo_paths::data_dir().expect("the phone's data directory");

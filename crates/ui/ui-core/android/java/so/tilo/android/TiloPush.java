@@ -238,15 +238,8 @@ public class TiloPush extends BroadcastReceiver {
     /** Load the app's Rust library, which the activity loads too when it runs. */
     private static void load(Context context) {
         try {
-            ApplicationInfo info =
-                    context.getPackageManager()
-                            .getApplicationInfo(
-                                    context.getPackageName(), PackageManager.GET_META_DATA);
-            String library = info.metaData.getString("android.app.lib_name");
-            if (library != null && !library.isEmpty()) {
-                System.loadLibrary(library);
-            }
-        } catch (PackageManager.NameNotFoundException | UnsatisfiedLinkError e) {
+            System.loadLibrary(TiloActivity.libraryName(context));
+        } catch (IllegalStateException | UnsatisfiedLinkError e) {
             Log.w(TAG, "the app's library did not load: " + e);
         }
     }

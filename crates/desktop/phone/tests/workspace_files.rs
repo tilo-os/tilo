@@ -41,9 +41,9 @@ const EDITED: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x
 
 #[test]
 fn a_phone_offers_its_workspace_files_and_another_device_reads_what_it_writes() {
-    let (_home, server) = Server::for_phone();
+    let (_home, server) = server::for_phone();
     let kept = kept_workspace(&server);
-    let Joined { laptop, phone, .. } = server.joined();
+    let Joined { laptop, phone, .. } = server::joined(&server);
     let workspace = server.workspace;
 
     // The phone offers the person's workspace as a root of the picker, by the name the person

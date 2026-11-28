@@ -38,24 +38,24 @@ use ui::widget::Widget as _;
 
 #[test]
 fn a_fresh_phone_lists_its_workspaces_apps() {
-    let (_home, server) = Server::for_phone();
+    let (_home, server) = server::for_phone();
     // The person's server runs the language its program links, as a computer's daemon does: what
     // reads the workspace's Notes record there, as their other devices read it.
-    server.serving_tilolang();
+    server::serving_tilolang(&server);
     let scratch = tempfile::tempdir().unwrap();
     // The workspace runs Notes before the phone ever joins it, and the phone's own start installs
     // the package its APK carries: it opens Notes from the install it verified, as any device.
     let files = server::built("files", scratch.path()).tapp;
     for tapp in [server::notes_tapp(scratch.path()), files] {
         server.install(&tapp);
-        server::Server::install_on_device(&tapp);
+        server::install_on_device(&tapp);
     }
     carried::declare();
     let Joined {
         laptop,
         phone,
         devices,
-    } = server.joined();
+    } = server::joined(&server);
     // Before the person picks one, the phone is in their own workspace: the one their root
     // names, whatever order the workspaces are listed in.
     assert_eq!(

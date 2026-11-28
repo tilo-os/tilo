@@ -37,6 +37,11 @@ public final class PageCheck {
         await device() + [shared(), opens()] + site()
     }
 
+    /// `lines` as a `--check` run reports them, each marked ok, FAIL, or unmarked.
+    nonisolated public static func report(_ lines: [Line]) -> [String] {
+        lines.map { "\($0.passed == true ? "ok  " : $0.passed == false ? "FAIL" : "    ") \($0.name): \($0.value)" }
+    }
+
     /// What this build, with the settings kept for it on this device, shows of Tilo.
     private func opens() -> Line {
         let shown = settings.alone ? "one app alone" : settings.app == nil ? "Tilo as a whole" : "Tilo as a whole, one app in front"

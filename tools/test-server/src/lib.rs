@@ -22,9 +22,11 @@
 pub mod apps;
 #[cfg(feature = "apps")]
 mod daemon;
+pub mod server;
 
 #[cfg(feature = "apps")]
 pub use daemon::ServerDaemon;
+pub use server::Server;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};

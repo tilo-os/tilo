@@ -377,9 +377,7 @@ final class RootViewController: UIViewController {
                 }
                 lines = await check.run()
             }
-            let text = lines.map { line in
-                "\(line.passed == true ? "ok  " : line.passed == false ? "FAIL" : "    ") \(line.name): \(line.value)"
-            }
+            let text = PageCheck.report(lines)
             for line in text { print("CHECK \(line)") }
             print("CHECK end")
             shown.text = text.joined(separator: "\n\n")

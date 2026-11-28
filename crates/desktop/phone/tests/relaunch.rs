@@ -29,30 +29,13 @@ const PHONE: &str = "so.tilo.phone";
 
 #[test]
 fn a_signed_in_phone_opens_its_window_in_the_workspace() {
-    let (home, server) = Server::for_phone();
-    let laptop = server.laptop();
+    let (home, server) = server::for_phone();
 
     // The phone's first launch: the person signs in with the ticket their laptop printed, and
     // the phone closes.
     {
-        let mut phone = tilo_runtime::in_process::Device::start(&support::profile())
-            .expect("the phone's daemon");
-        phone
-            .log_in(&laptop.ticket(), "Pixel")
-            .expect("the phone redeems the ticket its person's laptop printed");
-        support::until("the phone lists the workspace it joined", || {
-            let devices = phone.devices().map_err(|error| format!("{error:#}"))?;
-            if devices
-                .workspaces
-                .iter()
-                .any(|workspace| workspace.key == server.workspace)
-            {
-                Ok(())
-            } else {
-                Err(format!("{devices:?}"))
-            }
-        });
-        phone.stop().expect("the phone's daemon stops");
+        let joined = server::joined(&server);
+        joined.phone.stop().expect("the phone's daemon stops");
     }
 
     // Launched again, as the APK's `android_main` launches it: the device starts, and its window
@@ -129,7 +112,6 @@ fn a_signed_in_phone_opens_its_window_in_the_workspace() {
 
     window.app_mut().close_components();
     drop(window);
-    drop(laptop);
     drop(home);
 }
 

@@ -25,7 +25,7 @@ fn a_first_phone_starts_its_person() {
     // The APK carries Notes: the phone's first start installs it into its store, so the workspace
     // it founds runs Notes and the phone opens it from the install it verified.
     let scratch = tempfile::tempdir().unwrap();
-    server::Server::install_on_device(&server::notes_tapp(scratch.path()));
+    server::install_on_device(&server::notes_tapp(scratch.path()));
     carried::declare();
     let mut phone =
         tilo_runtime::in_process::Device::start(&support::profile()).expect("the phone's daemon");

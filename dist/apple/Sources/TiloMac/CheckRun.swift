@@ -20,10 +20,7 @@ enum CheckRun {
             case .failure(let why):
                 lines.append(PageCheck.Line(name: "site", value: "its address cannot be used (\(why))", passed: false))
             }
-            for line in lines {
-                let mark = line.passed == true ? "ok  " : line.passed == false ? "FAIL" : "    "
-                print("\(mark) \(line.name): \(line.value)")
-            }
+            PageCheck.report(lines).forEach { print($0) }
             exit(lines.contains { $0.passed == false } ? 1 : 0)
         }
         app.run()

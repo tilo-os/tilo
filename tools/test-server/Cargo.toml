@@ -20,8 +20,16 @@ tilo-runtime = { path = "../../crates/core/tilo-runtime" }
 tilo-actions = { path = "../../crates/core/actions" }
 tilo-server-protocol = { path = "../../crates/core/tilo-server-protocol" }
 tilo-action-policy = { path = "../../crates/core/action-policy" }
-tilo-workspace-service = { path = "../../crates/core/tilo-workspace-service" }
+tilo-workspace-service = { path = "../../crates/core/tilo-workspace-service", features = ["test-support"] }
 tilo-endpoint-reachability = { path = "../../crates/core/endpoint-reachability" }
+# Where a device a ticket lets in enters: the address this host is reached at, as a login carries
+# it.
+tilo-api = { path = "../../crates/core/tilo-api" }
+# A workspace's record reads, answered through the broker a host's apps are served through:
+# [`server::Server`] gives the person's workspace one before a device reads it.
+tilo-app-host = { path = "../../crates/core/app-host", features = ["test-support"] }
+# The signed package a workspace installs, whose file the workspace's host keeps.
+tilo-app-package = { path = "../../crates/core/tilo-app-package" }
 settings-store = { package = "tilo-settings-store", path = "../../crates/desktop/settings" }
 tilo-workspace-join = { path = "../../crates/core/workspace-join" }
 tilo-user-identity = { path = "../../crates/core/tilo-user-identity" }
@@ -49,7 +57,6 @@ tilo-net = { path = "../../crates/platform/tilo-net" }
 tilolang-cli = { path = "../../crates/lang/tilolang-cli", optional = true }
 package-store = { package = "tilo-package-store", path = "../../crates/core/package-store", optional = true }
 runtime-bundle = { package = "tilo-runtime-bundle", path = "../../crates/core/runtime-bundle", optional = true }
-tilo-app-package = { path = "../../crates/core/tilo-app-package", optional = true }
 launcher = { path = "../../crates/core/launcher", optional = true }
 tilo-ui-base = { version = "0.1.0", path = "../../crates/ui/ui-base", default-features = false, optional = true }
 tilo-paths = { workspace = true, optional = true }
@@ -60,7 +67,6 @@ apps = [
     "dep:tilolang-cli",
     "dep:package-store",
     "dep:runtime-bundle",
-    "dep:tilo-app-package",
     "dep:launcher",
     "dep:tilo-ui-base",
     "dep:tilo-paths",

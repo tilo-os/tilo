@@ -14,16 +14,10 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use ed25519_dalek::SigningKey;
-use iroh::{Endpoint, RelayMode, SecretKey, endpoint::presets};
-use tilo_user_identity::{DeviceCapabilities, DeviceCert, sign_device_cert};
-
 /// The phone's files: the directories Android hands the app (`getFilesDir()` and its cache), set
 /// as the process's environment before the daemon starts, as the phone's launch sets them.
 pub struct Home {
-    dir: tempfile::TempDir,
-    /// The variables the phone's places were set in, put back when the home goes.
-    env: tilo_test_env::ScopedEnv,
+    home: tilo_test_env::AndroidHome,
 }
 
 impl Home {
@@ -46,89 +40,21 @@ impl Home {
             )
             .with_test_writer()
             .try_init();
-        let dir = tempfile::Builder::new().prefix("phone").tempdir().unwrap();
-        let root = dir.path();
-        let files = root.join("files");
-        let cache = root.join("cache");
-        let set = [
-            ("HOME", root.to_path_buf()),
-            ("XDG_DATA_HOME", files.join("data")),
-            ("XDG_CONFIG_HOME", files.join("config")),
-            ("XDG_STATE_HOME", files.join("state")),
-            ("XDG_CACHE_HOME", cache.clone()),
-            ("XDG_RUNTIME_DIR", cache.join("run")),
-            ("TILO_IDENTITY_ROOT", files.join("data/tilo")),
-        ];
-        for (_, path) in &set {
-            std::fs::create_dir_all(path).unwrap();
+        Self {
+            home: tilo_test_env::AndroidHome::new().expect("the phone's home"),
         }
-        let mut env = tilo_test_env::ScopedEnv::new();
-        for (name, path) in set {
-            env.set(name, path);
-        }
-        // A phone keeps its identity's secrets in its own files: it has no keyring.
-        env.set("TILO_IDENTITY_FILE_SECRETS", "1");
-        for inherited in [
-            "TILO_RUNTIME_PROFILE",
-            "TILO_APPS_DATA_DIR",
-            "TILO_APPS_SYSTEM_DIR",
-            "TILO_AGENT_SOCKET",
-            "TILO_API_KEY",
-            "TILO_API_URL",
-            "CREDENTIALS_DIRECTORY",
-        ] {
-            env.remove(inherited);
-        }
-        Self { dir, env }
     }
 
     /// Point the phone's daemon at `url`, the relay its server answers through: its endpoint
     /// picks that relay at once instead of looking for a public one nothing here serves.
     pub fn relay(&mut self, url: &str) {
-        self.env.set("TILO_RELAY", url);
+        self.home.env().set("TILO_RELAY", url);
     }
 }
 
 /// The daemon's profile, where the phone keeps it.
 pub fn profile() -> PathBuf {
     tilo_machine::account_daemon_profile().expect("a home for the daemon's profile")
-}
-
-/// A key made from `seed`, so each test's devices are the same devices on every run.
-pub fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
-}
-
-/// `key`'s certificate, signed by `root`: a device of the person whose root it is.
-pub fn certified(root: &SigningKey, key: &SigningKey, label: &str, primary: bool) -> DeviceCert {
-    let mut cert = DeviceCert {
-        user_public_key: root.verifying_key().to_bytes(),
-        device_public_key: key.verifying_key().to_bytes(),
-        device_label: label.into(),
-        capabilities: if primary {
-            DeviceCapabilities::primary()
-        } else {
-            DeviceCapabilities::member()
-        },
-        issued_at_ns: tilo_clock::unix_now_ns().saturating_sub(1_000_000_000),
-        expires_at_ns: None,
-        signature: [0; 64],
-        issuer: None,
-    };
-    sign_device_cert(&mut cert, root).unwrap();
-    cert
-}
-
-/// An endpoint of `key`'s on this machine's loopback, reached directly.
-pub async fn endpoint(key: &SigningKey) -> Endpoint {
-    Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .secret_key(SecretKey::from_bytes(&key.to_bytes()))
-        .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .bind()
-        .await
-        .unwrap()
 }
 
 /// Ask `read` until it answers `Ok`; what it answered last is the failure.

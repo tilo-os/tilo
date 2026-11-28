@@ -13,19 +13,9 @@ final class SealedFixtureTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }
 
-    private func bytes(hex: String) -> Data {
-        var bytes = Data()
-        var rest = Substring(hex)
-        while rest.count >= 2 {
-            bytes.append(UInt8(rest.prefix(2), radix: 16) ?? 0)
-            rest = rest.dropFirst(2)
-        }
-        return bytes
-    }
-
     func testTheExtensionOpensThePushTheRustSenderSealed() throws {
         let fixture = try fixture()
-        let kept = bytes(hex: try XCTUnwrap(fixture["kept"] as? String))
+        let kept = Sealing.data(hex: try XCTUnwrap(fixture["kept"] as? String))
         let key = try XCTUnwrap(ClosedKey(kept: kept))
         let told = try XCTUnwrap(fixture["told"] as? String)
         let fields: [AnyHashable: Any] = [

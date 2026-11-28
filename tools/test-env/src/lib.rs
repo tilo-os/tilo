@@ -13,6 +13,7 @@
 //! crate.
 
 pub mod allocation;
+mod android;
 mod binary;
 #[cfg(unix)]
 mod bus;
@@ -36,6 +37,7 @@ mod stand_in;
 pub mod swtpm;
 mod wall;
 
+pub use android::AndroidHome;
 pub use binary::{binary_if_built, sibling_binary};
 #[cfg(unix)]
 pub use bus::PrivateBus;
