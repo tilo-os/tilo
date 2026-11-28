@@ -306,12 +306,6 @@ impl WorkspaceView {
     }
 
     #[must_use]
-    pub fn is_holder(&self, workspace: &str) -> bool {
-        WorkspaceId::parse(workspace)
-            .is_some_and(|workspace| self.holder_of(workspace) == Some(self.device))
-    }
-
-    #[must_use]
     pub fn reads_whole(&self, workspace: WorkspaceId) -> bool {
         self.with(workspace, |reading| reading.reads_whole)
             .unwrap_or(false)

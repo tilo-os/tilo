@@ -1201,19 +1201,6 @@ pub struct KeepingDeviceAddress {
 }
 
 impl KeepingDeviceAddress {
-    /// The address `hint` (a `TransportHint`, postcard) gives, named as its
-    /// host's certificate names it; `None` for a hint that is no signed
-    /// workspace address.
-    #[must_use]
-    pub fn of_hint(hint: &[u8]) -> Option<Self> {
-        let decoded: tilo_workspace_join::TransportHint = postcard::from_bytes(hint).ok()?;
-        tilo_workspace_join::verify_transport_hint(&decoded).ok()?;
-        Some(Self {
-            name: decoded.host.device_label,
-            hint: Some(hex::encode(hint)),
-        })
-    }
-
     /// The signed address this names, checked against its host's certificate.
     ///
     /// # Errors

@@ -476,18 +476,6 @@ impl Presence {
             .collect()
     }
 
-    /// Whether anyone but `own` and the agents it speaks for is here in a workspace this session
-    /// takes part in.
-    #[must_use]
-    pub fn anyone_else_here(&self, own: EndpointId) -> bool {
-        let own = *own.as_bytes();
-        self.present.borrow().workspaces.iter().any(|held| {
-            held.board
-                .here()
-                .any(|member| member.publisher != own && member.spoken_by != Some(own))
-        })
-    }
-
     /// Speak for `sessions`, the agents this device executes, each as
     /// `(workspace, session, member, face)`: each is here in its workspace as a member of its own,
     /// the workspace member `member` names, listed beside everyone else and said to everyone there
