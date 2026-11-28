@@ -601,6 +601,89 @@ fn files_presses_change_the_workspaces_own_folder() {
     });
 }
 
+/// The key of the entry named `name` that `tree`'s trash holds.
+fn trashed(tree: &fs_protocol::tree::Tree, name: &str) -> Option<String> {
+    tree.nodes
+        .iter()
+        .find(|(_, node)| {
+            node.parent.as_deref() == Some(fs_protocol::tree::TRASH_ID)
+                && node.name.as_bytes() == name.as_bytes()
+        })
+        .map(|(id, _)| id.clone())
+}
+
+/// What the workspace's tree put away leaves it for good from the window's Trash: one entry by
+/// Delete permanently, the two left by Empty Trash. A purge taken back puts its entry back.
+#[test]
+fn the_windows_trash_deletes_the_workspaces_entries_for_good() {
+    host::run_with(&["files"], |host| async move {
+        let workspace = host.workspace().to_owned();
+        host.install_app("so.tilo.file-explorer").await;
+        let key = host.key("Desktop");
+        let session = Session::Key(&key);
+        view(&session, &workspace).await;
+        let mut files = Vec::new();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            let content = put(&session, &workspace, name.as_bytes()).await;
+            files.push(json!({"content": content, "name": name}));
+        }
+        runs(
+            &session,
+            &workspace,
+            "files#import_dropped",
+            json!({"files": files}),
+        )
+        .await;
+        let all = json!({"paths": ["a.txt", "b.txt", "c.txt"]});
+        runs(&session, &workspace, "files#trash_entries", all).await;
+        let tree = kept_when(&host, &workspace, |tree| trashed(tree, "c.txt").is_some()).await;
+        let a = trashed(&tree, "a.txt").expect("a.txt is in the trash");
+        runs(
+            &session,
+            &workspace,
+            "files#delete_permanently",
+            json!({"path": a}),
+        )
+        .await;
+        kept_when(&host, &workspace, |tree| !tree.nodes.contains_key(&a)).await;
+        at_place(&session, &workspace, "trash", |lines| {
+            !lines.contains("a.txt") && lines.contains("b.txt")
+        })
+        .await;
+
+        let gone = person_files(&host, &workspace, "purge", json!({"entries": ["b.txt"]}))
+            .await
+            .expect("b.txt is deleted for good");
+        kept_when(&host, &workspace, |tree| trashed(tree, "b.txt").is_none()).await;
+        person_files(
+            &host,
+            &workspace,
+            "undo",
+            json!({"invocation": gone["invocation"]}),
+        )
+        .await
+        .expect("the purge is taken back while its content is held");
+        let back = kept_when(&host, &workspace, |tree| trashed(tree, "b.txt").is_some()).await;
+        let b = trashed(&back, "b.txt").unwrap();
+        assert!(
+            back.nodes[&b].hash.is_some(),
+            "b.txt names its content again"
+        );
+
+        // Empty Trash asks the person first, and runs once they allow it.
+        let (asked, _) = tried(&session, &workspace, "files#empty_trash", json!({})).await;
+        crate::language::agent_fixture::allow(&host, &asked).await;
+        kept_when(&host, &workspace, |tree| {
+            trashed(tree, "b.txt").is_none() && trashed(tree, "c.txt").is_none()
+        })
+        .await;
+        at_place(&session, &workspace, "trash", |lines| {
+            !lines.contains("b.txt") && !lines.contains("c.txt")
+        })
+        .await;
+    });
+}
+
 /// A press of the window is decided as whoever pressed it, never as Files: an agent the
 /// workspace lets read its files but not change them sees the person's folder, presses New
 /// folder, the window says why, and the tree holds no such folder.

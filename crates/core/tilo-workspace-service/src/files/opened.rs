@@ -385,7 +385,7 @@ impl OpenedFiles {
 
     /// The bytes named `hash` this workspace keeps: content put into it, or a file its tree
     /// already names.
-    fn read(&self, workspace: WorkspaceId, hash: &str) -> Option<Vec<u8>> {
+    pub(super) fn read(&self, workspace: WorkspaceId, hash: &str) -> Option<Vec<u8>> {
         let files = files_scope(workspace);
         let put = put_scope(workspace);
         self.shelf

@@ -313,7 +313,11 @@ impl Chunks {
             .doc_mut(chunk)
             .ok_or_else(|| tilo_actions::ActionError::Refused(format!("no chunk {chunk}")))?;
         doc.write_action(&document, action, ambient)?;
-        self.located.insert(node.to_owned(), chunk);
+        if matches!(action, fs_protocol::FileAction::Purge { .. }) {
+            self.located.remove(node);
+        } else {
+            self.located.insert(node.to_owned(), chunk);
+        }
         // A create is the one action that adds a node to the chunk's map, and the count the
         // next create asks for is this one's plus it.
         if matches!(action, fs_protocol::FileAction::Create { .. })

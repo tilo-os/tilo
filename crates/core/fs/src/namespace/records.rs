@@ -471,6 +471,43 @@ impl Namespace {
             .collect()
     }
 
+    /// The content each node `changes` took out of the tree named just before it went: what
+    /// taking those changes back names again.
+    pub fn content_removed_by(
+        &mut self,
+        changes: &[(TreeChunk, automerge::ChangeHash)],
+    ) -> Vec<String> {
+        use automerge::ReadDoc as _;
+        let mut named = Vec::new();
+        for &(chunk, hash) in changes {
+            let Some(nodes) = self.doc.chunk(chunk).map(|held| held.nodes.clone()) else {
+                continue;
+            };
+            let Some(doc) = self.doc.doc_mut(chunk) else {
+                continue;
+            };
+            doc.commit_named();
+            let doc = doc.committed_document();
+            let Some(before) = doc.get_change_by_hash(&hash).map(|c| c.deps().to_vec()) else {
+                continue;
+            };
+            let after: HashSet<String> = doc.keys_at(&nodes, &[hash]).collect();
+            for node in doc
+                .keys_at(&nodes, &before)
+                .filter(|node| !after.contains(node))
+            {
+                if let Ok(Some((_, obj))) = doc.get_at(&nodes, node.as_str(), &before)
+                    && let Ok(Some((value, _))) =
+                        doc.get_at(&obj, fs_protocol::tree::HASH_KEY, &before)
+                    && let Some(content) = value.as_str()
+                {
+                    named.push(content.to_owned());
+                }
+            }
+        }
+        named
+    }
+
     /// Apply `action` (a history verb: undo, redo, restore) to the document of chunk `chunk` as
     /// one change written with `context`, through the executor every resource's actions go
     /// through, and bring what the namespace reads of the tree up to date with what it moved.

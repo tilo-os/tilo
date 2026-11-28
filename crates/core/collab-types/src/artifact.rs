@@ -18,7 +18,7 @@ pub const FILES_OPEN_VERBS: [&str; 3] = ["new-folder", "new-file", "write"];
 /// The verbs of a workspace's Files tree Files' `action` on the workspace's own folder is carried
 /// out as: its `open` given content and its `write-file` put files ([`FILES_OPEN_VERBS`]); a
 /// folder is made, a rename or move makes the folders on the way and moves, a copy makes folders
-/// and files, and the trash and its restore are their own verbs. Any other action changes no file.
+/// and files, and the trash, its restore and its purge are their own verbs. Any other action changes no file.
 #[must_use]
 pub fn files_call_verbs(action: &str) -> &'static [&'static str] {
     match action {
@@ -28,6 +28,7 @@ pub fn files_call_verbs(action: &str) -> &'static [&'static str] {
         "copy-into" => &["new-folder", "new-file"],
         "trash" => &["trash"],
         "restore" => &["restore"],
+        "purge" => &["purge"],
         _ => &[],
     }
 }

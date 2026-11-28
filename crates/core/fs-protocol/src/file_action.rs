@@ -78,6 +78,9 @@ pub enum FileAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
     },
+    /// Remove `node`, which is in the trash, from the tree for good: the tree no longer names
+    /// it or its content. Undo puts it back in the trash.
+    Purge { node: String },
     /// List the chunk `chunk` in the tree's own document (chunk 0), so everyone who opens the
     /// tree opens it too: what a writer does before it makes the first node in a chunk nobody
     /// listed yet.
@@ -93,7 +96,8 @@ impl FileAction {
             | Self::Write { node, .. }
             | Self::Move { node, .. }
             | Self::Trash { node }
-            | Self::Restore { node, .. } => node,
+            | Self::Restore { node, .. }
+            | Self::Purge { node } => node,
             Self::ListChunk { .. } => ROOT_ID,
         }
     }
@@ -111,6 +115,7 @@ impl FileAction {
             Self::Move { .. } => verbs::MOVE,
             Self::Trash { .. } => verbs::TRASH,
             Self::Restore { .. } => verbs::RESTORE,
+            Self::Purge { .. } => verbs::PURGE,
             Self::ListChunk { .. } => verbs::LIST_CHUNK,
         }
     }
@@ -153,6 +158,14 @@ impl FileAction {
                 Ok(())
             }
             Self::Trash { .. } | Self::Restore { .. } => self.write_trash(doc, &nodes),
+            Self::Purge { node } => {
+                let obj = node_obj(doc, &nodes, node)?;
+                if doc.str_at(&obj, PARENT_KEY).as_deref() != Some(TRASH_ID) {
+                    return Err(ActionError::Refused("it is not in the trash".into()));
+                }
+                doc.delete(&nodes, node.as_str())?;
+                Ok(())
+            }
             Self::ListChunk { .. } => Ok(()),
         }
     }
@@ -389,10 +402,11 @@ pub mod verbs {
     pub const MOVE: &str = "move";
     pub const TRASH: &str = "trash";
     pub const RESTORE: &str = "restore";
+    pub const PURGE: &str = "purge";
     pub const LIST_CHUNK: &str = "list-chunk";
     /// Every verb, in the order the surface lists them.
-    pub const ALL: [&str; 7] = [
-        NEW_FOLDER, NEW_FILE, WRITE, MOVE, TRASH, RESTORE, LIST_CHUNK,
+    pub const ALL: [&str; 8] = [
+        NEW_FOLDER, NEW_FILE, WRITE, MOVE, TRASH, RESTORE, PURGE, LIST_CHUNK,
     ];
 }
 

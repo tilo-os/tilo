@@ -184,6 +184,7 @@ type TreeAsk {
     entry: Text = ""
     name: Text = ""
     entries: List<Text>
+    all: Bool = false
     text: Option<Text> = .none
     content: Option<Text> = .none
 }
@@ -1449,11 +1450,19 @@ action restore_entry(f: Files, name: Text) uses files, time (
 }
 
 /// Removes the entry at `path` for good.
+/// An entry of the workspace's trash, named by its key, leaves the workspace's tree.
 action delete_permanently(f: Files, path: Text) uses files (
     icon: .trash,
     label: "Delete permanently",
 ) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if workspace_place(path) {
+        let why = change_tree(f, "purge", TreeAsk(entries: [path]))
+        if why != "" {
+            s.notice = "Couldn’t delete it: {why}"
+        }
+        return
+    }
     match File.remove(path) {
         .ok(_) => { read_listing(f, s.here) }
         .err(why) => {
@@ -1462,10 +1471,18 @@ action delete_permanently(f: Files, path: Text) uses files (
     }
 }
 
-/// Empties this device's trash for good: every entry, and the receipt that would put it back.
-/// Nothing brings them back, so the person is asked first every time.
+/// Empties the workspace's trash and this device's for good.
+/// This device's entries go with the receipts that would put them back; the person is asked
+/// first every time.
 destructive action empty_trash(f: Files) uses files, time (icon: .trash, label: "Empty Trash") {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if not workspace_trash().is_empty() {
+        let why = change_tree(f, "purge", TreeAsk(entries: [], all: true))
+        if why != "" {
+            s.notice = "Couldn’t empty Trash: {why}"
+            return
+        }
+    }
     match engine.call("empty-trash", "") {
         .ok(_) => {}
         .err(why) => {
@@ -2748,11 +2765,8 @@ view entry_list(
                                 if workspace_place(e.path) { e.path } else { e.name },
                             )
                         }
-                        // The workspace keeps what its tree put away until it is restored.
-                        if not workspace_place(e.path) {
-                            ui.MenuItem("Delete permanently", icon: .trash, destructive: true) {
-                                on choose: delete_permanently(f, e.path)
-                            }
+                        ui.MenuItem("Delete permanently", icon: .trash, destructive: true) {
+                            on choose: delete_permanently(f, e.path)
                         }
                     } else {
                         if e.folder {

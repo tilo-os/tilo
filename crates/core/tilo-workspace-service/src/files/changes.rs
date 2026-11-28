@@ -1,5 +1,5 @@
 //! Files' verbs that change a workspace's own folder, made where this device holds its tree:
-//! `new-folder`, `rename`, `move`, `copy-into`, `trash`, `restore` and `write-file`, each naming
+//! `new-folder`, `rename`, `move`, `copy-into`, `trash`, `restore`, `purge` and `write-file`, each naming
 //! paths in the workspace (`Tasks/12 Plan/notes.md`), and `undo`, which takes one of them back.
 //!
 //! On a device these verbs name the device and absolute paths, and that device changes its own
@@ -13,7 +13,7 @@
 //! ([`tilo_fs::namespace`]), made in the caller's context and answered with its invocation, which
 //! `undo` takes back as History takes back any step.
 
-use fs_protocol::tree::{UNDO, WRITE_FILE};
+use fs_protocol::tree::{FILES_APP, UNDO, WRITE_FILE};
 use serde_json::{Map, Value, json};
 use tilo_actions::{ActionContext, InvocationId};
 use tilo_fs::namespace::{Changed, Namespace, Written};
@@ -120,6 +120,10 @@ fn carry_out(
             &listed(arguments, "entries")?,
         ),
         "restore" => tree.restore_entries(&listed(arguments, "entries")?),
+        "purge" => match arguments.get("all") {
+            Some(Value::Bool(true)) => tree.purge_entries(&[], true),
+            _ => tree.purge_entries(&listed(arguments, "entries")?, false),
+        },
         _ => Err(format!("Files has no `{verb}` on a workspace's own folder")),
     }
 }
@@ -133,6 +137,27 @@ fn tree_edit(edit: HistoryEdit) -> DocumentHistoryEdit {
     )
 }
 
+/// Refused when taking `changes` back would name content of a file they removed for good that
+/// is no longer held, here or by the workspace's keeper: the file would come back with no bytes.
+fn still_held(
+    tree: &mut Namespace,
+    changes: &[(fs_protocol::TreeChunk, automerge::ChangeHash)],
+    held: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    match tree
+        .content_removed_by(changes)
+        .iter()
+        .find(|hash| !held(hash))
+    {
+        Some(_) => Err(
+            "what was deleted permanently can't come back: the workspace already let its \
+             content go"
+                .to_owned(),
+        ),
+        None => Ok(()),
+    }
+}
+
 /// Take back the call `invocation` made to `tree`, as History takes back any step: its change in
 /// each document of the tree it wrote, done as `context` says. What somebody changed since stays
 /// theirs. How many of its changes were taken back.
@@ -140,11 +165,13 @@ fn undo_call(
     tree: &mut Namespace,
     invocation: InvocationId,
     context: &ActionContext,
+    held: &dyn Fn(&str) -> bool,
 ) -> Result<usize, String> {
     let changes = tree.changes_of_invocation(invocation);
     if changes.is_empty() {
         return Err("the workspace's folder holds no change of that call".to_owned());
     }
+    still_held(tree, &changes, held)?;
     let mut taken: usize = 0;
     let mut why = None;
     for (chunk, hash) in changes.into_iter().rev() {
@@ -173,7 +200,12 @@ fn undo_call(
 /// the agent session it was a step of, or the agent or app that wrote it, an agent's write
 /// through a mounted folder too. What somebody changed since stays theirs. How many changes were
 /// taken back: one.
-fn undo_step(tree: &mut Namespace, step: &str, context: &ActionContext) -> Result<usize, String> {
+fn undo_step(
+    tree: &mut Namespace,
+    step: &str,
+    context: &ActionContext,
+    held: &dyn Fn(&str) -> bool,
+) -> Result<usize, String> {
     let step = step.to_ascii_lowercase();
     if step.len() < 8 || !step.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(format!(
@@ -204,6 +236,7 @@ fn undo_step(tree: &mut Namespace, step: &str, context: &ActionContext) -> Resul
             ));
         }
     };
+    still_held(tree, &[(chunk, hash)], held)?;
     let session = made
         .as_ref()
         .and_then(|made| made.group.as_ref())
@@ -391,14 +424,22 @@ impl OpenedFiles {
                 })
             }
             UNDO => Box::new(|tree| {
+                let held = |hash: &str| {
+                    self.read(workspace, hash).is_some()
+                        || tilo_content::content_address(hash).is_some_and(|address| {
+                            let id = workspace.to_string();
+                            let kept = self.workspaces.kept_record_bytes(&id, FILES_APP, &address);
+                            kept.is_some()
+                        })
+                };
                 let taken = if let Some(step) = arguments.get("step").and_then(Value::as_str) {
-                    undo_step(tree, step.trim(), &context)?
+                    undo_step(tree, step.trim(), &context, &held)?
                 } else {
                     let id = word(arguments, "invocation")?;
                     let undone = uuid::Uuid::parse_str(&id)
                         .map(InvocationId)
                         .map_err(|_| format!("`{id}` names no call"))?;
-                    undo_call(tree, undone, &context)?
+                    undo_call(tree, undone, &context, &held)?
                 };
                 Ok(json!({
                     "action": UNDO,

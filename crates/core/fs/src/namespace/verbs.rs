@@ -491,24 +491,7 @@ impl Namespace {
         let mut ids: Vec<String> = Vec::new();
         let mut places = BTreeSet::new();
         for entry in entries {
-            let id = if trashed.contains(entry) {
-                entry.clone()
-            } else {
-                let mut of_that_name = trashed.iter().filter(|id| {
-                    self.node_parent_name(id)
-                        .is_some_and(|(_, name)| name.as_bytes() == entry.as_bytes())
-                });
-                match (of_that_name.next(), of_that_name.next()) {
-                    (Some(id), None) => id.clone(),
-                    (Some(_), Some(_)) => {
-                        return Err(format!(
-                            "the trash holds several named {entry:?}: name one by the id the \
-                             trash answered"
-                        ));
-                    }
-                    _ => return Err(format!("the trash holds no {entry:?}")),
-                }
-            };
+            let id = self.in_trash(&trashed, entry)?;
             if ids.contains(&id) {
                 return Err(format!("{entry:?} is named twice"));
             }
@@ -542,6 +525,77 @@ impl Namespace {
                 id,
                 from: None,
                 to,
+                folder,
+            });
+        }
+        Ok(Changed {
+            writes: self.document_writes(&before),
+            entries: touched,
+            made: Vec::new(),
+        })
+    }
+
+    /// The entry of the trash `entry` names: the key the trash answered it with, or the name it
+    /// had when only one entry of `trashed` has that name.
+    fn in_trash(&self, trashed: &[String], entry: &str) -> Result<String, String> {
+        if trashed.iter().any(|id| id == entry) {
+            return Ok(entry.to_owned());
+        }
+        let mut of_that_name = trashed.iter().filter(|id| {
+            self.node_parent_name(id)
+                .is_some_and(|(_, name)| name.as_bytes() == entry.as_bytes())
+        });
+        match (of_that_name.next(), of_that_name.next()) {
+            (Some(id), None) => Ok(id.clone()),
+            (Some(_), Some(_)) => Err(format!(
+                "the trash holds several named {entry:?}: name one by the id the trash answered"
+            )),
+            _ => Err(format!("the trash holds no {entry:?}")),
+        }
+    }
+
+    /// Remove `entries` of the trash from the tree for good, a folder with all it holds, or
+    /// everything the trash holds when `all` says so. Undo puts them back in the trash.
+    ///
+    /// # Errors
+    /// No entry named, one the trash does not hold, or a name several in the trash have.
+    pub fn purge_entries(&mut self, entries: &[String], all: bool) -> Result<Changed, String> {
+        let trashed = self.directly_trashed();
+        let mut ids = if all { trashed.clone() } else { Vec::new() };
+        if !all && entries.is_empty() {
+            return Err("no entry is named".to_owned());
+        }
+        for entry in entries.iter().filter(|_| !all) {
+            ids.push(self.in_trash(&trashed, entry)?);
+        }
+        ids.dedup();
+        let before = self.before_change();
+        let mut touched = Vec::new();
+        for id in ids {
+            let folder = self.node_is_dir(&id).unwrap_or(false);
+            let mut gone = vec![id.clone()];
+            let mut at = 0;
+            while let Some(parent) = gone.get(at).cloned() {
+                gone.extend(self.tree.children(&parent).cloned());
+                at = at.saturating_add(1);
+            }
+            // What a folder holds goes to the trash on its own first: only an entry of the
+            // trash is removed for good, and undo puts each back where it was.
+            for node in gone.iter().skip(1) {
+                if !self.write_action(&fs_protocol::FileAction::Trash { node: node.clone() }) {
+                    return Err("an entry of the folder could not be removed".to_owned());
+                }
+            }
+            for node in gone.iter().rev() {
+                if !self.write_action(&fs_protocol::FileAction::Purge { node: node.clone() }) {
+                    return Err("the trash did not let an entry go".to_owned());
+                }
+            }
+            self.index_nodes(&gone.into_iter().collect());
+            touched.push(Touched {
+                id,
+                from: None,
+                to: None,
                 folder,
             });
         }

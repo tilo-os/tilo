@@ -148,8 +148,8 @@ fn owner_id() -> String {
     hex::encode(root().verifying_key().to_bytes())
 }
 
-/// A workspace with an owner, a member who edits it but may not trash, and an agent the owner
-/// lets put files into its folder.
+/// A workspace with an owner, a member who edits it but may not trash, one who may trash but not
+/// delete for good, and an agent the owner lets put files into its folder.
 fn a_folder() -> (Folder, Arc<Recorder>) {
     let mut workspace = Workspace::new(WorkspaceId::from_u128(WORKSPACE), "Folder");
     workspace.policy.set_owner(owner_id());
@@ -177,6 +177,12 @@ fn a_folder() -> (Folder, Arc<Recorder>) {
     workspace.deny(
         Grantee::person("bea"),
         &fs_protocol::file_action::verb_node(None, fs_protocol::file_action::verbs::TRASH),
+        KindSet::UNDOABLE,
+    );
+    workspace.policy.add_member("cas", Role::Editor);
+    workspace.deny(
+        Grantee::person("cas"),
+        &fs_protocol::file_action::verb_node(None, fs_protocol::file_action::verbs::PURGE),
         KindSet::UNDOABLE,
     );
     let recorder = Arc::new(Recorder::default());
@@ -353,5 +359,35 @@ fn a_verb_is_decided_by_the_tree_verbs_it_is_carried_out_as() {
         recorder.changes.lock().unwrap().len(),
         1,
         "nothing else reached the tree"
+    );
+}
+
+#[test]
+fn deleting_for_good_is_a_grant_of_its_own() {
+    let (held, recorder) = a_folder();
+    let files = provider(held);
+    // An editor may delete for good by default, as they may trash.
+    call(&files, &member("bea"), verb("purge", &json!({"all": true})))
+        .expect("an editor empties the trash");
+    // One the workspace keeps from it may still trash, and is refused deleting for good.
+    let keeper = member("cas");
+    call(
+        &files,
+        &keeper,
+        verb("trash", &json!({"path": "Inbox/plan.md"})),
+    )
+    .expect("they trash");
+    let refused = call(&files, &keeper, verb("purge", &json!({"all": true})))
+        .expect_err("deleting for good is refused");
+    assert!(
+        matches!(&refused, ActionCallError::Refused { reason } if reason.contains("purge")),
+        "{refused:?}"
+    );
+    let changes = recorder.changes.lock().unwrap();
+    let verbs: Vec<&str> = changes.iter().map(|change| change.0.as_str()).collect();
+    assert_eq!(
+        verbs,
+        ["purge", "trash"],
+        "nothing of the refused call reached the tree"
     );
 }

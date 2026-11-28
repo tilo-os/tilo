@@ -1033,6 +1033,10 @@ d-bqd73x2x = Baumauftrag
        *[other] Baumaufträge
     }
 
+d-5du6rsvl = Alle
+
+d-bqd73x2x-filter-all = Alle
+
 d-ecgrzu3q = Übergeordneter Ordner
 
 d-6lkdt2rn = Ordner

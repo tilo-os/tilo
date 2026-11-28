@@ -934,6 +934,57 @@ async fn a_folder_is_kept_by_paths_and_each_call_taken_back() {
     assert_eq!(listed("Tasks/12 Plan"), ["Drafts", "report.md", "sources"]);
 }
 
+/// What the trash holds leaves the tree for good, one entry or all of it, with no content left
+/// named. Undo puts a purged entry back in the trash while its content is held here, and is
+/// refused, changing nothing, once this device no longer holds it.
+#[tokio::test]
+async fn the_trash_lets_entries_go_for_good_and_undo_needs_their_content() {
+    let put = fixture().await;
+    for name in ["a.md", "b.md", "c.md"] {
+        put.change(
+            "write-file",
+            &json!({"folder": "Inbox", "name": name, "text": format!("{name}\n")}),
+        )
+        .unwrap();
+    }
+    let held = file_at(&tree_of(&put.workspaces, &put.name).await, "Inbox", "a.md")
+        .and_then(|file| file.hash.clone())
+        .unwrap();
+    put.change(
+        "trash",
+        &json!({"folder": "Inbox", "entries": ["a.md", "b.md", "c.md"]}),
+    )
+    .unwrap();
+    let trash = || names(&read(&put, tree::LIST, &json!({"trash": true})).unwrap());
+    let gone = put.change("purge", &json!({"entries": ["a.md"]})).unwrap();
+    assert_eq!(trash(), ["b.md", "c.md"]);
+    put.change("undo", &json!({"invocation": gone["invocation"]}))
+        .unwrap();
+    assert_eq!(
+        trash(),
+        ["a.md", "b.md", "c.md"],
+        "undo put it back in the trash"
+    );
+
+    let emptied = put.change("purge", &json!({"all": true})).unwrap();
+    assert!(trash().is_empty());
+    let tree = tree_of(&put.workspaces, &put.name).await;
+    assert!(
+        tree.nodes
+            .values()
+            .all(|node| node.hash.as_deref() != Some(held.as_str())),
+        "the tree names none of a purged file's content"
+    );
+    for kept in put.shelf.0.lock().unwrap().values_mut() {
+        kept.remove(&held);
+    }
+    let refused = put
+        .change("undo", &json!({"invocation": emptied["invocation"]}))
+        .unwrap_err();
+    assert!(refused.contains("let its content go"), "{refused}");
+    assert!(trash().is_empty(), "a refused undo changes nothing");
+}
+
 /// A call naming a device, a path out of the workspace, a write with nothing to write or a call
 /// that changed nothing is refused, and changes nothing.
 #[tokio::test]

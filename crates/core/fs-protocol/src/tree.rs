@@ -668,6 +668,17 @@ impl Resource for FilesTree {
             })
             .describe("Take a file or folder out of the trash, back where it was."),
             ActionDecl::new(
+                verbs::PURGE,
+                "Delete permanently",
+                vec![node_param()],
+                |args, _| {
+                    Ok(FileAction::Purge {
+                        node: text(args, "node")?,
+                    })
+                },
+            )
+            .describe("Remove a file or folder in the trash from the workspace for good."),
+            ActionDecl::new(
                 verbs::LIST_CHUNK,
                 "List a part of the tree",
                 vec![ActionParam::required(
