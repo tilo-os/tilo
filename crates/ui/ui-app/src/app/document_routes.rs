@@ -85,10 +85,7 @@ impl App {
         let _background = crate::local_document_action::suspend();
         // Document traffic enters only the exact ownership-checked merge API.
         // A mutable widget callback is not a read-only notification boundary.
-        if !matches!(
-            event,
-            CollabEvent::Document { .. } | CollabEvent::CommittedDocument { .. }
-        ) {
+        if !matches!(event, CollabEvent::Document { .. }) {
             tilo_ui::widget::handle_collab_event(self.root_widget.as_mut(), event);
         }
     }
@@ -263,11 +260,15 @@ impl App {
         if self.document_routes.observation.as_ref() != self.bound_broker_route() {
             return false;
         }
+        // Before the broker answers, the route asked for is the one whose read readiness
+        // withholds acting: a window that is ready with no read taken yet would act on a record
+        // it has not applied.
         let route = self
             .document_routes
             .observation
             .as_ref()
-            .map(|observation| observation.route());
+            .map(|observation| observation.route())
+            .or_else(|| self.collaboration.manager.requested_primary_route());
         let live = LiveOwners::of(self.root_widget.as_ref());
         // An owner with no broker route (a record kept on this device alone) has no route to
         // join and no history to wait for: only the routed ones must be installed.
@@ -573,14 +574,22 @@ impl App {
                     self.layout.layout_dirty = true;
                 }
                 self.drain_document_routes_after_refresh();
+                // The owner took the read in, which its route's readiness waited for.
+                self.collaboration.manager.record_applied(route);
                 return;
             }
             Err(mutation) => mutation,
         };
-        let Some(observation) = self.document_routes.observation.as_ref() else {
-            return;
-        };
-        let active = observation.route() == route
+        // A record no owner here holds (one a store asked the workspace for): the stores wake so
+        // what asked for it opens it.
+        self.unheld_resource_arrived(route);
+        let primary = self
+            .document_routes
+            .observation
+            .as_ref()
+            .map(|observation| observation.route())
+            .or_else(|| self.collaboration.manager.requested_primary_route());
+        let active = primary == Some(route)
             && !self.document_routes.retired_route(route)
             && route.document.is_none();
         if !active {
@@ -593,6 +602,8 @@ impl App {
             tracing::warn!(status = ?queue.failure, "collab: routed document deferred queue refused update; resynchronization required");
         }
         self.drain_document_routes_after_refresh();
+        // The window took its record's read in, which the route's readiness waited for.
+        self.collaboration.manager.record_applied(route);
     }
 }
 

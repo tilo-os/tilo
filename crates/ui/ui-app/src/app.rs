@@ -630,11 +630,6 @@ pub struct App {
     /// state issues one `set_fullscreen` call — see [`fullscreen_request_decision`].
     window: WindowRuntime,
     #[cfg(feature = "model")]
-    committed_documents: Vec<(
-        ::collaboration::RouteSpec,
-        ::collaboration::CommittedDocument,
-    )>,
-    #[cfg(feature = "model")]
     autosave_generation: u64,
     #[cfg(feature = "model")]
     document_routes: crate::history_mode::routes::OwnerDocumentRoutes,
@@ -3134,8 +3129,6 @@ mod manual_composition_tests;
 mod number_input_layout_tests;
 
 #[cfg(test)]
-mod committed_document_tests;
-#[cfg(test)]
 mod context_menu_input_tests;
 #[cfg(test)]
 #[path = "app/history_tests.rs"]
@@ -3152,9 +3145,6 @@ mod stored_resource_tests;
 
 #[path = "app/history.rs"]
 mod framework_history;
-
-#[cfg(feature = "model")]
-mod committed_document;
 
 #[cfg(feature = "model")]
 mod document_routes;

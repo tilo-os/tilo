@@ -4790,13 +4790,6 @@ fn record_services(
     parts: &BrokerParts<'_>,
     policy_time: tilo_app_host::policy_clock::PolicyTime,
 ) {
-    // The records of the workspaces this device keeps, read for the apps, agents and programs
-    // it serves: each capture opens the record's document here, and counts it.
-    services.committed_documents = Some(Arc::new(tilo_app_host::service_reads::ServiceReads::new(
-        parts.workspaces.copies().clone(),
-        parts.workspaces.service().metrics_counter(),
-    ))
-        as Arc<dyn tilo_app_host::services::NativeDocumentReads>);
     // The device's one store, which the apps it serves write and read their resources in.
     services.resources = Some(Arc::new(
         tilo_app_host::service_resources::ServiceResources::of(parts.workspaces.service()),

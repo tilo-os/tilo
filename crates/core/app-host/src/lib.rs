@@ -66,7 +66,6 @@ pub mod published_authorization;
 pub mod seat;
 /// The route an app's traffic is addressed on, the same on every host.
 pub use tilo_broker_core::route;
-pub mod service_reads;
 pub mod service_resources;
 pub mod service_writes;
 pub mod services;

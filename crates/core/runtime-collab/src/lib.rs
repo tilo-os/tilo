@@ -48,7 +48,7 @@ mod surface_delta;
 pub use surface_delta::*;
 #[cfg(feature = "client")]
 mod client;
-pub mod committed_document;
+pub mod connection;
 pub mod event;
 #[cfg(feature = "client")]
 pub mod live_activity;
@@ -269,7 +269,7 @@ impl std::fmt::Debug for PublishedInvocationResult {
 pub struct LocalDocumentActionReport {
     /// Original authenticated channel provenance, compared with live ownership at admission.
     #[serde(default)]
-    pub ownership: Option<committed_document::ConnectionSnapshot>,
+    pub ownership: Option<connection::ConnectionSnapshot>,
     pub version: u8,
     pub invocation: uuid::Uuid,
     /// Random capture identity, preserved unchanged across retries.

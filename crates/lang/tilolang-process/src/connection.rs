@@ -102,6 +102,13 @@ impl Connection {
     pub fn poll(&self) -> Vec<CollabEvent> {
         let mut events: Vec<CollabEvent> = self.held.borrow_mut().drain(..).collect();
         events.extend(self.manager.borrow_mut().poll());
+        // The window's process takes each record's changes into its store as it is handed them,
+        // which is what its route's readiness waited for.
+        for event in &events {
+            if let CollabEvent::Document { route, .. } = event {
+                self.manager.borrow().record_applied(route);
+            }
+        }
         events
     }
 

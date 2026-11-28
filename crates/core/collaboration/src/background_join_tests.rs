@@ -59,12 +59,18 @@ fn a_joining_manager_builds_on_its_local_replica_and_takes_the_answer_as_an_even
     let mut scope = crate::wake::WakeScope::new();
     let wakes = wakes_of(&mut scope);
     let route = joining_route();
+    let mut history = automerge::AutoCommit::new();
+    {
+        use automerge::transaction::Transactable as _;
+        history.put(automerge::ROOT, "note", "kept").unwrap();
+        history.commit();
+    }
     let (manager, broker) = {
         let _entry = scope.enter();
         CollaborationManager::native_joining_fixture_for_test(
             route.clone(),
             "notes.notebook",
-            automerge::AutoCommit::new().save(),
+            history.save(),
             runtime_collab::WorkspaceStatus::Ready,
         )
     };
@@ -81,12 +87,12 @@ fn a_joining_manager_builds_on_its_local_replica_and_takes_the_answer_as_an_even
     let delivered = poll_on_wakes(
         &mut manager,
         &wakes,
-        "the route's committed history",
+        "the route's first read",
         |manager, delivered| {
             manager.state() == CollaborationState::Ready
                 && delivered
                     .iter()
-                    .any(|event| matches!(event, CollabEvent::CommittedDocument { .. }))
+                    .any(|event| matches!(event, CollabEvent::Document { .. }))
         },
     );
     assert_eq!(
@@ -98,7 +104,7 @@ fn a_joining_manager_builds_on_its_local_replica_and_takes_the_answer_as_an_even
     assert!(
         delivered
             .iter()
-            .any(|event| matches!(event, CollabEvent::CommittedDocument { .. }))
+            .any(|event| matches!(event, CollabEvent::Document { .. }))
     );
 }
 
@@ -200,12 +206,18 @@ fn a_refused_background_join_says_why() {
 fn a_join_waited_for_off_its_thread_wakes_the_app_it_was_made_for() {
     let mut scope = crate::wake::WakeScope::new();
     let wakes = wakes_of(&mut scope);
+    let mut history = automerge::AutoCommit::new();
+    {
+        use automerge::transaction::Transactable as _;
+        history.put(automerge::ROOT, "note", "kept").unwrap();
+        history.commit();
+    }
     let (manager, broker) = {
         let _entry = scope.enter();
         CollaborationManager::native_joining_fixture_for_test(
             joining_route(),
             "notes.notebook",
-            automerge::AutoCommit::new().save(),
+            history.save(),
             runtime_collab::WorkspaceStatus::Ready,
         )
     };
@@ -230,7 +242,7 @@ fn a_join_waited_for_off_its_thread_wakes_the_app_it_was_made_for() {
         |_, delivered| {
             delivered
                 .iter()
-                .any(|event| matches!(event, CollabEvent::CommittedDocument { .. }))
+                .any(|event| matches!(event, CollabEvent::Document { .. }))
         },
     );
 }
@@ -245,12 +257,18 @@ fn account_credentials_taken_while_the_route_joins_answers_once_it_is_admitted()
     let mut scope = crate::wake::WakeScope::new();
     let wakes = wakes_of(&mut scope);
     let route = joining_route();
+    let mut history = automerge::AutoCommit::new();
+    {
+        use automerge::transaction::Transactable as _;
+        history.put(automerge::ROOT, "note", "kept").unwrap();
+        history.commit();
+    }
     let (manager, broker) = {
         let _entry = scope.enter();
         CollaborationManager::native_joining_fixture_for_test(
             route.clone(),
             "notes.notebook",
-            automerge::AutoCommit::new().save(),
+            history.save(),
             runtime_collab::WorkspaceStatus::Ready,
         )
     };

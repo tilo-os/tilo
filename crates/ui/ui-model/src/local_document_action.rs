@@ -28,7 +28,7 @@ pub struct Queue(Rc<RefCell<Pending>>);
 
 #[derive(Clone)]
 struct Active {
-    ownership: Option<runtime_collab::committed_document::ConnectionSnapshot>,
+    ownership: Option<runtime_collab::connection::ConnectionSnapshot>,
     queue: Queue,
     revision: String,
     /// The input's surface moved under it: its actions get their revision once a surface they can be
@@ -42,7 +42,7 @@ struct Active {
 /// directory snapshot that supplied `revision`.
 #[derive(Clone)]
 pub struct InputRoute {
-    pub ownership: Option<runtime_collab::committed_document::ConnectionSnapshot>,
+    pub ownership: Option<runtime_collab::connection::ConnectionSnapshot>,
     pub owner: Option<uuid::Uuid>,
     pub queue: Queue,
     /// Empty when no published surface could be pinned for this input.
@@ -492,7 +492,7 @@ impl Drop for Lease {
 // the transport encoder so changes to that envelope cannot silently underbudget.
 #[derive(serde::Serialize)]
 struct BudgetReport<'a> {
-    ownership: Option<&'a runtime_collab::committed_document::ConnectionSnapshot>,
+    ownership: Option<&'a runtime_collab::connection::ConnectionSnapshot>,
     version: u8,
     invocation: uuid::Uuid,
     capture_id: uuid::Uuid,
@@ -567,7 +567,7 @@ impl std::io::Write for ReportCounter {
 }
 
 fn report_budget(
-    ownership: Option<&runtime_collab::committed_document::ConnectionSnapshot>,
+    ownership: Option<&runtime_collab::connection::ConnectionSnapshot>,
     revision: &str,
     published: Option<&PublishedInvocation>,
     encoded: &EncodedAction,

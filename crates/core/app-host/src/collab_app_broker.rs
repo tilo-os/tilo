@@ -67,7 +67,7 @@ mod app_settings_tests;
 mod authority_sample_tests;
 mod canonical_route;
 use tilo_workspace_service::workspaces::record_reads::{AppReach, app_reach};
-mod committed_document;
+mod connection;
 mod content_put;
 mod resource_read;
 pub use content_put::CONTENT_PUT_REFUSED;
@@ -119,10 +119,7 @@ mod shortcut_approval;
 )]
 mod wire;
 pub use crate::services::LaunchScope;
-pub use committed_document::{
-    AwaitingDocument, ChainHeadAnswer, DocumentBytes, HeldRevision, NativeDocumentRead,
-    NativeDocumentReadContext, NativeDocumentReads, ReadAnswering, ResourceRead,
-};
+pub use connection::NativeDocumentReadContext;
 pub(crate) use tilo_invocation_journal::{DurableInvocation, admission_request_digest};
 use tilo_invocation_journal::{InvocationJournal, InvocationKey, InvocationOwner};
 
@@ -415,10 +412,6 @@ pub struct AppBrokerState {
     stopped: AtomicBool,
     /// Keyed by the record's channel key; inserted when a connection first names the record.
     channels: Mutex<HashMap<String, ChannelSubscribers>>,
-    /// The held committed-read waits (`Await`) of each channel, by
-    /// `channel_id`: a write fanned out on a channel's route changes what
-    /// its read answers, and wakes them ([`Self::wake_committed_reads`]).
-    committed_waits: Mutex<HashMap<String, Vec<committed_document::LandedWake>>>,
     /// `Weak` so broker teardown isn't blocked by an outliving connection.
     fanout: Weak<FanoutState>,
     /// This broker while it runs: the registration an app's calls reach it through holds this,
@@ -430,8 +423,6 @@ pub struct AppBrokerState {
     /// (unit tests, a shell started without peer sync).
     publisher: Arc<PeerPublisher>,
     durable_owner_required: bool,
-    committed_read_budget: Arc<committed_document::Budget>,
-    committed_read_id: AtomicU64,
     owner_commit_failure: Mutex<Option<String>>,
     owner_commit_order: AsyncMutex<()>,
     /// The shell's one replicated workspace owner/capability authority.

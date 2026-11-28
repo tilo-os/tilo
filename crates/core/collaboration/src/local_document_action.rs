@@ -21,7 +21,7 @@ pub struct PublishedInvocation {
 #[derive(Clone)]
 pub struct CapturedAction {
     /// Original broker-authenticated provenance, separate from app action context.
-    pub ownership: Option<runtime_collab::committed_document::ConnectionSnapshot>,
+    pub ownership: Option<runtime_collab::connection::ConnectionSnapshot>,
     pub invocation: uuid::Uuid,
     /// Random identity generated once, before content binding; retained on retry.
     pub capture_id: uuid::Uuid,

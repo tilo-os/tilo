@@ -247,7 +247,7 @@ impl ProcessMonitor {
             let state = Arc::downgrade(state);
             let stop: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
                 checked.stop();
-                // Launcher ownership ended: held committed-read waits re-check
+                // Launcher ownership ended: held browser sessions and moderation re-check
                 // it now rather than on a clock.
                 tilo_identity::policy_change::announce();
                 if let Some(state) = state.upgrade() {

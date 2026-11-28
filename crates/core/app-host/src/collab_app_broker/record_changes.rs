@@ -174,7 +174,6 @@ impl AppBrokerState {
             }
             None => route,
         };
-        self.wake_committed_reads(route);
         let Ok(mut channels) = self.channels.lock() else {
             return;
         };

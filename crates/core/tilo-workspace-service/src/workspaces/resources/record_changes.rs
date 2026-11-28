@@ -130,9 +130,9 @@ fn stored_action(
 impl Workspaces {
     /// The page from byte `from` of the changes of `app`'s `record` (of `kind`, when the route
     /// named it) in `workspace` past the heads `after` (hex), in the clear, and the heads they
-    /// bring it to: none of a record the store holds nothing of. A head the record lacks is one
-    /// of the app's own changes it has not handed over yet, and says nothing of what it holds
-    /// besides.
+    /// bring it to: `absent` for a record the store holds nothing of. A head the record lacks is
+    /// one of the app's own changes it has not handed over yet, and says nothing of what it
+    /// holds besides.
     #[cfg(feature = "apps")]
     pub(in crate::workspaces) async fn opened_record_changes(
         &self,
@@ -148,31 +148,28 @@ impl Workspaces {
                     .map_err(|_| format!("{head} names no change of a record"))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let nothing = |pending| Reply::RecordChanges {
+        let absent = || Reply::RecordChanges {
             changes: Bytes::default(),
             heads: Vec::new(),
             next: None,
-            pending,
+            pending: false,
+            absent: true,
         };
-        // A workspace this device is still opening is on its way: the asker shows it arriving
-        // and asks again.
-        if self.inner.readings.held(workspace).is_none() {
-            return Ok(nothing(true));
-        }
-        let state = self
-            .workspace(workspace)
+        // A workspace this device is opening is waited for rather than asked about on a clock;
+        // one it does not hold at all refuses the read.
+        let reading = self
+            .reading_now(workspace)
             .await
             .map_err(|error| error.to_string())?;
-        let mut hosted = state.lock().await;
-        let mut store = self.store_of(&mut hosted);
+        let mut store = reading.store();
         let Some(kind) = kind_of(&self.inner.host.surfaces, &store, app, kind, record) else {
-            return Ok(nothing(false));
+            return Ok(absent());
         };
         let Some(document) = store
             .content_document(&kind, record)
             .map_err(|error| error.to_string())?
         else {
-            return Ok(nothing(false));
+            return Ok(absent());
         };
         let known: Vec<_> = after
             .into_iter()
@@ -189,7 +186,6 @@ impl Workspaces {
             .map(ToString::to_string)
             .collect();
         drop(store);
-        drop(hosted);
         Reply::record_page(&changes, heads, from)
             .ok_or_else(|| "the page starts past the record's changes".to_owned())
     }

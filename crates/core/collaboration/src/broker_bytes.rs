@@ -329,14 +329,6 @@ pub(super) async fn remote_action_round_trip(
 pub(super) fn event_diagnostics(event: &CollabEvent) -> (&'static str, Option<usize>) {
     let mut meter = ByteMeter(Some(std::mem::size_of::<CollabEvent>()));
     let kind = match event {
-        CollabEvent::CommittedDocument { route, .. } => {
-            // Capture bytes retain their own process-wide preallocation permit.
-            meter.string_capacity(&route.app_id);
-            if let Some(record) = &route.document {
-                meter.string_capacity(record);
-            }
-            "CommittedDocument"
-        }
         CollabEvent::Context { permissions, apps } => {
             context_event_bytes(permissions, permissions.capacity(), apps, &mut meter);
             "Context"

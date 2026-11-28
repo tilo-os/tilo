@@ -178,7 +178,6 @@ pub(super) fn joined_resource_type(kind: &str) -> Result<Option<String>, BrokerE
 /// What a connection holds on one record it named; every call about the record
 /// inherits its (`channel_id`, `peer_id`, identity) context.
 pub(super) struct JoinedChannel {
-    pub(super) committed_read: Rc<RefCell<committed_document::Slot>>,
     pub(super) state: Arc<AppBrokerState>,
     pub(super) directories: Rc<LocalActionDirectoryRegistry>,
     pub(super) channel_id: String,
@@ -320,7 +319,10 @@ impl JoinedChannel {
                 "this resource route has no caller-scoped signer for the write".into(),
             ));
         }
-        if route.app_id.is_empty() || route.cluster_id.is_empty() {
+        // Every command but one names a record of an app; whether the workspace seals what it
+        // keeps is a question a connection asks before any record is named.
+        let workspace_only = matches!(command, collab_types::store::wire::Command::RecordSealed);
+        if route.cluster_id.is_empty() || (route.app_id.is_empty() && !workspace_only) {
             return Err(BrokerError::failed(
                 "resources are written and read on a certified app and workspace route".into(),
             ));
@@ -368,9 +370,16 @@ impl JoinedChannel {
             if command.writes() {
                 write.await?;
             }
-            let service = service.ok_or_else(|| {
-                BrokerError::failed("this device keeps no store for apps' resources".into())
-            })?;
+            let Some(service) = service else {
+                // A host that keeps no store keeps no record either; every record a workspace
+                // keeps is sealed, and nothing here can read one.
+                if matches!(command, collab_types::store::wire::Command::RecordSealed) {
+                    return Ok(collab_types::store::wire::Reply::Sealed { sealed: true });
+                }
+                return Err(BrokerError::failed(
+                    "this device keeps no store for apps' resources".into(),
+                ));
+            };
             let record = record_of.await?;
             let caller = current.certified_caller(&route.cluster_id, false);
             let mut context = crate::services::ResourceRequestContext::authenticated(

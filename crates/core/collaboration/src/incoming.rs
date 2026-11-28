@@ -5,9 +5,8 @@ use collab_types::DocumentMutation;
 use tilo_automerge::ApplyIncoming as _;
 
 /// What reached a document's owner: the whole document, already loaded, or
-/// the changes since a revision. A committed read loads a whole document as it
-/// arrives, off the owner's thread ([`crate::CommittedDocument::with_incoming`]),
-/// so the owner's work is only what the document adds to its own.
+/// the changes since a revision. A whole document arrives loaded, off the
+/// owner's thread, so the owner's work is only what the document adds to its own.
 pub enum Incoming<'a> {
     /// The whole document.
     Whole(&'a mut AutoCommit),

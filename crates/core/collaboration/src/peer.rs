@@ -10,7 +10,7 @@ pub trait PeerTransport {
     fn connection_snapshot(
         &self,
         _: &RouteSpec,
-    ) -> Option<runtime_collab::committed_document::ConnectionSnapshot> {
+    ) -> Option<runtime_collab::connection::ConnectionSnapshot> {
         None
     }
     fn is_connected(&self) -> bool;
@@ -147,7 +147,7 @@ impl super::CollabTransport for PeerTransportAdapter {
     fn connection_snapshot(
         &self,
         route: &RouteSpec,
-    ) -> Option<runtime_collab::committed_document::ConnectionSnapshot> {
+    ) -> Option<runtime_collab::connection::ConnectionSnapshot> {
         self.check_owner();
         if self.closed.is_some() {
             return None;

@@ -2317,12 +2317,14 @@ fn assert_same_name_inline_wrapper_refused() {
         assert!(
             driver
                 .perform_named(id, &tilo_ui_base::a11y::Action::Activate)
-                .is_err()
+                .is_err(),
+            "{id} names no addressable control"
         );
         assert!(
             driver
                 .expect(&tilo_ui_app::headless::SemanticExpectation::named(id))
-                .is_err()
+                .is_err(),
+            "{id} names no addressable control"
         );
     }
     assert!(!clicked.get());

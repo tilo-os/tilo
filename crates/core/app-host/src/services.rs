@@ -9,9 +9,8 @@ pub use published::{Caller, PublishedResources, Reading, ResourceWatch};
 use std::sync::Arc;
 
 pub use crate::collab_app_broker::{
-    AudioOutputFuture, AudioOutputServices, AwaitingDocument, CallMediaFuture, CallMediaServices,
-    CertifiedPersonContext, ChainHeadAnswer, DocumentBytes, HeldRevision, MediaRequestContext,
-    NativeDocumentRead, NativeDocumentReadContext, NativeDocumentReads, ResourceRead,
+    AudioOutputFuture, AudioOutputServices, CallMediaFuture, CallMediaServices,
+    CertifiedPersonContext, MediaRequestContext, NativeDocumentReadContext,
 };
 
 /// One checked change to a workspace's saved shortcuts. The broker mints
@@ -554,8 +553,6 @@ impl FilesTreePuts for tilo_workspace_service::files::OpenedFiles {
 
 #[derive(Clone, Default)]
 pub struct ProcessServices {
-    /// Read-only existing-resource discovery, absent unless the host can carry it.
-    pub committed_documents: Option<Arc<dyn NativeDocumentReads>>,
     pub call_media: Option<Arc<dyn CallMediaServices>>,
     pub audio_output: Option<Arc<dyn AudioOutputServices>>,
     pub workspace_memberships: Option<Arc<dyn WorkspaceMemberships>>,
@@ -646,7 +643,6 @@ impl ProcessServices {
     /// The names of these services, in the order the struct declares them: a field added
     /// above belongs here too, and a host's own test compares its decisions to this list.
     pub const NAMES: &[&str] = &[
-        "committed_documents",
         "call_media",
         "audio_output",
         "workspace_memberships",

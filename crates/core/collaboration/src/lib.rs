@@ -171,12 +171,9 @@ pub use broker::{
     EndpointChannelKeys, SessionResource, display_control, has_resource_connection,
     resource_command,
 };
-// Committed reads live with the broker worker that retains them. Without the
-// broker transport no committed capture can exist, but the type stays part of
-// `CollabEvent` and native construction ownership still runs (always on the
-// non-Required path).
-#[cfg(feature = "broker-transport")]
-pub use broker::CommittedDocument;
+// A record's changes live with the broker worker that reads them from the
+// device's store. Without the broker transport no route reads one, and
+// native construction ownership runs without a bridge.
 #[cfg(all(
     feature = "broker-transport",
     any(test, feature = "test-support"),
@@ -190,57 +187,7 @@ pub use broker::native_initial;
 #[cfg(all(feature = "broker-transport", feature = "test-support", unix))]
 pub use broker::test_support;
 #[cfg(not(feature = "broker-transport"))]
-pub use portable_committed::CommittedDocument;
-#[cfg(not(feature = "broker-transport"))]
 pub mod native_initial;
-
-#[cfg(not(feature = "broker-transport"))]
-mod portable_committed {
-    /// A committed-history capture. Only the broker transport produces one,
-    /// so in a portable build the type is uninhabited.
-    #[derive(Clone, Debug)]
-    pub struct CommittedDocument {
-        never: std::convert::Infallible,
-    }
-    impl CommittedDocument {
-        pub fn with_mutation<T>(
-            &self,
-            _apply: impl FnOnce(&collab_types::DocumentMutation) -> T,
-        ) -> Result<T, String> {
-            match self.never {}
-        }
-        pub fn is_current(&self) -> bool {
-            match self.never {}
-        }
-        pub fn applied(&self) {
-            match self.never {}
-        }
-        pub fn was_applied(&self) -> bool {
-            match self.never {}
-        }
-        pub fn applies_to(&self, _document: &impl automerge::ReadDoc) -> bool {
-            match self.never {}
-        }
-        pub fn refuse(&self) {
-            match self.never {}
-        }
-        pub fn is_whole(&self) -> bool {
-            match self.never {}
-        }
-        pub fn was_refused(&self) -> bool {
-            match self.never {}
-        }
-        pub fn with_incoming<T>(
-            &self,
-            _apply: impl FnOnce(crate::Incoming<'_>) -> T,
-        ) -> Result<T, String> {
-            match self.never {}
-        }
-        pub fn take_into(&self, _document: &mut automerge::AutoCommit) -> Option<bool> {
-            match self.never {}
-        }
-    }
-}
 
 pub use collab_types::{CommitAuthor, CommitPart, DocumentMutation, UnitMutation, WorkspaceCommit};
 pub use runtime_collab::NearbyTransferPhase;
@@ -567,19 +514,9 @@ pub use runtime_collab::{ExportedAction, ExportedInput};
 
 pub use runtime_collab::route::{KeyAccessState, RouteSpec};
 
-/// The ownership types only this toolkit's endpoint mints: the committed
-/// captures its collaboration events carry.
-#[derive(Clone, Copy, Debug)]
-pub enum SdkAuthority {}
-
-impl runtime_collab::event::EndpointOwnership for SdkAuthority {
-    type CommittedRead = CommittedDocument;
-}
-
-/// One event this endpoint receives, carrying the toolkit's own ownership
-/// types. The vocabulary is defined in [`runtime_collab::event`], which the
-/// session's brokers share.
-pub type CollabEvent = runtime_collab::event::CollabEvent<SdkAuthority>;
+/// One event this endpoint receives. The vocabulary is defined in
+/// [`runtime_collab::event`], which the session's brokers share.
+pub use runtime_collab::event::CollabEvent;
 
 /// Where a manager's connection stands, as the UI shows it.
 ///
@@ -1015,12 +952,6 @@ impl CollaborationManager {
 
     pub fn private_window_instance(&self) -> Option<u64> {
         let observation = self.primary_route()?;
-        let Backend::Transport(transport) = &self.backend else {
-            return None;
-        };
-        if transport.committed_document_required(&observation.route.channel_id()) {
-            return transport.private_window_binding(&observation.route);
-        }
         let instance = observation
             .route
             .document
@@ -1324,20 +1255,16 @@ impl CollaborationManager {
             }
     }
 
-    /// Ask `route`'s reader for the whole committed read again, as an owner
-    /// being built does: a request the reader answers with an Open.
-    #[cfg(all(feature = "native", any(test, feature = "test-support")))]
-    pub fn controlled_request_whole_read_for_test(&self, route: &RouteSpec) -> bool {
-        match &self.backend {
-            Backend::Transport(transport) => {
-                transport.controlled_request_whole_read_for_test(&route.channel_id())
-            }
-            Backend::Disabled(_) => false,
+    /// The app took `route`'s first read in, as the window applied the changes the broker
+    /// delivered: a route's readiness waits for it.
+    pub fn record_applied(&self, route: &RouteSpec) {
+        if let Backend::Transport(transport) = &self.backend {
+            transport.document_applied(&route.channel_id());
         }
     }
 
     /// Why the last join of `route` failed, until a join of it succeeds:
-    /// a route that never joined (a refused committed read, a record its
+    /// a route that never joined (a refused read of its record, a record its
     /// workspace cannot create) says why here, rather than staying unready.
     #[must_use]
     pub fn route_join_failure(&self, route: &RouteSpec) -> Option<String> {
@@ -1564,7 +1491,7 @@ impl CollaborationManager {
     pub fn connection_snapshot(
         &self,
         route: &RouteSpec,
-    ) -> Option<runtime_collab::committed_document::ConnectionSnapshot> {
+    ) -> Option<runtime_collab::connection::ConnectionSnapshot> {
         let Backend::Transport(transport) = &self.backend else {
             return None;
         };
@@ -1607,6 +1534,18 @@ impl CollaborationManager {
                 (None, TransportStatus::Closed(reason)) => self.go_offline(reason),
                 (None, _) => {}
             }
+        }
+        // Polling is the owner taking what was delivered: a route's readiness is published once
+        // its first read is here, and the owner hears it before it acts on it.
+        let applied: Vec<RouteSpec> = events
+            .iter()
+            .filter_map(|event| match event {
+                CollabEvent::Document { route, .. } => Some(route.clone()),
+                _ => None,
+            })
+            .collect();
+        for route in &applied {
+            self.record_applied(route);
         }
         events
     }

@@ -691,7 +691,6 @@ impl App {
         let directory = model_refresh
             .then(|| self.begin_model_directory_refresh())
             .flatten();
-        self.pump_committed_documents();
         // One route reconcile serves both the inbound drain and the owned
         // publication queue.
         self.pump_document_routes();
@@ -971,9 +970,6 @@ impl App {
                 self.apply_document_collab_event(&route, mutation);
             }
             CollabEvent::Handoff { request } => self.apply_handoff(request),
-            CollabEvent::CommittedDocument { route, read } => {
-                self.queue_committed_document(route, read);
-            }
             CollabEvent::Invocation {
                 invocation,
                 id,

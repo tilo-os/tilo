@@ -1,18 +1,18 @@
 pub(super) fn native_history_invocation_fixture(
     history: Vec<u8>,
 ) -> NativeHistoryInvocationFixture {
-    let captures = Arc::new(std::sync::Mutex::new(Captures {
-        committed_history_fixture: Some(history),
-        invocation_fixture_enabled: true,
-        invocation_execution: Some(Ok(false)),
-        ..Captures::default()
-    }));
+    let (replace, updates) = tokio_mpsc::unbounded_channel();
     let broker = FakeBroker {
-        captures,
+        record: history_changes(&history),
+        history_updates: Some(updates),
+        captures: Arc::new(std::sync::Mutex::new(Captures {
+            invocation_fixture_enabled: true,
+            invocation_execution: Some(Ok(false)),
+            ..Captures::default()
+        })),
         ..FakeBroker::default()
     };
     let (fd, captures, thread) = stand_up_fake_broker(broker);
-    let refresh_captures = captures.clone();
     let invocation_captures = captures.clone();
     let execution_captures = captures.clone();
     let terminal_captures = captures.clone();
@@ -24,10 +24,10 @@ pub(super) fn native_history_invocation_fixture(
             Uuid::new_v4(),
         ),
         refresh: Box::new(move |history, hold| {
-            let mut captures = refresh_captures.lock().unwrap();
-            captures.committed_history_fixture = Some(history);
-            captures.committed_revision = Some([8; 32]);
-            captures.committed_recheck_hold = Some(hold);
+            let _ = replace.send(history_changes(&history));
+            // The read the app asks for is answered when it comes; the hold ends with the
+            // fixture, as a recheck the broker no longer waits on.
+            drop(hold);
         }),
         invoke: Box::new(move |id, uuid| {
             invocation_captures
@@ -61,21 +61,17 @@ pub(super) fn native_refresh_fixture(
     workspace: Uuid,
     history: Vec<u8>,
 ) -> (CollaborationManager, NativeRefreshProbe) {
+    let (replace, updates) = tokio_mpsc::unbounded_channel();
     let broker = FakeBroker {
-        captures: Arc::new(std::sync::Mutex::new(Captures {
-            committed_history_fixture: Some(history),
-            ..Captures::default()
-        })),
+        record: history_changes(&history),
+        history_updates: Some(updates),
         ..FakeBroker::default()
     };
     let (fd, captures, _thread) = stand_up_fake_broker(broker);
-    let replace = captures.clone();
     let probe = NativeRefreshProbe {
-        committed_read_count: Box::new(move || captures.lock().unwrap().committed_reads.len()),
+        committed_read_count: Box::new(move || captures.lock().unwrap().record_reads.len()),
         replace_history: Box::new(move |history| {
-            let mut captures = replace.lock().unwrap();
-            captures.committed_history_fixture = Some(history);
-            captures.committed_revision = Some([8; 32]);
+            let _ = replace.send(history_changes(&history));
         }),
     };
     (
@@ -98,13 +94,15 @@ pub(super) fn native_initial_fixture_held(
     history: Vec<u8>,
     hold: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> (CollaborationManager, Box<dyn Fn() -> usize>) {
-    let initial = Captures {
-        committed_history_fixture: Some(history),
-        committed_recheck_hold: hold,
+    let mut captures = Captures {
         ..Captures::default()
     };
+    if let Some(hold) = hold {
+        captures.record_read_holds.push_back(hold);
+    }
     let broker = FakeBroker {
-        captures: Arc::new(std::sync::Mutex::new(initial)),
+        record: history_changes(&history),
+        captures: Arc::new(std::sync::Mutex::new(captures)),
         ..FakeBroker::default()
     };
     let (fd, captures, _thread) = stand_up_fake_broker(broker);
@@ -124,13 +122,16 @@ pub(super) fn native_initial_invocation_fixture(
     CollaborationManager,
     Box<dyn Fn() -> Vec<(tilo_actions::ActionAddress, bool)>>,
 ) {
+    let mut captures = Captures {
+        record_read_refused_channels: refused_channels,
+        ..Captures::default()
+    };
+    if let Some(hold) = hold {
+        captures.record_read_holds.push_back(hold);
+    }
     let broker = FakeBroker {
-        captures: Arc::new(std::sync::Mutex::new(Captures {
-            committed_history_fixture: Some(history),
-            committed_open_refused_channels: refused_channels,
-            committed_recheck_hold: hold,
-            ..Captures::default()
-        })),
+        record: history_changes(&history),
+        captures: Arc::new(std::sync::Mutex::new(captures)),
         ..FakeBroker::default()
     };
     let (fd, captures, _thread) = stand_up_fake_broker(broker);
@@ -146,32 +147,16 @@ pub(super) fn native_initial_parked_fixture(
     history: Vec<u8>,
     hold: tokio::sync::oneshot::Receiver<()>,
 ) -> (CollaborationManager, Box<dyn Fn() -> usize>) {
+    let mut captures = Captures::default();
+    captures.record_read_holds.push_back(hold);
     let broker = FakeBroker {
-        captures: Arc::new(std::sync::Mutex::new(Captures {
-            committed_history_fixture: Some(history),
-            committed_recheck_hold: Some(hold),
-            ..Captures::default()
-        })),
+        record: history_changes(&history),
+        captures: Arc::new(std::sync::Mutex::new(captures)),
         ..FakeBroker::default()
     };
     let (fd, captures, _thread) = stand_up_fake_broker(broker);
     (
         CollaborationManager::from_sdk_fd_for_test(fd, app, workspace),
-        Box::new(move || {
-            captures
-                .lock()
-                .unwrap()
-                .committed_reads
-                .iter()
-                .filter(|request| {
-                    matches!(
-                        request,
-                        runtime_collab::committed_document::Request::Open {
-                            known_revision: Some(_)
-                        } | runtime_collab::committed_document::Request::OpenChanges { .. }
-                    )
-                })
-                .count()
-        }),
+        Box::new(move || captures.lock().unwrap().record_reads.len()),
     )
 }

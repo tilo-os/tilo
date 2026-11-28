@@ -5497,6 +5497,7 @@ mod records {
                 heads,
                 next,
                 pending: false,
+                ..
             } = reply
             else {
                 panic!("a page of the record: {reply:?}");

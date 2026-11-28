@@ -489,7 +489,6 @@ impl LocalDirectoryFixture {
         route: &CrdtRoute,
     ) -> runtime_collab::RecordHandle {
         wire_channel(JoinedChannel {
-            committed_read: Rc::new(RefCell::new(committed_document::Slot::default())),
             state: Arc::clone(&self.state),
             directories: Rc::clone(&self.directories),
             channel_id: route.channel_key(),

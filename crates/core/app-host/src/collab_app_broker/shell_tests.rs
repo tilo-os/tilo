@@ -285,40 +285,62 @@ impl PublishedResources for Published {
     }
 }
 
-/// The app's record as the daemon keeps it.
+/// The app's record as the daemon's store keeps it.
 struct DaemonReads;
 
-struct Kept;
+/// The device's reader of records, as a device decides them: the shell tests' apps read their
+/// own records and no other app's, which each join already admitted.
+struct ReadsAsTheDevice;
 
-impl DocumentBytes for Kept {
-    fn bytes(&self) -> &[u8] {
-        KEPT
+impl tilo_actions::remote::ResourceReads for ReadsAsTheDevice {
+    fn may_read<'a>(
+        &'a self,
+        _: &'a tilo_actions::remote::Caller,
+        _: &'a tilo_actions::remote::ResourceAddress,
+    ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn may_write<'a>(
+        &'a self,
+        _: &'a tilo_actions::remote::Caller,
+        _: &'a tilo_actions::remote::ResourceAddress,
+    ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn answer_read(
+        self: std::sync::Arc<Self>,
+        _: &tilo_actions::remote::Caller,
+        correlation: u64,
+        _: tilo_actions::remote::ResourceReadRequest,
+    ) -> tilo_actions::remote::ReadingAnswer {
+        Box::pin(std::future::ready(
+            tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                correlation,
+                result: Err(tilo_actions::remote::ActionCallError::Unavailable {
+                    reason: "the shell fixture answers records on their routes".into(),
+                }),
+            },
+        ))
     }
 }
 
-impl NativeDocumentReads for DaemonReads {
-    fn resource_read(&self, _: &str, _: &str, _: &str) -> ResourceRead {
-        ResourceRead::Sealed
-    }
-    fn authorize(&self, context: &NativeDocumentReadContext) -> Result<(), String> {
-        context.revalidate()
-    }
-    fn capture(
+impl crate::services::ResourceServices for DaemonReads {
+    fn command(
         &self,
-        context: &NativeDocumentReadContext,
-        _: Option<[u8; 32]>,
-        _: usize,
-    ) -> crate::collab_app_broker::ReadAnswering<'_, NativeDocumentRead> {
-        Box::pin(std::future::ready(
-            (|| -> Result<NativeDocumentRead, String> {
-                self.authorize(context)?;
-                Ok(NativeDocumentRead::Captured {
-                    revision: [5; 32],
-                    heads: Vec::new(),
-                    body: Box::new(Kept),
-                })
-            })(),
-        ))
+        _: &crate::services::ResourceRequestContext,
+        command: collab_types::store::wire::Command,
+    ) -> crate::services::ResourceAnswer {
+        use collab_types::store::wire::{Command, Reply};
+        match command {
+            Command::RecordChanges { from, .. } => Box::pin(async move {
+                Reply::record_page(KEPT, Vec::new(), from)
+                    .ok_or_else(|| "the page starts past the record".to_owned())
+            }),
+            Command::RecordSealed => Box::pin(async { Ok(Reply::Sealed { sealed: true }) }),
+            _ => Box::pin(async { Err("the daemon fixture answers record reads".to_owned()) }),
+        }
     }
 }
 
@@ -328,7 +350,9 @@ struct Device {
     _dir: tempfile::TempDir,
     /// The host holding the person's record, kept for the run of the tests that use it.
     record_host: tilo_workspace_service::workspaces::fixtures::TestHost,
-    _daemon: crate::collab_broker::BrokerHandle,
+    /// The device's daemon, kept for the run of the tests that use it and served records by
+    /// [`Device::serve_records_as_the_device`].
+    daemon: crate::collab_broker::BrokerHandle,
     daemon_socket: PathBuf,
     workspace: String,
     links: Arc<ShellLinks>,
@@ -391,7 +415,7 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
         PeerPublisher::disabled(),
         None,
         ProcessServices {
-            committed_documents: Some(Arc::new(DaemonReads)),
+            resources: Some(Arc::new(DaemonReads)),
             published: Some(Arc::new(Published)),
             shell: Some(Arc::new(ShellServices {
                 links: Arc::clone(&links),
@@ -450,7 +474,7 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
     Device {
         _dir: dir,
         record_host: host,
-        _daemon: daemon,
+        daemon,
         daemon_socket,
         workspace: id,
         links,
@@ -463,6 +487,15 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
 }
 
 impl Device {
+    /// The device's reader of records, served only where a test reads a record through the store.
+    fn serve_records_as_the_device(&self) {
+        self.daemon
+            .fanout
+            .app_broker()
+            .unwrap()
+            .serve_records(Arc::new(ReadsAsTheDevice));
+    }
+
     /// An app connecting to the shell's app socket with its launcher's `opening`: the app's
     /// end, and the shell's taking of it, attested by its launches and handed to the daemon as
     /// the seat does.
@@ -578,10 +611,8 @@ impl Endpoint {
         let record = Record::new(CrdtRoute::record(app, workspace, RECORD).channel_key(), "");
         self.call(Operation::Command {
             record: record.clone(),
-            service: Service::CommittedDocument,
-            body: runtime_collab::committed_document::Request::Writes
-                .encode()
-                .unwrap(),
+            service: Service::Resources,
+            body: serde_json::to_vec(&collab_types::store::wire::Command::RecordSealed).unwrap(),
             on_behalf_of: Vec::new(),
         })
         .await
@@ -612,6 +643,7 @@ fn launch_opening(app: &str, workspace: &str) -> Vec<u8> {
 #[tokio::test(flavor = "current_thread")]
 async fn an_app_the_shell_launched_is_served_by_the_daemon() {
     let device = device_with_shell().await;
+    device.serve_records_as_the_device();
     device
         .launched
         .record(std::process::id(), APP, &device.workspace);
@@ -621,28 +653,26 @@ async fn an_app_the_shell_launched_is_served_by_the_daemon() {
     let Ok(record) = opened else {
         panic!("the app opens its record: {opened:?}");
     };
-    let open = runtime_collab::committed_document::Request::Open {
-        known_revision: None,
-    }
-    .encode()
+    let open = serde_json::to_vec(&collab_types::store::wire::Command::RecordChanges {
+        record: None,
+        after: Vec::new(),
+        from: 0,
+    })
     .unwrap();
-    let Ok(Reply::Answer(answer)) = app
+    let read = app
         .call(Operation::Command {
             record,
-            service: Service::CommittedDocument,
+            service: Service::Resources,
             body: open,
             on_behalf_of: Vec::new(),
         })
-        .await
-    else {
-        panic!("the record reads");
+        .await;
+    let Ok(Reply::Answer(answer)) = read else {
+        panic!("the record reads: {read:?}");
     };
-    match runtime_collab::committed_document::Reply::decode(&answer).unwrap() {
-        runtime_collab::committed_document::Reply::Chunk {
-            revision, bytes, ..
-        } => {
-            assert_eq!(revision, [5; 32]);
-            assert_eq!(bytes, KEPT);
+    match serde_json::from_slice::<collab_types::store::wire::Reply>(&answer).unwrap() {
+        collab_types::store::wire::Reply::RecordChanges { changes, .. } => {
+            assert_eq!(changes.0, KEPT);
         }
         other => panic!("the daemon's record, not {other:?}"),
     }

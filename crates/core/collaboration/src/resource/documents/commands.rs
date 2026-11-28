@@ -38,6 +38,7 @@ pub fn read(ask: Ask<'_>, wanted: &DocumentAsk) -> Result<DocumentRead, String> 
         match pages.join(reply) {
             Ok(RecordPage::From(next)) => from = next,
             Ok(RecordPage::Pending) => return Ok(DocumentRead::Pending),
+            Ok(RecordPage::Absent) => return Ok(DocumentRead::Absent),
             Ok(RecordPage::Done { changes, heads }) => break (changes, heads),
             Err(reply) => return Err(format!("the workspace answered a read with {reply:?}")),
         }

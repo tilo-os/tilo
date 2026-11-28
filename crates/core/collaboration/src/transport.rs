@@ -185,14 +185,7 @@ pub trait CollabTransport: Send {
     fn connection_snapshot(
         &self,
         route: &RouteSpec,
-    ) -> Option<runtime_collab::committed_document::ConnectionSnapshot> {
-        let _ = route;
-        None
-    }
-
-    /// Native private window identity acknowledged by the original broker.
-    /// Unsupported transports and ordinary document/identity markers grant none.
-    fn private_window_binding(&self, route: &RouteSpec) -> Option<u64> {
+    ) -> Option<runtime_collab::connection::ConnectionSnapshot> {
         let _ = route;
         None
     }
@@ -282,7 +275,7 @@ pub trait CollabTransport: Send {
 
     /// Whether committed-document ownership allows publishing a document
     /// mutation on `channel` (the primary route when `None` is not yet
-    /// acknowledged). Transports without committed reads always allow it.
+    /// acknowledged). Transports whose routes read no record always allow it.
     fn document_publishable(&self, channel: Option<&str>) -> bool {
         let _ = channel;
         true
@@ -298,6 +291,11 @@ pub trait CollabTransport: Send {
     }
 
     /// Why the last join of `channel` failed, until a join of it succeeds.
+    /// The app took `channel`'s first read in: readiness that waited for it may publish.
+    fn document_applied(&self, channel: &str) {
+        let _ = channel;
+    }
+
     fn route_join_failure(&self, channel: &str) -> Option<String> {
         let _ = channel;
         None
@@ -324,14 +322,6 @@ pub trait CollabTransport: Send {
     fn controlled_document_read_phase_for_test(&self, channel: &str) -> Option<serde_json::Value> {
         let _ = channel;
         None
-    }
-
-    /// Ask `channel`'s reader for the whole committed read, as an owner being
-    /// built does. Whether the ask was taken.
-    #[cfg(any(test, feature = "test-support"))]
-    fn controlled_request_whole_read_for_test(&self, channel: &str) -> bool {
-        let _ = channel;
-        false
     }
 
     /// Whether the transport latched a terminal document publication failure.

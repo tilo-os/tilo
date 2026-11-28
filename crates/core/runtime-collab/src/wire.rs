@@ -304,14 +304,16 @@ pub enum Service {
     /// opening, write attribution, external moderation or the file
     /// clipboard, each JSON in its own envelope.
     LocalFile,
-    /// A `committed_document::Request` -> its `Reply`, in their encoding.
-    CommittedDocument,
+    /// A committed read request of an older build: never sent, refused.
+    RetiredCommittedDocument,
     /// A `tilo_actions::remote::RemoteActionFrame` the app sends another
     /// app's action -> the frame that answers it.
     RemoteAction,
     /// A `collab_types::store::wire::Command` -> its `Reply`, JSON: the app's resources, written
     /// and read in the device's one store.
     Resources,
+    /// A `connection::ConnectionRequest` -> its `ConnectionReply`, in their encoding.
+    Connection,
 }
 
 /// What an endpoint publishes about a record.

@@ -95,7 +95,6 @@ impl Workspace {
         let (connection, outgoing) = WireConnection::new(None);
         let hold = self.state.next_peer_id();
         let key = connection.open(ChannelSession::new(Rc::new(JoinedChannel {
-            committed_read: Rc::new(RefCell::new(committed_document::Slot::default())),
             state: self.state.clone(),
             directories: self.directories.clone(),
             channel_id: self.route.channel_key(),
@@ -271,6 +270,7 @@ impl crate::services::ResourceServices for KeptRecord {
                     heads: record.get_heads().iter().map(ToString::to_string).collect(),
                     next: None,
                     pending: false,
+                    absent: false,
                 })
             }
             other => Err(format!("the record answers no {other:?}")),
@@ -765,7 +765,8 @@ async fn a_service_command_is_answered_or_refused_on_its_call() {
             for service in [
                 Service::BrowserServiceSession,
                 Service::LocalFile,
-                Service::CommittedDocument,
+                Service::Connection,
+                Service::RetiredCommittedDocument,
                 Service::RemoteAction,
                 Service::Resources,
             ] {

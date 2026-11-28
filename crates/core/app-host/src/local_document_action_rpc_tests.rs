@@ -121,7 +121,6 @@ async fn local_report_admission(
                 .unwrap()
                 .clone();
             let raw = wire_channel(JoinedChannel {
-                committed_read: Rc::new(RefCell::new(committed_document::Slot::default())),
                 state: rig.state.clone(),
                 directories: rig.directories.clone(),
                 channel_id: env.route.channel_key(),
@@ -135,7 +134,7 @@ async fn local_report_admission(
             let before_stale = receipt_barriers(&rig);
             no_delivery(&rig).await;
             let mut request = runtime_collab::LocalDocumentActionReport {
-                ownership: Some(runtime_collab::committed_document::ConnectionSnapshot {
+                ownership: Some(runtime_collab::connection::ConnectionSnapshot {
                     root: env.cert.user_public_key,
                     device: env.cert.device_public_key,
                     agent: identity.agent_id.clone(),
@@ -213,7 +212,6 @@ async fn local_report_admission(
             // definitively: the app stops holding the report (and the
             // surface it was made under) instead of waiting forever.
             let app_connection = wire_channel(JoinedChannel {
-                committed_read: Rc::new(RefCell::new(committed_document::Slot::default())),
                 state: rig.state.clone(),
                 directories: rig.directories.clone(),
                 channel_id: env.route.channel_key(),

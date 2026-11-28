@@ -361,6 +361,7 @@ impl LocalPort {
                 heads: Vec::new(),
                 next: None,
                 pending: false,
+                absent: true,
             });
         };
         let known: Vec<automerge::ChangeHash> = after
@@ -483,6 +484,9 @@ impl Port for LocalPort {
             | Command::RecordChange { record: None, .. } => {
                 Err("a store held in this process opened no record of its own".to_owned())
             }
+            // A store held in this process alone keeps its records in the clear: their
+            // workspace's keys live nowhere here.
+            Command::RecordSealed => Ok(Reply::Sealed { sealed: false }),
             Command::Records => Ok(Reply::Ids(
                 self.documents
                     .borrow()

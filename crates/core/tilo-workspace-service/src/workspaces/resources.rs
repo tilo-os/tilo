@@ -3285,6 +3285,9 @@ impl Workspaces {
         // What a write moves is told the app's windows as its records are noted, with the
         // connection it came on, which holds it already. A write that may move anything names
         // nothing, and its records move whole.
+        if matches!(command, collab_types::store::wire::Command::RecordSealed) {
+            return Ok(self.record_sealed(context.workspace_id()).await);
+        }
         let items = command.moves().filter(|_| command.writes());
         // Boxed, so the scope adds nothing to the size of every caller's future.
         let answer = Box::pin(self.answer_resource_command(context, command));
@@ -3407,6 +3410,18 @@ impl Workspaces {
                 .await),
             written => written,
         }
+    }
+
+    /// Whether the workspace seals every record it keeps, as `Command::RecordSealed` is
+    /// answered: a workspace this device is still opening answers once it is held, since a
+    /// route asks this before it asks for its record's keys and the answer depends on the keys
+    /// the workspace's device holds.
+    async fn record_sealed(&self, workspace: &str) -> collab_types::store::wire::Reply {
+        let sealed = self
+            .reading_now(workspace)
+            .await
+            .is_ok_and(|reading| reading.device.is_some());
+        collab_types::store::wire::Reply::Sealed { sealed }
     }
 
     /// Carry out the record change `command` names, saying a refusal of the app's own change as

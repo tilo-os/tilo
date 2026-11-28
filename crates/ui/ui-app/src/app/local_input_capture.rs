@@ -767,7 +767,7 @@ mod tests {
         fn connection_snapshot(
             &self,
             route: &RouteSpec,
-        ) -> Option<runtime_collab::committed_document::ConnectionSnapshot> {
+        ) -> Option<runtime_collab::connection::ConnectionSnapshot> {
             Some(ownership(route))
         }
         fn is_connected(&self) -> bool {
@@ -784,8 +784,8 @@ mod tests {
             Ok(())
         }
     }
-    fn ownership(route: &RouteSpec) -> runtime_collab::committed_document::ConnectionSnapshot {
-        runtime_collab::committed_document::ConnectionSnapshot {
+    fn ownership(route: &RouteSpec) -> runtime_collab::connection::ConnectionSnapshot {
+        runtime_collab::connection::ConnectionSnapshot {
             root: [1; 32],
             device: [2; 32],
             agent: None,

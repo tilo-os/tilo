@@ -3,12 +3,7 @@
 //! session-local control the broker routes to one connection.
 //!
 //! The vocabulary is shared by the toolkit's endpoint and by the session's
-//! brokers, which fan these events out without the toolkit. One payload
-//! exists only at an SDK endpoint, which mints it itself and lets no
-//! application construct one: a committed-history capture.
-//! [`EndpointOwnership`] names what stands in its place, so a broker uses
-//! [`NoOwner`], where that variant cannot occur, and the toolkit fills in
-//! its own ownership type.
+//! brokers, which fan these events out without the toolkit.
 
 use crate::route::{KeyAccessState, RouteSpec};
 use collab_types::{
@@ -16,34 +11,13 @@ use collab_types::{
     presence::{Payload, Presence, PresenceKey, PresencePayload},
 };
 
-/// The payloads only an SDK endpoint can hold, which it mints itself.
-pub trait EndpointOwnership: Clone + std::fmt::Debug {
-    /// A disposable capture of a route's committed history, from the
-    /// admitted SDK channel itself.
-    type CommittedRead: Clone + std::fmt::Debug;
-}
-
-/// The ownership of a party that holds no SDK payloads, such as a broker:
-/// the events that carry them cannot occur.
-#[derive(Clone, Copy, Debug)]
-pub enum NoOwner {}
-
-impl EndpointOwnership for NoOwner {
-    type CommittedRead = std::convert::Infallible;
-}
-
 /// One event a collaboration endpoint receives.
 #[derive(Debug, Clone)]
 #[allow(
     clippy::large_enum_variant,
     reason = "the layout every app matches on; boxing a payload would change each of those matches"
 )]
-pub enum CollabEvent<C: EndpointOwnership = NoOwner> {
-    /// Original committed history from this SDK channel, applied by its document owner.
-    CommittedDocument {
-        route: RouteSpec,
-        read: C::CommittedRead,
-    },
+pub enum CollabEvent {
     Context {
         permissions: Vec<String>,
         /// What each app installed on this device is called, in each language
@@ -168,7 +142,7 @@ pub enum CollabEvent<C: EndpointOwnership = NoOwner> {
     },
 }
 
-impl<C: EndpointOwnership> CollabEvent<C> {
+impl CollabEvent {
     /// The changes a document event carries; `None` for every other event.
     #[must_use]
     pub const fn document_mutation(&self) -> Option<&DocumentMutation> {

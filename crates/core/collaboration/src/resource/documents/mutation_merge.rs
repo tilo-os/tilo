@@ -5,19 +5,6 @@ use tilo_automerge::ApplyIncoming as _;
 
 use super::{DocumentCheckout, ResourceStore};
 
-/// Apply an incremental stream to `doc`, whole or not at all: the hashes of the changes it
-/// carried, parsed once.
-pub(super) fn load_incremental(
-    doc: &mut AutoCommit,
-    bytes: &[u8],
-) -> Result<Vec<automerge::ChangeHash>, String> {
-    let changes = automerge::Automerge::parse_changes(bytes).map_err(|error| error.to_string())?;
-    let carried = changes.iter().map(automerge::Change::hash).collect();
-    doc.apply_incoming(changes)
-        .map_err(|error| error.to_string())?;
-    Ok(carried)
-}
-
 impl ResourceStore {
     /// Merge a replica's mutation into the open resource, validated on a private
     /// copy first: whether it changed, and the change hashes it carried.
@@ -126,10 +113,35 @@ impl ResourceStore {
                     heads
                 }
                 Err(bytes) => {
+                    // Parsed once: a first read of a record comes as its whole history, and that
+                    // history names the record it belongs to. Another record's must not merge
+                    // into this one.
+                    let changes = automerge::Automerge::parse_changes(bytes)
+                        .map_err(|error| error.to_string())?;
+                    let self_contained = changes.iter().all(|change| {
+                        change
+                            .deps()
+                            .iter()
+                            .all(|dep| changes.iter().any(|other| other.hash() == *dep))
+                    });
+                    if self_contained {
+                        let mut delivered = AutoCommit::new();
+                        delivered
+                            .apply_incoming(changes.clone())
+                            .map_err(|error| error.to_string())?;
+                        if super::super::identity(&delivered).is_some() {
+                            super::super::validate_identity(&delivered, checkout, &workspace)
+                                .map_err(|error| error.to_string())?;
+                        }
+                    }
                     candidate = local.clone();
                     // What the changes carried beyond what applied: a change whose history this
                     // replica lacks waits for it, but this route delivered it now.
-                    let mut carried = load_incremental(&mut candidate, bytes)?;
+                    let mut carried: Vec<automerge::ChangeHash> =
+                        changes.iter().map(automerge::Change::hash).collect();
+                    candidate
+                        .apply_incoming(changes)
+                        .map_err(|error| error.to_string())?;
                     carried.retain(|hash| !candidate.has_change(hash));
                     carried
                 }

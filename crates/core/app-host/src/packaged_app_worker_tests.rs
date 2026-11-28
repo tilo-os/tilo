@@ -108,7 +108,7 @@ fn launched_member_connection(
 /// A report of one edit on `route`, made by `env`'s person.
 fn edit_report(env: &Environment, route: &CrdtRoute) -> runtime_collab::LocalDocumentActionReport {
     let mut report = runtime_collab::LocalDocumentActionReport {
-        ownership: Some(runtime_collab::committed_document::ConnectionSnapshot {
+        ownership: Some(runtime_collab::connection::ConnectionSnapshot {
             root: env.cert.user_public_key,
             device: env.cert.device_public_key,
             agent: None,

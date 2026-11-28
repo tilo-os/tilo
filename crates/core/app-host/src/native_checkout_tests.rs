@@ -37,7 +37,6 @@ async fn checkout_channel(
         .unwrap()
     });
     let channel = wire_channel(JoinedChannel {
-        committed_read: Rc::new(RefCell::new(committed_document::Slot::default())),
         state: workspace.state.clone(),
         directories: workspace.directories.clone(),
         channel_id: workspace.route.channel_key(),
@@ -273,7 +272,6 @@ async fn a_channel_held_to_read_another_apps_record_refuses_every_change() {
             )
             .unwrap();
             let channel = wire_channel(JoinedChannel {
-                committed_read: Rc::new(RefCell::new(committed_document::Slot::default())),
                 state: workspace.state.clone(),
                 directories: workspace.directories.clone(),
                 channel_id: workspace.route.channel_key(),

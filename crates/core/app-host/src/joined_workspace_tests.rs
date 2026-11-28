@@ -45,9 +45,11 @@ async fn shell_on_a_joined_workspace(
             shell: Some(Arc::new(crate::shell::ShellServices {
                 links: Arc::clone(&links),
                 socket: socket.clone(),
-                documents: Arc::new(crate::service_reads::ServiceDocuments::of(
-                    member.workspaces().clone(),
-                )),
+                documents: Arc::new(
+                    ::tilo_workspace_service::device_documents::ServiceDocuments::of(
+                        member.workspaces().clone(),
+                    ),
+                ),
                 writes: Arc::new(crate::service_writes::ServiceWrites::of(
                     member.workspaces().clone(),
                 )),

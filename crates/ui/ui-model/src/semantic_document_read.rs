@@ -1,4 +1,4 @@
-//! App reader registration and the SDK's committed-read admission. An app registers a
+//! App reader registration and the SDK's admission of a reader to a record. An app registers a
 //! reader: a closed request decoder, an exact result schema and a projection over its
 //! document at given heads. The SDK alone runs a selected reader, and only over a
 //! document it can identify as the caller's canonical record: the record store's current

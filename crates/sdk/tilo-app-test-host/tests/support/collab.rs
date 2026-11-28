@@ -70,6 +70,7 @@ impl Hub {
             heads,
             next: (end < changes.len()).then(|| u64::try_from(end).unwrap()),
             pending: false,
+            absent: false,
         })
     }
 
@@ -297,6 +298,10 @@ impl Connection {
                     Command::RecordChange { changes, more, .. } => {
                         self.hub.write(&channel, self.peer, changes.0, more)?
                     }
+                    // This harness seals no record.
+                    Command::RecordSealed => {
+                        collab_types::store::wire::Reply::Sealed { sealed: false }
+                    }
                     other => {
                         return Err(format!("the typed test host's store answers no {other:?}"));
                     }
@@ -304,22 +309,6 @@ impl Connection {
                 serde_json::to_vec(&reply)
                     .map(Reply::Answer)
                     .map_err(|error| error.to_string())
-            }
-            // This harness stores no committed history and seals nothing: answer every open
-            // with the explicit legacy mode so the route follows its record.
-            Operation::Command {
-                service: Service::CommittedDocument,
-                body,
-                ..
-            } => {
-                use runtime_collab::committed_document::{Reply as Read, Request as Ask};
-                match Ask::decode(&body).map_err(std::string::ToString::to_string)? {
-                    Ask::Writes => Read::Writes { sealed: false },
-                    _ => Read::Legacy,
-                }
-                .encode()
-                .map(Reply::Answer)
-                .map_err(Into::into)
             }
             other => Err(format!("the typed test host does not answer {other:?}")),
         }

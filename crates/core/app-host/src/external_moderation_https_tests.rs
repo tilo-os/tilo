@@ -436,30 +436,31 @@ mod https_completion {
             );
         }
     }
-    impl NativeDocumentReads for StoreOwner {
-        fn authorize(&self, context: &NativeDocumentReadContext) -> Result<(), String> {
-            context.revalidate()
-        }
-        fn capture(
+    impl crate::services::ResourceServices for StoreOwner {
+        fn command(
             &self,
-            context: &NativeDocumentReadContext,
-            _: Option<[u8; 32]>,
-            maximum: usize,
-        ) -> crate::collab_app_broker::ReadAnswering<'_, NativeDocumentRead> {
-            Box::pin(std::future::ready(
-                (|| -> Result<NativeDocumentRead, String> {
-                    self.authorize(context)?;
-                    let bytes = std::fs::read(&self.0).map_err(|error| error.to_string())?;
-                    if bytes.len() > maximum {
-                        return Err("Store snapshot exceeds limit".into());
-                    }
-                    Ok(NativeDocumentRead::Captured {
-                        revision: *blake3::hash(&bytes).as_bytes(),
-                        heads: Vec::new(),
-                        body: Box::new(ReportDocument(bytes)),
-                    })
-                })(),
-            ))
+            _: &crate::services::ResourceRequestContext,
+            command: collab_types::store::wire::Command,
+        ) -> crate::services::ResourceAnswer {
+            use collab_types::store::wire::{Command, Reply};
+            let from = match command {
+                Command::RecordChanges { from, .. } => from,
+                // This harness seals no record.
+                Command::RecordSealed => {
+                    return Box::pin(async { Ok(Reply::Sealed { sealed: false }) });
+                }
+                other => {
+                    return Box::pin(async move {
+                        Err(format!("the Store fixture answers no {other:?}"))
+                    });
+                }
+            };
+            let path = self.0.clone();
+            Box::pin(async move {
+                let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+                Reply::record_page(&bytes, Vec::new(), from)
+                    .ok_or_else(|| "the page starts past the report".to_owned())
+            })
         }
     }
 

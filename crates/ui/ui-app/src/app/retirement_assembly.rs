@@ -119,13 +119,6 @@ pub(super) struct AppAssemblyValues {
     #[cfg(feature = "model")]
     pub document_routes: Option<crate::history_mode::routes::OwnerDocumentRoutes>,
     #[cfg(feature = "model")]
-    pub committed_documents: Option<
-        Vec<(
-            ::collaboration::RouteSpec,
-            ::collaboration::CommittedDocument,
-        )>,
-    >,
-    #[cfg(feature = "model")]
     pub autosave_generation: Option<u64>,
     pub actions: Option<Box<ActionRuntime>>,
     pub search_presented: Option<bool>,
@@ -252,7 +245,6 @@ pub(super) fn assemble(mut assembly: AppAssemblyOwnership) -> Box<App> {
         assembly.values.presence = Some(PresenceRuntime::new());
         assembly.values.document_routes =
             Some(crate::history_mode::routes::OwnerDocumentRoutes::default());
-        assembly.values.committed_documents = Some(Vec::new());
         assembly.values.autosave_generation = Some(0);
     }
     let Some(inputs) = assembly.inputs.as_ref() else {
@@ -323,8 +315,6 @@ pub(super) fn assemble(mut assembly: AppAssemblyOwnership) -> Box<App> {
         window: Some(window),
         #[cfg(feature = "model")]
             document_routes: Some(document_routes),
-        #[cfg(feature = "model")]
-            committed_documents: Some(committed_documents),
         #[cfg(feature = "model")]
             autosave_generation: Some(autosave_generation),
         actions: Some(actions),
@@ -413,8 +403,6 @@ pub(super) fn assemble(mut assembly: AppAssemblyOwnership) -> Box<App> {
         presence,
         accessibility,
         window,
-        #[cfg(feature = "model")]
-        committed_documents,
         #[cfg(feature = "model")]
         autosave_generation,
         #[cfg(feature = "model")]

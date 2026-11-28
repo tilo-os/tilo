@@ -20,6 +20,8 @@ fn a_cluster_route_asks_for_no_keys_follows_no_changes_and_polls_nothing() {
     let broker = FakeBroker {
         captures: Arc::new(std::sync::Mutex::new(Captures {
             key_changes: Some(Arc::clone(&changes)),
+            // The app's own route holds its keys; the cluster route can never be granted any.
+            record_sealed: true,
             ..Captures::default()
         })),
         ..FakeBroker::default()

@@ -214,6 +214,8 @@ impl Records {
                         "it is still on its way to this device; try again in a moment".into(),
                     ));
                 }
+                // The store holds no such record: it is new here.
+                Ok(RecordPage::Absent) => return Ok((Vec::new(), Vec::new())),
                 Ok(RecordPage::Done { changes, heads }) => {
                     let heads = heads
                         .iter()
@@ -891,6 +893,7 @@ pub mod testing {
                     heads: Vec::new(),
                     next: None,
                     pending: false,
+                    absent: true,
                 },
                 Some(doc) => {
                     let known: Vec<automerge::ChangeHash> = after
@@ -903,6 +906,7 @@ pub mod testing {
                         heads: doc.get_heads().iter().map(ToString::to_string).collect(),
                         next: None,
                         pending: false,
+                        absent: false,
                     }
                 }
             },
@@ -919,6 +923,8 @@ pub mod testing {
                     .map_err(|error| error.to_string())?;
                 Reply::Written
             }
+            // A terminal's records are its own and unsealed here.
+            Command::RecordSealed => Reply::Sealed { sealed: false },
             other => return Err(format!("not a command of Terminal's documents: {other:?}")),
         })
     }

@@ -29,10 +29,10 @@ mod fixtures;
 #[path = "broker_published.rs"]
 mod published;
 pub use published::SessionResource;
-#[path = "committed_document.rs"]
-pub(super) mod committed_document;
 #[path = "inbound_bridge.rs"]
 mod inbound_bridge;
+#[path = "route_reads.rs"]
+pub(super) mod route_reads;
 use inbound_bridge::InboundBridge;
 #[path = "broker_key_fetch.rs"]
 mod key_fetch;
@@ -57,7 +57,6 @@ pub mod native_initial;
 #[cfg(feature = "native")]
 #[path = "broker_native_join.rs"]
 mod native_join;
-pub use committed_document::CommittedDocument;
 #[cfg(feature = "native")]
 pub use native_join::NativeJoin;
 
@@ -354,7 +353,7 @@ pub(super) struct BrokerTransport {
     // Native read turns remain held through the owner's event batch.
     document_turns: Vec<tokio::sync::OwnedSemaphorePermit>,
     /// The document owner each invocation in the drained batch arrived for.
-    invocation_owners: std::collections::BTreeMap<u64, committed_document::DeliveryOwner>,
+    invocation_owners: std::collections::BTreeMap<u64, route_reads::DeliveryOwner>,
     state: BridgeState,
     /// The receiver stays on the application's owner thread.  RPC servers
     /// own only the cloneable sender, so a host's ask cannot touch
@@ -568,7 +567,7 @@ impl CollabTransport for BrokerTransport {
     fn connection_snapshot(
         &self,
         route: &RouteSpec,
-    ) -> Option<runtime_collab::committed_document::ConnectionSnapshot> {
+    ) -> Option<runtime_collab::connection::ConnectionSnapshot> {
         if self.status() != TransportStatus::Ready {
             return None;
         }
@@ -779,21 +778,12 @@ impl CollabTransport for BrokerTransport {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    fn controlled_request_whole_read_for_test(&self, channel: &str) -> bool {
-        // The owner's own ask (`initial`); a staged read it has not merged
-        // yet is answered instead, and nothing is asked.
-        self.state.document_reads.required(channel)
-            && self.state.document_reads.initial(channel).is_none()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     fn controlled_document_read_phase_for_test(&self, channel: &str) -> Option<serde_json::Value> {
         let phase = self.state.document_reads.readiness_diagnostic(channel)?;
         Some(serde_json::json!({
             "required": phase.required,
             "staged": phase.staged,
             "applied": phase.applied,
-            "refresh_requested": phase.refresh_requested,
             "join_failure": self.route_join_failure(channel),
         }))
     }
@@ -804,6 +794,10 @@ impl CollabTransport for BrokerTransport {
             .lock_recover()
             .get(channel)
             .map(collab_types::document::ResourceType::new)
+    }
+
+    fn document_applied(&self, channel: &str) {
+        self.state.document_reads.applied(channel);
     }
 
     fn route_join_failure(&self, channel: &str) -> Option<String> {
@@ -850,17 +844,6 @@ impl CollabTransport for BrokerTransport {
 
     fn fail_closed(&self, reason: &'static str) {
         self.state.fail_closed(reason);
-    }
-
-    fn private_window_binding(&self, route: &RouteSpec) -> Option<u64> {
-        self.state
-            .is_healthy()
-            .then(|| {
-                self.state
-                    .document_reads
-                    .private_window(&route.channel_id())
-            })
-            .flatten()
     }
 
     fn committed_document_required(&self, channel: &str) -> bool {
@@ -1012,13 +995,10 @@ fn event_bytes(event: &CollabEvent) -> Option<usize> {
 pub(crate) struct BridgeState {
     connection_snapshots: Arc<
         std::sync::Mutex<
-            std::collections::HashMap<
-                String,
-                runtime_collab::committed_document::ConnectionSnapshot,
-            >,
+            std::collections::HashMap<String, runtime_collab::connection::ConnectionSnapshot>,
         >,
     >,
-    document_reads: committed_document::Reads,
+    document_reads: route_reads::Reads,
     /// Why each route whose last join failed failed, by route key: a route
     /// that never joined says so instead of staying unready without a word.
     route_join_failures: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
@@ -1152,22 +1132,6 @@ impl ByteBudget {
         self.reserve_with(bytes, limit, true)
     }
 
-    /// Wait until [`Self::reserve_sole`] of `bytes` would succeed: woken by
-    /// each release, and at once when there is room already.
-    async fn until_capacity(&self, bytes: usize, limit: usize) {
-        loop {
-            let released = self.1.notified();
-            tokio::pin!(released);
-            // Enabled before looking, so a release in between is not missed.
-            released.as_mut().enable();
-            let used = self.0.load(Ordering::Acquire);
-            if used == 0 || used.checked_add(bytes).is_some_and(|next| next <= limit) {
-                return;
-            }
-            released.await;
-        }
-    }
-
     fn reserve_with(&self, bytes: usize, limit: usize, sole: bool) -> Option<ByteReservation> {
         let mut used = self.0.load(Ordering::Acquire);
         loop {
@@ -1214,7 +1178,7 @@ enum EventTurn {
     /// arrived for.
     Invocation(
         Vec<tokio::sync::OwnedSemaphorePermit>,
-        committed_document::DeliveryOwner,
+        route_reads::DeliveryOwner,
     ),
 }
 
@@ -1237,7 +1201,7 @@ impl BridgeState {
         };
         Self {
             connection_snapshots: Arc::default(),
-            document_reads: committed_document::Reads::default(),
+            document_reads: route_reads::Reads::default(),
             route_join_failures: Arc::default(),
             unpublished_routes: Arc::default(),
             route_resource_types: Arc::default(),
@@ -3335,7 +3299,7 @@ async fn drive_shovel(
             SdkCommand::Hello(hello) => {
                 // A route already joining beside this loop (the record this
                 // window prepared) joins once: a second join of the same
-                // route replaces the committed read the first one staged,
+                // route replaces the first read the last one staged,
                 // and leaves the owner with a route it cannot publish on.
                 // So this announcement joins nothing and takes the route as
                 // the primary one when that join ends.
@@ -3770,7 +3734,7 @@ struct SdkRoute {
     _moderation: Option<crate::route_endpoints::Registration<super::external_moderation::Endpoint>>,
     document: DocumentRoute,
     /// Reads the record's changes as it opens and each time it changed elsewhere, while the
-    /// route lives; `None` on a route whose changes arrive as committed reads, or that carries
+    /// route lives; `None` on a route that carries
     /// no record.
     _record: Option<record_sync::Follower>,
 }

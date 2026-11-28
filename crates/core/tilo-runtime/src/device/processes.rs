@@ -45,7 +45,7 @@
 //! verified as a launch verifies it and handed to the process on its socket ([`Processes::reinstalled`]):
 //! its open windows take the new build over without restarting, as `tilolang dev` expects.
 //!
-//! Every call opens what it works on from the workspace's committed read, which is the one store:
+//! Every call opens what it works on from the workspace's store:
 //! a process keeps no copy of its own on disk.
 
 use std::collections::{HashMap, VecDeque};

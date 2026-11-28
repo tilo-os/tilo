@@ -7,6 +7,7 @@
 //! its record.
 
 use std::str::FromStr as _;
+use std::sync::atomic::AtomicBool;
 
 use automerge::ChangeHash;
 use collab_types::DocumentMutation;
@@ -16,6 +17,11 @@ use collab_types::store::wire::{
 use tilo_lock::MutexRecover as _;
 
 use super::{BridgeState, CollabEvent, DocumentPublicationError, InboundBridge, RouteSpec};
+
+/// Why a route waits for its record: the store has not opened the workspace it belongs to yet.
+const ON_ITS_WAY: &str = "the document has not reached this device yet";
+/// Why a route waits for its record: no device of the workspace that is here holds it.
+const NOT_HELD: &str = "no device of the workspace that is here holds the document";
 
 /// The heads of everything both the app and the store hold of a route's record: what the app
 /// asks past, and what its own accepted changes move on.
@@ -53,15 +59,6 @@ impl Frontier {
 /// What following a route's record holds: the task that reads it, ended with the route.
 pub(super) struct Follower {
     task: tokio::task::AbortHandle,
-    changed: std::rc::Rc<tokio::sync::Notify>,
-}
-
-impl Follower {
-    /// The store said the record changed: read it again, once for every notice that came
-    /// while a read was out.
-    pub(super) fn changed(&self) -> std::rc::Rc<tokio::sync::Notify> {
-        std::rc::Rc::clone(&self.changed)
-    }
 }
 
 impl Drop for Follower {
@@ -70,41 +67,193 @@ impl Drop for Follower {
     }
 }
 
-/// Read what the store holds of `spec`'s record past `frontier` now, as the route opens, and
-/// again after each notice that it changed, delivering the changes to the app.
+/// Ask the store for `spec`'s chain-head record: a name for whichever part of the chain is the
+/// newest, which holds nothing of its own and so is neither read nor followed here. The store
+/// holds no record under the head's id; the part arrives on the part's own route. Answered with
+/// nothing, the chain has no part at all, which the app is told
+/// ([`CollabEvent::ResourceUnavailable`]) so that it starts the first.
+pub(super) async fn ask_head(
+    channel: &runtime_collab::RecordHandle,
+    spec: &RouteSpec,
+    inbound_tx: &InboundBridge,
+) -> Result<(), String> {
+    let key = spec.channel_id();
+    match read(channel, &Frontier::default()).await {
+        // The store holds no such record: the chain has no part here.
+        Read::Absent | Read::Done(None) => {
+            if !inbound_tx
+                .send_durable(CollabEvent::ResourceUnavailable {
+                    route: spec.clone(),
+                })
+                .await
+            {
+                return Err("record event queue closed".into());
+            }
+            Ok(())
+        }
+        // The workspace is still opening, or a store keeps the head whole: the part arrives
+        // on its own route, which wakes the app.
+        Read::Pending => {
+            inbound_tx
+                .state
+                .document_reads
+                .arriving(&key, Some(ON_ITS_WAY));
+            Ok(())
+        }
+        Read::Done(Some(_)) => Ok(()),
+        Read::Failed(error) => Err(error),
+    }
+}
+
+/// Wait until the app took the route's staged read in, or the connection closed.
 #[allow(
     clippy::future_not_send,
     reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
 )]
-pub(super) fn follow(
+async fn await_taken(inbound: &InboundBridge, key: &str) {
+    loop {
+        let Some(read) = inbound.state.document_reads.unapplied(key) else {
+            return;
+        };
+        let taken = read.taken_wake();
+        tokio::pin!(taken);
+        // Enabled before looking, so a merge in between is not missed.
+        taken.as_mut().enable();
+        if inbound.state.document_reads.unapplied(key).is_none() || !inbound.state.is_healthy() {
+            return;
+        }
+        tokio::select! {
+            () = &mut taken => {}
+            () = inbound.state.document_reads.reader_wake() => {}
+        }
+    }
+}
+
+/// Publish (or withdraw) the readiness of the route `ready` names, and wake whatever waits on
+/// it.
+fn set_ready(inbound: &InboundBridge, ready: &AtomicBool, value: bool) {
+    if inbound.state.document_reads.set_ready(ready, value) {
+        inbound.state.document_reads.progressed();
+        inbound.state.notify_events();
+    }
+}
+
+/// Read `spec`'s record as its route opens, deliver what the store holds of it, and follow the
+/// store's notices from then on. The first read decides whether the route joins: the store's
+/// refusal or a lost connection ends the join with its reason.
+#[allow(
+    clippy::future_not_send,
+    reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
+)]
+pub(super) async fn join(
     channel: runtime_collab::RecordHandle,
     spec: RouteSpec,
     frontier: Frontier,
+    ready: std::sync::Arc<AtomicBool>,
+    changed: std::rc::Rc<tokio::sync::Notify>,
     inbound_tx: InboundBridge,
-) -> Follower {
-    let changed = std::rc::Rc::new(tokio::sync::Notify::new());
+) -> Result<Follower, String> {
+    let key = spec.channel_id();
+    let mut absent = false;
+    // A first read with changes publishes the route's readiness once the app took it in.
+    let mut await_first = false;
+    match read(&channel, &frontier).await {
+        Read::Pending => inbound_tx
+            .state
+            .document_reads
+            .arriving(&key, Some(ON_ITS_WAY)),
+        Read::Absent => {
+            inbound_tx
+                .state
+                .document_reads
+                .arriving(&key, Some(NOT_HELD));
+            absent = true;
+            set_ready(&inbound_tx, &ready, true);
+            if !inbound_tx
+                .send_durable(CollabEvent::ResourceUnavailable {
+                    route: spec.clone(),
+                })
+                .await
+            {
+                return Err("record event queue closed".into());
+            }
+        }
+        Read::Done(mutation) => {
+            inbound_tx.state.document_reads.arriving(&key, None);
+            if let Some(mutation) = mutation {
+                inbound_tx
+                    .state
+                    .document_reads
+                    .stage_first(&key, &ready, mutation.clone())?;
+                let event = CollabEvent::Document {
+                    route: spec.clone(),
+                    mutation,
+                };
+                if !inbound_tx.send_document(event).await {
+                    return Err("record event queue closed".into());
+                }
+                // The route is ready once the app took the read in, not when it was sent: an
+                // action that runs before the window applied its record acts on the old one.
+                await_first = true;
+            }
+            if !await_first {
+                set_ready(&inbound_tx, &ready, true);
+            }
+        }
+        Read::Failed(error) => return Err(error),
+    }
     let notices = std::rc::Rc::clone(&changed);
     let task = tokio::task::spawn_local(async move {
-        let mut wait = ARRIVING_WAIT.0;
+        if await_first {
+            await_taken(&inbound_tx, &key).await;
+            set_ready(&inbound_tx, &ready, true);
+        }
         loop {
+            notices.notified().await;
             match read(&channel, &frontier).await {
-                // On its way to the device: asked again until it is there.
-                Err(Read::Arriving) => {
-                    tokio::time::sleep(wait).await;
-                    wait = (wait * 2).min(ARRIVING_WAIT.1);
-                    continue;
+                Read::Pending => {
+                    inbound_tx
+                        .state
+                        .document_reads
+                        .arriving(&key, Some(ON_ITS_WAY));
+                    set_ready(&inbound_tx, &ready, false);
                 }
-                Ok(Some(mutation)) => {
-                    let event = CollabEvent::Document {
-                        route: spec.clone(),
-                        mutation,
-                    };
-                    if !inbound_tx.send_document(event).await {
+                Read::Absent => {
+                    inbound_tx
+                        .state
+                        .document_reads
+                        .arriving(&key, Some(NOT_HELD));
+                    set_ready(&inbound_tx, &ready, true);
+                    if !std::mem::replace(&mut absent, true)
+                        && !inbound_tx
+                            .send_durable(CollabEvent::ResourceUnavailable {
+                                route: spec.clone(),
+                            })
+                            .await
+                    {
                         return;
                     }
                 }
-                Ok(None) => {}
-                Err(Read::Failed(error)) => {
+                Read::Done(mutation) => {
+                    absent = false;
+                    inbound_tx.state.document_reads.arriving(&key, None);
+                    if let Some(mutation) = mutation {
+                        let _ = inbound_tx.state.document_reads.stage_first(
+                            &key,
+                            &ready,
+                            mutation.clone(),
+                        );
+                        let event = CollabEvent::Document {
+                            route: spec.clone(),
+                            mutation,
+                        };
+                        if !inbound_tx.send_document(event).await {
+                            return;
+                        }
+                    }
+                    set_ready(&inbound_tx, &ready, true);
+                }
+                Read::Failed(error) => {
                     tracing::warn!(
                         app = %spec.app_id,
                         record = spec.document.as_deref().unwrap_or(""),
@@ -113,38 +262,26 @@ pub(super) fn follow(
                     );
                 }
             }
-            wait = ARRIVING_WAIT.0;
-            notices.notified().await;
         }
     });
-    Follower {
+    Ok(Follower {
         task: task.abort_handle(),
-        changed,
-    }
+    })
 }
-
-/// The changes of the record past `frontier`, joined from every page of one answer, moving the
-/// frontier to where they bring it; `None` when there are none. A page naming other heads than
-/// the first belongs to a newer answer, which is read again from its start.
-/// How long a read the store answered as on its way waits before it asks again, at first and at
-/// most.
-const ARRIVING_WAIT: (std::time::Duration, std::time::Duration) = (
-    std::time::Duration::from_millis(50),
-    std::time::Duration::from_secs(2),
-);
 
 /// Why a read of the record brought nothing.
 enum Read {
-    /// The record is on its way to the device: its workspace is still opening, or what opens it
-    /// has not come.
-    Arriving,
+    /// The workspace that holds it has not opened on this device yet.
+    Pending,
+    /// The store holds no record under the route's id: the app starts its own, or shows it
+    /// unavailable until a notice says it arrived.
+    Absent,
+    /// The changes past the frontier, or none when the store holds nothing more.
+    Done(Option<DocumentMutation>),
     Failed(String),
 }
 
-async fn read(
-    channel: &runtime_collab::RecordHandle,
-    frontier: &Frontier,
-) -> Result<Option<DocumentMutation>, Read> {
+async fn read(channel: &runtime_collab::RecordHandle, frontier: &Frontier) -> Read {
     let after = frontier.heads();
     let (mut pages, mut from) = (RecordPages::default(), 0);
     let (changes, heads) = loop {
@@ -153,22 +290,28 @@ async fn read(
             after: after.clone(),
             from,
         };
-        let reply = ask(channel, &command)
-            .await
-            .map_err(|error| Read::Failed(error.to_string()))?;
+        let reply = match ask(channel, &command).await {
+            Ok(reply) => reply,
+            Err(error) => return Read::Failed(error.to_string()),
+        };
         match pages.join(reply) {
             Ok(RecordPage::From(next)) => from = next,
-            Ok(RecordPage::Pending) => return Err(Read::Arriving),
+            Ok(RecordPage::Pending) => return Read::Pending,
+            Ok(RecordPage::Absent) => return Read::Absent,
             Ok(RecordPage::Done { changes, heads }) => break (changes, heads),
-            Err(reply) => return Err(Read::Failed(format!("the store answered {reply:?}"))),
+            Err(reply) => return Read::Failed(format!("the store answered {reply:?}")),
         }
     };
-    let heads = heads
+    let heads = match heads
         .iter()
-        .map(|head| ChangeHash::from_str(head).map_err(|error| Read::Failed(error.to_string())))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|head| ChangeHash::from_str(head))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(heads) => heads,
+        Err(error) => return Read::Failed(error.to_string()),
+    };
     frontier.reached(heads);
-    Ok((!changes.is_empty()).then_some(DocumentMutation::Incremental(changes)))
+    Read::Done((!changes.is_empty()).then_some(DocumentMutation::Incremental(changes)))
 }
 
 /// Hand the store `mutation`, the app's own changes of `route`'s record, as the changes it

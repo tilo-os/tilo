@@ -14,6 +14,8 @@ pub(super) static TEST_ROOTS: std::sync::Mutex<Vec<(String, Vec<u8>)>> =
     std::sync::Mutex::new(Vec::new());
 
 type Reply = Result<ModerationCase, String>;
+/// The most a committed report may take, whole.
+const MAX_REPORT_BYTES: usize = 32 << 20;
 pub(super) enum Entry {
     Running,
     Complete(Reply),
@@ -73,30 +75,63 @@ impl Context {
     }
 
     fn check_committed_evidence(&self, state: &AppBrokerState) -> Result<(), String> {
-        use super::NativeDocumentRead;
-        use runtime_collab::committed_document::MAX_DOCUMENT_BYTES;
+        use crate::services::ResourceRequestContext;
+        use collab_types::store::wire::{Command, RecordPage, RecordPages};
+        use tilo_actions::remote::Caller;
 
         self.document.revalidate()?;
         let service = state
             .services
-            .committed_documents
+            .resources
             .as_ref()
-            .ok_or("external moderation committed report owner unavailable")?;
-        service.authorize(&self.document)?;
-        let _reservation = state
-            .committed_read_budget
-            .try_reserve()
-            .ok_or("committed document capture capacity exhausted")?;
-        let captured =
-            self.runtime
-                .block_on(service.capture(&self.document, None, MAX_DOCUMENT_BYTES))?;
-        let NativeDocumentRead::Captured { body, .. } = captured else {
-            return Err("external moderation committed report unavailable".into());
+            .ok_or("external moderation record owner unavailable")?;
+        let route = self.document.route();
+        let certificate = self.document.certificate();
+        let caller =
+            Caller::authenticated(certificate.user_public_key, certificate.device_public_key)
+                .in_workspace(route.cluster_id.clone())
+                .through_app(route.app_id.clone());
+        let mut context = ResourceRequestContext::authenticated(
+            route.app_id.clone(),
+            route.cluster_id.clone(),
+            caller,
+        )
+        .of_app_process()
+        .on_record(route.document_id.clone());
+        if let Some(kind) = self.document.resource_type() {
+            context = context.of_kind(Some(kind.to_owned()));
+        }
+        let mut pages = RecordPages::default();
+        let mut from = 0;
+        let bytes = loop {
+            let command = Command::RecordChanges {
+                record: None,
+                after: Vec::new(),
+                from,
+            };
+            let reply = self
+                .runtime
+                .block_on(service.command(&context, command))
+                .map_err(|error| {
+                    format!("external moderation committed report unavailable: {error}")
+                })?;
+            match pages.join(reply) {
+                Ok(RecordPage::From(next)) => from = next,
+                Ok(RecordPage::Done { changes, .. }) => break changes,
+                Ok(RecordPage::Pending | RecordPage::Absent) => {
+                    return Err("external moderation committed report unavailable".into());
+                }
+                Err(reply) => {
+                    return Err(format!(
+                        "external moderation committed report answered {reply:?}"
+                    ));
+                }
+            }
         };
-        if body.bytes().len() > MAX_DOCUMENT_BYTES {
+        if bytes.len() > MAX_REPORT_BYTES {
             return Err("external moderation committed report exceeds limit".into());
         }
-        let document = automerge::Automerge::load(body.bytes())
+        let document = automerge::Automerge::load(&bytes)
             .map_err(|_| "external moderation committed report is invalid")?;
         let argument = self
             .original
@@ -115,7 +150,6 @@ impl Context {
             .and_then(serde_json::Value::as_str)
             .ok_or("external moderation original report app unavailable")?;
         validate_committed_report(&document, app, &self.request.operation)?;
-        service.authorize(&self.document)?;
         self.document.revalidate()
     }
 

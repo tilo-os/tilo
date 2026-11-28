@@ -207,26 +207,6 @@ impl JoinedChannel {
     }
 }
 
-impl JoinedChannel {
-    /// Answer a committed-document request. An `Await` is held until the
-    /// read may have changed, and an Open whose record is still being
-    /// decided (the workspace's host's replay, or the host it was asked of)
-    /// or created on another device is awaited, all on this `LocalSet`, so
-    /// every route's calls keep flowing meanwhile.
-    pub(super) async fn committed_document_answer(
-        self: Rc<Self>,
-        request: runtime_collab::committed_document::Request,
-    ) -> Result<runtime_collab::committed_document::Reply, String> {
-        if let runtime_collab::committed_document::Request::Await { known_revision } = request {
-            return self.await_committed_change(known_revision).await;
-        }
-        if let Some(waiting) = self.committed_arrival_wait(&request) {
-            waiting.await;
-        }
-        self.committed_document_dispatch(&request).await
-    }
-}
-
 /// A local effect's record on its way into workspace activity.
 pub(super) type Recording = std::pin::Pin<Box<dyn Future<Output = Result<(), BrokerError>>>>;
 
@@ -260,17 +240,19 @@ impl ChannelSession {
                             .map_err(Refusal::refusal)
                     })
                 }),
-            Service::CommittedDocument => runtime_collab::committed_document::Request::decode(body)
+            Service::Connection => runtime_collab::connection::ConnectionRequest::decode(body)
                 .map_err(Into::into)
                 .map(|request| -> Answering {
                     Box::pin(async move {
                         channel
-                            .committed_document_answer(request)
-                            .await?
+                            .connection_answer(request)?
                             .encode()
                             .map_err(Into::into)
                     })
                 }),
+            Service::RetiredCommittedDocument => {
+                Err("a committed read belongs to an older build; this route reads the store".into())
+            }
             Service::LocalFile => channel
                 .local_file_dispatch(body, on_behalf_of)
                 .map_err(failed)

@@ -60,9 +60,9 @@ impl CollaborationManager {
         tests::native_initial_fixture(app, workspace, history)
     }
 
-    /// A manager joined on `app`'s route in `workspace`, whose broker never answers the
-    /// committed read of the `unanswered` records of `app` in `workspace`, as a host that is slow to replay
-    /// them, or never does.
+    /// A manager joined on `app`'s route in `workspace`, whose broker answers that the store
+    /// holds no `unanswered` records of `app` in `workspace`, as a host that has not replayed
+    /// them yet.
     #[allow(
         clippy::unwrap_used,
         clippy::expect_used,
@@ -76,9 +76,9 @@ impl CollaborationManager {
         unanswered: &[&str],
     ) -> Self {
         let broker = FakeBroker {
+            record: tests::history_changes(&history),
             captures: Arc::new(std::sync::Mutex::new(Captures {
-                committed_history_fixture: Some(history),
-                committed_open_unanswered_channels: unanswered
+                record_read_absent_channels: unanswered
                     .iter()
                     .map(|record| RouteSpec::document(app, workspace, *record).channel_id())
                     .collect(),
@@ -285,8 +285,8 @@ impl CollaborationManager {
         let (answer, hold) = tokio::sync::oneshot::channel();
         let (workspace_status, status) = tokio::sync::watch::channel(Ok(workspace));
         let broker = tests::FakeBroker {
+            record: tests::history_changes(&history),
             captures: Arc::new(std::sync::Mutex::new(tests::Captures {
-                committed_history_fixture: Some(history),
                 join_holds: std::collections::VecDeque::from([hold]),
                 workspace_status: Some(status),
                 // The session's answer to the app's private requests, as the

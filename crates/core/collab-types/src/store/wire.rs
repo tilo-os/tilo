@@ -236,6 +236,9 @@ pub enum Command {
         /// The invoker the drop is stamped with, as a stamp names one.
         invoker: String,
     },
+    /// Whether the workspace keeps every record it holds sealed under its readers' keys: what a
+    /// route asks before it opens its record's keys. Answered as [`Reply::Sealed`].
+    RecordSealed,
 }
 
 /// One edit of a resource's content.
@@ -314,13 +317,18 @@ pub enum Reply {
     ///
     /// `pending` says the record is on its way to this device (the workspace is still opening,
     /// or the keys or checkpoint that open the record have not come): it holds nothing to answer
-    /// yet, and is asked again.
+    /// yet, and the read is woken by the notice of its arrival.
+    ///
+    /// `absent` says the store holds no such record at all: the asker starts its own copy, or
+    /// shows it unavailable until a notice says the record arrived.
     RecordChanges {
         changes: Bytes,
         heads: Vec<String>,
         next: Option<u64>,
         #[serde(default)]
         pending: bool,
+        #[serde(default)]
+        absent: bool,
     },
     /// The values a field holds, each once, in order ([`Command::Values`]).
     Values(Vec<Value>),
@@ -342,6 +350,10 @@ pub enum Reply {
         dropped: usize,
         waiting: bool,
     },
+    /// Whether the workspace seals every record it keeps ([`Command::RecordSealed`]).
+    Sealed {
+        sealed: bool,
+    },
 }
 
 impl Reply {
@@ -357,6 +369,7 @@ impl Reply {
             heads,
             next: (end < changes.len()).then(|| u64::try_from(end).unwrap_or(u64::MAX)),
             pending: false,
+            absent: false,
         })
     }
 }
@@ -375,6 +388,8 @@ pub enum RecordPage {
     From(u64),
     /// Nothing yet: the record is on its way to the device.
     Pending,
+    /// The store holds no such record.
+    Absent,
     /// The whole answer: the changes, and the heads they bring the record to.
     Done {
         changes: Vec<u8>,
@@ -394,10 +409,14 @@ impl RecordPages {
             heads,
             next,
             pending,
+            absent,
         } = reply
         else {
             return Err(Box::new(reply));
         };
+        if absent {
+            return Ok(RecordPage::Absent);
+        }
         if pending {
             return Ok(RecordPage::Pending);
         }
@@ -675,6 +694,7 @@ mod record_wire_tests {
             heads: Vec::new(),
             next: None,
             pending: true,
+            absent: false,
         })
         .unwrap();
         assert!(matches!(

@@ -1,13 +1,13 @@
 // Uses the ordinary retained component, publication and public local action API.
 struct OwnershipCapturePeer {
     inner: CapturePeer,
-    ownership: Option<runtime_collab::committed_document::ConnectionSnapshot>,
+    ownership: Option<runtime_collab::connection::ConnectionSnapshot>,
 }
 impl ::collaboration::PeerTransport for OwnershipCapturePeer {
     fn connection_snapshot(
         &self,
         _: &::collaboration::RouteSpec,
-    ) -> Option<runtime_collab::committed_document::ConnectionSnapshot> {
+    ) -> Option<runtime_collab::connection::ConnectionSnapshot> {
         self.ownership.clone()
     }
     fn is_connected(&self) -> bool {
@@ -30,8 +30,8 @@ impl ::collaboration::PeerTransport for OwnershipCapturePeer {
 struct CapturePeer(Rc<RefCell<Vec<(::collaboration::RouteSpec, CollabRequest)>>>);
 fn capture_ownership(
     route: &::collaboration::RouteSpec,
-) -> runtime_collab::committed_document::ConnectionSnapshot {
-    runtime_collab::committed_document::ConnectionSnapshot {
+) -> runtime_collab::connection::ConnectionSnapshot {
+    runtime_collab::connection::ConnectionSnapshot {
         root: [1; 32],
         device: [2; 32],
         agent: None,
@@ -44,7 +44,7 @@ impl ::collaboration::PeerTransport for CapturePeer {
     fn connection_snapshot(
         &self,
         route: &::collaboration::RouteSpec,
-    ) -> Option<runtime_collab::committed_document::ConnectionSnapshot> {
+    ) -> Option<runtime_collab::connection::ConnectionSnapshot> {
         Some(capture_ownership(route))
     }
     fn is_connected(&self) -> bool {
@@ -450,7 +450,7 @@ impl ::collaboration::PeerTransport for RecoveringCapturePeer {
     fn connection_snapshot(
         &self,
         route: &::collaboration::RouteSpec,
-    ) -> Option<runtime_collab::committed_document::ConnectionSnapshot> {
+    ) -> Option<runtime_collab::connection::ConnectionSnapshot> {
         Some(capture_ownership(route))
     }
     fn is_connected(&self) -> bool {

@@ -48,7 +48,6 @@ mod workspace_document_ownership {
         )
         .unwrap();
         JoinedChannel {
-            committed_read: Rc::new(RefCell::new(committed_document::Slot::default())),
             state: workspace.state.clone(),
             directories: workspace.directories.clone(),
             channel_id: route.channel_key(),

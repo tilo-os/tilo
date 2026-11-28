@@ -141,7 +141,6 @@ impl AppBrokerState {
             | CollabEvent::RemoteName { .. }
             | CollabEvent::Document { .. }
             | CollabEvent::KeyAccess { .. }
-            | CollabEvent::CommittedDocument { .. }
             | CollabEvent::ResourceUnavailable { .. }
             | CollabEvent::Invocation { .. }
             | CollabEvent::InvocationCancellation { .. }

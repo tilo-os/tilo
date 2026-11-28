@@ -4,14 +4,14 @@
 
 use super::{
     BridgeState, DocumentRoute, InboundBridge, KeySignal, RouteSpec, SdkCommand, SdkJoinContext,
-    SdkRoute, committed_document, follow_channel_keys, record_sync, spawn_content_stream,
-    spawn_context_stream, take_invocations_once_current, tokio_mpsc,
+    SdkRoute, follow_channel_keys, record_sync, spawn_content_stream, spawn_context_stream,
+    take_invocations_once_current, tokio_mpsc,
 };
 use crate::time::Duration;
 use tilo_lock::MutexRecover as _;
 
 /// The longest a route beside the app's own may take to join, its first
-/// committed read included, before it ends unjoined with a reason the app
+/// read of the store included, before it ends unjoined with a reason the app
 /// shows. The app's own route reports what holds its join up instead
 /// ([`super::report_join_hold`]).
 #[cfg(not(test))]
@@ -98,8 +98,9 @@ pub(super) fn refuse_unjoined(command: SdkCommand, reason: &str, state: &BridgeS
     }
 }
 
-/// Join `spec`'s route: the broker's channel, its committed read, its
-/// content's sealing, its record's changes and its streams. The caller keeps the route it answers.
+/// Join `spec`'s route: the broker's channel, its record read from the device's store, its
+/// content's sealing, its record's changes and its streams. The caller keeps the route it
+/// answers.
 // Not `Send`: the route state it builds stays on the shovel thread's
 // `LocalSet` (see `run_shovel`).
 #[allow(
@@ -128,30 +129,39 @@ pub(super) async fn join_route(
     // its wait for the route went to (the route's join has been most of a cold start).
     tilo_startup_metrics::startup_mark("collab-join-start");
     let channel = client.record(&channel_id, resource_type);
-    // The first call naming the record is where the host admits the connection to it, so a
-    // record the app may not open ends its route here, with the host's reason.
-    let sealed = match channel.sealed().await {
-        Ok(sealed) => sealed,
-        Err(error) => {
-            tracing::warn!(
-                "collab: opening record {channel_id} failed ({error}); route unavailable"
-            );
-            return Err(format!("{}: {error}", crate::ROUTE_JOIN_FAILED));
+    // A cluster-scope route (an empty app id: discovery and presence for every app of the
+    // workspace) names no app, so the store refuses any command on it and it has no record of
+    // its own: it asks nothing of the store.
+    let cluster_route = spec.app_id.is_empty();
+    // Whether the workspace seals what it keeps: asked first, and where the host admits this
+    // connection, so a record the app may not open ends its route here, with the host's reason.
+    let sealed = if cluster_route {
+        false
+    } else {
+        match channel.sealed().await {
+            Ok(sealed) => sealed,
+            Err(error) => {
+                tracing::warn!(
+                    "collab: opening record {channel_id} failed ({error}); route unavailable"
+                );
+                return Err(format!("{}: {error}", crate::ROUTE_JOIN_FAILED));
+            }
         }
     };
     tilo_startup_metrics::startup_mark("collab-join-channel");
 
     // A chain's head names whichever of the chain's parts is the newest and holds nothing of its
-    // own: opening it asks the workspace which part that is, and the part arrives on its own route.
-    // So this route keeps no document, no channel keys and no streams of its own, and the chain's
-    // later parts arrive on theirs.
+    // own: opening it asks the store for that record, which holds none, and the part arrives on
+    // its own route. So this route keeps no record, no channel keys and no streams of its own,
+    // and the chain's later parts arrive on theirs.
     if spec
         .document
         .as_deref()
         .and_then(collab_types::document::DocumentId::parse)
         .is_some_and(|record| record.is_chain_head())
     {
-        committed_document::ask_chain_head(&channel, spec, inbound_tx).await?;
+        inbound_tx.state.document_reads.chain_head(&channel_id)?;
+        record_sync::ask_head(&channel, spec, inbound_tx).await?;
         tilo_startup_metrics::startup_mark("collab-join-chain-head");
         return Ok(SdkRoute {
             _moderation: None,
@@ -166,51 +176,19 @@ pub(super) async fn join_route(
             _record: None,
         });
     }
-    let committed = committed_document::install(
-        &channel,
-        spec,
-        inbound_tx,
-        committed_document::NativeReadJoin {
-            client: client.clone(),
-            member_kind: member_kind.into(),
-            resource_type: resource_type.into(),
-        },
-    )
-    .await?;
-    tilo_startup_metrics::startup_mark("collab-join-committed-read");
-    if let Ok(runtime_collab::committed_document::Reply::ConnectionSnapshot(snapshot)) = channel
-        .committed_document(&runtime_collab::committed_document::Request::ConnectionSnapshot)
-        .await
+
+    if let Ok(snapshot) = channel.connection_snapshot().await
+        && snapshot.app_id == spec.app_id
+        && snapshot.workspace == spec.cluster_id.to_string()
+        && snapshot.document == spec.document.as_deref().unwrap_or("")
     {
-        if snapshot.app_id == spec.app_id
-            && snapshot.workspace == spec.cluster_id.to_string()
-            && snapshot.document == spec.document.as_deref().unwrap_or("")
-        {
-            inbound_tx
-                .state
-                .connection_snapshots
-                .lock_recover()
-                .insert(channel_id.clone(), snapshot);
-        }
-    }
-    tilo_startup_metrics::startup_mark("collab-join-connection-snapshot");
-    if committed {
-        // This reply contains only the original host-retained launch instance;
-        // a record label or app environment never becomes private authority.
-        let instance = match channel
-            .committed_document(&runtime_collab::committed_document::Request::PrivateWindowBinding)
-            .await
-        {
-            Ok(runtime_collab::committed_document::Reply::PrivateWindowBinding { instance }) => {
-                instance
-            }
-            _ => None,
-        };
         inbound_tx
             .state
-            .document_reads
-            .bind_private_window(&channel_id, instance)?;
+            .connection_snapshots
+            .lock_recover()
+            .insert(channel_id.clone(), snapshot);
     }
+    tilo_startup_metrics::startup_mark("collab-join-connection-snapshot");
 
     // The record's changes go to the device's store, which seals and signs
     // them; the content the record references is sealed here, under the
@@ -220,15 +198,12 @@ pub(super) async fn join_route(
     // every app of the workspace, as an agent joins to learn the catalogue)
     // names no app of its own, so the identity service can never grant it
     // keys: it refuses the question, and a route left waiting for an
-    // answer it cannot get asks again on the timer for the whole life of the
+    // answer it cannot get asks again for the whole life of the
     // connection. It carries no record and stores no content, so it asks for
     // no keys and its timer is never armed for it. Nor does it follow the
     // workspace's changes: each app's own routes carry them.
-    let cluster_route = spec.app_id.is_empty();
     let sealed = !cluster_route && sealed;
-    // A committed route's content stays as its committing host keeps it,
-    // unless the workspace seals what it keeps.
-    let encrypted = asks_channel_keys && !cluster_route && (sealed || !committed);
+    let encrypted = asks_channel_keys && !cluster_route && sealed;
     let encryption = std::sync::Arc::new(std::sync::Mutex::new(if encrypted {
         super::super::route_keys::RouteKeys::requested()
     } else {
@@ -238,28 +213,51 @@ pub(super) async fn join_route(
         follow_channel_keys(channel.clone(), channel_id.clone(), key_signals.clone());
     }
     tilo_startup_metrics::startup_mark("collab-join-window-binding");
-    // A route whose record arrives as committed reads follows it through them;
-    // any other reads what the store holds of its record as it opens, and again
-    // each time the store says it changed.
+
+    // Every route's record is followed through the device's store: as it opens, the store reads
+    // what it holds and the app merges it; from then on each notice of the record changing
+    // reads the changes the app lacks. A cluster route names no record and follows none.
     let frontier = record_sync::Frontier::default();
-    let record = (!committed && !cluster_route).then(|| {
-        record_sync::follow(
+    // The context stream is subscribed before the first read, so a change made while the read
+    // is out is announced and not lost.
+    let changed = std::rc::Rc::new(tokio::sync::Notify::new());
+    let ((), ()) = tokio::join!(
+        spawn_context_stream(&channel, Some(std::rc::Rc::clone(&changed)), inbound_tx),
+        spawn_content_stream(&channel, spec.clone(), inbound_tx),
+    );
+    let record = if cluster_route {
+        inbound_tx.state.document_reads.ready(&channel_id)?;
+        None
+    } else {
+        // A person's route is ready once the window took its first read in, and an action it
+        // carries waits for that; an agent's or a service's route carries no document owner to
+        // wait for.
+        let ready = if member_kind == "person" {
+            inbound_tx.state.document_reads.pending(&channel_id)?
+        } else {
+            inbound_tx.state.document_reads.ready(&channel_id)?;
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))
+        };
+        match record_sync::join(
             channel.clone(),
             spec.clone(),
             frontier.clone(),
+            ready,
+            changed,
             inbound_tx.clone(),
         )
-    });
-    // The streams are independent: subscribing to them together costs the
-    // join one broker round trip instead of one per stream.
-    let ((), ()) = tokio::join!(
-        spawn_context_stream(
-            &channel,
-            record.as_ref().map(record_sync::Follower::changed),
-            inbound_tx
-        ),
-        spawn_content_stream(&channel, spec.clone(), inbound_tx),
-    );
+        .await
+        {
+            Ok(follower) => Some(follower),
+            Err(error) => {
+                inbound_tx
+                    .state
+                    .document_reads
+                    .join_failed(&channel_id, error.clone());
+                return Err(format!("{}: {error}", crate::ROUTE_JOIN_FAILED));
+            }
+        }
+    };
     tilo_startup_metrics::startup_mark("collab-join-streams");
     take_invocations_once_current(channel.clone(), spec.clone(), inbound_tx.clone());
 

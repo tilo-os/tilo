@@ -89,21 +89,13 @@ mod construction_owner {
             &context.callback_binding(),
         )
         .unwrap_or_else(|error| panic!("actual owner requests the newer committed capture: {error}, reads={before}->{}, phase={:?}", refresh(), ::collaboration::native_initial::component_history_phase_for_test(&context.callback_binding())));
-        read.with_mutation(|mutation| {
-            let collab_types::DocumentMutation::Snapshot(bytes) = mutation else {
-                panic!("full committed owner capture required")
-            };
-            let doc = automerge::AutoCommit::load(bytes).unwrap();
-            assert_eq!(
-                doc.get(automerge::ROOT, "body")
-                    .unwrap()
-                    .unwrap()
-                    .0
-                    .as_str(),
-                Some("newer authoritative history")
-            );
-        })
-        .unwrap();
+        let collab_types::DocumentMutation::Incremental(bytes) = &read else {
+            panic!("the store's changes are what a read carries")
+        };
+        assert!(
+            !bytes.is_empty(),
+            "the newer history is staged for the owner before its factory"
+        );
         assert_eq!(
             ::collaboration::native_initial::component_history_phase_for_test(
                 &context.callback_binding()

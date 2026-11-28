@@ -367,7 +367,7 @@ impl AppBrokerState {
     pub(crate) fn request_stop(&self) {
         self.accepting.store(false, Ordering::Release);
         self.local_turn.notify_one();
-        // Held committed-read waits re-check ownership, which now refuses.
+        // Held browser sessions and moderation re-check ownership, which now refuses.
         tilo_identity::policy_change::announce();
     }
     /// Hold the broker lifecycle read side for one complete shell-facade
@@ -779,7 +779,6 @@ impl AppBrokerState {
         (
             Arc::new_cyclic(|state| Self {
                 channels: Mutex::new(HashMap::new()),
-                committed_waits: Mutex::new(HashMap::new()),
                 lifecycle: RwLock::new(()),
                 accepting: AtomicBool::new(true),
                 stopped: AtomicBool::new(false),
@@ -788,8 +787,6 @@ impl AppBrokerState {
                 broker_channels,
                 publisher,
                 durable_owner_required: config.is_some(),
-                committed_read_budget: Arc::new(committed_document::Budget::default()),
-                committed_read_id: AtomicU64::new(1),
                 owner_commit_failure: Mutex::new(None),
                 owner_commit_order: AsyncMutex::new(()),
                 membership,

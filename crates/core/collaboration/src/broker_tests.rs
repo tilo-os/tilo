@@ -75,19 +75,15 @@ fn wait_held_at_publication(state: &BridgeState, before: usize) {
 
 #[cfg(unix)]
 #[cfg(test)]
-include!("committed_read_deadline_tests.rs");
-#[cfg(unix)]
-#[cfg(test)]
 include!("directory_publication_tests.rs");
-#[cfg(test)]
-include!("committed_absent_tests.rs");
 #[cfg(unix)]
 #[cfg(test)]
 include!("route_join_wait_tests.rs");
 #[cfg(test)]
 include!("cluster_route_tests.rs");
+#[cfg(unix)]
 #[cfg(test)]
-include!("committed_changes_tests.rs");
+include!("absent_record_tests.rs");
 use crate::CollaborationState;
 
 use crate::time::{Duration, Instant};
@@ -123,12 +119,16 @@ fn changes_of(bytes: &[u8]) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Changes the fake broker hands a reader holding `from`.
-#[derive(Clone)]
-pub struct FixtureChanges {
-    from: [u8; 32],
-    base: Vec<[u8; 32]>,
-    bytes: Vec<u8>,
+/// The changes , an Automerge document save, is made of.
+pub(super) fn history_changes(history: &[u8]) -> Vec<Vec<u8>> {
+    automerge::Automerge::load(history)
+        .map(|doc| {
+            doc.get_changes(&[])
+                .iter()
+                .map(|change| change.raw_bytes().to_vec())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -142,46 +142,10 @@ pub struct Captures {
     pub settings: Option<(String, Arc<dyn settings_store::SettingsSource>)>,
     /// The app and the board whose live activity the channel hands out.
     pub live_activities: Option<(String, Arc<runtime_collab::LiveActivities>)>,
-    pub committed_history_fixture: Option<Vec<u8>>,
-    pub committed_revision: Option<[u8; 32]>,
     pub invocation_fixture_enabled: bool,
     pub invocations: std::collections::VecDeque<runtime_collab::Invocation>,
     pub received_invocations: usize,
     pub invocation_execution: Option<Result<bool, String>>,
-    pub committed_recheck_hold: Option<tokio::sync::oneshot::Receiver<()>>,
-    pub committed_ack_hold: Option<(mpsc::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
-    pub committed_private_binding: Option<u64>,
-    pub committed_ack_failure: Option<String>,
-    pub committed_ack_reply: Option<runtime_collab::committed_document::Reply>,
-    /// Refuse every committed Open, as a broker does for a revoked peer.
-    pub committed_open_failure: Option<String>,
-    /// Refuse committed Opens on these channels only, as the session
-    /// host does for a route this connection holds no read ownership of.
-    pub committed_open_refused_channels: Vec<String>,
-    /// Answer a committed Open on these channels `Absent`, and hold
-    /// their `Await`s, as the session host does for an on-demand record
-    /// its workspace's hosts have none of.
-    pub committed_absent_channels: Vec<String>,
-    /// Never answer a committed Open on these channels, as a broker
-    /// whose read waits for an answer that never comes.
-    pub committed_open_unanswered_channels: Vec<String>,
-    /// Hold committed-read `Await`s until this is notified, as the broker
-    /// does until the read changes. Without it every `Await` fails, as a
-    /// call to a broker can, and the reader re-Opens at its own pace.
-    pub committed_awaits: Option<Arc<tokio::sync::Notify>>,
-    /// Answer Opens `Busy`, as a broker whose byte budget other reads
-    /// hold: the reader's place in its queue. While set, a held `Await`
-    /// waits for the turn (cleared, then [`Captures::committed_awaits`]
-    /// notified) as the broker's does.
-    pub committed_busy: bool,
-    /// An Open was answered `Busy`: once the turn comes the held
-    /// `Await` answers with the Open's capture, as the broker's does.
-    pub committed_queued: bool,
-    /// The changes `OpenChanges` answers a reader holding their `from`
-    /// revision with. `OpenChanges` is answered as the broker does: with
-    /// these changes when they fit, otherwise exactly as the `Open` it
-    /// stands for.
-    pub committed_changes: Option<FixtureChanges>,
     /// Hold each next join until its hold is released, as a starved broker
     /// does.
     pub join_holds: std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>,
@@ -191,7 +155,6 @@ pub struct Captures {
     /// cannot be asked; without it the host refuses to say.
     pub workspace_status:
         Option<tokio::sync::watch::Receiver<Result<runtime_collab::WorkspaceStatus, String>>>,
-    pub committed_reads: Vec<runtime_collab::committed_document::Request>,
     /// Lose the connection on the next record write: the store may or
     /// may not have kept the change, an unknown outcome.
     pub fail_document: bool,
@@ -222,6 +185,16 @@ pub struct Captures {
     pub record_writes: Vec<Vec<Vec<u8>>>,
     /// The channel of each read of a record's changes, in order.
     pub record_reads: Vec<String>,
+    /// Answer `RecordChanges` on these channels `absent`: the store holds no such record.
+    pub record_read_absent_channels: Vec<String>,
+    /// Refuse `RecordChanges` on these channels, as a store that will not let the caller read.
+    pub record_read_refused_channels: Vec<String>,
+    /// Never answer `RecordChanges` on these channels, as a workspace still opening does.
+    pub record_read_unanswered_channels: Vec<String>,
+    /// Hold each next store read until its hold is released, as a workspace still opening does.
+    pub record_read_holds: std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>,
+    /// Whether the workspace seals its records: the route then asks for its channel's keys.
+    pub record_sealed: bool,
     /// The action each record write named, in the order they came.
     pub record_commits: Vec<Option<collab_types::WorkspaceCommit>>,
     pub action_publications: Vec<(String, Vec<(String, String)>)>,
@@ -304,6 +277,9 @@ pub struct FakeBroker {
     /// Changes made elsewhere: each is taken into every record open on the
     /// connection, whose context feeds are told the record changed.
     pub peer_changes: Option<tokio_mpsc::UnboundedReceiver<Vec<u8>>>,
+    /// A record's history replaced whole, as a workspace that sends a newer copy does: each
+    /// value replaces every open record and its context feeders are told it changed.
+    pub history_updates: Option<tokio_mpsc::UnboundedReceiver<Vec<Vec<u8>>>>,
     pub presence_backlog: Vec<SeedPresence>,
     pub context_backlog: Vec<SeedContext>,
     pub terminate_context_stream: bool,
@@ -314,150 +290,6 @@ type FakeAnswer = Pin<Box<dyn Future<Output = Result<Reply, String>>>>;
 
 fn answered(result: Result<Reply, String>) -> FakeAnswer {
     Box::pin(std::future::ready(result))
-}
-
-/// The fixture's answer to a committed read `decoded` on `channel_id`, as
-/// the broker answers it, kept in [`Captures::committed_reads`].
-fn committed_answer(
-    captures: &SharedCaptures,
-    channel_id: &str,
-    decoded: Result<runtime_collab::committed_document::Request, String>,
-) -> FakeAnswer {
-    use runtime_collab::committed_document::{Reply as Read, Request as Ask};
-    let encode = |reply: Read| reply.encode().map(Reply::Answer).map_err(str::to_owned);
-    let result = (|| {
-        let request = decoded?;
-        // How the record is kept, which every route asks as it opens: never sealed here.
-        if request == Ask::Writes {
-            return Ok((encode(Read::Writes { sealed: false })?, None));
-        }
-        let mut captures = captures.lock().unwrap();
-        // The end of a read, which a renewal starts with: nothing of it is kept here.
-        if request == Ask::Leave {
-            return Ok((encode(Read::Cancelled)?, None));
-        }
-        // A renewal binds its read to the window again: the host admits the connection to the
-        // record once more, held or refused as the test asks, as a join was.
-        let mut renewal = None;
-        if request == Ask::PrivateWindowBinding
-            && !captures.committed_bound.insert(channel_id.to_owned())
-        {
-            captures.joined.push(channel_id.to_owned());
-            let kind = captures
-                .joined
-                .iter()
-                .zip(captures.joined_resource_types.iter())
-                .rev()
-                .find(|(key, _)| key.as_str() == channel_id)
-                .map(|(_, kind)| kind.clone())
-                .unwrap_or_default();
-            captures.joined_resource_types.push(kind);
-            renewal = captures.join_holds.pop_front();
-            if renewal.is_none()
-                && let Some(error) = captures.join_refusal.clone()
-            {
-                return Err(error);
-            }
-        }
-        captures.committed_reads.push(request.clone());
-        let changes = captures.committed_changes.clone();
-        let opens = matches!(request, Ask::Open { .. } | Ask::OpenChanges { .. });
-        if opens {
-            if let Some(error) = captures.committed_open_failure.clone() {
-                return Err(error);
-            }
-            if captures
-                .committed_open_refused_channels
-                .iter()
-                .any(|held| held == channel_id)
-            {
-                return Err("committed read ownership refused for this route".into());
-            }
-        }
-        let busy = opens && captures.committed_busy;
-        let current_revision = captures.committed_revision.unwrap_or([7; 32]);
-        let absent = captures
-            .committed_absent_channels
-            .iter()
-            .any(|held| held == channel_id)
-            && matches!(request, Ask::Open { .. });
-        let reply = match captures.committed_history_fixture.as_ref() {
-            Some(_) if absent => Read::Absent,
-            None => Read::Legacy,
-            Some(_) if busy => {
-                captures.committed_queued = true;
-                Read::Busy
-            }
-            Some(bytes) => match request {
-                Ask::PrivateWindowBinding => Read::PrivateWindowBinding {
-                    instance: captures.committed_private_binding,
-                },
-                Ask::Open {
-                    known_revision: Some(revision),
-                } if revision == current_revision => Read::Unchanged { revision },
-                Ask::OpenChanges { known_revision } => match changes {
-                    _ if known_revision == current_revision => Read::Unchanged {
-                        revision: known_revision,
-                    },
-                    Some(changes) if changes.from == known_revision => Read::Changes {
-                        capture: 1,
-                        revision: current_revision,
-                        base: changes.base,
-                        total: changes.bytes.len() as u32,
-                        bytes: changes.bytes,
-                        token: [3; 16],
-                    },
-                    _ => Read::Chunk {
-                        capture: 1,
-                        revision: current_revision,
-                        total: bytes.len() as u32,
-                        offset: 0,
-                        bytes: bytes.clone(),
-                        token: [3; 16],
-                    },
-                },
-                Ask::Open { .. } => Read::Chunk {
-                    capture: 1,
-                    revision: current_revision,
-                    total: bytes.len() as u32,
-                    offset: 0,
-                    bytes: bytes.clone(),
-                    token: [3; 16],
-                },
-                Ask::Cancel { capture: 1, token } if token == [3; 16] => {
-                    if let Some(error) = captures.committed_ack_failure.take() {
-                        return Err(error);
-                    }
-                    captures
-                        .committed_ack_reply
-                        .take()
-                        .unwrap_or(Read::Cancelled)
-                }
-                _ => return Err("fixture read continuation refused".into()),
-            },
-        };
-        let hold = if renewal.is_some() {
-            renewal
-        } else if matches!(reply, Read::Unchanged { .. }) {
-            captures.committed_recheck_hold.take()
-        } else if matches!(reply, Read::Cancelled) {
-            captures.committed_ack_hold.take().map(|(entered, hold)| {
-                entered.send(()).unwrap();
-                hold
-            })
-        } else {
-            None
-        };
-        Ok((encode(reply)?, hold))
-    })();
-    Box::pin(async move {
-        let (reply, hold) = result?;
-        if let Some(hold) = hold {
-            hold.await
-                .map_err(|_| "fixture recheck hold dropped".to_owned())?;
-        }
-        Ok(reply)
-    })
 }
 
 /// A channel's record as the store keeps it, and the context feeds told
@@ -539,6 +371,7 @@ where
     let (mut reader, mut writer) = tokio::io::split(stream);
     let (frames, mut outgoing) = tokio_mpsc::unbounded_channel();
     let peer_changes = broker.peer_changes.take();
+    let history_updates = broker.history_updates.take();
     let seed = RefCell::new(broker.record.clone());
     let host = Rc::new(FakeHost {
         broker,
@@ -575,10 +408,19 @@ where
         std::future::pending::<()>().await;
     };
     let hang_up = host.hang_up.clone();
+    let updates = async {
+        if let Some(mut updated) = history_updates {
+            while let Some(changes) = updated.recv().await {
+                host.replace_history(changes);
+            }
+        }
+        std::future::pending::<()>().await;
+    };
     tokio::select! {
         () = write => {}
         () = read => {}
         () = peers => {}
+        () = updates => {}
         () = hang_up.notified() => {}
     }
     for (_, (_, task)) in host.subscriptions.borrow_mut().drain() {
@@ -634,6 +476,22 @@ impl FakeHost {
             Rc::new(RefCell::new(record))
         });
         Rc::clone(record)
+    }
+
+    /// Replace every open record's history with the newer history, as a workspace that sends a
+    /// newer copy does: the readers on it are told the record changed and ask for what they lack.
+    fn replace_history(&self, changes: Vec<Vec<u8>>) {
+        for record in self.records.borrow().values() {
+            let mut record = record.borrow_mut();
+            record.doc = automerge::Automerge::new();
+            for change in &changes {
+                record.take(change).unwrap();
+            }
+            for feed in &record.feeds {
+                feed.send(Event::Context(ContextUpdate::RecordChanged));
+            }
+        }
+        *self.seed.borrow_mut() = changes;
     }
 
     /// A change made elsewhere: every record takes it and its feeds hear so.
@@ -850,7 +708,6 @@ impl FakeHost {
                 body,
                 ..
             } => self.on(record, move |host, channel| match service {
-                Service::CommittedDocument => host.committed_document(channel, &body),
                 Service::RemoteAction => answered(host.remote_action(&body)),
                 Service::BrowserServiceSession => answered(host.browser_service_session(&body)),
                 Service::Resources => host.resource_command(channel, &body),
@@ -1083,11 +940,42 @@ impl FakeHost {
         };
         match command {
             Command::RecordChanges { after, from, .. } => {
-                if from == 0 {
-                    self.captures()
-                        .record_reads
-                        .push(channel.channel_id.clone());
-                }
+                let hold = {
+                    let mut captures = self.captures();
+                    if from == 0 {
+                        captures.record_reads.push(channel.channel_id.clone());
+                    }
+                    if captures
+                        .record_read_refused_channels
+                        .iter()
+                        .any(|held| held == &channel.channel_id)
+                    {
+                        return answered(
+                            Err("record read ownership refused for this route".into()),
+                        );
+                    }
+                    if captures
+                        .record_read_unanswered_channels
+                        .iter()
+                        .any(|held| held == &channel.channel_id)
+                    {
+                        return Box::pin(std::future::pending());
+                    }
+                    if captures
+                        .record_read_absent_channels
+                        .iter()
+                        .any(|held| held == &channel.channel_id)
+                    {
+                        return answered(store_answer(&Store::RecordChanges {
+                            changes: collab_types::store::wire::Bytes::default(),
+                            heads: Vec::new(),
+                            next: None,
+                            pending: false,
+                            absent: true,
+                        }));
+                    }
+                    captures.record_read_holds.pop_front()
+                };
                 let after = after
                     .iter()
                     .map(|head| head.parse().unwrap())
@@ -1103,7 +991,7 @@ impl FakeHost {
                 let end = changes
                     .len()
                     .min(from + collab_types::store::wire::RECORD_PAGE_BYTES);
-                answered(store_answer(&Store::RecordChanges {
+                let answer = answered(store_answer(&Store::RecordChanges {
                     changes: collab_types::store::wire::Bytes(changes[from..end].to_vec()),
                     heads: record
                         .doc
@@ -1113,8 +1001,21 @@ impl FakeHost {
                         .collect(),
                     next: (end < changes.len()).then(|| u64::try_from(end).unwrap()),
                     pending: false,
-                }))
+                    absent: false,
+                }));
+                drop(record);
+                match hold {
+                    Some(hold) => Box::pin(async move {
+                        let _ = hold.await;
+                        answer.await
+                    }),
+                    None => answer,
+                }
             }
+            // The harness keeps records in the clear unless a test asks for a sealed workspace.
+            Command::RecordSealed => answered(store_answer(&Store::Sealed {
+                sealed: self.captures().record_sealed,
+            })),
             Command::RecordChange {
                 changes,
                 more,
@@ -1247,79 +1148,6 @@ impl FakeHost {
             .encode()
             .map(Reply::Answer)
             .map_err(|error| error.to_string())
-    }
-
-    fn committed_document(&self, channel: &FakeChannel, body: &[u8]) -> FakeAnswer {
-        use runtime_collab::committed_document::Request as Ask;
-        let decoded = Ask::decode(body).map_err(|error| error.to_string());
-        if let Ok(Ask::Await { known_revision }) = decoded {
-            let held = {
-                let mut captures = self.captures();
-                captures.committed_reads.push(Ask::Await { known_revision });
-                captures.committed_awaits.clone()
-            };
-            let Some(change) = held else {
-                return answered(Err("invalid committed read request".into()));
-            };
-            let captures = self.broker.captures.clone();
-            let channel = channel.channel_id.clone();
-            return Box::pin(async move {
-                loop {
-                    let notified = change.notified();
-                    tokio::pin!(notified);
-                    notified.as_mut().enable();
-                    let absent = captures
-                        .lock()
-                        .unwrap()
-                        .committed_absent_channels
-                        .contains(&channel);
-                    if absent {
-                        notified.await;
-                        continue;
-                    }
-                    // `None`: the wait ends; `Some(current)`: it holds
-                    // while `current` is what the reader knows, or while
-                    // its turn in a busy broker's queue has not come.
-                    let holds = {
-                        let mut captures = captures.lock().unwrap();
-                        if captures.committed_busy && captures.committed_queued {
-                            Some(known_revision)
-                        } else if std::mem::take(&mut captures.committed_queued) {
-                            None
-                        } else {
-                            (captures.committed_open_failure.is_none()
-                                && captures.committed_history_fixture.is_some())
-                            .then(|| captures.committed_revision.unwrap_or([7; 32]))
-                            .filter(|current| Some(*current) == known_revision)
-                            .map(Some)
-                        }
-                    };
-                    if holds.is_none() {
-                        break;
-                    }
-                    notified.await;
-                }
-                // The wait answers as the Open it stands for.
-                let open = known_revision.map_or(
-                    Ask::Open {
-                        known_revision: None,
-                    },
-                    |known_revision| Ask::OpenChanges { known_revision },
-                );
-                committed_answer(&captures, &channel, Ok(open)).await
-            });
-        }
-        if let Ok(request @ (Ask::Open { .. } | Ask::OpenChanges { .. })) = &decoded {
-            let mut captures = self.captures();
-            if captures
-                .committed_open_unanswered_channels
-                .contains(&channel.channel_id)
-            {
-                captures.committed_reads.push(request.clone());
-                return Box::pin(std::future::pending());
-            }
-        }
-        committed_answer(&self.broker.captures, &channel.channel_id, decoded)
     }
 }
 
@@ -1469,7 +1297,7 @@ fn session_owner_commit_sdk_failure_stops_queued_terminal() {
 }
 
 /// A route kept beside the window's own whose join the broker refuses
-/// (here its committed read) says why on the route, where diagnostics
+/// (here its first read of the store) says why on the route, where diagnostics
 /// and the window read it, instead of staying unready without a word.
 #[test]
 #[cfg(unix)]
@@ -1496,7 +1324,7 @@ fn a_refused_route_join_says_why() {
     });
     let reason = manager.route_join_failure(&beside).unwrap();
     assert!(
-        reason.contains("committed read ownership refused for this route"),
+        reason.contains("record read ownership refused for this route"),
         "{reason}"
     );
     assert_eq!(
@@ -2122,6 +1950,7 @@ fn asks_while_waiting(access: Option<tilo_identity_client::wire::KeyAccess>, on_
     let broker = FakeBroker {
         captures: Arc::new(std::sync::Mutex::new(Captures {
             key_changes: Some(Arc::clone(&changes)),
+            record_sealed: true,
             ..Captures::default()
         })),
         ..FakeBroker::default()
@@ -2198,50 +2027,6 @@ fn a_refused_question_or_a_removal_is_still_asked_on_the_timer() {
     }
 }
 
-/// How often a certified endpoint asked for channel keys after joining a
-/// route the broker serves as committed (`committed`: within a few refresh
-/// intervals) or as an ordinary op stream (once it has asked at all).
-#[cfg(unix)]
-#[cfg(test)]
-fn channel_key_requests_on_route(committed: bool) -> usize {
-    let captures = Captures {
-        committed_history_fixture: committed.then(|| automerge::AutoCommit::new().save()),
-        ..Captures::default()
-    };
-    let broker = FakeBroker {
-        captures: Arc::new(std::sync::Mutex::new(captures)),
-        ..FakeBroker::default()
-    };
-    let (fd, _captures, thread) = stand_up_fake_broker(broker);
-    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let manager = certified_manager(
-        fd,
-        FixtureIdentity {
-            asked: Arc::clone(&asked),
-            ..FixtureIdentity::keyed()
-        },
-        ("so.tilo.test", Uuid::new_v4()),
-    );
-    if committed {
-        // Asking would be the bug, so there is no event to wait for: the
-        // timer is either disarmed or has started a few rounds that
-        // stayed quiet.
-        if key_schedule(&manager).armed {
-            tilo_test_env::wait_until("three key timer rounds", || {
-                key_schedule(&manager).timer_rounds >= 3
-            });
-        }
-    } else {
-        tilo_test_env::wait_until("the op route's endpoint to ask for channel keys", || {
-            asked.load(std::sync::atomic::Ordering::Acquire) > 0
-        });
-    }
-    let asked = asked.load(std::sync::atomic::Ordering::Acquire);
-    drop(manager);
-    thread.join().unwrap();
-    asked
-}
-
 /// An endpoint keeps receiving while its identity service is slow to
 /// answer a key refresh: a change made elsewhere during the refresh is
 /// delivered while the service still has not answered.
@@ -2261,6 +2046,10 @@ fn a_slow_identity_service_never_holds_up_incoming_changes() {
     let remote = change("remote change");
     let (peer, peer_changes) = tokio_mpsc::unbounded_channel();
     let broker = FakeBroker {
+        captures: Arc::new(std::sync::Mutex::new(Captures {
+            record_sealed: true,
+            ..Captures::default()
+        })),
         peer_changes: Some(peer_changes),
         ..FakeBroker::default()
     };
@@ -2316,16 +2105,6 @@ fn a_slow_identity_service_never_holds_up_incoming_changes() {
     thread.join().unwrap();
 }
 
-/// A committed route's owner applies each edit itself and holds no
-/// channel keys, so its edits stay cleartext: the endpoint never asks
-/// for keys there, while an ordinary route of the same endpoint does.
-#[test]
-#[cfg(unix)]
-fn committed_routes_stay_out_of_channel_keys_while_op_routes_ask() {
-    assert_eq!(channel_key_requests_on_route(true), 0);
-    assert!(channel_key_requests_on_route(false) > 0);
-}
-
 /// A certified endpoint on one ordinary route of a broker that says when
 /// channel keys change (`changes`) or does not (`None`), with the count
 /// of its key requests.
@@ -2340,6 +2119,7 @@ fn keyed_endpoint(
     let broker = FakeBroker {
         captures: Arc::new(std::sync::Mutex::new(Captures {
             key_changes: changes,
+            record_sealed: true,
             ..Captures::default()
         })),
         ..FakeBroker::default()
@@ -3158,39 +2938,41 @@ async fn native_invocation_delivery_turn_rejects_original_generation_retirement(
     assert!(!state.document_reads.publishable("original-route"));
 }
 
-/// A route takes invocations only once it is current: until the owner merged
-/// its first committed read, the broker keeps them for an instance that can
-/// answer, and none reaches this one.
+/// A route takes invocations only once it is current: the broker delivers the
+/// route's first read from the store before any invocation that route carries,
+/// and none reaches the window until then.
 #[test]
 #[cfg(unix)]
 fn a_route_takes_invocations_only_once_current() {
-    let fixture = native_history_invocation_fixture(automerge::AutoCommit::new().save());
+    let mut history = automerge::AutoCommit::new();
+    {
+        use automerge::transaction::Transactable as _;
+        history.put(automerge::ROOT, "initial", "kept").unwrap();
+        history.commit();
+    }
+    let fixture = native_history_invocation_fixture(history.save());
     let mut manager = fixture.manager;
     (fixture.invoke)(5, Uuid::from_u128(5));
-    let mut read = None;
-    tilo_test_env::wait_until("the route's first read", || {
-        read = read.take().or_else(|| {
-            manager.poll().into_iter().find_map(|event| match event {
-                CollabEvent::CommittedDocument { read, .. } => Some(read),
-                _ => None,
-            })
-        });
-        read.is_some()
+    let mut seen_read = false;
+    let mut seen_invocation = false;
+    let mut read_before_invocation = false;
+    tilo_test_env::wait_until("the route's invocation after its read", || {
+        for event in manager.poll() {
+            match event {
+                CollabEvent::Document { .. } => seen_read = true,
+                CollabEvent::Invocation { id: 5, .. } => {
+                    read_before_invocation = seen_read;
+                    seen_invocation = true;
+                }
+                _ => {}
+            }
+        }
+        seen_invocation
     });
-    // The join asked for every other stream already; give the shovel turns.
-    thread::sleep(Duration::from_millis(50));
-    assert_eq!(
-        (fixture.received)(),
-        0,
-        "no invocation before the route is current"
+    assert!(
+        read_before_invocation,
+        "the route's first read is delivered before the invocation it carries"
     );
-    read.unwrap().applied();
-    tilo_test_env::wait_until("the held invocation to arrive", || {
-        manager
-            .poll()
-            .iter()
-            .any(|event| matches!(event, CollabEvent::Invocation { id: 5, .. }))
-    });
     drop(manager);
     fixture.thread.join().unwrap();
 }

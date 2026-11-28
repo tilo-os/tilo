@@ -16,7 +16,7 @@ use crate::wire::{
     client::{Answerer, Client, Failure, Subscription},
 };
 use crate::{ChannelContext, Invocation};
-use crate::{ExportedAction, SurfaceDelta, committed_document, file_clipboard};
+use crate::{ExportedAction, SurfaceDelta, connection, file_clipboard};
 
 /// Where a connection's calls hand the host descriptors, if it can.
 #[cfg(unix)]
@@ -507,34 +507,38 @@ impl RecordHandle {
     }
 
     /// Whether the workspace seals what it keeps of this record. Asked first, it is where the
-    /// host admits this connection to the record, or refuses it with its reason.
+    /// host admits this connection, or refuses it with its reason.
     ///
     /// # Errors
     ///
-    /// Returns [`NotAvailable`] when the host refuses the record or the connection fails.
+    /// Returns [`NotAvailable`] when the host refuses the connection or it fails.
     pub async fn sealed(&self) -> Result<bool, NotAvailable> {
-        match self
-            .committed_document(&committed_document::Request::Writes)
-            .await?
-        {
-            committed_document::Reply::Writes { sealed } => Ok(sealed),
+        let command = collab_types::store::wire::Command::RecordSealed;
+        let bytes = serde_json::to_vec(&command).map_err(|_| refused("record sealed encoding"))?;
+        let reply = self.resource_command(&bytes).await?;
+        match serde_json::from_slice(&reply) {
+            Ok(collab_types::store::wire::Reply::Sealed { sealed }) => Ok(sealed),
             _ => Err(refused("the host did not say how it keeps the record")),
         }
     }
 
-    /// Read this channel's current committed history.
+    /// This channel's original launch binding: who the connection acts as, and the exact route
+    /// it opened, as the host authenticated them.
     ///
     /// # Errors
     ///
     /// Returns [`NotAvailable`] if the connection fails or the host answers
     /// with an invalid reply.
-    pub async fn committed_document(
+    pub async fn connection_snapshot(
         &self,
-        command: &committed_document::Request,
-    ) -> Result<committed_document::Reply, NotAvailable> {
-        let bytes = command.encode().map_err(refused)?;
-        let reply = self.command(Service::CommittedDocument, bytes, &[]).await?;
-        committed_document::Reply::decode(&reply).map_err(refused)
+    ) -> Result<connection::ConnectionSnapshot, NotAvailable> {
+        let bytes = connection::ConnectionRequest::Snapshot
+            .encode()
+            .map_err(refused)?;
+        let reply = self.command(Service::Connection, bytes, &[]).await?;
+        match connection::ConnectionReply::decode(&reply).map_err(refused)? {
+            connection::ConnectionReply::Snapshot(snapshot) => Ok(snapshot),
+        }
     }
 
     /// Ask the device's one store `command` for this app's resources, a write or a read as the

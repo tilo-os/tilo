@@ -117,7 +117,7 @@ mod external_moderation_rpc_tests {
             Self::with_document(None)
         }
 
-        fn with_document(document: Option<Arc<dyn NativeDocumentReads>>) -> Self {
+        fn with_document(document: Option<Arc<dyn crate::services::ResourceServices>>) -> Self {
             let original = signed_worker::OriginalWorkspace::new(
                 tilo_user_identity::DeviceCapabilities::primary(),
                 None,
@@ -127,7 +127,7 @@ mod external_moderation_rpc_tests {
         }
 
         fn with_original(
-            document: Option<Arc<dyn NativeDocumentReads>>,
+            document: Option<Arc<dyn crate::services::ResourceServices>>,
             original: signed_worker::OriginalWorkspace,
         ) -> Self {
             let route = CrdtRoute::record("so.tilo.store", &original.route.cluster_id, "store");
@@ -145,7 +145,9 @@ mod external_moderation_rpc_tests {
             );
             let fanout = Arc::new(FanoutState::new());
             let mut services = original.membership.services();
-            services.committed_documents = document;
+            if let Some(document) = document {
+                services.resources = Some(document);
+            }
             services.launcher = Some(Arc::new(ExactLaunch {
                 app: route.app_id.clone(),
                 workspace: route.cluster_id.clone(),
@@ -623,39 +625,37 @@ mod external_moderation_rpc_tests {
 
     struct ReportDocument(Vec<u8>);
 
-    impl DocumentBytes for ReportDocument {
-        fn bytes(&self) -> &[u8] {
-            &self.0
-        }
-    }
-
-    impl NativeDocumentReads for ReportDocument {
-        fn authorize(&self, context: &NativeDocumentReadContext) -> Result<(), String> {
-            context.revalidate()
-        }
-        fn capture(
+    impl crate::services::ResourceServices for ReportDocument {
+        fn command(
             &self,
-            context: &NativeDocumentReadContext,
-            _: Option<[u8; 32]>,
-            maximum: usize,
-        ) -> crate::collab_app_broker::ReadAnswering<'_, NativeDocumentRead> {
-            Box::pin(std::future::ready(
-                (|| -> Result<NativeDocumentRead, String> {
-                    self.authorize(context)?;
-                    if self.0.len() > maximum {
-                        return Err("report exceeds bound".into());
-                    }
-                    Ok(NativeDocumentRead::Captured {
-                        revision: *blake3::hash(&self.0).as_bytes(),
-                        heads: Vec::new(),
-                        body: Box::new(ReportDocument(self.0.clone())),
-                    })
-                })(),
-            ))
+            _: &crate::services::ResourceRequestContext,
+            command: collab_types::store::wire::Command,
+        ) -> crate::services::ResourceAnswer {
+            use collab_types::store::wire::{Command, Reply};
+            let from = match command {
+                Command::RecordChanges { from, .. } => from,
+                // This harness seals no record.
+                Command::RecordSealed => {
+                    return Box::pin(async { Ok(Reply::Sealed { sealed: false }) });
+                }
+                other => {
+                    return Box::pin(async move {
+                        Err(format!("the report fixture answers no {other:?}"))
+                    });
+                }
+            };
+            let bytes = self.0.clone();
+            Box::pin(async move {
+                Reply::record_page(&bytes, Vec::new(), from)
+                    .ok_or_else(|| "the page starts past the report".to_owned())
+            })
         }
     }
 
-    fn committed_report(note: &str, case: Option<&str>) -> Arc<dyn NativeDocumentReads> {
+    fn committed_report(
+        note: &str,
+        case: Option<&str>,
+    ) -> Arc<dyn crate::services::ResourceServices> {
         use automerge::transaction::Transactable as _;
         let mut doc = automerge::AutoCommit::new();
         let reports = doc
@@ -826,7 +826,7 @@ mod external_moderation_rpc_tests {
                     (true, "https://other.example", "ab".repeat(32), "trusted configured registry"),
                     (true, "https://custom.example", "ef".repeat(32), "trusted configured registry"),
                     (false, "https://custom.example", "ab".repeat(32), "trusted configured registry"),
-                    (true, "https://custom.example", "ab".repeat(32), "committed report owner unavailable"),
+                    (true, "https://custom.example", "ab".repeat(32), "external moderation record owner unavailable"),
                 ] {
                     std::fs::write(
                         temp.path().join("registries.toml"),

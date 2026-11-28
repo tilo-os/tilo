@@ -380,10 +380,7 @@ fn a_native_window_showing_another_record_joins_its_route_on_the_live_broker() {
     };
     use tilo_ui_app::application::{LaunchTarget, RestoreInput};
     let cluster = Uuid::new_v4();
-    let captures = Captures {
-        committed_history_fixture: Some(automerge::AutoCommit::new().save()),
-        ..Captures::default()
-    };
+    let captures = Captures::default();
     let broker = FakeBroker {
         captures: Arc::new(std::sync::Mutex::new(captures)),
         ..FakeBroker::default()

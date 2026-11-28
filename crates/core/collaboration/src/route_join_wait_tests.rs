@@ -1,4 +1,4 @@
-/// A route whose first committed read never answers holds up nothing else
+/// A route whose first read of the store never answers holds up nothing else
 /// on the app's connection: another route joins and reads meanwhile, and the
 /// stuck one ends unjoined once its join's bound passed, with a reason the
 /// app reads and the route's access shown as unavailable. A Chat window
@@ -19,10 +19,8 @@ fn a_route_whose_first_read_never_answers_holds_up_nothing_else() {
     );
     let broker = FakeBroker {
         captures: Arc::new(std::sync::Mutex::new(Captures {
-            committed_history_fixture: Some(automerge::AutoCommit::new().save()),
-            committed_open_unanswered_channels: vec![stuck.channel_id()],
-            committed_absent_channels: vec![other.channel_id()],
-            committed_awaits: Some(Arc::new(tokio::sync::Notify::new())),
+            record_read_unanswered_channels: vec![stuck.channel_id()],
+            record_read_absent_channels: vec![other.channel_id()],
             ..Captures::default()
         })),
         ..FakeBroker::default()
