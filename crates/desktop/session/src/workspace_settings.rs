@@ -4,7 +4,7 @@
 use tilo_session_core::desktop::workspace_settings as domain;
 
 #[cfg(target_os = "linux")]
-mod agents;
+pub(crate) mod agents;
 #[cfg(target_os = "linux")]
 mod emoji;
 #[cfg(target_os = "linux")]

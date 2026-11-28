@@ -423,10 +423,12 @@ impl Served {
         if resource != RESOURCE {
             return Err(ApiError::Unknown(address));
         }
-        let record = self.record().ok_or_else(|| ApiError::Unavailable {
-            code: "unavailable".to_owned(),
-            reason: "the workspace's agents are not read here now".to_owned(),
-        })?;
+        let (Some(workspace), Some(record)) = (self.workspace(), self.record()) else {
+            return Err(ApiError::Unavailable {
+                code: "unavailable".to_owned(),
+                reason: "the workspace's agents are not read here now".to_owned(),
+            });
+        };
         // The arguments are bound here first, so a call that cannot bind says why before it
         // reaches the daemon.
         tilo_resource::resource::build_action::<Record>(
@@ -435,9 +437,23 @@ impl Served {
             tilo_resource::origin_now_ms(),
         )
         .map_err(ApiError::InvalidArguments)?;
-        record
-            .invoke_as(invoker, action, arguments.clone())
+        // The record changes only through the workspace's own actions on it, decided there by
+        // its grants, as the Agents tab asks for them.
+        let change =
+            crate::workspace_settings::agents::AgentsChange::of_action(action, arguments.clone());
+        let request = crate::workspace_settings::agents::governance_request(
+            &workspace,
+            change,
+            Some(invoker.clone()),
+        );
+        self.agents
+            .daemon
+            .dispatch_blocking(
+                None,
+                &tilo_actions::remote::RemoteActionMessage::Invoke(request),
+            )
             .map_err(ApiError::Failed)?;
+        record.changed();
         Ok(Started::Done(tilo_actions::ActionOutput::default()))
     }
 }
@@ -745,6 +761,39 @@ mod tests {
             refusal.contains("no-such-agent"),
             "the refusal names what it refused: {refusal:?}"
         );
+    }
+
+    /// A view of any app makes the workspace's agent through the resource the session publishes,
+    /// as Chat's Create assistant does: the workspace's own action makes it, and its list holds
+    /// the agent by the name the view gave.
+    #[test]
+    fn a_view_makes_the_workspaces_agent_through_the_published_resource() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let _home = tilo_test_env::TestHome::new().expect("a home");
+        let state = tempfile::tempdir().expect("a state directory");
+        let daemon = TestDaemon::start();
+        daemon.found(
+            WorkspaceId::parse(STUDIO).expect("a workspace id"),
+            "Studio",
+        );
+        let session = session(state.path(), &daemon);
+        let person = hex::encode(daemon.certificate().user_public_key);
+        let mut served = Served::new(
+            Rc::clone(&session.shared.agents),
+            session.handle().clone(),
+            &person,
+        );
+
+        let invoker = ActionInvoker::member(tilo_actions::MemberId::person(person));
+        let asked = Map::from_iter([("name".to_owned(), Value::from("Assistant"))]);
+        served
+            .invoke_as(&invoker, RESOURCE, "create-agent", &asked)
+            .expect("the workspace makes the agent");
+        let names: Vec<String> = held(&daemon, STUDIO)
+            .into_iter()
+            .map(|(_, name, _)| name)
+            .collect();
+        assert_eq!(names, vec!["Assistant".to_owned()]);
     }
 
     /// A turn this device's daemon takes is held in the workspace's work, read through the

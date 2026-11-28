@@ -46,51 +46,69 @@ pub(crate) enum AgentsChange {
 impl AgentsChange {
     /// The workspace's action this change is, and its arguments.
     pub(crate) fn call(self) -> (&'static str, serde_json::Map<String, serde_json::Value>) {
-        use tilo_actions::remote::{
-            WORKSPACE_AGENT_CREATE, WORKSPACE_AGENT_DELETE, WORKSPACE_AGENT_UPDATE,
-        };
         match self {
-            Self::Create(create) => (
-                WORKSPACE_AGENT_CREATE,
-                Record::CREATE_AGENT.with(create).arguments,
-            ),
-            Self::Update(update) => (
-                WORKSPACE_AGENT_UPDATE,
-                serde_json::Map::from_iter([
-                    ("action".to_owned(), update.id.into()),
-                    (
-                        "arguments".to_owned(),
-                        serde_json::Value::Object(update.arguments),
-                    ),
-                ]),
-            ),
-            Self::Retire(agent) => (
-                WORKSPACE_AGENT_DELETE,
+            Self::Create(create) => {
+                Self::of_action("create-agent", Record::CREATE_AGENT.with(create).arguments)
+            }
+            Self::Update(update) => Self::of_action(update.id, update.arguments),
+            Self::Retire(agent) => Self::of_action(
+                "retire-agent",
                 serde_json::Map::from_iter([("agent".to_owned(), agent.into())]),
             ),
         }
     }
-}
 
-impl AgentsChange {
+    /// The record's own action `action` with `arguments`, as the workspace's action that runs
+    /// it: making and retiring an agent are actions of their own there, and every other step of
+    /// the record is its update.
+    pub(crate) fn of_action(
+        action: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> (&'static str, serde_json::Map<String, serde_json::Value>) {
+        use tilo_actions::remote::{
+            WORKSPACE_AGENT_CREATE, WORKSPACE_AGENT_DELETE, WORKSPACE_AGENT_UPDATE,
+        };
+        match action {
+            "create-agent" => (WORKSPACE_AGENT_CREATE, arguments),
+            "retire-agent" => (WORKSPACE_AGENT_DELETE, arguments),
+            _ => (
+                WORKSPACE_AGENT_UPDATE,
+                serde_json::Map::from_iter([
+                    ("action".to_owned(), action.into()),
+                    ("arguments".to_owned(), serde_json::Value::Object(arguments)),
+                ]),
+            ),
+        }
+    }
+
     /// This change as the workspace's governance action it is, asked as the person.
     fn request(self, workspace: &str) -> tilo_actions::remote::InvokeRequest {
-        let (operation, arguments) = self.call();
-        tilo_actions::remote::InvokeRequest {
-            asks: false,
-            invocation: tilo_actions::InvocationId::new(),
-            target: tilo_actions::remote::RemoteActionTarget::workspace_governance(
-                workspace, operation,
-            ),
-            argument: tilo_actions::remote::InvokeArgument::Json(arguments),
-            context: None,
-            confirmation: None,
-            revision: None,
-            on_behalf_of: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        }
+        governance_request(workspace, self.call(), None)
+    }
+}
+
+/// The workspace's action `operation` with `arguments` on its record of its agents, asked as
+/// `invoker` (the person, where it names nobody).
+pub(crate) fn governance_request(
+    workspace: &str,
+    (operation, arguments): (&str, serde_json::Map<String, serde_json::Value>),
+    invoker: Option<tilo_actions::ActionInvoker>,
+) -> tilo_actions::remote::InvokeRequest {
+    tilo_actions::remote::InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId::new(),
+        target: tilo_actions::remote::RemoteActionTarget::workspace_governance(
+            workspace, operation,
+        ),
+        argument: tilo_actions::remote::InvokeArgument::Json(arguments),
+        context: invoker
+            .map(|invoker| tilo_actions::ActionContext::default().with_invoker(invoker)),
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
     }
 }
 
