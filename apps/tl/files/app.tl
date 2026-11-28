@@ -176,7 +176,7 @@ type Clash {
 
 /// What one of the workspace tree's own verbs is asked with: paths in the workspace, `""` for
 /// its own folder. `entries` are paths from `from` or `folder`; what a verb does not read it
-/// leaves alone.
+/// leaves alone. A file written is its `text`, or the `content` the workspace holds of it.
 type TreeAsk {
     parent: Text = ""
     folder: Text = ""
@@ -184,6 +184,8 @@ type TreeAsk {
     entry: Text = ""
     name: Text = ""
     entries: List<Text>
+    text: Option<Text> = .none
+    content: Option<Text> = .none
 }
 
 /// How far a transfer has got, as the device records it.
@@ -529,6 +531,10 @@ action show(f: Files, path: Text) uses files, time {
 /// rows that offer a folder to extract into ask.
 action extract_into(f: Files, path: Text, folder: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if workspace_place(path) or workspace_place(folder) {
+        s.notice = no_archives_in_tree()
+        return
+    }
     let to = free_name(f, folder, stem_of(name_of(path)))
     match File.extract(path, join(folder, to)) {
         .ok(_) => { read_listing(f, s.here) }
@@ -1011,6 +1017,10 @@ action open_terminal(f: Files, folder: Text) uses files {
 /// and TAR.ZST otherwise.
 action compress_entry(f: Files, path: Text, zip: Bool) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if workspace_place(path) {
+        s.notice = no_archives_in_tree()
+        return
+    }
     let ext = if zip { ".zip" } else { ".tar.zst" }
     let to = join(parent_of(path), name_of(path) + ext)
     match File.compress([path], to) {
@@ -1024,6 +1034,10 @@ action compress_entry(f: Files, path: Text, zip: Bool) uses files, time {
 /// Extracts the archive at `path` into a new folder beside it, named after it.
 action extract_entry(f: Files, path: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if workspace_place(path) {
+        s.notice = no_archives_in_tree()
+        return
+    }
     let to = join(parent_of(path), stem_of(name_of(path)))
     match File.extract(path, to) {
         .ok(_) => { read_listing(f, s.here) }
@@ -1209,6 +1223,15 @@ action new_from_template(f: Files, template: Text, typed: Text) uses files, time
     }
     match File.read(join("~/Templates", template)) {
         .ok(bytes) => {
+            if workspace_place(s.here) {
+                let made = File.of_bytes(named, bytes)
+                let ask = TreeAsk(folder: s.here, name: named, content: .some(content_of(made)))
+                let why = change_tree(f, "write-file", ask)
+                if why != "" {
+                    s.notice = "Couldn’t make the file: {why}"
+                }
+                return
+            }
             match File.write(join(s.here, named), bytes) {
                 .ok(_) => {
                     read_listing(f, s.here)
@@ -1235,6 +1258,18 @@ action new_file(f: Files, name: Text = "New file.txt") uses files, time (icon: .
     let named = if name.trim() == "" { "New file.txt" } else { name.trim() }
     if named.contains("/") {
         s.notice = "A name cannot hold a slash"
+        return
+    }
+    // The workspace's tree writes the file itself, and refuses a name its folder holds.
+    if workspace_place(s.here) {
+        let why = change_tree(
+            f,
+            "write-file",
+            TreeAsk(folder: s.here, name: named, text: .some("")),
+        )
+        if why != "" {
+            s.notice = "Couldn’t make the file: {why}"
+        }
         return
     }
     match File.stat(join(s.here, named)) {
@@ -1267,17 +1302,25 @@ action import_dropped(f: Files, files: List<File>) uses files, time {
     }
     for file in files {
         let name = free_name(f, s.here, file.name)
-        match file.bytes() {
-            .ok(bytes) => {
-                match File.write(join(s.here, name), bytes) {
-                    .ok(_) => {}
-                    .err(why) => {
-                        s.notice = "Couldn’t copy “{file.name}”: {why}"
+        if workspace_place(s.here) {
+            let ask = TreeAsk(folder: s.here, name: name, content: .some(content_of(file)))
+            let why = change_tree(f, "write-file", ask)
+            if why != "" {
+                s.notice = "Couldn’t copy “{file.name}”: {why}"
+            }
+        } else {
+            match file.bytes() {
+                .ok(bytes) => {
+                    match File.write(join(s.here, name), bytes) {
+                        .ok(_) => {}
+                        .err(why) => {
+                            s.notice = "Couldn’t copy “{file.name}”: {why}"
+                        }
                     }
                 }
-            }
-            .err(why) => {
-                s.notice = "Couldn’t read “{file.name}”: {why}"
+                .err(why) => {
+                    s.notice = "Couldn’t read “{file.name}”: {why}"
+                }
             }
         }
     }
@@ -1450,6 +1493,10 @@ action compress_selection(f: Files, zip: Bool) uses files, time {
     require not acted_on(f).is_empty() "Select files first"
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     let paths = acted_on(f)
+    if paths.any(p -> workspace_place(p)) {
+        s.notice = no_archives_in_tree()
+        return
+    }
     let ext = if zip { ".zip" } else { ".tar.zst" }
     let named = if paths.len() == 1 { name_of(paths.at(0) ?? "") } else { name_of(s.here) }
     let to = free_name(f, parent_of(paths.at(0) ?? s.here), named + ext)
@@ -1486,20 +1533,28 @@ action paste(f: Files) uses files, time (icon: .clipboard_paste, label: "Paste",
 /// A name `folder` does not hold yet, for an entry that would land as `name`: the name itself, or
 /// “name (2)”, “name (3)” before the extension, so a paste or a drop never replaces a file.
 action free_name(f: Files, folder: Text, name: Text) -> Text uses files {
-    match File.list(folder) {
-        .err(_) => name,
-        .ok(found) => {
-            if not found.any(e -> e.name == name) {
-                return name
-            }
-            let parts = name.split(".")
-            let stem = if parts.len() < 2 { name } else { parts.take(parts.len() - 1).join(".") }
-            let ext = if parts.len() < 2 { "" } else { "." + (parts.last() ?? "") }
-            let numbers = found.map((e, i) -> i + 2)
-            let asked = numbers.map(i -> "{stem} ({i}){ext}")
-            asked.find(c -> not found.any(e -> e.name == c)) ?? "{stem} (copy){ext}"
-        }
+    let s = f.sessions.first() ?? Session()
+    let held = names_in(f, folder, s)
+    if not held.contains(name) {
+        return name
     }
+    let parts = name.split(".")
+    let stem = if parts.len() < 2 { name } else { parts.take(parts.len() - 1).join(".") }
+    let ext = if parts.len() < 2 { "" } else { "." + (parts.last() ?? "") }
+    let numbers = held.map((e, i) -> i + 2)
+    let asked = numbers.map(i -> "{stem} ({i}){ext}")
+    asked.find(c -> not held.contains(c)) ?? "{stem} (copy){ext}"
+}
+
+/// The reference the workspace names what `file` holds by: what the tree's `write-file` takes.
+fn content_of(file: File) -> Text {
+    "tilo.content:" + file.url.replace("tilo-blob://", "")
+}
+
+/// What the window says when asked to compress or extract in the workspace's tree, which has
+/// no verb for either.
+fn no_archives_in_tree() -> Text {
+    "Compress and Extract work in folders on this device, not in the workspace’s folder"
 }
 
 /// A key pressed on the row `focused`: what Files does with a copy, a cut or a delete over the

@@ -373,7 +373,6 @@ impl Admits for LocalFiles {
     fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {
         let mut actions = vec![wire::OPEN];
         actions.extend_from_slice(&tree::TREE_VERBS);
-        actions.push(tree::WRITE_FILE);
         top_level(actions.into_iter().map(Self::descriptor).collect())
     }
 
@@ -428,7 +427,7 @@ impl LocalFiles {
         if action == wire::OPEN {
             return self.open(caller, request).map(Pending::ready);
         }
-        if tree::is_tree_verb(action) || action == tree::WRITE_FILE {
+        if tree::is_tree_verb(action) {
             return self.change(caller, request, action).map(Pending::ready);
         }
         Err(format!(

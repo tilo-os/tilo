@@ -329,7 +329,7 @@ d-8anojqje = In den Papierkorb
 d-8anojqje-paths = Pfade
 
 d-qi6xdvcy = Wiederherstellen
-    .doc = Stellt den Eintrag `name` aus dem Papierkorb dorthin zurück, wo er herkam.
+    .doc = Stellt den Eintrag `name` aus dem Papierkorb dorthin zurück, wo er herkam: ein Eintrag aus dem Papierkorb des Arbeitsbereichs, nach seinem Schlüssel oder Namen, kehrt in den Baum des Arbeitsbereichs zurück, einer dieses Geräts auf dessen Datenträger.
 
 d-qi6xdvcy-name = Name
 
@@ -1027,7 +1027,7 @@ d-ih5smaws = Ordnerbeschriftung
     .w-sign-in-again = Erneut anmelden
 
 d-bqd73x2x = Baumauftrag
-    .doc = Womit eines der eigenen Verben des Arbeitsbereichsbaums aufgerufen wird: Pfade im Arbeitsbereich, `""` für seinen eigenen Ordner. `entries` sind Pfade ab `folder`; was ein Verb nicht liest, lässt es stehen.
+    .doc = Womit eines der eigenen Verben des Arbeitsbereichsbaums aufgerufen wird: Pfade im Arbeitsbereich, `""` für seinen eigenen Ordner. `entries` sind Pfade ab `folder`; was ein Verb nicht liest, lässt es stehen. Eine geschriebene Datei ist ihr `text` oder der `content`, den der Arbeitsbereich von ihr hält.
     .noun = { $count ->
         [one] Baumauftrag
        *[other] Baumaufträge
@@ -1044,6 +1044,10 @@ d-cg64xlqs = Eintrag
 d-pi7d3ddj = Name
 
 d-3jekg6hy = Einträge
+
+d-yvcpxxgt = Text
+
+d-wixeirbi = Inhalt
 
 d-5suu4ddc = Baum ändern
     .doc = Ändert den Baum des Arbeitsbereichs mit seinem eigenen `verb`, wie `ask` sagt, entschieden von den Freigaben des Arbeitsbereichs für Dateien: `""`, sobald der Baum es übernommen hat, sonst die Worte, mit denen er ablehnte. Das Fenster folgt dem Baum, daher wird hier nichts neu gelesen.

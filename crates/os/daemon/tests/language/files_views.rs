@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 use tilo_action_services::formats;
 
 use crate::language::files_support::{
-    Session, folder_at, kept_when, person_calls, person_files, said, tree_if_kept,
+    Session, file_at, folder_at, kept_when, person_calls, person_files, put, said, tree_if_kept,
 };
+
 use crate::language::host::{self, Host};
 
 /// A folder the person keeps in the workspace.
@@ -578,6 +579,23 @@ fn files_presses_change_the_workspaces_own_folder() {
         runs(&session, &workspace, "files#restore_entry", restored).await;
         tree_keeps(&host, &session, &workspace, |tree| {
             folder_at(tree, "Plans (2)", "Notes")
+        })
+        .await;
+
+        // A new file and a file dropped on the window are written into the tree, beside what
+        // the folder holds.
+        goes_to(&session, &workspace, "Plans").await;
+        let named = json!({"name": "notes.txt"});
+        runs(&session, &workspace, "files#new_file", named).await;
+        tree_keeps(&host, &session, &workspace, |tree| {
+            file_at(tree, "Plans", "notes.txt").is_some()
+        })
+        .await;
+        let content = put(&session, &workspace, b"Dropped from another app.\n").await;
+        let dropped = json!({"files": [{"content": content, "name": "notes.txt"}]});
+        runs(&session, &workspace, "files#import_dropped", dropped).await;
+        tree_keeps(&host, &session, &workspace, |tree| {
+            file_at(tree, "Plans", "notes (2).txt").is_some()
         })
         .await;
     });
