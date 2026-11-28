@@ -124,30 +124,17 @@ const COVERAGE_STEPS: usize = 8;
 /// of its checkpoints would otherwise fork the whole governance. Read back from the newest change
 /// along single parents, a few at most; any other history says no.
 fn only_coverage_since(doc: &CachedDocument, named: &BTreeSet<[u8; 4]>) -> bool {
-    use automerge::ReadDoc as _;
-    let held = doc.committed_document();
-    let mut at = held.get_heads();
-    let mut later = Vec::new();
-    for _ in 0..=COVERAGE_STEPS {
-        let reached: BTreeSet<[u8; 4]> = at
-            .iter()
+    workspace::rows::changes_back_to(doc, COVERAGE_STEPS, |at| {
+        at.iter()
             .map(|hash| collab_types::governance_head(&hash.0))
-            .collect();
-        if reached == *named {
-            return !later.is_empty()
-                && workspace::rows::touched(doc, &later)
-                    .is_some_and(|touched| workspace::rows::only_coverage(&touched));
-        }
-        let [newest] = at.as_slice() else {
-            return false;
-        };
-        let Some(change) = held.get_change_by_hash(newest) else {
-            return false;
-        };
-        at = change.deps().to_vec();
-        later.push(change.clone());
-    }
-    false
+            .collect::<BTreeSet<[u8; 4]>>()
+            == *named
+    })
+    .is_some_and(|later| {
+        !later.is_empty()
+            && workspace::rows::touched(doc, &later)
+                .is_some_and(|touched| workspace::rows::only_coverage(&touched))
+    })
 }
 
 /// How a write that names the governance heads `named` was written, as `doc` holds them, and

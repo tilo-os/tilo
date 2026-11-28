@@ -260,20 +260,31 @@ pub(crate) fn written_since(
     doc: &AutoCommit,
     heads: &[automerge::ChangeHash],
 ) -> Option<BTreeMap<String, Wrote>> {
-    use automerge::ReadDoc as _;
+    let later = changes_back_to(doc, WRITTEN_SINCE_STEPS, |at| {
+        at.len() == heads.len() && at.iter().all(|hash| heads.contains(hash))
+    })?;
+    touched(doc, &later)
+}
+
+/// The changes `doc` holds beyond the first heads `reached` accepts, read back from its newest
+/// change along single parents, at most `steps` of them: `None` when the history is any other
+/// shape. The walk reads the change graph alone, and the changes found are built in one pass:
+/// building each change from the operations costs the document, not the change.
+pub(crate) fn changes_back_to(
+    doc: &AutoCommit,
+    steps: usize,
+    reached: impl Fn(&[automerge::ChangeHash]) -> bool,
+) -> Option<Vec<automerge::Change>> {
     let held = doc.committed_document();
     let mut at = held.get_heads();
-    let mut later = Vec::new();
-    for _ in 0..=WRITTEN_SINCE_STEPS {
-        if at.len() == heads.len() && at.iter().all(|hash| heads.contains(hash)) {
-            return touched(doc, &later);
+    for _ in 0..=steps {
+        if reached(&at) {
+            return Some(held.get_changes(&at));
         }
         let [newest] = at.as_slice() else {
             return None;
         };
-        let change = held.get_change_by_hash(newest)?;
-        at = change.deps().to_vec();
-        later.push(change.clone());
+        at = held.get_change_meta_by_hash(newest)?.deps;
     }
     None
 }
