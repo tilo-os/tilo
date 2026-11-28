@@ -372,15 +372,23 @@ pub fn source_catalogue(meta: &PackageMeta) -> String {
         for field in &ty.fields {
             let words = field.label.clone().unwrap_or_else(|| label(&field.name));
             message(&mut out, &field.id, &words, &field.doc);
-            // What history says a change of it did, by the value it left.
+            // What history says a change of it did, reading the values it found and left as
+            // every history message reads them, `$old` and `$new`.
             if let Some(changed) = &field.changed {
+                let said = |words: &str| {
+                    pattern(
+                        &words
+                            .replace("{before}", "{old}")
+                            .replace("{after}", "{new}"),
+                    )
+                };
                 let words = changed.one.as_ref().map_or_else(
-                    || pattern(&changed.words),
+                    || said(&changed.words),
                     |one| {
                         format!(
-                            "{{ $after ->\n        [one] {}\n       *[other] {}\n    }}",
-                            pattern(one),
-                            pattern(&changed.words)
+                            "{{ $new ->\n        [one] {}\n       *[other] {}\n    }}",
+                            said(one),
+                            said(&changed.words)
                         )
                     },
                 );

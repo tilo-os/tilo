@@ -110,17 +110,7 @@ impl tilo_history::Labels for Declared<'_> {
         edit: &tilo_actions::FieldEdit,
         args: &tilo_history::FluentArgs<'_>,
     ) -> Option<String> {
-        // The field's words read what it held before and after the change by those names.
-        let mut said = tilo_history::FluentArgs::new();
-        for (name, value) in args.iter() {
-            let name = match name {
-                "old" => "before",
-                "new" => "after",
-                name => name,
-            };
-            said.set(name.to_owned(), value.clone());
-        }
-        self.words.format(&format!("{}.changed", edit.field), &said)
+        self.words.format(&format!("{}.changed", edit.field), args)
     }
 
     fn action(&self, key: &tilo_actions::ActionKey) -> Option<String> {
@@ -356,12 +346,12 @@ fn field_words(version: &Json, change: &Json, words: &dyn tilo_history::Messages
         return false;
     };
     let mut args = tilo_history::FluentArgs::new();
-    for when in ["before", "after"] {
+    for (when, name) in [("before", "old"), ("after", "new")] {
         match &change[when] {
-            Json::Number(number) => args.set(when, number.as_f64().unwrap_or_default()),
+            Json::Number(number) => args.set(name, number.as_f64().unwrap_or_default()),
             Json::Null => {}
             value => args.set(
-                when,
+                name,
                 value
                     .as_str()
                     .map_or_else(|| value.to_string(), str::to_owned),

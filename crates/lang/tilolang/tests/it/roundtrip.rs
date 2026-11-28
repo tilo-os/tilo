@@ -156,7 +156,7 @@ tilo_test_env::scenario! {
         assert_eq!(print_of(src), src);
         let catalogue = tilolang::messages::source_catalogue(&crate::common::compile(src).meta);
         assert!(
-            catalogue.contains("    .changed = { $after ->\n        [one] keeps one hourly backup\n       *[other] keeps { $after } hourly backups\n    }"),
+            catalogue.contains("    .changed = { $new ->\n        [one] keeps one hourly backup\n       *[other] keeps { $new } hourly backups\n    }"),
             "{catalogue}"
         );
         assert!(catalogue.contains("    .changed = changed the code"), "{catalogue}");
