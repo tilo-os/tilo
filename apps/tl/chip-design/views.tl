@@ -606,26 +606,28 @@ view receipt_provenance(r: Receipt) {
 
 /// One numerical observation, written out as the report states it.
 view observation_row(o: Observation) {
-    if o.kind == .rms_norm {
-        ui.Property(
-            "Reported numerical observation",
-            "{o.profile}: {o.fp32_comparisons} FP32 words compared exactly",
-        )
-    } else if o.kind == .silu {
-        ui.Property(
-            "Reported numerical observation",
-            "{o.total_inputs} inputs: SiLU compared exactly; exp has {o.exp_differences} differences, maximum {o.max_exp_ulp} ULP",
-        )
-    } else if o.kind == .gated_delta {
-        ui.Property(
-            "Reported numerical observation",
-            "{o.heads} heads, {o.tokens} tokens, width {o.width}: {o.attention_words} attention and {o.state_words} state words compared exactly",
-        )
-    } else if o.kind == .softmax {
-        ui.Property(
-            "Reported numerical observation",
-            "{o.name}: {o.width} words, {o.masked} masked; {o.differing_words} differences, maximum {o.max_ulp} ULP",
-        )
+    ui.PropertyList {
+        if o.kind == .rms_norm {
+            ui.Property(
+                "Reported numerical observation",
+                "{o.profile}: {o.fp32_comparisons} FP32 words compared exactly",
+            )
+        } else if o.kind == .silu {
+            ui.Property(
+                "Reported numerical observation",
+                "{o.total_inputs} inputs: SiLU compared exactly; exp has {o.exp_differences} differences, maximum {o.max_exp_ulp} ULP",
+            )
+        } else if o.kind == .gated_delta {
+            ui.Property(
+                "Reported numerical observation",
+                "{o.heads} heads, {o.tokens} tokens, width {o.width}: {o.attention_words} attention and {o.state_words} state words compared exactly",
+            )
+        } else if o.kind == .softmax {
+            ui.Property(
+                "Reported numerical observation",
+                "{o.name}: {o.width} words, {o.masked} masked; {o.differing_words} differences, maximum {o.max_ulp} ULP",
+            )
+        }
     }
 }
 
