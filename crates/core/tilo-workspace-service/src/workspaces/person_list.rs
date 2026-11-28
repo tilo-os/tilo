@@ -275,12 +275,14 @@ impl Workspaces {
         if cert.user_public_key != *person || !cert.capabilities.can_admit_devices {
             return false;
         }
-        let holds_copy =
-            self.state(&own).await.is_some() || self.is_member(&own).await.unwrap_or(false);
-        if !holds_copy {
+        // Only the device that hosts their own workspace writes its list: a device synced with
+        // the one serving it reaches that list through it, and a write here would wait on the
+        // group whose keys that device keeps — the wait a caller of this device's own work must
+        // not spend on a workspace this computer has not entered yet.
+        if self.state(&own).await.is_none() {
             tracing::warn!(
                 %own,
-                "the person's list of workspaces is not written here: this device holds no copy \
+                "the person's list of workspaces is not written here: this device hosts no copy \
                  of their own workspace"
             );
             return false;

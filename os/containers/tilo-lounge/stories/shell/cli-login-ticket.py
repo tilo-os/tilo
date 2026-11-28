@@ -31,6 +31,19 @@ from story import Failed, Story, walk  # noqa: E402
 FILE = "spring-plan.md"
 WORDS = "The avocet lands at nine on the twenty-first."
 
+# What a daemon logs when it founds a workspace of its own: the one founding of
+# Ada's workspace is her computer's, and the second computer's logs hold neither.
+FOUNDING = ("founding the person's workspace", "hosted workspace created")
+
+
+def kept_logs(computer) -> list[Path]:
+    """Every log this computer's daemon wrote, where it runs and under its state."""
+    logs = list((computer.root / "state").rglob("*.log"))
+    daemon = computer.logs / "daemon.log"
+    if daemon.is_file():
+        logs.append(daemon)
+    return logs
+
 
 def steps(story: Story) -> None:
     ada = Computer(story, "Ada’s computer", "Ada’s computer")
@@ -83,6 +96,16 @@ def steps(story: Story) -> None:
                 story.note("devices-listed", str(refusal))
             if second.device_key() == ada.device_key():
                 raise Failed("both computers answer one device key: the second reused the first's")
+            # One workspace of Ada's, founded once on the computer that keeps it: the second
+            # computer enters that one, and founds none of its own.
+            hers = workspace_of(ada)
+            if listed["id"] != hers["id"]:
+                raise Failed(f"the second computer is in {listed['id']} and Ada's computer in "
+                             f"{hers['id']}: two workspaces where she has one")
+            foundings = [log for log in kept_logs(second)
+                         if any(line in log.read_text(errors="replace") for line in FOUNDING)]
+            if foundings:
+                raise Failed(f"the second computer founded a workspace of its own: {foundings}")
             story.note("workspace", listed)
             return {}
 

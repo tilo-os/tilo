@@ -33,6 +33,11 @@ pub(super) fn not_here() -> CollaborationError {
     CollaborationError::new("this device has no copy of that workspace and hasn't joined it")
 }
 
+/// Why a join asked of a part that has stopped is refused at once: the device keeping the
+/// workspace is away, and the device entering goes on without it until it answers.
+pub(super) const AWAY: &str =
+    "the device keeping this workspace is away: its workspace service has stopped";
+
 /// Who asks [`Workspaces::govern`] for a change, under which request, and the changes their
 /// device signed for it, once it has.
 pub struct SignedAsk<'a> {
@@ -1594,6 +1599,12 @@ impl JoinWorkspaces for Workspaces {
         workspace: &str,
         decide: impl FnOnce(&mut dyn WorkspaceTxn) -> Result<T, CollaborationError> + Send,
     ) -> Result<T, CollaborationError> {
+        // A part that has stopped answers a join at once, before any lock: the device entering
+        // reads that the keeping device is away, rather than waiting for an answer that cannot
+        // come while the part that would answer it is gone.
+        if self.stopped() {
+            return Err(CollaborationError::new(AWAY));
+        }
         let held = self.workspace(workspace).await?;
         let mut locked = held.lock().await;
         let (answer, staged, committed, own_rows) = {

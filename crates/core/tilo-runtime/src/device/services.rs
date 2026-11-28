@@ -2726,59 +2726,61 @@ impl Daemon {
             identity.cert.clone(),
             entered,
         ));
-        // The workspace a ticket login named is entered and kept here now, before this part
-        // answers anyone: the person's list and their apps read what the part holds, and a login
-        // that answers before its workspace is here leaves both showing none of it. A host that
-        // does not answer costs this start what any wait on the device keeping a workspace costs
-        // ([`crate::daemon::WAITED_WITHIN`]), never the part itself: a computer whose host is
-        // away still starts serving its person. A device that already keeps a copy of it waits on
-        // nobody: it opens on that copy, and enters as a retry would.
+        // The workspace a login names a keeping device for: the person's one, which this
+        // computer enters there and founds none of its own.
+        let keeping_named = entering
+            .as_ref()
+            .filter(|login| login.server_address.is_some())
+            .map(|login| login.workspace.clone());
+        // The workspace a ticket login named is entered beside this part, never in its way: a
+        // computer whose host is away serves its person now, in the workspace it makes itself,
+        // and takes the workspace the login named in when its host answers. A device that already
+        // keeps a copy of it waits on nobody: it opens on that copy, and enters as a retry would.
         if let Some(login) = entering {
             let kept_here = WorkspaceId::parse(&login.workspace)
                 .is_some_and(|workspace| workspaces.keeps_now(workspace));
             let (entering_with, cert) = (Arc::clone(&workspaces), identity.cert.clone());
             stage("entering the workspace the login named");
-            let (with, cert_again, login_again) =
-                (Arc::clone(&entering_with), cert.clone(), login.clone());
-            let first = async move {
-                let entering = super::home::entered_while_running(&entering_with, &cert, &login);
-                match tokio::time::timeout(crate::daemon::WAITED_WITHIN, entering).await {
-                    Ok(entered) => entered,
-                    Err(_) => Err(format!(
-                        "the workspace {} this computer logged into is not here yet: the device \
-                         keeping it did not answer within {} seconds",
-                        login.workspace,
-                        crate::daemon::WAITED_WITHIN.as_secs()
-                    )),
-                }
-            };
-            // The device keeping it is away (the person's other computer is closed): it is entered
-            // once that device answers, asked again less often each time, so the person's list
-            // and their workspaces arrive here without this part starting again.
-            let again = async move {
+            let entering = async move {
+                // The device keeping it is away (the person's other computer is closed): it is
+                // entered once that device answers, asked again less often each time, so the
+                // person's list and their workspaces arrive here without this part starting again.
+                let mut stops = entering_with.copies().stops_changed();
                 let mut pause = PERSONS_WORKSPACE_FIRST_PAUSE;
+                let mut attempt = !kept_here;
                 loop {
-                    tokio::time::sleep(pause).await;
-                    if with.copies().stopped() {
+                    if attempt {
+                        let entering =
+                            super::home::entered_while_running(&entering_with, &cert, &login);
+                        match tokio::time::timeout(crate::daemon::WAITED_WITHIN, entering).await {
+                            Ok(Ok(())) => return,
+                            Ok(Err(why)) => tracing::info!(
+                                %why,
+                                "the workspace this login named is not kept here yet"
+                            ),
+                            Err(_) => tracing::warn!(
+                                workspace = %login.workspace,
+                                "the workspace this login named is not here yet: the device \
+                                 keeping it did not answer within {} seconds",
+                                crate::daemon::WAITED_WITHIN.as_secs()
+                            ),
+                        }
+                    }
+                    // Waited out, ending at once when the part stops: the part that starts next
+                    // enters it.
+                    tokio::select! {
+                        () = tokio::time::sleep(pause) => {}
+                        _ = stops.changed() => {}
+                    }
+                    if entering_with.copies().stopped() {
                         return;
                     }
-                    match super::home::entered_while_running(&with, &cert_again, &login_again).await
-                    {
-                        Ok(()) => return,
-                        Err(why) => tracing::info!(
-                            %why,
-                            retry_in_s = pause.as_secs(),
-                            "the workspace this login named is not kept here yet"
-                        ),
-                    }
                     pause = pause.saturating_mul(2).min(PERSONS_WORKSPACE_LONGEST_PAUSE);
+                    attempt = true;
                 }
             };
-            if kept_here {
-                tilo_rt::app().handle().spawn(again);
-            } else if let Err(why) = super::workspaces::block_on_owned(first) {
-                tracing::warn!(%why, "the workspace this login named is not kept here yet");
-                tilo_rt::app().handle().spawn(again);
+            if let Err(error) = enter_beside(entering) {
+                tracing::warn!(%error, "no thread enters the workspace this login named");
             }
         }
         let take_work = member
@@ -2788,7 +2790,9 @@ impl Daemon {
         // computer founded with their root.
         let first = super::first_workspace::FirstWorkspace::open(
             Arc::clone(&workspaces),
-            joined.then_some(workspace_id.as_str()),
+            keeping_named
+                .as_deref()
+                .or_else(|| joined.then_some(workspace_id.as_str())),
         );
         // The site's home workspace, its configuration's kept one with an entry.
         let mut home_kept: Option<String> = None;
@@ -2880,8 +2884,14 @@ impl Daemon {
             // step that made it, before anyone is told the person is here: the founding call
             // answers once their services run. Any other start founds nothing, and a device
             // placed for one workspace of theirs founds none: it holds no keys.
+            //
+            // A start a login names a keeping device for enters that workspace there instead:
+            // one workspace of the person's has one founding, on the device that keeps it.
             let person = identity.cert.user_public_key;
-            if !confined && ROOTS_MADE_HERE.lock_recover().contains(&person) {
+            if !confined
+                && first.get().is_none()
+                && ROOTS_MADE_HERE.lock_recover().contains(&person)
+            {
                 stage("founding the person's workspace");
                 let founding = Arc::clone(&first);
                 block_on_owned(async move { founding.found().await }).map_err(io::Error::other)?;
@@ -9429,6 +9439,20 @@ impl crate::other_devices::Whereabouts for Known {
                 .collect()
         })
     }
+}
+
+/// Start `entering`, the workspace a login named, beside the person's part, never in its way:
+/// the part serves its person as soon as its own workspaces are open, and the workspace the
+/// login named is taken in when the device keeping it answers. It runs on a runtime and a thread
+/// of its own: the part's own work never waits behind a host that has not answered.
+pub(crate) fn enter_beside(
+    entering: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("tilo-login-enter".into())
+        .spawn(move || {
+            super::workspaces::block_on_owned(entering);
+        })
 }
 
 #[cfg(test)]

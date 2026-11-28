@@ -126,7 +126,7 @@ pub async fn connect_signed(
         .ok_or_else(|| anyhow!(LOGIN_ENDED))?;
     let sign_in = signed_over_iroh(device, address)?;
     let entered = Entered::enter_lent(None, &sign_in, signer, lent).await?;
-    enter_own_workspace(&entered);
+    enter_own_workspace(&entered).await;
     Ok(entered)
 }
 
@@ -135,17 +135,18 @@ pub async fn connect_signed(
 /// there, or the server its login enters through. Its person is that workspace's one member, so it
 /// admits this device as theirs, and their list of workspaces, kept there, reaches this device. A
 /// device that keeps no copy of it refuses, and this device goes on in the workspace it entered.
-fn enter_own_workspace(entered: &Entered) {
+///
+/// The join is taken here, before the caller closes its session: a join left to a task of the
+/// caller's would die with the session it runs on, and the person's own workspace would never be
+/// entered.
+async fn enter_own_workspace(entered: &Entered) {
     let own = tilo_server_protocol::servers::person_workspace_id(&entered.cert().user_public_key);
     if own == entered.workspace_id().to_string() {
         return;
     }
-    let entered = entered.clone();
-    tokio::spawn(async move {
-        if let Err(error) = entered.join(&own).await {
-            tracing::warn!(%error, workspace = %own, "the person's own workspace was not entered at the device the login enters through");
-        }
-    });
+    if let Err(error) = entered.join(&own).await {
+        tracing::warn!(%error, workspace = %own, "the person's own workspace was not entered at the device the login enters through");
+    }
 }
 
 /// Where the server `device` reaches is dialed: at the address its login names.

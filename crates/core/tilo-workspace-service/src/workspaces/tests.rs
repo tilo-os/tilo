@@ -35,6 +35,33 @@ mod sent_message;
 mod stopped_writer;
 mod unreadable_workspace;
 
+/// A part that has stopped refuses a join at once: the device entering reads that the keeping
+/// device is away, rather than waiting for an answer a part that ended can never give.
+#[tokio::test]
+async fn a_join_to_a_stopped_part_is_refused_at_once() {
+    use tilo_peer_state::join_answer::JoinWorkspaces as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces().clone();
+    let workspace = workspaces
+        .create("Mine")
+        .await
+        .expect("this host makes a workspace")
+        .workspace;
+    workspaces.stop();
+    let refused = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        workspaces.with_workspace(&workspace, |_| {
+            Ok::<(), tilo_peer_state::join_log::JoinError>(())
+        }),
+    )
+    .await
+    .expect("a part that has stopped answers at once");
+    let error = refused.expect_err("a part that has stopped refuses the join");
+    assert!(error.to_string().contains("away"), "{error}");
+}
+
 #[tokio::test]
 async fn a_pre_admission_for_one_person_issues_an_invitation_only_they_can_redeem() {
     let dir = tempfile::tempdir().unwrap();
