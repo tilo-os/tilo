@@ -39,6 +39,8 @@ pub struct Row {
     align_start: bool,
     /// See [`Row::with_min_height`]: resolved from the theme at layout.
     min_height: Option<super::ControlSize>,
+
+    intrinsic_width: bool,
     /// The gap, padding (across, along) and minimum height the last layout
     /// resolved from the theme, for [`Widget::measure`].
     resolved: (f32, f32, f32, f32),
@@ -62,6 +64,7 @@ impl Row {
             align_items_override: None,
             align_start: false,
             min_height: None,
+            intrinsic_width: false,
             resolved: (0.0, 0.0, 0.0, 0.0),
         }
     }
@@ -85,6 +88,21 @@ impl Row {
     pub fn with_fill_remaining_height(mut self) -> Self {
         self.fill_height = true;
         self
+    }
+
+    /// The row is as wide as its children, shrinking when a parent caps it.
+    #[must_use]
+    pub fn with_intrinsic_width(mut self) -> Self {
+        self.intrinsic_width = true;
+        self
+    }
+
+    /// The row's child of type `T`, to change in place over [`Described::set_props`](tilo_ui_base::component::Described::set_props).
+    pub fn child_mut<T: 'static>(&mut self) -> Option<&mut T> {
+        self.flow
+            .children
+            .iter_mut()
+            .find_map(|child| child.as_any_mut()?.downcast_mut::<T>())
     }
 
     #[must_use]
@@ -227,13 +245,17 @@ impl Widget for Row {
                 taffy::AlignItems::Center
             })),
             justify_content: self.justify,
-            flex_shrink: 0.0, // Prevent vertical squashing
+            flex_shrink: if self.intrinsic_width { 1.0 } else { 0.0 }, // Never vertically squashed
             gap: taffy::Size {
                 width: length(gap),
                 height: length(gap),
             },
             size: taffy::Size {
-                width: percent(1.0_f32),
+                width: if self.intrinsic_width {
+                    taffy::Dimension::auto()
+                } else {
+                    percent(1.0_f32)
+                },
                 height: taffy::Dimension::auto(),
             },
             min_size: taffy::Size {

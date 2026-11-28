@@ -2904,3 +2904,6 @@ d-o7vjltts = Schrittfrage
 d-kk4alxga = Vorwärts
 
 d-3lu6wcs3 = Fenster
+d-sk4wbmfi = OSD-Anzeige
+
+d-53zwnqs7 = Fußdock

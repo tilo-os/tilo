@@ -183,19 +183,23 @@ fn keep(session: &mut Session, name: &str) -> tilo_compositor::Screenshot {
     shot
 }
 
-/// Write `shot` as `name.png` where `TL_SHELL_SHOTS` names, and its bar's band as `name-bar.png` .
-fn save(shot: &tilo_compositor::Screenshot, name: &str) {
-    if let Some(dir) = std::env::var_os("TL_SHELL_SHOTS") {
-        let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        image::save_buffer(
-            dir.join(format!("{name}.png")),
-            &shot.rgba,
-            shot.width,
-            shot.height,
-            image::ColorType::Rgba8,
-        )
-        .unwrap();
+/// Write `shot` as `name.png` where `TL_SHELL_SHOTS` names, and, with `band`, its bar's band as
+/// `name-bar.png`.
+fn write_shot(shot: &tilo_compositor::Screenshot, name: &str, band: bool) {
+    let Some(dir) = std::env::var_os("TL_SHELL_SHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    image::save_buffer(
+        dir.join(format!("{name}.png")),
+        &shot.rgba,
+        shot.width,
+        shot.height,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    if band {
         let band = usize::try_from(shot.width).unwrap().saturating_mul(40 * 4);
         image::save_buffer(
             dir.join(format!("{name}-bar.png")),
@@ -206,6 +210,123 @@ fn save(shot: &tilo_compositor::Screenshot, name: &str) {
         )
         .unwrap();
     }
+}
+
+fn save(shot: &tilo_compositor::Screenshot, name: &str) {
+    write_shot(shot, name, true);
+}
+
+/// A shot of a surface, never its bar's band.
+fn save_whole(shot: &tilo_compositor::Screenshot, name: &str) {
+    write_shot(shot, name, false);
+}
+
+/// Step until the screen first shows what `before` did not: the pill's first drawn frame.
+fn first_drawn(
+    session: &mut Session,
+    before: &tilo_compositor::Screenshot,
+    name: &str,
+) -> tilo_compositor::Screenshot {
+    for _ in 0..90 {
+        session.step(Duration::from_millis(4)).expect("step");
+        let shot = session.compositor().screenshot("HEADLESS-1").unwrap();
+        if difference(before, &shot) > 0 {
+            save_whole(&shot, name);
+            return shot;
+        }
+    }
+    panic!("the pill never starts to arrive");
+}
+
+/// Step until two frames are the same screen: the pill and its level at rest.
+fn settled(session: &mut Session, name: &str) -> tilo_compositor::Screenshot {
+    let mut previous = session.compositor().screenshot("HEADLESS-1").unwrap();
+    for _ in 0..150 {
+        session.step(Duration::from_millis(16)).expect("step");
+        let shot = session.compositor().screenshot("HEADLESS-1").unwrap();
+        if shot.rgba == previous.rgba {
+            save_whole(&shot, name);
+            return shot;
+        }
+        previous = shot;
+    }
+    panic!("the screen never settles");
+}
+
+/// Save the person's language as a person's device does before its session starts.
+fn set_language(language: Option<&str>) {
+    settings_store::register_outside();
+    settings_store::outside::set_on_this_device(
+        "settings/appearance",
+        &settings_store::workspace::verb("language"),
+        &serde_json::json!(language),
+    )
+    .expect("the person's language is saved");
+}
+
+/// A session at `width` by `height` in the light or dark look, its motion on.
+fn shot_session(width: i32, height: i32, light: bool) -> Session {
+    let mut session = device_session(width, height);
+    set_appearance_field(&mut session, "reduce_motion", serde_json::json!(false));
+    until(&mut session, |session| says(session, &time(session).clock));
+    if light {
+        choose_light(&mut session);
+    } else {
+        set_appearance_field(&mut session, "mode", serde_json::json!("dark"));
+        until(&mut session, |session| {
+            session
+                .read("settings/appearance")
+                .is_some_and(|read| read["mode"] == serde_json::json!("dark"))
+        });
+    }
+    session
+}
+
+/// Press the volume-up key, down and up.
+fn press_volume(session: &mut Session) {
+    const VOLUME_UP: u32 = 115;
+    for pressed in [true, false] {
+        session
+            .compositor()
+            .input(InputEvent::Key {
+                keycode: VOLUME_UP,
+                pressed,
+            })
+            .expect("the key is taken");
+        session.step(Duration::from_millis(1)).expect("step");
+    }
+}
+
+/// A readout at rest in `width` by `height`, in the light or dark look.
+fn rest_shot(width: i32, height: i32, light: bool, name: &str) -> tilo_compositor::Screenshot {
+    let mut session = shot_session(width, height, light);
+    press_volume(&mut session);
+    settled(&mut session, name)
+}
+
+/// A readout before its press and its first drawn frame, which must be part of the way to `rest`.
+fn arrival_shots(
+    width: i32,
+    height: i32,
+    light: bool,
+    before_name: &str,
+    arriving_name: &str,
+    rest: &tilo_compositor::Screenshot,
+) -> (tilo_compositor::Screenshot, tilo_compositor::Screenshot) {
+    let mut session = shot_session(width, height, light);
+    let before = settled(&mut session, before_name);
+    press_volume(&mut session);
+    let room = difference(&before, rest);
+    for _ in 0..90 {
+        session.step(Duration::from_millis(4)).expect("step");
+        let shot = session.compositor().screenshot("HEADLESS-1").unwrap();
+        let drawn = difference(&before, &shot);
+        if drawn > 0 && drawn < room {
+            save_whole(&shot, arriving_name);
+            return (before, shot);
+        }
+    }
+    panic!("the pill has no frame on its way in");
 }
 
 /// How many pixels of `after` differ from `before` by more than a shade: what a person sees change
@@ -2194,13 +2315,18 @@ tilo_test_env::scenario! {
 
 /// A sound service over a card in memory: the speakers, at 40%.
 fn speaker() -> tilo_audio_service::sound::SoundService {
+    speaker_named("Speakers")
+}
+
+/// The same sound card, its output under `description` (a long device name elides).
+fn speaker_named(description: &str) -> tilo_audio_service::sound::SoundService {
     let card = Card {
         graph: std::sync::Mutex::new(media::audio::AudioGraph {
             sinks: vec![media::audio::AudioDevice {
                 id: 40,
                 serial: 40,
                 name: "node-40".to_owned(),
-                description: "Speakers".to_owned(),
+                description: description.to_owned(),
                 is_default: true,
                 volume: Some(0.4),
                 muted: Some(false),
@@ -2964,12 +3090,17 @@ fn device_session(width: i32, height: i32) -> Session {
 
 /// The same session over `device` , taking part in the app wire for what presence arrives over it.
 fn device_session_over(width: i32, height: i32, device: Device) -> Session {
+    device_session_named(width, height, device, "Speakers")
+}
+
+/// The session over `device`, its output named `name`.
+fn device_session_named(width: i32, height: i32, device: Device, name: &str) -> Session {
     let mut session = Session::headless(
         Options {
             sync: Some(crate::common::untethered(PERSON)),
             services: vec![
                 Box::new(settings_sections::service::SettingsService::new()),
-                Box::new(speaker()),
+                Box::new(speaker_named(name)),
                 Box::new(device),
             ],
             ..options()
@@ -3395,8 +3526,10 @@ fn a_volume_key_shows_the_readout_over_the_shell() {
             .is_some_and(|name| name.contains("Speaker")),
         "and so does the device it named: {gone}"
     );
-    // The pill stands over everything and takes no pointer: the bar's own control still presses.
-    press_at(&mut session, "Volume, 40%", WIDTH, HEIGHT);
+    // It takes no pointer: the bar's own control still presses, at the level it now reads.
+    let level = gone["level"].as_f64().expect("a level");
+    let label = format!("Volume, {:.0}%", level * 100.0);
+    press_at(&mut session, &label, WIDTH, HEIGHT);
     until_settled(&mut session, |session| here(session) == "quick-settings");
 }
 
@@ -3424,18 +3557,8 @@ fn difference(before: &tilo_compositor::Screenshot, after: &tilo_compositor::Scr
 
 /// Choose the light look as a person does: the light theme, then the light mode.
 fn choose_light(session: &mut Session) {
-    let set = |session: &mut Session, field: &str, value: &serde_json::Value| {
-        let arguments = serde_json::Map::from_iter([("value".to_owned(), value.clone())]);
-        session
-            .invoke(
-                "settings/appearance",
-                &settings_store::workspace::verb(field),
-                &arguments,
-            )
-            .unwrap_or_else(|error| panic!("set {field}: {error:?}"));
-    };
-    set(session, "light_theme", &serde_json::json!("paper-light"));
-    set(session, "mode", &serde_json::json!("light"));
+    set_appearance_field(session, "light_theme", serde_json::json!("paper-light"));
+    set_appearance_field(session, "mode", serde_json::json!("light"));
     until(session, |session| {
         session
             .read("settings/appearance")
@@ -3443,78 +3566,98 @@ fn choose_light(session: &mut Session) {
     });
 }
 
-/// The readout as a person sees it, caught on its way in and at rest: the frame into its arrival
-/// draws the pill less than the frame it rests at, so what is on screen is the motion and not only
-/// the reading behind it. Then the same in the light look, on a screen 320 wide, and in German.
+/// Set the appearance's `field` as its control does.
+fn set_appearance_field(session: &mut Session, field: &str, value: serde_json::Value) {
+    let arguments = serde_json::Map::from_iter([("value".to_owned(), value)]);
+    session
+        .invoke(
+            "settings/appearance",
+            &settings_store::workspace::verb(field),
+            &arguments,
+        )
+        .unwrap_or_else(|error| panic!("set {field}: {error:?}"));
+}
+
+/// The readout on its way in and at rest: the arrival draws less than the rest, in both looks, on
+/// a 320-wide screen and in German.
 #[test]
 fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_in_german() {
-    const VOLUME_UP: u32 = 115;
-    let press_volume = |session: &mut Session| {
-        for pressed in [true, false] {
-            session
-                .compositor()
-                .input(InputEvent::Key {
-                    keycode: VOLUME_UP,
-                    pressed,
-                })
-                .expect("the key is taken");
-            session.step(Duration::from_millis(1)).expect("step");
-        }
-    };
     let _home = tilo_test_env::TestHome::new().expect("a home of its own");
-    let mut session = device_session(WIDTH, HEIGHT);
-    until(&mut session, |session| says(session, &time(session).clock));
-    let before = keep(&mut session, "osd-before");
-    press_volume(&mut session);
-    // A frame into its arrival: the pill is drawn part of the way, not yet at rest.
-    session.step(Duration::from_millis(24)).expect("step");
-    let arriving = keep(&mut session, "osd-arriving");
-    session.step(Duration::from_millis(400)).expect("step");
-    let resting = keep(&mut session, "osd-resting-dark");
+    let dark_rest = rest_shot(1440, 900, false, "osd-1440-dark-en");
+    let light_rest = rest_shot(1440, 900, true, "osd-1440-light-en");
+    let (before, arriving) =
+        arrival_shots(1440, 900, false, "osd-before", "osd-arriving", &dark_rest);
     assert!(
         difference(&before, &arriving) > 0,
-        "the frame into its arrival draws the pill"
+        "the pill draws as it arrives"
     );
     assert!(
-        difference(&before, &arriving) < difference(&before, &resting),
-        "and draws it part of the way: {} against {}",
-        difference(&before, &arriving),
-        difference(&before, &resting)
+        difference(&before, &arriving) < difference(&before, &dark_rest),
+        "and only part of the way"
     );
-    // The light look.
-    choose_light(&mut session);
-    let before = keep(&mut session, "osd-before-light");
-    press_volume(&mut session);
-    session.step(Duration::from_millis(24)).expect("step");
-    let arriving = keep(&mut session, "osd-arriving-light");
-    session.step(Duration::from_millis(400)).expect("step");
-    let resting = keep(&mut session, "osd-resting-light");
+    let (before, arriving) = arrival_shots(
+        1440,
+        900,
+        true,
+        "osd-before-light",
+        "osd-arriving-light",
+        &light_rest,
+    );
     assert!(
         difference(&before, &arriving) > 0
-            && difference(&before, &arriving) < difference(&before, &resting),
+            && difference(&before, &arriving) < difference(&before, &light_rest),
         "the pill arrives in the light look too"
     );
-    drop(session);
-    // A screen 320 wide: the pill fits the display's foot.
-    let mut narrow = device_session(320, 640);
-    until(&mut narrow, |session| says(session, &time(session).clock));
-    press_volume(&mut narrow);
-    narrow.step(Duration::from_millis(400)).expect("step");
-    keep(&mut narrow, "osd-resting-320");
-    drop(narrow);
-    // German: the pill says the sound's own word in the person's language.
-    tilo_ui_base::i18n::I18nManager::set_locale("de-DE");
-    let mut german = device_session(WIDTH, HEIGHT);
-    until(&mut german, |session| says(session, &time(session).clock));
-    press_volume(&mut german);
-    german.step(Duration::from_millis(400)).expect("step");
-    keep(&mut german, "osd-resting-de");
-    assert!(
-        says(&german, "Lautstärke"),
-        "the readout speaks German: {:?}",
-        german.accessible_labels()
+    // At rest in light and dark, English and German, at 1440 and 320.
+    let mut german_said = None;
+    for (width, height) in [(1440, 900), (320, 640)] {
+        for (light, look) in [(false, "dark"), (true, "light")] {
+            for tag in ["en", "de"] {
+                if width == 1440 && tag == "en" {
+                    continue;
+                }
+                set_language((tag == "de").then_some("de-DE"));
+                let rest = rest_shot(width, height, light, &format!("osd-{width}-{look}-{tag}"));
+                if width == 1440 && !light && tag == "de" {
+                    let _ = rest;
+                    german_said = Some(session_labels(width, height, light));
+                }
+            }
+        }
+    }
+    set_language(None);
+    // A long device name, and the pill over a side dock, both at 1440 in the dark look.
+    let mut long = device_session_named(
+        1440,
+        900,
+        Device { charging: true },
+        "Studio monitoring headphones over there on the shelf beside the desk",
     );
-    tilo_ui_base::i18n::I18nManager::set_locale("en-US");
+    set_appearance_field(&mut long, "mode", serde_json::json!("dark"));
+    until(&mut long, |session| says(session, &time(session).clock));
+    press_volume(&mut long);
+    settled(&mut long, "osd-long-name");
+    drop(long);
+    let mut side = shot_session(1440, 900, false);
+    side.run_shell_action("dock_on", vec![serde_json::json!("left")])
+        .unwrap_or_else(|why| panic!("the dock moves to the leading edge: {why}"));
+    press_volume(&mut side);
+    settled(&mut side, "osd-resting-side-dock");
+    drop(side);
+    assert!(
+        german_said
+            .as_ref()
+            .is_some_and(|said| said.iter().any(|line| line.contains("Lautstärke"))),
+        "the readout speaks German: {german_said:?}"
+    );
+}
+
+/// The labels a session at `width` by `height` reads, in the light or dark look, its readout raised.
+fn session_labels(width: i32, height: i32, light: bool) -> Vec<String> {
+    let mut session = shot_session(width, height, light);
+    press_volume(&mut session);
+    session.step(Duration::from_millis(200)).expect("step");
+    session.accessible_labels()
 }
 
 /// A laptop's radios in memory, as the connectivity service reads them: the panel's tiles change

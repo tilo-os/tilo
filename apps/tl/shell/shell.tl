@@ -153,7 +153,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
         // The hardware keys' answer stands over all of it, at the foot of the screen, for the
         // moment after the last key. The call carries the anchor: a view call is a layer of its
         // own, so where its foot sits is the caller's to say, not the view's root.
-        osd_readout(at: .bottom)
+        osd_readout(at: if device.osd.placement == "top" { .top } else { .bottom })
         // A tablet pad's map, while the person holds the button that shows it: over everything
         // and in the way of nothing, so the pen goes on drawing where it was.
         pad_map_card()

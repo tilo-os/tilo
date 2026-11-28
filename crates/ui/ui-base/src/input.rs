@@ -177,6 +177,40 @@ impl KeyboardBinding {
             .collect()
     }
 
+    /// The chord a person reads back as one string: the keycaps' symbols, key names and `+`.
+    pub fn from_display_chord(text: &str) -> Self {
+        let mut tokens: Vec<String> = Vec::new();
+        let mut key = String::new();
+        for symbol in text.chars() {
+            let modifier = match symbol {
+                '⌃' => Some("Ctrl"),
+                '⌥' => Some("Alt"),
+                '⇧' => Some("Shift"),
+                '⌘' => Some("Super"),
+                _ => None,
+            };
+            if let Some(modifier) = modifier {
+                if !key.is_empty() {
+                    tokens.push(std::mem::take(&mut key));
+                }
+                tokens.push(modifier.to_owned());
+            } else if symbol == '+' || symbol.is_whitespace() {
+                if !key.is_empty() {
+                    tokens.push(std::mem::take(&mut key));
+                }
+            } else {
+                key.push(symbol);
+            }
+        }
+        if !key.is_empty() {
+            tokens.push(key);
+        }
+        if tokens.is_empty() {
+            tokens.push(text.to_owned());
+        }
+        Self::from_keys(tokens.iter().map(String::as_str))
+    }
+
     pub fn command(key: impl AsRef<str>) -> Self {
         Self::new(
             [KeyboardModifier::Command],

@@ -873,9 +873,8 @@ impl Session {
         self.follow_readout_place();
     }
 
-    /// Stand the hardware keys' readout clear of the line the person types on: the pill rests at
-    /// the foot of the display it answers on, and moves to that display's top while the caret
-    /// stands where it would be, so it covers no field the person is writing in.
+    /// Stand the readout clear of the line the person types on: its foot, or its top while the
+    /// caret stands where it would be.
     fn follow_readout_place(&self) {
         if !self.shared.osd.borrow().is_standing() {
             return;

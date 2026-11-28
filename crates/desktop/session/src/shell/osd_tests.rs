@@ -30,8 +30,6 @@ fn night_light() -> Osd {
     })
 }
 
-/// The readout stands clear of the line the person types on: at the foot of its display until a
-/// caret stands where it would be, and back at the foot once the caret moves away.
 #[test]
 fn the_readout_stands_clear_of_the_caret_the_person_types_at() {
     let mut shown = Shown::default();
@@ -53,8 +51,6 @@ fn the_readout_stands_clear_of_the_caret_the_person_types_at() {
     assert_eq!(shown.now().placement, "bottom");
 }
 
-/// Its words stay after its hold, so the shell can fade the pill out on the spring that brought
-/// it; what goes is that it stands, and the frame it is owed.
 #[test]
 fn a_readout_keeps_its_words_after_its_hold_and_stops_asking_for_frames() {
     let mut shown = Shown::default();
@@ -73,7 +69,6 @@ fn a_readout_keeps_its_words_after_its_hold_and_stops_asking_for_frames() {
     assert_eq!(shown.deadline(), None, "nothing more is owed a frame");
 }
 
-/// A mode switched by a chord says the chord, so the pill can show the keys that did it.
 #[test]
 fn a_mode_readout_carries_the_chord_that_asked_for_it() {
     let readout = readout_of(&night_light(), Some("eDP-1"));

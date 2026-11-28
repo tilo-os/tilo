@@ -45,7 +45,6 @@ pub enum GaugeInk {
 }
 
 impl GaugeInk {
-    /// The colour `self` is drawn in under `theme`.
     #[must_use]
     pub fn colour(self, theme: &Theme) -> Color {
         match self {
@@ -68,7 +67,6 @@ pub struct GaugeInks {
 }
 
 impl GaugeInks {
-    /// A label that recedes beside a value that leads: the readout's reading, under its glyph.
     pub const READOUT: Self = Self {
         label: GaugeInk::Dim,
         value: GaugeInk::Primary,
@@ -109,25 +107,10 @@ impl Default for GaugeReading<'_> {
     }
 }
 
-/// A line of a gauge, borrowed where it fits as it is and owned where it had to be elided.
-enum GaugeText<'a> {
-    Borrowed(&'a str),
-    Owned(String),
-}
-
-impl GaugeText<'_> {
-    fn as_str(&self) -> &str {
-        match self {
-            Self::Borrowed(text) => text,
-            Self::Owned(text) => text,
-        }
-    }
-}
-
-/// Where a gauge's two lines sit in its rect.
+/// A gauge's lines and where they sit: borrowed where a line fits as it is, owned where elided.
 struct GaugeLines<'a> {
-    label: Option<(GaugeText<'a>, Rect)>,
-    value: Option<(GaugeText<'a>, Rect)>,
+    label: Option<(std::borrow::Cow<'a, str>, Rect)>,
+    value: Option<(std::borrow::Cow<'a, str>, Rect)>,
 }
 
 /// Rounds a `0..=1` fraction to a whole percentage for the accessibility
@@ -180,8 +163,6 @@ enum Fillcolor {
     Threshold(GaugeThresholds),
     Fixed(Color),
     Neutral,
-    /// The theme's primary ink: a level shown as what it reads, never as a status (the hardware
-    /// keys' readout, which is loud or quiet rather than well or badly).
     Ink,
 }
 
@@ -730,6 +711,14 @@ pub struct BarGauge {
     value: String,
     /// The inks the label and the value take.
     inks: GaugeInks,
+    /// The widest value the reading ever shows: the column the bar keeps for it, so a reading
+    /// gaining a digit never changes the bar's width.
+    widest: String,
+    /// The bar is as wide as its label and its value column rather than its parent's width, and
+    /// gives way when the parent caps it: a pill sized to its reading.
+    fit_width: bool,
+    /// The theme the last build sized against: `size_before_solve` and `measure` have none.
+    layout_theme: Theme,
     height: f32,
     style: GaugeStyle,
     rect: Rect,
@@ -749,6 +738,9 @@ impl BarGauge {
             label: String::new(),
             value: String::new(),
             inks: GaugeInks::default(),
+            widest: String::new(),
+            fit_width: false,
+            layout_theme: Theme::dark(),
             height: 32.0,
             style: GaugeStyle::default(),
             rect: Rect::ZERO,
@@ -787,6 +779,49 @@ impl BarGauge {
     pub fn with_inks(mut self, inks: GaugeInks) -> Self {
         self.inks = inks;
         self
+    }
+
+    #[must_use]
+    pub fn with_widest(mut self, widest: impl Into<String>) -> Self {
+        self.widest = widest.into();
+        self
+    }
+
+    pub fn set_widest(&mut self, widest: impl Into<String>) {
+        let widest = widest.into();
+        if widest != self.widest {
+            self.widest = widest;
+            self.dirty = true;
+        }
+    }
+
+    #[must_use]
+    pub fn with_fit(mut self) -> Self {
+        self.fit_width = true;
+        self
+    }
+
+    fn fitted_width(&self, text: &mut TextRenderer) -> f64 {
+        let theme = &self.layout_theme;
+        let label_style = theme.text(TextRole::Label);
+        let value_style = theme.text(TextRole::Caption).numeric();
+        let (label, _) = text.measure_style(&self.label, None, &label_style);
+        let mut value = 0.0_f64;
+        for widest in [&self.value, &self.widest] {
+            if widest.is_empty() {
+                continue;
+            }
+            let (width, _) = text.measure_style(widest, None, &value_style);
+            value = value.max(f64::from(width));
+        }
+        let label = f64::from(label);
+        let width = if value > 0.0 {
+            label + f64::from(theme.tokens.spacing.s3) + value
+        } else {
+            label
+        };
+        // A short word still leaves a bar long enough to read as a level rather than a dash.
+        width.max(f64::from(theme.tokens.metrics.icon_lg) * 5.0)
     }
 
     /// How full the fill is drawn at `now`.
@@ -889,7 +924,7 @@ impl BarGauge {
         if let Some((shown, line)) = &lines.label {
             text_renderer.draw_style(
                 scene,
-                shown.as_str(),
+                shown.as_ref(),
                 inks.label.colour(theme),
                 transform.pre_translate(Vec2::new(line.x0, line.y0)),
                 None,
@@ -899,7 +934,7 @@ impl BarGauge {
         if let Some((shown, line)) = &lines.value {
             text_renderer.draw_style(
                 scene,
-                shown.as_str(),
+                shown.as_ref(),
                 inks.value.colour(theme),
                 transform.pre_translate(Vec2::new(line.x0, line.y0)),
                 None,
@@ -960,7 +995,7 @@ impl BarGauge {
         };
         let value = (!value.is_empty()).then(|| {
             let line = Rect::new(rect.x1 - vw, rect.y0, rect.x1, rect.y0 + vh);
-            (GaugeText::Borrowed(value), line)
+            (std::borrow::Cow::Borrowed(value), line)
         });
         let label = (!label.is_empty()).then(|| {
             let room = if vw > 0.0 {
@@ -976,9 +1011,9 @@ impl BarGauge {
                     label_style,
                 );
                 let (w, _) = text.measure_style(&shown, None, label_style);
-                (GaugeText::Owned(shown), f64::from(w))
+                (std::borrow::Cow::Owned(shown), f64::from(w))
             } else {
-                (GaugeText::Borrowed(label), f64::from(lw))
+                (std::borrow::Cow::Borrowed(label), f64::from(lw))
             };
             let line = Rect::new(rect.x0, rect.y0, rect.x0 + w, rect.y0 + f64::from(lh));
             (shown, line)
@@ -1030,19 +1065,18 @@ impl BarGauge {
     }
 }
 
-/// Where a [`BarGauge`] draws its label, its value and its track, for a test that reads its shape.
-#[cfg(test)]
+/// Where a [`BarGauge`] draws its label and its value, as the last frame placed them.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BarParts {
+pub struct BarParts {
+    /// The label's line, elided where the value's column needs the room.
     pub label: Rect,
+    /// The value's line, right-aligned at the track's end.
     pub value: Rect,
-    pub track: Rect,
 }
 
-#[cfg(test)]
 impl BarGauge {
     /// The parts of the gauge as the last frame placed it.
-    pub(crate) fn parts(&self, theme: &Theme, text: &mut TextRenderer) -> BarParts {
+    pub fn parts(&self, theme: &Theme, text: &mut TextRenderer) -> BarParts {
         let lines = Self::lines_of(
             self.rect,
             theme,
@@ -1055,7 +1089,6 @@ impl BarGauge {
         BarParts {
             label: lines.label.map_or(Rect::ZERO, |(_, line)| line),
             value: lines.value.map_or(Rect::ZERO, |(_, line)| line),
-            track: Self::track_of(self.rect),
         }
     }
 }
@@ -1067,17 +1100,62 @@ impl Widget for BarGauge {
     fn build_layout(
         &mut self,
         taffy: &mut TaffyTree<()>,
-        _theme: &tilo_ui_base::theme::Theme,
+        theme: &tilo_ui_base::theme::Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
+        self.layout_theme = theme.clone();
         let style = Style {
             size: Size {
-                width: taffy::Dimension::percent(1.0),
+                width: if self.fit_width {
+                    taffy::Dimension::auto()
+                } else {
+                    taffy::Dimension::percent(1.0)
+                },
                 height: taffy::Dimension::length(self.height),
             },
             ..Default::default()
         };
         tilo_ui_base::widget::TaffyTreeExt::widget_leaf(taffy, style, node_map, self)
+    }
+
+    fn measure(
+        &mut self,
+        known: Size<Option<f32>>,
+        _available: Size<taffy::AvailableSpace>,
+        text: &mut TextRenderer,
+    ) -> Size<f32> {
+        if !self.fit_width {
+            return Size::ZERO;
+        }
+        Size {
+            width: known
+                .width
+                .unwrap_or_else(|| tilo_ui_base::num::f32_of_f64(self.fitted_width(text))),
+            height: known.height.unwrap_or(self.height),
+        }
+    }
+
+    /// A fitted bar is as wide as its label and its value column; a full-width one keeps the
+    /// width its parent gives it.
+    fn size_before_solve(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        node: NodeId,
+        text: &mut TextRenderer,
+    ) {
+        if !self.fit_width {
+            return;
+        }
+        let width = tilo_ui_base::num::f32_of_f64(self.fitted_width(text));
+        let Ok(style) = taffy.style(node) else {
+            return;
+        };
+        if style.size.width == taffy::Dimension::length(width) {
+            return;
+        }
+        let mut style = style.clone();
+        style.size.width = taffy::Dimension::length(width);
+        let _ = taffy.set_style(node, style);
     }
 
     tilo_ui_base::rect_geometry!();
@@ -1313,69 +1391,51 @@ mod tests {
                     tilo_ui_base::draw::DrawEnv::default(),
                 ));
             }
+            fn at(t0: tilo_ui_base::time::Instant, ms: u64) -> tilo_ui_base::time::Instant {
+                t0.checked_add(tilo_ui_base::time::Duration::from_millis(ms))
+                    .expect("in range")
+            }
             let theme = Theme::dark();
-            let mut text = TextRenderer::new();
             let mut bar = BarGauge::new(0.2);
             tilo_ui_base::widget::layout::lay_out_detached(
                 &mut bar,
                 Rect::new(0.0, 0.0, 300.0, 40.0),
                 &theme,
-                &mut text,
+                &mut TextRenderer::new(),
             )
             .expect("the bar lays out");
             let t0 = tilo_ui_base::time::Instant::now();
             {
                 let _at = tilo_ui_base::motion::pin_frame_at(t0);
                 draw_bar(&mut bar, &theme);
-                assert!(
-                    (bar.filled_at(t0) - 0.2).abs() < 1e-6,
-                    "a bar starts where it is set"
-                );
+                assert!((bar.filled_at(t0) - 0.2).abs() < 1e-6);
             }
-            let pressed = t0
-                .checked_add(tilo_ui_base::time::Duration::from_millis(10))
-                .expect("in range");
             {
-                let _at = tilo_ui_base::motion::pin_frame_at(pressed);
+                let _at = tilo_ui_base::motion::pin_frame_at(at(t0, 10));
                 bar.set(0.8, "Volume", "80%");
                 draw_bar(&mut bar, &theme);
-                assert!(bar.needs_animation_frame(), "it moves on a spring");
+                assert!(bar.needs_animation_frame());
             }
-            let early = t0
-                .checked_add(tilo_ui_base::time::Duration::from_millis(40))
-                .expect("in range");
             let drawn = {
-                let _at = tilo_ui_base::motion::pin_frame_at(early);
+                let _at = tilo_ui_base::motion::pin_frame_at(at(t0, 40));
                 draw_bar(&mut bar, &theme);
-                let filled = bar.filled_at(early);
-                assert!(filled > 0.2 && filled < 0.8, "it is on its way: {filled}");
-                assert!(bar.needs_redraw(), "a moving fill repaints");
+                let filled = bar.filled_at(at(t0, 40));
+                assert!(filled > 0.2 && filled < 0.8);
+                assert!(bar.needs_redraw());
                 filled
             };
-            let settled = t0
-                .checked_add(tilo_ui_base::time::Duration::from_millis(800))
-                .expect("in range");
             {
-                let _at = tilo_ui_base::motion::pin_frame_at(settled);
+                let _at = tilo_ui_base::motion::pin_frame_at(at(t0, 800));
                 draw_bar(&mut bar, &theme);
-                assert!(
-                    (bar.filled_at(settled) - 0.8).abs() < 1e-3,
-                    "it arrives: {}",
-                    bar.filled_at(settled)
-                );
-                assert!(!bar.needs_animation_frame(), "and asks for no more frames");
+                assert!((bar.filled_at(at(t0, 800)) - 0.8).abs() < 1e-3);
+                assert!(!bar.needs_animation_frame());
             }
-            let before = t0
-                .checked_add(tilo_ui_base::time::Duration::from_millis(810))
-                .expect("in range");
             {
-                let _at = tilo_ui_base::motion::pin_frame_at(before);
+                let _at = tilo_ui_base::motion::pin_frame_at(at(t0, 810));
                 bar.set(0.1, "Volume", "10%");
                 draw_bar(&mut bar, &theme);
                 assert!(
-                    bar.filled_at(before) > drawn.max(0.8) - 0.05,
-                    "a reversal turns from where it was drawn: {}",
-                    bar.filled_at(before)
+                    bar.filled_at(at(t0, 810)) > drawn.max(0.8) - 0.05
                 );
             }
         }
@@ -1383,23 +1443,22 @@ mod tests {
         phase the_gauge_inks_name_the_ink_each_line_takes;
         {
             let theme = Theme::dark();
-            assert_eq!(
-                GaugeInk::Primary.colour(&theme),
-                theme.tokens.colors.text_primary
-            );
-            assert_eq!(GaugeInk::Dim.colour(&theme), theme.tokens.colors.text_dim);
-            let standing = GaugeInks::default();
-            assert_eq!(standing.label, GaugeInk::Primary, "today's label");
-            assert_eq!(standing.value, GaugeInk::Dim, "today's value");
-            let readout = GaugeInks::READOUT;
-            assert_eq!(readout.label, GaugeInk::Dim, "the readout's label recedes");
-            assert_eq!(readout.value, GaugeInk::Primary, "its value leads");
-            // A readout's bar is the level it reads, not a status: full volume is not a warning.
+            for (ink, colour) in [
+                (GaugeInk::Primary, theme.tokens.colors.text_primary),
+                (GaugeInk::Dim, theme.tokens.colors.text_dim),
+            ] {
+                assert_eq!(ink.colour(&theme), colour);
+            }
+            for (inks, label, value) in [
+                (GaugeInks::default(), GaugeInk::Primary, GaugeInk::Dim),
+                (GaugeInks::READOUT, GaugeInk::Dim, GaugeInk::Primary),
+            ] {
+                assert_eq!((inks.label, inks.value), (label, value));
+            }
             for level in [0.1_f32, 0.7, 0.95] {
                 assert_eq!(
                     BarGauge::new(level).with_ink().resolve_color(&theme),
-                    theme.tokens.colors.text_primary,
-                    "an ink-filled bar reads in the primary ink at {level}"
+                    theme.tokens.colors.text_primary
                 );
             }
         }
@@ -1420,14 +1479,11 @@ mod tests {
             )
             .expect("the bar lays out");
             let parts = bar.parts(&theme, &mut text);
-            assert!(parts.label.width() > 0.0, "the label keeps its line");
+            assert!(parts.label.width() > 0.0);
             assert!(
-                parts.label.x1 <= parts.value.x0,
-                "the label stops clear of the value: {:?} {:?}",
-                parts.label,
-                parts.value
+                parts.label.x1 <= parts.value.x0
             );
-            assert_eq!(parts.value.x1, bar.rect.x1, "the value ends at the track's end");
+            assert_eq!(parts.value.x1, bar.rect.x1);
         }
 
         phase a_stepped_value_eases_to_the_next;

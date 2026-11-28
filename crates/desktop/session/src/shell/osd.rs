@@ -116,9 +116,6 @@ impl Shown {
         self.hide_at.filter(|hide_at| Instant::now() < *hide_at)
     }
 
-    /// Stand the readout clear of the caret the person types at: at the foot of the display it
-    /// answers on, or at its top when that foot is where the line they type on stands. `outputs`
-    /// are the displays, by connector, and their rectangles in the shell's coordinates.
     pub(crate) fn follow_caret(&mut self, caret: Option<Rect>, outputs: &[OutputPlace]) {
         let Some(readout) = self.readout.as_mut() else {
             return;
