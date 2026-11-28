@@ -1065,13 +1065,18 @@ async fn flow_window_moves_onto_another_devices_monitor() {
         &laptop,
         f.person_id(),
         "so.tilo.devices",
-        "devices",
+        "tilo.devices",
         "show-window-on-device",
         show("phone-screen"),
     )
     .await
     .unwrap_or_else(|error| panic!("the laptop shows its window on the phone: {error:?}"));
-    let offer = offered_to_the_phone(&f, &laptop_key).await;
+    // The offers and answers are the devices' writes on their copies of the record; the read
+    // here is the person's own computer's copy, which takes them a moment to reach.
+    let offer = crate::support::wait_for("the phone is offered the window", || async {
+        offered_to_the_phone(&f, &laptop_key).await
+    })
+    .await;
     assert_eq!(
         (
             offer.to.as_str(),
@@ -1095,25 +1100,26 @@ async fn flow_window_moves_onto_another_devices_monitor() {
         &phone,
         f.person_id(),
         "so.tilo.devices",
-        "devices",
+        "tilo.devices",
         "answer-continuity",
         json!({"from": laptop_key, "at_ms": offer.shown_ms, "device": phone_key, "taken": true}),
     )
     .await
     .unwrap_or_else(|error| panic!("the phone says it opened the window: {error:?}"));
-    let opened = offered_to_the_phone(&f, &laptop_key).await;
-    assert_eq!(
-        opened.answer_of(&phone_key),
-        Some(true),
-        "the laptop reads that the phone shows the window"
-    );
+    let answered = crate::support::wait_for("the phone's answer reaches the laptop", || async {
+        offered_to_the_phone(&f, &laptop_key)
+            .await
+            .and_then(|seen| seen.answer_of(&phone_key))
+    })
+    .await;
+    assert!(answered, "the laptop reads that the phone shows the window");
 
     // Shown again, the phone cannot open it, and says why: the window stays on the laptop.
     flow::ask(
         &laptop,
         f.person_id(),
         "so.tilo.devices",
-        "devices",
+        "tilo.devices",
         "show-window-on-device",
         json!({
             "from": laptop_key,
@@ -1128,7 +1134,7 @@ async fn flow_window_moves_onto_another_devices_monitor() {
         &phone,
         f.person_id(),
         "so.tilo.devices",
-        "devices",
+        "tilo.devices",
         "answer-continuity",
         json!({
             "from": laptop_key,
@@ -1140,10 +1146,13 @@ async fn flow_window_moves_onto_another_devices_monitor() {
     )
     .await
     .unwrap_or_else(|error| panic!("the phone says why it could not open it: {error:?}"));
-    let refused = offered_to_the_phone(&f, &laptop_key).await;
-    let answer = refused
-        .answered_by(&phone_key)
-        .expect("the phone answered the newer offer");
+    let answer = crate::support::wait_for("the phone's refusal reaches the laptop", || async {
+        let seen = offered_to_the_phone(&f, &laptop_key).await?;
+        (seen.shown_ms > offer.shown_ms)
+            .then(|| seen.answered_by(&phone_key).cloned())
+            .flatten()
+    })
+    .await;
     assert!(!answer.taken, "the window stays on the laptop");
     assert_eq!(answer.reason, "Files isn't installed on android-phone");
 
@@ -1153,7 +1162,7 @@ async fn flow_window_moves_onto_another_devices_monitor() {
             &laptop,
             f.person_id(),
             "so.tilo.devices",
-            "devices",
+            "tilo.devices",
             "show-window-on-device",
             json!({"from": laptop_key, "device": laptop_key, "window": window}),
         )
