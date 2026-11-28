@@ -438,7 +438,7 @@ fn session_descriptor(record: &str, action: &str) -> Option<ActionDescriptor> {
         address: ActionAddress::new(record_path(SESSION_RESOURCE, record), action),
         resource_kind: SESSION_RESOURCE.into(),
         resource_label: "Terminal".into(),
-        action_label: label.into(),
+        action_label: crate::i18n::action_words(TERMINAL_APP, action, label),
         keywords: Vec::new(),
         icon: None,
         description: Some(description.into()),

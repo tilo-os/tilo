@@ -269,3 +269,5 @@ tilo-workspace-offers-offer-record = Offer a record
 tilo-workspace-offers-withdraw-offer = Withdraw an offer
 tilo-workspace-offers-answer-offer = Accept or decline an offer
 tilo-workspace-offers-settle-offer = Clear an answered offer
+# A session's shell, opened for this device from the workspace that keeps it.
+so-tilo-terminal-open-terminal = Open on a terminal
