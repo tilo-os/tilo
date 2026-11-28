@@ -1198,7 +1198,11 @@ fn asked_of_shell(
                 .get("path")
                 .and_then(Json::as_str)
                 .unwrap_or_default();
-            match snapshot(compositor, path) {
+            let crop = match snapshot_crop(request) {
+                Ok(crop) => crop,
+                Err(refusal) => return Some(refusal),
+            };
+            match snapshot(compositor, path, crop) {
                 Ok(()) => json!({"ok": {"frame": 0}}),
                 Err((code, message)) => refusal(code, &message),
             }
@@ -1929,13 +1933,54 @@ fn type_text(compositor: &mut Compositor, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The part of the frame a snapshot keeps, as `windows` reads a window's rect: a picture of one
+/// window is the whole frame cropped where the shell drew it.
+fn snapshot_crop(request: &Json) -> Result<Option<(i64, i64, i64, i64)>, Json> {
+    let Some(rect) = request.get("rect").and_then(Json::as_array) else {
+        return Ok(None);
+    };
+    let parts: Option<Vec<i64>> = rect.iter().map(Json::as_i64).collect();
+    let Some([x, y, width, height]) = parts
+        .as_deref()
+        .and_then(|parts| <[i64; 4]>::try_from(parts).ok())
+    else {
+        return Err(refusal("parse_error", "`rect` takes [x, y, width, height]"));
+    };
+    Ok(Some((x, y, width, height)))
+}
+
 /// Write a PNG of every display, each at its place in the layout, as the person in front of them
-/// sees it, to `path` .
-fn snapshot(compositor: &mut Compositor, path: &str) -> Result<(), (&'static str, String)> {
+/// sees it, to `path` ; `crop` keeps only the part of the frame at `[x, y, width, height]`, as a
+/// window's row reads it.
+fn snapshot(
+    compositor: &mut Compositor,
+    path: &str,
+    crop: Option<(i64, i64, i64, i64)>,
+) -> Result<(), (&'static str, String)> {
     if path.is_empty() {
         return Err(("invalid_path", "snapshot path must not be empty".to_owned()));
     }
     let picture = crate::capture::shown(compositor).map_err(|why| ("snapshot_failed", why))?;
+    let picture = match crop {
+        Some((x, y, width, height)) => {
+            let left = u32::try_from(x.max(0)).unwrap_or(0).min(picture.width());
+            let top = u32::try_from(y.max(0)).unwrap_or(0).min(picture.height());
+            let width = u32::try_from(width.max(0))
+                .unwrap_or(0)
+                .min(picture.width().saturating_sub(left));
+            let height = u32::try_from(height.max(0))
+                .unwrap_or(0)
+                .min(picture.height().saturating_sub(top));
+            if width == 0 || height == 0 {
+                return Err((
+                    "snapshot_failed",
+                    format!("{path}: {x},{y} {width}x{height} holds no picture"),
+                ));
+            }
+            image::imageops::crop_imm(&picture, left, top, width, height).to_image()
+        }
+        None => picture,
+    };
     picture
         .save_with_format(path, image::ImageFormat::Png)
         .map_err(|error| ("snapshot_failed", format!("{path}: {error}")))

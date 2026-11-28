@@ -25,7 +25,7 @@ invoke = { resource = "tl:so.tilo.calendar:root-53uahg6d", action = "new_event",
 
 [[situation.steps]]
 # A place in the sidebar is a row of its list, which it publishes as `key:item:<place>`.
-perform = { target = "key:item:week", action = "activate" }
+press = "Week"
 
 [[situation]]
 name = "agenda"
@@ -44,7 +44,7 @@ invoke = { resource = "tl:so.tilo.calendar:root-53uahg6d", action = "new_event",
 invoke = { resource = "tl:so.tilo.calendar:root-53uahg6d", action = "new_event", args = { title = "Train back", at = "${TODAY+3}T17:05:00Z", minutes = 145 } }
 
 [[situation.steps]]
-perform = { target = "key:item:agenda", action = "activate" }
+press = "Agenda"
 
 [[situation]]
 name = "tasks"

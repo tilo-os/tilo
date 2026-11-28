@@ -14,7 +14,7 @@ title = "The unread articles"
 scenario = "a library of feeds"
 
 [[situation.steps]]
-perform = { target = "key:item:unread", action = "activate" }
+press = "Unread"
 
 [[situation]]
 name = "article"

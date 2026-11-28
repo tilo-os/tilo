@@ -12,7 +12,7 @@ title = "The snippets kept as favorites"
 scenario = "a small library"
 
 [[situation.steps]]
-perform = { target = "key:item:favorites", action = "activate" }
+press = "Favorites"
 
 [[situation]]
 name = "search"

@@ -1462,7 +1462,7 @@ fn the_persons(
         frames: Frames::of_the_person(session),
         to_agents: Some(session.agents().clone()),
         #[cfg(unix)]
-        launch: Some(launch_take(session, Asks::Person)),
+        launch: Some(launch_take(session)),
         #[cfg(not(unix))]
         launch: None,
         connections: Some(Arc::clone(session.connections())),
@@ -1551,7 +1551,7 @@ fn app_take(session: &Arc<Daemon>) -> AppTake {
     // The launch an app asks on this connection: it reaches the same launch a person's program
     // asks of the daemon, which starts the installed package and records the instance.
     #[cfg(unix)]
-    let launch = Some(launch_take(session, Asks::App));
+    let launch = Some(launch_take(session));
     #[cfg(not(unix))]
     let launch = None;
     let session = Arc::downgrade(session);
@@ -3535,26 +3535,17 @@ fn is_launch_request(request: &[u8]) -> bool {
     runtime_portal::native::LaunchRequest::is_launch(request)
 }
 
-/// Who a launch request comes from, by the endpoint it reached: the person's own native
-/// endpoint, or the connection of an app the daemon started.
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Asks {
-    Person,
-    App,
-}
-
 /// What answers a launcher's request: it starts the app this computer has installed, on the
 /// launch path a window takes, so the launch record exists before the app's connection does, and
 /// tells the caller it started.
 #[cfg(unix)]
-fn launch_take(session: &Arc<Daemon>, asks: Asks) -> Arc<LaunchTake> {
+fn launch_take(session: &Arc<Daemon>) -> Arc<LaunchTake> {
     let session = Arc::downgrade(session);
     Arc::new(move |mut stream, request, descriptors| {
         // The process at the other end, as the kernel names it: an app this computer started asks
         // for another instance of itself, and a person's own program for an app it names.
         let peer = crate::seats::Peer::of(&stream).ok();
-        let reply = match start_requested(&session, request, &descriptors, peer, asks) {
+        let reply = match start_requested(&session, request, &descriptors, peer) {
             Ok(reply) => reply,
             Err(error) => json!({"error": error.to_string()}),
         };
@@ -3574,7 +3565,6 @@ fn start_requested(
     request: &[u8],
     descriptors: &[runtime_portal::process_link::Descriptor],
     peer: Option<crate::seats::Peer>,
-    asks: Asks,
 ) -> io::Result<Value> {
     let request: runtime_portal::native::LaunchRequest = serde_json::from_slice(request)
         .map_err(|error| invalid(format!("the launch request: {error}")))?;
@@ -3640,9 +3630,6 @@ fn start_requested(
             app.app_id
         )));
     }
-    if let Some(capture) = &request.capture {
-        return start_capture(&daemon, &app, workspace, capture, peer, asks);
-    }
     // The app's default presentation is one: a second start shows the one running, and while the
     // first has shown nothing the launch's own lock waits for it, as a launch takes it. A
     // tilolang app's window is the person's layout's, so its start shows that window there and a
@@ -3673,112 +3660,11 @@ fn start_requested(
     Ok(json!({"started": true}))
 }
 
-/// Run the capture `capture` asks for, of the app this computer has installed in `workspace`, and
-/// answer once its process ended: what it wrote, and the directories it was granted.
-#[cfg(target_os = "linux")]
-fn start_capture(
-    daemon: &Arc<Daemon>,
-    app: &app_catalogue::apps::InstalledApp,
-    workspace: &str,
-    capture: &runtime_portal::native::Capture,
-    peer: Option<crate::seats::Peer>,
-    asks: Asks,
-) -> io::Result<Value> {
-    let args = capture.args()?;
-    let asking_app = peer
-        .and_then(|peer| peer.pid)
-        .and_then(|pid| daemon.app_of(pid))
-        .map(|(started, _)| started);
-    let (writes, joins) = capture_grant(
-        daemon,
-        app,
-        workspace,
-        args,
-        peer,
-        asks,
-        asking_app.as_deref(),
-    )?;
-    daemon
-        .apps()
-        .capture(&app.app_id, workspace, args, &writes, joins)
-        .map_err(io::Error::other)?;
-    // The directories the capture was granted, for its caller to see where it wrote.
-    Ok(json!({"captured": true, "writes": writes}))
-}
-
-/// [`start_capture`] where no sandbox keeps a capture's directories: the capture runs with no
-/// grant of this computer's, and writes nowhere of its own. A capture is a Unix launch, as
-/// [`start_requested`] is.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn start_capture(
-    daemon: &Arc<Daemon>,
-    app: &app_catalogue::apps::InstalledApp,
-    workspace: &str,
-    capture: &runtime_portal::native::Capture,
-    _: Option<crate::seats::Peer>,
-    _: Asks,
-) -> io::Result<Value> {
-    let args = capture.args()?;
-    daemon
-        .apps()
-        .capture(&app.app_id, workspace, args, &[], false)
-        .map_err(io::Error::other)?;
-    Ok(json!({"captured": true, "writes": Vec::<std::path::PathBuf>::new()}))
-}
-
-/// The directories the capture `args` of `app` writes into, granted for its launch alone, and
-/// whether its instance joins the workspace: both only when the person on this device's own
-/// connection asks, for a development build this device made ([`crate::apps::capture`]).
-#[cfg(target_os = "linux")]
-fn capture_grant(
-    daemon: &Arc<Daemon>,
-    app: &app_catalogue::apps::InstalledApp,
-    serving: &str,
-    args: &[String],
-    peer: Option<crate::seats::Peer>,
-    asks: Asks,
-    asking_app: Option<&str>,
-) -> io::Result<(Vec<std::path::PathBuf>, bool)> {
-    // Who asks: an app's own connection, or a process the daemon started for an app, is that
-    // app; any other on the person's endpoint is who that endpoint admits.
-    let caller = || match (asks, asking_app) {
-        (Asks::App, None) => Ok(tilo_actions::remote::Caller::launched(app.app_id.as_str())),
-        (_, Some(started)) => Ok(tilo_actions::remote::Caller::launched(started)),
-        (Asks::Person, None) => daemon
-            .connection_tree_in(Some(serving))
-            .map(|(_, caller)| caller)
-            .map_err(|error| error.to_string()),
-    };
-    let writer = crate::apps::capture::Writer {
-        personal: !tilo_api::daemon::system_daemon(),
-        app_id: app.app_id.as_str(),
-        dev: app.dev.as_ref(),
-        device: daemon.key().verifying_key().to_bytes(),
-        uid: peer.map(|peer| peer.uid),
-        protected: [
-            tilo_paths::home(),
-            tilo_paths::workspace_root(),
-            tilo_paths::data_dir(),
-            Some(daemon.apps().root().to_path_buf()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
-    };
-    let granted = crate::apps::capture::writes(args, caller, &writer)
-        .map_err(|refused| io::Error::new(io::ErrorKind::PermissionDenied, refused))?;
-    let joins = crate::apps::capture::joins(args, caller, &writer)
-        .map_err(|refused| io::Error::new(io::ErrorKind::PermissionDenied, refused))?;
-    Ok((granted, joins))
-}
-
-/// Ask the daemon at `profile` to start an app, and answer what it said: a capture answers once
-/// the app it runs has ended, so the caller waits as long as the capture takes.
+/// Ask the daemon at `profile` to start an app, and answer what it said.
 #[cfg(unix)]
-fn ask_launch(profile: &Path, request: &Value, capture: bool) -> io::Result<Value> {
+fn ask_launch(profile: &Path, request: &Value) -> io::Result<Value> {
     let stream = tilo_files::native::socket::connect(&native_socket(profile)?)?;
-    // A capture answers once the app it runs has ended, however long that takes.
-    stream.set_read_timeout(if capture { None } else { Some(ANSWERING) })?;
+    stream.set_read_timeout(Some(ANSWERING))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     (&stream).write_all(format!("{request}\n").as_bytes())?;
     let mut answer = String::new();
@@ -3794,12 +3680,7 @@ fn ask_launch(profile: &Path, request: &Value, capture: bool) -> io::Result<Valu
 /// # Errors
 /// The daemon does not run, the app is not installed, or the launcher refuses it.
 #[cfg(unix)]
-pub fn run_app(
-    profile: &Path,
-    app_id: &str,
-    workspace: Option<&str>,
-    capture: Option<&[String]>,
-) -> io::Result<()> {
+pub fn run_app(profile: &Path, app_id: &str, workspace: Option<&str>) -> io::Result<()> {
     let status = running(profile)?;
     let workspace = workspace.unwrap_or(&status.workspace).to_owned();
     if workspace.is_empty() {
@@ -3810,33 +3691,13 @@ pub fn run_app(
     // Starting the app of the workspace this computer serves is its default presentation: a
     // second start shows the window already running.
     let presentation = workspace == status.workspace;
-    let mut request = runtime_portal::native::LaunchRequest::new(
-        app_id,
-        &workspace,
-        presentation && capture.is_none(),
-    );
-    if let Some(args) = capture {
-        request = request.capturing(args);
-    }
+    let request = runtime_portal::native::LaunchRequest::new(app_id, &workspace, presentation);
     let answer = ask_launch(
         profile,
         &serde_json::to_value(request).map_err(io::Error::other)?,
-        capture.is_some(),
     )?;
     if let Some(error) = answer.get("error").and_then(Value::as_str) {
         return Err(io::Error::other(error.to_owned()));
-    }
-    // Where the capture was let write outside its sandbox, said where its caller reads it.
-    if let Some(writes) = answer
-        .get("writes")
-        .and_then(Value::as_array)
-        .filter(|writes| !writes.is_empty())
-    {
-        let dirs: Vec<&str> = writes.iter().filter_map(Value::as_str).collect();
-        eprintln!(
-            "{app_id}'s capture wrote into {}, granted for its launch alone",
-            dirs.join(", ")
-        );
     }
     Ok(())
 }
@@ -3847,12 +3708,7 @@ pub fn run_app(
 /// # Errors
 /// Always [`io::ErrorKind::Unsupported`].
 #[cfg(windows)]
-pub fn run_app(
-    _profile: &Path,
-    _app_id: &str,
-    _workspace: Option<&str>,
-    _capture: Option<&[String]>,
-) -> io::Result<()> {
+pub fn run_app(_profile: &Path, _app_id: &str, _workspace: Option<&str>) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "--run-app attaches a Unix app to the daemon; a Windows app is handed its services by \

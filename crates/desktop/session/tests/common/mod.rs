@@ -1398,7 +1398,8 @@ fn seeded_as(
     store: &Path,
 ) -> Vec<Box<dyn tilo_service::Service>> {
     let catalog = package_store::Catalog::at(store, None);
-    tilo_session::seeded_apps::seeded(person, device, &catalog)
+    let apps = tilo_session::seeded_apps::APPS.map(str::to_owned);
+    tilo_session::seeded_apps::seeded(person, device, &catalog, &apps, None)
         .expect("the seeded apps")
         .into_iter()
         .map(|app| Box::new(app) as Box<dyn tilo_service::Service>)

@@ -4007,12 +4007,12 @@ name = "nested-session"
 # being kept outbound: a tree that fails the build is not asked again for another 20 minutes.
 run = "bash dist/dev/nested-session-build.sh /target/nested-session"
 needs = ["image-env-runtime-dev-tree-x86_64", "chromium-engine", "nested-session-fonts", "font-seed", "test-assets"]
-# The build's own default app set, and Calendar: a user story walks a person connecting their
-# calendar in it (stories/shell/calendar-invite.py), and a session installs only the apps its
-# build carries. The paths are those checks' outputs: the engine runtime and product fonts this
-# build stages, the pinned font artifacts and test assets its build scripts read instead of
-# fetching.
-env = { TILO_NESTED_SESSION_ON_T = "1", TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees", TILO_CHROMIUM_ENGINE = "/target/chromium-engine", TILO_NESTED_FONTS = "/target/nested-session-fonts", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_TEST_ASSET_CACHE = "/target/test-assets" }
+# The build's own default app set, Discord and Calendar among it: a user story walks a person
+# connecting their calendar in it (stories/shell/calendar-invite.py), and the screenshots
+# photograph every app of the collection through a session installs only the apps its build
+# carries. The paths are those checks' outputs: the engine runtime and product fonts this build
+# stages, the pinned font artifacts and test assets its build scripts read instead of fetching.
+env = { TILO_NESTED_APPS = "files discord", TILO_NESTED_SESSION_ON_T = "1", TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees", TILO_CHROMIUM_ENGINE = "/target/chromium-engine", TILO_NESTED_FONTS = "/target/nested-session-fonts", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_TEST_ASSET_CACHE = "/target/test-assets" }
 requires = ["arch=x86_64"]
 outputs = ["/target/nested-session/**"]
 timeout_secs = 5400
@@ -4066,17 +4066,16 @@ dispatch_inputs = { app = "", size = "", shots = "false", press = "", dump = "fa
 
 [[check]]
 name = "app-screenshots"
-# Each capture runs in the app its device's daemon starts, in the app's own sandbox: the job starts
-# sandboxes of its own.
-isolation = "nested"
-# The Chromium engine Browser renders pages with is its own check's (`chromium-engine`): one build
-# of the pinned CEF archive (SHA-256 in scripts/browser/cef-lock.json) answers every tree, and this
-# job signs it as the runtime bundle Browser requires rather than downloading and compiling
-# Chromium again. The build scripts' pinned assets are the job's other reach.
-egress = { to = ["code.tilo.so:443", "cef-builds.spotifycdn.com:443"], pinned = true }
-needs = ["chromium-engine"]
-env = { TILO_CHROMIUM_ENGINE = "/target/chromium-engine" }
-run = "bash tools/ci/ensure-browser-dependencies.sh\nbash tools/screenshots/build.sh \"$CARGO_TARGET_DIR/app-screenshots-build\"\nrm -rf /target/app-screenshots\nbash tools/test-env.sh python3 -I tools/screenshots/run.py --out /target/app-screenshots \\\n  --bin-dir \"$CARGO_TARGET_DIR/app-screenshots-build/bin\" \\\n  --apps \"${T_INPUT_APPS:-}\"\n"
+# Each picture is taken from a real headless Tilo session on the session build the
+# `nested-session` check made, in a VM of its own: the session runs on the seat a device gives a
+# person, as the app walks' checks do.
+isolation = "vm"
+# The session build is the one `nested-session` made, as the app walks' checks take it: its
+# Chromium engine, its fonts and its pinned assets are those checks' work. Its app set is the
+# one the build carries, so the session knows Discord is there to install.
+needs = ["font-seed", "nested-session"]
+env = { TILO_NESTED_APPS = "files discord", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session" }
+run = "bash tools/test-env.sh bash tools/ci/app-screenshots.sh /target/app-screenshots"
 dispatch_inputs = { apps = "" }
 requires = ["arch=x86_64"]
 outputs = ["/target/app-screenshots/**"]

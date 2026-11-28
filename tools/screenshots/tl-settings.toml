@@ -8,77 +8,77 @@ name = "appearance"
 title = "Appearance"
 
 [[situation.steps]]
-perform = { target = "key:item:appearance", action = "activate" }
+press = "Appearance"
 
 [[situation]]
 name = "keyboard"
 title = "Keyboard and pointing"
 
 [[situation.steps]]
-perform = { target = "key:item:input", action = "activate" }
+press = "Keyboard and pointing"
 
 [[situation]]
 name = "accessibility"
 title = "Accessibility"
 
 [[situation.steps]]
-perform = { target = "key:item:accessibility", action = "activate" }
+press = "Accessibility"
 
 [[situation]]
 name = "notifications"
 title = "Notifications"
 
 [[situation.steps]]
-perform = { target = "key:item:notifications", action = "activate" }
+press = "Notifications"
 
 [[situation]]
 name = "sound"
 title = "Sound"
 
 [[situation.steps]]
-perform = { target = "key:item:sound", action = "activate" }
+press = "Sound"
 
 [[situation]]
 name = "displays"
 title = "Displays"
 
 [[situation.steps]]
-perform = { target = "key:item:displays", action = "activate" }
+press = "Displays"
 
 [[situation]]
 name = "power"
 title = "Power"
 
 [[situation.steps]]
-perform = { target = "key:item:power", action = "activate" }
+press = "Power"
 
 [[situation]]
 name = "keyboard-shortcuts"
 title = "Keyboard shortcuts"
 
 [[situation.steps]]
-perform = { target = "key:item:shortcuts", action = "activate" }
+press = "Keyboard shortcuts"
 
 [[situation]]
 name = "spelling"
 title = "Spelling and text"
 
 [[situation.steps]]
-perform = { target = "key:item:spelling", action = "activate" }
+press = "Spelling and text"
 
 [[situation]]
 name = "time-and-date"
 title = "Time and date"
 
 [[situation.steps]]
-perform = { target = "key:item:time", action = "activate" }
+press = "Date and time"
 
 [[situation]]
 name = "about"
 title = "About this computer"
 
 [[situation.steps]]
-perform = { target = "key:item:about", action = "activate" }
+press = "About"
 
 [[situation]]
 name = "network"
@@ -86,7 +86,7 @@ title = "Network"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation]]
 name = "network-all"
@@ -94,7 +94,7 @@ title = "Network: every network in reach"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation.steps]]
 press = "Show all networks"
@@ -105,7 +105,7 @@ title = "Network: the networks this device keeps"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation.steps]]
 press = "Known networks"
@@ -116,7 +116,7 @@ title = "Network: the wired link"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation.steps]]
 press = "Wired network"
@@ -127,7 +127,7 @@ title = "Network: joining a network that does not say its name"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation.steps]]
 press = "Join a hidden network"
@@ -138,7 +138,7 @@ title = "Network: sharing this connection"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation.steps]]
 press = "Hotspot"
@@ -149,7 +149,7 @@ title = "Network: the VPN profiles"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation.steps]]
 press = "VPN"
@@ -160,7 +160,7 @@ title = "Network: a WireGuard tunnel"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation.steps]]
 press = "VPN"
@@ -174,7 +174,7 @@ title = "Network: adding a VPN"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation.steps]]
 press = "VPN"
@@ -188,7 +188,7 @@ title = "Network: mobile data through a modem"
 scenario = "a connected computer"
 
 [[situation.steps]]
-perform = { target = "key:item:network", action = "activate" }
+press = "Network"
 
 [[situation.steps]]
 press = "Quectel RM520N"

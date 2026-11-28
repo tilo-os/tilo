@@ -2,57 +2,47 @@
 """Screenshots of every first-party app in realistic situations, headless.
 
 Each app's plan (`tools/screenshots/<app>.toml`) lists situations: a name, a
-one-line description, and the steps that set the situation up, in the
-`--headless-drive` grammar (`invoke` a published action by resource and
-action, `bind` its answer for later steps; `press` a control by the name a
-person reads it by, or the resource a list row presents; `search` what the app
-holds, in the system's search scoped to it; `wait_for_named`;
-`expect`), with dates written relative to the day of the run (`${TODAY+1}`,
-`${MON+2}`: this week's Wednesday). No pointer or keyboard steps: a situation is
-reached through the app's resources and actions, or through the controls its
-window offers by name — the same addresses a walk presses — never by a point
-on a picture. An app without a plan gets one situation, the window as it
-opens. An app that shows the machine it runs on (its journal, processes,
-drives, files) is built from one of its own scenarios instead: each of its
-situations names one (`scenario`), and the app refuses a capture without. A
-plan may also stage the machine's journal (`[[journal]]`): the entries are
-written where the profile's daemon reads them in place of the machine's own
-journal, so a picture of Logs shows what the plan wrote and never the machine
-the shots run on.
+one-line description, and the steps that set the situation up (`invoke` a
+published action by resource and action, `bind` its answer for later steps;
+`press` a control by the name a person reads it by, or by what it does;
+`search` what the app holds, in the system's search scoped to it), with dates
+written relative to the day of the run (`${TODAY+1}`, `${MON+2}`: this week's
+Wednesday). No pointer or keyboard steps: a situation is reached through the
+app's resources and actions, or through the controls its window offers by name
+— the same addresses a walk presses — never by a point on a picture. An app
+without a plan gets one situation, the window as it opens. An app that shows
+the machine it runs on (its journal, its processes, its drives, the person's
+home) is built from one of its own scenarios instead: each of its situations
+names one (`scenario`), and the session fills the app from it. A plan may also
+stage the machine's journal (`[[journal]]`): the entries are written where the
+session reads the journal in place of the machine's own journal, so a picture
+of Logs shows what the plan wrote and never the machine the shots run on.
 
-Services (`kind = "service"` in a native app's manifest: the launcher, the
-on-screen keyboard the shell draws, compute workers) have no window and are
-skipped. A tilolang package (`kind = "tilolang"`) opens a window like a native
-app, and is driven through the same `--headless-drive` spec: the launcher starts
-it on the tilolang runtime bundle the build baked beside the apps.
-Each app runs headless in a fresh profile (its own HOME, XDG directories and
-runtime directory; no display, no session bus): a daemon started there founds
-its person once, installs the build beside these apps (`build.sh` stages one
-per app) as the device's own development build once, and starts it on each
-situation's capture (`tilo-runtime --run-app … --headless-drive`), with the
-connectors the device runs for the app's origins. Situations built from a
-scenario, or with no steps, share that device and run side by side; a
-situation whose steps change anything gets a device of its own, so no picture
-shows another's data. No app binary is run by this
-script, so what a capture shows is what a person's app reaches on a device. It
-captures four pictures after the steps settle, each the whole window as a
-session shows it, the desktop's window bar above the app's frame (the harness
-draws the bar and hosts the app's slots, search and History in it): dark and
-light, at the wide (1280x800) and compact (420x800) viewports, and at any
-larger size its plan names (`sizes = ["large"]`: 2560x1440). Each app's directory gets a
-`manifest.json` naming its situations and pictures, and `resources.json`, the
-published resource tree after the first situation: what a plan can invoke.
-`inspect.json` beside it is the window the first situation laid out, with what
-each widget says to assistive technology: the names, identities and targets a
-plan presses by. `summary.json` at the top lists every failure; the exit status
-is 1 when there is one.
+Every picture is taken from a real headless Tilo session, started the way a
+person's login starts one (`scripts/headless-examples/real_apps.py`, the
+harness the app walks use): the app is installed as a signed package, opened
+through the session's launcher, and its situations are driven through the
+session's own dispatch, as a person's are — so what a capture shows is what the
+app reaches when the person is at it, and an author-only record is the
+person's. Each situation gets a session of its own, at each viewport the
+session starts at (the wide 1280x800, the compact 420x800, and any its plan
+names: `sizes = ["large"]`, 2560x1440), so no picture shows another
+situation's data. The theme is switched through the person's settings, and each
+picture is the app's own window, cropped from the session's frame where the
+shell drew it.
+
+Each app's directory gets a `manifest.json` naming its situations and pictures,
+`resources.json`, the actions the app offers after the first situation, and
+`inspect.json`, the window the first situation laid out with what each control
+says to assistive technology. `summary.json` at the top lists every failure,
+with the end of its session's log; the exit status is 1 when there is one.
 
 Usage:
-  tools/screenshots/run.py --bin-dir DIR --out DIR [--apps "tasks chat ..."] [--jobs N]
+  tools/screenshots/run.py --out DIR [--apps "tl-tasks tl-chat ..."] [--jobs N]
 
-`--bin-dir` holds the daemon, the launcher and the tools a capture runs through
-(and a `fonts/` catalog beside them), with the runtime bundles and the staged
-builds beside it. tools/screenshots/build.sh builds it.
+`--out` is where the pictures and reports go. `TILO_NESTED_SESSION_BUILD` names
+the session build (`dist/dev/nested-session-build.sh`), as the app walks' checks
+hand it over.
 """
 
 from __future__ import annotations
@@ -62,13 +52,12 @@ import base64
 import concurrent.futures
 import datetime
 import json
-import re
 import os
+import re
 import shutil
-import socket as socket_module
-import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -76,19 +65,37 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 PLANS = Path(__file__).resolve().parent
+sys.path.insert(0, str(REPO / "scripts" / "headless-examples"))
+# The one way a check gets a desktop with the tree's apps: the session the app
+# walks start, and the tools that act in it.
+import real_apps  # noqa: E402
+from real_apps import Failed, Session, address  # noqa: E402
+
 THEMES = ("dark", "light")
 VIEWPORTS = {"wide": (1280, 800), "compact": (420, 800)}
 # Sizes a plan adds for its app (`sizes = ["large"]`): a window maximised on
 # a 1440p-class display, where a page laid out for a laptop can strand a
 # narrow strip of small text in empty space.
 EXTRA_VIEWPORTS = {"large": (2560, 1440)}
-# One headless run: start, the plan's steps, four captures and the close.
-# A run past this is stuck (waiting on a service a fresh profile does not
-# have), and is reported as such rather than holding the whole runner.
+# What the shell's desktop keeps around a maximised window: its margins, left and right, above
+# and below. A session starts this much larger than a plan's viewport so the window it maximises
+# is the viewport itself.
+DESKTOP_MARGINS = (64, 16)
+# One session: start, the plan's steps, the pictures and the close. A run past
+# this is stuck (waiting on a service a fresh session does not have), and is
+# reported as such rather than holding the whole runner.
 RUN_SECONDS = 240
-# Steps a plan may use: the action-driven and control-driven part of the drive grammar.
-ALLOWED_STEPS = {"invoke", "wait_for_named", "expect", "perform", "press", "search"}
+# Steps a plan may use: the action-driven and control-driven part of the grammar.
+ALLOWED_STEPS = {"invoke", "press", "search", "wait_for_named"}
 
+# The person's settings, kept by the session's settings provider whether the app
+# that shows them is open or not: the appearance every app draws, and the action
+# that changes it.
+SETTINGS = "tilo.settings"
+APPEARANCE = "settings/appearance"
+# The shell's own search, scoped to the app a plan names.
+SHELL = "so.tilo.session"
+SHELL_RESOURCE = "desktop:shell"
 
 # Dates in a plan relative to the day the shots are taken, so a calendar
 # week or an agenda shows its content whenever the runner runs:
@@ -114,30 +121,27 @@ class Situation:
     name: str
     title: str
     steps: list = field(default_factory=list)
-    # The app's own scenario the window is built from (`"scenario"` in the
-    # drive): an app that shows the machine it runs on refuses a capture
-    # without one, so its pictures show made-up data, never the machine's.
+    # The app's own scenario the session fills it from (`"scenario"`): an app
+    # that shows the machine it runs on refuses to be built from the machine,
+    # so its pictures show made-up data.
     scenario: str | None = None
-    # Whether the capture runs over the workspace its device serves (`workspace = true`): what it
-    # stages and calls goes through the device's dispatch, so a call reaches another app (a
-    # session's playback). It writes into the workspace, so it gets a device of its own.
-    workspace: bool = False
 
 
 @dataclass
 class Plan:
     app: str
     app_id: str
+    kind: str
+    directory: str | None
     situations: list
     # What the person already has in their home before the app opens:
     # files (`[[file]]`: path, and text or base64 for what is not text) and
     # git repositories (`[[repository]]`: path, commits of message and files,
-    # branches, uncommitted changes).
-    # Steps name them under `${HOME}`.
+    # branches, uncommitted changes). Steps name them under `${HOME}`.
     files: list = field(default_factory=list)
     repositories: list = field(default_factory=list)
-    # This device's journal, as a plan stages it (`[[journal]]`: how many minutes before the run
-    # it was written, its severity, unit, program and message): the daemon reads the fixture in
+    # This session's journal, as a plan stages it (`[[journal]]`: how many minutes before the run
+    # it was written, its severity, unit, program and message): the session reads the fixture in
     # place of the machine's own journal, so a picture of Logs never shows the machine the shots
     # run on.
     journal: list = field(default_factory=list)
@@ -146,12 +150,21 @@ class Plan:
 
 
 def catalog() -> list[dict]:
-    """The default collection's apps: name (directory), kind, id and manifest."""
-    out = subprocess.run(
+    """The default collection's apps: name (directory), kind, id, directory and manifest."""
+    out = subprocess_run(
         [sys.executable, str(REPO / "tools/apps/app_release.py"), "--collection", "default"],
-        check=True, capture_output=True, text=True,
-    ).stdout
+    )
     return json.loads(out)["catalog"]
+
+
+def subprocess_run(argv: list[str]) -> str:
+    """Run `argv` and answer its standard output, failing with what it said."""
+    import subprocess
+
+    done = subprocess.run(argv, cwd=REPO, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise Failed(f"{argv[0]} {argv[1:]}: {done.stderr.strip() or done.stdout.strip()}")
+    return done.stdout
 
 
 def has_window(entry: dict) -> bool:
@@ -168,6 +181,7 @@ def has_window(entry: dict) -> bool:
 def load_plan(entry: dict) -> Plan:
     path = PLANS / f"{entry['name']}.toml"
     situations = []
+    data = {}
     if path.is_file():
         data = tomllib.loads(path.read_text())
         unknown = set(data) - {"situation", "file", "repository", "journal", "sizes"}
@@ -186,10 +200,7 @@ def load_plan(entry: dict) -> Plan:
             scenario = raw.get("scenario")
             if scenario is not None and (not isinstance(scenario, str) or not scenario):
                 raise ValueError(f"{path}: situation {name}: a scenario is a name, got {scenario!r}")
-            workspace = raw.get("workspace", False)
-            if not isinstance(workspace, bool):
-                raise ValueError(f"{path}: situation {name}: workspace is true or false, got {workspace!r}")
-            situations.append(Situation(name, raw.get("title", name), steps, scenario, workspace))
+            situations.append(Situation(name, raw.get("title", name), steps, scenario))
         if not situations:
             raise ValueError(f"{path}: no situations")
         names = [s.name for s in situations]
@@ -230,12 +241,13 @@ def load_plan(entry: dict) -> Plan:
         except (ValueError, TypeError) as error:
             raise ValueError(f"{path}: a seeded file's base64 does not decode: {error}") from error
     return Plan(
-        entry["name"], entry.get("id", entry["name"]), situations, files, repositories, journal, sizes,
+        entry["name"], entry.get("id", entry["name"]), entry["kind"], entry.get("dir"),
+        situations, files, repositories, journal, sizes,
     )
 
 
 def seed_home(plan: Plan, home: Path, env: dict) -> None:
-    """Put the plan's files and repositories in the profile's home."""
+    """Put the plan's files and repositories in the session's home."""
     for item in plan.files:
         target = home / item["path"]
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -243,6 +255,8 @@ def seed_home(plan: Plan, home: Path, env: dict) -> None:
             target.write_bytes(base64.b64decode(item["base64"]))
         else:
             target.write_text(item.get("text", ""))
+    import subprocess
+
     git_env = {**env, "GIT_AUTHOR_DATE": "2026-06-30T09:00:00", "GIT_COMMITTER_DATE": "2026-06-30T09:00:00"}
 
     def git(repo: Path, *argv: str) -> None:
@@ -269,11 +283,11 @@ def seed_home(plan: Plan, home: Path, env: dict) -> None:
             target.write_text(text)
 
 
-def seed_journal(plan: Plan, root: Path, env: dict) -> None:
-    """Put the plan's journal where the profile's daemon reads it, in place of the machine's own:
-    the `journalctl -o json` lines `TILO_JOURNAL_FIXTURE` names, oldest first."""
+def seed_journal(plan: Plan, state: Path) -> Path | None:
+    """Put the plan's journal where the session reads it, in place of the machine's own: the
+    `journalctl -o json` lines `TILO_JOURNAL_FIXTURE` names, oldest first."""
     if not plan.journal:
-        return
+        return None
     now = int(time.time() * 1_000_000)
     lines = []
     for at, entry in enumerate(sorted(plan.journal, key=lambda entry: -entry["minutes_ago"])):
@@ -292,411 +306,428 @@ def seed_journal(plan: Plan, root: Path, env: dict) -> None:
         if "pid" in entry:
             record["_PID"] = str(entry["pid"])
         lines.append(json.dumps(record))
-    path = root / "journal.jsonl"
+    path = state / "journal.jsonl"
     path.write_text("\n".join(lines) + "\n")
-    env["TILO_JOURNAL_FIXTURE"] = str(path)
+    return path
 
 
-def resolve_strings(value, replace):
-    """`replace` applied to every string in a step."""
+def substitute(value, bindings: dict):
+    """`{{name.path}}` in `value` replaced from what earlier steps bound, as the plans write
+    them: dotted keys into objects and lists, and `|last` for the id at the end of an address."""
     if isinstance(value, str):
-        return replace(value)
+        whole = re.fullmatch(r"\{\{(.+?)\}\}", value)
+        if whole:
+            return lookup(whole.group(1), bindings)
+        out, rest = "", value
+        while "{{" in rest:
+            before, _, after = rest.partition("{{")
+            inner, _, rest = after.partition("}}")
+            found = lookup(inner, bindings)
+            out += before + (found if isinstance(found, str) else json.dumps(found))
+        return out + rest
     if isinstance(value, list):
-        return [resolve_strings(item, replace) for item in value]
+        return [substitute(item, bindings) for item in value]
     if isinstance(value, dict):
-        return {key: resolve_strings(item, replace) for key, item in value.items()}
+        return {key: substitute(item, bindings) for key, item in value.items()}
     return value
 
 
-def profile_env(root: Path) -> dict:
-    """A fresh profile: nothing of the caller's session reaches the app."""
+def lookup(path: str, bindings: dict):
+    """The value at `path` (`name.key.0`), or with `|last` the part after its last `/`."""
+    path, _, last = path.strip().partition("|")
+    last = last == "last"
+    segments = path.split(".")
+    at = bindings.get(segments[0])
+    if at is None and segments[0] not in bindings:
+        raise Failed(f"no step bound {segments[0]!r} before {{{{{path}}}}}")
+    for segment in segments[1:]:
+        if isinstance(at, dict):
+            at = at.get(segment)
+        elif isinstance(at, list) and segment.isdigit() and int(segment) < len(at):
+            at = at[int(segment)]
+        else:
+            raise Failed(f"{{{{{path}}}}}: {segments[0]} has no {segment!r} there")
+    if last:
+        if not isinstance(at, str):
+            raise Failed(f"{{{{{path}|last}}}}: the value is not text")
+        at = at.rsplit("/", 1)[-1]
+    return at
+
+
+def viewports(plan: Plan) -> list[tuple[str, tuple[int, int]]]:
+    """Every size the plan's pictures are taken at, its own named ones included."""
+    return [
+        (size, viewport)
+        for size, viewport in {**VIEWPORTS, **{size: EXTRA_VIEWPORTS[size] for size in plan.sizes}}.items()
+    ]
+
+
+def tapp_name(directory: str) -> str:
+    """The file `tilolang build` names the package `apps/tl/<directory>`'s app after."""
+    declared = re.search(r"^app\s+(\S+)", (REPO / directory / "app.tl").read_text(), re.M)
+    return declared.group(1).rsplit(".", 1)[-1] if declared else directory
+
+
+def tilolang_tool() -> Path:
+    """The `tilolang` build makes beside the session (`bin/tilolang`)."""
+    tool = real_apps.BUILD / "bin/tilolang"
+    if not tool.is_file():
+        raise Failed(f"no tilolang tool at {tool} (dist/dev/nested-session-build.sh)")
+    return tool
+
+
+def build_tapp(plan: Plan, state: Path, out: Path) -> Path:
+    """`tilolang build` the plan's package against the runtime installed in the state: its signed
+    package, which the session installs as the app."""
+    runtime = (state / "apps/runtimes/.version").read_text().strip()
+    directory = plan.directory or f"apps/tl/{plan.app.removeprefix('tl-')}"
+    print(f"==> tilolang build {plan.app}", file=sys.stderr)
+    subprocess_run([
+        str(tilolang_tool()), "build", "--locked", str(REPO / directory),
+        "--search", str(REPO / "apps/tl"), "--out", str(out),
+        "--tilo-runtime", f"tilo-runtime/{runtime}",
+    ])
+    tapp = out / f"{tapp_name(directory)}.tapp"
+    if not tapp.is_file():
+        raise Failed(f"tilolang build made no {tapp}")
+    return tapp
+
+
+def session_env(plan: Plan, scenario: str | None, viewport: tuple[int, int],
+                journal: Path | None) -> dict:
+    """What the session is told of a plan's situation: the size its desktop starts at, the app and
+    scenario it fills, the journal it stages, and the language its pictures are read in. The
+    desktop starts `DESKTOP_MARGINS` larger than the picture, so a maximised window is exactly
+    the plan's viewport."""
+    width, height = viewport
     env = {
-        key: value
-        for key, value in os.environ.items()
-        if key in {"PATH", "LANG", "LC_ALL", "TZ", "RUST_BACKTRACE", "RUST_LOG",
-                   "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "WGPU_BACKEND",
-                   "WGPU_ADAPTER_NAME", "TILO_PDFIUM_LIB", "TILO_CHROMIUM_HOST"}
+        "TILO_HEADLESS_SIZE": f"{width + DESKTOP_MARGINS[0]}x{height + DESKTOP_MARGINS[1]}",
+        "LANG": "en_US.UTF-8",
+        "LC_ALL": "C.UTF-8",
     }
-    dirs = {
-        "HOME": root / "home",
-        "XDG_CONFIG_HOME": root / "config",
-        "XDG_DATA_HOME": root / "data",
-        "XDG_STATE_HOME": root / "state",
-        "XDG_CACHE_HOME": root / "cache",
-        "XDG_RUNTIME_DIR": root / "run",
-    }
-    for path in dirs.values():
-        path.mkdir(parents=True, exist_ok=True)
-    (root / "run").chmod(0o700)
-    env.update({key: str(path) for key, path in dirs.items()})
-    # The profile is a test beside this machine's own session, not a session that owns it: no
-    # launch asks the machine's systemd user manager for a scope (there is none here), and none
-    # reaches the host's daemons. A launch that asked anyway would print why it runs outside a
-    # scope into the capture's log, where it reads as the capture's failure.
-    env["TILO_MACHINE"] = "hosted"
-    # No display and no bus: a bus address nothing listens on, so an app
-    # that looks for one fails fast instead of reaching the caller's.
-    env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={root / 'run' / 'no-bus'}"
-    env["GSETTINGS_BACKEND"] = "memory"
-    env.setdefault("LANG", "en_US.UTF-8")
-    env.setdefault("TZ", "Europe/Berlin")
+    if scenario is not None:
+        env["TILO_SEED_APPS"] = plan.app_id
+        env["TILO_SEED_SCENARIO"] = scenario
+    if journal is not None:
+        env["TILO_JOURNAL_FIXTURE"] = str(journal)
     return env
 
 
-def captures(app_dir: Path, situation: Situation, sizes: list) -> list[dict]:
-    viewports = {**VIEWPORTS, **{size: EXTRA_VIEWPORTS[size] for size in sizes}}
-    shots = []
-    for theme in THEMES:
-        for size, viewport in viewports.items():
-            shots.append({
-                "path": str(app_dir / f"{situation.name}-{theme}-{size}.png"),
-                "theme": theme,
-                "viewport": list(viewport),
-            })
-    return shots
-
-
-def daemon_tail(log: Path, lines: int = 120) -> str:
-    """What the disposable profile's daemon said last: the app's own output lands there."""
-    try:
-        text = log.read_text(errors="replace")
-    except OSError:
-        return ""
-    return "\n".join(text.strip().splitlines()[-lines:])
-
-
-def daemon_found(socket: Path) -> tuple[str, str]:
-    """Found the person at `socket`, the call a computer's first `tilo` command makes: the daemon
-    keeps their root and their workspaces, and the connection is theirs from then on."""
-    ask = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {"name": "tilo_do", "arguments": {"path": "devices#found", "args": {}}},
-    }
-    try:
-        with socket_module.socket(socket_module.AF_UNIX) as native:
-            native.settimeout(120)
-            native.connect(str(socket))
-            native.sendall((json.dumps(ask) + "\n").encode())
-            answer = native.makefile().readline()
-    except OSError as error:
-        return f"the device did not found its person: {error}", ""
-    if '"error"' in answer or '"isError":true' in answer.replace(" ", ""):
-        if "this device is a person's already" not in answer:
-            return f"the device founded no person: {answer.strip()}", answer
-        return "", answer
-    return "", answer
-
-
-def daemon_serving(socket: Path) -> str:
-    """The workspace the daemon at `socket` serves: empty while its person's part is starting."""
-    try:
-        with socket_module.socket(socket_module.AF_UNIX) as native:
-            native.settimeout(5)
-            native.connect(str(socket))
-            native.sendall(b'{"native":"status"}\n')
-            answer = native.makefile().readline()
-        return str(json.loads(answer).get("workspace") or "")
-    except (OSError, ValueError):
-        return ""
-
-
-def staging_source(runtime: Path, plan: Plan) -> tuple[Path, str] | None:
-    """Where `plan`'s tilolang app is built from, and the runtime its package names: what
-    tools/screenshots/build.sh wrote for the app, which has no development build of its own
-    until the device running it names one."""
-    try:
-        rows = (runtime / "apps.tsv").read_text().splitlines()
-    except OSError:
-        return None
-    for row in rows:
-        name, _, rest = row.partition("\t")
-        if name != plan.app:
-            continue
-        directory, _, runtime_id = rest.rpartition("\t")
-        return Path(directory), runtime_id
+def window_of(session: Session, app: str) -> dict | None:
+    """The app's window as the shell drew it, once it is mapped."""
+    for window in session.windows(app):
+        if window.get("app_id") == app and window.get("rect"):
+            return window
     return None
 
 
-class Session:
-    """One device as a person's computer starts an app: a disposable home's daemon founds its
-    person and installs the build tools/screenshots/build.sh staged for the plan as their own
-    development build, once. Every situation that reads nothing another one wrote is then
-    captured against it (`tilo-runtime --run-app … --headless-drive`), with the connectors the
-    device runs for the app's origins."""
+def until_window(session: Session, app: str, deadline: float = 120.0) -> dict:
+    """The app's window, waiting for the shell to draw it."""
+    began = time.monotonic()
+    while True:
+        window = window_of(session, app)
+        if window is not None:
+            return window
+        if time.monotonic() - began >= deadline:
+            raise Failed(f"the window of {app} was not drawn")
+        time.sleep(0.1)
 
-    def __init__(self, args, plan: Plan):
-        self.args = args
-        self.plan = plan
-        self.daemon = None
-        self.app = None
-        # How long each part of starting the device took, for the summary.
-        self.phases: dict[str, float] = {}
-        # A home is where its daemon keeps its sockets, and a socket's path must fit 103 bytes:
-        # the directory it lives in is as short as one can be, in the system's own temp.
-        self._tmp = tempfile.TemporaryDirectory(prefix="t-", dir="/tmp")
-        self.tmp = Path(self._tmp.name)
-        self.log = self.tmp / "daemon.log"
-        self.env = profile_env(self.tmp / "profile")
-        self.home = Path(self.env["HOME"])
-        seed_home(plan, self.home, self.env)
-        seed_journal(plan, self.tmp, self.env)
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        if self.daemon is not None:
-            self.daemon.terminate()
-            try:
-                self.daemon.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                self.daemon.kill()
-                self.daemon.wait()
-        self._tmp.cleanup()
-
-    def _phase(self, name: str, started: float) -> None:
-        self.phases[name] = round(time.monotonic() - started, 1)
-
-    def start(self) -> tuple[object, str]:
-        """Start the daemon, found its person, build and install the app: 0 and nothing said
-        when the device is ready to capture, otherwise what went wrong and the logs that say so."""
+def fit_window(session: Session, plan: Plan, viewport: tuple[int, int]) -> dict:
+    """The app's window given the plan's viewport, as the session lays it out: its group takes
+    the whole strip, and the desktop started `DESKTOP_MARGINS` larger, so the window is the
+    viewport."""
+    window = until_window(session, plan.app_id)
+    group = window.get("group")
+    if group is not None and tuple(window["rect"][2:]) != viewport:
+        # The group's width, not a maximised window: maximising recreates the window's surface,
+        # and the controls the app describes to it go with the one before.
         try:
-            return self._start()
-        except subprocess.TimeoutExpired as expired:
-            said = expired.stdout or b""
-            if isinstance(said, bytes):
-                said = said.decode(errors="replace")
-            return "timeout", said + "\n" + daemon_tail(self.log)
-        except OSError as error:
-            return "could not start", str(error)
-
-    def _start(self) -> tuple[object, str]:
-        args, plan, tmp = self.args, self.plan, self.tmp
-        runtime = args.bin_dir.parent
-        # A tilolang app is built for this device below; a native app's build is staged whole.
-        source = staging_source(runtime, plan)
-        native = runtime / "install" / plan.app
-        if source is None and not (native / "tilo-app.toml").is_file():
-            return "no staged build", (
-                f"{runtime} stages no build of {plan.app}: rerun tools/screenshots/build.sh")
-        env = self.env
-        # The person's own device, as a computer's first command founds it: no profile named
-        # apart, and no certificate made before it starts, so the connection to its socket is the
-        # person's own and a development build is theirs to install. Its native endpoint is the
-        # one every tool finds, under XDG_RUNTIME_DIR, short enough for a socket's path.
-        env.pop("TILO_RUNTIME_PROFILE", None)
-        env.pop("TILO_IDENTITY_ROOT", None)
-        env.pop("TILO_APPS_DATA_DIR", None)
-        # No display: a daemon started with one is a session's, and founds no person of its own.
-        env.pop("WAYLAND_DISPLAY", None)
-        env.pop("DISPLAY", None)
-        run_dir = Path(env["XDG_RUNTIME_DIR"])
-        (run_dir / "tilo").mkdir(parents=True, exist_ok=True)
-        (run_dir / "tilo").chmod(0o700)
-        (run_dir / "wayland-0").write_bytes(b"")
-        socket = run_dir / "tilo" / "native.sock"
-        env.update({
-            "TILO_RUNTIME_BUNDLE_DIR": str(runtime / "runtime"),
-            "TILO_LAUNCHER_BIN": str(args.bin_dir / "tilo-launcher"),
-            "TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE": str(runtime / "runtime-publishers.txt"),
-        })
-        # The device looks for a runtime in its own store (`<data>/runtimes/<version>`), which its
-        # services reach with a data directory of their own rather than the environment this
-        # script starts it with: the bundles this build baked are linked where a device keeps
-        # them, under every data directory a service of it may resolve, so an install finds the
-        # runtime an app pins (Browser's Chromium engine) and the launcher starts that app on it.
-        candidates = [
-            Path(env["XDG_DATA_HOME"]) / "tilo-apps",
-            self.home / ".local" / "share" / "tilo-apps",
-        ]
-        bundles = [bundle for bundle in sorted((runtime / "runtime").iterdir())
-                   if (bundle / "bundle.toml").is_file()]
-        for data in candidates:
-            store = data / "runtimes"
-            store.mkdir(parents=True, exist_ok=True)
-            for bundle in bundles:
-                linked = store / bundle.name
-                if not linked.exists():
-                    linked.symlink_to(bundle, target_is_directory=True)
-        print(f"     {plan.app}: runtimes linked as {[b.name for b in bundles]}", flush=True)
-        started = time.monotonic()
-        with self.log.open("wb") as out:
-            self.daemon = subprocess.Popen(
-                [str(args.bin_dir / "tilo-runtime")], env=env, cwd=tmp,
-                stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                start_new_session=True,
-            )
-        deadline = time.monotonic() + 120
-        while not socket.exists():
-            if self.daemon.poll() is not None:
-                return "no daemon", "the daemon ended as it started\n" + daemon_tail(self.log)
-            if time.monotonic() >= deadline:
-                return "no daemon", f"no socket at {socket}\n" + daemon_tail(self.log)
+            session.invoke(SHELL, "desktop:chrome", "set-width",
+                           {"group": str(group), "permille": 1000})
+        except Failed:
+            pass
+        began = time.monotonic()
+        while time.monotonic() - began < 10:
+            current = window_of(session, plan.app_id)
+            if current is not None and tuple(current["rect"][2:]) == viewport:
+                return current
             time.sleep(0.1)
-        self._phase("daemon", started)
-        # The daemon's person is founded once its services are up: the call is the first one a
-        # computer's `tilo` makes, and it is asked again while the daemon is still starting.
-        started = time.monotonic()
-        deadline = time.monotonic() + 120
-        founded, _ = daemon_found(socket)
-        while founded and time.monotonic() < deadline:
-            time.sleep(0.25)
-            founded, _ = daemon_found(socket)
-        if founded:
-            return "no person", founded + "\n" + daemon_tail(self.log)
-        self._phase("found", started)
-        if source is not None:
-            # The development build is compiled for the id this device's daemon names for it,
-            # which only that daemon answers: `tilolang build --dev` asks it, in this profile's
-            # environment.
-            source_dir, runtime_id = source
-            started = time.monotonic()
-            built = subprocess.run(
-                [str(args.bin_dir / "tilolang"), "build", str(source_dir), "--dev",
-                 "--search", str(source_dir.parent), "--out", str(tmp),
-                 "--tilo-runtime", runtime_id],
-                # From the app's own directory: the tool finds this checkout, and the packages the
-                # app reads, by it.
-                env=env, cwd=source_dir, capture_output=True, text=True, timeout=900,
-            )
-            if built.returncode != 0:
-                # The build's own words last: a log keeps its end, and the daemon's is long.
-                return "could not build", (
-                    daemon_tail(self.log) + "\n— the build's own output —\n"
-                    + built.stdout + built.stderr)
-            self._phase("build", started)
-        # The device answers its installs before its person's part runs, but an app starts in
-        # the workspace that part serves, and a development build is installed there too only
-        # while it serves it: the builds are installed once it does, which it began while the
-        # build ran.
-        started = time.monotonic()
-        deadline = time.monotonic() + 120
-        while not daemon_serving(socket):
-            if self.daemon.poll() is not None or time.monotonic() >= deadline:
-                return "no workspace", "the device serves no workspace\n" + daemon_tail(self.log)
+    return window_of(session, plan.app_id) or window
+
+
+def focus_window(session: Session, window: dict) -> None:
+    """Put the app's window in front by its bar's title, as a person clicking the title does: the
+    window's app describes its controls to the surface that is in front."""
+    rect = window.get("rect")
+    if not rect:
+        return
+    x, y, width, _height = rect
+    session.click_at(x + width / 2, y + 10)
+
+
+def until_actions(session: Session, app: str, deadline: float = 120.0) -> list[dict]:
+    """The actions the app offers, waiting for it to publish them."""
+    began = time.monotonic()
+    while True:
+        rows = session.actions(app=app)
+        if rows:
+            return rows
+        if time.monotonic() - began >= deadline:
+            raise Failed(f"{app} offered no actions")
+        time.sleep(0.1)
+
+
+def inside_address(name: str) -> str:
+    """`name` without the app a published address carries (`tl:<app>:<id>` is `<id>`)."""
+    if name.startswith("tl:"):
+        app, _, resource = name[3:].partition(":")
+        if app and resource:
+            return resource
+    return name
+
+
+def names_one_resource(one: str, other: str) -> bool:
+    """Whether `one` and `other` name the same resource: the same address, the same id inside it,
+    or a list row's key over the id it presents."""
+    if one == other:
+        return True
+    carried, named = inside_address(one), inside_address(other)
+    if carried == named:
+        return True
+    key = carried.removeprefix("key:")
+    if key == named:
+        return True
+    row = key.split("~", 1)[1] if "~" in key else key
+    if row == named:
+        return True
+    return row.split("/", 1)[1] == named if "/" in row else row == named
+
+
+def action_row(rows: list[dict], resource: str, action: str) -> dict | None:
+    """The catalogue row offering `resource`'s `action`: a run may name the app's records by the
+    ids its package fixed, so the address is the one the plan writes."""
+    for row in rows:
+        at = address(row)
+        if at is not None and at[1] == action and names_one_resource(at[0], resource):
+            return row
+    return None
+
+
+def bound(answer: dict | str) -> dict:
+    """What a step binds for the ones after it: the action's value, and the resource addresses it
+    made or revealed (`{{name.resources.0}}`)."""
+    output = answer.get("Completed") if isinstance(answer, dict) else None
+    output = (output or {}).get("output") if isinstance(output, dict) else None
+    output = output if isinstance(output, dict) else {}
+    return {"value": output.get("value"), "resources": output.get("resources") or []}
+
+
+def refusal(answer: dict | str) -> str | None:
+    """Why an invocation's answer says it failed, or None when it did not."""
+    failed = answer.get("Failed") if isinstance(answer, dict) else None
+    if failed is None:
+        return None
+    error = (failed or {}).get("error") if isinstance(failed, dict) else None
+    return json.dumps(error if error is not None else failed)
+
+
+def invoke(session: Session, plan: Plan, step: dict, bindings: dict) -> dict:
+    """Run one `invoke` step through the session's dispatch, as the person: what the action
+    answered, bound for the steps after it. A store that has not yet learned the app's record
+    kinds refuses the change; the action is asked again, where nothing was written."""
+    resource = substitute(step["resource"], bindings)
+    action = step["action"]
+    args = substitute(step.get("args"), bindings) if step.get("args") is not None else None
+    if not isinstance(resource, str):
+        raise Failed(f"invoke names a resource as text, got {resource!r}")
+    answer = None
+    for attempt in range(2):
+        rows = until_actions(session, plan.app_id)
+        began = time.monotonic()
+        row = action_row(rows, resource, action)
+        while row is None:
+            if time.monotonic() - began >= 30:
+                offered = sorted({address(row)[0] for row in rows if address(row)})
+                raise Failed(f"{plan.app_id} offers no {action} of {resource}; it offers {offered}")
             time.sleep(0.1)
-        self._phase("serving", started)
-        # The staging holds the app and every package it reads, each compiled for the id this
-        # device names it: all of them are installed, as `tilolang dev` installs them, and the
-        # app is the one of its own id.
-        started = time.monotonic()
-        if source is None:
-            app_dir, staged = native.name, [native]
-        else:
-            app_dir = plan.app_id.rsplit(".", 1)[-1]
-            staged = sorted(
-                path for path in (tmp / "dev").glob("*") if (path / "tilo-app.toml").is_file()
-            )
-            if not any(path.name == app_dir for path in staged):
-                return "no staged build", (
-                    f"{(tmp / 'dev') / app_dir} is not the app's staging; the build wrote "
-                    f"{[path.name for path in staged]}\n" + built.stdout + built.stderr)
-        ids = {}
-        # The person's part starts beside the daemon: the installer is asked again while it does,
-        # rather than failing a capture the daemon is ready for a moment later.
-        deadline = time.monotonic() + 180
-        for package in staged:
-            named = tmp / f"id-{package.name}"
-            install = [str(args.bin_dir / "tilo-install"), "install", "--dev", str(package),
-                       "--id-file", str(named)]
-            done = subprocess.run(install, env=env, cwd=tmp, capture_output=True, text=True, timeout=300)
-            while (
-                "has no person signed in yet" in done.stdout + done.stderr
-                and time.monotonic() < deadline
-            ):
-                time.sleep(0.5)
-                done = subprocess.run(install, env=env, cwd=tmp, capture_output=True, text=True, timeout=300)
-            if done.returncode != 0 or not named.is_file() or not named.read_text().strip():
-                return done.returncode or "no installed id", (
-                    daemon_tail(self.log) + "\n— the installer's own output —\n"
-                    + done.stdout + done.stderr)
-            ids[package.name] = named.read_text().strip()
-        self._phase("install", started)
-        self.app = ids[app_dir]
-        return 0, ""
-
-    def capture(self, spec: dict) -> tuple[object, str]:
-        """Run one situation's capture on the started device: its exit status, and what the
-        daemon and the app said."""
-        try:
-            done = subprocess.run(
-                [str(self.args.bin_dir / "tilo-runtime"), "--run-app", self.app,
-                 "--headless-drive", json.dumps(spec)],
-                env=self.env, cwd=self.tmp, capture_output=True, text=True, timeout=RUN_SECONDS,
-            )
-        except subprocess.TimeoutExpired as expired:
-            said = expired.stdout or b""
-            if isinstance(said, bytes):
-                said = said.decode(errors="replace")
-            return "timeout", said + "\n" + daemon_tail(self.log)
-        except OSError as error:
-            return "could not start", str(error)
-        # The app's own words last: a log keeps its end, and the daemon's is long.
-        return done.returncode, daemon_tail(self.log) + "\n— the app's own output —\n" + done.stdout + done.stderr
+            rows = session.actions(app=plan.app_id)
+            row = action_row(rows, resource, action)
+        answer = session.invoke_row(row, args)
+        refused = refusal(answer)
+        if refused is None:
+            break
+        if "claims no kind" not in refused or attempt == 1:
+            raise Failed(f"{plan.app_id}'s {action} of {resource} was refused: {refused}")
+        time.sleep(0.5)
+    if step.get("bind"):
+        bindings[step["bind"]] = bound(answer)
+    return answer if isinstance(answer, dict) else {"answer": answer}
 
 
-def shares_a_session(situation: Situation) -> bool:
-    """Whether a situation can be captured on the device its app's other situations use: one
-    built from a scenario with no steps reads that scenario's fixtures and changes nothing, and
-    one without steps changes nothing. A situation whose steps change anything — the person's
-    workspace, or the app's own records — gets a device of its own, so no picture shows what
-    another situation wrote."""
-    if situation.workspace or situation.steps:
-        return False
-    return True
+def press(session: Session, step) -> None:
+    """Press one control, by the words a person reads it by or by what it does: the control the
+    window offers once the step before it has settled."""
+    if isinstance(step, str):
+        step = {"name": step}
+    name = step.get("name")
+    identity = step.get("identity")
+    verb = step.get("verb", "activate")
+    if not name and not identity:
+        raise Failed(f"a press names a control's words or what it does: {step!r}")
+    offered = lambda: bool(session.targets(
+        names=[name] if name else [],
+        identities=[identity] if identity else [],
+    ))
+    until(offered, f"the control {name or identity!r}", 30, 0.05)
+    if name:
+        session.click_named(name, verb)
+    else:
+        session.click_doing(identity, verb)
 
 
-def run_situation(session: Session, situation: Situation, first: bool) -> dict:
-    plan, args = session.plan, session.args
-    app_dir = args.out / plan.app
-    app_dir.mkdir(parents=True, exist_ok=True)
-    shots = captures(app_dir, situation, plan.sizes)
-    # The drive's results land in a directory of their own: the daemon grants the capture the
-    # directories it writes into, and never one that holds the profile's home.
-    reports = session.tmp / "reports" / situation.name
-    reports.mkdir(parents=True)
-    spec = {
-        "viewport": list(VIEWPORTS["wide"]),
-        # `${HOME}` is the profile's home, and an address a plan writes under the app's id
-        # (`tl:so.tilo.calendar:root-…`) names the development build this device installed of it.
-        "actions": resolve_strings(
-            resolve_dates(situation.steps, datetime.date.today()),
-            lambda text: text.replace("${HOME}", str(session.home))
-            .replace(f"tl:{plan.app_id}:", f"tl:{session.app}:"),
-        ),
-        "results": str(reports / "results.json"),
-        "capture": shots,
-        # The desktop's window bar over the app, as a Tilo session draws
-        # it: the app's slots, search and History are hosted there.
-        "window_bar": True,
-    }
-    if situation.scenario:
-        spec["scenario"] = situation.scenario
-    if situation.workspace:
-        spec["workspace"] = True
-    if first:
-        spec["resources"] = str(app_dir / "resources.json")
-        # Every widget as the window laid it out, with what it says to assistive technology: the
-        # names, identities and targets a plan presses by, where a person finds them.
-        spec["inspect"] = str(app_dir / "inspect.json")
-    started = time.monotonic()
-    status, log = session.capture(spec)
-    seconds = round(time.monotonic() - started, 1)
-    results = reports / "results.json"
-    if results.is_file():
-        shutil.copyfile(results, app_dir / f"{situation.name}-results.json")
-    return situation_outcome(app_dir, plan, situation, shots, status, log, seconds)
+def wait_for_named(session: Session, step: dict) -> None:
+    """Wait until the window offers the control `target` names."""
+    timeout = step.get("timeout_ms", 30000) / 1000.0
+    began = time.monotonic()
+    while True:
+        if any(target.get("name") == step["target"] for target in session.targets(names=[step["target"]])):
+            return
+        if time.monotonic() - began >= timeout:
+            raise Failed(f"no control named {step['target']!r} was offered")
+        time.sleep(0.1)
+
+
+def search(session: Session, plan: Plan, query: str) -> None:
+    """Open the system's search scoped to the app, with `query` typed in it, and wait for its
+    rows."""
+    session.invoke(SHELL, SHELL_RESOURCE, "search", {"query": query, "app": plan.app_id})
+    began = time.monotonic()
+    while True:
+        answer = session.search_rows()
+        if answer.get("query") == query and not answer.get("searching"):
+            return
+        if time.monotonic() - began >= 45:
+            raise Failed(f"the search for {query!r} never showed its rows")
+        time.sleep(0.1)
+
+
+def with_home(value, home: Path):
+    """`${HOME}` in a step replaced by the session's home: the profile the plan seeded."""
+    if isinstance(value, str):
+        return value.replace("${HOME}", str(home))
+    if isinstance(value, list):
+        return [with_home(item, home) for item in value]
+    if isinstance(value, dict):
+        return {key: with_home(item, home) for key, item in value.items()}
+    return value
+
+
+def drive(session: Session, plan: Plan, situation: Situation) -> None:
+    """Reach the situation: its steps, in order, through the session's dispatch and the controls
+    the window offers."""
+    bindings: dict = {}
+    today = datetime.date.today()
+    home = session.state / "home"
+    for raw in situation.steps:
+        name, step = next(iter(raw.items()))
+        step = with_home(resolve_dates(step, today), home)
+        if name == "invoke":
+            invoke(session, plan, step, bindings)
+        elif name == "press":
+            press(session, substitute(step, bindings))
+        elif name == "search":
+            search(session, plan, step)
+        elif name == "wait_for_named":
+            wait_for_named(session, step)
+
+
+def set_theme(session: Session, dark: bool) -> None:
+    """Switch the appearance the app draws through the person's settings, and wait for it."""
+    session.invoke(SETTINGS, APPEARANCE, "set-dark-mode", {"on": dark})
+    began = time.monotonic()
+    while True:
+        found = session.control({"op": "settings"})
+        drawn = found.get("draws_dark")
+        if drawn is None or drawn == dark:
+            return
+        if time.monotonic() - began >= 20:
+            raise Failed(f"the session never drew the {'dark' if dark else 'light'} theme")
+        time.sleep(0.05)
+
+
+def capture(session: Session, plan: Plan, situation: Situation, size: str, app_dir: Path,
+            viewport: tuple[int, int]) -> list[dict]:
+    """The situation's pictures: each theme, the app's window as the session drew it. The session
+    writes each frame where it may (its own state), and the picture is kept with the plan's."""
+    window = fit_window(session, plan, viewport)
+    rect = window["rect"]
+    shots_dir = session.state / "shots"
+    shots_dir.mkdir(parents=True, exist_ok=True)
+    shots = []
+    for theme in THEMES:
+        before = session.presented_frames()
+        set_theme(session, theme == "dark")
+        # The switch is drawn on the next frame the session presents.
+        until(lambda: session.presented_frames() > before, "the theme to be drawn", 20, 0.02)
+        taken = shots_dir / f"{situation.name}-{theme}-{size}.png"
+        taken.unlink(missing_ok=True)
+        session.control({"op": "snapshot", "path": str(taken), "rect": rect})
+        until(lambda: taken.is_file() and taken.stat().st_size > 0, f"the picture {taken.name}", 30)
+        path = app_dir / taken.name
+        shutil.copyfile(taken, path)
+        shots.append({"path": str(path), "theme": theme, "viewport": window_rect_size(rect)})
+    return shots
+
+
+def window_rect_size(rect: list) -> tuple[int, int]:
+    return (int(rect[2]), int(rect[3]))
+
+
+def until(check, what: str, deadline: float, step: float = 0.1):
+    """`check` until it answers something truthy, or fail naming `what`."""
+    began = time.monotonic()
+    while True:
+        found = check()
+        if found:
+            return found
+        if time.monotonic() - began >= deadline:
+            raise Failed(f"waited for {what}")
+        time.sleep(step)
+
+
+def run_situation(session: Session, plan: Plan, situation: Situation, size: str,
+                  app_dir: Path, viewport: tuple[int, int]) -> dict:
+    """Open the app in `session`, reach the situation and take its pictures."""
+    began = time.monotonic()
+    status, log = 0, ""
+    shots: list[dict] = []
+    try:
+        session.launch(plan.app_id)
+        # The window's process drew before its instance answers actions: a step that arrived
+        # earlier would reach a store that does not know the app's records yet.
+        session.answering(plan.app_id)
+        window = fit_window(session, plan, viewport)
+        focus_window(session, window)
+        drive(session, plan, situation)
+        shots = capture(session, plan, situation, size, app_dir, viewport)
+        focus_window(session, window_of(session, plan.app_id) or window)
+    except (Failed, OSError) as error:
+        status, log = "failed", str(error)
+        shots = []
+    seconds = round(time.monotonic() - began, 1)
+    return situation_outcome(app_dir, plan, situation, shots, status, log, seconds, size)
 
 
 def situation_outcome(
     app_dir: Path, plan: Plan, situation: Situation, shots: list, status, log: str, seconds: float,
+    size: str,
 ) -> dict:
     missing = [shot["path"] for shot in shots if not Path(shot["path"]).is_file()]
-    ok = status == 0 and not missing
+    ok = status == 0 and not missing and bool(shots)
     if not ok:
-        (app_dir / f"{situation.name}.log").write_text(log)
+        (app_dir / f"{situation.name}-{size}.log").write_text(
+            f"{plan.app}/{situation.name}: {log or 'no picture was taken'}\n")
     return {
         "app": plan.app,
         "situation": situation.name,
@@ -709,61 +740,146 @@ def situation_outcome(
             {"file": Path(s["path"]).name, "theme": s["theme"], "viewport": s["viewport"]}
             for s in shots if Path(s["path"]).is_file()
         ],
-        "log_tail": "" if ok else "\n".join(log.strip().splitlines()[-15:]),
+        "log_tail": "" if ok else log[-2000:],
     }
 
 
-def run_device(plan: Plan, situations: list, args, first: str) -> tuple[list, dict]:
-    """Start one device for `plan` and capture `situations` on it, as many at once as `--jobs`
-    allows: their outcomes, and how long starting the device took."""
-    with Session(args, plan) as session:
-        started = time.monotonic()
-        status, log = session.start()
-        phases = {**session.phases, "start": round(time.monotonic() - started, 1)}
-        if status != 0:
-            app_dir = args.out / plan.app
-            app_dir.mkdir(parents=True, exist_ok=True)
-            return [
-                situation_outcome(
-                    app_dir, plan, situation, captures(app_dir, situation, plan.sizes), status, log, 0.0,
-                )
-                for situation in situations
-            ], phases
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-            futures = [
-                pool.submit(run_situation, session, situation, situation.name == first)
-                for situation in situations
-            ]
-            return [future.result() for future in futures], phases
+def prepare_states(states: dict[str, Path], plans: list[Plan], work: Path) -> dict[str, Path]:
+    """Prepare a session state for every viewport, and install every app and its package in each:
+    the runtime is baked once and the packages are built once, and every state shares the work
+    that does not belong to one session's home, identity and workspace."""
+    native = " ".join(plan.app for plan in plans if plan.kind != "tilolang")
+    for size, state in states.items():
+        print(f"==> preparing the {size} state", file=sys.stderr)
+        state.mkdir(parents=True, exist_ok=True)
+        real_apps.prepare(state, apps=native)
+        # Where the session writes the frames it takes: the session account's, as its state is.
+        (state / "shots").mkdir(parents=True, exist_ok=True)
+        for plan in plans:
+            seed_home(plan, state / "home", os.environ)
+    base = next(iter(states.values()))
+    tapps = []
+    for plan in plans:
+        if plan.kind != "tilolang":
+            continue
+        built = work / "build" / plan.app
+        built.mkdir(parents=True, exist_ok=True)
+        tapps.append(build_tapp(plan, base, built))
+    for state in states.values():
+        install_tapps(state, tapps)
+    return {
+        size: (state, {plan.app: seed_journal(plan, state) for plan in plans})
+        for size, state in states.items()
+    }
+
+def install_tapps(state: Path, tapps: list[Path]) -> None:
+    """Install the signed packages into `state`'s own store, once, so every session of it opens
+    them without installing anything: the session script's own install path."""
+    argv = [str(real_apps.SESSION), "--no-build", "--prepare-only", "--headless",
+            "--apps", "", "--state", str(state)]
+    for tapp in tapps:
+        argv += ["--install-tapp", str(tapp)]
+    real_apps.run(argv, cwd=REPO)
 
 
-def pin_bundles(args) -> None:
-    """Keep the runtimes this build mounts for the whole run: a collection runs after every
-    install, and the engine bundle no package installs yet would be collected by one app's
-    device before the app that needs it opens."""
-    root = args.bin_dir.parent / "runtime"
-    if not root.is_dir():
-        return
-    env = {**os.environ, "TILO_RUNTIME_BUNDLE_DIR": str(root)}
-    with tempfile.TemporaryDirectory(prefix="t-pin-") as store:
-        for bundle in sorted(path for path in root.iterdir() if (path / "bundle.toml").is_file()):
-            pinned = subprocess.run(
-                [str(args.bin_dir / "tilo-install"), "--offline-store", store,
-                 "runtime", "pin", bundle.name],
-                env=env, capture_output=True, text=True)
-            if pinned.returncode != 0:
-                print(f"     {bundle.name}: not pinned ({pinned.stderr.strip()})", flush=True)
+def run_plan(plan: Plan, state: Path, journals: dict, out: Path, logs: Path, size: str,
+             viewport: tuple[int, int]) -> list[dict]:
+    """Every situation of `plan` at `size`, one session each: a session of its own means no
+    picture shows another situation's data, and a scenario fills the session the situation
+    names."""
+    app_dir = out / plan.app
+    app_dir.mkdir(parents=True, exist_ok=True)
+    outcomes = []
+    for situation in plan.situations:
+        session = Session(state)
+        env = session_env(plan, situation.scenario, viewport, journals[plan.app])
+        try:
+            session.start(apps="", fresh=True, out=logs / plan.app,
+                          tag=f"{plan.app}-{situation.name}-{size}", env=env)
+            outcome = run_situation(session, plan, situation, size, app_dir, viewport)
+            try:
+                written(app_dir, session, plan)
+            except (Failed, OSError):
+                pass
+        except (Failed, OSError) as error:
+            said = str(error)
+            for extra in (session.launcher_log, session.state / "logs" / "session.log"):
+                if extra is not None and extra.is_file():
+                    kept = app_dir / f"{situation.name}-{size}-{extra.stem}.log"
+                    shutil.copyfile(extra, kept)
+                    said += "\n" + "\n".join(kept.read_text(errors="replace").strip().splitlines()[-40:])
+            outcome = situation_outcome(app_dir, plan, situation, [], "failed", said, 0.0, size)
+        finally:
+            session.stop()
+        print(f"{'ok  ' if outcome['ok'] else 'FAIL'} {plan.app}/{situation.name} ({size}) "
+              f"({outcome['seconds']}s)", flush=True)
+        outcomes.append(outcome)
+    return outcomes
+
+
+_WRITTEN: set[str] = set()
+_WRITTEN_LOCK = threading.Lock()
+
+
+def written(app_dir: Path, session: Session, plan: Plan) -> None:
+    """What a plan's directory keeps beside the pictures, once: the actions the app offers, and
+    the window the first situation laid out with what each control says to assistive
+    technology."""
+    with _WRITTEN_LOCK:
+        if plan.app in _WRITTEN:
+            return
+        _WRITTEN.add(plan.app)
+    (app_dir / "resources.json").write_text(
+        json.dumps({"resources": session.actions(app=plan.app_id)}, indent=2) + "\n")
+    (app_dir / "inspect.json").write_text(
+        json.dumps({"windows": session.windows(plan.app_id), "targets": session.targets()},
+                   indent=2) + "\n")
+
+
+def write_reports(out: Path, plan: Plan, app_dir: Path, outcomes: list[dict]) -> None:
+    """What a plan's directory keeps beside the pictures: its situations and their pictures."""
+    manifest = {
+        "app": plan.app,
+        "id": plan.app_id,
+        "situations": [
+            {
+                "name": situation.name,
+                "title": situation.title,
+                "shots": [
+                    {"file": shot["file"], "theme": shot["theme"],
+                     "viewport": shot["viewport"]}
+                    for outcome in outcomes
+                    if outcome["situation"] == situation.name
+                    for shot in outcome["shots"]
+                ],
+            }
+            for situation in plan.situations
+        ],
+    }
+    (app_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def run_size(size: str, viewport: tuple[int, int], plans: list[Plan], state: Path,
+             journals: dict, out: Path, logs: Path) -> list[dict]:
+    """Every plan's situations at `size`, one session at a time on the state prepared for it."""
+    outcomes = []
+    for plan in plans:
+        if size not in [name for name, _ in viewports(plan)]:
+            continue
+        outcomes.extend(run_plan(plan, state, journals, out, logs, size, viewport))
+    return outcomes
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--bin-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--apps", default="", help="space-separated app directory names (default: all)")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     args = parser.parse_args()
-    args.bin_dir = args.bin_dir.resolve()
     args.out = args.out.resolve()
+    # Each viewport's sessions get a private runtime directory derived from their state, so two
+    # run beside each other without meeting; a seat's own login directory is one session's.
+    os.environ.pop("TILO_SESSION_RUNTIME", None)
 
     entries = catalog()
     # A plan is found by the app's own name in the collection. One left under a name no app has
@@ -783,72 +899,71 @@ def main() -> int:
         if unknown:
             parser.error(f"not in the default collection: {' '.join(sorted(unknown))}")
         entries = [e for e in entries if e["name"] in wanted]
-    services = sorted(e["name"] for e in entries if not has_window(e))
-    entries = [e for e in entries if has_window(e)]
+    services = sorted(entry["name"] for entry in entries if not has_window(entry))
+    entries = [entry for entry in entries if has_window(entry)]
     plans = [load_plan(entry) for entry in entries]
     for plan in plans:
         shutil.rmtree(args.out / plan.app, ignore_errors=True)
     args.out.mkdir(parents=True, exist_ok=True)
-    pin_bundles(args)
+    # Sessions, packages and logs live outside the pictures' directory: the check keeps what is
+    # under `--out`, and a runtime bundle is not evidence.
+    work = Path(tempfile.mkdtemp(prefix="tilo-screenshots-", dir="/var/tmp"))
+    work.chmod(0o755)
+    try:
+        return photograph(args, entries, plans, services, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def photograph(args, entries, plans, services, work: Path) -> int:
+    """Prepare the sessions and take every plan's pictures, writing them under `--out`."""
+    # Each viewport is a session of its own: the session's display is the size the picture is
+    # taken at, so a window is laid out as a person at that size sees it.
+    sizes: dict[str, tuple[int, int]] = {}
+    for plan in plans:
+        sizes.update(viewports(plan))
+    states = {size: work / "state" / size for size in sizes}
 
     started = time.monotonic()
-    # One device per app for every situation that can share it, and one each for the rest.
-    devices = []
-    for plan in plans:
-        first = plan.situations[0].name
-        shared = [s for s in plan.situations if shares_a_session(s)]
-        if shared:
-            devices.append((plan, shared, first))
-        devices.extend((plan, [s], first) for s in plan.situations if not shares_a_session(s))
-    outcomes = []
-    starts = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = [pool.submit(run_device, plan, situations, args, first) for plan, situations, first in devices]
+    try:
+        prepared = prepare_states(states, plans, work)
+    except Failed as error:
+        print(f"FAIL: {error}", flush=True)
+        return 1
+    logs = args.out / "logs"
+    outcomes: list[dict] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(args.jobs, len(states))) as pool:
+        futures = [
+            pool.submit(run_size, size, viewport, plans, prepared[size][0],
+                        prepared[size][1], args.out, logs)
+            for size, viewport in sizes.items()
+        ]
         for future in concurrent.futures.as_completed(futures):
-            done, phases = future.result()
-            names = " ".join(o["situation"] for o in done)
-            starts.append({"app": done[0]["app"], "situations": names, **phases})
-            print(f"     {done[0]['app']}: device started in {phases['start']}s {phases} for {names}", flush=True)
-            for outcome in done:
-                mark = "ok  " if outcome["ok"] else "FAIL"
-                print(f"{mark} {outcome['app']}/{outcome['situation']} ({outcome['seconds']}s)", flush=True)
-                outcomes.append(outcome)
-
+            outcomes.extend(future.result())
     for plan in plans:
-        mine = {o["situation"]: o for o in outcomes if o["app"] == plan.app}
-        manifest = {
-            "app": plan.app,
-            "id": plan.app_id,
-            "situations": [
-                {"name": s.name, "title": s.title, "shots": mine[s.name]["shots"]}
-                for s in plan.situations
-            ],
-        }
-        (args.out / plan.app / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    failures = [o for o in outcomes if not o["ok"]]
+        write_reports(args.out, plan, args.out / plan.app,
+                      [outcome for outcome in outcomes if outcome["app"] == plan.app])
     summary = {
         "apps": len(plans),
         "services_without_a_window": services,
         "situations": len(outcomes),
-        "shots": sum(len(o["shots"]) for o in outcomes),
+        "shots": sum(len(outcome["shots"]) for outcome in outcomes),
         "seconds": round(time.monotonic() - started, 1),
-        "devices": sorted(starts, key=lambda d: (d["app"], d["situations"])),
-        "failures": sorted(failures, key=lambda o: (o["app"], o["situation"])),
+        "failures": sorted(
+            (outcome for outcome in outcomes if not outcome["ok"]),
+            key=lambda outcome: (outcome["app"], outcome["situation"]),
+        ),
     }
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     for outcome in summary["failures"]:
         print(f"FAIL {outcome['app']}/{outcome['situation']}: {outcome['title']}", flush=True)
-        if outcome["status"] != 0:
-            print(f"  exit status {outcome['status']}", flush=True)
-        if outcome["missing"]:
-            print(f"  missing pictures: {', '.join(outcome['missing'])}", flush=True)
         for line in outcome["log_tail"].splitlines():
             print(f"  | {line}", flush=True)
     print(
         f"{summary['shots']} screenshots of {summary['apps']} apps in {summary['seconds']}s; "
-        f"{len(failures)} situation(s) failed (see {args.out / 'summary.json'})"
+        f"{len(summary['failures'])} situation(s) failed (see {args.out / 'summary.json'})"
     )
-    return 1 if failures else 0
+    return 1 if summary["failures"] else 0
 
 
 if __name__ == "__main__":

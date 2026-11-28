@@ -108,14 +108,7 @@ fn spawn(
     (shows, open): (super::Shows, Option<&str>),
     runs: &super::Runs,
 ) -> Result<Launch, String> {
-    let (mut command, launcher, grants) = command(
-        apps,
-        app,
-        workspace,
-        sockets,
-        original,
-        runs.writes.as_ref(),
-    )?;
+    let (mut command, launcher, grants) = command(apps, app, workspace, sockets, original)?;
     // What this device's timing diagnostics ask of the app: each flag in the launch's
     // environment, and removed where it is measured with none, so the daemon's own never
     // reaches it. The app host is handed the command's environment, so one place covers both
@@ -126,13 +119,12 @@ fn spawn(
             None => command.env_remove(name),
         };
     }
-    // A held connection runs with no person's session to start it, and a capture runs the app's
-    // code with no window: where this daemon runs as the device's own account, the app host
-    // starts both, as an account of its own: never this one.
+    // A held connection runs with no person's session to start it, so where this daemon runs as
+    // the device's own account the app host starts it, as an account of its own: never this one.
     let host = apps
         .app_host
         .as_deref()
-        .filter(|_| matches!(shows, super::Shows::Connection | super::Shows::Capture));
+        .filter(|_| matches!(shows, super::Shows::Connection));
     if host.is_none()
         && let Some(grants) = &grants
     {
@@ -174,91 +166,44 @@ fn spawn(
     } else if shows == super::Shows::Connection {
         // No display and no idle end: it keeps the app's connection until the device stops it.
         command.env(ui::process::NO_WINDOW_ENV, "1");
-    } else if shows == super::Shows::Capture {
-        // A capture draws into its own pictures: it is handed no display and opens no window.
     } else {
         command.arg("--wayland-socket").arg(wayland_socket()?);
     }
     if origin_reader.is_some() {
         command.arg("--tilolang-origin-reader");
     }
-    let joined = joined_links(&mut command, workspace, runs)?;
     // A launch the app host starts reaches none of this daemon's sockets: the daemon hands it
-    // each connection, and the launch names them to take them. A capture's own collaboration
-    // connection is its joined instance's, never the app's.
+    // each connection, and the launch names them to take them.
     let handing = host
         .map(|_| Handing::for_launch(app, workspace, sockets, shows == super::Shows::Connection));
     for name in handing.iter().flat_map(Handing::names) {
         command.arg("--handed-service").arg(name);
-    }
-    // A capture writes into directories of the caller's, which a launch started as another
-    // account cannot reach by path: the daemon opens each, and the launch names them in the
-    // order their descriptors come with its release.
-    let captures = match (host, runs.writes.as_ref()) {
-        (Some(_), Some(writes)) => {
-            let mut opened = Vec::with_capacity(writes.dirs.len());
-            for dir in &writes.dirs {
-                command.arg("--capture-write").arg(dir);
-                opened.push(
-                    std::fs::File::open(dir)
-                        .map_err(|error| {
-                            format!("the capture's directory {}: {error}", dir.display())
-                        })?
-                        .into(),
-                );
-            }
-            opened
-        }
-        _ => Vec::new(),
-    };
-    // A capture names what it captures, exactly as a person's own run of the app does; the `--`
-    // tail is the app's own and comes after every flag the launcher reads.
-    if !runs.args.is_empty() {
-        command.arg("--").args(&runs.args);
     }
     start(
         host,
         app,
         (command, &launcher, grants.as_deref()),
         handing,
-        Released {
-            captures,
-            origin: origin_reader,
-            joined,
-        },
+        origin_reader,
         None,
     )
 }
 
-/// What a launch is released with beyond the connections the daemon made as its services, in the
-/// order the launcher takes them: a capture's writable directories, the connection to the app's
-/// origin connector, and a capture's joined instance's connections.
-struct Released {
-    captures: Vec<std::os::fd::OwnedFd>,
-    origin: Option<std::os::fd::OwnedFd>,
-    joined: Vec<std::os::fd::OwnedFd>,
-}
-
 /// Start `command`, the launcher's command for `app`, held at its launch hold until the launch is
 /// recorded: by the app host at `host`, released with what `handing` makes for it, or as this
-/// daemon's own child, where it runs as its person. `released` goes with its release; `heard`
-/// hears what it says on its error output, which then goes nowhere else.
+/// daemon's own child, where it runs as its person. `origin_reader` goes with its release;
+/// `heard` hears what it says on its error output, which then goes nowhere else.
 fn start(
     host: Option<&Path>,
     app: &InstalledApp,
     (mut command, launcher, grants): (Command, &Path, Option<&Path>),
     handing: Option<Handing>,
-    released: Released,
+    origin_reader: Option<std::os::fd::OwnedFd>,
     heard: Option<std::io::PipeWriter>,
 ) -> Result<Launch, String> {
     if let (Some(host), Some(handing)) = (host, handing) {
-        return hosted(host, app, (&command, grants), handing, released, heard);
+        return hosted(host, app, (&command, grants), handing, origin_reader, heard);
     }
-    let Released {
-        captures,
-        origin: origin_reader,
-        joined,
-    } = released;
     // The launcher waits here until the caller has recorded its pid, so it
     // can never connect before the broker could attest it.
     let registration = launcher::launch_hold::install(&mut command)
@@ -275,8 +220,6 @@ fn start(
         child: super::Running::Here(child),
         registration: Some(registration),
         origin_reader,
-        captures,
-        joined,
         _link: None,
         window_link: None,
     })
@@ -372,8 +315,6 @@ pub(super) fn window(
         child: super::Running::Here(child),
         registration: Some(registration),
         origin_reader: None,
-        captures: Vec::new(),
-        joined: Vec::new(),
         _link: Some(ours),
         window_link: Some(theirs),
     })
@@ -586,7 +527,7 @@ fn hosted(
     app: &InstalledApp,
     (command, grants): (&Command, Option<&Path>),
     handing: Handing,
-    released: Released,
+    origin_reader: Option<std::os::fd::OwnedFd>,
     heard: Option<std::io::PipeWriter>,
 ) -> Result<Launch, String> {
     use std::os::unix::ffi::OsStrExt as _;
@@ -631,35 +572,10 @@ fn hosted(
             handing,
         },
         registration: None,
-        origin_reader: released.origin,
-        captures: released.captures,
-        joined: released.joined,
+        origin_reader,
         _link: None,
         window_link: None,
     })
-}
-
-/// A capture's instance joins its workspace over the connections made for it: the launch names the
-/// instance and its person, and the connections are released after the origin connection.
-fn joined_links(
-    command: &mut std::process::Command,
-    workspace: &str,
-    runs: &super::Runs,
-) -> Result<Vec<std::os::fd::OwnedFd>, String> {
-    let Some(joined) = &runs.joined else {
-        return Ok(Vec::new());
-    };
-    command
-        .arg("--tilolang-joined")
-        .arg(format!("{} {workspace} {}", joined.instance, joined.person));
-    [&joined.collaboration, &joined.identity, &joined.content]
-        .into_iter()
-        .map(|connection| {
-            connection
-                .try_clone()
-                .map_err(|error| format!("the joined instance's connection: {error}"))
-        })
-        .collect()
 }
 
 /// Start `app`'s connector for `origin` in `workspace`: the app's own launch with no window
@@ -675,7 +591,7 @@ pub(super) fn connector(
     original: &super::original::OriginalLaunch,
     (origin, socket): (&str, std::os::fd::BorrowedFd<'_>),
 ) -> Result<(Launch, std::io::PipeReader), String> {
-    let (mut command, launcher, grants) = command(apps, app, workspace, sockets, original, None)?;
+    let (mut command, launcher, grants) = command(apps, app, workspace, sockets, original)?;
     let host = apps.app_host.as_deref();
     if host.is_none()
         && let Some(grants) = &grants
@@ -700,11 +616,7 @@ pub(super) fn connector(
         app,
         (command, &launcher, grants.as_deref()),
         handing,
-        Released {
-            captures: Vec::new(),
-            origin: Some(socket),
-            joined: Vec::new(),
-        },
+        Some(socket),
         Some(said),
     )?;
     Ok((launch, heard))
@@ -719,7 +631,6 @@ fn command(
     workspace: &str,
     sockets: &Sockets,
     original: &super::original::OriginalLaunch,
-    writes: Option<&super::capture::Writes>,
 ) -> Result<(Command, PathBuf, Option<PathBuf>), String> {
     let launcher = resolve_launcher(&apps.launcher_candidates)?;
     let runtime_dir = service_directory(sockets)
@@ -738,15 +649,11 @@ fn command(
         .arg("--expected-package-hash")
         .arg(&original.package_hash);
     // The person's grants for this app, in the file the launcher reads them
-    // from: the same one a desktop session writes. A capture's directories are its launch's
-    // alone, so its file is written apart, where no other launch of the app reads it.
+    // from: the same one a desktop session writes.
     let capabilities = launcher::capabilities::write_capability_file(
-        &writes.map_or_else(
-            || apps.root.join("tilo/capabilities"),
-            |writes| writes.grants_dir.clone(),
-        ),
+        &apps.root.join("tilo/capabilities"),
         app.app_id.as_str(),
-        &apps.launch_app_grants(app, workspace, writes),
+        &apps.app_grants(app, workspace),
     )
     .map_err(|error| format!("refusing to launch {}: its grants: {error}", app.app_id))?;
     command

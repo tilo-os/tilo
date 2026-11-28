@@ -8,5 +8,5 @@ title = "Before a server is connected"
 name = "bridge-server"
 title = "Bridging a server: the bot token"
 steps = [
-  { perform = { target = "discord-bridge-server", action = "activate" } },
+  { press = { identity = "discord-bridge-server" } },
 ]

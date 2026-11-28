@@ -142,7 +142,7 @@ invoke = { resource = "{{wen.resources.0}}", action = "favorite", args = { on = 
 
 [[situation.steps]]
 # A place in the sidebar is a row of its list, which it publishes as `key:item:<place>`.
-perform = { target = "key:item:is:favorites", action = "activate" }
+press = "Favorites"
 
 [[situation]]
 name = "new-contact"

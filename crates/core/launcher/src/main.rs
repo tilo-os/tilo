@@ -149,11 +149,6 @@ enum Cmd {
         /// process as the `tilolang-origin-reader` service (`LaunchOptions::tilolang_origin_reader`).
         #[arg(long, conflicts_with_all = ["service", "tilolang_connector"])]
         tilolang_origin_reader: bool,
-        /// The instance a capture's process joins its workspace as, and the person at it
-        /// (`<instance> <workspace> <person>`): the device's daemon made its collaboration and identity
-        /// connections, handed to this process with the release (`LaunchOptions::tilolang_joined`).
-        #[arg(long, conflicts_with_all = ["service", "tilolang_connector"])]
-        tilolang_joined: Option<String>,
         /// A service whose connection the device's daemon made for this launch and hands it with
         /// the release, in the order named (`LaunchOptions::handed_services`): the launch connects
         /// none of these by path.
@@ -829,7 +824,6 @@ fn run_cli_args(command: Cmd) -> Option<RunCliArgs> {
         service,
         tilolang_connector,
         tilolang_origin_reader,
-        tilolang_joined,
         handed_services,
         capture_writes,
         apps_data_dir,
@@ -862,7 +856,6 @@ fn run_cli_args(command: Cmd) -> Option<RunCliArgs> {
         service,
         tilolang_connector,
         tilolang_origin_reader,
-        tilolang_joined,
         handed_services,
         capture_writes,
         apps_data_dir,
@@ -1077,7 +1070,6 @@ struct RunCliArgs {
     service: bool,
     tilolang_connector: Option<String>,
     tilolang_origin_reader: bool,
-    tilolang_joined: Option<String>,
     handed_services: Vec<String>,
     capture_writes: Vec<PathBuf>,
     apps_data_dir: Option<PathBuf>,
@@ -1144,7 +1136,6 @@ fn run_gui_command(args: RunCliArgs) -> ExitCode {
         open_as_visitor: args.open_as_visitor,
         tilolang_connector: args.tilolang_connector,
         tilolang_origin_reader: args.tilolang_origin_reader,
-        tilolang_joined: args.tilolang_joined,
         handed_services: args.handed_services,
         capture_writes: args.capture_writes,
         apps_store: args.apps_data_dir.map(|user| launcher::run::AppsStore {
@@ -1623,7 +1614,6 @@ fn run_installed(
         open_as_visitor: false,
         tilolang_connector: None,
         tilolang_origin_reader: false,
-        tilolang_joined: None,
         handed_services: Vec::new(),
         capture_writes: Vec::new(),
         apps_store: None,

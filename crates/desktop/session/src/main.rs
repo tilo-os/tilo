@@ -620,10 +620,12 @@ fn admin_control(ours: &[String], backend: Backend) -> Option<std::path::PathBuf
     tilo_session::test_control::admin_path(owned, backend == Backend::Headless, named)
 }
 
-/// Whether the session publishes the seeded tilolang apps.
+/// Whether the session publishes the seeded tilolang apps: asked by `--seed-apps`, or by the
+/// environment naming the apps a check photographs (`TILO_SEED_APPS`).
 #[cfg(target_os = "linux")]
 fn seed_apps(ours: &[String]) -> bool {
-    let asked = ours.iter().any(|arg| arg == "--seed-apps");
+    let asked = ours.iter().any(|arg| arg == "--seed-apps")
+        || std::env::var_os(tilo_session::seeded_apps::SEED_APPS_ENV).is_some();
     let seed = asked && tilo_session::seeded_apps::SEEDED_BY_THIS_BUILD;
     if asked && !seed {
         eprintln!("tilo-session: --seed-apps is honoured by development builds only");

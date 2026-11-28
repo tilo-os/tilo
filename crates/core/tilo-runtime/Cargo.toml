@@ -266,7 +266,7 @@ linux-vm = { path = "../../vm/linux-vm", optional = true, default-features = fal
 launcher = { path = "../launcher" }
 # The device's package cache: its published actions are this library's changes.
 package-actions = { path = "../package-actions" }
-# What a capture's `--headless-drive` spec writes, which its launch is granted.
+# The headless-drive spec the app-side driver reads, whose types this crate names.
 tilo-headless-schema = { version = "0.1.0", path = "../../platform/headless-schema" }
 # The repositories a version the workspaces run is fetched from.
 app-cli = { path = "../../os/app-cli" }

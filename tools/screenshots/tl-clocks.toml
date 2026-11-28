@@ -21,7 +21,7 @@ invoke = { resource = "tl:so.tilo.clocks:root-ppcjxruc", action = "add_world_clo
 invoke = { resource = "tl:so.tilo.clocks:root-ppcjxruc", action = "add_world_clock", args = { city = "Sydney", zone = "Australia/Sydney" } }
 
 [[situation.steps]]
-perform = { target = "key:item:world", action = "activate" }
+press = "World"
 
 [[situation]]
 name = "alarms"
@@ -40,7 +40,7 @@ invoke = { resource = "tl:so.tilo.clocks:root-ppcjxruc", action = "add_alarm", a
 invoke = { resource = "tl:so.tilo.clocks:root-ppcjxruc", action = "add_alarm", args = { label = "Pick up the dry cleaning", hour = 17, minute = 15 } }
 
 [[situation.steps]]
-perform = { target = "key:item:alarms", action = "activate" }
+press = "Alarms"
 
 [[situation]]
 name = "timers"
@@ -56,7 +56,7 @@ invoke = { resource = "tl:so.tilo.clocks:root-ppcjxruc", action = "add_timer", a
 invoke = { resource = "tl:so.tilo.clocks:root-ppcjxruc", action = "add_timer", args = { label = "Tea", seconds = 240 } }
 
 [[situation.steps]]
-perform = { target = "key:item:timers", action = "activate" }
+press = "Timers"
 
 [[situation]]
 name = "stopwatch"
@@ -75,4 +75,4 @@ invoke = { resource = "tl:so.tilo.clocks:root-ppcjxruc", action = "lap" }
 invoke = { resource = "tl:so.tilo.clocks:root-ppcjxruc", action = "pause_stopwatch" }
 
 [[situation.steps]]
-perform = { target = "key:item:stopwatch", action = "activate" }
+press = "Stopwatch"

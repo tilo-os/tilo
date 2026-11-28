@@ -1,5 +1,7 @@
 //! The tilolang apps a development session starts with (`tilo-session --seed-apps`, honoured by
-//! development builds only): notes, tasks, chat, mail and the video app.
+//! development builds only): notes, tasks, chat, mail and the video app. A check that photographs
+//! one app's scenarios names its own set instead, with `TILO_SEED_APPS` and `TILO_SEED_SCENARIO`:
+//! the app is filled from the scenario the situation names.
 //!
 //! Each is an **installed package**, as it is on a person's device: the app's `.tapp` is
 //! installed into the session's own package store (`tilolang run` builds and installs them), the
@@ -44,39 +46,78 @@ pub const APPS: [&str; 5] = [
     "so.tilo.tube",
 ];
 
-/// The records of the installed apps [`APPS`] names, each in a record of its own as its windows
-/// keep it: the app's root made and filled by its first scenario, each step as its authorship
-/// names it, published for them. Before them, the session's own document, which keeps the records of the packages the
-/// session runs itself (the shell, [`tilo_service::Service::share`]).
+/// The variable naming the apps a session seeds instead of [`APPS`], as space-separated
+/// application ids: a check that photographs an app's scenarios opens a session with the one app
+/// it shows.
+pub const SEED_APPS_ENV: &str = "TILO_SEED_APPS";
+/// The variable naming the scenario [`SEED_APPS_ENV`]'s apps are filled from: an app's first
+/// scenario when unset.
+pub const SEED_SCENARIO_ENV: &str = "TILO_SEED_SCENARIO";
+
+/// The apps [`SEED_APPS_ENV`] names, or [`APPS`] when it names none.
+#[must_use]
+pub fn named_apps() -> Vec<String> {
+    std::env::var(SEED_APPS_ENV)
+        .ok()
+        .map(|named| {
+            named
+                .split([',', ' '])
+                .map(str::trim)
+                .filter(|app| !app.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|apps| !apps.is_empty())
+        .unwrap_or_else(|| APPS.iter().map(|app| (*app).to_owned()).collect())
+}
+
+/// The scenario [`SEED_SCENARIO_ENV`] names, if any.
+#[must_use]
+pub fn named_scenario() -> Option<String> {
+    std::env::var(SEED_SCENARIO_ENV)
+        .ok()
+        .map(|scenario| scenario.trim().to_owned())
+        .filter(|scenario| !scenario.is_empty())
+}
+
+/// The records of the installed apps `apps` names, each in a record of its own as its windows
+/// keep it: the app's root made and filled by `scenario` when named, else by its first scenario,
+/// each step as its authorship names it, published for them. Before them, the session's own
+/// document, which keeps the records of the packages the session runs itself (the shell,
+/// [`tilo_service::Service::share`]).
 ///
 /// # Errors
-/// An app of [`APPS`] is not installed as a tilolang package, its payload does not read, or its
-/// scenario does not run.
+/// An app is not installed as a tilolang package, its payload does not read, or the scenario
+/// does not run.
 pub fn seeded(
     person: &str,
     device: Option<&str>,
     catalog: &package_store::Catalog,
+    apps: &[String],
+    scenario: Option<&str>,
 ) -> Result<Vec<ResourceService>, String> {
     // The sample answers of the services the apps' origins stand for, which each seed takes in
     // before its scenario.
     tilolang_mail::sample::register();
     tilolang_youtube::sample::register();
-    let installed = installed_apps(catalog)?;
+    let installed = installed_apps(catalog, apps)?;
     let mut services = vec![session_document(person, device)?];
     for app in &installed {
-        services.push(told(seeded_app(person, app)?, device));
+        services.push(told(seeded_app(person, app, scenario)?, device));
     }
     Ok(services)
 }
 
 /// [`seeded`] over the app store the environment names (`$TILO_APPS_DATA_DIR`, else the
-/// person's `$XDG_DATA_HOME/tilo-apps`).
+/// person's `$XDG_DATA_HOME/tilo-apps`), for the apps and scenario the environment names.
 ///
 /// # Errors
 /// The store cannot be located, or [`seeded`] fails.
 pub fn seeded_from_env(person: &str, device: Option<&str>) -> Result<Vec<ResourceService>, String> {
     let catalog = package_store::Catalog::from_env().map_err(|error| error.to_string())?;
-    seeded(person, device, &catalog)
+    let apps = named_apps();
+    let scenario = named_scenario();
+    seeded(person, device, &catalog, &apps, scenario.as_deref())
 }
 
 /// The session's own document, which keeps the records of the packages the session runs itself
@@ -100,9 +141,13 @@ pub fn session_document(person: &str, device: Option<&str>) -> Result<ResourceSe
     Ok(told(service, device))
 }
 
-/// The record of the installed app `app`: its root made and filled by its first scenario as
-/// steps its authorship names, in a record of its own.
-fn seeded_app(person: &str, app: &InstalledApp) -> Result<ResourceService, String> {
+/// The record of the installed app `app`: its root made and filled by `scenario` when named,
+/// else by its first scenario, as steps its authorship names, in a record of its own.
+fn seeded_app(
+    person: &str,
+    app: &InstalledApp,
+    scenario: Option<&str>,
+) -> Result<ResourceService, String> {
     let host = Host::open(
         tilolang_tilo::resources::ResourceStore::in_memory(),
         tilo_actions::Actor::from(tilo_actions::MemberId::person(person)),
@@ -144,11 +189,22 @@ fn seeded_app(person: &str, app: &InstalledApp) -> Result<ResourceService, Strin
         .load_bundle(&bundle)
         .map_err(|error| format!("{}: {error}", app.app_id))?;
     let name = package.meta.app.clone();
-    let scenario = package
-        .meta
-        .scenarios
-        .first()
-        .map(|scenario| (scenario.name.clone(), scenario.action.clone()));
+    let scenario = match scenario {
+        Some(named) => Some(
+            package
+                .meta
+                .scenarios
+                .iter()
+                .find(|scenario| scenario.name == named)
+                .map(|scenario| (scenario.name.clone(), scenario.action.clone()))
+                .ok_or_else(|| format!("{name} has no scenario {named:?}"))?,
+        ),
+        None => package
+            .meta
+            .scenarios
+            .first()
+            .map(|scenario| (scenario.name.clone(), scenario.action.clone())),
+    };
     let seed = {
         let (name, person) = (name.clone(), person.to_owned());
         move |host: &Host| -> Result<(), String> {
@@ -229,20 +285,23 @@ fn told(mut service: ResourceService, device: Option<&str>) -> ResourceService {
     service
 }
 
-/// The installed packages [`APPS`] names, each an app of the language: a payload that carries
+/// The installed packages `apps` names, each an app of the language: a payload that carries
 /// the compiled module (a Rust app's payload does not).
 ///
 /// # Errors
-/// One of [`APPS`] is not installed, or is installed as a package of another kind.
-fn installed_apps(catalog: &package_store::Catalog) -> Result<Vec<InstalledApp>, String> {
+/// One of `apps` is not installed, or is installed as a package of another kind.
+fn installed_apps(
+    catalog: &package_store::Catalog,
+    apps: &[String],
+) -> Result<Vec<InstalledApp>, String> {
     let installed = app_catalogue::apps::read(catalog).map_err(|error| error.to_string())?;
-    let mut apps = Vec::new();
-    for app in APPS {
-        let found = installed
+    let mut found = Vec::new();
+    for app in apps {
+        let one = installed
             .iter()
-            .find(|installed| installed.app_id == app)
+            .find(|installed| installed.app_id == app.as_str())
             .ok_or_else(|| format!("{app} is not installed in this session's app store"))?;
-        if !found
+        if !one
             .payload_root
             .join(tilolang_tilo::bundle::WASM_FILE)
             .is_file()
@@ -251,7 +310,7 @@ fn installed_apps(catalog: &package_store::Catalog) -> Result<Vec<InstalledApp>,
                 "{app} is installed as a package that is not a tilolang app"
             ));
         }
-        apps.push(found.clone());
+        found.push(one.clone());
     }
-    Ok(apps)
+    Ok(found)
 }

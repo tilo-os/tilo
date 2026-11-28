@@ -35,8 +35,6 @@ use tilo_app_host::{
 };
 use tilo_lock::MutexRecover as _;
 
-#[cfg(target_os = "linux")]
-pub(crate) mod capture;
 #[cfg(any(target_os = "macos", windows))]
 mod carried;
 // The same install, without the platform's folder: what a first start and its test drive, and
@@ -88,26 +86,13 @@ enum Shows {
     Nothing,
     /// No window, for the app's long-lived connection: it runs until the device stops it.
     Connection,
-    /// No window, for one of the app's captures: the process runs the app's own capture and
-    /// ends. No call is taken with it — no instance is offered — but its connection is attested
-    /// like any launch's, so the app reads this device's own readings while it runs.
-    Capture,
 }
 
-/// What a start is handed beyond the installed package: the app's own arguments (a capture names
-/// the scenario it captures), the connection to its origin's connector, which the device made
-/// and the process running the app's code here reaches, and the directories a capture writes
-/// into, granted for that launch alone.
+/// What a start is handed beyond the installed package: the connection to its origin's
+/// connector, which the device made and the process running the app's code here reaches.
 #[derive(Default)]
 struct Runs {
-    args: Vec<String>,
     origin: Option<runtime_portal::process_link::Descriptor>,
-    #[cfg(target_os = "linux")]
-    writes: Option<capture::Writes>,
-    /// The instance a capture's process joins its workspace as, over the connections this daemon
-    /// made for it ([`runtime_portal::joined_capture`]).
-    #[cfg(target_os = "linux")]
-    joined: Option<capture::Joined>,
     /// The tab the shell holds for the launch's window: the app's window takes it
     /// (`TILO_CONTINUITY_INSTANCE`), as the session's own launch of it does.
     #[cfg_attr(
@@ -464,7 +449,8 @@ impl Apps {
                 .contains(&(app.to_owned(), workspace.to_owned()))
     }
 
-    /// The person's device answers: what the capture this runtime brokers asks.
+    /// The person's answers about this device's camera and microphone: what an app asks its
+    /// launch with.
     pub(crate) const fn device_grants(&self) -> &tilo_peer_state::DeviceGrants {
         &self.device_grants
     }
@@ -635,22 +621,6 @@ impl Apps {
         workspace: &str,
     ) -> tilo_permissions::caps::LaunchGrants {
         self.launch_grants(workspace).for_app(app.app_id.as_str())
-    }
-
-    /// [`Self::app_grants`] for one launch, with the directories a capture writes into: those
-    /// reach this launch alone and are never the workspace's.
-    #[cfg(target_os = "linux")]
-    fn launch_app_grants(
-        &self,
-        app: &InstalledApp,
-        workspace: &str,
-        writes: Option<&capture::Writes>,
-    ) -> tilo_permissions::caps::LaunchGrants {
-        let mut grants = self.app_grants(app, workspace);
-        if let Some(writes) = writes {
-            grants.sandbox.extend(writes.grants(app.app_id.as_str()));
-        }
-        grants
     }
 
     /// The sandbox plan and outbound decision for launching `app`: what its
@@ -1166,130 +1136,6 @@ impl Apps {
         .map_err(|error| format!("could not watch {app_id}: {error}"))
     }
 
-    /// Run one of the app's captures, the way a window launch runs the app: the device starts the
-    /// package it has installed, with the connector it runs for the app's origin, the app's own
-    /// capture arguments and `writes`, the directories the capture writes into, writable for this
-    /// launch alone. When `joins`, a tilolang app's instance joins the workspace over connections
-    /// this daemon makes for it, attested as that instance, so what the capture calls goes through
-    /// the device's dispatch as a launched window's calls do. Waits for the process to end.
-    ///
-    /// # Errors
-    /// The app is not installed, has no window, its connector cannot be started, its instance's
-    /// connections cannot be made, the launcher refuses it, or the capture fails: what it said.
-    #[cfg(unix)]
-    pub(crate) fn capture(
-        &self,
-        app_id: &str,
-        workspace: &str,
-        args: &[String],
-        writes: &[PathBuf],
-        joins: bool,
-    ) -> Result<(), String> {
-        if args.is_empty() {
-            return Err("a capture names what it captures".to_owned());
-        }
-        #[cfg(not(target_os = "linux"))]
-        if !writes.is_empty() || joins {
-            return Err(
-                "a capture writes outside its app's sandbox, or joins its workspace, only on Linux"
-                    .to_owned(),
-            );
-        }
-        // The instance's connections, made here and attested as the instance they name before the
-        // capture's process holds them: whatever process draws the app's window, its instance
-        // joins the workspace over these.
-        #[cfg(target_os = "linux")]
-        let joined = if joins {
-            let (person, instance, collaboration, identity) =
-                self.instances.window_here(app_id, workspace)?;
-            tracing::info!(
-                app = app_id,
-                instance,
-                "a capture's instance joins its workspace over the connections made for it"
-            );
-            Some(capture::Joined {
-                instance,
-                person,
-                collaboration,
-                identity,
-                content: self.instances.capture_content(app_id, workspace)?,
-            })
-        } else {
-            None
-        };
-        // This launch's grants are written apart from every other launch's, so no other launch of
-        // the app reads them, and go with the capture.
-        #[cfg(target_os = "linux")]
-        let writes = (!writes.is_empty()).then(|| {
-            static CAPTURES: AtomicU64 = AtomicU64::new(0);
-            capture::Writes {
-                dirs: writes.to_vec(),
-                grants_dir: self.root.join("tilo/capabilities/captures").join(format!(
-                    "{}-{}",
-                    std::process::id(),
-                    CAPTURES.fetch_add(1, Ordering::Relaxed)
-                )),
-            }
-        });
-        #[cfg(target_os = "linux")]
-        let grants_dir = writes.as_ref().map(|writes| {
-            tracing::info!(
-                app = app_id,
-                writes = ?writes.dirs,
-                "a capture writes into these directories, granted for its launch alone"
-            );
-            writes.grants_dir.clone()
-        });
-        let origin = self.origin_connection(app_id, workspace)?;
-        let launch = self.start_showing(
-            app_id,
-            workspace,
-            Shows::Capture,
-            None,
-            &Runs {
-                args: args.to_vec(),
-                origin,
-                window: None,
-                #[cfg(target_os = "linux")]
-                writes,
-                #[cfg(target_os = "linux")]
-                joined,
-            },
-        );
-        #[cfg(target_os = "linux")]
-        let forget_grants = || {
-            if let Some(dir) = &grants_dir
-                && let Err(error) = std::fs::remove_dir_all(dir)
-            {
-                tracing::warn!(%error, dir = %dir.display(), "a capture's grants were not removed");
-            }
-        };
-        let launch = match launch {
-            Ok(launch) => launch,
-            Err(error) => {
-                #[cfg(target_os = "linux")]
-                forget_grants();
-                return Err(error);
-            }
-        };
-        let said = std::sync::Arc::clone(&launch.stderr);
-        let code = launch.wait();
-        #[cfg(target_os = "linux")]
-        forget_grants();
-        match code {
-            Some(status) if status.success() => Ok(()),
-            code => {
-                let said = said.lock_recover().clone();
-                let status =
-                    code.map_or_else(|| "no status".to_owned(), |status| status.to_string());
-                Err(format!(
-                    "{app_id}'s capture failed ({status}): {}",
-                    said.trim()
-                ))
-            }
-        }
-    }
-
     /// The installed package `app_id`, window or none.
     pub(crate) fn installed_app(&self, app_id: &str) -> Result<InstalledApp, String> {
         self.installed()
@@ -1331,10 +1177,6 @@ impl Apps {
         let launch = self
             .start_showing_ticketed(ticket, app_id, workspace, shows, open, runs)
             .inspect_err(|_| self.tickets.forget(ticket))?;
-        // A capture is no connection of the app's: its launch admits nothing once started.
-        if shows == Shows::Capture {
-            self.tickets.forget(ticket);
-        }
         Ok(launch)
     }
 
@@ -1397,16 +1239,16 @@ impl Apps {
         )?;
         #[cfg(windows)]
         let mut launch = {
-            // A window of a tilolang app takes neither the arguments a capture names nor the
-            // origin connection: only the Unix launchers read those of `runs`.
-            let _ = (&sockets, &runs.args, &runs.origin);
+            // A window takes neither the arguments nor the origin connection: only the Unix
+            // launchers read those of `runs`.
+            let _ = (&sockets, &runs.origin);
             windows::launch(self, &app, workspace, shows, open_uri.as_deref())?
         };
         #[cfg(target_os = "android")]
         let mut launch: Launch = {
             // No app sandbox starts here, and the launcher extras the Unix launchers read from
             // `runs` have none to read them.
-            let _ = (&app, &sockets, shows, open_uri, &runs.args, &runs.origin);
+            let _ = (&app, &sockets, shows, open_uri, &runs.origin);
             return Err("refusing to launch: no app sandbox on this platform".into());
         };
         // A capture's process is a launch like any other: it connects the services its launcher
@@ -2122,15 +1964,6 @@ pub struct Launch {
     /// the device made none for. A hosted window has none: its host reaches the connector.
     #[cfg(target_os = "linux")]
     origin_reader: Option<std::os::fd::OwnedFd>,
-    /// A capture's writable directories, opened by the daemon and released with it before
-    /// anything else: a launch started as another account binds each from its fd, since it
-    /// cannot reach the path. Empty for any other launch.
-    #[cfg(target_os = "linux")]
-    captures: Vec<std::os::fd::OwnedFd>,
-    /// A capture's instance's collaboration and identity connections, released after the origin
-    /// connection; empty for any other launch.
-    #[cfg(target_os = "linux")]
-    joined: Vec<std::os::fd::OwnedFd>,
     #[cfg(target_os = "macos")]
     app: launcher_macos::LaunchedApp,
     /// A tilolang window's link, which its patch connection came on: held while the window runs.
@@ -2189,13 +2022,14 @@ impl Launch {
         #[cfg(target_os = "linux")]
         if let Some(hold) = self.registration.take() {
             // A process running the app's instance here is handed the connection to its origin's
-            // connector with the release; a capture's writable directories come first, then the
-            // window link and a capture's joined instance's connections, in the order the
-            // launcher takes them.
-            let mut links: Vec<std::os::fd::OwnedFd> = std::mem::take(&mut self.captures);
-            links.extend(self.window_link.take());
-            links.extend(self.origin_reader.take());
-            links.extend(std::mem::take(&mut self.joined));
+            // connector with the release, and a window launched here its own end of the link it
+            // is bound over.
+            let links: Vec<std::os::fd::OwnedFd> = self
+                .window_link
+                .take()
+                .into_iter()
+                .chain(self.origin_reader.take())
+                .collect();
             let links: Vec<_> = links.iter().map(std::os::fd::AsFd::as_fd).collect();
             return hold.release_with_links(&links);
         }
@@ -2207,14 +2041,15 @@ impl Launch {
         } = &mut self.child
             && !*released
         {
+            // A held connection is handed no connection of a window's.
+            if self.window_link.is_some() {
+                return Err(std::io::Error::other(
+                    "the app host hands a launch no window's connection",
+                ));
+            }
             *released = true;
-            // A capture's directories come first, then the connections a capture's instance
-            // holds: a held connection is handed neither.
-            let mut links: Vec<std::os::fd::OwnedFd> = std::mem::take(&mut self.captures);
-            links.extend(self.origin_reader.take());
-            links.extend(std::mem::take(&mut self.joined));
-            let links: Vec<_> = links.iter().map(std::os::fd::AsFd::as_fd).collect();
-            return hosted.release(handing.take(), links);
+            let origin = self.origin_reader.take();
+            return hosted.release(handing.take(), origin.as_ref().map(std::os::fd::AsFd::as_fd));
         }
         Ok(())
     }

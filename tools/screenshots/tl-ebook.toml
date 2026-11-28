@@ -14,7 +14,7 @@ title = "Reading settings"
 [[situation.steps]]
 # The switcher in the window's header is what takes a person to the settings, and the window
 # keeps it there.
-perform = { target = "Settings", action = "activate" }
+press = "Settings"
 
 [[situation]]
 name = "source-serif-font"
@@ -23,7 +23,7 @@ title = "A reading face chosen"
 [[situation.steps]]
 # The switcher in the window's header is what takes a person to the settings, and the window
 # keeps it there.
-perform = { target = "Settings", action = "activate" }
+press = "Settings"
 
 [[situation.steps]]
 invoke = { resource = "tl:so.tilo.ebook:root-srrcatfl", action = "set_face", args = { face = "source_serif" } }
