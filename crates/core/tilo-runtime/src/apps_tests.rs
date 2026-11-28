@@ -2786,16 +2786,18 @@ fn a_failing_apps_attempts_move_no_catalogue_revision() {
         return;
     };
     let mut store = Store::new(&root);
+    // An app that keeps its connection in its own process: this device starts it even in a
+    // workspace that runs no version of it, and the start fails here, at its launcher. An app
+    // whose connection is its origin's connector starts only where its records are its own.
     store.install(
         FAILING,
-        &connecting_manifest(FAILING, "tilolang/0.0.1-test"),
+        &manifest(FAILING, "gui", "connection = true"),
         &[("probe", b"binary")],
     );
     let mut environment = tilo_test_env::ScopedEnv::new();
     environment
         .remove("TILO_APPS_SYSTEM_DIR")
         .set("TILO_APPS_DATA_DIR", &store.root);
-    installing_runtime(&mut environment, &root, "tilolang/0.0.1-test");
     let started = root.join("started");
     let launcher = failing_launcher(
         &root,
