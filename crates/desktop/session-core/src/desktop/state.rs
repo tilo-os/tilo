@@ -834,6 +834,12 @@ impl DesktopHandle {
     pub fn replace_tree(&self, mut tree: Layout) {
         let mut shared = self.shared.borrow_mut();
         observe_ids(&mut shared.minter, &tree);
+        // Every place stands for a window on the layout: a tree this shell takes up, from a
+        // document or from another device, that names no place for a window it holds is placed as
+        // a command places one, so the shell draws every window it reads.
+        for workspace in &mut tree.workspaces {
+            workspace.layout.place_missing(&workspace.strips);
+        }
         tree.external_revision = shared.tree.external_revision.wrapping_add(1);
         // A tree kept beside the state file carries no range of its own: it writes where this
         // shell's ids were minted.
@@ -1118,6 +1124,23 @@ mod tests {
         assert_eq!(
             installed.workspaces[0].strips[0].id, minted.workspaces[0].strips[0].id,
             "and it is the tree that was kept"
+        );
+    }
+
+    /// A tree taken up without a place for a window it holds is placed as a command places one:
+    /// every place stands for a window, so the shell draws every window it reads.
+    #[test]
+    fn a_tree_taken_up_places_the_windows_it_holds() {
+        let handle = desktop();
+        let mut kept = handle.read(Clone::clone);
+        let group = kept.workspaces[0].strips[0].window_groups[0].id;
+        kept.workspaces[0].layout.places.remove(&group);
+        handle.replace_tree(kept);
+        assert!(
+            handle
+                .read(|tree| tree.workspaces[0].layout.place_of(group))
+                .is_some(),
+            "the window the tree holds stands on its canvas"
         );
     }
 
