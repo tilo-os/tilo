@@ -94,6 +94,7 @@ shell-window-installed-nowhere = It is not installed on this machine
 shell-window-would-not-start = { $app } could not be started
 shell-window-did-not-open = { $app } started but did not open a window
 shell-window-waits-for-host = { $app } is waiting for { $host } to take this device in
+shell-window-not-allowed = This workspace does not let { $app } open here
 
 ## A window the person's record kept whose saved state this version cannot
 ## read: its tab says why the window is not here instead of the place being

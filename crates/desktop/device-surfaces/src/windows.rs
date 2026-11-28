@@ -187,6 +187,10 @@ pub struct Ended {
     pub retry: Option<String>,
     /// The technical side, kept behind the card's Details.
     pub details: String,
+    /// Its app is not on this device: the card offers to get it, never to open it again, and the
+    /// window opens into its place once the app is installed.
+    #[serde(default)]
+    pub missing: bool,
 }
 
 /// Who opened a window: the member whose hands opened it, person or agent, and the agent's run

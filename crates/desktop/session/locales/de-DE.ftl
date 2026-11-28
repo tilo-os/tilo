@@ -96,6 +96,7 @@ shell-window-installed-nowhere = Es ist auf diesem Rechner nicht installiert
 shell-window-would-not-start = { $app } konnte nicht gestartet werden
 shell-window-did-not-open = { $app } wurde gestartet, hat aber kein Fenster geöffnet
 shell-window-waits-for-host = { $app } wartet darauf, dass { $host } dieses Gerät aufnimmt
+shell-window-not-allowed = Dieser Arbeitsbereich lässt { $app } hier nicht öffnen
 
 ## Ein Fenster, das die Aufzeichnung der Person aufbewahrt hat und dessen
 ## gespeicherter Zustand sich in dieser Version nicht lesen lässt: sein Tab

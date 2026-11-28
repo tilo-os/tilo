@@ -130,7 +130,8 @@ fn window_reading(
         attention: handle.asks_attention(tab.id),
         // A window of its own that has not shown here yet: its app is starting, and its place
         // shows what is coming.
-        busy: starting_here(&tab.tile, elsewhere, size.is_some()),
+        busy: starting_here(&tab.tile, elsewhere, size.is_some())
+            && missing_app(&tab.tile).is_none(),
         // What it shows has changes its app has not saved, as its bar says.
         modified: handle
             .bar_toolbar(tab.id)
@@ -160,14 +161,35 @@ fn window_reading(
         find: find_of(handle, tab.id),
         bar: handle.bar_toolbar(tab.id).as_ref().map(bar_of),
         author: author_of(handle, tab.id),
-        ended: handle.ended_answer(tab.id).map(|answer| Ended {
-            what: answer.what,
-            why: answer.why,
-            said: answer.said,
-            retry: answer.retry,
-            details: answer.details,
-        }),
+        ended: handle
+            .ended_answer(tab.id)
+            .map(|answer| Ended {
+                what: answer.what,
+                why: answer.why,
+                said: answer.said,
+                retry: answer.retry,
+                details: answer.details,
+                missing: false,
+            })
+            .or_else(|| missing_app(&tab.tile)),
     }
+}
+
+/// What a saved window says in its place when its app is not on this device: the tab's note, and
+/// that the app can be got rather than opened again. The tab keeps its place, and the window opens
+/// into it once the app is installed.
+fn missing_app(tile: &TileContent) -> Option<Ended> {
+    let TileContent::LocalApp { app_id, note, .. } = tile else {
+        return None;
+    };
+    if note.is_empty() || app_id.trim().is_empty() || crate::apps::launch_of(app_id).is_some() {
+        return None;
+    }
+    Some(Ended {
+        what: note.clone(),
+        missing: true,
+        ..Ended::default()
+    })
 }
 
 /// The app a window's tile holds, or the label of the one it is waiting for.

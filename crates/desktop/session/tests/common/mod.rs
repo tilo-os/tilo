@@ -1224,11 +1224,14 @@ pub fn probe_app(home: &mut tilo_test_env::TestHome, app: &str, name: &str) {
         ),
     )
     .expect("the app's manifest");
-    // The app's row goes beside the rows of the apps installed before it.
+    // The app's row goes beside the rows of the apps installed before it, and the store's rows
+    // are replaced whole, as an install replaces them: the file a running session read may be
+    // one it keeps read-only.
     let registry = store.join("registry.toml");
     let rows = std::fs::read_to_string(&registry).unwrap_or_default();
+    let written = store.join("registry.toml.new");
     std::fs::write(
-        &registry,
+        &written,
         format!(
             "{rows}[[entry]]\nid = \"{app}\"\nversion = \"1.0.0\"\n\
              payload_root = \"{payload}\"\nmanifest_path = \"{manifest}\"\n",
@@ -1237,6 +1240,7 @@ pub fn probe_app(home: &mut tilo_test_env::TestHome, app: &str, name: &str) {
         ),
     )
     .expect("the app's row");
+    std::fs::rename(&written, &registry).expect("the store's rows replaced");
     home.env().set("TILO_APPS_DATA_DIR", &store);
 }
 

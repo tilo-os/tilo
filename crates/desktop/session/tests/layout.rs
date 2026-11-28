@@ -1310,6 +1310,94 @@ fn a_window_whose_app_is_gone_says_so_in_its_tab_and_that_tab_closes() {
     });
 }
 
+/// A saved window whose app this device does not have says so in its place, offering to get the
+/// app and not to open it again; once the person installs the app, its window opens into that
+/// same tab.
+#[test]
+fn a_window_whose_app_is_missing_opens_in_its_tab_once_the_app_is_installed() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut device = Device::new();
+    let started = device.home().home().join("started");
+    let arguments = device.home().home().join("arguments");
+    let launcher = recording_launcher(device.home(), &started, &arguments);
+    device.save(&one_window(PROBE, "Probe"));
+    // What the launcher was asked to start the probe with: one line per start of it.
+    let probe_starts = || {
+        fs::read_to_string(&arguments).map_or(0, |written| {
+            written.lines().filter(|line| line.contains(PROBE)).count()
+        })
+    };
+
+    let mut session = device.session(Some(apps_at(
+        device.home(),
+        Some(launcher.path().to_owned()),
+    )));
+    until(&mut session, "the tab says its app is missing", |session| {
+        note_of(session, device.id(100)).is_some_and(|note| !note.is_empty())
+    });
+    let key = device.id(100).to_string();
+    let reading = |session: &Session| {
+        session
+            .read("session:windows")
+            .expect("the session publishes its windows")["all"]
+            .as_array()
+            .expect("windows")
+            .iter()
+            .find(|window| window["key"] == serde_json::json!(key))
+            .cloned()
+            .expect("the saved window is published")
+    };
+    let missing = reading(&session);
+    assert_eq!(
+        missing["ended"]["missing"],
+        serde_json::json!(true),
+        "its place offers to get the app: {missing}"
+    );
+    assert_eq!(
+        missing["ended"]["retry"],
+        serde_json::Value::Null,
+        "{missing}"
+    );
+    assert_eq!(
+        missing["busy"],
+        serde_json::json!(false),
+        "nothing is starting: {missing}"
+    );
+    assert_eq!(
+        probe_starts(),
+        0,
+        "nothing starts an app that is not here: {:?}",
+        fs::read_to_string(&arguments).unwrap_or_default()
+    );
+
+    installed_probe_package(device.home_mut());
+    until(
+        &mut session,
+        "the installed app is asked for its window",
+        |_| probe_starts() == 1,
+    );
+    assert_eq!(
+        note_of(&session, device.id(100)).as_deref(),
+        Some(""),
+        "the tab waits for its window now"
+    );
+    session
+        .desktop()
+        .with_policy(|policy| policy.map(window(11, PROBE)))
+        .expect("the window maps");
+    until(&mut session, "the window takes its saved tab", |session| {
+        matches!(
+            tile_of(session, device.id(100)),
+            Some(TileContent::Foreign { surface_id: 11, .. })
+        )
+    });
+    assert_eq!(
+        tabs(&session),
+        [(device.id(100), device.id(10))],
+        "one tab, not two"
+    );
+}
+
 fn two_workspaces() -> Layout {
     let mut away = Workspace::new(WorkspaceId::from_u128(2), "Away");
     away.strips = vec![Strip::new(StripId(3), "Later")];

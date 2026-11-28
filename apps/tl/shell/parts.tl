@@ -66,38 +66,70 @@ view hung_card(w: device.Window) {
 /// The card a window shows where its app left: what happened, why, what the app itself said of it,
 /// quoted, and the two answers — ask for the app again in this same place, or dismiss what it says.
 /// Everything the launch printed waits behind Details. Reopen keeps the tab, so the window that
-/// comes back lands where this one stood.
+/// comes back lands where this one stood. A window whose app is not on this device offers to get
+/// it instead, and never to reopen it: the window opens into this place once the app is installed.
 view crashed_card(w: device.Window) {
     if let e = w.ended {
-        row(fill, align: .center, distribute: .center, padding: .group) {
-            ui.Card {
-                stack(gap: .tight) {
-                    ui.Badge("App ended", tone: .warning)
-                    ui.Text(e.what, role: .title)
-                    if e.why != "" {
-                        ui.Text(e.why, secondary: true)
+        if e.missing {
+            missing_card(w, e.what)
+        } else {
+            ended_card(w, e)
+        }
+    }
+}
+
+/// A saved window whose app this device does not have: what the tab says, the app's page in the
+/// Store to get it from, and closing the window. Nothing installs until the person chooses to.
+view missing_card(w: device.Window, what: Text) {
+    row(fill, align: .center, distribute: .center, padding: .group) {
+        ui.Card {
+            stack(gap: .tight) {
+                ui.Badge("Not on this device", tone: .neutral)
+                ui.Text(what, role: .title)
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.Button("Get {w.origin_app}") {
+                        // The app's page in the Store, where the person installs it.
+                        on press: open_page("tilo-store:app/{w.app_key}")
                     }
-                    if e.said != "" {
-                        ui.Quote(e.said)
+                    ui.Button("Close", role: .plain) {
+                        on press: session.close_tab(window(w))
                     }
-                    if e.details != "" {
-                        ui.DisclosureRow("Details") {
-                            ui.Text(e.details, role: .caption, secondary: true)
+                }
+            }
+        }
+    }
+}
+
+/// The card of a window whose app ended or could not open.
+view ended_card(w: device.Window, e: device.Ended) {
+    row(fill, align: .center, distribute: .center, padding: .group) {
+        ui.Card {
+            stack(gap: .tight) {
+                ui.Badge("App ended", tone: .warning)
+                ui.Text(e.what, role: .title)
+                if e.why != "" {
+                    ui.Text(e.why, secondary: true)
+                }
+                if e.said != "" {
+                    ui.Quote(e.said)
+                }
+                if e.details != "" {
+                    ui.DisclosureRow("Details") {
+                        ui.Text(e.details, role: .caption, secondary: true)
+                    }
+                }
+                row(gap: .tight, align: .center, wrap: true) {
+                    if let label = e.retry {
+                        ui.Button(label) {
+                            on press: session.reopen_closed(window: w.key)
+                        }
+                    } else {
+                        ui.Button("Reopen") {
+                            on press: session.reopen_closed(window: w.key)
                         }
                     }
-                    row(gap: .tight, align: .center, wrap: true) {
-                        if let label = e.retry {
-                            ui.Button(label) {
-                                on press: session.reopen_closed(window: w.key)
-                            }
-                        } else {
-                            ui.Button("Reopen") {
-                                on press: session.reopen_closed(window: w.key)
-                            }
-                        }
-                        ui.Button("Dismiss", role: .plain) {
-                            on press: session.close_tab(window(w))
-                        }
+                    ui.Button("Dismiss", role: .plain) {
+                        on press: session.close_tab(window(w))
                     }
                 }
             }

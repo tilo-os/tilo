@@ -60,6 +60,16 @@ pub(crate) struct Restore {
     held: Vec<Saved>,
     /// When [`Self::held`] was last read against admission: once a second, not on every pass.
     held_checked: Option<Instant>,
+    /// The windows another member's layout brought into a workspace whose owner this device has
+    /// not read yet: nothing is started on another device's say-so until the workspace's owner
+    /// stands, and then the owner's policy decides. They wait without a word, as the owner comes
+    /// with the next reading of the workspace.
+    unowned: Vec<Saved>,
+    /// The windows whose app is not on this device: each tab says so and offers to get it, and
+    /// its window is asked for once the app is installed.
+    missing: Vec<Saved>,
+    /// When [`Self::missing`] was last read against what is installed: once a second.
+    missing_checked: Option<Instant>,
     /// Whether the layout has been laid out from the workspaces' layouts, which happens once.
     seeded: bool,
     /// Whether the session has begun restoring at all: its first look at the layouts ran, even
@@ -129,6 +139,9 @@ struct Saved {
     /// The item its window opened on, as its workspace's layout keeps it beside the tab: what
     /// the app is asked to open on, on every device.
     shows: String,
+    /// Someone else opened it in the workspace, on another device: it starts a process here only
+    /// as the workspace's owner allows the app there.
+    arrived: bool,
 }
 
 /// The app asked for a saved tab, and when.
@@ -245,7 +258,10 @@ impl Restore {
         self.waiting.extend(
             waiting_in(after, items, |_| true)
                 .into_iter()
-                .map(|(_, saved)| saved)
+                .map(|(_, saved)| Saved {
+                    arrived: true,
+                    ..saved
+                })
                 .filter(|saved| !known.contains(&saved.tab)),
         );
     }
@@ -340,6 +356,8 @@ impl Restore {
         }
         self.service_pending = false;
         self.release_admitted(desktop, awaited);
+        self.release_owned(desktop);
+        self.release_installed(desktop);
         // A saved tab may be one a kept window is about to claim: no app is started for one
         // while a kept app still waits for the layout.
         #[cfg(target_os = "linux")]
@@ -375,6 +393,9 @@ impl Restore {
                 self.held.push(saved);
                 continue;
             }
+            let Some(saved) = self.admitted(desktop, saved) else {
+                continue;
+            };
             // The person opened this app before this session read the layout: the window the
             // launch started takes the tab its window was left in, and it is not asked for again.
             if self.take_over_launch(desktop, apps, &saved) {
@@ -756,6 +777,76 @@ impl Restore {
         }
     }
 
+    /// Ask again for the windows someone else opened in a workspace whose owner this device has
+    /// read since: the owner's policy decides them now.
+    fn release_owned(&mut self, desktop: &ShellDesktop) {
+        if self.unowned.is_empty() {
+            return;
+        }
+        let (owned, still): (Vec<Saved>, Vec<Saved>) = std::mem::take(&mut self.unowned)
+            .into_iter()
+            .partition(|saved| {
+                workspace_holding(desktop, saved.tab, |held| held.policy.owner().is_some())
+                    .unwrap_or(true)
+            });
+        self.unowned = still;
+        for saved in owned.into_iter().rev() {
+            self.waiting.push_front(saved);
+        }
+    }
+
+    /// `saved`, when its app may start here: a window someone else opened starts the app only as
+    /// the workspace's owner allows it there. One whose workspace has no owner yet waits for it
+    /// without a word; one the owner does not allow says so in its tab.
+    fn admitted(&mut self, desktop: &ShellDesktop, saved: Saved) -> Option<Saved> {
+        if !saved.arrived {
+            return Some(saved);
+        }
+        match workspace_holding(desktop, saved.tab, |held| admits(held, &saved.app))? {
+            Admits::Yes => Some(saved),
+            Admits::NoOwnerYet => {
+                self.unowned.push(saved);
+                None
+            }
+            Admits::No => {
+                let note = not_allowed(&saved.name);
+                desktop.with_policy(|policy| policy.note_in_tab(saved.tab, &note));
+                None
+            }
+        }
+    }
+
+    /// Ask again for the windows whose app was installed since their tab said it is missing, in
+    /// the order they were found missing. A tab the person closed meanwhile is let go.
+    fn release_installed(&mut self, desktop: &ShellDesktop) {
+        if self.missing.is_empty()
+            || self
+                .missing_checked
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.missing_checked = Some(Instant::now());
+        let mut still = Vec::new();
+        let mut installed = Vec::new();
+        for saved in std::mem::take(&mut self.missing) {
+            if workspace_holding(desktop, saved.tab, |_| ()).is_none() {
+                continue;
+            }
+            match apps::launch_of(&saved.app) {
+                Some(launch) => installed.push(Saved {
+                    start: Some(Start::App(launch)),
+                    ..saved
+                }),
+                None => still.push(saved),
+            }
+        }
+        self.missing = still;
+        for saved in installed.into_iter().rev() {
+            self.waiting.push_front(saved);
+        }
+    }
+
     /// Ask for `saved` 's window into its own tab. True when an app was asked and its window may
     /// still come.
     fn open(&mut self, desktop: &ShellDesktop, apps: &Apps, saved: Saved) -> bool {
@@ -765,6 +856,7 @@ impl Restore {
         let Some(start) = saved.start.clone() else {
             let note = not_installed(&saved.name);
             desktop.with_policy(|policy| policy.note_in_tab(saved.tab, &note));
+            self.missing.push(saved);
             return false;
         };
         let Some(workspace) = workspace_holding(desktop, saved.tab, |held| held.id().to_string())
@@ -914,6 +1006,35 @@ pub(crate) fn without_unfilled(tree: &mut Layout, under_way: &dyn Fn(TabId) -> b
     }
 }
 
+/// What the workspace says of starting `app` here for a window someone else opened in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Admits {
+    Yes,
+    /// The workspace's owner is not read here yet: nothing starts on another device's say-so
+    /// before it is.
+    NoOwnerYet,
+    /// Its owner does not allow the app there.
+    No,
+}
+
+/// Whether `workspace` lets a window someone else opened there start `app` on this device: only
+/// once its owner stands, and only an app the owner may run there.
+fn admits(workspace: &tilo_desktop_model::Workspace, app: &str) -> Admits {
+    use tilo_session_core::desktop::authority::WorkspaceAuthority as _;
+    let Some(owner) = workspace.policy.owner() else {
+        return Admits::NoOwnerYet;
+    };
+    if workspace.person_allowed(
+        owner,
+        &tilo_action_policy::TreePath::root().app(app),
+        tilo_action_types::ActionKind::Undoable,
+    ) {
+        Admits::Yes
+    } else {
+        Admits::No
+    }
+}
+
 /// What `of` reads of the workspace the tab `tab` stands in: its id, which the tab's app is started
 /// into with that workspace's grants.
 fn workspace_holding<T>(
@@ -996,6 +1117,7 @@ fn waiting_in(
                         })
                     },
                     shows: items.get(&tab.id).cloned().unwrap_or_default(),
+                    arrived: false,
                 },
             ));
         }
@@ -1046,6 +1168,11 @@ fn waits_for_host(name: &str, host: &str) -> String {
 /// What a tab says when its app started and never showed a window.
 fn did_not_open(name: &str) -> String {
     t_args("shell-window-did-not-open", &[("app", name.into())])
+}
+
+/// What a tab says when the workspace's owner does not allow its app there.
+fn not_allowed(name: &str) -> String {
+    t_args("shell-window-not-allowed", &[("app", name.into())])
 }
 
 #[cfg(test)]
@@ -1138,6 +1265,67 @@ mod tests {
         restore.arrived(&before, &after, &std::collections::BTreeMap::new());
         let asked: Vec<u64> = restore.waiting.iter().map(|saved| saved.tab).collect();
         assert_eq!(asked, [6]);
+    }
+
+    /// A window another member opened in a workspace whose owner this device has not read yet
+    /// starts nothing here and says nothing: nothing starts on another device's say-so. Once the
+    /// owner stands, the window is taken up as the owner's policy allows.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_window_someone_else_opened_waits_for_the_workspaces_owner() {
+        const TAB: u64 = 4101;
+        let before = layout(Vec::new());
+        let mut after = layout(vec![window(TAB, notes())]);
+        after.active = after.workspaces[0].id();
+        assert_eq!(after.workspaces[0].policy.owner(), None);
+        assert_eq!(
+            super::admits(&after.workspaces[0], "so.tilo.notes"),
+            super::Admits::NoOwnerYet
+        );
+        let desktop = crate::platform::surfaces::desktop(7);
+        desktop.with_policy(|policy| policy.handle().replace_tree(after.clone()));
+        let mut restore = Restore::default();
+        restore.begin();
+        restore.seeded = true;
+        restore.arrived(&before, &after, &std::collections::BTreeMap::new());
+        let apps = crate::apps::Apps::with_launcher(
+            tilo_app_launch::SessionEnvironment::default(),
+            None,
+            None,
+        );
+        let note = |desktop: &crate::platform::surfaces::ShellDesktop| {
+            desktop.with_policy(|policy| {
+                policy.handle().read(|tree| {
+                    tree.workspaces[0]
+                        .tabs()
+                        .find(|tab| tab.id == TAB)
+                        .map(|tab| match &tab.tile {
+                            TileContent::LocalApp { note, .. } => note.clone(),
+                            other => panic!("the tab still waits for its app: {other:?}"),
+                        })
+                        .expect("the tab stays")
+                })
+            })
+        };
+        restore.follow(&desktop, Some(&apps), &|_| None);
+        assert!(restore.opening.is_none(), "nothing is asked for");
+        assert_eq!(restore.unowned.len(), 1, "the window waits for the owner");
+        assert_eq!(note(&desktop), "", "and its tab says nothing of it");
+
+        // The workspace's owner is read: the window is taken up, as the owner may run the app.
+        let mut owned = after.clone();
+        owned.workspaces[0].policy.set_owner("ada".to_owned());
+        assert_eq!(
+            super::admits(&owned.workspaces[0], "so.tilo.notes"),
+            super::Admits::Yes
+        );
+        desktop.with_policy(|policy| policy.handle().replace_tree(owned));
+        restore.follow(&desktop, Some(&apps), &|_| None);
+        assert!(restore.unowned.is_empty());
+        assert!(
+            restore.opening.is_some() || !note(&desktop).is_empty(),
+            "the window is asked for, or its tab says why it could not be"
+        );
     }
 
     /// A window whose app says it runs only on the device that opened it (a Browser's page lives
@@ -1566,6 +1754,7 @@ mod tests {
             name: app.into(),
             start: Some(start),
             shows: String::new(),
+            arrived: false,
         };
         assert!(super::ran_once(
             &desktop,

@@ -2019,10 +2019,17 @@ d-ele2mmbh = Kartentext
     .w-position-in = Platz in { $live_name }
 
 d-tbvykixf = Abgestürzte Karte
+
+d-uqz7mvss = Karte beendeter App
     .w-app-ended = App beendet
     .w-reopen = Wieder öffnen
     .w-dismiss = Verwerfen
     .w-details = Details
+
+d-vj6ci6kd = Karte fehlender App
+    .w-not-on-this-device = Nicht auf diesem Gerät
+    .w-get = { $origin_app } holen
+    .w-close = Schließen
 
 d-agpwsfhm = Telefon
     .w-sign-in-to-tilo = Bei Tilo anmelden
