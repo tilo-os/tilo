@@ -1460,12 +1460,8 @@ impl Sync {
         // Reading the changes a chunk holds beyond what the peer has walks that chunk's
         // document, and a folder written into in bulk has many chunks to walk: it goes to the
         // blocking pool, so the workers answering the holder's clients and the agents stay free.
-        let namespace = Arc::clone(&self.namespace);
-        let writes = tokio::task::spawn_blocking(move || {
-            let mut namespace = namespace.lock_recover();
-            due.into_iter()
-                .filter_map(|(chunk, sent)| namespace.document_write(chunk, &sent, WRITE_BUDGET))
-                .collect::<Vec<_>>()
+        let writes = in_turns(&self.namespace, due, 1, |namespace, (chunk, sent)| {
+            namespace.document_write(chunk, &sent, WRITE_BUDGET)
         })
         .await;
         let writes = match writes {
@@ -1657,18 +1653,19 @@ impl Sync {
             // Counting the files walks every node of the tree, and the bytes this computer holds
             // are asked of the content store a file at a time: off the runtime's workers, like a
             // merge and a keep, so a client's status is answered meanwhile.
-            let namespace = Arc::clone(&self.namespace);
             let store = self.content.clone();
             let started = Instant::now();
-            match tokio::task::spawn_blocking(move || {
-                let namespace = namespace.lock_recover();
-                let named = files_of(&namespace);
-                drop(namespace);
-                let local = local_bytes(store.as_deref(), &named);
-                (Arc::new(named), local)
-            })
-            .await
-            {
+            let count = match files_of(&self.namespace).await {
+                Ok(named) => {
+                    tokio::task::spawn_blocking(move || {
+                        let local = local_bytes(store.as_deref(), &named);
+                        (Arc::new(named), local)
+                    })
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            match count {
                 Ok((named, local)) => {
                     self.counting.ran(started, Instant::now());
                     self.counted_heads = Some(heads);
@@ -1758,19 +1755,53 @@ fn answered(served: &mut Served) -> Option<Result<(), Refusal>> {
 }
 
 /// The files `namespace` names, each with the hash of its content (`None` for a text document
-/// whose content the tree holds itself) and its size: a walk of every node.
-fn files_of(namespace: &Namespace) -> Vec<FileBytes> {
-    let mut files = Vec::new();
-    for id in namespace.live_node_ids() {
+/// whose content the tree holds itself) and its size: a walk of every node, [`COUNT_BATCH`] at
+/// a time. A change made meanwhile moves the tree's heads, so the next pass counts again.
+async fn files_of(
+    namespace: &Arc<std::sync::Mutex<Namespace>>,
+) -> Result<Vec<FileBytes>, tokio::task::JoinError> {
+    let held = Arc::clone(namespace);
+    let ids = tokio::task::spawn_blocking(move || held.lock_recover().node_ids()).await?;
+    in_turns(namespace, ids, COUNT_BATCH, |namespace, id| {
         // A text document (a `.md`, an `.odt`) is a file whose content the tree holds itself,
         // by no hash: a file all the same.
-        if let Some(entry) = namespace.entry_for_node(&id)
-            && entry.kind == crate::namespace::NodeKind::File
-        {
-            files.push((entry.hash, entry.size));
-        }
+        namespace
+            .entry_for_node(&id)
+            .filter(|entry| entry.kind == crate::namespace::NodeKind::File)
+            .map(|entry| (entry.hash, entry.size))
+    })
+    .await
+}
+
+/// How many of the tree's nodes [`files_of`] reads in one turn.
+const COUNT_BATCH: usize = 256;
+
+/// `step` over each of `items`, `per` of them in each turn: a task of the blocking pool that holds
+/// the namespace for that turn alone. A walk over a whole tree takes a second; the lock is not
+/// fair, so one thread taking it back at once would starve a mount's request for all of it,
+/// while between two turns the namespace goes to whoever waits for it.
+async fn in_turns<I: Send + 'static, T: Send + 'static>(
+    namespace: &Arc<std::sync::Mutex<Namespace>>,
+    items: Vec<I>,
+    per: usize,
+    step: fn(&mut Namespace, I) -> Option<T>,
+) -> Result<Vec<T>, tokio::task::JoinError> {
+    let mut done = Vec::new();
+    let mut items = items.into_iter().peekable();
+    while items.peek().is_some() {
+        let turn: Vec<I> = items.by_ref().take(per).collect();
+        let namespace = Arc::clone(namespace);
+        done.extend(
+            tokio::task::spawn_blocking(move || {
+                let mut namespace = namespace.lock_recover();
+                turn.into_iter()
+                    .filter_map(|item| step(&mut namespace, item))
+                    .collect::<Vec<_>>()
+            })
+            .await?,
+        );
     }
-    files
+    Ok(done)
 }
 
 /// The bytes of `files` the content store holds: a text document the tree holds itself is here
@@ -2201,6 +2232,64 @@ mod tests {
         }
     }
 
+    /// A first tree of thousands of files going out, and counted, lets go of the namespace
+    /// between records and between a few hundred files: a mount's request (a person's `ls`) that
+    /// takes it meanwhile waits for one of those turns, never for the whole pass.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_first_tree_going_out_never_holds_the_namespace_for_the_whole_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
+        let workspace = Arc::new(Empty(tell));
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let sync = TreeSync::start(Config {
+            workspace: "studio".to_owned(),
+            device: [1; 32],
+            person: [2; 32],
+            kept_at: dir.path().join("tree"),
+            documents: Arc::clone(&workspace) as Arc<dyn Records>,
+            writer: Box::new(Unanswered(Arc::clone(&writes))),
+            peer: workspace,
+            content: None,
+            wakes,
+            kept: None,
+            fill: None,
+        })
+        .await
+        .unwrap();
+        for n in 0..20_000 {
+            sync.namespace
+                .lock_recover()
+                .create_file(
+                    crate::namespace::ROOT_INO,
+                    format!("object-{n}"),
+                    None,
+                    1,
+                    1,
+                )
+                .unwrap();
+        }
+        let began = std::time::Instant::now();
+        let mut longest = Duration::ZERO;
+        while !sync.status().sent || writes.load(Ordering::SeqCst) == 1 {
+            assert!(
+                began.elapsed() < Duration::from_secs(120),
+                "the tree never went out: {:?}",
+                sync.status()
+            );
+            let asked = std::time::Instant::now();
+            drop(sync.namespace.lock_recover());
+            longest = longest.max(asked.elapsed());
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        // Read against the pass itself, which a loaded machine slows as much as each wait: a
+        // hold over the whole tree's read or count is most of it.
+        let took = began.elapsed();
+        assert!(
+            longest < took / 4,
+            "a request waited {longest:?} for the namespace while the tree went out over {took:?}"
+        );
+    }
+
     /// A record this device sent all of, then merged as the workspace held it before (a holder
     /// restarted after a kill reads the records it kept), counts the workspace's older heads as
     /// sent beside its own: the next pass finds nothing more to send and counts the record sent,
@@ -2344,8 +2433,8 @@ mod tests {
 
     /// The files the tree names, each with the hash of its content and its size, are what
     /// `tilo status` counts: a text document the tree holds itself has no hash.
-    #[test]
-    fn the_files_the_tree_names_are_counted_with_their_sizes() {
+    #[tokio::test]
+    async fn the_files_the_tree_names_are_counted_with_their_sizes() {
         let mut namespace = Namespace::new("laptop").unwrap();
         namespace
             .create_file(crate::namespace::ROOT_INO, "a.txt", None, 7, 1)
@@ -2353,6 +2442,11 @@ mod tests {
         namespace
             .create_dir(crate::namespace::ROOT_INO, "folder", 1)
             .unwrap();
-        assert_eq!(files_of(&namespace), vec![(None, 7)]);
+        assert_eq!(
+            files_of(&Arc::new(std::sync::Mutex::new(namespace)))
+                .await
+                .unwrap(),
+            vec![(None, 7)]
+        );
     }
 }

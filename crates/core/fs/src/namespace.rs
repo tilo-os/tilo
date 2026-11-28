@@ -2016,6 +2016,11 @@ impl Namespace {
             .collect()
     }
 
+    /// Every node's id, reachable from the root or not, in no order.
+    pub fn node_ids(&self) -> Vec<String> {
+        self.doc.node_ids().cloned().collect()
+    }
+
     /// Stable entry lookup used by the storage authority; it exposes logical metadata only, never a
     /// host path.
     pub fn entry_for_node(&self, id: &str) -> Option<Entry> {
