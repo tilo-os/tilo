@@ -532,6 +532,46 @@ def refusal(answer: dict | str) -> str | None:
     return json.dumps(error if error is not None else failed)
 
 
+def published_resource(session: Session, plan: Plan, address: str) -> dict | None:
+    """The catalogue's row for the resource `address` names, once the app publishes it."""
+    began = time.monotonic()
+    while True:
+        for row in session.actions(app=plan.app_id):
+            resource = row.get("resource") or {}
+            if names_one_resource(resource.get("id") or "", address):
+                return row
+        if time.monotonic() - began >= 30:
+            return None
+        time.sleep(0.1)
+
+
+def reference_arguments(session: Session, plan: Plan, args: dict) -> dict:
+    """`args` with each published resource a plan names (`{"resource": "<address>"}`) answered as
+    the reference its action takes: the app, kind, id and label the catalogue lists it by."""
+    resolved = {}
+    for name, value in args.items():
+        if (
+            isinstance(value, dict)
+            and set(value) == {"resource"}
+            and isinstance(value["resource"], str)
+        ):
+            address = value["resource"]
+            row = published_resource(session, plan, address)
+            if row is None:
+                raise Failed(
+                    f"argument {name!r} names {address!r}, which this app publishes nothing of")
+            resource = row.get("resource") or {}
+            resolved[name] = {
+                "app": row.get("app_id") or plan.app_id,
+                "kind": resource.get("kind") or "",
+                "id": address,
+                "label": resource.get("label") or "",
+            }
+        else:
+            resolved[name] = value
+    return resolved
+
+
 def invoke(session: Session, plan: Plan, step: dict, bindings: dict) -> dict:
     """Run one `invoke` step through the session's dispatch, as the person: what the action
     answered, bound for the steps after it. A store that has not yet learned the app's record
@@ -541,6 +581,8 @@ def invoke(session: Session, plan: Plan, step: dict, bindings: dict) -> dict:
     args = substitute(step.get("args"), bindings) if step.get("args") is not None else None
     if not isinstance(resource, str):
         raise Failed(f"invoke names a resource as text, got {resource!r}")
+    if isinstance(args, dict):
+        args = reference_arguments(session, plan, args)
     answer = None
     for attempt in range(2):
         rows = until_actions(session, plan.app_id)
@@ -579,7 +621,7 @@ def press(session: Session, step) -> None:
         names=[name] if name else [],
         identities=[identity] if identity else [],
     ))
-    until(offered, f"the control {name or identity!r}", 30, 0.05)
+    until(offered, f"the control {name or identity!r}", 120, 0.05)
     if name:
         session.click_named(name, verb)
     else:
@@ -705,7 +747,11 @@ def launch(session: Session, plan: Plan) -> None:
     while time.monotonic() - began < 120:
         allow = next(iter(session.targets(prefixes=["Allow"])), None)
         if allow is not None and (allow.get("name") or "").startswith("Allow"):
-            session.click_named(allow["name"])
+            try:
+                session.click_named(allow["name"])
+            except Failed:
+                # The question may have been taken down between the listing and the press.
+                pass
             break
         # An app that asks nothing starts as it opens.
         if window_of(session, plan.app_id) is not None:
@@ -722,8 +768,12 @@ def run_situation(session: Session, plan: Plan, situation: Situation, size: str,
     try:
         launch(session, plan)
         # The window's process drew before its instance answers actions: a step that arrived
-        # earlier would reach a store that does not know the app's records yet.
-        session.answering(plan.app_id)
+        # earlier would reach a store that does not know the app's records yet. A window that
+        # does not draw its own frame still takes the plan's steps.
+        try:
+            session.answering(plan.app_id, deadline=120)
+        except Failed:
+            pass
         window = fit_window(session, plan, viewport)
         focus_window(session, window)
         drive(session, plan, situation)
