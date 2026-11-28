@@ -7,6 +7,7 @@ here, on the walk's own helpers and on every step file in `app-walks/`.
 """
 import importlib.util
 import json
+import re
 import time
 import unittest
 from pathlib import Path
@@ -20,6 +21,14 @@ _spec.loader.exec_module(walk)
 #: text it types (`op_type`). Anything else there — a flag, a control to type into — is no text,
 #: and stops the driver or types nothing.
 TEXT_OPS = ("actions", "search", "type")
+
+#: The actions every resource offers, which no app declares: the host's own verbs, offered
+#: besides the app's and named as the host names them (a system verb keeps its id's own form).
+HOST_ACTIONS = frozenset({
+    "$create", "$scenario", "$opened", "$closed", "$send", "$wait", "$settle",
+    "read", "open", "edit-text", "edit-flag", "edit-block", "insert-block",
+    "delete-block", "share-link", "open-link", "outline", "activate",
+})
 
 
 def steps():
@@ -59,6 +68,44 @@ def from_key(ops):
 
 
 class TheStepFiles(unittest.TestCase):
+    def test_each_use_of_the_apps_own_actions_names_one_it_declares(self):
+        """A step that runs one of its app's own actions names the id the app publishes: a
+        tilolang app keeps the name its declaration has (`add_subscription`), so a step
+        written with another spelling waits out its patience for a row no catalogue lists."""
+        for path, spec in steps():
+            tl = spec.get("tl") or {}
+            package, app = tl.get("package"), tl.get("id")
+            if not package or not app:
+                continue
+            source = HERE.parents[1] / "apps" / "tl" / package / "app.tl"
+            if not source.is_file():
+                continue
+            text = source.read_text()
+            actions = set(re.findall(
+                r"(?:^|\n)\s*(?:primary\s+|destructive\s+|opened\s+|closed\s+)?"
+                r"action\s+([a-z0-9_]+)\s*\(", text))
+            types = set(re.findall(r"(?:^|\n)\s*type\s+([A-Za-z0-9_]+)", text))
+            for step in spec.get("steps") or []:
+                for variant, name, value in ops_of(step):
+                    if name != "use":
+                        continue
+                    if isinstance(value, dict) and set(value) & set(walk.VARIANTS):
+                        if variant not in value:
+                            continue
+                        value = value[variant]
+                    if value.get("app") not in (None, app):
+                        continue
+                    kind = value.get("kind") or ""
+                    if kind.startswith("tl."):
+                        if not kind.startswith(f"tl.{app}."):
+                            continue
+                    elif "." in kind or kind not in types:
+                        # A resource-addressed action, or a kind of another app's.
+                        continue
+                    action = value.get("action")
+                    if action and action not in actions and action not in HOST_ACTIONS:
+                        self.fail(f"{path.stem}: {kind}#{action} is no action {package} declares")
+
     def test_every_walk_names_the_versions_it_drives_and_their_apps(self):
         for path, spec in steps():
             with self.subTest(walk=path.stem):
