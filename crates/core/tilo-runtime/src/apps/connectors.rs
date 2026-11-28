@@ -218,25 +218,32 @@ impl Connectors {
         let child_pid = pid(&child).unwrap_or(0);
         #[cfg(not(target_os = "macos"))]
         let child_pid = pid(&child);
-        let attached = (|| {
-            // The connection to this device's dispatch comes before any reader's: what an app
-            // that signs in calls the published actions over.
-            let actions = self.actions.get().ok_or_else(|| {
-                format!(
-                    "{app} cannot reach {origin} yet: this device hands no app a connection to \
-                     its actions"
-                )
-            })?;
-            actions(&ours, app, workspace, child_pid).map_err(|error| {
-                format!("{app}'s {origin} connector took no connection to this device: {error}")
-            })?;
-            origin_connector::send_attachment(&ours, theirs)
-                .map_err(|error| format!("{app}'s {origin} connector took no connection: {error}"))
-        })();
-        if let Err(error) = attached {
+        // The connection to this device's dispatch comes before any reader's: what an app that
+        // signs in calls the published actions over.
+        let Some(actions) = self.actions.get() else {
             let _ = child.kill();
             reap(child);
-            return Err(error);
+            return Err(format!(
+                "{app} cannot reach {origin} yet: this device hands no app a connection to its \
+                 actions"
+            ));
+        };
+        let attached = actions(&ours, app, workspace, child_pid)
+            .map_err(|error| {
+                format!("{app}'s {origin} connector took no connection to this device: {error}")
+            })
+            .and_then(|()| {
+                origin_connector::send_attachment(&ours, theirs).map_err(|error| {
+                    format!("{app}'s {origin} connector took no connection: {error}")
+                })
+            });
+        if let Err(error) = attached {
+            // A start that took no connection is a start that did not come up, whichever moment
+            // the process's end was noticed at: what it said of its own end is the failure, as it
+            // is for one that ends while this device waits for it to come up. Reading it that way
+            // keeps one exit one failure, and one app's row says one thing.
+            tracing::debug!(%error, app, origin, "an origin connector took no connection");
+            return Err(ended_before_up(app, origin, &mut child, said));
         }
         // A launcher that fails to start the app ends here, before it ever reads a reader: the
         // start did not come up, and what it said is why. One that runs on past the wait is up.
