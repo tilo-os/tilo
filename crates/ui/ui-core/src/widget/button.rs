@@ -2273,7 +2273,7 @@ impl Button {
         }
     }
 
-    fn hit_rect(&self) -> Rect {
+    pub(crate) fn hit_rect(&self) -> Rect {
         let rect = if self.role.flush() && !self.label.is_empty() {
             self.rect.inflate(self.metrics_now().pad_x, 0.0)
         } else {

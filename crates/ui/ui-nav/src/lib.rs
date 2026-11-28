@@ -4054,7 +4054,7 @@ impl NavShell {
                 let mut item = AccessNode::new(Role::MenuItem)
                     .with_name(name)
                     .with_action_target(format!("{MORE_TARGET}{}:{index}", column.key()))
-                    .with_bounds(header.more.rect())
+                    .with_bounds(header.more.target_rect())
                     .with_position(index.saturating_add(1), count)
                     .with_state(AccessState {
                         // It is drawn nowhere until the menu opens, so it takes the keyboard

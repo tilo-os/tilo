@@ -133,6 +133,13 @@ impl OverflowButton {
         self.rect
     }
 
+    /// Where a press reaches the button: its rect, grown to the least target a pointer or a
+    /// finger needs.
+    #[must_use]
+    pub fn target_rect(&self) -> Rect {
+        self.button.hit_rect()
+    }
+
     /// Whether anything is behind the API, so it stands in the row.
     #[must_use]
     pub fn is_shown(&self) -> bool {

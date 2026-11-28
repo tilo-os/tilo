@@ -480,7 +480,12 @@ fn place_header(
                 title_needs: needs,
                 title_has: has,
                 free_beside_title: free,
-                labelled_action: !use_compact || words_labelled,
+                // An action keeps a label only where it stands in the row saying words it
+                // could drop for its icon: a row whose actions all wait in its menu keeps none.
+                labelled_action: standing.iter().any(|&index| {
+                    widths.get(index).copied().unwrap_or(0.0)
+                        > compact.get(index).copied().unwrap_or(0.0) + 0.5
+                }),
                 primary_shown: alone.is_some()
                     || must == 0
                     || words
