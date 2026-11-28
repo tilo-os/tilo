@@ -124,6 +124,12 @@ impl AppBrokerState {
         let Some(running) = request.on_behalf_of else {
             return self.action_invoke(caller, None, None, request);
         };
+        // What proves a step was asked for is the invocation it serves, which this host attaches
+        // from its own record of that invocation while it runs; never anything the app sends.
+        let request = &tilo_actions::remote::InvokeRequest {
+            signed: None,
+            ..request.clone()
+        };
         let continued = match (caller.launched_app(), caller.workspace()) {
             (Some(app), Some(workspace)) => self
                 .running_original(app.as_str(), workspace, running)

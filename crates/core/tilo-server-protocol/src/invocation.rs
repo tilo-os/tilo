@@ -950,6 +950,34 @@ pub fn verify_agent_invocation(
     now_ns: u64,
 ) -> Result<DeviceCert, InvocationError> {
     let cert = verify_invocation(workspace, request, revocations, now_ns)?;
+    signed_by_agent(cert, (person, agent, agent_key))
+}
+
+/// Check the invocation `request` serves ([`verify_served`]) for the agent `agent` acting with its
+/// own key for the person `person`, as [`verify_agent_invocation`] checks a call the agent signs
+/// itself: what an app asks while it runs that agent's invocation, which the app's host carries as
+/// the call's proof. Whether the invocation still runs, and whether it called the app that asks,
+/// is for whoever decides the call.
+///
+/// # Errors
+///
+/// As [`verify_served`] and [`verify_agent_invocation`].
+pub fn verify_served_agent(
+    workspace: &str,
+    request: &InvokeRequest,
+    (person, agent, agent_key): (&[u8; 32], &str, &[u8; 32]),
+    revocations: &RevocationList,
+    now_ns: u64,
+) -> Result<DeviceCert, InvocationError> {
+    let cert = verify_served(workspace, request, revocations, now_ns)?;
+    signed_by_agent(cert, (person, agent, agent_key))
+}
+
+/// `cert`, when it is the key `agent_key` that `person` certified for the agent `agent`.
+fn signed_by_agent(
+    cert: DeviceCert,
+    (person, agent, agent_key): (&[u8; 32], &str, &[u8; 32]),
+) -> Result<DeviceCert, InvocationError> {
     if !signs_as_agent(&cert, agent) {
         return Err(InvocationError::NotAgentSigned);
     }
@@ -1466,6 +1494,60 @@ mod tests {
             assert_eq!(
                 as_agent(&tilo_member_types::key_agent_id(&[9; 32])),
                 Err(InvocationError::NotAgentSigned)
+            );
+        }
+
+        phase an_apps_call_for_an_agents_invocation_proves_that_agent_alone;
+        {
+            let (root, _) = UserIdentity::generate("Alice", 1);
+            let person = root.verifying_key().to_bytes();
+            let workspace = *uuid::Uuid::parse_str(WORKSPACE).unwrap().as_bytes();
+            let key = SigningKey::from_bytes(&[11; 32]);
+            let agent = key.verifying_key().to_bytes();
+            let ours = agent_grant_of(&root, &key, AgentScope::agent_in(workspace, "scribe"));
+            let parent = signed(&request(), &ours, &key, NOW);
+            let child_of = |parent: &InvokeRequest| {
+                let mut child = request();
+                child.on_behalf_of = Some(parent.invocation);
+                child.signed.clone_from(&parent.signed);
+                child
+            };
+            let mut entry = RevocationEntry {
+                user_public_key: person,
+                revoked_device_public_key: agent,
+                revoked_at_ns: NOW - 1,
+                reason: RevocationReason::Compromised,
+                signature: [0; 64],
+            };
+            sign_revocation_entry(&mut entry, &root).unwrap();
+            let mut revoked = RevocationList::new();
+            revoked.insert(entry).unwrap();
+            let none = RevocationList::new();
+            let served = |asked: &InvokeRequest, agent_id: &str, revocations: &RevocationList| {
+                verify_served_agent(WORKSPACE, asked, (&person, agent_id, &agent), revocations, NOW)
+            };
+            assert_eq!(served(&child_of(&parent), "scribe", &none), Ok(ours));
+            assert_eq!(
+                served(&child_of(&parent), "critic", &none),
+                Err(InvocationError::NotInvoker),
+                "it proves no other agent"
+            );
+            assert_eq!(
+                served(&child_of(&parent), "scribe", &revoked),
+                Err(InvocationError::Revoked),
+                "a key taken back proves nothing"
+            );
+            let mut elsewhere = child_of(&parent);
+            elsewhere.on_behalf_of = Some(tilo_actions::InvocationId::new());
+            assert_eq!(
+                served(&elsewhere, "scribe", &none),
+                Err(InvocationError::Mismatch(StatementMismatch::OnBehalfOf)),
+                "a call naming another invocation is not proven by this one"
+            );
+            assert_eq!(
+                served(&parent, "scribe", &none),
+                Err(InvocationError::Mismatch(StatementMismatch::OnBehalfOf)),
+                "the invocation is no call it serves"
             );
         }
 

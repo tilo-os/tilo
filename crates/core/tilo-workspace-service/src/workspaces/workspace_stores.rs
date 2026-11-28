@@ -324,10 +324,18 @@ impl Workspaces {
             .held(workspace)
             .await
             .ok_or(ActionCallError::UnknownAction)?;
-        let certificate = self
+        let certificate = match self
             .certified_key(workspace, &hosted, (caller, certificate), request)
             .await
-            .ok_or(ActionCallError::UnknownAction)?;
+        {
+            Some(certificate) => certificate,
+            // An agent working through an app is told so in words: it reaches only what the
+            // invocation it asked of that app proves, while that runs.
+            None if acting.is_agent() && acting.app().is_some() => {
+                return Err(ActionCallError::refused(through_app_refusal(caller)));
+            }
+            None => return Err(ActionCallError::UnknownAction),
+        };
         let certificate = &certificate;
         let now = tilo_clock::wall();
         let access = hosted
@@ -501,14 +509,40 @@ impl Workspaces {
         match request {
             Some(request) => {
                 let agent = caller.acting().agent_id()?;
-                let signed = tilo_server_protocol::invocation::verify_agent_invocation(
-                    &workspace.to_string(),
-                    request,
-                    (user, agent, key),
-                    &self.revocations(),
-                    tilo_clock::unix_now_ns(),
-                )
-                .ok()?;
+                let workspace = workspace.to_string();
+                let now = tilo_clock::unix_now_ns();
+                let served = request
+                    .signed
+                    .as_deref()
+                    .filter(|signed| signed.serves(request));
+                let signed = match served {
+                    // A call an app makes while it runs an agent's invocation carries that
+                    // invocation, which the app's host attached from the call it serves, still
+                    // running: it proves the agent asked that app, and only that app's calls.
+                    Some(served) => {
+                        let app = caller.acting().app()?;
+                        let (called_in, called_app) = served.called_app()?;
+                        if called_in != workspace || called_app != app.as_str() {
+                            return None;
+                        }
+                        tilo_server_protocol::invocation::verify_served_agent(
+                            &workspace,
+                            request,
+                            (user, agent, key),
+                            &self.revocations(),
+                            now,
+                        )
+                        .ok()?
+                    }
+                    None => tilo_server_protocol::invocation::verify_agent_invocation(
+                        &workspace,
+                        request,
+                        (user, agent, key),
+                        &self.revocations(),
+                        now,
+                    )
+                    .ok()?,
+                };
                 // The key signed it, and the workspace holds it still.
                 held().await.map(|_| signed)
             }
@@ -520,6 +554,19 @@ impl Workspaces {
             None => None,
         }
     }
+}
+
+/// What an agent working through an app is told when what it asks there is not the call of an
+/// invocation it asked of that app, still running.
+fn through_app_refusal(caller: &Caller) -> String {
+    let agent = caller
+        .agent_name()
+        .or_else(|| caller.acting().agent_id())
+        .unwrap_or("This agent");
+    let app = caller.acting().app().map_or("this app", |app| app.as_str());
+    format!(
+        "{agent} may not do this through {app}: only what it asked {app} to do, while that runs"
+    )
 }
 
 /// What `verdict` answers a change an agent makes: what the people it acts for answer, and its

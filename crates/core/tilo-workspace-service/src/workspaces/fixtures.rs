@@ -2446,7 +2446,8 @@ pub fn approved(
 /// `request` as `caller` sends it from `device` in `workspace`: signed with the device's key
 /// when the caller is its own person, or an agent that device handed its session to, and
 /// [`admit_device`] admitted it, as a person's device signs every call it sends. An agent with a
-/// key of its own signs under that key, never its person's device's.
+/// key of its own signs under that key, never its person's device's. A call an app makes while it
+/// works for an agent is the app's, which nobody signs: it carries what it serves, or nothing.
 pub fn signed_from(
     request: &tilo_actions::remote::InvokeRequest,
     workspace: &str,
@@ -2457,6 +2458,7 @@ pub fn signed_from(
     let mut request = request.clone();
     if let Some(key) = admitted_key(device)
         && (!acting.is_agent() || acting.handed)
+        && !(acting.is_agent() && acting.app().is_some())
         && acting.people() == [person.as_str()]
     {
         request.signed = Some(Box::new(
@@ -2529,9 +2531,16 @@ impl<P: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static>
     ) -> tilo_actions::remote::Pending<
         Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
     > {
-        // The device signs each call it sends, an answer sent again included.
+        // The device signs each call it sends, an answer sent again included; a call an app
+        // makes for an invocation it serves goes with that invocation as it is.
         let mut request = request;
-        request.signed = None;
+        if !request
+            .signed
+            .as_deref()
+            .is_some_and(|signed| signed.serves(&request))
+        {
+            request.signed = None;
+        }
         let request = signed_from(&request, &self.workspace, (&self.device, caller));
         // A governance change the host asks the device to sign, it signs as every device does
         // ([`tilo_peer_state::asked_signing`]), and asks again with it.
