@@ -1756,6 +1756,10 @@ pub fn document(title: &str, theme: &tilo_ui_base::Theme, body: &str, tail: &str
 
 /// The page's own stylesheet: the shared components' styles every rendered view takes its looks
 /// from, by role, in the theme's properties ([`theme_css`]).
+///
+/// `text-rendering:geometricPrecision` keeps the faces' advances unhinted, as the app sets them.
+/// Under it Chromium floors the face's ascent: a 13 px label (ascent 12.61) stands its baseline
+/// 1 px above the app's, while 12, 14, 16 and 20 px land on the app's row.
 pub const PAGE_CSS: &str = include_str!("page.css");
 
 /// The compositions the page tests draw, shared with the app runner's tests above the toolkit.
