@@ -76,6 +76,7 @@ allowed = [
     "tilo-theme-sdk",
     "tilo-tts",
     "tilo-ui-base",
+    "tilo-ui-controls",
     "tilo-ui-graph",
     "tilo-ui-macros",
     "tilo-ui-paint",
