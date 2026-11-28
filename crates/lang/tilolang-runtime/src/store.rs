@@ -1658,6 +1658,19 @@ impl DeliveryState {
     }
 }
 
+/// What a change made of a key: it wrote a record under it, it removed or re-keyed the record the
+/// store's index answers, or it wrote nothing of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyIn {
+    /// The record this change wrote under the key.
+    Found(ResourceRef),
+    /// This change removed or re-keyed the record the index holds under the key: the key answers
+    /// none, whatever the index still says.
+    Gone,
+    /// This change wrote nothing of the key: the store's index answers it.
+    Unknown,
+}
+
 pub trait Store {
     /// What the store has read so far, counted: work that does not depend on the machine or
     /// its load, which a profile charges to the unit that read it. A store that counts none
@@ -2026,6 +2039,15 @@ pub trait Store {
         order: Option<&crate::query::Order>,
     ) -> Result<Option<ResourceRef>, StoreError> {
         Ok(self.select(ty, pred, order)?.into_iter().next())
+    }
+
+    /// What the open transaction `txn` made of the key `field` = `value` of `ty`: the record it
+    /// wrote under it, that it removed or re-keyed the record the store holds under it, or that
+    /// it wrote nothing of it and the store's index answers. A store that keeps no such map
+    /// answers [`KeyIn::Unknown`].
+    fn key_in(&self, txn: Txn, ty: &TypeId, field: &str, value: &str) -> KeyIn {
+        let _ = (txn, ty, field, value);
+        KeyIn::Unknown
     }
 
     /// When what a query that read the clock answers next changes, given the fields it compared

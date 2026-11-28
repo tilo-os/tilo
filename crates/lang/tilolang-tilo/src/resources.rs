@@ -38,9 +38,10 @@ use tilolang_runtime::ids::{Actor, DocId, FieldId, ItemId, RunId, TypeId};
 use tilolang_runtime::meta::{FieldKind, Meta, Ty};
 use tilolang_runtime::store::{
     ANY_FIELD, Applied, BytesData, ChangeNote, ChangeSummary, ClockField, DeliveryState,
-    EffectEntry, EffectState, FieldKey, FieldRead, FieldSpec, FieldValue, Link, LinkHow, Listing,
-    Lit, Mutation, NewResource, NextChange, PagedItems, Pred, RecordReach, Scalar, Settled, Store,
-    StoreError, SubId, Txn, Version, VersionKind, doc_of, field_json, field_of, ordered_cmp,
+    EffectEntry, EffectState, FieldKey, FieldRead, FieldSpec, FieldValue, KeyIn, Link, LinkHow,
+    Listing, Lit, Mutation, NewResource, NextChange, PagedItems, Pred, RecordReach, Scalar,
+    Settled, Store, StoreError, SubId, Txn, Version, VersionKind, doc_of, field_json, field_of,
+    ordered_cmp,
 };
 use tilolang_runtime::value::ResourceRef;
 
@@ -205,6 +206,9 @@ struct TxnState {
     collections: BTreeMap<DocId, BTreeSet<FieldKey>>,
     /// The key of the item last put at the end of each collection (holder, field) here.
     last_keys: HashMap<(String, String), String>,
+    /// Every key field value this change wrote, by (kind, field, value): the record it wrote
+    /// under it, or `None` for a record it removed or re-keyed, which the index may still answer.
+    keys: HashMap<(String, String, String), Option<String>>,
     /// What [`Inner::local`] held when it began, put back on rollback.
     before: HashMap<String, Before>,
 }
@@ -2852,6 +2856,11 @@ impl ResourceStore {
                 .borrow()
                 .get(id)
                 .is_some_and(Option::is_some);
+        let before_held = match &before {
+            Before::Was(was) => was.clone(),
+            Before::Unwritten => None,
+        }
+        .or_else(|| self.inner.cache.borrow().get(id).cloned().flatten());
         let indexed = self.txn_mut(txn, |state| {
             state.before.entry(id.to_owned()).or_insert(before);
             if !state.dirty.contains_key(id) {
@@ -2865,6 +2874,11 @@ impl ResourceStore {
             .as_ref()
             .map(|held| held.kind.clone())
             .or_else(|| self.kind_held(id));
+        if let Some(kind) = &kind {
+            // What this change makes of each key of the record: one it writes is found under it,
+            // and one it no longer holds is gone, whatever the store's index still says.
+            self.note_keys(txn, id, kind, before_held.as_ref(), held.as_ref())?;
+        }
         match kind {
             // An edit of what the index does not hold (a note's body as a person types it)
             // neither adds, removes nor moves an item: a listing reads the index alone, so only
@@ -2917,6 +2931,55 @@ impl ResourceStore {
         }
         self.inner.local.borrow_mut().insert(id.to_owned(), held);
         Ok(())
+    }
+
+    /// The change `txn` now finds `id` by each key it writes, and no longer by a key it held and
+    /// released: what a key lookup inside the action reads before the store's index answers.
+    fn note_keys(
+        &self,
+        txn: Txn,
+        id: &str,
+        kind: &str,
+        before: Option<&Held>,
+        after: Option<&Held>,
+    ) -> Result<(), StoreError> {
+        let text = |cell: &Cell| match cell {
+            Cell::One(Value::Text(text)) => Some(text.clone()),
+            _ => None,
+        };
+        self.txn_mut(txn, |state| {
+            if let Some(after) = after {
+                for (name, cell) in &after.fields {
+                    if let Some(value) = text(cell) {
+                        state
+                            .keys
+                            .insert((kind.to_owned(), name.clone(), value), Some(id.to_owned()));
+                    }
+                }
+            }
+            if let Some(before) = before {
+                for (name, cell) in &before.fields {
+                    let Some(value) = text(cell) else {
+                        continue;
+                    };
+                    let still = after
+                        .and_then(|after| after.fields.get(name))
+                        .and_then(text)
+                        .is_some_and(|now| now == value);
+                    if still {
+                        continue;
+                    }
+                    let key = (kind.to_owned(), name.clone(), value);
+                    if state
+                        .keys
+                        .get(&key)
+                        .is_none_or(|held| held.as_deref() == Some(id))
+                    {
+                        state.keys.insert(key, None);
+                    }
+                }
+            }
+        })
     }
 
     /// The kind of the resource `id`, as written here or read from the store.
@@ -5997,6 +6060,26 @@ impl Store for ResourceStore {
             }
         }
         Err(not_found(format!("the collection holding {}", id_of(at))))
+    }
+
+    fn key_in(&self, txn: Txn, ty: &TypeId, field: &str, value: &str) -> KeyIn {
+        let Ok(kind) = self.kind_of_type(ty) else {
+            return KeyIn::Unknown;
+        };
+        let name = self
+            .field(ty, field)
+            .map_or_else(|| field.to_owned(), |entry| entry.name);
+        let open = self.inner.txn.borrow();
+        let Some(state) = open.as_ref().filter(|state| state.id == txn.0) else {
+            return KeyIn::Unknown;
+        };
+        match state.keys.get(&(kind, name, value.to_owned())) {
+            Some(Some(id)) => {
+                ResourceRef::parse_id(id, ty.clone()).map_or(KeyIn::Unknown, KeyIn::Found)
+            }
+            Some(None) => KeyIn::Gone,
+            None => KeyIn::Unknown,
+        }
     }
 
     fn begin(&mut self) -> Result<Txn, StoreError> {

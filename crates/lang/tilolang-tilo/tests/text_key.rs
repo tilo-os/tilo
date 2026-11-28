@@ -39,14 +39,44 @@ fn found_name(uid: Text) -> Text {
 action found(b: Book, uids: Text) -> Text {
     uids.split(",").map(uid -> found_name(uid)).join(",")
 }
-action rerename(b: Book, old: Text, new: Text) {
+action rerename(b: Book, old: Text, new: Text) -> Text {
     let found = Card.key(old)
     if let card = found { card.uid = new }
+    let gone = match Card.key(old) {
+        .some(_) => "found",
+        .none => "gone",
+    }
+    let held = match Card.key(new) {
+        .some(found) => found.name,
+        .none => "gone",
+    }
+    "{gone}|{held}"
+}
+
+/// Removes the card `uid` names and looks the key up again in the same action: none.
+action dropped(b: Book, uid: Text) -> Text {
+    if let card = Card.key(uid) { b.cards.remove(card) }
+    match Card.key(uid) {
+        .some(_) => "found",
+        .none => "gone",
+    }
 }
 action drop_card(b: Book, uid: Text) {
     let found = Card.key(uid)
     if let card = found { b.cards.remove(card) }
 }
+
+/// Writes a card per id and finds each by its key in the same action, answering how many it
+/// found: every key the change writes is found by the change.
+action written(b: Book, uids: Text) -> Int {
+    let found: Int = 0
+    for uid in uids.split(",") {
+        b.cards.insert(Card(name: uid, uid: uid))
+        if let card = Card.key(uid) { found = found + 1 }
+    }
+    found
+}
+
 "#;
 
 fn me() -> Actor {
@@ -118,6 +148,68 @@ tilo_test_env::scenario! {
         assert_eq!(filed(&host, &book, "u2"), "u1", "the new key finds it");
         run(&host, "drop_card", vec![Value::resource(&book), Value::text("u2")]);
         assert_eq!(filed(&host, &book, "u2"), "", "a removed card is not found");
+    }
+
+    phase every_key_a_change_writes_is_found_by_the_change;
+    {
+        let host = Host::new(me(), || None).expect("a host");
+        host.load_builtin(SOURCE, "").expect("the package loads");
+        // One action writes each book's cards and finds every one of them by its key: the count
+        // found is the count written, and a card costs the change's map about the same at twenty
+        // thousand as at five.
+        let book = new_book(&host);
+        let mut per_card: Vec<(i32, f64)> = Vec::new();
+        for count in [5_000_i32, 10_000, 20_000] {
+            let uids: Vec<String> = (0..count).map(|i| format!("w{count}-{i}")).collect();
+            let started = std::time::Instant::now();
+            let found = run(
+                &host,
+                "written",
+                vec![Value::resource(&book), Value::text(uids.join(","))],
+            );
+            let took = started.elapsed();
+            assert_eq!(
+                found,
+                Value::Int(i64::from(count)),
+                "every key of the {count} the change wrote is found by the change"
+            );
+            per_card.push((count, took.as_secs_f64() / f64::from(count)));
+        }
+        let first = per_card.first().map_or(0.0, |(_, each)| *each);
+        let last = per_card.last().map_or(0.0, |(_, each)| *each);
+        println!("a written card, found by its key, at 5k, 10k and 20k: {per_card:?}");
+        assert!(
+            last <= first * 3.0,
+            "the change's key is a map's, not a walk of what it wrote: {per_card:?}"
+        );
+        // A key the change released is gone and the key it holds finds the card, in one action;
+        // a record it removed is gone.
+        let card = |uid: &str, name: &str| {
+            run(
+                &host,
+                "add",
+                vec![
+                    Value::resource(&book),
+                    Value::text(uid),
+                    Value::text(name),
+                ],
+            )
+        };
+        card("x", "Renamed");
+        assert_eq!(
+            run(
+                &host,
+                "rerename",
+                vec![Value::resource(&book), Value::text("x"), Value::text("y")],
+            ),
+            Value::text("gone|Renamed"),
+            "the key the card held answers none and the key it holds finds it, in one action"
+        );
+        assert_eq!(
+            run(&host, "dropped", vec![Value::resource(&book), Value::text("y")]),
+            Value::text("gone"),
+            "the key of a card the action removed answers none"
+        );
     }
 
     phase two_members_inserting_one_key_resolve_to_the_same_record;

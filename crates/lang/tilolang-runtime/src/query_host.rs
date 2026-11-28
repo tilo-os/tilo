@@ -11,7 +11,7 @@ use crate::core::{Args, Core, HResult, trap};
 use crate::engine::Wasm;
 use crate::meta::EnumMeta;
 use crate::query::{Clock, Query, Term, declared_order, find, resolve};
-use crate::store::{FieldSpec, Lit, lit_of, ordered_cmp};
+use crate::store::{FieldSpec, KeyIn, Lit, lit_of, ordered_cmp};
 use crate::value::{RefValue, Value};
 
 /// Whether items a query asks no order of are listed as they are: a collection its view already
@@ -380,6 +380,25 @@ impl Core {
         let Some((_, info)) = self.registry.borrow().type_info(&ty) else {
             return trap(format!("key: the type `{ty}` is not declared"));
         };
+        // What the change being made wrote of the key stands before what the store's index
+        // holds: a record this action just made is found by its key in the same action, and a
+        // record it removed or re-keyed is not found under the key the index still has.
+        let open = {
+            let frames = self.frames.borrow();
+            frames.action().map(|state| state.txn)
+        };
+        if let Some(txn) = open {
+            match self.store.borrow().key_in(txn, &ty, &field, &value) {
+                KeyIn::Found(found) => {
+                    return Ok(Value::some(Value::Ref(RefValue {
+                        target: Rc::new(found),
+                        author: Some(author),
+                    })));
+                }
+                KeyIn::Gone => return Ok(Value::none()),
+                KeyIn::Unknown => {}
+            }
+        }
         let written = tilolang::pred::Pred::Cmp(
             tilolang::pred::CmpOp::Eq,
             tilolang::pred::Operand::Field(field),

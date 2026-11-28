@@ -398,6 +398,19 @@ impl Frames {
         None
     }
 
+    /// The action being run, under whatever calls and views it went through: the transaction its
+    /// writes are made in, which a lookup inside it reads first. `None` where no action runs.
+    pub fn action(&self) -> Option<&ActionState> {
+        for frame in self.stack.iter().rev() {
+            match &frame.kind {
+                FrameKind::Call | FrameKind::Pure | FrameKind::View(_) => {}
+                FrameKind::Action(state) => return Some(state),
+                FrameKind::Program(_) => return None,
+            }
+        }
+        None
+    }
+
     /// [`Self::view`], to record in.
     pub fn view_mut(&mut self) -> Option<&mut ViewState> {
         for frame in self.stack.iter_mut().rev() {
