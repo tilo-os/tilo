@@ -942,20 +942,14 @@ impl HostPlatform {
 
     /// Register the engines that keep what they make in this app's content store: each holds
     /// the store this instance was handed, so a job it runs keeps its file there as it ends.
+    #[cfg(feature = "app-launch")]
     fn register_content_engines(&self) {
-        #[cfg(all(
-            feature = "app-launch",
-            any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))
-        ))]
-        {
-            crate::print_centre_engine::register(self.store());
-        }
-        #[cfg(feature = "app-launch")]
+        #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+        crate::print_centre_engine::register(self.store());
         crate::photos_engine::register(self.store(), self.previews());
         // A terminal's pictures and transcripts are kept in this app's store, as its window's
         // own content; what wakes the window when the grid changed is the toolbox's, set when
         // the session is handed to it.
-        #[cfg(feature = "app-launch")]
         tilo_terminal::ops::configure(self.store().clone(), None);
     }
 }
