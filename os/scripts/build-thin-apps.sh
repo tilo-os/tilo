@@ -307,10 +307,14 @@ cd "$REPO"
 # goes through thin-app/rustc-wrapper. Outside this order, sccache 0.17 rejects
 # an absolute compiler as a second input.
 #
-# A t job already gives every compile its own wrapper and the compiler cache:
-# that cache is the one outer wrapper, and the workspace wrapper below it is
-# still ours to name.
+# A t job gives every compile its own wrapper and the compiler cache, and cargo
+# hands that wrapper the workspace wrapper as the compiler: in front, t would
+# have to key the arguments before the wrapper adds its flags, and it caches no
+# compile of a workspace wrapper that isn't clippy's, so every member compiled
+# again on every dispatch. In the workspace wrapper's place, t is the compiler
+# the wrapper runs, and every flag the wrapper adds is in the arguments it keys.
 under_t=$t_job
+wrapper_config=(--config "build.rustc-workspace-wrapper=\"$THIN_APP_WRAPPER\"")
 if [ "$under_t" -eq 0 ] && [[ -n ${RUSTC_WRAPPER:-} && ${RUSTC_WRAPPER} != "$REPO"/tools/ci/thin-app/* ]]; then
     cache_path=$RUSTC_WRAPPER
     cache_config=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$cache_path")
@@ -338,6 +342,18 @@ elif [ "$under_t" -eq 0 ] && [[ ${RUSTC_WRAPPER-unset} != "$REPO"/tools/ci/thin-
                           --config 'env.TILO_THIN_SCCACHE.force=true')
     fi
     extra_cargo_args+=(--config 'build.rustc-wrapper="tools/ci/thin-app/sccache"')
+elif [ "$under_t" -eq 1 ]; then
+    # The workspace wrapper is named where t's wrapper was: cargo runs it as every compile's
+    # wrapper, and tools/ci/rustc-thin-app-wrapper.sh runs whatever TILO_THIN_SCCACHE names in
+    # front of the compiler, so the job's own wrapper becomes that compiler and runs each
+    # compile with the flags the wrapper adds. Named relative to the tree's root, which cargo
+    # resolves when it reads the setting, so the wrapper is spawned from each compile's own
+    # working directory -- a registry crate's is its unpacked package, where an absolute
+    # /proc/self/cwd path names nothing. Cargo hashes the resolved path into a crate's
+    # `-C metadata`, and the job's tree is at one path for every job.
+    export TILO_THIN_SCCACHE=$RUSTC_WRAPPER
+    unset RUSTC_WRAPPER
+    wrapper_config=(--config 'build.rustc-wrapper="tools/ci/rustc-thin-app-wrapper.sh"')
 fi
 message_format=()
 if [ "$BUILD_PHASE" != verify ] && [ -n "${SDK_COMPILER_UNITS:-}" ]; then
@@ -364,7 +380,7 @@ if [ "$BUILD_PHASE" != verify ]; then
 # checkout (THIN_APP_WRAPPER, which tools/ci/thin-app/* compare against).
 thin_build() {
     "${CARGO:-cargo}" build --locked --profile "$PROFILE" --features "$feature_csv" "${extra_cargo_args[@]}" \
-        --config "build.rustc-workspace-wrapper=\"$THIN_APP_WRAPPER\"" \
+        "${wrapper_config[@]}" \
         --config "env.TILO_THIN_BIN_CRATES=\"$thin_crates\"" \
         --config "env.TILO_THIN_OPTIMIZE=\"$optimize\"" \
         --config "env.TILO_THIN_ENTRY_ENGINES=\"$entry_engines\"" \
