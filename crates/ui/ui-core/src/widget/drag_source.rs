@@ -344,11 +344,14 @@ impl Decorator for DragSource {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
-            } if self.lift.is_some() => {
-                if self.release() == Some(true) {
+            } => {
+                if self.lift.is_some() && self.release() == Some(true) {
                     *ctx.handled = true;
                     return;
                 }
+                // The press stayed put: its release is the child's own click, as though this
+                // wrapper were not there, so a row still opens and a card still activates.
+                self.column.handle_event(event, ctx);
             }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed

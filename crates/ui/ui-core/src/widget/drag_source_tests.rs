@@ -562,3 +562,30 @@ fn a_rows_files_dragged_inside_the_window_land_on_the_target_as_files() {
         ]))
     );
 }
+
+/// A press on what a source wraps that stays put is the child's click: the release reaches it as
+/// though the source were not there, so a card still activates and a row still opens.
+#[test]
+fn a_press_that_stays_put_still_reaches_what_the_source_wraps() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let pressed = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&pressed);
+    let button = tilo_ui_controls::widget::Button::new("go", "Go")
+        .on_click(move || counted.set(counted.get() + 1));
+    let mut laid = Laid::of(
+        DragSource::new("source", Box::new(button), "thing", "the thing"),
+        300.0,
+        400.0,
+    );
+    let at = laid.source_centre();
+    laid.send(&tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y));
+    laid.send(&tilo_ui_base::synthetic_input::mouse_press());
+    laid.release();
+    assert_eq!(
+        pressed.get(),
+        1,
+        "the press stayed put: it is the child's click"
+    );
+}
