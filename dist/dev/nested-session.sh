@@ -536,9 +536,12 @@ export TILO_SYSTEM_INTERFACES=$repo_root/os/usr/share/tilo/system-interfaces.tom
 [[ ${TILO_MACHINE:-} == owned ]] || export TILO_MACHINE=hosted
 # The desktop this window runs in names itself for the session's bar: a session
 # hosted in a window says where the person's work really is, by that desktop's
-# name rather than by an id nothing on the bar could read.
+# name rather than by an id nothing on the bar could read. `uname -n` is the
+# kernel's answer, as `hostname` prints it, and needs no package of its own: the
+# image a check's walk boots carries no `hostname`, and a guarded default does
+# not make its absence silent in every session log.
 if [[ ${TILO_MACHINE:-} != owned ]]; then
-    export TILO_HOSTED_AT=${TILO_HOSTED_AT:-$(hostname)}
+    export TILO_HOSTED_AT=${TILO_HOSTED_AT:-$(uname -n)}
 fi
 # The private D-Bus answers no Secret Service, so secrets (the collaboration
 # channels' keys among them) go to the sealed file store a headless machine

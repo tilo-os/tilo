@@ -584,6 +584,14 @@ def asked_once(socket_path: Path, path: str, args: dict) -> tuple[dict, int | No
 #: its error stream (a tilolang process's engine refusal, which nothing else reports).
 DAEMON_LOG = "warn,tilo_runtime=info,tilo::app_output=info"
 
+#: What a walk's device daemons take unless the walk's environment says otherwise: no relay. A
+#: device on number 0's relays has its endpoint ask the network where it is reached — DNS for the
+#: relay it publishes itself at, and a UPnP search over SSDP to the gateway's port — which a walk
+#: needs none of: no one dials it from elsewhere, and the session it serves reaches it on this
+#: machine's own socket, as `nested-session.sh --headless` relays through nothing. A walk whose
+#: devices must reach each other elsewhere names `TILO_RELAY` (and `TILO_LAN_NETWORKS`).
+OFFLINE = {"TILO_RELAY": "none"}
+
 
 class MachineDaemon:
     """This computer's device daemon, started the way Tilo OS's system unit starts it, and the
@@ -668,7 +676,7 @@ class MachineDaemon:
         logs = self.out / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         system, publishers, user = self._own_store()
-        env = {**os.environ,
+        env = {**OFFLINE, **os.environ,
                # The unit's own environment, over the walk's identity root.
                "HOME": str(self.PROFILE),
                "TILO_IDENTITY_ROOT": str(self.state / "identity"),
@@ -1666,7 +1674,7 @@ class Devices:
         else:
             real_apps.hand_over(state, account)
         if account is not None:
-            daemon_env = {**os.environ, **(env or {}),
+            daemon_env = {**OFFLINE, **os.environ, **(env or {}),
                           **real_apps.account_env(account, state),
                           "TILO_RUNTIME_PROFILE": str(state / "profile"),
                           "CREDENTIALS_DIRECTORY": str(credentials),

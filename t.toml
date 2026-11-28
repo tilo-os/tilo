@@ -7922,7 +7922,10 @@ proof = ["tilolang", "two-people", "mail-two-members", "agent-sessions", "sessio
 # The session runs as the seat's account, in a login's runtime directory, on a system bus of its
 # own that serves the machine's power authorities, as a device has them: Chromium refuses its
 # sandbox as root, the shell runtime and the system bus are the login's, and Settings reads the
-# display snapshot the compositor publishes there (tools/ci/app-walk.sh).
+# display snapshot the compositor publishes there (tools/ci/app-walk.sh). The device it starts
+# relays through nothing (`nested-session.sh --headless`, `app-walk.py`'s `OFFLINE`), so the walk
+# needs no `egress`: it resolves no name and probes no gateway, and a run whose sandbox refused a
+# packet is the walk reaching out where it should not.
 [[check]]
 name = "app-walk/{app}"
 run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/{app} {app} ${T_INPUT_WALK:+--only-walk \"$T_INPUT_WALK\"}"
