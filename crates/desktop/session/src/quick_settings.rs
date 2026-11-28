@@ -367,6 +367,8 @@ mod tests {
         // panel is drawn or not, and a control moves in front of the one it was dropped on.
         {
             let _home = tilo_test_env::TestHome::new().expect("a home");
+            // The session reads the settings its profile keeps as its `main` has it read them.
+            settings_store::register_outside();
             let mut service = QuickSettingsService::new();
             assert!(shown(&service).contains("bluetooth"), "{}", shown(&service));
 

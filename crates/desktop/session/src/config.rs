@@ -588,6 +588,8 @@ mod tests {
     #[test]
     fn the_power_settings_are_the_policy_and_the_idle_timers_the_session_runs() {
         let _home = tilo_test_env::TestHome::new().expect("a home");
+        // The session reads the settings its profile keeps as its `main` has it read them.
+        settings_store::register_outside();
         settings_store::update_section(
             settings_store::power::SECTION,
             serde_json::Map::from_iter([
@@ -626,6 +628,8 @@ mod tests {
     #[test]
     fn the_assists_the_person_turned_on_reach_the_compositors_filters() {
         let _home = tilo_test_env::TestHome::new().expect("a home");
+        // The session reads the settings its profile keeps as its `main` has it read them.
+        settings_store::register_outside();
         settings_store::update_section(
             tilo_accessibility_settings::SECTION,
             serde_json::Map::from_iter([
