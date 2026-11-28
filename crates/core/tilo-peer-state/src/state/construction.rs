@@ -101,6 +101,7 @@ impl StatePeer {
                 pending_bytes: 0,
                 exact_admissions: ExactAdmissions::default(),
                 exact_selected: false,
+                approved: Shared::default(),
             },
             surfaces: process_default().0,
             app_surfaces: process_default().1,

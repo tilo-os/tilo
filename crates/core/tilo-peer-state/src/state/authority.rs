@@ -513,9 +513,7 @@ impl StatePeer {
     }
 
     pub fn revocations(&self) -> Vec<tilo_user_identity::RevocationEntry> {
-        let mut entries = self.core.revocations.iter().cloned().collect::<Vec<_>>();
-        entries.sort_by_key(|entry| entry.revoked_device_public_key);
-        entries
+        self.core.revocations_list()
     }
     /// Where this replica stands on each writer's line of each record: what a device replaying
     /// its history sends after. A record whose stored history was set aside stands nowhere, as one
@@ -1440,6 +1438,7 @@ impl StatePeer {
     /// decides nothing about it: every device that holds the workspace reads
     /// the same grants, and the person and the signer still bound the agent.
     pub(crate) fn approved_keys(&self, now: SystemTime) -> Vec<tilo_action_policy::Grant> {
+        let approved_devices = self.core.approving_devices();
         let workspace = &self.core.workspace;
         let now_ms = now_ns(now) / 1_000_000;
         let workspace_doc = self.core.workspace_doc.as_ref();
@@ -1453,7 +1452,7 @@ impl StatePeer {
             })
         };
         let mut grants = Vec::new();
-        for device in self.core.certificates.keys() {
+        for device in approved_devices.iter() {
             if ended(device) {
                 continue;
             }

@@ -35,7 +35,7 @@ use automerge::ChangeHash;
 use collab_types::SignedOp;
 use tilo_lock::MutexRecover as _;
 
-use super::{CachedDocument, StatePeer, backend::PeerCore, workspace};
+use super::{CachedDocument, Shared, StatePeer, backend::PeerCore, workspace};
 
 /// What a write says of the governance it was written under.
 #[derive(Clone, Copy)]
@@ -309,6 +309,7 @@ impl StatePeer {
                 pending_bytes: 0,
                 exact_admissions: crate::admission::ExactAdmissions::default(),
                 exact_selected: false,
+                approved: Shared::default(),
             },
             surfaces: self.surfaces.clone(),
             app_surfaces: self.app_surfaces.clone(),

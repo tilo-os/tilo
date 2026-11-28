@@ -6,6 +6,7 @@ use super::{
 };
 use crate::shared::Shared;
 use std::sync::{Arc, OnceLock};
+use tilo_lock::MutexRecover;
 pub(super) mod access;
 pub(super) mod identities;
 pub(super) mod member;
@@ -560,6 +561,10 @@ pub(super) struct PeerCore {
     pub(super) pending_bytes: usize,
     pub(super) exact_admissions: ExactAdmissions,
     pub(super) exact_selected: bool,
+    /// The devices whose keys this copy's authorization may approve, read once for the frames
+    /// that follow: walking every certificate of a workspace of hundreds for each frame cost
+    /// it the size of its member list for every one of them.
+    pub(super) approved: Shared<std::sync::Mutex<Option<Approving>>>,
 }
 impl Clone for PeerCore {
     fn clone(&self) -> Self {
@@ -577,7 +582,33 @@ impl Clone for PeerCore {
             pending_bytes: self.pending_bytes,
             exact_admissions: self.exact_admissions.clone(),
             exact_selected: self.exact_selected,
+            approved: self.approved.clone(),
         }
+    }
+}
+
+/// The devices [`PeerCore::approving_devices`] read as able to contribute a grant, and the
+/// authorization they were read on ([`StatePeer::approved_keys`]).
+pub(super) struct Approving {
+    workspace: String,
+    governance: Option<CachedDocument>,
+    certificates: Shared<BTreeMap<[u8; 32], VerifiedCertificate>>,
+    revocations: Vec<tilo_user_identity::RevocationEntry>,
+    devices: Arc<Vec<[u8; 32]>>,
+}
+
+impl Approving {
+    /// Whether `core` holds the authorization this was read on: a change to what it read
+    /// detaches the copy it is kept with.
+    fn still_holds(&self, core: &PeerCore) -> bool {
+        self.workspace == core.workspace
+            && match (&self.governance, &core.workspace_doc) {
+                (None, None) => true,
+                (Some(read), Some(now)) => CachedDocument::same_state(read, now),
+                _ => false,
+            }
+            && Shared::ptr_eq(&self.certificates, &core.certificates)
+            && self.revocations == core.revocations_list()
     }
 }
 
@@ -601,6 +632,54 @@ impl std::fmt::Display for CertificateLookupError {
     }
 }
 impl PeerCore {
+    /// The devices whose keys this copy's authorization approves, or may: each with a
+    /// certificate naming an agent reaching this workspace, or a delegation its person's root
+    /// signed. Every other device contributes no grant, whatever the time, so a workspace of
+    /// hundreds is walked for its agents alone, once, however many frames it decides
+    /// ([`StatePeer::approved_keys`]).
+    pub(super) fn approving_devices(&self) -> Arc<Vec<[u8; 32]>> {
+        let read = self.approved.lock_recover();
+        if let Some(held) = read.as_ref()
+            && held.still_holds(self)
+        {
+            return Arc::clone(&held.devices);
+        }
+        drop(read);
+        let doc = self.workspace_doc.as_ref();
+        let devices = self
+            .certificates
+            .iter()
+            .filter(|(device, certificate)| {
+                let agent = certificate
+                    .capabilities
+                    .agent
+                    .as_ref()
+                    .is_some_and(|scope| scope.reaches(&self.workspace));
+                let delegated = doc
+                    .and_then(|doc| doc.identities().get(&hex::encode(device)))
+                    .is_some_and(|row| row.as_ref().is_ok_and(|row| row.delegate.is_some()));
+                agent || delegated
+            })
+            .map(|(device, _)| *device)
+            .collect::<Vec<_>>();
+        let devices = Arc::new(devices);
+        *self.approved.lock_recover() = Some(Approving {
+            workspace: self.workspace.clone(),
+            governance: self.workspace_doc.clone(),
+            certificates: self.certificates.clone(),
+            revocations: self.revocations_list(),
+            devices: Arc::clone(&devices),
+        });
+        devices
+    }
+
+    /// The revocations this copy holds, by the device they revoke.
+    pub(super) fn revocations_list(&self) -> Vec<tilo_user_identity::RevocationEntry> {
+        let mut entries = self.revocations.iter().cloned().collect::<Vec<_>>();
+        entries.sort_by_key(|entry| entry.revoked_device_public_key);
+        entries
+    }
+
     pub(super) fn certificate_typed(
         &self,
         source: &[u8; 32],
