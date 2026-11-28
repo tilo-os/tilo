@@ -639,18 +639,10 @@ view accounts_pane() {
             )
             row(gap: .related, align: .center, wrap: true) {
                 if cloud_kind == "nextcloud" or cloud_kind == "webdav" {
-                    ui.TextInput(
-                        bind: cloud_server,
-                        placeholder: "The server's address, such as https://cloud.example.org",
-                        fill,
-                    )
+                    ui.TextInput(bind: cloud_server, placeholder: "Server address", fill)
                 }
                 if cloud_kind == "caldav" {
-                    ui.TextInput(
-                        bind: cloud_server,
-                        placeholder: "The server's address, such as dav.example.org",
-                        fill,
-                    )
+                    ui.TextInput(bind: cloud_server, placeholder: "Server address", fill)
                 }
                 if cloud_kind == "icloud-drive" or cloud_kind == "webdav" or cloud_kind == "caldav" {
                     ui.TextInput(
