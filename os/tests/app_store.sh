@@ -128,10 +128,30 @@ done
 # hashes differ and the loader later reports undefined symbols. Keep the
 # runtime UI feature set at the collection-wide superset and require a loader
 # smoke test before a bundle can be signed.
+#
+# Every target section that names the toolkit must carry the superset: a
+# section that asks for less builds an instance the apps' never meet.
 runtime_manifest="$REPO/crates/sdk/runtime-dylib/Cargo.toml"
 thin_builder="$REPO/os/scripts/build-thin-apps.sh"
-if grep -Fq 'features = ["portal", "webview-adblock", "dmabuf-import", "gpu-video", "mpris"]' \
-      "$runtime_manifest" \
+ui_lines=$(grep -cE '^ui = \{ package = "tilo-ui"' "$runtime_manifest")
+webview_lines=$(grep -cE '^tilo-ui-webview = ' "$runtime_manifest")
+superset=1
+[ "$ui_lines" -gt 0 ] && [ "$webview_lines" -gt 0 ] || superset=0
+while IFS= read -r line; do
+  for feature in portal dmabuf-import gpu-video mpris model; do
+    case "$line" in
+      *"\"$feature\""*) ;;
+      *) superset=0 ;;
+    esac
+  done
+done < <(grep -E '^ui = \{ package = "tilo-ui"' "$runtime_manifest")
+while IFS= read -r line; do
+  case "$line" in
+    *'"webview-adblock"'*) ;;
+    *) superset=0 ;;
+  esac
+done < <(grep -E '^tilo-ui-webview = ' "$runtime_manifest")
+if [ "$superset" = 1 ] \
    && grep -Fq 'thin app/runtime ABI mismatch' "$thin_builder" \
    && grep -Fq 'symbol lookup error|undefined symbol|error while loading shared libraries' "$thin_builder"; then
   ok "thin apps and the shared runtime enforce one loadable UI ABI"
@@ -231,8 +251,9 @@ fi
 # Checked against the constant rather than against a repeated literal, so moving
 # system_bundle_path fails here instead of at the next image build. The check
 # itself lives in the package store's installer, which tilo-install runs:
-# satisfy_runtime asks runtime_bundle_present, and that has to look on the
-# system path.
+# satisfy_runtime asks runtime_status, bundle_status asks runtime_present, and
+# runtime_present asks runtime_bundle_present, which has to look on the system
+# path.
 BUNDLE_LIB="$REPO/crates/core/runtime-bundle/src/lib.rs"
 INSTALLER="$REPO/crates/core/package-store/src/installer/mod.rs"
 sysroot="$(sed -n 's|^ *PathBuf::from("\(/usr/lib/tilo-runtime\)").join(version)$|\1|p' \
@@ -245,10 +266,12 @@ elif [ -z "$sysroot" ]; then
       cannot see its subject and must not pass."
 else
   status="$(sed -n '/^fn bundle_status(/,/^}/p' "$INSTALLER")"
+  carrier="$(sed -n '/^fn runtime_present(/,/^}/p' "$INSTALLER")"
   present="$(sed -n '/^pub fn runtime_bundle_present(/,/^}/p' "$INSTALLER")"
   satisfy="$(sed -n '/^fn satisfy_runtime(/,/^}/p' "$INSTALLER")"
   if printf '%s' "$present" | grep -q 'system_bundle_path' \
-     && printf '%s' "$status" | grep -q 'runtime_bundle_present' \
+     && printf '%s' "$carrier" | grep -q 'runtime_bundle_present' \
+     && printf '%s' "$status" | grep -q 'runtime_present' \
      && printf '%s' "$satisfy" | grep -q 'runtime_status'; then
     ok "tilo-install resolves a declared runtime against $sysroot"
   else
