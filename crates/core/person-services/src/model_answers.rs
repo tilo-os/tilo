@@ -466,6 +466,8 @@ pub(super) struct Models {
     pub(super) oauth: std::sync::RwLock<Option<account_credentials::CredentialStore>>,
     /// The pages `OpenRouter` signs in at, where a test names its own.
     pub(super) openrouter: std::sync::RwLock<Option<(String, String)>>,
+    /// Where GitHub, Google and Hugging Face answer who signed in, where a test names its own.
+    pub(super) identity: std::sync::RwLock<Option<(String, String, String)>>,
     private_addresses: AtomicBool,
     /// Whether this service runs on a person's own computer, whose Agent models pane links its
     /// choice into the workspaces it keeps ([`Workspaces::on_a_computer`]).
@@ -506,6 +508,7 @@ impl Models {
             sign_ins: crate::model_providers::SignIns::default(),
             oauth: std::sync::RwLock::new(None),
             openrouter: std::sync::RwLock::new(None),
+            identity: std::sync::RwLock::new(None),
             private_addresses: AtomicBool::new(false),
             on_a_computer: AtomicBool::new(false),
             spend: spend::Log::default(),

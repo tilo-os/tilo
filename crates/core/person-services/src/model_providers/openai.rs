@@ -30,6 +30,7 @@ use tilo_net::proxy::host::guarded_client;
 use tilo_workspace_records::models::{AccountUse, ProviderView, SignInStarted, SignInState};
 use zeroize::Zeroizing;
 
+use super::sign_in::account_in_claims;
 use super::{Reach, listing, merged};
 use crate::model_answers::{ModelRefusal, Models};
 use crate::person_settings::{
@@ -313,6 +314,7 @@ impl crate::PersonServices {
             return Err("OpenAI granted no access to the account.".to_owned());
         };
         let id_token = tokens.id_token.clone().unwrap_or_default();
+        let account = account_in_claims(&id_token).unwrap_or_default();
         match using {
             AccountUse::Subscription => {
                 let grant = Grant {
@@ -321,7 +323,8 @@ impl crate::PersonServices {
                     id_token,
                 };
                 let mut profile = kept_provider(root, openai, using)?;
-                keys.put(&mut profile, &grant.sealed()).await?;
+                keys.put_named(&mut profile, &grant.sealed(), &account)
+                    .await?;
                 save_named_key(root, &profile)?;
                 listed_and_chosen(root, profile, &grant.access(), reach).await
             }
@@ -329,7 +332,7 @@ impl crate::PersonServices {
                 drop((access_token, refresh_token));
                 let key = api_key(openai, &id_token, reach).await?;
                 let mut profile = kept_provider(root, openai, using)?;
-                keys.put(&mut profile, &key).await?;
+                keys.put_named(&mut profile, &key, &account).await?;
                 save_named_key(root, &profile)?;
                 listed_and_chosen(root, profile, &key, reach).await
             }

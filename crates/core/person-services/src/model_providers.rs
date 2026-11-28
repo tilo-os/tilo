@@ -157,7 +157,7 @@ impl crate::PersonServices {
             | ModelsAction::StageAccelerator) => self.on_local_models(local, &root).await,
             // Listing the providers changes nothing, so the person's settings are not said to
             // have changed by it, and neither does a sign-in until it is granted.
-            ModelsAction::List => answer(&Ok(providers(&root))),
+            ModelsAction::List => answer(&Ok(self.models_listing(&here).await)),
             ModelsAction::BeginSignIn {
                 using,
                 service,
@@ -198,6 +198,28 @@ impl crate::PersonServices {
                 changed
             }
         }
+    }
+
+    /// The workspace `here`'s providers as a page reads them, each sign-in saying the account
+    /// it is signed in as: the name kept beside its grant, read without releasing the secret.
+    async fn models_listing(&self, here: &str) -> model_providers::ModelProviders {
+        let root = self.workspace_root(here);
+        let mut shown = providers(&root);
+        let config = provider_config(&root);
+        let names = ProviderKeys::of(self.vault_at(here), "");
+        for provider in &mut shown.providers {
+            if !provider.signs_in {
+                continue;
+            }
+            if let Some(profile) = config
+                .profiles
+                .iter()
+                .find(|profile| profile.id == provider.id)
+            {
+                provider.account = names.account(profile).await;
+            }
+        }
+        shown
     }
 
     /// A [`model_providers::LOCAL_MODELS`] read or a change to this computer's models: the

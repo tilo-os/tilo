@@ -197,6 +197,26 @@ impl VaultAt<'_> {
         .await
     }
 
+    /// The account name the entry `reference` keeps, without releasing its secret or writing a
+    /// use: what a page shows of who signed in.
+    ///
+    /// # Errors
+    /// The vault is not open here.
+    pub(crate) async fn sign_in_name(&self, reference: &ItemRef) -> Result<Option<String>, String> {
+        let Ok(id) = id_of(reference) else {
+            return Ok(None);
+        };
+        self.changing(|items| {
+            Ok(items
+                .kept()
+                .into_iter()
+                .find(|(entry, _)| entry.id.0 == id.as_str())
+                .map(|(entry, _)| entry.username)
+                .filter(|name| !name.is_empty()))
+        })
+        .await
+    }
+
     /// Put `secret` in place of what the entry `reference` names holds: a grant renewed.
     ///
     /// # Errors

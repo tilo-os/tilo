@@ -647,7 +647,9 @@ view agent_models_pane() {
 /// its key stands.
 fn provider_words(provider: models.ProviderView) -> Text {
     let key = if provider.signs_in {
-        if provider.configured { "signed in" } else { "signed out" }
+        if let account = provider.account {
+            if provider.configured { "signed in as {account}" } else { "signed out" }
+        } else if provider.configured { "signed in" } else { "signed out" }
     } else if provider.configured { "key kept" } else { "no key" }
     let offered = if provider.enabled { "" } else { "not offered" }
     if offered == "" {

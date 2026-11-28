@@ -153,6 +153,11 @@ impl Drop for SignIns {
     }
 }
 
+/// Where an account answers who signed in: GitHub's, Google's and Hugging Face's own.
+const GITHUB_USER: &str = "https://api.github.com/user";
+const GOOGLE_USERINFO: &str = "https://openidconnect.googleapis.com/v1/userinfo";
+const HUGGING_FACE_WHOAMI: &str = "https://huggingface.co/api/whoami-v2";
+
 /// The use an issuer's grant of a model provider is renewed through.
 const fn models_use(issuer: SignInIssuer) -> OAuthUse {
     OAuthUse::new(
@@ -188,6 +193,17 @@ impl crate::PersonServices {
             .openrouter
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((auth, keys));
+    }
+
+    /// Ask the accounts who signed in at `identity` instead of their own pages: a test's fake,
+    /// which never sees a real account.
+    pub fn sign_in_identities_at(&self, identity: (String, String, String)) {
+        *self
+            .inner
+            .models
+            .identity
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(identity);
     }
 
     /// Begin `person`'s sign-in for `workspace` ([`BEGIN_SIGN_IN`]) to
@@ -504,14 +520,25 @@ impl crate::PersonServices {
         let vault = call.map_or(vault, |call| vault.serving(call));
         let keys = ProviderKeys::of(vault, "");
         let reading = ProviderKeys::of(self.vault_at(workspace), "");
+        let reach = Reach::of(&self.inner.models);
         if service == Service::HuggingFace {
             return keep_hugging_face_key(&root, (keys, &tokens.access_token)).await;
         }
+        let identity = self.inner.models.identity();
+        let account = account_of(
+            &tokens,
+            service,
+            &reach,
+            (&identity.0, &identity.1, &identity.2),
+        )
+        .await
+        .unwrap_or_default();
         let mut profile = profile_for(&root, service, project, model)?;
         ensure_kept(&root, &profile)?;
-        keys.put(
+        keys.put_named(
             &mut profile,
             &oauth_secret(&tokens).token.unwrap_or_default(),
+            &account,
         )
         .await?;
         save_named_key(&root, &profile)?;
@@ -524,9 +551,12 @@ impl crate::PersonServices {
             .oauth_access((reading, &root), &profile, use_, false)
             .await
             .map_err(|refusal| refusal.words(None))?;
-        let reach = Reach::of(&self.inner.models);
         let listed = listing(&profile, Some(&token), &reach).await;
-        keep_listed(&root, &profile.id, listed)
+        let mut view = keep_listed(&root, &profile.id, listed)?;
+        if !account.is_empty() {
+            view.account = Some(account);
+        }
+        Ok(view)
     }
 
     /// Keep the key an `OpenRouter` sign-in was issued as the provider's key,
@@ -545,7 +575,7 @@ impl crate::PersonServices {
         let keys = ProviderKeys::of(vault, "");
         let mut profile = profile_for(&root, Service::OpenRouter, "", "")?;
         ensure_kept(&root, &profile)?;
-        keys.put(&mut profile, &key).await?;
+        keys.put_named(&mut profile, &key, "").await?;
         save_named_key(&root, &profile)?;
         let reach = Reach::of(&self.inner.models);
         let listed = listing(&profile, Some(&key), &reach).await;
@@ -649,6 +679,79 @@ fn profile_for(
     })
 }
 
+/// The account a token names, read from its claims (never verified here): its email or name.
+pub(super) fn account_in_claims(token: &str) -> Option<String> {
+    let claims = agent_provider_config::transform::token_claims(token)?;
+    ["email", "preferred_username", "name"]
+        .into_iter()
+        .find_map(|key| {
+            claims
+                .get(key)?
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        })
+}
+
+/// What the account behind `service`'s tokens answers about itself, where it answers: its
+/// userinfo, asked with the token, and never kept beyond the name.
+async fn account_name(
+    reach: &Reach,
+    (url, token, fields): (&str, &str, &[&str]),
+) -> Option<String> {
+    let url = tilo_net::Url::parse(url).ok()?;
+    if tilo_net::proxy::host::check_destination(&url, reach.destinations).is_err() {
+        return None;
+    }
+    let client = tilo_net::proxy::host::guarded_client(
+        reach.destinations,
+        std::sync::Arc::clone(&reach.lookup),
+    )
+    .ok()?;
+    let answer = client
+        .get(url)
+        .bearer_auth(token)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?;
+    if !answer.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = answer.json().await.ok()?;
+    fields.iter().find_map(|field| {
+        body.get(*field)?
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    })
+}
+
+/// The account the grant `tokens` of `service` signs in as, where the service says: GitHub's
+/// login, Google's email, Hugging Face's name. `OpenRouter` names none.
+async fn account_of(
+    tokens: &TokenSet,
+    service: Service,
+    reach: &Reach,
+    (github, google, huggingface): (&str, &str, &str),
+) -> Option<String> {
+    match service {
+        // A Copilot grant's access token is the Copilot one; the GitHub token renews it.
+        Service::Copilot => {
+            account_name(reach, (github, &tokens.refresh_token, &["login", "name"])).await
+        }
+        Service::Vertex | Service::Gemini => {
+            account_name(reach, (google, &tokens.access_token, &["email", "name"])).await
+        }
+        Service::HuggingFace => {
+            account_name(reach, (huggingface, &tokens.access_token, &["name"])).await
+        }
+        Service::ChatGpt | Service::OpenRouter => None,
+    }
+}
+
 /// Keep `listed` models on the provider `id`, choose one where none is
 /// chosen, and make its provider the default where nothing answers yet.
 fn keep_listed(
@@ -700,6 +803,22 @@ impl Models {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
             .unwrap_or_else(|| CredentialStore::for_root(Some(root.to_owned())))
+    }
+
+    /// Where an account answers who signed in: GitHub's, Google's and Hugging Face's own, or
+    /// the ones a test or an operator names.
+    pub(crate) fn identity(&self) -> (String, String, String) {
+        self.identity
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| {
+                (
+                    GITHUB_USER.to_owned(),
+                    GOOGLE_USERINFO.to_owned(),
+                    HUGGING_FACE_WHOAMI.to_owned(),
+                )
+            })
     }
 
     /// The pages `OpenRouter` signs in at: its own, or a test's fake.

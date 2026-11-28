@@ -937,6 +937,7 @@ pub(super) fn view_of(profile: &agent_provider_config::ProviderProfile) -> Provi
         configured: key_kept(profile),
         enabled: profile.enabled,
         signs_in: profile.sign_in.is_some(),
+        account: None,
         models: profile
             .models
             .iter()
@@ -1072,19 +1073,40 @@ impl<'a> ProviderKeys<'a> {
         profile: &mut agent_provider_config::ProviderProfile,
         key: &str,
     ) -> Result<(), String> {
+        self.put_named(profile, key, "").await
+    }
+
+    /// [`Self::put`], keeping `account` with the key as the name of the account it signs in to:
+    /// what a page shows of who signed in, never a secret.
+    pub(super) async fn put_named(
+        &self,
+        profile: &mut agent_provider_config::ProviderProfile,
+        key: &str,
+        account: &str,
+    ) -> Result<(), String> {
         let place = key_place(profile)?;
         let reference = self
             .vault
             .keep_sign_in(
                 &kept_sign_ins::provider_owner(&profile.id),
                 (accounts::vault_items::ItemKind::Key, vec![place]),
-                "",
+                account,
                 zeroize::Zeroizing::new(key.to_owned()),
                 key_reference(profile).as_ref(),
             )
             .await?;
         name_key(profile, Some(&reference));
         Ok(())
+    }
+
+    /// The account name kept with `profile`'s sign-in, where it names one: read without
+    /// releasing the secret or writing a use.
+    pub(super) async fn account(
+        &self,
+        profile: &agent_provider_config::ProviderProfile,
+    ) -> Option<String> {
+        let reference = key_reference(profile)?;
+        self.vault.sign_in_name(&reference).await.ok().flatten()
     }
 
     /// Name the entry `reference` a member keeps as `profile`'s key: the key stays theirs, and

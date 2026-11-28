@@ -426,6 +426,10 @@ pub struct ProviderView {
     /// rather than with an API key.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signs_in: bool,
+    /// The account it is signed in as, where it names one: read from the token or the account's
+    /// own answer when signing in, and never a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     pub models: Vec<OfferedModel>,
     /// The model this provider's agent runs when nothing else is chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -809,6 +813,7 @@ mod tests {
             default_model: None,
             reasoning: None,
             signs_in: false,
+            account: None,
             headers: Vec::new(),
         };
         let json = serde_json::to_string(&view).unwrap();

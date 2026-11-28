@@ -96,6 +96,13 @@ impl Fake {
                     })
                     .to_string(),
                 )
+            } else if request.method == "GET" && target.ends_with("/user") {
+                Reply::status(200)
+                    .body(json!({"login": "fake-account", "name": "Fake Account"}).to_string())
+            } else if request.method == "GET" && target.ends_with("/userinfo") {
+                Reply::status(200).body(json!({"email": "ada@example.org"}).to_string())
+            } else if request.method == "GET" && target.ends_with("/whoami-v2") {
+                Reply::status(200).body(json!({"name": "fake-hf"}).to_string())
             } else if request.method == "GET" && target.ends_with("/models") {
                 Reply::status(200).body(
                     json!({"data": [{"id": model, "display_name": "Fake model"}]}).to_string(),
@@ -264,6 +271,11 @@ async fn a_copilot_sign_in_keeps_its_grant_and_answers_with_the_traded_token() {
     profile.location = EndpointLocation::ThisDevice;
     let use_ = OAuthUse::new(OAuthIssuer::GitHub, account_credentials::Capability::Models);
     let host = hosting(&fake, use_, profile).await;
+    host.workspaces.sign_in_identities_at((
+        format!("{}/user", fake.url()),
+        format!("{}/userinfo", fake.url()),
+        format!("{}/whoami-v2", fake.url()),
+    ));
     // The issuer renews a GitHub grant by trading it for a Copilot token.
     host.workspaces
         .sign_in_through(CredentialStore::for_root(None).with_use(
@@ -286,6 +298,11 @@ async fn a_copilot_sign_in_keeps_its_grant_and_answers_with_the_traded_token() {
         panic!("the sign-in did not finish: {state:?}");
     };
     assert!(provider.signs_in && provider.configured, "{provider:?}");
+    assert_eq!(
+        provider.account.as_deref(),
+        Some("fake-account"),
+        "{provider:?}"
+    );
     assert_eq!(provider.endpoint, fake.url());
     assert_eq!(
         provider.models.first().map(|model| model.id.as_str()),
@@ -304,6 +321,11 @@ async fn a_copilot_sign_in_keeps_its_grant_and_answers_with_the_traded_token() {
     .unwrap();
     assert!(!listed.to_string().contains("gho-github"), "{listed}");
     assert!(listed["providers"][0]["configured"].as_bool().unwrap());
+    assert_eq!(
+        listed["providers"][0]["account"],
+        json!("fake-account"),
+        "the page shows who signed in, never the token"
+    );
 
     // The call is asked with the Copilot token the GitHub grant was traded for.
     let asked = ask_own(
@@ -372,6 +394,11 @@ async fn a_google_sign_in_on_its_page_keeps_the_grant() {
         ProviderProfile::google_vertex("test-project", "global", "gemini-4-argon"),
     )
     .await;
+    host.workspaces.sign_in_identities_at((
+        format!("{}/user", fake.url()),
+        format!("{}/userinfo", fake.url()),
+        format!("{}/whoami-v2", fake.url()),
+    ));
 
     let started = begin(&host, "google-vertex", "test-project", "").await;
     assert!(started.code.is_empty(), "a page asks for no code");

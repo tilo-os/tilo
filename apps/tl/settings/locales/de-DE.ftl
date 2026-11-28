@@ -267,7 +267,7 @@ d-6hknmq22 = Accessibility pane
 
 d-ifgepts4 = Accounts pane
     .w-connected-accounts = Verbundene Konten
-    .w-you-have-no-accounts-yet-add = Du hast noch keine Konten. Füge unten eines hinzu, damit dieser Arbeitsbereich Mail, Kalender und Dateien bekommt.    .w-mail-and-calendar = Mail und Kalender
+    .w-you-have-no-accounts-yet-add = Du hast noch keine Konten. Füge unten eines hinzu, damit dieser Arbeitsbereich Mail, Kalender und Dateien bekommt.
     .w-mail-and-calendar = Mail und Kalender
     .w-mail = Mail
     .w-calendar = Kalender
@@ -2753,6 +2753,7 @@ d-fxs76vw2-file = Datei
 
 d-3s74ndu4 = Anbieterwörter
     .w-signed-in = angemeldet
+    .w-signed-in-as = angemeldet als { $account }
     .w-signed-out = abgemeldet
     .w-key-kept = Schlüssel hinterlegt
     .w-no-key = kein Schlüssel
