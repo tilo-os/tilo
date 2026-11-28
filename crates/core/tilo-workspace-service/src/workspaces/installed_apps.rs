@@ -212,18 +212,24 @@ impl Workspaces {
             .await
             .map_err(|e| refused(&e))?;
         self.tell_apps_written(&*state.lock().await);
-        // The app's actions on its whole are offered from the install on, before anyone opened
-        // it. An app this build carries no package of is rooted where a window of it opens.
-        if installs_a_version
-            && self
-                .tilolang()
-                .is_some_and(|tilolang| tilolang.records.built_in(&app))
-            && let Err(error) = self.root_app(workspace, &app, None).await
-        {
-            tracing::warn!(%workspace, app, %error, "an installed app's root is not made");
+        if installs_a_version {
+            self.root_installed(workspace, &app).await;
         }
         let running = state.lock().await.peer().governance().app_version(&app);
         Ok(json!({ "generation": done.generation, "running": running, "invocation": invocation }))
+    }
+
+    /// Make the root of `app`, installed in `workspace`: the app's actions on its whole are
+    /// offered from the install on, before anyone opened it. An app this build carries no package
+    /// of is rooted where a window of it opens.
+    pub(super) async fn root_installed(&self, workspace: &str, app: &str) {
+        if self
+            .tilolang()
+            .is_some_and(|tilolang| tilolang.records.built_in(app))
+            && let Err(error) = self.root_app(workspace, app, None).await
+        {
+            tracing::warn!(%workspace, app, %error, "an installed app's root is not made");
+        }
     }
 
     /// The version of `app` an install asks to run, `args` naming it (`flatpak` its reference,

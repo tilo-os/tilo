@@ -270,6 +270,10 @@ impl super::Workspaces {
         drop(hosted);
         // The apps it was founded with are written to its store, by the founder who installed them.
         self.bring_apps_over(&summary.workspace).await?;
+        // Each default app has its root from the founding on, as installing it makes one.
+        for release in &defaults {
+            self.root_installed(&summary.workspace, &release.app).await;
+        }
         self.keep_reading(&workspace).await;
         tracing::info!(workspace = %summary.workspace, workspace_id = %summary.workspace_id, "hosted workspace created");
         // The person's list names the workspace they now have, where this device holds their own

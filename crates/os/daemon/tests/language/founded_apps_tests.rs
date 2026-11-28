@@ -21,8 +21,8 @@ const INSTALLED: &[&str] = &[
     "settings",
 ];
 
-/// The built-in apps whose roots the workspace makes the first time a person reads them, as the
-/// session's search and launcher read every app's.
+/// The built-in default apps whose roots the founding makes, as installing one makes it: what each
+/// offers on its whole is offered before anyone opened it.
 const ROOTED: &[&str] = &[
     "so.tilo.chat",
     "so.tilo.tasks",
@@ -62,8 +62,14 @@ fn a_founded_workspace_takes_the_first_write_of_each_installed_default_app() {
             refused.push(format!("the Files tree: {error}"));
         }
         for app in ROOTED {
-            if let Err(error) = workspaces.root_app(&workspace, app, None).await {
-                refused.push(format!("{app}'s root: {error}"));
+            let route = tilo_peer_state::document_frame::DocumentRoute {
+                app_id: (*app).to_owned(),
+                cluster_id: workspace.clone(),
+                document: String::new(),
+            };
+            let rows = workspaces.record_rows(&workspace, &route, host.person());
+            if !rows.is_some_and(|rows| rows.iter().any(|row| row.action.is_some())) {
+                refused.push(format!("{app} has no root from the founding"));
             }
         }
         assert!(

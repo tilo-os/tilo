@@ -14,8 +14,6 @@
 
 use std::sync::{Arc, OnceLock};
 
-use tilo_lock::MutexRecover as _;
-
 use serde_json::Map;
 use tilo_actions::remote::admitted::settled;
 use tilo_actions::remote::{
@@ -37,8 +35,6 @@ pub(crate) struct BuiltInRecords {
     app: &'static str,
     /// Where a write waits for the workspace to take it.
     runtime: tokio::runtime::Handle,
-    /// The workspaces whose record of the app has its root, as opening the app makes it.
-    rooted: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 /// The built-in apps, each the provider its records are called by, named once: a registration
@@ -70,7 +66,6 @@ pub fn register(workspaces: &Workspaces) {
                 workspaces: workspaces.clone(),
                 app,
                 runtime: runtime.clone(),
-                rooted: Arc::default(),
             }),
         );
     }
@@ -143,8 +138,8 @@ impl BuiltInRecords {
         Ok(outcome)
     }
 
-    /// Run the action at `address` with `arguments` as `caller`, who acts for `person`, once the
-    /// record has its root: what the record publishes is decided by the app's package.
+    /// Run the action at `address` with `arguments` as `caller`, who acts for `person`: what the
+    /// record publishes is decided by the app's package.
     async fn apply(
         &self,
         workspace: &str,
@@ -160,7 +155,6 @@ impl BuiltInRecords {
             .may_read_record(caller, workspace, self.app, "")
             .await
             .map_err(|refused| refused.to_string())?;
-        self.rooted(workspace).await?;
         // The action is read where its address says, by running the app's program as a page is
         // read ([`Self::query`]): never every row of the record.
         let offered = {
@@ -207,23 +201,6 @@ impl BuiltInRecords {
             .await
             .map_err(|error| error.to_string())
     }
-
-    /// Make the app's root in `workspace`'s record where it has none yet, as a window of the app
-    /// makes it when it opens: what the app's actions on its whole (Chat's `write_to` on its
-    /// conversations) are invoked on, on a device where nobody opened the app. It is this
-    /// device's own change ([`Workspaces::root_app`]), never one made for the caller who asked:
-    /// their ask carries no call of theirs that makes it.
-    ///
-    /// # Errors
-    /// The record could not be opened or written.
-    async fn rooted(&self, workspace: &str) -> Result<(), String> {
-        if self.rooted.lock_recover().contains(workspace) {
-            return Ok(());
-        }
-        self.workspaces.root_app(workspace, self.app, None).await?;
-        self.rooted.lock_recover().insert(workspace.to_owned());
-        Ok(())
-    }
 }
 
 /// The person `caller` acts for: the person an agent works for, or the person calling.
@@ -243,7 +220,7 @@ impl ActionProvider for BuiltInRecords {
     ) -> Pending<Result<CataloguePage, ActionCallError>> {
         // A page of what the record publishes, as the person the caller acts for reads it: the
         // rows the query admits from its cursor on, never every row of the record at once. The
-        // record has its root first, so what the app offers on its whole is offered.
+        // record's root is made by installing the app, never by reading it.
         let nothing = || CataloguePage {
             exhausted: true,
             ..CataloguePage::default()
@@ -263,9 +240,6 @@ impl ActionProvider for BuiltInRecords {
             {
                 done.complete(Err(refused));
                 return;
-            }
-            if let Err(error) = records.rooted(&workspace).await {
-                tracing::warn!(app = records.app, %workspace, %error, "a built-in app's record has no root");
             }
             // The page is read by running the app's program, whose reads can wait for the
             // workspace: on a thread of the blocking pool, never on the runtime's own thread,
@@ -329,7 +303,7 @@ impl ActionProvider for BuiltInRecords {
 pub mod calls {
     #![allow(clippy::expect_used, reason = "a fixture failing is its test failing")]
 
-    use super::{Admitted, Arc, BuiltInRecords, Caller, InvokeArgument, InvokeRequest, Workspaces};
+    use super::{Admitted, BuiltInRecords, Caller, InvokeArgument, InvokeRequest, Workspaces};
 
     /// Run the first `action` `app`'s record offers `caller`, with `arguments`, through the
     /// provider the dispatch hands the app's calls to: what it answered, or why not.
@@ -347,10 +321,9 @@ pub mod calls {
             workspaces: workspaces.clone(),
             app,
             runtime: tokio::runtime::Handle::current(),
-            rooted: Arc::default(),
         };
         let workspace = caller.workspace().expect("a caller in a workspace");
-        records.rooted(workspace).await?;
+        workspaces.root_app(workspace, app, None).await?;
         let offered: Vec<_> = records
             .rows(caller)
             .into_iter()
@@ -439,7 +412,6 @@ mod tests {
             workspaces: workspaces.clone(),
             app: CHAT,
             runtime: tokio::runtime::Handle::current(),
-            rooted: Arc::default(),
         }
     }
 
@@ -452,7 +424,8 @@ mod tests {
     ) -> InvokeRequest {
         // What a caller is offered is read once the record has its root, as a query reads it.
         records
-            .rooted(caller.workspace().unwrap())
+            .workspaces
+            .root_app(caller.workspace().unwrap(), CHAT, None)
             .await
             .expect("Chat's root is made");
         let offered: Vec<_> = records
@@ -627,7 +600,6 @@ mod tests {
             workspaces: workspaces.clone(),
             app: DISCUSSION,
             runtime: tokio::runtime::Handle::current(),
-            rooted: Arc::default(),
         };
         let offered = {
             let caller = caller.clone();
@@ -780,8 +752,8 @@ mod tests {
     }
 
     /// A page's caller is a person other than the server's own, in a workspace the server made
-    /// for them: the first page of a built-in app's record makes its root as the server's own
-    /// change, which the workspace takes, and offers what the app publishes on its whole.
+    /// for them: the root installing a built-in app makes is the server's own change, which the
+    /// workspace takes, and a page offers what the app publishes on its whole.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_pages_caller_finds_a_built_in_apps_root_made_by_the_server() {
         let dir = tempfile::tempdir().unwrap();
@@ -804,6 +776,10 @@ mod tests {
             .await
             .expect("Ada's page enters the workspace made for her");
         register(&workspaces);
+        workspaces
+            .root_app(&workspace, CHAT, None)
+            .await
+            .expect("Chat's root is made as installing it makes one");
 
         let page = Caller::authenticated(ada.user_public_key, ada.device_public_key)
             .in_workspace(workspace.clone());
@@ -867,7 +843,8 @@ mod tests {
         // Chat's record is in use before the workspace narrows its agent, its channel's keys
         // made as a workspace's are when it starts.
         records
-            .rooted(&workspace)
+            .workspaces
+            .root_app(&workspace, CHAT, None)
             .await
             .expect("Chat's root is made");
 
@@ -1061,10 +1038,9 @@ mod tests {
             workspaces: workspaces.clone(),
             app: TASKS,
             runtime: tokio::runtime::Handle::current(),
-            rooted: Arc::default(),
         };
-        tasks_records
-            .rooted(workspace)
+        workspaces
+            .root_app(workspace, TASKS, None)
             .await
             .expect("Tasks' record has its root");
         let ada = member(tilo_actions::MemberId::person(ada_person.to_owned()));
@@ -1310,7 +1286,6 @@ mod tests {
             workspaces: workspaces.clone(),
             app: TASKS,
             runtime: tokio::runtime::Handle::current(),
-            rooted: Arc::default(),
         };
         // As many as one write's sealed history holds here; ten thousand are read through the
         // same reading in `kept_reading`.
