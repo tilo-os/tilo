@@ -656,7 +656,11 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .map(|(id, name)| crate::session::held(id.clone(), name.clone(), Some("owner")))
+                // Its own governance names the person's part in it: an editor of the shared one.
+                .map(|(id, name)| {
+                    let role = if id == SHARED { "editor" } else { "owner" };
+                    crate::session::held(id.clone(), name.clone(), Some(role))
+                })
                 .collect()
         }
 
