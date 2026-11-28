@@ -123,6 +123,10 @@ pub struct LayoutReading {
     /// shell draws what stands on its own and the toolkit's waiting state where these will.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting: bool,
+    /// The name of the desktop this session is hosted in, where it runs in a window of one it did
+    /// not start: what the bar says it is hosted at. Empty on a device of its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hosted_at: String,
     /// The others here in the workspace in front.
     pub people: Vec<LayoutPersonReading>,
     pub workspaces: Vec<LayoutWorkspaceReading>,

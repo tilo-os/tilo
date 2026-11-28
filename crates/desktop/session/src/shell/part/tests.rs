@@ -950,6 +950,7 @@ fn one_window_layout() -> LayoutReading {
         person: "Pat".to_owned(),
         front: String::new(),
         waiting: false,
+        hosted_at: String::new(),
         people: Vec::new(),
         queries: Vec::new(),
         recents: Vec::new(),
@@ -2458,5 +2459,35 @@ fn the_bar_and_dock_follow_the_sizes_the_settings_choose() {
     assert!(
         (f64::from(dock_band) - room(&mut part, "Dock")).abs() < 1.0,
         "the measured band follows the dock: {dock_band} against {large_dock}"
+    );
+}
+
+/// A session in a window of another desktop says where it is hosted, quietly beside the
+/// workspace's name, and a device that owns its machine says nothing of the kind.
+#[test]
+fn the_bar_says_where_a_session_in_another_desktop_runs() {
+    let (mut part, link) = super::tests_support::part_as(reading(), None);
+    link.publish_layout(one_window_layout());
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
+    assert!(
+        !labels.iter().any(|label| label.starts_with("Hosted at")),
+        "a device of its own names no host: {labels:?}"
+    );
+
+    let mut hosted = one_window_layout();
+    "the studio computer".clone_into(&mut hosted.hosted_at);
+    link.publish_layout(hosted);
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "Hosted at the studio computer"),
+        "the bar says which desktop hosts the session: {labels:?}"
     );
 }

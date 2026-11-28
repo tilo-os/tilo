@@ -1846,6 +1846,18 @@ impl Session {
             })
         });
         let landings = Rc::new(crate::landing::Landings::new(options.wake.handle()));
+        // A session in a window of a desktop it did not start runs on that desktop's machine, and
+        // its bar says where: the name the desktop that started it gave (`TILO_HOSTED_AT`), else
+        // this computer's own. One that owns its machine is hosted nowhere and says nothing.
+        let hosted_at = if options.machine.is_owned() {
+            String::new()
+        } else {
+            options
+                .hosted_at
+                .clone()
+                .or_else(tilo_session_core::desktop::about::device_name)
+                .unwrap_or_default()
+        };
         // A share's write into a workspace's governance answers through the same landings.
         window_shares
             .borrow_mut()
@@ -1951,6 +1963,7 @@ impl Session {
             pages: crate::page_track::PageTracks::new(),
             agent_sessions,
             hosted: !options.machine.is_owned(),
+            hosted_at,
             fabric: fabric.clone(),
             workspace_sync: Some(workspace_sync),
             vpn,

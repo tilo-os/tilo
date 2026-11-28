@@ -140,6 +140,11 @@ pub struct Options {
     pub surfaces: Vec<surfaces::Surface>,
     /// Which machine this session draws on (see [`Machine`]).
     pub machine: Machine,
+    /// The name of the desktop this session is hosted in, where it runs in a window of one it did
+    /// not start (`TILO_HOSTED_AT`, which the desktop that starts it gives): what its bar says it
+    /// is hosted at. `None`: this computer's own name. A session that owns its machine is hosted
+    /// nowhere, and says nothing.
+    pub hosted_at: Option<String>,
     /// The machine's power: the policy the person's settings resolved, the service over logind that
     /// acts on it and what holds it awake. Without one, this session runs no idle, lid, key or
     /// battery policy — it is a session in a window of another desktop, or a test's.
@@ -391,6 +396,7 @@ impl Default for Options {
             portal: None,
             surfaces: Vec::new(),
             machine: Machine::default(),
+            hosted_at: None,
             power: None,
             state: None,
             records: None,

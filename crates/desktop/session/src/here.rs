@@ -30,9 +30,11 @@ impl Shared {
             return tilo_session_core::shell::LayoutReading {
                 person: reading.person,
                 waiting: true,
+                hosted_at: self.hosted_at.clone(),
                 ..Default::default()
             };
         }
+        reading.hosted_at.clone_from(&self.hosted_at);
         if let Some(sync) = &self.sync {
             reading.people = self
                 .handle

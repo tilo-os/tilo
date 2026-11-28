@@ -240,6 +240,39 @@ fn band_colours(shot: &tilo_compositor::Screenshot) -> usize {
 tilo_test_env::scenario! {
     fn the_bar_shows_what_the_session_publishes;
 
+    phase a_session_in_a_window_of_another_desktop_says_where_it_is_hosted;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut hosted = Session::headless(
+            Options {
+                // A session in a window of another desktop: the desktop that started it named
+                // itself in its launch data, and the bar says where the person's work really is.
+                machine: tilo_session::Machine::Window,
+                hosted_at: Some("the studio computer".to_owned()),
+                sync: Some(crate::common::untethered(PERSON)),
+                ..options()
+            },
+            &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+        )
+        .expect("session");
+        assert_eq!(
+            hosted.layout_reading().hosted_at,
+            "the studio computer",
+            "the session names the desktop hosting it"
+        );
+        until(&mut hosted, |session| {
+            says(session, "Hosted at the studio computer")
+        });
+        // A device that owns its machine is hosted nowhere, and its bar says nothing of the
+        // kind: the words belong to a session running as another desktop's window.
+        let own = session();
+        assert!(
+            !says(&own, "Hosted at"),
+            "a device of its own names no host: {:?}",
+            own.accessible_labels()
+        );
+    }
+
     phase the_bar_shows_the_time_the_workspace_its_strip_and_the_person_the_session_publishes;
     {
         let _settled = tilo_ui_base::motion::testing::settled();

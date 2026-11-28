@@ -534,6 +534,12 @@ export TILO_SYSTEM_INTERFACES=$repo_root/os/usr/share/tilo/system-interfaces.tom
 # the machine's daemons are this session's, and the system bus it starts below
 # is the one they are on.
 [[ ${TILO_MACHINE:-} == owned ]] || export TILO_MACHINE=hosted
+# The desktop this window runs in names itself for the session's bar: a session
+# hosted in a window says where the person's work really is, by that desktop's
+# name rather than by an id nothing on the bar could read.
+if [[ ${TILO_MACHINE:-} != owned ]]; then
+    export TILO_HOSTED_AT=${TILO_HOSTED_AT:-$(hostname)}
+fi
 # The private D-Bus answers no Secret Service, so secrets (the collaboration
 # channels' keys among them) go to the sealed file store a headless machine
 # uses, in the state directory.

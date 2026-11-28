@@ -206,6 +206,9 @@ pub(crate) struct Shared {
     /// It runs in a window of a desktop it did not start (see
     /// [`Options::machine`]).
     pub(crate) hosted: bool,
+    /// The name of the desktop it is hosted in, for the bar to say where it runs: its own launch
+    /// data's, else this computer's name; empty for a session that owns its machine.
+    pub(crate) hosted_at: String,
     /// The person's device fabric, while this session runs on one.
     #[cfg(target_os = "linux")]
     pub(crate) fabric: Option<crate::platform::fabric::SharedLink>,

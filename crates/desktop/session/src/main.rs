@@ -797,6 +797,11 @@ fn start(
         portal,
         power,
         machine,
+        // Where this session runs, when it is in a window of a desktop it did not start: that
+        // desktop names itself here, and the bar says so rather than nothing at all.
+        hosted_at: std::env::var("TILO_HOSTED_AT")
+            .ok()
+            .filter(|name| !name.trim().is_empty()),
         windows_manager,
         agent_key,
         test_control,

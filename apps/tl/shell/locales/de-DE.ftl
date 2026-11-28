@@ -500,6 +500,7 @@ d-pvl6wwx6 = Leistenteil
     .w-open-your-card-2 = { $person }: deine Karte öffnen
     .w-you-open-your-card = Du: deine Karte öffnen
     .w-invite-someone = Jemanden einladen
+    .w-hosted-at = Gehostet bei { $hosted_at }
 
 d-vidcax4k = Arbeitsbereichsmenü
     .w-workspaces = Arbeitsbereiche

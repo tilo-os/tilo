@@ -24,6 +24,9 @@ type Layout (origin: session.layout) {
     /// its daemon which is theirs. Until it answers the layout holds no workspace, row, window or
     /// person, and the views draw the toolkit's waiting state where those stand.
     waiting: Bool merge register
+    /// The name of the desktop this session is hosted in, where it runs in a window of one it did
+    /// not start: what the bar says it is hosted at. Empty on a device of its own.
+    hosted_at: Text
     /// The others here in the workspace in front.
     people: Collection<LayoutPerson>
     workspaces: Collection<LayoutWorkspace>

@@ -510,9 +510,21 @@ impl LayoutWriter {
         let waiting = ty
             .field("waiting")
             .map(|field| (field.to_owned(), Value::Bool(reading.waiting)));
+        // The desktop this session is hosted in, where it runs in one: the bar says so beside the
+        // workspace's name.
+        let hosted_at = ty
+            .field("hosted_at")
+            .map(|field| (field.to_owned(), text(&reading.hosted_at)));
         let mut writes: Vec<OriginWrite> = self
             .mirror
-            .set(root, person.into_iter().chain(front).chain(waiting))
+            .set(
+                root,
+                person
+                    .into_iter()
+                    .chain(front)
+                    .chain(waiting)
+                    .chain(hosted_at),
+            )
             .into_iter()
             .collect();
         // Each collection of the root, from the reading's items of its kind.

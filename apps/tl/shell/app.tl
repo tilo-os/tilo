@@ -293,7 +293,16 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
             }
         }
     } else if part.kind == .workspace {
-        workspace_menu(narrow, compact, wide)
+        row(gap: .related, align: .center) {
+            workspace_menu(narrow, compact, wide)
+            // Where this session runs, when it is a window of a desktop it did not start: said
+            // quietly beside the workspace's name, never instead of it, and never on a device
+            // that owns its machine.
+            let hosted_at = layout.hosted_at
+            if not narrow and hosted_at != "" {
+                ui.Chip(std.say("Hosted at {hosted_at}"), icon: .monitor)
+            }
+        }
     } else if part.kind == .app_menu {
         action_bar(layout, BarRoom.menus)
     } else if part.kind == .strip {
