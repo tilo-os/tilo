@@ -719,9 +719,9 @@ fn a_welcome_card_does_what_its_published_action_does() {
         ),
         (
             tilo_session_core::desktop::launchpad::CONSOLE_RESOURCE,
-            "open_connect"
+            "show-connect"
         ),
-        "Console opens where agents are let in, by the action it publishes: {target:?}"
+        "Console opens at the place where agents are let in: {target:?}"
     );
     let card = session
         .controls()

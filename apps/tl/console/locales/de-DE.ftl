@@ -35,9 +35,6 @@ d-cbpvmmnd = Fenster
        *[other] Fenster
     }
 
-d-e6xn3nds = Ort
-    .doc = Der Ort, in dem sich das Fenster öffnet: `agents`, `workspaces`, `connect` oder `usage`.
-
 d-ujzhryea = Sitzungen
     .doc = Die Sitzungen, denen das Fenster eine eigene Ressource gegeben hat: die neuesten, die der Verlauf beim Lesen listete, und jede ältere, deren Link seither gefolgt wurde.
 
@@ -189,9 +186,6 @@ d-4r4wjpt6 = Client weiterarbeiten lassen
 
 d-4r4wjpt6-client = Client
 
-d-mgw7foer = Verbinden öffnen
-    .doc = Zeigt, wie ein Agent oder ein anderer Computer sich als diese Person verbindet: das Fenster öffnet sich bei Verbinden.
-
 d-4aroerqe = Sitzung des Agenten rückgängig machen~present
 
 d-3tum3xzo = Sitzungszeile
@@ -274,3 +268,11 @@ d-i24mkgkc = Verbinden
 d-bys5sbff = Nutzung
     .w-no-linux-machine-time-yet = Noch keine Linux-Maschinenzeit
     .w-an-agent-that-needs-linux-runs = Ein Agent, der Linux braucht, führt es auf einer eigenen Maschine aus, und diese Zeit wird gezählt.
+
+d-waokp7a7 = Agenten
+
+d-gg4egsb7 = Arbeitsbereiche
+
+d-xjhc5zso = Agent verbinden
+
+d-i2zhwqvl = Nutzung

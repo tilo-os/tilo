@@ -71,7 +71,7 @@ impl LaunchpadAppAction {
             app_id: CONSOLE_APP.to_owned(),
             display_name: "Console".to_owned(),
             resource: CONSOLE_RESOURCE.to_owned(),
-            action: "open_connect".to_owned(),
+            action: "show-connect".to_owned(),
             arguments: serde_json::Map::new(),
         }
     }
@@ -561,7 +561,7 @@ mod tests {
             let connect = LaunchpadAppAction::connect_agent();
             assert_eq!(connect.app_id, CONSOLE_APP);
             assert_eq!(connect.resource, CONSOLE_RESOURCE);
-            assert_eq!(connect.action, "open_connect");
+            assert_eq!(connect.action, "show-connect");
             assert!(connect.arguments.is_empty());
         }
     }

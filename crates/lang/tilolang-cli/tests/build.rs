@@ -891,6 +891,16 @@ fn sections_are_offered_as_places_with_their_icons() {
         ],
         "Containers' sections"
     );
+    assert_eq!(
+        places_offered("console", "so.tilo.console"),
+        [
+            place("show-agents", "Agents", "bot"),
+            place("show-workspaces", "Workspaces", "layout-grid"),
+            place("show-connect", "Connect an agent", "link"),
+            place("show-usage", "Usage", "gauge"),
+        ],
+        "Console's places"
+    );
 }
 
 /// A check builds what is committed: `--locked` refuses a package whose ids lock its sources have

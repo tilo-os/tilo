@@ -25,12 +25,10 @@ type AgentCard (title: client) {
     client: Text
 }
 
-/// The window: which place it opens in, and the sessions and clients it has heard of, each a
-/// resource of its own. Everything else it shows is what the person narrowed while it ran, which
-/// is the window's own and never kept.
+/// The window: the sessions and clients it has heard of, each a resource of its own. Everything
+/// else it shows, its place included, is what the person chose while it ran, which is the
+/// window's own and never kept.
 type Window {
-    /// The place the window opens in: `agents`, `workspaces`, `connect` or `usage`.
-    place: Text = "agents"
     /// The sessions the window has given a resource of their own: the newest the history listed
     /// as it read it, and every older one a link was followed to since.
     sessions: Collection<SessionLink>
@@ -50,10 +48,9 @@ default view client_card for AgentCard
 /// person's own work seen through what their agents did: every session of every agent across the
 /// workspaces this device holds, and the clients that acted here.
 view console(w: Window) {
-    // Empty until the person chooses a place: the window opens where the root says, so an action
-    // that sets it (`open_connect`) lands there, and the person's choice wins from then on.
-    state place: Text = ""
-    let shown = if place == "" { w.place } else { place }
+    // The place shown: `agents`, `workspaces`, `connect` or `usage`. A caller opens the window at
+    // one by its name (`so.tilo.console#show-connect`), as the empty shell's card does.
+    state place: Text = "agents"
     state agent_filter: Text = ""
     state workspace_filter: Text = ""
     let sessions = resource("workspace.activity/sessions/all", of: history.Sessions)
@@ -64,9 +61,13 @@ view console(w: Window) {
     if behind(w, sessions, server) {
         every 1s: publish(w)
     }
-    ui.NavShell(content_kind: .page, title: place_title(shown), sidebar_title: "Console") {
+    on show agents "Agents" (icon: .bot): set(place, "agents")
+    on show workspaces "Workspaces" (icon: .layout_grid): set(place, "workspaces")
+    on show connect "Connect an agent" (icon: .link): set(place, "connect")
+    on show usage "Usage" (icon: .gauge): set(place, "usage")
+    ui.NavShell(content_kind: .page, title: place_title(place), sidebar_title: "Console") {
         sidebar: {
-            ui.NavList(selected: shown) {
+            ui.NavList(selected: place) {
                 ui.NavItem("agents", "Agents", icon: .bot) {
                     on select: set(place, "agents")
                 }
@@ -82,11 +83,11 @@ view console(w: Window) {
             }
         }
         content: {
-            if shown == "agents" {
+            if place == "agents" {
                 agents(w, sessions, server, agent_filter, workspace_filter)
-            } else if shown == "workspaces" {
+            } else if place == "workspaces" {
                 workspaces(server)
-            } else if shown == "connect" {
+            } else if place == "connect" {
                 connect(server)
             } else {
                 usage()
@@ -258,11 +259,6 @@ destructive action revoke_client(w: Window, client: Text) {
 /// card, a palette or an agent names.
 action let_client_go_on(w: Window, client: Text) {
     let_agent_go_on(agent_card(w, client))
-}
-
-/// Shows how an agent or another computer connects as this person: the window opens at Connect.
-action open_connect(w: Window) {
-    w.place = "connect"
 }
 
 /// Agents: every session across the workspaces, narrowed by the agent and the workspace the
