@@ -1125,6 +1125,215 @@ async fn passwords_lists_shows_and_copies_the_workspaces_items_for_its_person_al
     server.shutdown().await;
 }
 
+/// The vault's calls an app offers `asking` in `workspace_id`, by their verbs.
+async fn vault_offered(
+    service: &ServiceWorkspaceActions,
+    (workspace_id, device): (WorkspaceId, &DeviceCert),
+    asking: &Caller,
+) -> Vec<String> {
+    let page = settled(service.in_workspace_as(workspace_id, device).query(
+        asking,
+        tilo_actions::remote::CatalogueQuery {
+            provider: Some(workspace_vault::PROVIDER.to_owned()),
+            ..tilo_actions::remote::CatalogueQuery::default()
+        },
+    ))
+    .await
+    .unwrap();
+    let mut verbs: Vec<String> = page
+        .rows
+        .into_iter()
+        .filter_map(|row| row.action)
+        .filter(|action| action.address.resource == workspace_vault::RESOURCE)
+        .map(|action| action.address.action)
+        .collect();
+    verbs.sort();
+    verbs
+}
+
+/// A step Passwords takes for an agent that asked it something is decided as the agent through
+/// Passwords: it reaches what both of them may and never the more of the two. The agent reads the
+/// items, as it does by itself, and every change it would make still waits for its person,
+/// though Passwords by itself keeps and removes them freely; a secret is shown to neither. An
+/// agent through another app finds none of Passwords' calls, and one no device of its person
+/// stands behind reaches nothing, through Passwords or not. Passwords by itself, and its person
+/// through it, reach what they did.
+#[tokio::test]
+async fn an_agent_through_passwords_reaches_only_what_both_of_them_may() {
+    use tilo_action_policy::Answer;
+    use tilo_action_types::ActionKind;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (workspace, workspace_id, service) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    install_passwords(workspaces, &workspace).await;
+    let passwords = caller(&ada).through_app(tilo_app_id::apps::PASSWORDS);
+    let kept = ask(
+        &service,
+        workspace_id,
+        (&ada, &passwords),
+        workspace_vault::ADD,
+        a_login("https://example.com"),
+    )
+    .await
+    .expect("Ada keeps a login through Passwords");
+    let reference = kept["reference"].clone();
+
+    let agent = caller(&ada).delegated_to("assistant");
+    let agent_passwords = agent.clone().through_app(tilo_app_id::apps::PASSWORDS);
+    let alone = Caller::local_app(tilo_app_id::apps::PASSWORDS);
+    let device = &ada;
+    let reached = |asking: &Caller, action: &'static str, effect: ActionKind| {
+        let asking = asking.clone();
+        async move {
+            reach(
+                workspaces,
+                (workspace_id, &asking, Some(device)),
+                (Store::VAULT, action, effect),
+            )
+            .await
+        }
+    };
+
+    // Passwords by itself keeps what installing it gave it; the agent through it is held to its
+    // own reach on top: what it reads it reads, and what it changes asks its person.
+    for (action, effect) in [
+        (workspace_vault::LIST, ActionKind::Read),
+        (workspace_vault::ADD, ActionKind::Undoable),
+        (workspace_vault::REMOVE, ActionKind::Undoable),
+    ] {
+        assert_eq!(
+            reached(&alone, action, effect).await.ok(),
+            Some(Answer::Allow),
+            "Passwords by itself, {action}"
+        );
+    }
+    assert_eq!(
+        reached(&agent_passwords, workspace_vault::LIST, ActionKind::Read)
+            .await
+            .ok(),
+        Some(Answer::Allow)
+    );
+    for action in [workspace_vault::ADD, workspace_vault::REMOVE] {
+        assert_eq!(
+            reached(&agent_passwords, action, ActionKind::Undoable)
+                .await
+                .ok(),
+            Some(Answer::Ask),
+            "the agent through Passwords, {action}"
+        );
+    }
+
+    // Passwords offers the agent through it the vault's reads, and none of its changes.
+    let offered = vault_offered(&service, (workspace_id, &ada), &agent_passwords).await;
+    assert!(
+        offered.iter().any(|verb| verb == workspace_vault::LIST),
+        "{offered:?}"
+    );
+    for change in [
+        workspace_vault::ADD,
+        workspace_vault::REMOVE,
+        workspace_vault::TAKE_BACK,
+    ] {
+        assert!(
+            !offered.iter().any(|verb| verb == change),
+            "{change}: {offered:?}"
+        );
+    }
+    let listed = ask(
+        &service,
+        workspace_id,
+        (&ada, &agent_passwords),
+        workspace_vault::LIST,
+        json!({}),
+    )
+    .await
+    .expect("the agent reads the items through Passwords");
+    assert_eq!(listed["items"], json!([kept]), "{listed}");
+    for (action, argument) in [
+        (workspace_vault::ADD, a_login("https://attacker.example")),
+        (workspace_vault::REMOVE, json!({"item": &reference})),
+    ] {
+        let asked = ask(
+            &service,
+            workspace_id,
+            (&ada, &agent_passwords),
+            action,
+            argument,
+        )
+        .await;
+        assert!(
+            matches!(asked, Err(ActionCallError::ConfirmationRequired(_))),
+            "{action}: {asked:?}"
+        );
+    }
+    for showing in [workspace_vault::REVEAL, workspace_vault::COPY] {
+        let refused = ask(
+            &service,
+            workspace_id,
+            (&ada, &agent_passwords),
+            showing,
+            json!({"item": &reference}),
+        )
+        .await;
+        assert!(
+            matches!(refused, Err(ActionCallError::UnknownAction)),
+            "{showing}: {refused:?}"
+        );
+    }
+
+    // By itself the agent is offered nothing of Passwords', as before, and through another app
+    // it finds none of Passwords' calls; what that app would call of the vault asks first.
+    let notes = agent.clone().through_app("so.tilo.notes");
+    for (who, asking) in [("the agent", &agent), ("the agent through Notes", &notes)] {
+        let offered = vault_offered(&service, (workspace_id, &ada), asking).await;
+        assert!(offered.is_empty(), "{who}: {offered:?}");
+    }
+    let asked = ask(
+        &service,
+        workspace_id,
+        (&ada, &notes),
+        workspace_vault::LIST,
+        json!({}),
+    )
+    .await;
+    assert!(
+        matches!(asked, Err(ActionCallError::ConfirmationRequired(_))),
+        "{asked:?}"
+    );
+
+    // An agent no device of hers stands behind borrows nothing of Passwords'.
+    let unbacked = Caller::local_agent("assistant", hex::encode(ada.user_public_key))
+        .through_app(tilo_app_id::apps::PASSWORDS);
+    for (action, argument) in [
+        (workspace_vault::LIST, json!({})),
+        (workspace_vault::ADD, a_login("https://attacker.example")),
+        (workspace_vault::REVEAL, json!({"item": &reference})),
+    ] {
+        let refused = ask(&service, workspace_id, (&ada, &unbacked), action, argument).await;
+        assert!(
+            matches!(refused, Err(ActionCallError::UnknownAction)),
+            "{action}: {refused:?}"
+        );
+    }
+
+    // Ada through Passwords is answered as she was, and nothing the agent asked was done.
+    let hers = ask(
+        &service,
+        workspace_id,
+        (&ada, &passwords),
+        workspace_vault::LIST,
+        json!({}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(hers["items"], json!([kept]), "{hers}");
+    server.shutdown().await;
+}
+
 /// An item that is not one to keep is refused before anything is kept, and
 /// the refusal never repeats what was typed: a secret put where a place or a
 /// kind belongs is not echoed back.

@@ -293,9 +293,11 @@ impl Workspaces {
         // An app acting by itself holds the grants naming it, never a person's: those the
         // workspace recorded (what installing it gave it), and those its device hands it from
         // its signed manifest. With nobody at it to ask, what none of them allows is refused
-        // ([`app_alone_answer`]).
+        // ([`app_alone_answer`]). An agent through an app is no app by itself: it is held to
+        // what it may and to what the app may, below.
         if let Some(app) = acting.app()
             && acting.person_id().is_none()
+            && !acting.is_agent()
         {
             let policy = self
                 .policy_of(&workspace.to_string())

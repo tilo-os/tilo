@@ -129,9 +129,15 @@ impl AppBrokerState {
                     if original.through_app_api() {
                         return Ok(None);
                     }
+                    // The step is the app's, taken for whoever asked: it is decided as them
+                    // through the app, reaching only what both of them may.
                     let asked = self
                         .child_caller(peer_id, running)
                         .ok_or("whoever asked for this call is no longer admitted")?;
+                    let asked = match asked.acting().app() {
+                        Some(_) => asked,
+                        None => asked.through_app(app.as_str()),
+                    };
                     Ok(Some((
                         asked,
                         original.launch_child_caller(request.invocation),
