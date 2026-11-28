@@ -8,13 +8,14 @@
 //! device whose image already carries that package opens it without fetching; one that does not
 //! fetches it by root from the workspace's registries.
 //!
-//! Each registry is asked for its catalogue now, verified and read without changing what this
-//! device accepted; one that cannot answer stands in with the catalogue it last answered with. A
-//! default app no catalogue offers — a device fresh from its install, or one offline at first use
-//! — is recorded as the release the device's package cache already holds of it: its version,
-//! surface, package root and publisher are all known there. Creating a workspace downloads no
-//! package. A default app neither offers is recorded pending, with the reason the workspace's
-//! app list shows, until a registry or the device's cache can resolve it and it is installed.
+//! The catalogue each registry last answered with is read here, so founding a workspace asks no
+//! registry over the network and waits on none: the Store asks when a person opens it, and this
+//! device's updater on its own schedule. A default app no catalogue offers — a device fresh from
+//! its install, or one that has listed none yet — is recorded as the release the device's package
+//! cache already holds of it: its version, surface, package root and publisher are all known
+//! there. Creating a workspace downloads no package. A default app neither offers is recorded
+//! pending, with the reason the workspace's app list shows, until a registry or the device's
+//! cache can resolve it and it is installed.
 
 use app_cli::config::RegistriesFile;
 use tilo_app_package::version::ReleaseChannel;
@@ -68,12 +69,11 @@ fn resolve_in(
     })
 }
 
-/// [`on_this_device`], with the registries asked on a thread of their own and the answer awaited.
+/// [`on_this_device`] on a thread of its own, its answer awaited.
 ///
-/// Each catalogue is read with a blocking client, and a workspace is founded from a host
-/// operation that runs on the app runtime's one thread: that thread must not hold a catalogue
-/// read, and a blocking client refuses to be built on any thread of a runtime at all. The
-/// thread here has no runtime, so the read is the request it is and the daemon's tasks go on.
+/// A workspace is founded from a host operation that runs on the app runtime's one thread: every
+/// registry's kept catalogue is read and verified off the disk there, and that thread does not
+/// stop to do the disk's work while the daemon's tasks go on.
 pub(super) async fn on_this_device_awaited(registries: &RegistriesFile) -> Vec<AppRelease> {
     let asking = registries.clone();
     let (answered, heard) = tokio::sync::oneshot::channel();
@@ -99,16 +99,16 @@ pub(super) async fn on_this_device_awaited(registries: &RegistriesFile) -> Vec<A
     }
 }
 
-/// Every entry the `registries`' catalogues carry, in their order: each asked now, or the one it
-/// last answered with when it cannot answer.
+/// Every entry the `registries`' catalogues carry, in their order: the catalogue each last
+/// answered with, read from this device and verified here. Nothing is asked over the network:
+/// founding a workspace must not resolve a registry's name or wait on one, as a device that
+/// cannot reach it would on every start.
 fn offered(registries: &RegistriesFile) -> Vec<Offered> {
     let mut offered = Vec::new();
     for registry in registries.enabled() {
-        let entries = app_cli::client::fresh_entries(registry)
-            .or_else(|_| app_cli::client::last_verified_entries(registry));
-        let Ok(entries) = entries else {
-            // A registry that cannot be reached and was never listed, or whose catalogue no
-            // longer verifies, offers nothing here; the device's cache may still hold the app.
+        let Ok(entries) = app_cli::client::last_verified_entries(registry) else {
+            // A registry never listed, or whose kept catalogue no longer verifies, offers
+            // nothing here; the device's cache may still hold the app.
             continue;
         };
         for entry in entries {
@@ -386,10 +386,9 @@ mod tests {
     }
 
     /// A workspace is founded from a host operation that runs on the app runtime's one thread,
-    /// and its default apps are the releases the registries offer now. Each catalogue is read
-    /// with a blocking client, which refuses to be built on a thread of any runtime: asked
-    /// there, the founding ends on tokio's own panic. Asked on a thread of its own, a registry
-    /// that cannot answer leaves the releases the device's cache holds.
+    /// and the catalogues it reads are read off that thread: the daemon's tasks never hold a
+    /// registry's kept catalogue being read and verified. A registry with no catalogue to offer
+    /// leaves the releases the device's cache holds.
     #[test]
     fn the_registries_are_asked_off_the_runtime_that_founds_a_workspace() {
         let runtime = tokio::runtime::Builder::new_current_thread()
