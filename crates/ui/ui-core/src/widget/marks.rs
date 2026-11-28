@@ -60,6 +60,13 @@ pub enum Mark {
     /// A field drawn at layout time, by the kind of field it is (a table of contents): the run
     /// is the field's placeholder, never its drawn text.
     Field(String),
+    /// A run a document file writes as its own XML — a text box, a content control around words,
+    /// a formula — kept verbatim under the document mark's name, so a save writes back what the
+    /// file carried rather than the words alone.
+    Kept {
+        name: String,
+        value: String,
+    },
 }
 
 /// How a mention of one member is painted.
@@ -107,6 +114,7 @@ impl Mark {
                 | (Mark::Highlight(_), Mark::Highlight(_))
                 | (Mark::Comment(_), Mark::Comment(_))
                 | (Mark::Field(_), Mark::Field(_))
+                | (Mark::Kept { .. }, Mark::Kept { .. })
         )
     }
 
@@ -519,9 +527,9 @@ pub fn segments_for(text_len: usize, spans: &[MarkSpan]) -> Vec<MarkSegment> {
                     Mark::Font(family) => seg.family = Some(*family),
                     Mark::Color(rgb) => seg.color = Some(*rgb),
                     Mark::Highlight(rgb) => seg.highlight = Some(*rgb),
-                    // A comment's band and a field's drawn text are the editor's to paint, not
-                    // the run's look: neither changes how the run is shaped.
-                    Mark::Comment(_) | Mark::Field(_) => {}
+                    // A comment's band, a field's drawn text and a run a file keeps verbatim are
+                    // the editor's to paint, not the run's look: none changes how it is shaped.
+                    Mark::Comment(_) | Mark::Field(_) | Mark::Kept { .. } => {}
                 }
             }
         }

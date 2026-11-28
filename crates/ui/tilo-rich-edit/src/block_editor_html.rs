@@ -212,7 +212,7 @@ fn mark_tags(mark: &Mark) -> Option<(String, &'static str)> {
             format!("<span data-comment=\"{}\">", escape_attr(id)),
             "</span>",
         ),
-        Mark::Transclusion(_) | Mark::Embed(_) | Mark::Field(_) => return None,
+        Mark::Transclusion(_) | Mark::Embed(_) | Mark::Field(_) | Mark::Kept { .. } => return None,
     })
 }
 

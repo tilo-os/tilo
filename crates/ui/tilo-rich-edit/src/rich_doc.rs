@@ -110,6 +110,12 @@ pub fn editor_mark(name: &str, value: &MarkValue) -> Option<Mark> {
         ("size", MarkValue::Int(points)) if *points > 0 => Some(Mark::Size(
             u16::try_from(*points).unwrap_or(u16::MAX).max(1),
         )),
+        (name, MarkValue::Str(xml)) if tilo_doc::schema::KEPT_INLINE_MARKS.contains(&name) => {
+            Some(Mark::Kept {
+                name: (*name).to_owned(),
+                value: xml.clone(),
+            })
+        }
         ("ins", MarkValue::Str(id)) => Some(Mark::Insertion(id.clone())),
         ("del", MarkValue::Str(id)) => Some(Mark::Deletion(id.clone())),
         (tilo_doc::schema::MARK_COMMENT, MarkValue::Str(id)) => Some(Mark::Comment(id.clone())),
@@ -333,6 +339,16 @@ pub fn view_of(block: &tilo_ui_graph::rich::Block, id: String) -> BlockView {
     }
 }
 
+/// The document mark a run kept verbatim is stored under: the one its name is, and Word's own
+/// for a name this build does not know.
+fn kept_mark_name(name: &str) -> &'static str {
+    if name == tilo_doc::schema::MARK_ODT_XML {
+        tilo_doc::schema::MARK_ODT_XML
+    } else {
+        tilo_doc::schema::MARK_DOCX_XML
+    }
+}
+
 /// The stored name and value the editor mark `mark` is written as: [`editor_mark`]'s inverse.
 fn stored_mark(mark: &Mark) -> Option<(&'static str, MarkValue)> {
     Some(match mark {
@@ -361,6 +377,7 @@ fn stored_mark(mark: &Mark) -> Option<(&'static str, MarkValue)> {
         Mark::Highlight(rgb) => ("highlight", MarkValue::Str(hex_of(*rgb))),
         Mark::Comment(id) => (tilo_doc::schema::MARK_COMMENT, MarkValue::Str(id.clone())),
         Mark::Field(kind) => (tilo_doc::schema::MARK_FIELD, MarkValue::Str(kind.clone())),
+        Mark::Kept { name, value } => (kept_mark_name(name), MarkValue::Str(value.clone())),
     })
 }
 
@@ -1220,6 +1237,50 @@ mod tests {
             Some(&Attr::Text(xml.to_owned())),
             "{:?}",
             written.blocks[2]
+        );
+    }
+
+    /// A run a file writes as its own XML — a text box, a content control, a formula — is kept
+    /// through the editor's blocks under the mark's own name, so a save writes it back as the
+    /// file had it rather than losing it to an edit of the paragraph around it.
+    #[test]
+    fn a_run_the_editor_models_nothing_of_keeps_its_xml_through_its_blocks() {
+        let xml = "<w:r><w:drawing><w:txbxContent/></w:drawing></w:r>";
+        let block = BlockView {
+            id: "kept".into(),
+            kind: "paragraph".into(),
+            text: "one \u{FFFC} two".into(),
+            marks: vec![tilo_doc::document::MarkSpan {
+                start: 4,
+                end: 5,
+                name: tilo_doc::schema::MARK_DOCX_XML.into(),
+                value: MarkValue::Str(xml.into()),
+            }],
+            attrs: Default::default(),
+            children: Vec::new(),
+        };
+        let content = content_of(&block);
+        assert_eq!(
+            content.marks.first().map(|span| span.mark.clone()),
+            Some(Mark::Kept {
+                name: tilo_doc::schema::MARK_DOCX_XML.into(),
+                value: xml.into()
+            }),
+            "the run is kept, not dropped: {:?}",
+            content.marks
+        );
+        let stored = view_of_content(&content);
+        assert_eq!(
+            stored.marks.first().map(|mark| mark.name.as_str()),
+            Some(tilo_doc::schema::MARK_DOCX_XML)
+        );
+        assert_eq!(
+            stored.marks.first().and_then(|mark| mark.value.as_str()),
+            Some(xml)
+        );
+        assert_eq!(
+            stored.marks.first().map(|mark| (mark.start, mark.end)),
+            Some((4, 5))
         );
     }
 
