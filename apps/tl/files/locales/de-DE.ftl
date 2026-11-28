@@ -477,6 +477,7 @@ d-n9jkqy4o = Dateien
     .w-extract = Entpacken
     .w-open-in-terminal = Im Terminal öffnen
     .w-open-with = Öffnen mit…
+    .w-run-a-shortcut = Kurzbefehl ausführen…
     .w-compress-to-zip = Zu ZIP komprimieren
     .w-compress-to-tar-zst = Zu TAR.ZST komprimieren
     .w-move-to-trash = In den Papierkorb
@@ -1097,3 +1098,39 @@ d-drtaxuwn = Cloud-Meldung
 
 d-ggtfwqk6 = Cloud-Zeile
     .w-sign-in-again = Erneut anmelden
+
+d-asd7sx3f = Kurzbefehl
+    .doc = Ein gespeicherter Kurzbefehl, der auf einer Datei läuft, wie der Aktionskatalog ihn anbietet.
+    .noun = { $count ->
+        [one] Kurzbefehl
+       *[other] Kurzbefehle
+    }
+
+d-gkhlskrw = Beschriftung
+
+d-i6qvyj5w = Adresse
+
+d-le3fgktw = Argument
+
+d-ceunzxsb = Laufend
+    .doc = Die Datei, für die ein Kurzbefehl angeboten wird, und die dafür angebotenen Kurzbefehle.
+
+d-wglm5zax = Kurzbefehle
+
+d-hug5isd4 = Kurzbefehle finden
+    .doc = Findet die gespeicherten Kurzbefehle, die auf einer Datei laufen, wie der Aktionskatalog sie anbietet.
+d-hug5isd4-path = Pfad
+
+d-poi7b3az = Kurzbefehl ausführen
+    .doc = Führt den Kurzbefehl `label` unter `address` auf der Datei aus, die die Person gewählt hat, wie `argument` sie nennt; das System hält den Lauf im Verlauf fest und nimmt seine Schritte gemeinsam zurück.
+d-poi7b3az-label = Beschriftung
+d-poi7b3az-address = Adresse
+d-poi7b3az-argument = Argument
+
+d-vp5w6c5r = Kurzbefehle schließen
+    .doc = Nimmt die für eine Datei angebotenen Kurzbefehle wieder weg.
+
+d-6n56l6hv = Zeile der Kurzbefehle
+    .w-run-with = „{ $name_of }“ ausführen mit
+    .w-no-shortcut-runs-on-a-file = Kein Kurzbefehl läuft auf einer Datei
+    .w-cancel = Abbrechen

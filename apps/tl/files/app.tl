@@ -7,6 +7,7 @@ app so.tilo.file-explorer "Files" (
 
 use so.tilo.device as device
 use so.tilo.session as session
+use tilo.actions as actions
 use tilo.accounts as accounts
 use tilo.workspace as workspace
 
@@ -101,6 +102,13 @@ type Preview (title: path) {
 type Destination (title: name) {
     name: Text = ""
     path: Text = ""
+}
+
+/// A saved shortcut that runs on a file, as the action catalogue offers it.
+type Runner (title: label) {
+    label: Text = ""
+    address: Text = ""
+    argument: Text = ""
 }
 
 /// A copy or a move the device carries out as its own work, so a large one says how far it has
@@ -247,6 +255,9 @@ type Session (readers: author) {
     /// The path of the entry the person asked to open with, and the apps that open it.
     opening: Text = ""
     openers: List<host.DocumentApp>
+    /// The file a shortcut is offered for, and the shortcuts offered for it.
+    running: Text = ""
+    runners: Collection<Runner>
     /// The last thing that went wrong, for the window to say; empty while nothing did.
     notice: Text = ""
     /// The copies and moves under way from this window, and the ones that stopped short.
@@ -1011,6 +1022,69 @@ action close_openers(f: Files) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     s.opening = ""
     s.openers = []
+}
+
+/// Finds the saved shortcuts that run on a file, as the action catalogue offers them.
+action find_runners(f: Files, path: Text) {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    s.running = path
+    for old in s.runners {
+        s.runners.remove(old)
+    }
+    match try actions.catalogue(query: .some("file"), app: .none) {
+        .err(why) => {
+            s.notice = "Couldn’t see the shortcuts that run on a file: {why}"
+        }
+        .ok(found) => {
+            for offer in found.offers {
+                if let file = offer.params.find(p -> p.takes == "file") {
+                    s.runners.insert(
+                        Runner(label: offer.label, address: offer.address, argument: file.name),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// Runs the shortcut `label` at `address` on the file the person chose, as `argument` names it;
+/// the system records the run in history and takes its steps back together.
+action run_shortcut(f: Files, label: Text, address: Text, argument: Text) {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    let path = s.running
+    s.running = ""
+    if path == "" {
+        return
+    }
+    match json.parse("\{" + json.encode(argument) + ":" + json.encode(path) + "\}") {
+        .err(why) => {
+            s.notice = "Couldn’t start “{label}”: {why}"
+        }
+        .ok(value) => {
+            match try actions.call(address: address, arguments: value) {
+                .err(why) => {
+                    s.notice = "“{label}” didn’t run: {why}"
+                }
+                .ok(answer) => {
+                    if answer.status == .running {
+                        s.notice = "Running “{label}” on “{name_of(path)}”"
+                    } else if answer.status == .failed {
+                        let why = answer.failure ?? "it was refused"
+                        s.notice = "“{label}” didn’t run: {why}"
+                    } else {
+                        s.notice = "Ran “{label}” on “{name_of(path)}”"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Puts away the shortcuts offered for a file.
+action close_runners(f: Files) {
+    if let s = f.sessions.first() {
+        s.running = ""
+    }
 }
 
 /// Opens a terminal in the folder at `folder`.
@@ -2057,6 +2131,9 @@ view files(f: Files) {
                     if s.opening != "" {
                         openers_row(f, s)
                     }
+                    if s.running != "" {
+                        runners_row(f, s)
+                    }
                     if s.here == "recent" {
                         recent_files(f, s)
                     } else if s.here == "applications" {
@@ -2495,6 +2572,24 @@ view openers_row(f: Files, s: Session) {
     }
 }
 
+/// The shortcuts that run on the file the person asked one on, one press away each.
+view runners_row(f: Files, s: Session) {
+    row(gap: .tight, align: .center, wrap: true) {
+        text("Run “{name_of(s.running)}” with", role: .caption, secondary: true)
+        if s.runners.is_empty() {
+            text("No shortcut runs on a file", role: .caption, secondary: true)
+        }
+        for r in s.runners {
+            ui.Button(r.label, role: .plain) {
+                on press: run_shortcut(f, r.label, r.address, r.argument)
+            }
+        }
+        ui.Button("Cancel", role: .plain) {
+            on press: close_runners(f)
+        }
+    }
+}
+
 /// What the folder's names ask: the entries that meet ones it holds, and the three answers, or
 /// putting the question away.
 view clash_row(f: Files, c: Clash) {
@@ -2799,6 +2894,9 @@ view entry_list(
                         } else {
                             ui.MenuItem("Open with…", icon: .external_link) {
                                 on choose: find_openers(f, e.path)
+                            }
+                            ui.MenuItem("Run a shortcut…", icon: .zap) {
+                                on choose: find_runners(f, e.path)
                             }
                         }
                         ui.MenuItem("Compress to ZIP", icon: .file_archive) {
