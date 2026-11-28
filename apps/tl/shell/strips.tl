@@ -254,6 +254,18 @@ view start_cards() {
                         }
                         on activate: session.launchpad(card: "tasks")
                     }
+                    // A person on their own can let an agent in: the launchpad offers this card in
+                    // place of talking and calling, and the empty shell is where they start.
+                    ui.Card(title: "Connect an agent") {
+                        row(gap: .related, align: .center) {
+                            ui.Icon(.bot, size: .large)
+                            stack(gap: .tight) {
+                                ui.Text("Connect an agent", role: .label)
+                                ui.Text("Let an agent work here", role: .caption, secondary: true)
+                            }
+                        }
+                        on activate: session.launchpad(card: "agent")
+                    }
                     ui.Card(title: "Invite people") {
                         row(gap: .related, align: .center) {
                             ui.Icon(.user_plus, size: .large)
