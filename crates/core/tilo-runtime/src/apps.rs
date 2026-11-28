@@ -18,8 +18,6 @@
 use crate::daemon::Sockets;
 
 use app_catalogue::apps::InstalledApp;
-#[cfg(target_os = "linux")]
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
