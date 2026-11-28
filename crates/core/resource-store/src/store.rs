@@ -54,6 +54,7 @@ use crate::index::{Change, Commit, CommitHook as _, Index};
 use crate::schema::{MIGRATE_VERB, Schema};
 use tilo_actions::remote::argument_parts::Held as Kept;
 
+mod layered;
 mod named;
 mod past;
 mod readers;
@@ -240,7 +241,7 @@ pub struct Store {
     /// kind and id in another workspace never shares a change with one here.
     workspace: String,
     /// The documents in memory.
-    docs: HashMap<String, Arc<Automerge>>,
+    docs: layered::Layered<Arc<Automerge>>,
     filled: HashMap<(String, String), Filled>,
     index: Index,
     source: Option<Source>,
@@ -275,7 +276,7 @@ pub struct Store {
     /// The resources removed from each parent, by kind and id.
     removed_under: HashMap<String, BTreeSet<(String, String)>>,
     /// The documents the resources nested in each parent are placed in, by the parent.
-    nested_in: HashMap<String, BTreeSet<String>>,
+    nested_in: layered::Layered<BTreeSet<String>>,
     /// Per resource, the documents it was held in before the one it is in now: a change of its
     /// readers moves it to their document, and its history before that stays where it was
     /// written, read by those who read it there.
@@ -339,7 +340,7 @@ impl Store {
     pub fn new(workspace: impl Into<String>) -> Self {
         Self {
             workspace: workspace.into(),
-            docs: HashMap::new(),
+            docs: layered::Layered::default(),
             filled: HashMap::new(),
             index: Index::default(),
             source: None,
@@ -354,7 +355,7 @@ impl Store {
             waiting: HashMap::new(),
             removed: HashMap::new(),
             removed_under: HashMap::new(),
-            nested_in: HashMap::new(),
+            nested_in: layered::Layered::default(),
             held_before: HashMap::new(),
             groups: HashMap::new(),
             made_from: HashMap::new(),
@@ -405,13 +406,13 @@ impl Store {
             (
                 self.index.clone(),
                 self.filled.clone(),
-                self.nested_in.clone(),
+                self.nested_in.staged(),
             )
         } else if scope.check {
             (
                 self.index.selected(&scope.resources),
                 self.filled.clone(),
-                self.nested_in.clone(),
+                self.nested_in.staged(),
             )
         } else {
             let filled = scope
@@ -422,11 +423,11 @@ impl Store {
             (
                 self.index.selected(&scope.resources),
                 filled,
-                HashMap::new(),
+                layered::Layered::default(),
             )
         };
         let mut staged = Self {
-            docs: self.docs.clone(),
+            docs: self.docs.staged(),
             filled,
             index,
             nested_in,
@@ -1216,7 +1217,7 @@ impl Store {
             filled.newest
         );
         if parent.is_some() {
-            self.nested_in.entry(owner).or_default().insert(doc.clone());
+            self.nested_in.entry_or_default(owner).insert(doc.clone());
         }
         doc
     }
@@ -2480,7 +2481,7 @@ impl Store {
             docs.push((doc_id, None));
         }
         for (doc_id, _) in &docs {
-            if let Some(doc) = self.docs.get(*doc_id) {
+            if let Some(doc) = self.docs.get(doc_id) {
                 touches
                     .entry((*doc_id).to_owned())
                     .or_default()
@@ -3395,8 +3396,7 @@ impl Store {
             return;
         };
         self.nested_in
-            .entry(owner.to_owned())
-            .or_default()
+            .entry_or_default(owner.to_owned())
             .insert(doc.to_owned());
         let filled = self
             .filled

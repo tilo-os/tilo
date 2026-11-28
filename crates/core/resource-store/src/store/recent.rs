@@ -54,7 +54,7 @@ impl Recent {
     /// each with its newest version's place.
     pub(super) fn read<'a>(
         &'a mut self,
-        docs: &HashMap<String, Arc<Automerge>>,
+        docs: &super::layered::Layered<Arc<Automerge>>,
         touches: &mut HashMap<String, Touches>,
     ) -> impl Iterator<Item = (At, &'a str)> + use<'a> {
         let written: Vec<String> = if std::mem::take(&mut self.unplaced) {
@@ -102,7 +102,8 @@ mod tests {
     #[test]
     fn the_order_reads_only_what_was_written_since_it_was_read() {
         {
-            let mut docs: HashMap<String, Arc<Automerge>> = HashMap::new();
+            let mut docs: super::super::layered::Layered<Arc<Automerge>> =
+                super::super::layered::Layered::default();
             let mut touches = HashMap::new();
             let mut recent = Recent::default();
             let content = "*/note/a~0".to_owned();
