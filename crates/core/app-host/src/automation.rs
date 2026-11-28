@@ -468,11 +468,18 @@ pub fn run_description(shortcut: &Shortcut) -> String {
         .iter()
         .map(|input| {
             format!(
-                "`{}` ({}{}): {}",
+                "`{}` ({}{}): {}{}",
                 input.name,
                 input.ty.label(),
                 if input.required { "" } else { ", optional" },
-                input.description
+                input.description,
+                // A file on this device is what a caller offering actions on one looks
+                // for, and the words say it however the input is named.
+                if input.takes_file() {
+                    " — a file on this device"
+                } else {
+                    ""
+                }
             )
         })
         .collect();
@@ -2038,6 +2045,38 @@ mod tests {
                 ResultSpec::None,
                 "a shortcut that binds no output answers none"
             );
+
+            // A shortcut given a file on this device says so in its run: the parameter takes
+            // a file, and its words name one however the input is called, so an app offering
+            // actions on a file finds it.
+            let picture =
+                ActionParam::required("attachment", ParamType::Text, "Which one").of_file();
+            let upload = shortcut(serde_json::json!({
+                "id": "upload",
+                "name": "Upload the picture",
+                "inputs": [&picture],
+                "steps": []
+            }));
+            let run = run_descriptor(&upload);
+            assert!(run.params[0].takes_file(), "the run takes a file");
+            let description = run.description.expect("a shortcut says what it offers");
+            assert!(
+                description.contains("a file on this device"),
+                "{description}"
+            );
+
+            // The shape a saved shortcut keeps: a file input is text on the wire, marked by
+            // its schema, as the editor writes it.
+            let saved = shortcut(serde_json::json!({
+                "id": "upload",
+                "name": "Upload the picture",
+                "inputs": [{
+                    "name": "file", "ty": "text", "required": true,
+                    "description": "Which one", "schema": {"file": true}
+                }],
+                "steps": []
+            }));
+            assert!(run_descriptor(&saved).params[0].takes_file());
         }
     }
 

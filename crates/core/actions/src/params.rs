@@ -176,6 +176,11 @@ pub const PLACE_ANNOTATION: &str = "place";
 /// see [`ActionParam::as_content`].
 pub const CONTENT_ANNOTATION: &str = "content";
 
+/// Schema annotation marking a text parameter as a file on this device, named
+/// by its path; see [`ActionParam::of_file`]. An annotation, not an assertion:
+/// binding takes any text.
+pub const FILE_ANNOTATION: &str = "file";
+
 /// Schema annotation naming what a parameter's value picks from the
 /// workspace; see [`ActionParam::picking`]. An annotation, not an
 /// assertion: binding takes any value of the parameter's type.
@@ -659,6 +664,26 @@ impl ActionParam {
             .get(RESOURCE_KIND_ANNOTATION)?
             .as_str()
             .filter(|kind| !kind.is_empty())
+    }
+
+    /// Make this text parameter a file on this device, named by its path: marked
+    /// with the [`FILE_ANNOTATION`] of its schema, so a caller that offers
+    /// actions on a file (a shortcut run on one) finds it, and one that reads the
+    /// catalogue knows what the value is.
+    #[must_use]
+    pub fn of_file(self) -> Self {
+        self.annotate(FILE_ANNOTATION, serde_json::Value::Bool(true))
+    }
+
+    /// Whether this parameter is a file on this device, named by its path
+    /// ([`Self::of_file`]).
+    #[must_use]
+    pub fn takes_file(&self) -> bool {
+        self.schema
+            .as_ref()
+            .and_then(|schema| schema.get(FILE_ANNOTATION))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
     }
 
     /// Make this a place inside the resource the action is on: an object
@@ -2102,6 +2127,7 @@ const SCHEMA_ANNOTATIONS: &[&str] = &[
     RESOURCE_KINDS_ANNOTATION,
     PLACE_ANNOTATION,
     CONTENT_ANNOTATION,
+    FILE_ANNOTATION,
     CHOICE_LABELS_ANNOTATION,
     PEOPLE_ANNOTATION,
     PICK_ANNOTATION,

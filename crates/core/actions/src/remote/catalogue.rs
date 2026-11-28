@@ -566,6 +566,13 @@ impl CatalogueRow {
             fields.extend(action.description.as_deref());
             for param in &action.params {
                 fields.extend([param.name.as_ref(), param.description.as_ref()]);
+                // What a parameter takes is among the words a query finds it by: an app
+                // offering its actions on a file on this device is asked for with "file",
+                // and one acting on a kind of resource with that kind.
+                fields.extend(param.resource_kind());
+                if param.takes_file() {
+                    fields.push("file");
+                }
             }
         }
         fields.iter().any(|field| {
@@ -1254,6 +1261,44 @@ mod tests {
                     .filter_map(|row| row.action.as_ref().map(|a| a.address.action.as_str()))
                     .collect();
                 assert_eq!(actions, ["format-cells"], "{needle}");
+            }
+        }
+
+        phase a_needle_matches_what_a_parameter_takes;
+        {
+            // A file on this device and a kind of resource are among the words of the
+            // action that takes one, however its name and description read.
+            let mut upload = row("shortcuts.shortcut:archive", Some("run"), "");
+            upload.resource.kind = "shortcuts.shortcut".into();
+            if let Some(action) = upload.action.as_mut() {
+                action.params = vec![
+                    crate::ActionParam::required("input", crate::ParamType::Text, "Which one")
+                        .of_file(),
+                ];
+            }
+            let mut star = row("notes.note:1", Some("star"), "");
+            if let Some(action) = star.action.as_mut() {
+                action.params = vec![
+                    crate::ActionParam::required("target", crate::ParamType::Resource, "Which")
+                        .of_resource_kind("notes.note"),
+                ];
+            }
+            let rows = vec![upload, star];
+            for needle in ["file", "notes.note"] {
+                let page = CataloguePage::from_rows(
+                    "r1".into(),
+                    rows.clone(),
+                    &CatalogueQuery {
+                        needle: needle.into(),
+                        ..CatalogueQuery::default()
+                    },
+                );
+                let actions: Vec<_> = page
+                    .rows
+                    .iter()
+                    .filter_map(|row| row.action.as_ref().map(|a| a.address.action.as_str()))
+                    .collect();
+                assert_eq!(actions.len(), 1, "{needle}: {actions:?}");
             }
         }
 

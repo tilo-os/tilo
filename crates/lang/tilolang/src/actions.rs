@@ -286,6 +286,12 @@ pub fn actions_meta() -> PackageMeta {
                         "Bool",
                         "Whether the call must give it.",
                     ),
+                    field(
+                        "actions-param-takes",
+                        "takes",
+                        "Text",
+                        "What a value is beyond its type, when it is more: `file` for a file on this device, or the kind of resource it names (`notes.note`); empty for anything else.",
+                    ),
                 ],
                 ..TypeMeta::default()
             },

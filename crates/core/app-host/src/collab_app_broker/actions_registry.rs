@@ -343,6 +343,11 @@ fn catalogue_offers(page: CataloguePage, app: Option<&str>) -> Vec<serde_json::V
                     "name": param.name,
                     "ty": param_type_name(param.ty),
                     "required": param.required,
+                    // What a value is beyond its type, when it is more: a file on this
+                    // device, or the kind of resource it names.
+                    "takes": param.resource_kind().unwrap_or_else(
+                        || if param.takes_file() { "file" } else { "" }
+                    ),
                 })).collect::<Vec<_>>(),
                 "confirms": !matches!(action.contract.confirmation, ConfirmationPolicy::None),
             }))
@@ -398,6 +403,52 @@ mod tests {
         let read = catalogue_answer(Ok(CataloguePage::default()), Some("so.tilo.notes"));
         assert_eq!(read["offers"], serde_json::json!([]));
         assert_eq!(read["failure"], serde_json::json!(""));
+    }
+
+    /// A parameter that takes a file on this device says so where code reads it, so an app
+    /// offering its actions on a file knows what the value is.
+    #[test]
+    fn a_parameter_that_takes_a_file_says_so() {
+        let action = tilo_actions::ActionDescriptor {
+            did: None,
+            state: tilo_actions::ActionState::default(),
+            semantic_identity: None,
+            address: tilo_actions::ActionAddress::new("shortcuts.shortcut:archive", "run"),
+            resource_kind: "shortcuts.shortcut".to_owned(),
+            resource_label: "Archive".to_owned(),
+            action_label: "Run Archive".to_owned(),
+            keywords: Vec::new(),
+            icon: None,
+            description: None,
+            locus: tilo_actions::ExecutionLocus::default(),
+            kind: tilo_actions::OperationKind::Effect,
+            contract: tilo_actions::ActionContract::default(),
+            input: tilo_actions::InputSpec::None,
+            params: vec![
+                tilo_actions::ActionParam::required("file", ParamType::Text, "The file").of_file(),
+            ],
+            view: None,
+        };
+        let row = tilo_actions::remote::CatalogueRow {
+            provider: "workspace:w1".to_owned(),
+            app_id: "so.tilo.shortcuts".to_owned(),
+            resource: tilo_actions::remote::CatalogueResource {
+                id: "shortcuts.shortcut:archive".to_owned(),
+                kind: "shortcuts.shortcut".to_owned(),
+                label: "Archive".to_owned(),
+                presentation: None,
+            },
+            action: Some(action),
+            ..tilo_actions::remote::CatalogueRow::default()
+        };
+        let offers = catalogue_offers(
+            CataloguePage {
+                rows: vec![row],
+                ..CataloguePage::default()
+            },
+            None,
+        );
+        assert_eq!(offers[0]["params"][0]["takes"], "file");
     }
 
     /// A call kept as its asked record reads as the invocation that waits; a denied one is the

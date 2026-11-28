@@ -52,6 +52,8 @@ enum InputType {
     boolean
     date_time
     resource
+    /// File
+    file
 }
 
 /// What a focus-mode trigger watches: Do Not Disturb or the focus schedule.
@@ -602,7 +604,14 @@ fn input_word(ty: InputType) -> Text {
         "number"
     } else if ty == .boolean {
         "boolean"
-    } else if ty == .date_time { "datetime" } else { "resource" }
+    } else if ty == .date_time {
+        "datetime"
+    } else if ty == .resource {
+        "resource"
+    } else {
+        // A file is text on the engine's wire, marked as a file by its input's schema.
+        "text"
+    }
 }
 
 fn input_of(word: Text) -> InputType {
@@ -614,7 +623,7 @@ fn input_of(word: Text) -> InputType {
         .boolean
     } else if word == "datetime" {
         .date_time
-    } else if word == "resource" { .resource } else { .text }
+    } else if word == "resource" { .resource } else if word == "file" { .file } else { .text }
 }
 
 fn input_label(ty: InputType) -> Text {
@@ -626,7 +635,9 @@ fn input_label(ty: InputType) -> Text {
         "Number"
     } else if ty == .boolean {
         "Yes or no"
-    } else if ty == .date_time { "Date and time" } else { "Resource" }
+    } else if ty == .date_time {
+        "Date and time"
+    } else if ty == .resource { "Resource" } else { "File" }
 }
 
 fn branch_word(branch: Branch) -> Text {
@@ -830,7 +841,7 @@ fn free_step_id(p: Program, base: Text, number: Int) -> Text {
 // A draft, as the shortcut the engine reads
 // ---------------------------------------------------------------------------
 fn input_json(i: Input) -> Text {
-    brace_open()
+    let out = brace_open()
         + "\"name\":"
         + js(i.name)
         + ",\"ty\":"
@@ -839,7 +850,22 @@ fn input_json(i: Input) -> Text {
         + js_flag(i.required)
         + ",\"description\":"
         + js(i.description)
-        + brace_close()
+    let out = if i.ty == .file { out + ",\"schema\":" + file_schema() } else { out }
+    out + brace_close()
+}
+
+/// The schema marking an input as a file on this device, which the run action's parameter
+/// carries: what an app offering its actions on a file reads.
+fn file_schema() -> Text {
+    brace_open() + "\"file\":true" + brace_close()
+}
+
+/// Whether a saved input's schema marks it a file on this device.
+fn is_file_input(value: json.Value) -> Bool {
+    if let schema = at(value, "schema") {
+        return at_flag(schema, "file")
+    }
+    return false
 }
 
 fn inputs_json(p: Program) -> Text {
@@ -1397,7 +1423,7 @@ action load_arg(s: Step, name: Text, value: json.Value) {
 fn input_from(value: json.Value) -> Input {
     Input(
         name: at_text(value, "name"),
-        ty: input_of(at_text(value, "ty")),
+        ty: if is_file_input(value) { .file } else { input_of(at_text(value, "ty")) },
         required: at_flag(value, "required"),
         description: at_text(value, "description"),
     )

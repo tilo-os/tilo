@@ -1557,3 +1557,5 @@ d-nwwdtzgy = Blatt zum Speichern
     .w-cancel = Abbrechen
     .w-it-uses-no-app-actions-so = Er nutzt keine App-Aktionen und kann daher nichts in deinen Apps lesen oder ändern.
     .w-fix-these-before-saving = Behebe das, bevor du speicherst
+
+d-am4kgw2b = Datei
