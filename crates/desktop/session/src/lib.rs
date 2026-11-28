@@ -397,6 +397,8 @@ pub mod seeded_apps;
 #[cfg(target_os = "linux")]
 mod send_to;
 #[cfg(target_os = "linux")]
+mod sensors;
+#[cfg(target_os = "linux")]
 mod server_account;
 #[cfg(target_os = "linux")]
 mod service_sessions;

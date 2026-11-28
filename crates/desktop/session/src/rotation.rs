@@ -8,10 +8,12 @@
 //! decides where each output's pixels go.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use os_actions::orientation::{self, DeviceOrientation, RotationControl};
+use os_actions::orientation::{self, AccelSample, DeviceOrientation, RotationControl};
 use tilo_compositor::{OutputInfo, Transform};
+use tilo_service::Wake;
 
 /// How often the accelerometer is read. The kernel sends no event for a device being turned, and
 /// the orientation is debounced over consecutive samples: a quarter of a second is fine enough for
@@ -32,11 +34,13 @@ pub enum Accelerometer {
 }
 
 /// The built-in panel's turn, as the device is held now and the lock allows.
-#[derive(Default)]
 pub(crate) struct Rotation {
     /// The accelerometer's device, once found: a machine's sensor does not move, so looking for it
     /// again on every pass would only cost.
     device: Option<PathBuf>,
+    /// Its readings, taken off the loop, and what wakes the loop with them.
+    accel: crate::sensors::Sensor<AccelSample>,
+    wake: Wake,
     /// The lock as the person's settings have it, and the orientation the panel shows.
     control: RotationControl,
     /// The settings document last read, so an unchanged one is not read again on every pass.
@@ -49,16 +53,20 @@ pub(crate) struct Rotation {
 }
 
 impl Rotation {
-    /// Mount the reader for `accelerometer` .
-    pub(crate) fn mount(accelerometer: Accelerometer) -> Self {
-        let device = match accelerometer {
-            Accelerometer::Machine => orientation::accelerometer(),
-            Accelerometer::At(root) => orientation::accelerometer_in(&root),
-            Accelerometer::Off => None,
-        };
+    /// Mount the reader for `accelerometer` , read on `wake`'s loop.
+    pub(crate) fn mount(accelerometer: Accelerometer, wake: &Wake) -> Self {
         Self {
-            device,
-            ..Self::default()
+            device: match accelerometer {
+                Accelerometer::Machine => orientation::accelerometer(),
+                Accelerometer::At(root) => orientation::accelerometer_in(&root),
+                Accelerometer::Off => None,
+            },
+            accel: crate::sensors::Sensor::default(),
+            wake: Arc::clone(wake),
+            control: RotationControl::default(),
+            settings: settings_store::SettingsFollower::default(),
+            due: None,
+            turned: None,
         }
     }
 
@@ -80,9 +88,10 @@ impl Rotation {
         let now = Instant::now();
         if self.due.is_none_or(|due| now >= due) {
             self.due = now.checked_add(SAMPLE_INTERVAL);
-            if let Some(sample) = orientation::read_accel(device) {
-                self.control.sample(sample);
-            }
+            crate::sensors::accel(&self.accel, device, &self.wake);
+        }
+        if let Some(sample) = crate::sensors::taken(&self.accel) {
+            self.control.sample(sample);
         }
         let shown = turn(self.control.shown());
         if self

@@ -426,6 +426,8 @@ impl SettingsRead {
 /// What the session knows of its displays between passes.
 #[derive(Default)]
 struct Inner {
+    /// Whether the machine has a light sensor, as the runtime's sample found.
+    ambient_sensor: bool,
     /// The machine's brightness controls; `None` in a session that dims nothing (a test, a window
     /// inside another desktop).
     backlights: Option<Box<dyn Backlights>>,
@@ -447,9 +449,9 @@ struct Inner {
     /// the row of the display its part draws on, so a reach on one display shows its bar alone.
     edges: BTreeMap<String, tilo_session_core::shell::ScreenEdges>,
     edges_moved: bool,
-    /// Whether what the person's settings say of the displays changed since the last pass: a
-    /// change made anywhere, not only through this service's own actions.
-    settings_moved: bool,
+    /// Whether what the reading says of the displays changed since the last pass, through the
+    /// person's settings or a sample of the machine: not only through this service's own actions.
+    reading_moved: bool,
     /// How the outputs put the displays together on the last pass.
     arrangement: DisplayMode,
     /// The change being tried, as its id and when it goes back, and the settings revision it was
@@ -613,7 +615,7 @@ impl Inner {
             self.followed_stamp = read;
             // The display tools the person trusts, read at the same revision.
             let tools = trusted_display_tools();
-            self.settings_moved |= self.tools != tools;
+            self.reading_moved |= self.tools != tools;
             self.tools = tools;
             self.followed_set = None;
         }
@@ -630,7 +632,7 @@ impl Inner {
             return;
         }
         let config = settings_store::hardware::DisplayConfig::load_effective_remembering(&set).0;
-        self.settings_moved |= self.config != config;
+        self.reading_moved |= self.config != config;
         self.config = config;
         self.followed_set = Some(set.key);
     }
@@ -696,7 +698,7 @@ impl Inner {
                 .and_then(|deadline| i64::try_from(deadline).ok()),
             focused: self.focused.clone(),
             level: None,
-            ambient_sensor: os_actions::has_ambient_light_sensor(),
+            ambient_sensor: self.ambient_sensor,
             // The device's own summary of its displays' edges: whether any display is reached or
             // covered, for a reader that has no display of its own (a page's shell). A shell on
             // the desktop reads the display its part stands on.
@@ -1101,14 +1103,22 @@ impl Displays {
         inner.edges_moved = true;
         true
     }
+
+    /// Take `sensor` , whether the machine has a light sensor, into the reading a page offers
+    /// automatic brightness from.
+    pub(crate) fn ambient(&self, sensor: bool) {
+        let mut inner = self.inner.borrow_mut();
+        inner.reading_moved |= inner.ambient_sensor != sensor;
+        inner.ambient_sensor = sensor;
+    }
 }
 
 impl Service for Displays {
     fn poll(&mut self) -> bool {
         let mut inner = self.inner.borrow_mut();
         let edges = std::mem::take(&mut inner.edges_moved);
-        let settings = std::mem::take(&mut inner.settings_moved);
-        edges || settings
+        let reading = std::mem::take(&mut inner.reading_moved);
+        edges || reading
     }
 
     fn resources(&self) -> Vec<ResourceSpec> {

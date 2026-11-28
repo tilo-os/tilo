@@ -94,10 +94,6 @@ pub fn ambient_lux() -> Option<f32> {
     ambient_lux_from(Path::new(IIO_DEVICES))
 }
 
-pub fn has_ambient_light_sensor() -> bool {
-    ambient_lux().is_some()
-}
-
 fn ambient_lux_from(root: &Path) -> Option<f32> {
     let mut devices: Vec<PathBuf> = fs::read_dir(root)
         .ok()?

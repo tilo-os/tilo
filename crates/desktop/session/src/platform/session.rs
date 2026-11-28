@@ -271,7 +271,8 @@ impl Session {
             options.config.night_light,
             options.config.kept,
         );
-        let (auto_brightness, watched_auto) = crate::ambient_brightness::AutoBrightness::watched();
+        let (auto_brightness, watched_auto) =
+            crate::ambient_brightness::AutoBrightness::watched(&options.wake.handle());
         // Artwork the session resolves off the loop wakes it when it is
         // ready, so the frame that painted the letter repaints with it; the
         // apps installed here are the lists' to resolve, on their worker.
@@ -2364,7 +2365,10 @@ impl Session {
             confirmation,
             display_sheet,
             projection_video: crate::projection_video::ProjectionVideo::new(),
-            rotation: crate::rotation::Rotation::mount(options.accelerometer),
+            rotation: crate::rotation::Rotation::mount(
+                options.accelerometer,
+                &options.wake.handle(),
+            ),
             sources,
             input_method: crate::input_method::InputMethod::default(),
             shell: Some(shell),

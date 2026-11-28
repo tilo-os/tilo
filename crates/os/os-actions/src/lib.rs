@@ -57,10 +57,7 @@ pub use brightness::{
     SOFTWARE_DIM_FLOOR, SessionDisplays, software_luminance, step_together,
 };
 pub use disk::{DiskCapacity, disk_capacity};
-pub use display::{
-    AmbientBrightnessController, ambient_lux, get_brightness, has_ambient_light_sensor,
-    set_brightness,
-};
+pub use display::{AmbientBrightnessController, ambient_lux, get_brightness, set_brightness};
 pub use firmware::{
     FirmwareEvent, FirmwareHistoryEntry, FirmwareInstallOutcome, FirmwareUpdate,
     get_firmware_history, get_firmware_updates, refresh_firmware_metadata, start_firmware_install,
