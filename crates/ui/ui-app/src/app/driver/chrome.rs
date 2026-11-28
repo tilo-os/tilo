@@ -309,7 +309,11 @@ impl Driver {
         {
             // The app's own row holds the bar: its furniture stands at the row's trailing end.
             use crate::widget::window_controls::WindowControl;
-            let furniture = crate::widget::window_header::RowFurniture::of(part);
+            let furniture = self
+                .bar
+                .as_deref()
+                .and_then(super::super::part_bar::PartBar::held_furniture)
+                .unwrap_or_else(|| crate::widget::window_header::RowFurniture::of(part));
             for (control, rect) in furniture.controls.iter() {
                 let part = match control {
                     WindowControl::Minimize => "minimize",

@@ -167,6 +167,9 @@ pub(super) struct PartBar {
     /// Where the app's own header row holds the window's bar: the window's controls and search
     /// stand at its trailing end, and the row of parts stands aside.
     held: Option<crate::widget::WindowBarPart>,
+    /// Which of the window's own controls the bar carries: all three where the app draws the
+    /// window's frame, none where the desktop draws them.
+    controls: crate::widget::window_header::FurnitureControls,
 }
 
 impl PartBar {
@@ -176,14 +179,16 @@ impl PartBar {
             title: String::new(),
             close: false,
             held: None,
+            controls: crate::widget::window_header::FurnitureControls::Desktop,
         }
     }
 
     /// Keep the row current: shown while nothing hosts the app's parts and
     /// it declared some, under the host's frame (`app.layout.safe_area`).
     /// Call every frame before layout: the row's height is part of the app's
-    /// top inset. Answers whether the row stands: while it does it is the
-    /// window's bar, so the header the app draws stands aside.
+    /// top inset. Answers whether the app draws the window's bar, in this row
+    /// or in its own header row holding it: the frame the host would draw
+    /// around the app then stands aside, so the window has one bar.
     #[must_use]
     pub(super) fn refresh(&mut self, app: &mut App, window: &dyn BarWindow) -> bool {
         // Outside a session the row is the window's bar: it hosts the app's
@@ -202,12 +207,24 @@ impl PartBar {
             && app.root_widget.paints_ground()
             && crate::widget::window_header::window_frame_of(app.root_widget.as_ref()).is_none();
         let size = tilo_ui_base::scale::logical_size(window.device_size(), window.scale_factor());
+        // Where the shell leaves the frame to the app, the bar carries the window's minimize,
+        // maximize and close in their pill at its trailing end, under the hand that also drags
+        // by it; where the desktop draws them, it carries none of its own.
+        let own_frame = window.app_draws_frame(app.input.platform);
+        self.controls = if own_frame {
+            crate::widget::window_header::FurnitureControls::OwnWindow
+        } else {
+            crate::widget::window_header::FurnitureControls::Desktop
+        };
         // The app's own header row takes the window's bar where it stands as the bar's parts: the
         // row then fills the window's top and the window's controls and search stand at its
         // trailing end, and no row of parts stands above it.
         if may_hold {
             let bar = crate::widget::WindowBar {
-                controls_width: crate::widget::window_header::merged_row_width_in(size.0),
+                controls_width: crate::widget::window_header::merged_row_width_with(
+                    size.0,
+                    self.controls,
+                ),
                 lists_actions: false,
             };
             crate::widget::window_header::offer_window_bar(app.root_widget.as_mut(), Some(bar));
@@ -224,11 +241,8 @@ impl PartBar {
             );
         }
         let shown = may_hold && self.held.is_none();
-        // Where the shell leaves the frame to the app, the row is the whole
-        // bar: the window's minimize, maximize and close stand in their pill
-        // at its trailing end, under the hand that also drags by it.
         self.row
-            .set_window_controls(shown && window.app_draws_frame(app.input.platform));
+            .set_window_controls((shown || self.held.is_some()) && own_frame);
         self.row.set_maximized(window.maximized());
         if standalone {
             if crate::window_toolbar::set_hosted(shown) {
@@ -255,6 +269,7 @@ impl PartBar {
             history,
         );
         self.row.drive_search(app);
+        self.hold_controls();
         if (app.layout.part_bar_inset - height).abs() > f64::EPSILON {
             app.layout.part_bar_inset = height;
             app.layout.layout_dirty = true;
@@ -262,7 +277,22 @@ impl PartBar {
                 self.row.mark_repaint();
             }
         }
-        shown
+        shown || self.held.is_some()
+    }
+
+    /// The furniture the app's header row holding the bar carries at its trailing end: the
+    /// window's controls and its search.
+    pub(super) fn held_furniture(&self) -> Option<crate::widget::window_header::RowFurniture> {
+        self.held.map(|part| {
+            crate::widget::window_header::RowFurniture::with_controls(part, self.controls)
+        })
+    }
+
+    /// The row serves the window's controls where the app's header row holding the bar shows
+    /// them: a press, a reader and an agent reach them there as in the row.
+    fn hold_controls(&mut self) {
+        let controls = self.held_furniture().map(|furniture| furniture.controls);
+        self.row.hold_controls(controls);
     }
 
     /// Whether the row stands across the window's top.
@@ -282,6 +312,7 @@ impl PartBar {
     /// on the row they belong to in the frame a person sees.
     pub(super) fn rehold(&mut self, app: &App) {
         self.held = crate::widget::window_header::content_bar(app.root_widget.as_ref());
+        self.hold_controls();
     }
 
     /// The part the app's header row holds the bar in, as the last frame laid it out.
@@ -370,8 +401,11 @@ impl PartBar {
         );
         // A row of the app's holding the bar keeps the window's controls and search at its
         // trailing end.
-        if let Some(part) = self.held {
-            let furniture = crate::widget::window_header::RowFurniture::of(part);
+        if let Some(furniture) = self.held_furniture() {
+            let state = crate::widget::window_header::RowFurnitureState {
+                controls: self.row.controls_state(&app.theme),
+                ..Default::default()
+            };
             let search = self.row.search_mut();
             if furniture.search.area() > 0.0 {
                 search.place_trailing(furniture.search, furniture.row.x0, furniture.row.x0);
@@ -389,7 +423,7 @@ impl PartBar {
                     app.presence_ctx.draw_env(),
                 ),
                 search,
-                crate::widget::window_header::RowFurnitureState::default(),
+                state,
             );
         }
     }
@@ -404,7 +438,7 @@ impl PartBar {
         window: &dyn BarWindow,
         event: &WindowEvent,
     ) -> bool {
-        if !self.row.is_shown() {
+        if !self.row.is_shown() && self.held.is_none() {
             return false;
         }
         let modifiers = app.input.modifiers;
@@ -430,15 +464,24 @@ impl PartBar {
     /// the window: the app's parts, the window's History in its menu and
     /// the search. None while it is hidden or the palette covers the window.
     pub(super) fn accessibility(&self, app: &App) -> Option<tilo_ui_base::a11y::AccessNode> {
-        if !self.row.is_shown() || app.palette_presented() {
+        if app.palette_presented() {
+            return None;
+        }
+        let band = match self.held {
+            _ if self.row.is_shown() => self.row.band(app.layout.safe_area.left, &app.theme),
+            Some(part) => part.controls,
+            None => return None,
+        };
+        let parts = self.row.accessibility();
+        if parts.is_empty() {
             return None;
         }
         Some(
             tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Toolbar)
                 .with_key(WINDOW_PARTS_KEY)
                 .with_name(self.title.clone())
-                .with_bounds(self.row.band(app.layout.safe_area.left, &app.theme))
-                .with_children(self.row.accessibility()),
+                .with_bounds(band)
+                .with_children(parts),
         )
     }
 
@@ -720,5 +763,95 @@ mod tests {
             .with_search_evidence(Some(serde_json::json!({ "app": "x" })))
             .expect("evidence");
         assert!(snapshot.get("window_search").is_none());
+    }
+
+    /// A window on a desktop that leaves its frame to the app, with no platform window.
+    struct OwnFrame {
+        acted: std::cell::RefCell<Vec<WindowAction>>,
+    }
+
+    impl BarWindow for OwnFrame {
+        fn fullscreen(&self) -> bool {
+            false
+        }
+
+        fn maximized(&self) -> bool {
+            false
+        }
+
+        fn device_size(&self) -> (u32, u32) {
+            (800, 600)
+        }
+
+        fn scale_factor(&self) -> f64 {
+            1.0
+        }
+
+        fn title(&self) -> String {
+            "Mail".into()
+        }
+
+        fn app_draws_frame(&self, _: tilo_ui_base::platform::PlatformConventions) -> bool {
+            true
+        }
+
+        fn act(&self, action: WindowAction) {
+            self.acted.borrow_mut().push(action);
+        }
+
+        fn request_redraw(&self) {}
+    }
+
+    // Where the app's own header row holds the window's bar, that row is the window's one bar:
+    // the bar says the app draws it, so the host's frame draws no second one above it, and the
+    // window's minimize, maximize and close stand in it once, pressed and read as in the row.
+    #[test]
+    fn a_header_row_holding_the_bar_is_the_windows_one_bar_with_its_controls() {
+        use crate::testing::TestLeaf;
+        let shell = tilo_ui_nav::NavShell::new()
+            .sidebar(TestLeaf::fill("sidebar").boxed().0)
+            .content(TestLeaf::fill("content").boxed().0)
+            .sidebar_header("Mailboxes", Vec::new())
+            .content_header("Inbox", Vec::new());
+        let mut app = App::new(crate::State::new(), Box::new(shell));
+        let window = OwnFrame {
+            acted: std::cell::RefCell::default(),
+        };
+        let mut bar = PartBar::new();
+        let _ = bar.refresh(&mut app, &window);
+        lay_out(&mut app);
+        bar.rehold(&app);
+        assert!(
+            bar.refresh(&mut app, &window),
+            "the app draws the window's bar: the host's frame stands aside"
+        );
+        assert!(
+            !bar.is_shown(),
+            "no row of parts stands above the app's row"
+        );
+        assert!(bar.held.is_some(), "the app's header row holds the bar");
+        assert!(bar.shows_window_controls());
+        let controls = bar.parts();
+        let names: Vec<_> = controls
+            .iter()
+            .filter_map(|node| node.name.clone())
+            .collect();
+        assert_eq!(names, ["Minimize", "Maximize", "Close"], "{controls:?}");
+        let minimize = controls[0].bounds.expect("where minimize stands").to_rect();
+        let held = bar.held.expect("the row holding the bar");
+        assert!(
+            held.row.contains(minimize.center()),
+            "the controls stand in the app's row: {minimize:?} in {:?}",
+            held.row
+        );
+        let at = minimize.center();
+        for event in [
+            tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y),
+            tilo_ui_base::synthetic_input::mouse_press(),
+            tilo_ui_base::synthetic_input::mouse_release(),
+        ] {
+            let _ = bar.route(&mut app, &window, &event);
+        }
+        assert_eq!(*window.acted.borrow(), [WindowAction::Minimize]);
     }
 }

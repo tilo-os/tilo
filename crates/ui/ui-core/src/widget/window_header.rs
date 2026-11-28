@@ -209,14 +209,38 @@ pub struct RowFurniture {
     pub new_tab: Rect,
 }
 
+/// Which of the window's own controls stand at the trailing end of the row holding its bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FurnitureControls {
+    /// A window of the shell's: maximize and close, since the shell's bar minimizes.
+    #[default]
+    Shell,
+    /// A window that draws its own frame on a desktop that leaves it to the app: minimize,
+    /// maximize and close.
+    OwnWindow,
+    /// A window whose desktop draws its frame and its controls: none of its own.
+    Desktop,
+}
+
 impl RowFurniture {
     /// The furniture of the row holding the bar in `part`. Nothing a row cannot fit is
     /// placed, so a narrow window's furniture never runs into what the app draws.
     pub fn of(part: WindowBarPart) -> Self {
+        Self::with_controls(part, FurnitureControls::Shell)
+    }
+
+    /// [`Self::of`], with `kind` of the window's own controls in it.
+    pub fn with_controls(part: WindowBarPart, kind: FurnitureControls) -> Self {
         use crate::widget::window_controls::{CONTROL_GAP, CONTROL_PX, LEAD_GAP, WindowControls};
         let trailing = part.controls;
-        let controls = WindowControls::lay_out(trailing);
-        if controls.pill.area() <= 0.0 {
+        let controls = match kind {
+            FurnitureControls::Shell => WindowControls::lay_out(trailing),
+            FurnitureControls::OwnWindow => WindowControls::lay_out_own_window(trailing),
+            FurnitureControls::Desktop => WindowControls::default(),
+        };
+        if (controls.pill.area() <= 0.0 && kind != FurnitureControls::Desktop)
+            || trailing.area() <= 0.0
+        {
             return Self {
                 row: part.row,
                 trailing,
@@ -336,16 +360,25 @@ pub fn merged_row_width() -> f64 {
 /// itself (its own search control, its own tabs `+`).
 #[must_use]
 pub fn merged_row_width_in(width: f64) -> f64 {
+    merged_row_width_with(width, FurnitureControls::Shell)
+}
+
+/// [`merged_row_width_in`] for a row whose furniture holds `kind` of the window's own controls.
+#[must_use]
+pub fn merged_row_width_with(width: f64, kind: FurnitureControls) -> f64 {
     let wide = Rect::new(0.0, 0.0, WIDE_ENOUGH, WIDE_ENOUGH);
     let part = WindowBarPart {
         row: wide,
         controls: wide,
     };
-    let furniture = RowFurniture::of(part);
+    let furniture = RowFurniture::with_controls(part, kind);
     let leading = if merged_row_holds_search(width) {
         furniture.new_tab.x0
-    } else {
+    } else if furniture.controls.pill.area() > 0.0 {
         furniture.controls.pill.x0
+    } else {
+        // No controls of its own: the row still holds the bar, keeping only its trailing inset.
+        furniture.controls.content_limit(wide)
     };
     (wide.x1 - leading).max(0.0)
 }

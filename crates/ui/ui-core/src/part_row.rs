@@ -122,6 +122,9 @@ pub struct PartRow {
     controls_state: ControlsState,
     control_lifts: [tilo_ui_base::motion::Feedback; 3],
     window_controls: bool,
+    /// The window's controls stand in a row of the app's that holds the bar, not in this row:
+    /// this row is hidden, and serves them alone ([`Self::hold_controls`]).
+    held: bool,
     window_actions: Vec<WindowAction>,
     last_ground_press: Option<crate::time::Instant>,
 }
@@ -157,6 +160,7 @@ impl PartRow {
                 tilo_ui_base::motion::Feedback::default(),
             ],
             window_controls: false,
+            held: false,
             window_actions: Vec::new(),
             last_ground_press: None,
         }
@@ -179,9 +183,50 @@ impl PartRow {
         }
     }
 
-    /// Whether the window's controls stand in this row.
+    /// Whether the window's controls stand in this row, or in the app's row holding the bar.
     pub fn shows_window_controls(&self) -> bool {
-        self.window_controls
+        self.window_controls && (self.shown.is_some() || self.held)
+    }
+
+    /// The window's own controls stand at `controls` in a row of the app's that holds the
+    /// window's bar (none: they do not): while this row is hidden it presses, names and lifts
+    /// them as it does its own, so the app's row needs no second copy of them.
+    pub fn hold_controls(&mut self, controls: Option<WindowControls>) {
+        if self.shown.is_some() {
+            self.held = false;
+            return;
+        }
+        let controls = controls.filter(|_| self.window_controls);
+        let held = controls.is_some();
+        let controls = controls.unwrap_or_default();
+        if self.held != held || self.controls != controls {
+            self.held = held;
+            self.controls = controls;
+            if !held {
+                self.controls_state.hovered = None;
+                self.controls_state.pressed = None;
+            }
+            self.repaint = true;
+        }
+    }
+
+    /// How the window's controls stand now: hovered, pressed and how far each has lifted.
+    pub fn controls_state(&mut self, theme: &tilo_ui_base::theme::Theme) -> ControlsState {
+        let now = tilo_ui_base::motion::frame_now();
+        let motion = theme.motion();
+        for (control, _) in self.controls.iter() {
+            let on = self.controls_state.hovered == Some(control)
+                || self.controls_state.pressed == Some(control);
+            self.control_lifts[control.index()].set(on, motion, now);
+        }
+        ControlsState {
+            lifts: [
+                self.control_lifts[0].level(now),
+                self.control_lifts[1].level(now),
+                self.control_lifts[2].level(now),
+            ],
+            ..self.controls_state
+        }
     }
 
     /// The window is maximized: its maximize control shows restore.
@@ -397,10 +442,10 @@ impl PartRow {
     /// Whether the row needs another frame: a menu arriving, the field's caret.
     pub fn needs_frame(&self) -> bool {
         let now = tilo_ui_base::motion::frame_now();
-        self.shown.is_some()
-            && (self.row.needs_animation_frame()
-                || self.search.needs_animation_frame()
-                || self.control_lifts.iter().any(|lift| lift.is_moving(now)))
+        let lifting = self.control_lifts.iter().any(|lift| lift.is_moving(now));
+        (self.shown.is_some()
+            && (self.row.needs_animation_frame() || self.search.needs_animation_frame() || lifting))
+            || (self.held && lifting)
     }
 
     /// The band the row paints, from the host's frame at `left` to the window's end
@@ -464,22 +509,8 @@ impl PartRow {
         ));
         self.search.set_ground(theme.tokens.colors.surfaces.content);
         self.search.draw_child(scene, transform, text, theme, &env);
-        let now = tilo_ui_base::motion::frame_now();
-        let motion = theme.motion();
-        for (control, _) in self.controls.iter() {
-            let on = self.controls_state.hovered == Some(control)
-                || self.controls_state.pressed == Some(control);
-            self.control_lifts[control.index()].set(on, motion, now);
-        }
         let controls = self.controls;
-        let state = ControlsState {
-            lifts: [
-                self.control_lifts[0].level(now),
-                self.control_lifts[1].level(now),
-                self.control_lifts[2].level(now),
-            ],
-            ..self.controls_state
-        };
+        let state = self.controls_state(theme);
         controls.paint(scene, transform, theme, state);
         self.row.paint_popups(&mut tilo_ui_base::draw::DrawCtx::new(
             scene,
@@ -508,6 +539,16 @@ impl PartRow {
         event: &WindowEvent,
         input: &RowInput<'_>,
     ) -> (bool, bool) {
+        if self.shown.is_none() && self.held {
+            if let WindowEvent::CursorMoved { position, .. } = event {
+                self.pointer = Point::new(position.x / input.scale, position.y / input.scale);
+            }
+            let routed = self.route_window_controls(event).unwrap_or((false, false));
+            if routed.0 || routed.1 {
+                self.repaint = true;
+            }
+            return routed;
+        }
         let (Some((_, rect)), Some(node)) = (self.shown.as_ref(), self.node) else {
             return (false, false);
         };
@@ -723,11 +764,13 @@ impl PartRow {
     /// window's History in the row's menu, the search, and the window's own controls in
     /// their pill.
     pub fn accessibility(&self) -> Vec<tilo_ui_base::a11y::AccessNode> {
-        if self.shown.is_none() {
-            return Vec::new();
+        let mut nodes = Vec::new();
+        if self.shown.is_some() {
+            nodes.extend(self.row.accessibility());
+            nodes.extend(self.search.accessibility());
+        } else if !self.held {
+            return nodes;
         }
-        let mut nodes = self.row.accessibility();
-        nodes.extend(self.search.accessibility());
         for (control, rect) in self.controls.iter() {
             nodes.push(
                 tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Button)
@@ -762,10 +805,13 @@ impl PartRow {
         target: &str,
         action: &tilo_ui_base::a11y::Action,
     ) -> bool {
-        if self.shown.is_none() {
+        if self.shown.is_none() && !self.held {
             return false;
         }
         if let Some(control) = WindowControl::of_target(target) {
+            if self.controls.iter().all(|(shown, _)| shown != control) {
+                return false;
+            }
             if !matches!(action, tilo_ui_base::a11y::Action::Activate) {
                 return false;
             }
@@ -776,6 +822,9 @@ impl PartRow {
             });
             self.repaint = true;
             return true;
+        }
+        if self.shown.is_none() {
+            return false;
         }
         if target.starts_with("window-search-") {
             let root = automerge::ROOT;
