@@ -861,8 +861,9 @@ class AnAppThemeOpWaitsForTheDisplay(unittest.TestCase):
     display to present it, or what follows looks at the frame from before the theme."""
 
     class Session:
-        def __init__(self, mode="light"):
+        def __init__(self, mode="light", closed=False):
             self.mode = mode
+            self.closed = closed
             self.frames = 1
             self.presented = 4
             self.presented_reads = []
@@ -875,6 +876,8 @@ class AnAppThemeOpWaitsForTheDisplay(unittest.TestCase):
             raise AssertionError(f"unexpected request {request}")
 
         def windows(self, app=None):
+            if self.closed:
+                return []
             return [{"app_id": app, "tab": 1, "frames": self.frames,
                      "rect": [0, 0, 800, 600], "active": True, "title": "Example"}]
 
@@ -906,6 +909,14 @@ class AnAppThemeOpWaitsForTheDisplay(unittest.TestCase):
         self.assertEqual(found, {"theme": "dark"})
         self.assertEqual(session.invoked, [])
         self.assertEqual(session.presented_reads, [])
+
+    def test_a_window_the_walk_closed_waits_for_the_display_alone(self):
+        session = self.Session("light", closed=True)
+        found = self.walked(session).op_theme(True)
+        self.assertEqual(found, {"theme": "dark"})
+        self.assertEqual(session.invoked, ["set-dark-mode"])
+        self.assertGreaterEqual(len(session.presented_reads), 2,
+                                "the display presents the switch, and the shot reads it")
 
 
 class SettingsThatNameNoMode(unittest.TestCase):

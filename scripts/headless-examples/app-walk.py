@@ -2193,12 +2193,15 @@ class Walk:
         theme that was already shown draws nothing again for it."""
         if not switched:
             return
-        try:
-            until_value(f"the app to draw again in the {'dark' if dark else 'light'} theme",
-                        lambda: ((self.window_of() or {}).get("frames") or 0) > before,
-                        20, 0.05)
-        except Failed:
-            pass
+        # A window the walk has closed holds nothing to draw the theme: the display
+        # alone shows the switch, and the frame after it is waited for below.
+        if self.window_of() is not None:
+            try:
+                until_value(f"the app to draw again in the {'dark' if dark else 'light'} theme",
+                            lambda: ((self.window_of() or {}).get("frames") or 0) > before,
+                            20, 0.05)
+            except Failed:
+                pass
         # A display frame the session presents after the window's commit composes
         # what it sent, since the commit is what asks for that frame.
         presented = self.session.presented_frames()
