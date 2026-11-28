@@ -1091,16 +1091,13 @@ d-kr4q75qx = Assistent erstellen
 
 d-kr4q75qx-record = Datensatz
 
-d-rrdl5mde = Hauptchat zeigen
-    .doc = Zeigt den Hauptchat: die direkte Unterhaltung mit dem Assistenten des Arbeitsbereichs, in der er antwortet und in der die Person seinen Unteragenten folgt.
+d-lbrtmafd = Hauptchat
 
-d-y3h7gacr = Unteragenten zeigen
-    .doc = Zeigt einen Unteragenten: die Unterhaltung, in der er arbeitet, seine eigene unter Direktnachrichten, in der gelesen wird, was er sagt und wie er steht.
+d-swm7cyfl = Unteragenten
 
-d-y3h7gacr-agent = Agent
+d-xjez5vpf = Unteragenten starten
 
-d-oqrzujic = Aufsicht zeigen
-    .doc = Zeigt die Aufsicht: wie der Assistent steht, mit welchem Modell er plant, gewählt in den Einstellungen, und was er gegen sein Tageslimit ausgegeben hat.
+d-gzquelmq = Aufsicht
 
 d-uwwi4gny = Modelleinstellungen öffnen
     .doc = Öffnet die Einstellungen, in denen die Agenten des Arbeitsbereichs wählen, mit welchem Modell sie planen.

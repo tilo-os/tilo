@@ -1863,44 +1863,12 @@ action create_assistant(all: Conversations, record: workspace.WorkspaceAgent) (
     }
 }
 
-/// Shows the main chat: the direct conversation with the workspace's assistant, where it answers
-/// and where the person follows its sub-agents. Its answer is the conversation, so a press opens
-/// it and an agent's step opens it too; a workspace that keeps no assistant yet has none to open.
-action view_main_chat(all: Conversations) -> Option<Direct> (
-    icon: .message_circle,
-    label: "Show the main chat",
-) {
-    match assistant(workspace.agents) {
+/// The member the workspace's assistant stands in as, while the workspace keeps one.
+fn assistant_member(roster: workspace.WorkspaceAgent) -> Option<Actor> {
+    match assistant(roster) {
         .none => .none,
-        .some(a) => match agent_member(a) {
-            .none => .none,
-            .some(who) => .some(message_person(all, who)),
-        },
+        .some(a) => agent_member(a),
     }
-}
-
-/// Shows a sub-agent: the conversation it works in, its own under Direct messages, where what it
-/// says and how it stands are followed. Its answer is that conversation, so a press opens it and
-/// an agent's step opens it too; one the workspace's members do not hold has none to open.
-action view_sub_agent(all: Conversations, agent: workspace.Agent) -> Option<Direct> (
-    icon: .users,
-    label: "Show a sub-agent",
-) {
-    match agent_member(agent) {
-        .none => .none,
-        .some(who) => .some(message_person(all, who)),
-    }
-}
-
-/// Shows supervision: how the assistant stands, the model it plans with, chosen in Settings, and
-/// what it spent against its day's limit. Its answer is the workspace's conversations, the record
-/// the place is drawn from, so a press or an agent's step stands the window on it, where the
-/// Assistant section leads to supervision.
-action view_supervision(all: Conversations) -> Conversations (
-    icon: .gauge,
-    label: "Show supervision",
-) {
-    all
 }
 
 /// Opens the settings where the workspace's agents choose the model they plan with.
@@ -1920,6 +1888,25 @@ view sidebar(all: Conversations) {
     // Choosing a person makes their conversation and shows it here: the window opens what the
     // action made as a conversation of its own.
     on show(d: Direct): open(d)
+    // A sub-agent shows as the conversation it works in, its own under Direct messages.
+    on show(a: workspace.Agent): match agent_member(a) {
+        .some(who) => message_person(root Conversations, who),
+        .none => set(shown, "/assistant/sub-agents")
+            .then(open(root Conversations, view: sub_agents)),
+    }
+    // The assistant's places, which search, a link and an agent open as the sidebar does. The
+    // main chat is the conversation with the assistant; with none yet, supervision says how to
+    // make one.
+    on show main_chat "Main chat": match assistant_member(workspace.agents) {
+        .some(who) => message_person(all, who),
+        .none => set(shown, "/assistant/supervision").then(open(all, view: supervision)),
+    }
+    on show sub_agents "Sub-agents": set(shown, "/assistant/sub-agents")
+        .then(open(all, view: sub_agents))
+    on show start_sub_agent "Start a sub-agent": set(shown, "/assistant/start")
+        .then(open(all, view: start_sub_agent))
+    on show supervision "Supervision": set(shown, "/assistant/supervision")
+        .then(open(all, view: supervision))
     ui.NavShell(content_kind: .page, sidebar_title: "Channels") {
         sidebar: {
             // A workspace with no channel and no one else to talk to says so where its places

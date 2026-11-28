@@ -501,7 +501,7 @@ fn the_assistant_is_the_workspaces_first_person_made_agent_no_client_connects_as
 }
 
 #[test]
-fn the_place_verbs_open_what_they_name_and_the_model_settings() {
+fn the_assistants_places_open_where_they_name_and_the_model_settings() {
     /// What the window sends on, kept as it goes: a host runs each and answers.
     #[derive(Clone, Default)]
     struct Sends(std::rc::Rc<RefCell<Vec<Invocation>>>);
@@ -513,27 +513,34 @@ fn the_place_verbs_open_what_they_name_and_the_model_settings() {
         }
     }
 
-    let (ada, _) = opened(Vec::new(), "supervision");
-    let all = ada.host.root_of(CHAT_APP).expect("the conversations");
-    // With no assistant the main chat has none to open.
-    assert!(
-        matches!(
-            crate::chat::call(&ada, "view_main_chat", vec![Value::resource(&all)]),
-            Value::Opt(None)
-        ),
+    // The assistant's places are the window's, opened by their own address as the sidebar,
+    // search, a link and an agent open them.
+    let (ada, mut window) = opened(Vec::new(), "sidebar");
+    let at = |window: &mut ViewInstance, place: &str| {
+        assert!(
+            window.show_place(place).expect("the place opens"),
+            "the window declares {place}"
+        );
+        window.poll_patches().expect("the window runs again");
+        // The place the sidebar shows chosen.
+        window.view_state("shown").unwrap_or(Value::Unit)
+    };
+    assert_eq!(
+        at(&mut window, "sub_agents"),
+        Value::text("/assistant/sub-agents")
+    );
+    assert_eq!(
+        at(&mut window, "start_sub_agent"),
+        Value::text("/assistant/start")
+    );
+    // With no assistant the main chat has no conversation to open: it stands on supervision,
+    // which says how to make one.
+    assert_eq!(
+        at(&mut window, "main_chat"),
+        Value::text("/assistant/supervision"),
         "no assistant, no conversation"
     );
-    // Supervision answers the record it is drawn from, so a step that asks for it stands the
-    // window on the conversations.
-    let answered = crate::chat::call(&ada, "view_supervision", vec![Value::resource(&all)]);
-    let supervised = match &answered {
-        Value::Ref(at) => at.target.id_string() == all.id_string(),
-        _ => false,
-    };
-    assert!(
-        supervised,
-        "supervision is the workspace's conversations: {answered:?}"
-    );
+    let all = ada.host.root_of(CHAT_APP).expect("the conversations");
 
     // The model settings open through the session, at the page the supervision link names.
     let sends = Sends::default();

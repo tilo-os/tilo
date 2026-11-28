@@ -476,10 +476,19 @@ resource, the person's own and no one else's. With none open, the app opens on t
 then goes there. Like any action, it is refused on a resource the caller is not shown.
 
 An app never declares an action of its own to open one of its places (`open_queue`,
-`view_supervision`). That is a second path beside this one, and a sweep deletes it. A place
-that has to make something first (the conversation with the assistant) runs that action in its
-`on show`, `on show main_chat: open(main_chat(all))`. An item shown at the place it lives in is
-`on show(x: T)` (components.md §3).
+`show_supervision`). That is a second path beside this one, and a sweep deletes it. A place
+that has to make something first runs the action that makes it in its `on show`. Chat's main
+chat is the conversation with the assistant:
+
+```
+on show main_chat "Main chat": match assistant_member(workspace.agents) {
+    .some(who) => message_person(all, who),
+    .none => set(shown, "/assistant/supervision").then(open(all, view: supervision)),
+}
+```
+
+An item shown at the place it lives in is `on show(x: T)` (components.md §3), like a sub-agent
+that shows as its conversation.
 
 ## Triggers
 
