@@ -1572,7 +1572,7 @@ impl Session {
             .map(|identity| hex::encode(identity.device_cert.device_public_key))
             .or_else(|| own.device.clone())
             .or_else(settings_store::outside::device);
-        tilo_app::framework::read_settings_on(settings_on.as_deref().unwrap_or_default());
+        ui::settings_device::read_settings_on(settings_on.as_deref().unwrap_or_default());
         // A service that records who changed what records the person's, not
         // the id its caller made it with: the session knows who sits here
         // before it starts them.

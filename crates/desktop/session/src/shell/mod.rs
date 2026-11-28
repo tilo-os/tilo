@@ -874,7 +874,7 @@ impl Shell {
         // empty: the device has none of it, so a view reads its fields as absent (off, empty) and
         // shows the device without it.
         // One of the device's settings is read on this device.
-        let device = tilo_app::framework::settings_device();
+        let device = ui::settings_device::settings_device();
         for (resource, ty) in tilolang_tilo::platform::platform_roots() {
             // The workspace's members are the host's to read in its workspace, and it hands them
             // to its views itself ([`tilolang_tilo::host::Host::reads_in_workspace`]). No service
@@ -985,7 +985,7 @@ impl Shell {
         if !fresh.is_empty() {
             self.rounds = self.rounds.saturating_add(1);
         }
-        let device = tilo_app::framework::settings_device();
+        let device = ui::settings_device::settings_device();
         for (id, ty) in fresh {
             let reads = self.reads.entry(id.clone()).or_default();
             *reads = reads.saturating_add(1);

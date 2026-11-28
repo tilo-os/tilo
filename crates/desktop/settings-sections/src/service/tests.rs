@@ -37,7 +37,7 @@ fn verb(resources: &[ResourceSpec], id: &str) -> Option<(String, ActionSpec)> {
 
 /// The settings service, as the session starts it for `person`.
 fn own_person(person: &str) -> SettingsService {
-    ui::framework::read_settings_on(DEVICE);
+    ui::settings_device::read_settings_on(DEVICE);
     let mut service = SettingsService::new();
     service.own_person(person, &[]);
     service

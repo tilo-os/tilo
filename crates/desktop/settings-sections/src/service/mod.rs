@@ -127,7 +127,7 @@ impl SettingsService {
     /// The sections, their settings named as people look for them, as
     /// stored now.
     fn build(&self) -> Vec<ResourceSpec> {
-        let device = ui::framework::settings_device();
+        let device = ui::settings_device::settings_device();
         let mut resources = self.records.resources();
         for section in &mut resources {
             let stored = self.records.stored_at(section.id.as_str());
@@ -331,7 +331,7 @@ pub fn unpublished(published: &[ResourceSpec], address: &ActionAddress) -> Optio
     let resource = address.resource.as_str();
     let action = address.action.as_str();
     let device = index::device_of(resource);
-    let here = ui::framework::settings_device();
+    let here = ui::settings_device::settings_device();
     if !device.is_empty() && device != here {
         let on_this = ActionAddress::new(resource.replacen(device, &here, 1), action);
         let section = published
@@ -384,7 +384,7 @@ impl Service for SettingsService {
         // Of another device's section, only a field's setter is run there.
         let resource = address.resource.as_str();
         let device = index::device_of(resource);
-        let here = ui::framework::settings_device();
+        let here = ui::settings_device::settings_device();
         if !device.is_empty() && device != here {
             let on_this = resource.replacen(device, &here, 1);
             self.records.setter_at(&on_this, address.action.as_str())?;
@@ -415,7 +415,7 @@ impl Service for SettingsService {
         }
         if resource == tablet_choices::RESOURCE {
             // Each tablet's choices read from this device's input section as it is stored now.
-            let device = ui::framework::settings_device();
+            let device = ui::settings_device::settings_device();
             let stored = self
                 .records
                 .stored_at(&placement::address("input_device", None, &device).id)
@@ -534,7 +534,7 @@ impl Service for SettingsService {
         // A section of another of the person's devices: written to that device's own resource,
         // as the same setter of this device's section writes this one's.
         let device = index::device_of(resource);
-        let here = ui::framework::settings_device();
+        let here = ui::settings_device::settings_device();
         if !device.is_empty() && device != here {
             let on_this = resource.replacen(device, &here, 1);
             let (section, field) = self

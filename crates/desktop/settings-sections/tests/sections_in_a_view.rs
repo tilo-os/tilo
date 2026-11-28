@@ -165,7 +165,7 @@ fn a_view_sets_the_persons_appearance_and_this_devices_lock_through_their_setter
     // The settings this process reads and writes, kept in the person's and the device owner's
     // workspaces in memory.
     let _settings = settings_sections::in_memory::scoped();
-    ui::framework::read_settings_on(DEVICE);
+    ui::settings_device::read_settings_on(DEVICE);
     let mut service = settings_sections::service::SettingsService::new();
     tilo_service::Service::own_person(&mut service, "ada", &[]);
     let mut services = Services::default();
@@ -560,7 +560,7 @@ fn texts(view: &ViewInstance) -> Vec<String> {
 fn a_display_placed_on_one_device_is_where_another_devices_view_shows_it() {
     let _home = tilo_test_env::TestHome::new().expect("a test home");
     let _settings = settings_sections::in_memory::scoped();
-    ui::framework::read_settings_on(DEVICE);
+    ui::settings_device::read_settings_on(DEVICE);
     let mut service = settings_sections::service::SettingsService::new();
     tilo_service::Service::own_person(&mut service, "ada", &[]);
     let mut services = Services::default();

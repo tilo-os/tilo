@@ -196,7 +196,7 @@ fn a_program_reads_the_reading_a_session_service_publishes() {
         super::records::published_here(tilo_actions::remote::settings_resources::APP, section),
         Some(tilolang_tilo::platform::on_device(
             section,
-            &tilo_app::framework::settings_device()
+            &ui::settings_device::settings_device()
         )),
         "the device's key is this device's"
     );

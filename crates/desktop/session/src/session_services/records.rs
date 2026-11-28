@@ -104,7 +104,7 @@ impl tilo_actions::remote::ResourceReads for ServiceRecords {
 /// platform publishes it ([`tilolang_tilo::platform::platform_roots`]): a root a view names with
 /// the device's key in it (`devices/{device}/settings/power`) stands at this device's.
 pub(crate) fn published_here(app: &str, resource: &str) -> Option<String> {
-    let device = tilo_app::framework::settings_device();
+    let device = ui::settings_device::settings_device();
     tilolang_tilo::platform::platform_roots()
         .into_iter()
         .find_map(|(root, ty)| {
