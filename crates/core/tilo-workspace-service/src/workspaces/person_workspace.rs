@@ -61,7 +61,8 @@ pub async fn holds_person_workspace_of(workspaces: &Workspaces, person: &[u8; 32
 /// names no decision of.
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// Wait until this device holds its person's workspace: `false` when these workspaces stopped
+/// Wait until this device holds its person's workspace, as a device keeping it or as a member copy
+/// that caught up with one ([`linked_and_caught_up`]): `false` when these workspaces stopped
 /// first. The person's devices write into it before this device is taken in, and what they write
 /// lands once it is ([`apply_when_held`]).
 ///
@@ -81,7 +82,7 @@ pub async fn when_held(workspaces: &Workspaces) -> bool {
         if workspaces.stopped() || *stops.borrow() {
             return false;
         }
-        if holds_person_workspace(workspaces).await {
+        if holds_person_workspace(workspaces).await || linked_and_caught_up(workspaces) {
             return true;
         }
         let stopped = tokio::select! {
@@ -94,6 +95,16 @@ pub async fn when_held(workspaces: &Workspaces) -> bool {
             return false;
         }
     }
+}
+
+/// Whether this device holds its person's workspace as a member copy whose link has caught up with
+/// the device keeping it: a device the person let in with a ticket reads and writes their
+/// workspace through such a copy, and is never named among its keepers. Before it caught up, the
+/// copy reads what has not arrived yet as absent.
+fn linked_and_caught_up(workspaces: &Workspaces) -> bool {
+    tilo_server_protocol::WorkspaceId::parse(&workspace_id(workspaces))
+        .and_then(|id| workspaces.member_caught_up(id))
+        .is_some_and(|caught_up| *caught_up.borrow())
 }
 
 /// [`apply`], once this device holds its person's workspace ([`when_held`]).

@@ -1439,6 +1439,11 @@ impl crate::Shared {
                 writes.extend(personal.say_hints(&list, &view.host_hints()));
             }
             let Some((_, adoption)) = personal.reconcile(&self.handle, list, writes) else {
+                // The workspace the person starts in waits on the daemon's answer and its copy
+                // here, never on this device's writes to their list: one that stays on its way
+                // must not keep the shell on a workspace of its own.
+                tracing::debug!(target: JOIN_FLOW_TARGET, "the person's list waits for this device's writes to it");
+                self.settle_seed(&mut personal, view);
                 return;
             };
             if let Some(refused) = &adoption.refused {

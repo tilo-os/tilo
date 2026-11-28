@@ -788,20 +788,34 @@ pub(super) async fn listed(
 async fn first(workspaces: &ServiceWorkspaces) -> Result<(String, String), String> {
     use tilo_workspace_service::workspaces::person_workspace;
     let copies = workspaces.copies();
-    if !person_workspace::when_held(copies).await {
-        return Err(
-            "this device's workspaces stopped before it held the person's own workspace".to_owned(),
-        );
-    }
-    // A founding of their own workspace that is running finishes, settling it, before this
-    // reads: the list read here is the one that founding writes.
-    let _one_at_a_time =
-        super::founding_create::one_at_a_time(copies.device_cert().user_public_key).await;
-    let list = person_workspace::read::<tilo_user_identity::WorkspaceList>(
-        copies,
-        tilo_server_protocol::workspaces::IDENTITY_LIST,
-    )
-    .await?;
+    // A computer let in while the person's other devices were away waits here until one of them
+    // hands it the person's workspace: an empty list before then is one that has not arrived,
+    // never a person with no workspace.
+    let list = loop {
+        if !person_workspace::when_held(copies).await {
+            return Err(
+                "this device's workspaces stopped before it held the person's own workspace"
+                    .to_owned(),
+            );
+        }
+        // A founding of their own workspace that is running finishes, settling it, before this
+        // reads: the list read here is the one that founding writes.
+        let _one_at_a_time =
+            super::founding_create::one_at_a_time(copies.device_cert().user_public_key).await;
+        match person_workspace::read::<tilo_user_identity::WorkspaceList>(
+            copies,
+            tilo_server_protocol::workspaces::IDENTITY_LIST,
+        )
+        .await
+        {
+            Ok(list) => break list,
+            // The copy caught up, and the keys that open the list are still on their way.
+            Err(why) => {
+                tracing::debug!(%why, "the person's list does not read here yet");
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+        }
+    };
     if let Some((workspace, listed)) = list.listed().next() {
         return Ok((workspace.to_string(), listed.name.clone()));
     }
