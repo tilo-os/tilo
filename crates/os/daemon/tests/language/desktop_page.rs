@@ -718,13 +718,32 @@ fn the_empty_notebooks_own_new_note_makes_the_first_note() {
             .and_then(|rest| rest.split('"').next())
             .and_then(|number| number.parse().ok())
             .unwrap_or_else(|| panic!("the state's action is numbered: {open}"));
-        let acted = page.act(Some((id, PageAction::Activate))).await;
+        let mut acted = page.act(Some((id, PageAction::Activate))).await;
         if !acted.contains("<textarea") {
-            page.until("the new note's title to type in", |html| {
-                html.contains("<textarea")
-            })
-            .await;
+            acted = page
+                .until("the new note's title to type in", |html| {
+                    html.contains("<textarea")
+                })
+                .await;
         }
+        // The title she types there is the workspace's: the notebook's tree lists the note by it.
+        let field = &acted[acted.find("<textarea").unwrap()..];
+        let field: u32 = field[..field.find('>').unwrap()]
+            .split("data-p=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .and_then(|number| number.parse().ok())
+            .unwrap_or_else(|| panic!("the title field is numbered: {acted}"));
+        let title = "Booted from the page";
+        page.act(Some((field, PageAction::Value(title.to_owned()))))
+            .await;
+        page.until("the tree listing the note by its title", |html| {
+            html.match_indices(title).any(|(at, _)| {
+                let tag = &html[html[..at].rfind('<').unwrap_or(0)..at];
+                !tag.starts_with("<textarea")
+            })
+        })
+        .await;
     });
 }
 
