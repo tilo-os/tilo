@@ -67,6 +67,10 @@ pub enum CertifyError {
     /// An approver declined, or the server refused.
     #[error("{0}")]
     Denied(String),
+    /// The host did not answer: the session ended before it did, or it answered nothing in time.
+    /// A device's next try opens another session; what the host refused is [`Self::Denied`].
+    #[error("the host did not answer")]
+    Unanswered,
     /// No approver answered in time.
     #[error("no approving device answered in time")]
     Expired,

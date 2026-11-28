@@ -709,7 +709,8 @@ pub(super) async fn listed(
             Ok(Value::String(workspace.to_string()))
         }
         FIRST => {
-            let (workspace, name) = first(workspaces, text("id")?, text("name")?).await?;
+            let _ = (text("id")?, text("name")?);
+            let (workspace, name) = first(workspaces).await?;
             Ok(serde_json::json!({ "workspace": workspace, "name": name }))
         }
         // A workspace whose entry is open is joined through it, as its directory publishes its
@@ -778,17 +779,13 @@ pub(super) async fn listed(
 }
 
 /// The workspace the person's shell starts in ([`FIRST`]): the first their list names, read once
-/// this device holds their own workspace, where the list lives, or, when it names none, the one
-/// founded at once as `id`, called `name`.
+/// this device holds their own workspace — where the list lives — and once a founding of it that
+/// is running here has settled it. When their list names none, it is their own workspace, which
+/// one step founds and settles: asking never founds a second one beside it.
 ///
 /// # Errors
-/// This device's workspaces stopped before it held the person's own, their list does not read,
-/// or the founding failed.
-async fn first(
-    workspaces: &ServiceWorkspaces,
-    id: &str,
-    name: &str,
-) -> Result<(String, String), String> {
+/// This device's workspaces stopped before it held the person's own, or their list does not read.
+async fn first(workspaces: &ServiceWorkspaces) -> Result<(String, String), String> {
     use tilo_workspace_service::workspaces::person_workspace;
     let copies = workspaces.copies();
     if !person_workspace::when_held(copies).await {
@@ -796,6 +793,10 @@ async fn first(
             "this device's workspaces stopped before it held the person's own workspace".to_owned(),
         );
     }
+    // A founding of their own workspace that is running finishes, settling it, before this
+    // reads: the list read here is the one that founding writes.
+    let _one_at_a_time =
+        super::founding_create::one_at_a_time(copies.device_cert().user_public_key).await;
     let list = person_workspace::read::<tilo_user_identity::WorkspaceList>(
         copies,
         tilo_server_protocol::workspaces::IDENTITY_LIST,
@@ -804,9 +805,11 @@ async fn first(
     if let Some((workspace, listed)) = list.listed().next() {
         return Ok((workspace.to_string(), listed.name.clone()));
     }
-    let workspace = WorkspaceId::parse(id).ok_or("that is not a workspace")?;
-    super::founding_create::found(workspaces, workspace, name).await?;
-    Ok((workspace.to_string(), name.to_owned()))
+    let own = person_workspace::workspace_id(copies);
+    let name = WorkspaceId::parse(&own)
+        .and_then(|own| copies.copy_now(own))
+        .map_or_else(String::new, |copy| copy.name);
+    Ok((own, name))
 }
 
 /// Follow `invocation` on `provider` until it finishes, as long as a request is followed.

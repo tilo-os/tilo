@@ -364,6 +364,15 @@ impl Device {
 
     /// Whether the session is in `workspace_id`, waiting for its host to say so.
     pub async fn admitted(&self, workspace_id: WorkspaceId) -> bool {
+        self.answer_of_admission(workspace_id)
+            .await
+            .unwrap_or(false)
+    }
+
+    /// [`Self::admitted`] as the host answered it: `Some(true)` for a session the workspace
+    /// admitted, `Some(false)` for one it refused, and `None` for a host that answered nothing
+    /// in time.
+    async fn answer_of_admission(&self, workspace_id: WorkspaceId) -> Option<bool> {
         self.peer
             .until(ADMITTING, |status| {
                 if status.workspaces.get(&workspace_id) == Some(&true) {
@@ -376,7 +385,6 @@ impl Device {
                     .then_some(false)
             })
             .await
-            .unwrap_or(false)
     }
 
     /// Redeem `invitation`, which admits this very device to a workspace, shown to its people as

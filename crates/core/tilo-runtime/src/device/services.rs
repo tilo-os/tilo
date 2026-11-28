@@ -2880,25 +2880,14 @@ impl Daemon {
             tilo_rt::app()
                 .handle()
                 .block_on(workspaces.claim_workspaces_here(&identity.cert.user_public_key));
-            // The computer that just made the person's root founds their workspace now, in the
-            // step that made it, before anyone is told the person is here: the founding call
-            // answers once their services run. Any other start founds nothing, and a device
-            // placed for one workspace of theirs founds none: it holds no keys.
+            // The computer that just made the person's root founds their workspace further on,
+            // once settling it is part of the step: a founding made here could settle nothing
+            // yet, and a shell asking for their first workspace would found a second one in the
+            // gap. Any other start founds nothing, and a device placed for one workspace of
+            // theirs founds none: it holds no keys.
             //
             // A start a login names a keeping device for enters that workspace there instead:
             // one workspace of the person's has one founding, on the device that keeps it.
-            let person = identity.cert.user_public_key;
-            if !confined
-                && first.get().is_none()
-                && ROOTS_MADE_HERE.lock_recover().contains(&person)
-            {
-                stage("founding the person's workspace");
-                let founding = Arc::clone(&first);
-                block_on_owned(async move { founding.found().await }).map_err(io::Error::other)?;
-                ROOTS_MADE_HERE
-                    .lock_recover()
-                    .retain(|made| *made != person);
-            }
         }
         // What the person granted apps in a workspace, as the service that holds its governance
         // answers: what every launch here hands the app it starts.
@@ -3432,6 +3421,21 @@ impl Daemon {
             &tickets,
             &identity.cert,
         ));
+        // The computer that just made the person's root founds their workspace now, in one step
+        // with settling it: the founding call answers once their services run, and a shell
+        // asking for their first workspace waits on the step and is answered the founded
+        // workspace, never a second one founded beside it while their list does not name it yet.
+        if own && !confined && first.get().is_none() {
+            let person = identity.cert.user_public_key;
+            if ROOTS_MADE_HERE.lock_recover().contains(&person) {
+                stage("founding the person's workspace");
+                let founding = Arc::clone(&first);
+                block_on_owned(async move { founding.found().await }).map_err(io::Error::other)?;
+                ROOTS_MADE_HERE
+                    .lock_recover()
+                    .retain(|made| *made != person);
+            }
+        }
         // A read an app's join asks the person about waits here as its asked record.
         if let Some(broker) = broker.app_action_broker() {
             broker.state().serve_asked_reads(

@@ -4720,26 +4720,3 @@ fn a_person_moved_onto_a_computer_another_claimed_first_is_served_uncapped() {
         .mode();
     assert_eq!(mode & 0o777, 0o600, "the device key is owner-only again");
 }
-
-/// The workspace a login names is entered beside the person's part, never in its way: a host
-/// that has not answered yet does not hold the part's own work.
-#[tokio::test]
-async fn a_login_that_has_not_answered_does_not_hold_the_parts_own_work() {
-    let (answered, waiting) = tokio::sync::oneshot::channel::<()>();
-    let entering = super::enter_beside(async move {
-        let _ = waiting.await;
-    })
-    .expect("a thread enters the login's workspace");
-    // The part's own work runs while the login's workspace is still being entered.
-    let own = tokio::time::timeout(Duration::from_secs(1), async { "the part's own work" }).await;
-    assert_eq!(
-        own.expect("the part's own work runs"),
-        "the part's own work"
-    );
-    assert!(
-        !entering.is_finished(),
-        "the login's enter waits beside the part, not in it"
-    );
-    drop(answered);
-    entering.join().expect("the enter ends as its wait does");
-}

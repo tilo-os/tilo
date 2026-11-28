@@ -16,6 +16,8 @@
 //! system Tilo does not control makes nothing that reaches out without the person's yes, asked
 //! on the root's device, and declined as one.
 
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -23,6 +25,7 @@ use tilo_action_policy::roles::person_workspace_id;
 use tilo_actions::InvocationUpdate;
 use tilo_actions::remote::Caller;
 use tilo_api::session::{Creating, NotFounded};
+use tilo_lock::MutexRecover as _;
 use tilo_workspace_service::workspaces::NotAtRoot;
 use tilo_workspace_service::workspaces::at_root;
 
@@ -35,6 +38,27 @@ pub(crate) const WAITED: Duration = crate::daemon::WAITED_WITHIN;
 /// How long the device asking waits for the person's answer on that device: long enough to walk
 /// over to it and answer.
 pub(crate) const ANSWERED_WITHIN: Duration = Duration::from_secs(5 * 60);
+
+/// The turn of one person's founding.
+type Turn = Arc<tokio::sync::Mutex<()>>;
+
+/// One founding at a time for each person: the step that founds their workspace and settles it,
+/// and a shell asking for their first workspace, never start a second beside each other. One
+/// person's founding is no affair of another's, so a daemon serving more than one person founds
+/// each one's without waiting on the others'.
+static FOUNDINGS: OnceLock<std::sync::Mutex<HashMap<[u8; 32], Turn>>> = OnceLock::new();
+
+/// A turn at founding the workspace of `person`, taken for as long as their founding runs.
+pub(crate) async fn one_at_a_time(person: [u8; 32]) -> tokio::sync::OwnedMutexGuard<()> {
+    let founding = Arc::clone(
+        FOUNDINGS
+            .get_or_init(Default::default)
+            .lock_recover()
+            .entry(person)
+            .or_default(),
+    );
+    founding.lock_owned().await
+}
 
 /// Make `workspace`, called `name`, as the person's shell asks it here: here on a device that
 /// keeps their root, and on one that does otherwise ([`ask`]), which lists it with their others

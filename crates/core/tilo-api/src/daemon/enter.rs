@@ -8,6 +8,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use ed25519_dalek::SigningKey;
 use tilo_device_identity::login::{CertifyAnswer, Device, Entry, LOGIN_DAMAGED, Reached};
+use tilo_server_client::CertifyError;
 use tilo_server_client::login::{PairingLink, SignIn};
 use tilo_session_client::device::Device as Entered;
 
@@ -125,27 +126,119 @@ pub async fn connect_signed(
         .as_ref()
         .ok_or_else(|| anyhow!(LOGIN_ENDED))?;
     let sign_in = signed_over_iroh(device, address)?;
-    let entered = Entered::enter_lent(None, &sign_in, signer, lent).await?;
-    enter_own_workspace(&entered).await;
+    let own = tilo_server_protocol::servers::person_workspace_id(&device.cert.user_public_key);
+    let mut entering = Entering {
+        sign_in,
+        signer,
+        lent,
+    };
+    let entered = enter_trying(&mut entering, &own, ENTERED_WITHIN).await?;
     Ok(entered)
 }
 
-/// Have `entered` take the person's own workspace in by its id, at the device the login enters
-/// through: the device the ticket named, which keeps it when the person's root issued the ticket
-/// there, or the server its login enters through. Its person is that workspace's one member, so it
-/// admits this device as theirs, and their list of workspaces, kept there, reaches this device. A
-/// device that keeps no copy of it refuses, and this device goes on in the workspace it entered.
+/// How long entering the person's own workspace keeps trying sessions a host did not answer on:
+/// the wait a host's own entry allows a device, so a login waits no longer than that entry would.
+const ENTERED_WITHIN: std::time::Duration = tilo_server_protocol::entering::ENTERING_DEADLINE;
+
+/// How long the enter waits before opening the next session, doubling to the longest pause.
+const FIRST_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+const LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Enter the person's own workspace `own` on a session of `sessions`, trying the next session
+/// while a host does not answer and `within` has not passed.
+///
+/// At the device the login enters through — the device the ticket named, which keeps it when the
+/// person's root issued the ticket there, or the server its login enters through — the person is
+/// the workspace's one member, so it admits this device as theirs and their list of workspaces,
+/// kept there, reaches this device. A session that ends before the host answers, or a host that
+/// answers nothing in time, is why the next one is tried: an entry the ended session made stays
+/// with the device's own service, and that service holding `own` as a member
+/// ([`Sessions::member`]) is the enter done. What the host refused is said in the log and the
+/// session it said it on is answered as it is: another session hears the same refusal.
 ///
 /// The join is taken here, before the caller closes its session: a join left to a task of the
 /// caller's would die with the session it runs on, and the person's own workspace would never be
 /// entered.
-async fn enter_own_workspace(entered: &Entered) {
-    let own = tilo_server_protocol::servers::person_workspace_id(&entered.cert().user_public_key);
-    if own == entered.workspace_id().to_string() {
-        return;
+async fn enter_trying<S: Sessions>(
+    sessions: &mut S,
+    own: &str,
+    within: std::time::Duration,
+) -> Result<S::Session, CertifyError> {
+    let started = tokio::time::Instant::now();
+    let mut session = sessions.open().await?;
+    let mut pause = FIRST_PAUSE;
+    loop {
+        if sessions.member(own) {
+            return Ok(session);
+        }
+        match sessions.join(&session, own).await {
+            Ok(()) => return Ok(session),
+            Err(CertifyError::Unanswered) if started.elapsed() < within => {
+                tracing::info!(workspace = %own, "the person's own workspace is not entered on this session: trying the next one");
+                tokio::time::sleep(pause).await;
+                pause = pause.saturating_mul(2).min(LONGEST_PAUSE);
+                session = sessions.open().await?;
+            }
+            Err(error) => {
+                tracing::warn!(%error, workspace = %own, "the person's own workspace was not entered at the device the login enters through");
+                return Ok(session);
+            }
+        }
     }
-    if let Err(error) = entered.join(&own).await {
-        tracing::warn!(%error, workspace = %own, "the person's own workspace was not entered at the device the login enters through");
+}
+
+/// What entering the person's own workspace asks of the sessions of the device it enters as.
+trait Sessions {
+    /// One session of the device's.
+    type Session;
+
+    /// Open the next session of the device.
+    async fn open(&mut self) -> Result<Self::Session, CertifyError>;
+
+    /// Take the person's own workspace `own` in on `session`. A session already in it asks
+    /// nothing.
+    async fn join(&mut self, session: &Self::Session, own: &str) -> Result<(), CertifyError>;
+
+    /// Whether this device holds `own` as a member through its own service already: what an
+    /// entry made on a session that ended still left here.
+    fn member(&self, own: &str) -> bool;
+}
+
+/// The sessions of the device a login enters as: opened at the server the login names, taking the
+/// person's own workspace in through what the device's own service lent.
+struct Entering {
+    sign_in: SignIn,
+    signer: Arc<dyn tilo_server_client::DeviceSigner>,
+    lent: Option<tilo_session_client::Lent>,
+}
+
+impl Sessions for Entering {
+    type Session = Entered;
+
+    async fn open(&mut self) -> Result<Entered, CertifyError> {
+        Entered::enter_lent(
+            None,
+            &self.sign_in,
+            Arc::clone(&self.signer),
+            self.lent.clone(),
+        )
+        .await
+    }
+
+    async fn join(&mut self, entered: &Entered, own: &str) -> Result<(), CertifyError> {
+        // The login entered the person's own workspace itself: nothing is left to join.
+        if own == entered.workspace_id().to_string() {
+            return Ok(());
+        }
+        entered.join(own).await.map(drop)
+    }
+
+    fn member(&self, own: &str) -> bool {
+        let Some(lent) = self.lent.as_ref() else {
+            return false;
+        };
+        tilo_server_protocol::WorkspaceId::parse(own)
+            .is_some_and(|own| lent.links.link(own).is_some())
     }
 }
 
@@ -688,3 +781,7 @@ fn names_of(listed: &[tilo_server_protocol::workspaces::ListedWorkspace]) -> Str
         .collect();
     format!("yours are {}.", names.join(", "))
 }
+
+#[cfg(test)]
+#[path = "enter_tests.rs"]
+mod enter_tests;

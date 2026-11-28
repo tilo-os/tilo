@@ -171,6 +171,12 @@ impl FirstWorkspace {
     /// # Errors
     /// The service did not found it, or this device could not be listed with its person's.
     pub(crate) async fn found(&self) -> Result<String, String> {
+        // One step with its settling ([`Self::settle`]), one founding at a time for their
+        // person: a shell asking for their first workspace waits here and is answered it, never
+        // a second one beside it.
+        let _one_at_a_time =
+            super::founding_create::one_at_a_time(self.workspaces.device_cert().user_public_key)
+                .await;
         let workspace = own_workspace(&self.workspaces.device_cert().user_public_key);
         if self.get().is_none() {
             self.workspaces.found(workspace, FOUNDED_NAME).await?;

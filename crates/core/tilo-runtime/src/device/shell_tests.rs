@@ -170,3 +170,48 @@ fn a_follower_reads_a_workspace_founded_after_it_subscribed() {
         "the follower reads the workspace it waited for"
     );
 }
+
+/// A shell asking for the workspace it starts in while the founding of the person's own
+/// workspace is still settling it waits on that step — one founding at a time — and is answered
+/// the founded workspace: asking never founds a second one beside it.
+#[test]
+fn asking_for_the_first_workspace_waits_on_its_founding_and_founds_no_second() {
+    let (workspaces, _directory, _key, cert, _lock) = tilo_rt::app()
+        .block_on(ServiceWorkspaces::test_of_person())
+        .expect("the fixture opens");
+    let own = tilo_action_policy::roles::person_workspace_id(&cert.user_public_key);
+    let own_id = WorkspaceId::parse(&own).expect("the person's workspace names one");
+    // Their workspace founded here as the start founds it, before its settling writes their list.
+    tilo_rt::app()
+        .block_on(workspaces.found(own_id, "Home"))
+        .expect("the runtime runs")
+        .expect("the workspace is founded");
+    let mut arguments = Map::new();
+    arguments.insert(
+        "id".to_owned(),
+        Value::String(WorkspaceId::new().to_string()),
+    );
+    arguments.insert("name".to_owned(), Value::String("Workspace".to_owned()));
+    let asking = Arc::clone(&workspaces);
+    let answer = tilo_rt::app()
+        .block_on(async move {
+            // A founding in progress here, as the start's is while it settles: the ask waits on
+            // it rather than found a second workspace beside it.
+            let founding = super::super::founding_create::one_at_a_time(cert.user_public_key).await;
+            let mut ask = Box::pin(listed(&asking, FIRST, &arguments));
+            assert!(
+                futures::poll!(ask.as_mut()).is_pending(),
+                "an ask during the founding waits on that step"
+            );
+            drop(founding);
+            ask.await
+        })
+        .expect("the runtime runs")
+        .expect("the ask is answered");
+    assert_eq!(answer["workspace"], own, "it is the person's own workspace");
+    assert_eq!(
+        workspaces.workspaces().len(),
+        1,
+        "no second workspace is founded beside it"
+    );
+}
