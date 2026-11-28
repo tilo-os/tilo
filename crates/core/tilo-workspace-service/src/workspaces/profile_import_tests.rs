@@ -43,6 +43,9 @@ async fn device(scratch: &Path, home: &Path) -> (TestHost, DeviceCert, String) {
         .offer_own_workspaces(crate::workspaces::OwnWorkspaceOffer::free("tilo.test"))
         .unwrap();
     let workspace = workspaces.create("Notes").await.unwrap().workspace;
+    crate::workspaces::fixtures::install_app(workspaces, &workspace, APP)
+        .await
+        .unwrap();
     let route = tilo_peer_state::document_frame::DocumentRoute {
         app_id: APP.into(),
         cluster_id: workspace.clone(),

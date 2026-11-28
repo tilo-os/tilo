@@ -60,17 +60,8 @@ impl Workspaces {
     /// replica reads them again, the link this device serves tells them to the devices that keep
     /// no store, and the writes reading them let in are taken in as the writes before them were.
     pub(super) fn follow_apps(&self, hosted: &mut HostedWorkspace) {
-        if !hosted.resources.take_apps_moved() {
-            return;
-        }
-        let Some((apps, report)) = hosted.read_apps() else {
-            return;
-        };
-        if let Some(link) = self.inner.direct.link(hosted.workspace_id()) {
-            link.tell_apps(&apps);
-        }
-        if !report.released().is_empty() || report.replay_wanted {
-            self.replay_soon(hosted.workspace().to_owned());
+        if hosted.resources.take_apps_moved() {
+            self.tell_apps_written(hosted);
         }
     }
 
@@ -79,15 +70,15 @@ impl Workspaces {
     /// this device's own install, pin or uninstall does too — a device that writes its store
     /// here tells the devices that keep none.
     fn tell_apps_written(&self, hosted: &HostedWorkspace) {
-        let Some((apps, report)) = hosted.read_apps() else {
+        let Some((apps, _)) = hosted.read_apps() else {
             return;
         };
         if let Some(link) = self.inner.direct.link(hosted.workspace_id()) {
             link.tell_apps(&apps);
         }
-        if !report.released().is_empty() || report.replay_wanted {
-            self.replay_soon(hosted.workspace().to_owned());
-        }
+        // The store declares the types of the versions the workspace runs now, so what was kept
+        // while it ran another, or none, is taken in again.
+        self.replay_soon(hosted.workspace().to_owned());
     }
 
     /// Tell the devices on `workspace`'s link the apps it runs, as its store holds them: what a

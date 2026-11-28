@@ -166,9 +166,11 @@ pub(super) struct Resources {
     used: BTreeMap<String, Instant>,
     /// The documents whose kept snapshot is older than they are.
     unsnapshotted: BTreeSet<String>,
-    /// How many surfaces the device had named when the store last declared them
-    /// ([`collab_types::app_surface::Surfaces::registered`]).
-    declared: u64,
+    /// The surface each app the workspace runs is declared at, by app.
+    declared: BTreeMap<String, [u8; 32]>,
+    /// The surfaces named and arrived on this device, and the versions the workspace ran, when
+    /// the store last looked for the types to declare: unchanged, there is nothing new to find.
+    looked: (u64, BTreeMap<String, [u8; 32]>),
     /// Whom a resource's people field names reads it as, by the workspace's policy as this
     /// device last read it: the store places reader sets by it.
     readers: Option<std::sync::Arc<PolicyReaders>>,
@@ -341,7 +343,8 @@ impl Resources {
             root,
             used,
             unsnapshotted,
-            declared: 0,
+            declared: BTreeMap::new(),
+            looked: (u64::MAX, BTreeMap::new()),
             readers: None,
             opened: BTreeMap::new(),
             workspace: id.to_string(),
@@ -804,6 +807,47 @@ fn read_snapshots(root: &Path, docs: &[(String, PathBuf)]) -> Vec<Option<Snapsho
     }
 }
 
+/// Whether `app` is the system's own, whose records every workspace keeps whatever apps it
+/// runs: those the service declares as it starts ([`super::person_workspace::declare_kinds`]).
+fn system_app(app: &str) -> bool {
+    #[cfg(feature = "agents")]
+    if app == tilo_workspace_agent::OWNER {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if app == super::refused::APP || app == tilo_action_services::workspace_invocations::PROVIDER {
+        return true;
+    }
+    super::system_records::keeps(app)
+}
+
+/// The types `app` declares at the version whose surface is `hash`: the one this device runs it
+/// with when it is that one, else the bytes it keeps of it. The records the system keeps, and the
+/// apps the workspace runs, are the system's types, not a version's.
+fn running_types(
+    surfaces: &collab_types::app_surface::Surfaces,
+    app: &str,
+    hash: &[u8; 32],
+) -> Option<Vec<tilo_actions::surface::Surface>> {
+    let resources = if surfaces.hash_of(app) == Some(*hash) {
+        surfaces.resources_of(app)
+    } else {
+        let bytes = crate::surfaces::kept(app, &hex::encode(hash))?;
+        collab_types::surface::SurfaceFile::compiled(&bytes)
+            .ok()?
+            .resources
+    };
+    Some(
+        resources
+            .into_iter()
+            .filter(|surface| {
+                surface.kind != tilo_resource_store::apps::KIND
+                    && surfaces.system_resource(app, &surface.kind).is_none()
+            })
+            .collect(),
+    )
+}
+
 /// The changes a member's write of a store document carries, and the reader set the document
 /// names when the write founds it.
 fn changes_of(
@@ -827,13 +871,22 @@ fn changes_of(
 }
 
 impl HostedWorkspace {
-    /// The workspace's store, with the types and verbs of every app surface the device knows
-    /// (`surfaces`) declared: what this device's writes and the members' are judged by.
+    /// The workspace's store, with the types and verbs of the records the system keeps and of
+    /// each app the workspace runs, at the version it runs, declared: what this device's writes
+    /// and the members' are judged by. An app it does not run declares nothing here, and another
+    /// workspace's version of it widens nothing.
     fn store_with_surfaces<'a>(
         &'a mut self,
         surfaces: &collab_types::app_surface::Surfaces,
     ) -> std::sync::MutexGuard<'a, Store> {
-        let named = surfaces.registered();
+        let named = surfaces
+            .registered()
+            .wrapping_add(*crate::surfaces::arrivals().borrow());
+        let running: BTreeMap<String, [u8; 32]> = (self.peer().governance().app_versions())
+            .into_iter()
+            .filter_map(|installed| Some((installed.release.surface_hash()?, installed.release)))
+            .map(|(hash, release)| (release.app, hash))
+            .collect();
         // The system's own kind, which no app declares: a reference to another workspace's
         // record, whichever app's it is.
         {
@@ -854,17 +907,28 @@ impl HostedWorkspace {
                 let _ = store.declare(tilo_resource_store::apps::schema());
             }
         }
-        if self.resources.declared != named {
-            self.resources.declared = named;
+        if self.resources.looked != (named, running.clone()) {
+            let mut types: Vec<(String, tilo_actions::surface::Surface)> = surfaces
+                .resources()
+                .into_iter()
+                .filter(|(app, surface)| {
+                    surface.kind != tilo_resource_store::apps::KIND
+                        && (system_app(app)
+                            || surfaces.system_resource(app, &surface.kind).is_some())
+                })
+                .collect();
+            for (app, hash) in &running {
+                if self.resources.declared.get(app) != Some(hash)
+                    && let Some(resources) = running_types(surfaces, app, hash)
+                {
+                    self.resources.declared.insert(app.clone(), *hash);
+                    types.extend(resources.into_iter().map(|surface| (app.clone(), surface)));
+                }
+            }
+            self.resources.looked = (named, running);
             {
                 let mut store = self.resources.store_mut();
-                // The workspace's own surface names the apps it runs for the actions on them; the
-                // store keeps the system's type of them, declared above.
-                for (app, surface) in surfaces
-                    .resources()
-                    .into_iter()
-                    .filter(|(_, surface)| surface.kind != tilo_resource_store::apps::KIND)
-                {
+                for (app, surface) in types {
                     if let Err(error) = store.declare(Schema::of_app(&app, &surface)) {
                         tracing::error!(%error, "the store keeps the type its surface declared before");
                     }
@@ -876,25 +940,12 @@ impl HostedWorkspace {
         self.resources.store_mut()
     }
 
-    /// Declare the surface `named` when this process keeps it and the workspace runs it, so the
-    /// write is decided by it: a member's surface of another version widens nothing.
+    /// Declare the surface `named` when the workspace runs it, so the write is decided by it: a
+    /// member's surface of another version widens nothing.
     fn ensure_surface(&mut self, app: &str, named: Option<&[u8; 32]>) {
-        let Some(named) = named else {
-            return;
-        };
-        if collab_types::app_surface::hash_of(app).is_some()
-            || self.peer().running_surface(app) != Some(*named)
-        {
-            return;
+        if named.is_some_and(|named| self.peer().running_surface(app) == Some(*named)) {
+            drop(self.store_with_surfaces(collab_types::app_surface::Surfaces::process()));
         }
-        let Some(bytes) = crate::surfaces::kept(app, &hex::encode(named)) else {
-            return;
-        };
-        let surfaces = collab_types::app_surface::Surfaces::process();
-        if let Err(why) = super::keep_surface(surfaces, app, &bytes) {
-            tracing::warn!(app, %why, "the surface a write names declares nothing");
-        }
-        drop(self.store_with_surfaces(surfaces));
     }
 
     /// Takes `author`'s write `envelope` of the store document `doc` of `app` into the

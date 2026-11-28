@@ -93,6 +93,9 @@ async fn a_write_refused_at_its_keep_puts_no_frame_out() {
     let workspaces = server.workspaces().clone();
     crate::workspaces::fixtures::declare_app(&server, APP, &surface());
     let created = workspaces.create("Notes").await.unwrap();
+    crate::workspaces::fixtures::install_app(&workspaces, &created.workspace, APP)
+        .await
+        .unwrap();
     let workspace = created.workspace.clone();
     let device = workspaces.signing_device();
 
@@ -172,6 +175,9 @@ async fn a_write_of_two_documents_notices_them_together() {
     let workspaces = server.workspaces().clone();
     crate::workspaces::fixtures::declare_app(&server, APP, &surface());
     let created = workspaces.create("Notes").await.unwrap();
+    crate::workspaces::fixtures::install_app(&workspaces, &created.workspace, APP)
+        .await
+        .unwrap();
     let workspace = created.workspace.clone();
     let device = workspaces.signing_device();
     let mut notices = workspaces.document_writes();
@@ -229,6 +235,9 @@ async fn an_action_writing_many_records_of_one_document_is_one_write_of_it() {
     let workspaces = server.workspaces().clone();
     crate::workspaces::fixtures::declare_app(&server, APP, &surface());
     let created = workspaces.create("Notes").await.unwrap();
+    crate::workspaces::fixtures::install_app(&workspaces, &created.workspace, APP)
+        .await
+        .unwrap();
     let workspace = created.workspace.clone();
     let device = workspaces.signing_device();
 

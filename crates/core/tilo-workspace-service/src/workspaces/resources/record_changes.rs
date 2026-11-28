@@ -1316,6 +1316,10 @@ mod tests {
     /// A workspace this service founds as `name`, its content keys here before an app writes.
     async fn room(workspaces: &Workspaces, name: &str) -> String {
         let workspace = workspaces.create(name).await.unwrap().workspace;
+        // The workspace runs the notes app, whose types its store then declares.
+        crate::workspaces::fixtures::install_app(workspaces, &workspace, NOTES)
+            .await
+            .unwrap();
         let route = tilo_peer_state::document_frame::DocumentRoute {
             app_id: NOTES.into(),
             cluster_id: workspace.clone(),

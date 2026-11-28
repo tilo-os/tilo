@@ -256,6 +256,9 @@ async fn a_device_claims_a_turn_only_when_everything_it_needs_is_here() {
     declare_photos(&host);
     let workspaces = host.workspaces();
     let workspace = workspaces.create("Photos").await.unwrap().workspace;
+    super::fixtures::install_app(workspaces, &workspace, PHOTOS)
+        .await
+        .unwrap();
     let (editor_key, editor) = guest_device();
     let (viewer_key, viewer) = guest_device();
     entry_join_as(
@@ -438,6 +441,9 @@ async fn a_member_device_asks_and_the_host_runs_its_turn() {
     declare_photos(&host);
     let workspaces = host.workspaces();
     let workspace = workspaces.create("Photos").await.unwrap().workspace;
+    super::fixtures::install_app(workspaces, &workspace, PHOTOS)
+        .await
+        .unwrap();
     offer_compute(&host, &cert, true).await;
     let photos = Arc::new(Photos::default());
     workspaces.run_jobs(Arc::new(Keeps(true)));
@@ -570,6 +576,9 @@ async fn a_call_is_judged_at_the_kind_its_action_declares() {
     declare_photos(&host);
     let workspaces = host.workspaces();
     let workspace = workspaces.create("Photos").await.unwrap().workspace;
+    super::fixtures::install_app(workspaces, &workspace, PHOTOS)
+        .await
+        .unwrap();
     offer_compute(&host, &cert, true).await;
     let photos = Arc::new(Photos::default());
     workspaces.run_jobs(Arc::new(Keeps(true)));

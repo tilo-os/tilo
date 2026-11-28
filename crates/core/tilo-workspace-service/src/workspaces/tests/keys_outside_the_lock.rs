@@ -55,6 +55,9 @@ async fn a_write_waiting_for_its_keys_leaves_the_workspace_to_others() {
     }));
     declare_app(&server, APP, &surface());
     let workspace = workspaces.create("Notes").await.unwrap().workspace;
+    crate::workspaces::fixtures::install_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
 
     keys.hold_openings();
     let writing = tokio::spawn({

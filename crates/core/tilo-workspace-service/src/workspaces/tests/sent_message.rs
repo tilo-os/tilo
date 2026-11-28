@@ -134,23 +134,7 @@ fn send(person: &str) -> Command {
 
 /// `command`, drafted and kept as this device's write.
 async fn write(workspaces: &Workspaces, workspace: &str, command: Command) -> Result<(), String> {
-    let state = workspaces
-        .workspace(workspace)
-        .await
-        .map_err(|error| error.to_string())?;
-    let command = &command;
-    crate::workspaces::wanted_keys::write_with_keys(&state, move |mut hosted| async move {
-        let writes = tilo_resource_store::wire::draft(
-            &mut workspaces.store_of(&mut hosted),
-            command.clone(),
-        )
-        .map_err(|refused| refused.error.to_string())?;
-        workspaces
-            .keep_writes(hosted, workspaces.signing_device(), APP, writes, None)
-            .await
-            .map(|_| ())
-    })
-    .await
+    crate::workspaces::fixtures::write_store(workspaces, workspace, APP, command).await
 }
 
 /// A message is read as its record holds it: its sender, when they sent it and the content of
@@ -396,6 +380,9 @@ async fn a_picture_in_a_documents_words_is_named_for_the_documents_readers() {
     let workspaces = server.workspaces().clone();
     crate::workspaces::fixtures::declare_app(&server, WRITER, &writer_surface());
     let workspace = workspaces.create("Writing").await.unwrap().workspace;
+    crate::workspaces::fixtures::install_app(&workspaces, &workspace, WRITER)
+        .await
+        .unwrap();
     let person = hex::encode(workspaces.signing_device().cert.user_public_key);
     let stranger = "d4".repeat(32);
     let stamp = |invocation: &str| tilo_resource_store::Stamp {

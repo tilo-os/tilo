@@ -120,6 +120,9 @@ async fn an_apps_command_under_the_platforms_verb_is_refused() {
     }));
     workspaces.declare_package_surface(APP, surface.as_bytes());
     let workspace = workspaces.create("Platform").await.unwrap().workspace;
+    crate::workspaces::fixtures::install_app(workspaces, &workspace, APP)
+        .await
+        .unwrap();
     let put = |verb: &str| Command::Put {
         kind: KIND.to_owned(),
         id: format!("{verb}-record"),
@@ -147,6 +150,129 @@ async fn an_apps_command_under_the_platforms_verb_is_refused() {
         .own_resource_command(&workspace, APP, put("type"), Vec::new())
         .await
         .expect("the app's own verb writes its record");
+    server.shutdown().await;
+}
+
+/// One service keeps two workspaces that run different versions of one app, and a third that
+/// runs none of it: each judges the app's writes by the version it runs, and only by that one.
+#[cfg(feature = "apps")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two versions of one app, three workspaces and the write each judges"
+)]
+async fn each_workspace_judges_an_apps_writes_by_the_version_it_runs() {
+    const APP: &str = "test.pin";
+    // The record a queued effect waits in, which no verb of the app writes, and the app's mail,
+    // whose `send` queues `smtp.send` in the new version alone; the old version has a type more.
+    let effect = "[[resources]]\nkind = \"tilolang.effect\"\nlabel = \"Effect\"\nversion = 1\nfields = [{ path = \"app\", type = \"text\" }, { path = \"capability\", type = \"text\" }]\n\n";
+    let kind = |kind: &str, verb: &str| {
+        format!(
+            "[[resources]]\nkind = \"{kind}\"\nlabel = \"{kind}\"\nversion = 1\nfields = [{{ path = \"title\", type = \"text\" }}]\n\n[[resources.verbs]]\nid = \"send\"\nkind = \"undoable\"\n{verb}\n"
+        )
+    };
+    let new = format!(
+        "{effect}{}",
+        kind("tl.test.pin.Mail", "outside = [\"smtp.send\"]")
+    );
+    let old = format!(
+        "{effect}{}{}",
+        kind("tl.test.pin.Mail", ""),
+        kind("tl.test.pin.Old", "")
+    );
+    let [new, old] =
+        [new, old].map(|toml| tilo_surface_compile::compile(&toml).expect("a surface"));
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = super::hosting_device();
+    let server = super::test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    workspaces.set_member_device(std::sync::Arc::new(crate::workspaces::MemberDevice {
+        cert: cert.clone(),
+        signer: std::sync::Arc::new(key.clone()),
+    }));
+    // This device runs the new version; a member sent the old one.
+    workspaces.declare_package_surface(APP, new.as_bytes());
+    assert!(crate::surfaces::keep(
+        &blake3::hash(old.as_bytes()).to_hex(),
+        old.as_bytes()
+    ));
+    let mut runs = Vec::new();
+    for surface in [Some(&new), Some(&old), None] {
+        let workspace = workspaces.create("Pinned").await.unwrap().workspace;
+        if let Some(surface) = surface {
+            let release = tilo_peer_state::workspace_membership::AppRelease {
+                app: APP.into(),
+                surface: blake3::hash(surface.as_bytes()).to_hex().to_string(),
+                ..tilo_peer_state::workspace_membership::AppRelease::default()
+            };
+            let installed = tilo_peer_state::InstalledApp {
+                release,
+                installed_by: hex::encode(cert.user_public_key),
+                installed_at_ns: 1,
+            };
+            workspaces
+                .write_app_records(&workspace, vec![(APP.into(), Some(installed))])
+                .await
+                .unwrap();
+        }
+        runs.push(workspace);
+    }
+    let put = |kind: &str, fields: [(&str, &str); 2], id: &str| Command::Put {
+        kind: kind.to_owned(),
+        id: id.to_owned(),
+        resource: Resource {
+            readers: "*".to_owned(),
+            parent: None,
+            order: None,
+            fields: fields
+                .into_iter()
+                .map(|(field, value)| (field.to_owned(), Cell::One(Value::Text(value.into()))))
+                .collect(),
+        },
+        stamp: Stamp {
+            verb: "send".to_owned(),
+            invoker: "ada".to_owned(),
+            invocation: id.to_owned(),
+            ..Stamp::default()
+        },
+    };
+    let queued = || {
+        put(
+            "tilolang.effect",
+            [("app", APP), ("capability", "smtp.send")],
+            "queued",
+        )
+    };
+    let write =
+        |at: usize, command| workspaces.own_resource_command(&runs[at], APP, command, Vec::new());
+    // A member's queued effect, judged as the workspace takes a member's write in.
+    let judged = async |at: usize| {
+        let state = workspaces.workspace(&runs[at]).await.unwrap();
+        let mut hosted = state.lock().await;
+        let mut store = workspaces.store_of(&mut hosted);
+        let written = wire::draft(&mut store, queued()).expect("the effect is drafted");
+        store.check_batch(&written, [7; 32])
+    };
+    judged(0)
+        .await
+        .expect("the version that declares the effect queues it");
+    let refused = judged(1)
+        .await
+        .expect_err("the old version declares no such effect");
+    assert!(
+        format!("{refused:?}").contains("outside capability"),
+        "{refused:?}"
+    );
+    let old_kind = || put("tl.test.pin.Old", [("title", "t"), ("title", "t")], "old");
+    write(1, old_kind())
+        .await
+        .expect("the old version's own type is declared where it runs");
+    write(0, old_kind())
+        .await
+        .expect_err("the new version declares no old type");
+    write(2, old_kind())
+        .await
+        .expect_err("a workspace that runs no version declares none of it");
     server.shutdown().await;
 }
 

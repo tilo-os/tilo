@@ -113,6 +113,9 @@ async fn a_misplaced_draft_is_moved_into_its_rules_document() {
 
     // The draft is written before its type named its readers: every member reads its document.
     crate::workspaces::fixtures::declare_app(&server, APP, &surface(false));
+    crate::workspaces::fixtures::runs_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
     write_misplaced_draft(&workspaces, &workspace)
         .await
         .expect("the draft is written");
@@ -120,6 +123,9 @@ async fn a_misplaced_draft_is_moved_into_its_rules_document() {
     // Its type names them now: the store reads it as the rule says, where it is held, and knows
     // it is held where the rule does not place it.
     crate::workspaces::fixtures::declare_app(&server, APP, &surface(true));
+    crate::workspaces::fixtures::runs_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
     {
         let state = workspaces.workspace(&workspace).await.unwrap();
         let mut hosted = state.lock().await;
@@ -177,10 +183,16 @@ async fn a_repair_taken_in_twice_leaves_one_copy() {
     let created = workspaces.create("Mail").await.unwrap();
     let workspace = created.workspace.clone();
     crate::workspaces::fixtures::declare_app(&server, APP, &surface(false));
+    crate::workspaces::fixtures::runs_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
     write_misplaced_draft(&workspaces, &workspace)
         .await
         .expect("the draft is written");
     crate::workspaces::fixtures::declare_app(&server, APP, &surface(true));
+    crate::workspaces::fixtures::runs_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
 
     let state = workspaces.workspace(&workspace).await.unwrap();
     let mut hosted = state.lock().await;

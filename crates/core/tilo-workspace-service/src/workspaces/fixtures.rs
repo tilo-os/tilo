@@ -513,9 +513,29 @@ pub async fn write_record(
     edit: impl FnOnce(&mut automerge::AutoCommit) -> Result<(), String>,
 ) -> Result<(), String> {
     let kind = declare_record_kind(workspaces, app);
+    runs_app(workspaces, workspace, app).await?;
     workspaces
         .author_record(workspace, (app, &kind, record), edit)
         .await
+}
+
+/// Have `workspace` run `app` at the version this device declares for it ([`install_app`]),
+/// unless it runs that version already: an app writes only into a workspace that runs it.
+///
+/// # Errors
+/// This device does not have the workspace, or it refused the install.
+pub async fn runs_app(workspaces: &Workspaces, workspace: &str, app: &str) -> Result<(), String> {
+    let named = collab_types::app_surface::hash_of(app).map(hex::encode);
+    let running = workspaces
+        .app_versions(workspace)
+        .await
+        .map_err(|error| error.to_string())?;
+    if running.iter().any(|installed| {
+        installed.release.app == app && Some(&installed.release.surface) == named.as_ref()
+    }) {
+        return Ok(());
+    }
+    install_app(workspaces, workspace, app).await
 }
 
 /// Declare [`record_kind`] of `app` on `workspaces`, a record whose fields the tests write: what
@@ -596,6 +616,7 @@ pub async fn write_store(
     app: &str,
     command: collab_types::store::wire::Command,
 ) -> Result<(), String> {
+    runs_app(workspaces, workspace, app).await?;
     let state = workspaces
         .workspace(workspace)
         .await
