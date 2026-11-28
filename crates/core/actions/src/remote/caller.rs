@@ -407,19 +407,6 @@ impl Caller {
         self.program.as_deref()
     }
 
-    /// Whether this is a program of this computer's own account, dialling its own daemon: it
-    /// acts as the person there, and is no key, agent, visitor or app.
-    #[must_use]
-    pub fn is_own_accounts_program(&self) -> bool {
-        self.program.is_some()
-            && self.user_public_key.is_none()
-            && self.device_public_key.is_none()
-            && !self.acting.is_agent()
-            && self.key.is_none()
-            && self.invited.is_none()
-            && self.launched_app.is_none()
-    }
-
     /// The seat whose shell handed this caller's program over ([`Self::handed_by_seat`]), where
     /// one did.
     #[must_use]
