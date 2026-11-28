@@ -291,7 +291,6 @@ fn serve(
     // The workspace the person picked in the shell's view, while they have picked one.
     let mut picked: Option<String> = None;
     let mut watching = Notices::default();
-    let mut tapped: Option<String> = None;
     // Why the person's last sign-in or start was refused: said until they ask again, not only
     // until the next reading of the device, which would take the banner away before it is read.
     let mut told: Option<String> = None;
@@ -345,12 +344,16 @@ fn serve(
             if let Err(error) = watching.catch_up(&device, chosen, notifier) {
                 tracing::debug!(%error, "what the person was told is not read");
             }
-            // A tap written by the Android side (`TiloPush`) is read here, once.
-            if let Some(link) = read_file(unified_push::tap_file().as_deref())
-                && tapped.as_deref() != Some(link.as_str())
-            {
-                tapped = Some(link.clone());
+            // A tap written by the Android side (`TiloPush`) is taken here, once: a start after it
+            // neither answers it again nor waits on the host for it.
+            let tap_file = unified_push::tap_file();
+            if let Some(link) = read_file(tap_file.as_deref()) {
+                if let Some(file) = &tap_file {
+                    let _ = std::fs::remove_file(file);
+                }
                 tap(&device, Some(chosen), &watching, &link, open);
+                // What the tap opens is the window's to take on its next frame: it is woken for it.
+                wake();
             }
         }
         let apps = match &workspace {
