@@ -101,42 +101,52 @@ def change_file(files: str, path: str, text: str, user: str, password: str) -> N
 
 # The Accounts page in Settings' sidebar, by the name it draws.
 ACCOUNTS = "Accounts"
-# The provider row Settings' Add account section offers.
-ADD_NEXTCLOUD = "Add Nextcloud"
+# The page's Add an account menu, and the provider its menu offers.
+ADD_ACCOUNT = "Add an account"
+NEXTCLOUD = "Nextcloud"
 # The sign-in form's server field and its finish.
-SERVER_FIELD = "Server URL"
+SERVER_FIELD = "Server address"
 CONTINUE = "Continue"
 # The account's calendars are chosen from its row's More menu, named after the
-# user the account signs in as, and saved from the form. The row's one button
-# browses files; the menu holds the rest. The conformance suite's seed gives Ada
-# a calendar named this (servers.sh).
+# user the account signs in as. The row's one button browses files; the menu
+# holds the rest. The conformance suite's seed gives Ada a calendar named this
+# (servers.sh).
 ACCOUNT_MORE = "More for {user}"
-CONNECT_CALENDARS = "Connect calendars"
-SAVE = "Save account"
-SELECT_CALENDAR = "Select"
-DESELECT_CALENDAR = "Deselect"
+CONNECT_CALENDARS = "Choose calendars"
+SHOW = "Show"
+HIDE = "Hide"
+DONE = "Done"
 SEEDED_CALENDAR = "Personal"
 
 
-def kept_calendar_names(one) -> list[str]:
-    """The calendars kept for a Nextcloud account on `one`'s computer, as its
-    account store holds them: what the Calendar app will show."""
+def kept_calendars(one) -> list[dict]:
+    """The calendars kept for an account on `one`'s computer, as its account
+    store holds them: the calendars the Calendar app reads, each with whether
+    it shows there."""
     store = one.state / "config/tilo/accounts/store.json"
     try:
         kept = json.loads(store.read_text())
     except (OSError, json.JSONDecodeError):
         return []
-    names: list[str] = []
+    found: list[dict] = []
     for account in kept.get("accounts") or []:
-        if account.get("type_id") != "nextcloud":
-            continue
         config = account.get("config") or {}
         for calendars in (config.get("calendars"),
                           (config.get("calendar") or {}).get("calendars")):
-            for calendar in calendars or []:
-                if isinstance(calendar, dict) and calendar.get("name"):
-                    names.append(calendar["name"])
-    return names
+            found.extend(calendar for calendar in calendars or []
+                         if isinstance(calendar, dict) and calendar.get("name"))
+    return found
+
+
+def kept_calendar_names(one) -> list[str]:
+    """The calendars kept on `one`'s computer, as its account store holds them."""
+    return [calendar["name"] for calendar in kept_calendars(one)]
+
+
+def kept_calendar_shows(one, name: str) -> bool | None:
+    """Whether the calendar `name` shows in Calendar, as `one`'s store keeps it."""
+    return next((bool(calendar.get("visible")) for calendar in kept_calendars(one)
+                 if calendar.get("name") == name), None)
 
 
 def open_accounts(one) -> None:
@@ -150,8 +160,7 @@ def open_accounts(one) -> None:
     until("Settings' sidebar", lambda: one.target("Appearance") or one.target(ACCOUNTS),
           60, 0.25)
     one.session.click_named(ACCOUNTS)
-    until("the Accounts page", lambda: one.shows("Add account") or one.target(ADD_NEXTCLOUD),
-          30, 0.25)
+    until("the Accounts page", lambda: one.shows(ADD_ACCOUNT), 30, 0.25)
 
 
 def press_settled(one, name: str, what: str, deadline: float = 30.0) -> dict:
@@ -364,7 +373,8 @@ def connect_account(story, one, server: str, user: str, password: str,
     what Settings shows when it settles and what her computer keeps: the account listed and
     kept, or the product's own words for why it is not."""
     open_accounts(one)
-    press_settled(one, ADD_NEXTCLOUD, "Nextcloud among the providers Settings adds")
+    press_settled(one, ADD_ACCOUNT, "the page's Add an account menu")
+    press_settled(one, NEXTCLOUD, "Nextcloud among the providers Settings adds")
     until("the Nextcloud sign-in form", lambda: one.target(SERVER_FIELD), 30, 0.2)
     type_into(one, SERVER_FIELD, server, "the server's address")
     story.note("settings-controls", one.targets())
@@ -389,44 +399,34 @@ def connect_account(story, one, server: str, user: str, password: str,
     sign_in_page_closes(one)
     if not calendar:
         return
-    # The calendars she keeps on the server are read from it and chosen here:
-    # a new account has none kept until the person confirms the choice.
-    press_settled(one, ACCOUNT_MORE.format(user=user), "the account row's More menu")
-    until("the account's menu open", lambda: one.target(CONNECT_CALENDARS), 15, 0.2)
-    story.note("account-menu", one.names()[:60])
-    press_settled(one, CONNECT_CALENDARS, "the account menu's Connect calendars")
+    # Choose calendars finds its calendars, all shown; Hide takes one out and Show puts it back.
+    def choose() -> None:
+        press_settled(one, ACCOUNT_MORE.format(user=user), "the calendar account row's More menu")
+        until("the account's menu open", lambda: one.target(CONNECT_CALENDARS), 15, 0.2)
+        press_settled(one, CONNECT_CALENDARS, "the account menu's Choose calendars")
 
-    def offered(calendar: str) -> bool:
-        # A calendar the form offers is its name on the row of its Select (or Deselect) button;
-        # the same words elsewhere, such as the sidebar's Personal heading, are not it.
-        buttons = [t.get("rect") for t in one.targets()
-                   if t.get("name") in (SELECT_CALENDAR, DESELECT_CALENDAR) and t.get("rect")]
-        return any(abs((t["rect"][1] + t["rect"][3] / 2) - (b[1] + b[3] / 2)) < 24
-                   for t in one.targets() if t.get("name") == calendar and t.get("rect")
-                   for b in buttons)
+    def row_button(button: str):
+        rows = [t["rect"] for t in one.targets() if t.get("name") == SEEDED_CALENDAR and t.get("rect")]
+        return next((b for b in one.targets() if b.get("name") == button and b.get("rect")
+                     and any(abs(b["rect"][1] + b["rect"][3] / 2 - r[1] - r[3] / 2) < 24 for r in rows)), None)
 
-    def choosing():
-        if offered(SEEDED_CALENDAR) and one.target(SAVE):
-            return "form", []
-        # The form did not come: say what the pane did instead.
-        said = [name for name in one.names()
-                if any(part in name for part in ("Could not", "check the server",
-                                                 "Select at least", "unavailable",
-                                                 "discovery", "No calendars"))]
-        return ("said", said) if said else None
+    def press_row_button(button: str) -> None:
+        (x, y, width, height) = until(f"the {SEEDED_CALENDAR} row's {button}",
+                                      lambda: row_button(button), 30, 0.25)["rect"]
+        one.session.click_at(x + width / 2, y + height / 2)
 
-    try:
-        kind, said = until("the server's calendars to choose from", choosing, 60, 0.25)
-    except Failed as error:
-        raise Failed(f"Settings did not list the calendars kept on {server}: {error}. "
-                     f"It offers {json.dumps(one.names()[:100])}") from error
-    if kind != "form":
-        raise Failed(f"Settings could not read the calendars kept on {server}: {said}")
-    press_settled(one, SAVE, "the calendar choice's Save")
-    try:
-        until("the chosen calendars kept on Ada's computer",
-              lambda: SEEDED_CALENDAR in kept_calendar_names(one), 30, 0.25)
-    except Failed as error:
-        raise Failed(f"{error}; after Save, Settings shows "
-                     f"{json.dumps([n for n in one.names() if '/' not in n][:80])}") from error
-    story.note("calendars-kept", kept_calendar_names(one))
+    if SEEDED_CALENDAR in kept_calendar_names(one):
+        raise Failed(f"Settings kept {SEEDED_CALENDAR} before the person chose it")
+    choose()
+    until("the server's calendars, the seed's among them", lambda: row_button(HIDE), 60, 0.25)
+    press_settled(one, DONE, "the calendar choice's Done")
+    until(f"{SEEDED_CALENDAR} kept and shown in Calendar", lambda: kept_calendar_shows(one, SEEDED_CALENDAR) is True, 30, 0.25)
+    choose()
+    press_row_button(HIDE)
+    press_settled(one, DONE, "the calendar choice's Done")
+    until(f"{SEEDED_CALENDAR} hidden from Calendar", lambda: kept_calendar_shows(one, SEEDED_CALENDAR) is False, 15, 0.25)
+    choose()
+    press_row_button(SHOW)
+    press_settled(one, DONE, "the calendar choice's Done")
+    until(f"{SEEDED_CALENDAR} shown in Calendar again", lambda: kept_calendar_shows(one, SEEDED_CALENDAR) is True, 15, 0.25)
+    story.note("calendars-kept", kept_calendars(one))
