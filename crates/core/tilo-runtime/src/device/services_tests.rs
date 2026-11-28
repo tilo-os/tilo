@@ -408,7 +408,7 @@ pub(crate) fn isolated_root(test: &str) -> Option<PathBuf> {
 }
 
 /// [`isolated_root`] with nobody founded: the child's profile, set up as the test sets it.
-fn isolated_profile(test: &str) -> Option<PathBuf> {
+pub(crate) fn isolated_profile(test: &str) -> Option<PathBuf> {
     if let Some(root) = std::env::var_os(PROCESS_ROOT) {
         return Some(PathBuf::from(root));
     }

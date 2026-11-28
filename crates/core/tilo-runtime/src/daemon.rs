@@ -869,6 +869,20 @@ impl Drop for ShellSession {
     }
 }
 
+/// The person's services did not start, as `error` says: a shell that asked for its link is
+/// answered why, and a founding call that waits for the part the same, rather than waiting for a
+/// part that will not come, so the screen that says Tilo did not start says what did it.
+fn not_started(
+    native: &Native,
+    founding: &Arc<crate::device::unclaimed::Founding>,
+    error: io::Error,
+) -> io::Error {
+    let why = format!("this computer's person's services did not start: {error}");
+    founding.failed(why.clone());
+    native.seats.did_not_start(why);
+    error
+}
+
 /// Serve `device` over `profile` with `native` as its endpoint until `stop` is told: its person
 /// found or awaited, their services started, and the device held.
 #[expect(
@@ -886,8 +900,8 @@ fn serve_device(
     // Before this computer's identity is one its person's services can start as, it is served
     // with the key alone: a ticket it was handed is spent on the way, and the person's services
     // start once founding, a login or that ticket makes the identity, from `devices#found`. A
-    // certificate that no identity names, or one this device cannot act as, leaves the daemon
-    // answering its own actions rather than ending.
+    // computer that never signed in waits for one here; a sign-in that stopped between its
+    // writes is finished from what it kept, or said, rather than waited on forever.
     if !device.claimed() {
         let handed = device.spend_handed_ticket();
         // A server image installs without a person, so one that came up with no plan has nobody
@@ -897,8 +911,10 @@ fn serve_device(
         if !handed && crate::device::keep::config().is_some() && !device.claimed() {
             eprintln!("{}", crate::device::unclaimed::NO_IDENTITY);
         }
-        if !device.until_ready(stop) {
-            return Ok(());
+        match device.until_ready(stop) {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(error) => return Err(not_started(native, &device.founding(), error)),
         }
     }
     // A device a ticket made enters through the server the ticket named until its copy of the
@@ -953,19 +969,18 @@ fn serve_device(
                     "this computer has no identity its person's services can start as yet: \
                     answering the device's own actions"
                 );
-                if !device.until_ready(stop) {
-                    return Ok(());
+                match device.until_ready(stop) {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(()),
+                    Err(error) => return Err(not_started(native, &device.founding(), error)),
                 }
                 continue;
             }
             Err(error) => {
                 // The person's services did not start, and this daemon ends: a shell that asked
-                // for its link is answered why, rather than waiting for a part that will not
-                // come, and a founding call that waits for the part is answered the same.
-                let why = format!("this computer's person's services did not start: {error}");
-                founding.failed(why.clone());
-                native.seats.did_not_start(why);
-                return Err(error);
+                // for its link is answered why, and a founding call that waits for the part the
+                // same, rather than waiting for a part that will not come.
+                return Err(not_started(native, &founding, error));
             }
         };
         drop(watched);

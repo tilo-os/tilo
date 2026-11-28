@@ -205,6 +205,20 @@ pub fn file_certificate(place: &Place, cert: &DeviceCert) -> Result<()> {
     Ok(())
 }
 
+/// Drop the certificate a stopped sign-in filed for `cert`'s person, and the entry beside it:
+/// nothing here can start as the person it names, and a certificate kept would have every start
+/// wait on an identity no login finished writing.
+pub fn drop_certificate(place: &Place, cert: &DeviceCert) {
+    let keys = &place.keys;
+    if crate::persist::read_public_key(&keys.user_pubkey)
+        .is_ok_and(|user| user == cert.user_public_key)
+    {
+        let _ = std::fs::remove_file(&keys.user_pubkey);
+    }
+    let _ = std::fs::remove_file(keys.device_cert_for_user(&cert.user_public_key));
+    let _ = std::fs::remove_file(place.dir().join(ENTRY));
+}
+
 /// This computer's device key, as its daemon has it: the key this process took, in the daemon,
 /// else the one the daemon says it signs with. The key file is never read here.
 fn this_device(keys: &IdentityPaths) -> Result<[u8; 32]> {

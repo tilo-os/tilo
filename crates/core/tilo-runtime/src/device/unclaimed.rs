@@ -413,6 +413,15 @@ impl ThisDevice {
         claimed(&self.place, &self.key, &self.profile, self.own)
     }
 
+    /// Finish a sign-in that stopped between its writes ([`finish_stopped_sign_in`] for this
+    /// device), so a start never waits on a certificate no identity names.
+    ///
+    /// # Errors
+    /// As [`finish_stopped_sign_in`].
+    pub(crate) fn finish_stopped_sign_in(&self) -> io::Result<()> {
+        finish_stopped_sign_in(&self.place, &self.key, &self.profile, self.own)
+    }
+
     /// The person's services run from now on: a login answered here is taken in by them as it is
     /// answered, by the same path a start enters through, rather than at their next start, and a
     /// call this endpoint does not answer is handed to them.
@@ -518,23 +527,115 @@ impl ThisDevice {
 
     /// Return once this computer's identity is one its person's services can start as
     /// ([`claimed`]): `true` then, and `false` when the daemon was told to stop first.
-    pub(crate) fn until_ready(&self, stop: &super::serve::Stop) -> bool {
+    ///
+    /// A sign-in that stopped between its writes is finished from what it kept
+    /// ([`finish_stopped_sign_in`]) before the wait goes on: a certificate no identity names is
+    /// never waited on for a person who will not come.
+    ///
+    /// # Errors
+    /// A stopped sign-in cannot be finished: the message says to sign in again.
+    pub(crate) fn until_ready(&self, stop: &super::serve::Stop) -> io::Result<bool> {
         loop {
             if self.claimed() {
-                return true;
+                return Ok(true);
+            }
+            self.finish_stopped_sign_in()?;
+            // The certificate may have been the identity's last step.
+            if self.claimed() {
+                return Ok(true);
             }
             let looked = std::time::Instant::now();
             // A certificate this daemon's own action files is heard at once; one another
             // program files is looked for again every [`LOOKING`]. Each sleep hears a stop.
             while looked.elapsed() < LOOKING {
                 if stop.wait(HEARING) {
-                    return false;
+                    return Ok(false);
                 }
                 if self.ready.swap(false, std::sync::atomic::Ordering::AcqRel) {
                     break;
                 }
             }
         }
+    }
+}
+
+/// What a start says when a sign-in stopped between its writes and cannot be finished from what
+/// it kept.
+pub const SIGN_IN_UNFINISHED: &str = "This computer's Tilo sign-in did not finish, and cannot be \
+     finished from what it kept. Sign in again with a ticket from one of the person's devices \
+     (`tilo login <ticket>`).";
+
+/// Finish a sign-in that stopped between its writes: the certificate the person's root signed
+/// for this computer's device key is kept, and the entry the login wrote beside it, while no
+/// identity here names them. A killed daemon, or an app taken away mid-sign-in, leaves that:
+/// the identity is written here from the certificate, which is the last step the login had left,
+/// so the person's services start rather than waiting for a sign-in that will never be answered
+/// again. A sign-in that stopped before it named where this computer enters is said plainly,
+/// its certificate dropped, since only signing in again finishes it.
+///
+/// # Errors
+/// The identity cannot be written. A certificate that names nothing here any more is dropped
+/// with the message, so the next start is a computer that never signed in.
+pub(crate) fn finish_stopped_sign_in(
+    place: &Place,
+    key: &SigningKey,
+    profile: &Path,
+    own: u32,
+) -> io::Result<()> {
+    if claimed(place, key, profile, own) {
+        return Ok(());
+    }
+    let keys = place.keys();
+    let Some(stopped) = tilo_device_identity::login::filed_entry(place) else {
+        // A certificate a login filed and no entry beside it: it stopped before it named where
+        // this computer enters, so nothing here can reach the person's workspaces.
+        let Some(cert) = tilo_device_identity::login::served_cert(keys) else {
+            return Ok(());
+        };
+        if cert.device_public_key == key.verifying_key().to_bytes()
+            && !cert.capabilities.can_admit_devices
+        {
+            tilo_device_identity::login::drop_certificate(place, &cert);
+            return Err(io::Error::other(SIGN_IN_UNFINISHED));
+        }
+        return Ok(());
+    };
+    // A certificate that admits devices is the root's own, the device that founds a person here,
+    // never one a login brought.
+    if stopped.cert.capabilities.can_admit_devices {
+        return Ok(());
+    }
+    let dir = crate::device::services::this_accounts_root_dir()?;
+    match tilo_identity::provisioning::adopt_login_certificate(
+        &dir,
+        keys,
+        &stopped.cert,
+        tilo_clock::unix_now_ns(),
+    ) {
+        Ok(()) => {
+            tracing::info!(
+                person = %stopped.user(),
+                "this computer's sign-in was finished from the certificate it kept"
+            );
+            // Written, and one this start can serve: one it cannot is said, never waited on for
+            // a person whose services will not start.
+            if claimed(place, key, profile, own) {
+                Ok(())
+            } else {
+                Err(io::Error::other(
+                    "this computer's sign-in wrote its identity, and the person's services \
+                     cannot start as it. Sign in again with a ticket from one of the person's \
+                     devices (`tilo login <ticket>`).",
+                ))
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            tilo_device_identity::login::drop_certificate(place, &stopped.cert);
+            Err(io::Error::other(format!("{SIGN_IN_UNFINISHED} ({error})")))
+        }
+        Err(error) => Err(io::Error::other(format!(
+            "this computer's sign-in could not be finished: {error}"
+        ))),
     }
 }
 
