@@ -24,12 +24,13 @@ use tilo_person_services::person_telling;
 use tilo_person_services::person_telling::ToldAction;
 use tilo_resource::Effect as _;
 
-/// How long a view waits for the person's services to start in the daemon before their apps read
-/// as none: the daemon starts them on its own thread, and the view asks again.
+/// How long a view waits for the person's part to start in the daemon before their apps read as
+/// none: the daemon starts it on its own thread, and the view asks again. A part that has started
+/// answers from its copies already, before the rest of its start runs.
 const SERVICES_STARTING: Duration = Duration::from_secs(2);
 
-/// How long listing the person's workspaces waits for their services to start: what a device
-/// someone signed in to shows is theirs, so it waits for them rather than show it as no one's.
+/// How long listing the person's workspaces waits for their services to start, where the device
+/// keeps none of them: its only list is their server's, which those services read.
 const PERSON_STARTING: Duration = Duration::from_secs(30);
 
 /// How long one of the person's own actions is waited for: each is answered at once, off a store
@@ -102,6 +103,22 @@ pub fn app_rows(apps: impl IntoIterator<Item = (String, Option<String>)>) -> Vec
     rows
 }
 
+/// The person's part, waiting up to `within` for it to start: its copies and its apps' sockets
+/// are open while the rest of its start runs, so a view reads and opens what it keeps before
+/// that start answers. A part that has not started in `within` is [`std::io::ErrorKind::TimedOut`].
+fn part(
+    running: &Running,
+    within: Duration,
+) -> std::io::Result<std::sync::Arc<crate::device::services::Daemon>> {
+    match running.services(within) {
+        Ok(services) => Ok(services),
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+            running.starting_services(within).ok_or(error)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// What a window of an app whose instance runs in this process reads and writes its records over
 /// once a person's identity has the device ([`Device::window_connection`]): the connections the
 /// daemon makes for a window it opens, which its collaboration service attests as that window, so
@@ -167,14 +184,34 @@ impl Device {
         if !Self::claimed()? {
             return Ok(Devices::default());
         }
-        // The daemon starts the person's services after it starts: a device someone signed in to
-        // before it last started (a phone launched again) is asked before they run, and lists
-        // their workspaces once they do.
-        if let Some(running) = self.running.as_ref() {
-            running
-                .services(PERSON_STARTING)
-                .context("the person's services did not start")?;
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the daemon is stopped"))?;
+        // The person's services answer their list, its server's list among it, which names the
+        // workspaces this device keeps no copy of yet.
+        if running.services(Duration::ZERO).is_ok() {
+            return self.listed_by();
         }
+        // The part's copies are open before its services answer: a device that keeps
+        // workspaces lists them from there at once, never waiting on a host that is away for a
+        // part that has the copies already.
+        if let Some(starting) = running.starting_services(SERVICES_STARTING) {
+            let kept = Self::kept_here(&starting)?;
+            if !kept.workspaces.is_empty() {
+                return Ok(kept);
+            }
+        }
+        // A device that keeps none of them has only the server's list: it is waited for as long
+        // as the person's services take.
+        running
+            .services(PERSON_STARTING)
+            .context("the person's services did not start")?;
+        self.listed_by()
+    }
+
+    /// What this device lists of the person's workspaces, as their services answer it.
+    fn listed_by(&self) -> Result<Devices> {
         let listed = self
             .runtime
             .block_on(async { Self::calls().await?.workspaces().await })?;
@@ -200,6 +237,32 @@ impl Device {
         })
     }
 
+    /// What this device keeps, read from the person's part as it starts: their workspaces' ids
+    /// and names, which its copies hold already.
+    fn kept_here(starting: &crate::device::services::Daemon) -> Result<Devices> {
+        let cert = Self::own_cert()?;
+        let workspaces: Vec<Workspace> = tilo_api::session::Here::workspaces(starting, &cert)
+            .into_iter()
+            .filter(|workspace| !workspace.id.is_empty())
+            .map(|workspace| {
+                let key = workspace.id;
+                let name = if workspace.name.is_empty() {
+                    key.clone()
+                } else {
+                    workspace.name
+                };
+                Workspace { key, name }
+            })
+            .collect();
+        let own = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
+        Ok(Devices {
+            signed_in: true,
+            workspaces,
+            own_refused: crate::device::home::refusal(&own),
+            own: Some(own),
+        })
+    }
+
     /// The person's services, once they run: what a test drives a login through the device's own
     /// actions against, while the part that serves them keeps running.
     #[cfg(test)]
@@ -212,9 +275,8 @@ impl Device {
             .and_then(|running| running.services(within).ok())
     }
 
-    /// The person's own workspace: the one their root names, which the certificate this device
-    /// holds of theirs is signed by.
-    fn own_workspace() -> Result<String> {
+    /// The certificate this device holds of its person, which names this device's key.
+    fn own_cert() -> Result<tilo_user_identity::DeviceCert> {
         let place = Self::login_place()?;
         let cert = tilo_device_identity::persist::read_owner_cert(place.keys())
             .context("this device's certificate")?
@@ -223,8 +285,14 @@ impl Device {
             cert.device_public_key == Self::device_key()?,
             "this device's certificate names another device"
         );
+        Ok(cert)
+    }
+
+    /// The person's own workspace: the one their root names, which the certificate this device
+    /// holds of theirs is signed by.
+    fn own_workspace() -> Result<String> {
         Ok(tilo_server_protocol::servers::person_workspace_id(
-            &cert.user_public_key,
+            &Self::own_cert()?.user_public_key,
         ))
     }
 
@@ -240,7 +308,7 @@ impl Device {
         let Some(running) = self.running.as_ref() else {
             return Ok(Vec::new());
         };
-        let services = match running.services(SERVICES_STARTING) {
+        let services = match part(running, SERVICES_STARTING) {
             Ok(services) => services,
             // The person's services still start, and this device follows nothing yet.
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return Ok(Vec::new()),
@@ -271,9 +339,8 @@ impl Device {
             .running
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("the daemon is stopped"))?;
-        let services = running
-            .services(SERVICES_STARTING)
-            .context("the person's services did not start")?;
+        let services =
+            part(running, SERVICES_STARTING).context("the person's services did not start")?;
         let (person, instance, collaboration, identity) = services
             .apps()
             .window_in_this_process(app, workspace)

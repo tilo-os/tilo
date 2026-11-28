@@ -39,6 +39,10 @@ use ui::widget::Widget as _;
 #[test]
 fn a_fresh_phone_lists_its_workspaces_apps() {
     let (_home, server) = server::for_phone();
+    // The phone stops and starts again here as a killed app does: its daemon binds an endpoint
+    // of its own rather than taking up the one the part that ended left in this process.
+    let mut port = tilo_test_env::ScopedEnv::new();
+    port.set("TILO_DEVICE_PORT", "0");
     // The person's server runs the language its program links, as a computer's daemon does: what
     // reads the workspace's Notes record there, as their other devices read it.
     server::serving_tilolang(&server);
@@ -162,12 +166,18 @@ fn lists_at_once_while_the_host_hangs(server: &Server, phone: tilo_runtime::in_p
                 .any(|held| held.key == server.workspace),
         "the phone lists the workspace it holds: {devices:?}"
     );
-    assert!(took.as_secs() < 5, "the list waited {took:?} on the server");
+    assert!(took.as_secs() < 2, "the list waited {took:?} on the server");
+    let entered = std::time::Instant::now();
     drop(server::notes_opened(&phone, &server.workspace));
-    let took = started.elapsed();
-    assert!(took.as_secs() < 15, "Notes waited {took:?} on the server");
-    // Once the host answers again, the person's list names that workspace on the phone.
+    let took = entered.elapsed();
+    assert!(
+        took.as_secs() < 2,
+        "the workspace took {took:?} to open on its copy"
+    );
+    // Once the host answers again, the person's list names that workspace on the phone, within
+    // the few seconds a device that was away takes to reach it again.
     drop(paused);
+    let back = std::time::Instant::now();
     support::until("the workspace made while it was off is listed", || {
         let listed = phone.devices().map_err(|error| format!("{error:#}"))?;
         let named = listed.workspaces.iter().any(|one| one.key == later);
@@ -175,6 +185,11 @@ fn lists_at_once_while_the_host_hangs(server: &Server, phone: tilo_runtime::in_p
             .then_some(())
             .ok_or_else(|| format!("the phone lists {listed:?}"))
     });
+    let back = back.elapsed();
+    assert!(
+        back.as_secs() < 5,
+        "the phone took {back:?} to list it again after the host answered"
+    );
     phone.stop().expect("the phone's daemon stops");
 }
 

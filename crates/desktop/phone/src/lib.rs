@@ -123,7 +123,21 @@ impl Drop for WindowWake {
 pub fn start() -> Result<(), String> {
     static HANDED: OnceLock<()> = OnceLock::new();
     let worker = worker()?;
-    HANDED.get_or_init(|| hand_window_connection(worker));
+    if HANDED.set(()).is_ok() {
+        // The hand-over reads the person's workspaces, which a host that is away can hold: it
+        // runs on a thread of its own, so the worker's readings reach the view meanwhile, and
+        // this answers once the window's connection is handed, as the launch that follows reads.
+        let beside = worker.clone();
+        match std::thread::Builder::new()
+            .name("tilo-phone-window".into())
+            .spawn(move || hand_window_connection(&beside))
+        {
+            Ok(handed) => handed
+                .join()
+                .map_err(|_| "the phone's window connection panicked".to_owned())?,
+            Err(_) => hand_window_connection(worker),
+        }
+    }
     Ok(())
 }
 

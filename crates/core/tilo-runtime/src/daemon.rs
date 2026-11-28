@@ -409,6 +409,9 @@ pub struct Running {
 #[derive(Default)]
 struct Person {
     services: Mutex<Starting>,
+    /// The part whose services are starting: the copies it opened are readable before the
+    /// services they belong to are published ([`Person::set`]).
+    starting: Mutex<std::sync::Weak<Daemon>>,
     started: Condvar,
 }
 
@@ -422,11 +425,44 @@ struct Starting {
 impl Person {
     /// `services` run from now on, or (`None`) no longer.
     fn set(&self, services: Option<&Arc<Daemon>>) {
+        // Published services answer everything the starting part did: what a view reads is
+        // theirs from here on, its list of the person's workspaces among it.
+        *self.starting.lock_recover() = std::sync::Weak::new();
         *self.services.lock_recover() = Starting {
             services: services.map_or_else(std::sync::Weak::new, Arc::downgrade),
             failed: None,
         };
         self.started.notify_all();
+    }
+
+    /// The part that started these `services`: its copies are open, and the rest of its start —
+    /// the person's shells, their search, the accounts — has yet to run. What a device reads of
+    /// its own copies does not wait for that part to finish starting.
+    fn starting(&self, services: &Arc<Daemon>) {
+        *self.starting.lock_recover() = Arc::downgrade(services);
+        self.started.notify_all();
+    }
+
+    /// The part that started and has not published its services yet, once there is one, waiting
+    /// up to `within` for a part to start.
+    fn starting_within(&self, within: Duration) -> Option<Arc<Daemon>> {
+        let deadline = Instant::now()
+            .checked_add(within)
+            .unwrap_or_else(Instant::now);
+        let mut starting = self.starting.lock_recover();
+        loop {
+            if let Some(services) = starting.upgrade() {
+                return Some(services);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            starting = self
+                .started
+                .wait_timeout(starting, left)
+                .map_or_else(|poisoned| poisoned.into_inner().0, |(starting, _)| starting);
+        }
     }
 
     /// The person's services did not start, as `why` says: whoever waits for them is told so
@@ -733,6 +769,17 @@ impl Running {
         self.person.within(within)
     }
 
+    /// The person's services once the part started them, before it published them: the copies
+    /// this device keeps are open there already, so a view reads them while the rest of the
+    /// start — which a host that is away can hold — still runs. Waits up to `within` for a part
+    /// to start.
+    pub(crate) fn starting_services(
+        &self,
+        within: Duration,
+    ) -> Option<Arc<crate::device::services::Daemon>> {
+        self.person.starting_within(within)
+    }
+
     /// Wait up to `within` for the person's services to run: a test's proof that the daemon
     /// serves them, and did not end.
     #[cfg(test)]
@@ -983,6 +1030,10 @@ fn serve_device(
                 return Err(not_started(native, &founding, error));
             }
         };
+        // The copies this part opened are readable from here, before the rest of its start runs:
+        // what a person's device lists of what it keeps answers from them, never waiting on a
+        // host that is away for a part that holds them already.
+        person.starting(&session);
         drop(watched);
         tracing::info!("this daemon's person's part started");
         // A login the device's own actions answer while this part runs is taken in by it, rather

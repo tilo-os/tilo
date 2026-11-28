@@ -69,8 +69,10 @@ pub struct NotHere {
 /// How long the first attempt again waits after a workspace the list shows here was not taken
 /// in: about one dial's time, each next doubling it, up to [`LAST_RETRY`].
 const FIRST_RETRY: Duration = Duration::from_millis(250);
-/// The longest a workspace not taken in waits for the next attempt.
-const LAST_RETRY: Duration = Duration::from_secs(60);
+/// The longest a workspace not taken in waits for the next attempt: a device keeping it that
+/// answers again is tried again within it, so an attempt still in flight when it answers is the
+/// only one that takes longer.
+const LAST_RETRY: Duration = Duration::from_secs(5);
 #[cfg(test)]
 pub(crate) static PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How long a join waits for this device's follower of the person's list to hold what it joined

@@ -631,8 +631,10 @@ pub(crate) fn person_founded(person: [u8; 32], uid: u32) {
 /// [`PERSONS_WORKSPACE_LONGEST_PAUSE`].
 const PERSONS_WORKSPACE_FIRST_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The longest a device waits between two asks for its person's own workspace.
-const PERSONS_WORKSPACE_LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_secs(60);
+/// The longest a device waits between two asks for its person's own workspace, or for the one its
+/// login named: a device keeping either that answers again is reached again within it, so an ask
+/// still in flight when it answers is the only one that waits longer.
+const PERSONS_WORKSPACE_LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The people whose root this process just made, until the start of their services that follows
 /// founds their own workspace: the one step that founds it, on the device that made the root.

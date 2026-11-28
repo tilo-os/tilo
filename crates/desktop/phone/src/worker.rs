@@ -117,6 +117,13 @@ impl Worker {
         let device = Device::start(profile)?;
         let (asks, asked) = std::sync::mpsc::channel();
         let seen = Arc::new(Mutex::new(Seen {
+            // A person's identity has the device, so what the view reads is theirs from its
+            // first frame: while their workspaces are read it shows what it showed last, never
+            // the sign-in page they are past.
+            devices: Devices {
+                signed_in: Device::signed_in(),
+                ..Devices::default()
+            },
             apps_refused: runs_apps.err(),
             ..Seen::default()
         }));
@@ -307,29 +314,8 @@ fn serve(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|_, watch| watch.looked.elapsed() < WATCHING_FOR);
-        match asked.recv_timeout(READ_AGAIN) {
-            Ok(Ask::LogIn(ticket)) => {
-                told = device
-                    .log_in(&ticket, &label())
-                    .err()
-                    .map(|error| format!("{error:#}"));
-            }
-            Ok(Ask::Found) => told = device.found().err().map(|error| format!("{error:#}")),
-            Ok(Ask::Workspace(chosen)) => picked = Some(chosen),
-            // A file provider's ask is answered here and changes nothing the view shows.
-            Ok(Ask::Files(work)) => {
-                work(&mut device);
-                continue;
-            }
-            // A workspace's files moved where this phone holds them: the provider showing its
-            // folders tells the system, which reads them again.
-            Ok(Ask::FilesChanged { workspace, folders }) => {
-                crate::files_changed(&workspace, &folders);
-                continue;
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
+        // What the device reads is written before any ask is answered: a hand-over that waits
+        // on a host that is away never stands in front of the person's workspaces in the view.
         let mut refused = told.clone();
         let devices = device.devices().unwrap_or_else(|error| {
             refused.get_or_insert_with(|| format!("{error:#}"));
@@ -400,6 +386,25 @@ fn serve(
             };
             drop(now);
             wake();
+        }
+        match asked.recv_timeout(READ_AGAIN) {
+            Ok(Ask::LogIn(ticket)) => {
+                told = device
+                    .log_in(&ticket, &label())
+                    .err()
+                    .map(|error| format!("{error:#}"));
+            }
+            Ok(Ask::Found) => told = device.found().err().map(|error| format!("{error:#}")),
+            Ok(Ask::Workspace(chosen)) => picked = Some(chosen),
+            // A file provider's ask is answered here and changes nothing the view shows.
+            Ok(Ask::Files(work)) => work(&mut device),
+            // A workspace's files moved where this phone holds them: the provider showing its
+            // folders tells the system, which reads them again.
+            Ok(Ask::FilesChanged { workspace, folders }) => {
+                crate::files_changed(&workspace, &folders);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
         }
     }
     if let Err(error) = device.stop() {
