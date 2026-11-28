@@ -961,10 +961,10 @@ fn serve_device(
             Err(error) => {
                 // The person's services did not start, and this daemon ends: a shell that asked
                 // for its link is answered why, rather than waiting for a part that will not
-                // come, so the screen that says Tilo did not start says what did it.
-                native.seats.did_not_start(format!(
-                    "this computer's person's services did not start: {error}"
-                ));
+                // come, and a founding call that waits for the part is answered the same.
+                let why = format!("this computer's person's services did not start: {error}");
+                founding.failed(why.clone());
+                native.seats.did_not_start(why);
                 return Err(error);
             }
         };
