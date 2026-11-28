@@ -228,9 +228,16 @@ fn assert_claimed(op: &SignedOp) {
 /// claim with a call never verifies that way.
 pub fn verify_op(op: &SignedOp) -> Result<(), VerifyError> {
     let bytes = op.signing_bytes()?;
+    // One write is checked where it is drafted, admitted and kept: the same bytes under the same
+    // signature verify the same way each time, so a signature verified here once is not again.
+    let verified = verified_key(&op.author, &op.signature, &bytes);
+    if verified_before(&verified) {
+        return Ok(());
+    }
     let vk = op.author.to_verifying_key()?;
     let dalek_sig = ed25519_dalek::Signature::from_bytes(&op.signature.0);
     if vk.verify(&bytes, &dalek_sig).is_ok() {
+        note_verified(verified);
         return Ok(());
     }
     if op.claims.is_empty() {
@@ -242,6 +249,56 @@ pub fn verify_op(op: &SignedOp) -> Result<(), VerifyError> {
             .map_err(|_| VerifyError::BadSignature),
         None => Err(VerifyError::BadSignature),
     }
+}
+
+/// How many signatures [`verify_op`] remembers having verified.
+const VERIFIED_KEPT: usize = 4096;
+
+/// The signatures [`verify_op`] verified lately, by [`verified_key`], with the order they were
+/// verified in, oldest first.
+type Verified = (
+    std::collections::HashSet<[u8; 32]>,
+    std::collections::VecDeque<[u8; 32]>,
+);
+
+/// The signatures [`verify_op`] verified lately.
+fn verified() -> &'static std::sync::Mutex<Verified> {
+    static VERIFIED: std::sync::OnceLock<std::sync::Mutex<Verified>> = std::sync::OnceLock::new();
+    VERIFIED.get_or_init(std::sync::Mutex::default)
+}
+
+/// What names `signature` by `author` over `bytes` among the signatures verified: a digest of
+/// all three.
+fn verified_key(author: &Ed25519PublicKey, signature: &Signature, bytes: &[u8]) -> [u8; 32] {
+    *blake3::Hasher::new()
+        .update(author.as_bytes())
+        .update(&signature.0)
+        .update(bytes)
+        .finalize()
+        .as_bytes()
+}
+
+/// Whether [`verify_op`] verified the signature `key` names lately.
+fn verified_before(key: &[u8; 32]) -> bool {
+    use tilo_lock::MutexRecover as _;
+    verified().lock_recover().0.contains(key)
+}
+
+/// Remember that the signature `key` names verified.
+fn note_verified(key: [u8; 32]) {
+    use tilo_lock::MutexRecover as _;
+    let mut verified = verified().lock_recover();
+    let (held, order) = &mut *verified;
+    if !held.insert(key) {
+        return;
+    }
+    order.push_back(key);
+    if order.len() > VERIFIED_KEPT
+        && let Some(oldest) = order.pop_front()
+    {
+        held.remove(&oldest);
+    }
+    drop(verified);
 }
 
 #[cfg(test)]
