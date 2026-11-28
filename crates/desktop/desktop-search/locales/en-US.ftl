@@ -120,6 +120,7 @@ search-open-beside = Opens a window beside
 # read poorly: its own section and its own row.
 search-kind-agents = Agents
 search-kind-conversations = Conversations
+search-kind-files = Files
 search-kind-messages = Messages
 search-kind-devices = Devices
 search-kind-accounts = Accounts

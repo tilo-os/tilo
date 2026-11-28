@@ -97,6 +97,8 @@ pub enum IndexKind {
     Device,
     /// An account the workspace connected, opened where its app shows it.
     Account,
+    /// A file or a folder of the workspace, opened in Files at its path.
+    File,
 }
 
 /// A person or an agent an entry is about: who a row shows and what it says

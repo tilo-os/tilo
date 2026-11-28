@@ -522,6 +522,7 @@ impl Snapshot {
                     IndexKind::Person => "person",
                     IndexKind::Device => "device",
                     IndexKind::Account => "account",
+                    IndexKind::File => "file",
                 })
                 .to_owned(),
             label,

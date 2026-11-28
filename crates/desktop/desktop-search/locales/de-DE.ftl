@@ -119,6 +119,7 @@ search-open-beside = Öffnet ein Fenster daneben
 # read poorly: its own section and its own row.
 search-kind-agents = Agenten
 search-kind-conversations = Unterhaltungen
+search-kind-files = Dateien
 search-kind-messages = Nachrichten
 search-kind-devices = Geräte
 search-kind-accounts = Konten

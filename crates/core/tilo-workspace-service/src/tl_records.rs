@@ -697,6 +697,21 @@ impl Workspaces {
             || crate::workspaces::system_records::keeps(app)
     }
 
+    /// The record whose reading answers for `app`'s `record`: the record itself, or the one
+    /// document a record kept in parts reads whole (a workspace's files tree is one record per
+    /// chunk, and its chunks are read as the tree).
+    #[must_use]
+    pub fn search_slot(&self, app: &str, record: &str) -> String {
+        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+        if app == fs_protocol::tree::FILES_APP
+            && fs_protocol::tree::chunk_of_record(record).is_some()
+        {
+            return fs_protocol::tree::document_id();
+        }
+        let _ = (app, record);
+        record.to_owned()
+    }
+
     /// What `app` keeps in the store document `document` of `workspace` publishes to search,
     /// read from the workspace's resource store as `person` reads it: every entry the resources
     /// that document holds now. The app and the person are read as [`Self::record_entries`]

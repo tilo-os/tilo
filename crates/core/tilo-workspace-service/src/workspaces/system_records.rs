@@ -30,6 +30,9 @@ pub struct SystemRecord {
     pub rows: Option<&'static RowSpec>,
     /// How a row of it opens.
     pub open: Option<&'static RowOpen>,
+    /// The record is a workspace's files: one tree kept in chunks, read whole from the store.
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    pub tree: bool,
 }
 
 /// The devices' rows: one per device, titled by the name the person gave it.
@@ -104,6 +107,8 @@ fn typed<R: Resource>(
         answers,
         rows,
         open,
+        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+        tree: false,
     }
 }
 
@@ -127,100 +132,139 @@ pub fn records() -> &'static [SystemRecord] {
     static RECORDS: OnceLock<Vec<SystemRecord>> = OnceLock::new();
     RECORDS.get_or_init(|| {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut records = vec![
-            reading!(
-                devices::Devices,
-                devices::DEVICES.0,
-                Some(devices::DEVICES.1),
-                true,
-                DEVICES_ROWS,
-                DEVICES_OPEN
-            ),
-            kept!(
-                device_answers::DeviceAnswers,
-                device_answers::DEVICE_ANSWERS.0,
-                Some(device_answers::DEVICE_ANSWERS.1),
-                true
-            ),
-            kept!(blocked::Blocked, blocked::BLOCKED.0, None, false),
-            reading!(
-                connected::ConnectedAccounts,
-                connected::CONNECTED.0,
-                None,
-                false,
-                ACCOUNTS_ROWS,
-                ACCOUNTS_OPEN
-            ),
-            kept!(region::Region, region::REGION.0, None, false),
-            kept!(servers::Servers, servers::SERVERS.0, None, false),
-            kept!(servers::floor::Floor, servers::SERVERS.0, None, false),
-            kept!(
-                membership::Ownership,
-                membership::OWNERSHIP.0,
-                Some(membership::OWNERSHIP.1),
-                false
-            ),
-            kept!(
-                tilo_user_identity::workspace_list::WorkspaceList,
-                tilo_user_identity::workspace_list::APP,
-                Some(tilo_user_identity::workspace_list::RESOURCE),
-                true
-            ),
-            kept!(
-                tilo_workspace_agent::WorkspaceAgents,
-                tilo_workspace_agent::OWNER,
-                None,
-                true
-            ),
-            // What a workspace's members ask it to take in, which any of them asks and whoever may
-            // write there answers.
-            kept!(
-                super::record_offers::RecordOffers,
-                super::record_offers::APP,
-                None,
-                true
-            ),
-        ];
+        let mut records = held_records();
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            records.push(kept!(
-                tilo_workspace_emoji::WorkspaceEmoji,
-                tilo_workspace_emoji::OWNER,
-                None,
-                true
-            ));
-            records.push(reading!(
-                tilo_contact_directory::ContactDirectory,
-                tilo_app_id::apps::CONTACTS,
-                None,
-                true,
-                CONTACTS_ROWS,
-                CONTACTS_OPEN
-            ));
-            records.push(kept!(
-                crate::environment::VmEnvironment,
-                crate::environment::VM_APP,
-                None,
-                false
-            ));
-            records.push(reading!(
-                accounts::person::AccountList,
-                tilo_app_id::apps::SETTINGS,
-                None,
-                false,
-                ACCOUNTS_ROWS,
-                ACCOUNTS_OPEN
-            ));
-            records.push(kept!(
-                super::vault_entries::WorkspaceVaultEntries,
-                super::vault::APP,
-                Some(tilo_app_id::passwords::VAULT_RECORD),
-                false
-            ));
-        }
+        records.extend(kept_records());
         records
     })
 }
+
+/// The person's own records and the workspace's: the kinds a typed action of theirs founds and
+/// changes, and what a workspace's owner alone keeps of it.
+fn held_records() -> Vec<SystemRecord> {
+    vec![
+        reading!(
+            devices::Devices,
+            devices::DEVICES.0,
+            Some(devices::DEVICES.1),
+            true,
+            DEVICES_ROWS,
+            DEVICES_OPEN
+        ),
+        kept!(
+            device_answers::DeviceAnswers,
+            device_answers::DEVICE_ANSWERS.0,
+            Some(device_answers::DEVICE_ANSWERS.1),
+            true
+        ),
+        kept!(blocked::Blocked, blocked::BLOCKED.0, None, false),
+        reading!(
+            connected::ConnectedAccounts,
+            connected::CONNECTED.0,
+            None,
+            false,
+            ACCOUNTS_ROWS,
+            ACCOUNTS_OPEN
+        ),
+        kept!(region::Region, region::REGION.0, None, false),
+        kept!(servers::Servers, servers::SERVERS.0, None, false),
+        kept!(servers::floor::Floor, servers::SERVERS.0, None, false),
+        kept!(
+            membership::Ownership,
+            membership::OWNERSHIP.0,
+            Some(membership::OWNERSHIP.1),
+            false
+        ),
+        kept!(
+            tilo_user_identity::workspace_list::WorkspaceList,
+            tilo_user_identity::workspace_list::APP,
+            Some(tilo_user_identity::workspace_list::RESOURCE),
+            true
+        ),
+        kept!(
+            tilo_workspace_agent::WorkspaceAgents,
+            tilo_workspace_agent::OWNER,
+            None,
+            true
+        ),
+        // What a workspace's members ask it to take in, which any of them asks and whoever may
+        // write there answers.
+        kept!(
+            super::record_offers::RecordOffers,
+            super::record_offers::APP,
+            None,
+            true
+        ),
+    ]
+}
+
+/// The records the system keeps for apps, and the workspace's own files.
+fn kept_records() -> Vec<SystemRecord> {
+    #[cfg_attr(
+        not(feature = "files"),
+        allow(
+            unused_mut,
+            reason = "the tree is the last row, and only Files reads one"
+        )
+    )]
+    let mut records = vec![
+        kept!(
+            tilo_workspace_emoji::WorkspaceEmoji,
+            tilo_workspace_emoji::OWNER,
+            None,
+            true
+        ),
+        reading!(
+            tilo_contact_directory::ContactDirectory,
+            tilo_app_id::apps::CONTACTS,
+            None,
+            true,
+            CONTACTS_ROWS,
+            CONTACTS_OPEN
+        ),
+        kept!(
+            crate::environment::VmEnvironment,
+            crate::environment::VM_APP,
+            None,
+            false
+        ),
+        reading!(
+            accounts::person::AccountList,
+            tilo_app_id::apps::SETTINGS,
+            None,
+            false,
+            ACCOUNTS_ROWS,
+            ACCOUNTS_OPEN
+        ),
+        kept!(
+            super::vault_entries::WorkspaceVaultEntries,
+            super::vault::APP,
+            Some(tilo_app_id::passwords::VAULT_RECORD),
+            false
+        ),
+    ];
+    #[cfg(feature = "files")]
+    records.push(SystemRecord {
+        app: fs_protocol::tree::FILES_APP,
+        kind: ResourceKind::of::<fs_protocol::tree::FilesTree>,
+        surface: fs_protocol::tree::declared,
+        fixed: None,
+        answers: false,
+        rows: None,
+        open: Some(&FILES_OPEN),
+        tree: true,
+    });
+    records
+}
+
+/// A file of the workspace opens in Files at its path.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+static FILES_OPEN: RowOpen = RowOpen {
+    app: fs_protocol::tree::FILES_APP,
+    resource: Some("tl:so.tilo.file-explorer"),
+    action: "show",
+    arguments: &[],
+};
 
 /// The declaration of `app`'s `kind`, when the system keeps one.
 #[must_use]
@@ -277,6 +321,10 @@ pub(crate) fn entries(
     let Some(declared) = of(app, kind) else {
         return Ok(None);
     };
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    if declared.tree {
+        return tree_entries(store, declared).map(Some);
+    }
     let Some(spec) = declared.rows else {
         return Ok(Some(Vec::new()));
     };
@@ -297,4 +345,72 @@ pub(crate) fn entries(
             .filter_map(tilo_resource::search_index::IndexEntry::bounded)
             .collect(),
     ))
+}
+
+/// The workspace's files, read as one tree from its index record and every chunk the store holds:
+/// one row per file and folder the workspace still has, titled by its name, found by its path, and
+/// opened in Files at that path.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+fn tree_entries(
+    store: &mut tilo_resource_store::Store,
+    declared: &SystemRecord,
+) -> Result<Vec<tilo_resource::search_index::IndexEntry>, String> {
+    use fs_protocol::tree::{TreeChunks, file_resource, folder_resource, live_files};
+    use tilo_resource::search_index::{IndexAction, index_entry};
+    use tilo_resource::{SearchEntry, SearchWeight};
+    let kind = (declared.kind)().kind();
+    let held: Vec<String> = store.ids_of(kind).map(str::to_owned).collect();
+    let mut chunks = TreeChunks::default();
+    for id in held {
+        let doc = store
+            .content_document(kind, &id)
+            .map_err(|error| error.to_string())?;
+        let Some(doc) = doc else {
+            continue;
+        };
+        chunks
+            .read_resource(&id, &doc.save())
+            .map_err(|error| error.to_string())?;
+    }
+    let tree = chunks.tree();
+    let mut found = Vec::new();
+    for live in live_files(&tree) {
+        if live.name.trim().is_empty() {
+            continue;
+        }
+        let resource = match live.node.kind {
+            fs_protocol::files::FileNodeKind::Directory => folder_resource(&live.path),
+            fs_protocol::files::FileNodeKind::File => file_resource(&live.path),
+        };
+        let entry = SearchEntry {
+            anchor: Some(resource),
+            title: live.name.clone(),
+            subtitle: Some(live.path.clone()),
+            fields: vec![(live.path.clone(), SearchWeight::Subtitle)],
+            kind: Some(IndexKind::File),
+            ..SearchEntry::default()
+        };
+        let Some(mut indexed) = index_entry(&entry, "", &|_| true) else {
+            continue;
+        };
+        if let Some(open) = declared.open {
+            indexed.action = Some(IndexAction {
+                app: Some(open.app.to_owned()),
+                resource: open.resource.map_or_else(
+                    || format!("tl:{}:{}", open.app, indexed.resource),
+                    str::to_owned,
+                ),
+                action: open.action.to_owned(),
+                arguments: std::collections::BTreeMap::from([(
+                    "path".to_owned(),
+                    serde_json::Value::String(live.path.clone()),
+                )]),
+            });
+        }
+        found.push(indexed);
+    }
+    Ok(tilo_resource::search_index::merged_by_key(found)
+        .into_iter()
+        .filter_map(tilo_resource::search_index::IndexEntry::bounded)
+        .collect())
 }

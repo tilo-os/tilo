@@ -130,6 +130,12 @@ impl StoreReader for InstalledPackages {
         super::package_runs::runs_in_process(app) || self.copies.reads_record_here(app)
     }
 
+    /// A workspace's files tree is one record per chunk, read as one tree: every chunk's write
+    /// fills the tree's own slot.
+    fn slot(&self, app: &str, record: &str) -> String {
+        self.copies.search_slot(app, record)
+    }
+
     fn entries(
         &self,
         workspace: &str,

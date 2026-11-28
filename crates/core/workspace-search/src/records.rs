@@ -80,6 +80,13 @@ pub trait StoreReader: Send + Sync + 'static {
     /// # Errors
     /// The app's package does not load, or the store does not read now.
     fn entries(&self, workspace: &str, app: &str, record: &str) -> Result<Vec<IndexEntry>, String>;
+
+    /// The record whose reading answers for `app`'s `record`: the record itself, or the one
+    /// document a record kept in parts reads whole (a workspace's files tree is one record per
+    /// chunk, and its chunks are read as the tree).
+    fn slot(&self, _app: &str, record: &str) -> String {
+        record.to_owned()
+    }
 }
 
 /// Why an app's reader did not say what a record of its holds.
@@ -168,6 +175,7 @@ impl RecordIndex {
                     self.swept.lock_recover().insert(workspace.clone());
                     let mut queued = self.queued.lock_recover();
                     for (app, record) in records {
+                        let record = self.stores.slot(&app, &record);
                         queued.insert((workspace.clone(), app, record));
                     }
                 }
@@ -184,6 +192,7 @@ impl RecordIndex {
     /// changed, and what of the workspace had no keys here again with it. A tilolang app's
     /// write names the store document it landed in, which is read from the store.
     pub fn changed(&self, workspace: &str, app: &str, record: &str) {
+        let record = self.stores.slot(app, record);
         let mut queued = self.queued.lock_recover();
         let mut sealed = self.sealed.lock_recover();
         let unsealed: Vec<Record> = sealed
@@ -195,7 +204,7 @@ impl RecordIndex {
             sealed.remove(&record);
             queued.insert(record);
         }
-        queued.insert((workspace.to_owned(), app.to_owned(), record.to_owned()));
+        queued.insert((workspace.to_owned(), app.to_owned(), record));
         drop((queued, sealed));
         let _ = self.wake.send(());
     }

@@ -364,9 +364,6 @@ pub(crate) fn declare_kinds(surfaces: &collab_types::app_surface::Surfaces) -> R
             tilo_desktop_model::record::window_view(),
         );
     }
-    // A workspace's files are records of the store: its tree's own record and its chunks.
-    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-    surfaces.declare_system(fs_protocol::tree::FILES_APP, fs_protocol::tree::declared());
     // The workspace's own record of its agents: its kinds and verbs, kept as an installed
     // package's surface is, so this device decides the changes that name them. The agent kind
     // itself is the system's, declared from its type above, and is left out of this file's kinds.

@@ -395,6 +395,7 @@ fn kind(about: Option<IndexKind>) -> ResourceKind {
         Some(IndexKind::Person) => ResourceKind::Custom(crate::i18n::t("search-kind-people")),
         Some(IndexKind::Device) => ResourceKind::Custom(crate::i18n::t("search-kind-devices")),
         Some(IndexKind::Account) => ResourceKind::Custom(crate::i18n::t("search-kind-accounts")),
+        Some(IndexKind::File) => ResourceKind::Custom(crate::i18n::t("search-kind-files")),
         None => ResourceKind::Record,
     }
 }
@@ -425,7 +426,7 @@ fn shown(found: &Found) -> (Option<ui::search::RowFace>, Vec<ui::search::RowFace
             None,
             people.map(|(name, person)| face(name, person)).collect(),
         ),
-        Some(IndexKind::Device | IndexKind::Account) | None => (None, Vec::new()),
+        Some(IndexKind::Device | IndexKind::Account | IndexKind::File) | None => (None, Vec::new()),
     }
 }
 
@@ -502,7 +503,9 @@ fn recipient(person: &str, found: &Found) -> Option<ui::floating_surface::Recipi
                 },
             )
         }
-        IndexKind::Message | IndexKind::Device | IndexKind::Account => return None,
+        IndexKind::Message | IndexKind::Device | IndexKind::Account | IndexKind::File => {
+            return None;
+        }
     };
     Some(recipient)
 }

@@ -3666,6 +3666,79 @@ mod tests {
             Some(IndexKind::Account)
         );
     }
+    /// A workspace's file is found by its name and opens in Files at its path: the tree's own
+    /// record lists its chunks, a file lives in a chunk, and the system reads them as one tree.
+    #[cfg(feature = "files")]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_workspace_file_is_found_by_name_and_opens_in_files_at_its_path() {
+        use tilo_automerge::ApplyIncoming as _;
+        use tilo_resource::search_index::IndexKind;
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let record = fs_protocol::tree::document_id();
+        let chunk = fs_protocol::tree::chunk_document_id(fs_protocol::files::FIRST_TREE_CHUNK);
+        let person = hex::encode(workspaces.member_identity().unwrap().cert.user_public_key);
+        let acting = tilo_actions::MemberId::person(person);
+        let hash = "0".repeat(64);
+        let mut index = automerge::AutoCommit::new();
+        index
+            .apply_incoming([fs_protocol::tree::founding(&workspace, &record).unwrap()])
+            .unwrap();
+        let mut nodes = automerge::AutoCommit::new();
+        nodes
+            .apply_incoming([fs_protocol::tree::founding(&workspace, &chunk).unwrap()])
+            .unwrap();
+        let mut tree = fs_protocol::tree::Tree::default();
+        let (made, _) = fs_protocol::tree::placement(
+            fs_protocol::files::FIRST_TREE_CHUNK,
+            &mut tree,
+            fs_protocol::tree::ROOT_ID,
+            "plan.md",
+            fs_protocol::tree::Placing::File {
+                hash: &hash,
+                size: 12,
+            },
+            (0, "ada"),
+        )
+        .unwrap();
+        made.write(&mut nodes).unwrap();
+        // Each change is this device's person's whole edit, as the mount's writes are.
+        for (doc, id) in [(&mut index, &record), (&mut nodes, &chunk)] {
+            doc.commit_with(
+                automerge::transaction::CommitOptions::default().with_message(
+                    tilo_actions::ActionContext::whole_edit_by(
+                        &tilo_actions::Acting::member(acting.clone()),
+                        doc,
+                    ),
+                ),
+            );
+            workspaces
+                .own_record_write(
+                    &workspace,
+                    (
+                        fs_protocol::tree::FILES_APP,
+                        Some(fs_protocol::tree::TREE_KIND),
+                        id,
+                    ),
+                    &doc.save(),
+                )
+                .await
+                .expect("the workspace keeps its tree");
+        }
+        let (_records, search) = indexed(workspaces);
+        let caller = caller_of(workspaces, &workspace);
+        let plan = only(found(&search, &caller, "plan").await);
+        assert_eq!(
+            (plan.label.as_str(), plan.about),
+            ("plan.md", Some(IndexKind::File))
+        );
+        assert_eq!(plan.open.as_deref(), Some("show"));
+        assert_eq!(
+            plan.arguments.get("path").and_then(|path| path.as_str()),
+            Some("plan.md")
+        );
+    }
 }
 
 /// This device's turn to write the record `record` of `kind` in `workspace`, as `device`: one
