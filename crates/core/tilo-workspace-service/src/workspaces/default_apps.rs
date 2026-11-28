@@ -19,7 +19,7 @@
 use app_cli::config::RegistriesFile;
 use tilo_app_package::version::ReleaseChannel;
 use tilo_peer_state::PackageRegistry;
-use tilo_peer_state::workspace_membership::{AppPayload, AppRelease};
+use tilo_peer_state::workspace_membership::AppRelease;
 
 /// One accepted registry entry, the registry it came from and that registry's channel.
 type Offered = (app_cli::VerifiedEntry, String, ReleaseChannel);
@@ -206,11 +206,7 @@ fn cached(catalog: &package_store::Catalog, app: &str) -> Option<AppRelease> {
         surface,
         package: package.package_id_hex.to_ascii_lowercase(),
         publisher: package.publisher_key_hex.to_ascii_lowercase(),
-        file: None,
-        dev: false,
-        pinned: false,
-        payload: AppPayload::Tapp,
-        pending: None,
+        ..AppRelease::default()
     })
 }
 
@@ -229,11 +225,7 @@ fn release_of(app: &str, offered: &[Offered]) -> Option<AppRelease> {
             surface: running.tapp_surface_hex.to_ascii_lowercase(),
             package: running.tapp_root_hash_hex.to_ascii_lowercase(),
             publisher: running.publisher_pubkey_hex.to_ascii_lowercase(),
-            file: None,
-            dev: false,
-            pinned: false,
-            payload: AppPayload::Tapp,
-            pending: None,
+            ..AppRelease::default()
         };
         if let Err(error) = release.validate() {
             tracing::warn!(app, %error, "the registry's release cannot be a default app");
@@ -281,11 +273,7 @@ mod tests {
                 surface,
                 package: root,
                 publisher,
-                file: None,
-                dev: false,
-                pinned: false,
-                payload: AppPayload::Tapp,
-                pending: None,
+                ..AppRelease::default()
             }]
         );
     }
@@ -339,11 +327,7 @@ mod tests {
                     surface: "c".repeat(64),
                     package: package.clone(),
                     publisher: "b".repeat(64),
-                    file: None,
-                    dev: false,
-                    pinned: false,
-                    payload: AppPayload::Tapp,
-                    pending: None,
+                    ..AppRelease::default()
                 })
             }
         };
@@ -379,11 +363,7 @@ mod tests {
             surface: "c".repeat(64),
             package: "a".repeat(64),
             publisher: "b".repeat(64),
-            file: None,
-            dev: false,
-            pinned: false,
-            payload: AppPayload::Tapp,
-            pending: None,
+            ..AppRelease::default()
         };
         let cache = |app: &str| (app == "so.tilo.files").then(|| cached_release.clone());
         assert_eq!(

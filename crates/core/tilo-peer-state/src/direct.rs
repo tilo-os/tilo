@@ -6154,11 +6154,8 @@ mod tests {
             surface: hex::encode([3; 32]),
             package: "00".repeat(32),
             publisher: "00".repeat(32),
-            file: None,
-            dev: false,
-            pinned: false,
             payload: crate::workspace_membership::AppPayload::Tapp,
-            pending: None,
+            ..crate::workspace_membership::AppRelease::default()
         };
         let apps = crate::WorkspaceApps::default()
             .installing(

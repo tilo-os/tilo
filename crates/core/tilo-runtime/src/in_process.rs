@@ -69,6 +69,38 @@ pub struct App {
     pub pending: String,
 }
 
+/// The rows `device.apps` lists for `apps`, each by its id and, where it runs no version of it
+/// yet, the reason: its name as its package gives it, its glyph, and its category where one is
+/// known. The one reading of a device's apps, which the phone and the desktop both show.
+#[must_use]
+pub fn app_rows(apps: impl IntoIterator<Item = (String, Option<String>)>) -> Vec<App> {
+    let catalog = app_catalogue::apps::read_from_env().unwrap_or_default();
+    let mut rows: Vec<App> = apps
+        .into_iter()
+        .map(|(app, pending)| {
+            let found = catalog.iter().find(|known| known.app_id == app.as_str());
+            App {
+                // The app's own id, as the session's apps root names each: what
+                // `session.open_app` is given reaches the app the person pressed.
+                name: found.map_or_else(
+                    || package_store::display_name_for_package_id(&app),
+                    |known| known.display_name.clone(),
+                ),
+                icon: ui::icons::app_glyph(&app, found.and_then(|known| known.category.as_deref()))
+                    .name()
+                    .to_owned(),
+                category: found
+                    .and_then(|known| known.category.clone())
+                    .unwrap_or_default(),
+                key: app,
+                pending: pending.unwrap_or_default(),
+            }
+        })
+        .collect();
+    rows.sort_by(|left, right| left.key.cmp(&right.key));
+    rows
+}
+
 /// What a window of an app whose instance runs in this process reads and writes its records over
 /// once a person's identity has the device ([`Device::window_connection`]): the connections the
 /// daemon makes for a window it opens, which its collaboration service attests as that window, so
@@ -217,32 +249,9 @@ impl Device {
             .runtime
             .block_on(services.workspaces().app_versions(workspace))
             .context("the apps the workspace runs")?;
-        let catalog = app_catalogue::apps::read_from_env().unwrap_or_default();
-        let mut apps: Vec<App> = installed
-            .into_iter()
-            .map(|installed| {
-                let id = installed.release.app;
-                let found = catalog.iter().find(|app| app.app_id == id.as_str());
-                App {
-                    // The app's own id, as the session's apps root names each: what
-                    // `session.open_app` is given reaches the app the person pressed.
-                    key: id.clone(),
-                    name: found.map_or_else(
-                        || package_store::display_name_for_package_id(&id),
-                        |app| app.display_name.clone(),
-                    ),
-                    icon: ui::icons::app_glyph(&id, found.and_then(|app| app.category.as_deref()))
-                        .name()
-                        .to_owned(),
-                    category: found
-                        .and_then(|app| app.category.clone())
-                        .unwrap_or_default(),
-                    pending: installed.release.pending.unwrap_or_default(),
-                }
-            })
-            .collect();
-        apps.sort_by(|left, right| left.key.cmp(&right.key));
-        Ok(apps)
+        Ok(app_rows(installed.into_iter().map(|installed| {
+            (installed.release.app, installed.release.pending)
+        })))
     }
 
     /// The connections a window of `app` in `workspace` running in this process takes, once a

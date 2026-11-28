@@ -285,9 +285,8 @@ impl Workspaces {
             publisher,
             file,
             dev: args.flag("dev")?,
-            pinned: false,
             payload,
-            pending: None,
+            ..AppRelease::default()
         })
     }
 
@@ -550,7 +549,7 @@ mod tests {
             payload: AppPayload::Flatpak {
                 reference: "app/org.example.App/x86_64/stable".into(),
             },
-            pending: None,
+            ..AppRelease::default()
         }
     }
 
@@ -579,11 +578,7 @@ mod tests {
                 surface: hex::encode([6; 32]),
                 package: "11".repeat(32),
                 publisher: "22".repeat(32),
-                file: None,
-                dev: false,
-                pinned: false,
-                payload: AppPayload::Tapp,
-                pending: None,
+                ..AppRelease::default()
             },
             installed_by: hex::encode(cert.user_public_key),
             installed_at_ns: 1,

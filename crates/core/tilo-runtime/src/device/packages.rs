@@ -1704,11 +1704,8 @@ impl PackageCache {
                     .map_err(|error| format!("the runtime {runtime}'s surface: {error:#}"))?,
                 package: offer.tapp_root_hash_hex.clone(),
                 publisher: offer.publisher_pubkey_hex.clone(),
-                file: None,
-                dev: false,
-                pinned: false,
                 payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
-                pending: None,
+                ..tilo_peer_state::workspace_membership::AppRelease::default()
             };
             let payload_from = registries
                 .enabled()

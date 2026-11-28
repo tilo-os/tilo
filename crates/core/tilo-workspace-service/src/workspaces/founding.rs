@@ -202,11 +202,8 @@ mod tests {
             surface: hex::encode(blake3::hash(app.as_bytes()).as_bytes()),
             package: hex::encode(blake3::hash(format!("{app}:package").as_bytes()).as_bytes()),
             publisher: hex::encode(blake3::hash(b"publisher").as_bytes()),
-            file: None,
-            dev: false,
-            pinned: false,
             payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
-            pending: None,
+            ..AppRelease::default()
         }
     }
 

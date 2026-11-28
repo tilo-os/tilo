@@ -499,6 +499,9 @@ mod workspace_delete;
 mod workspace_nodes;
 pub mod workspace_people;
 pub mod workspace_settings;
+// The apps the workspaces this device holds run, read beside its own packages for `session:apps`.
+#[cfg(target_os = "linux")]
+mod workspace_apps;
 #[cfg(target_os = "linux")]
 mod workspaces;
 // A session a display manager starts where Tilo's service runs as the person: the service starts

@@ -74,15 +74,19 @@ pub enum Part {
     /// Where the devices keeping it are reached, as each signed it: a list of
     /// [`crate::join::TransportHint`].
     Keeping,
+    /// The apps the workspace runs, each its id and, where it names one it runs no version of
+    /// yet, the reason: a list of pairs.
+    Apps,
 }
 
 impl Part {
     /// Every part, as the daemon publishes them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Revocations,
         Self::Readable,
         Self::CallGate,
         Self::Keeping,
+        Self::Apps,
     ];
 
     const fn name(self) -> &'static str {
@@ -91,6 +95,7 @@ impl Part {
             Self::Readable => "readable",
             Self::CallGate => "call-gate",
             Self::Keeping => "keeping",
+            Self::Apps => "apps",
         }
     }
 }

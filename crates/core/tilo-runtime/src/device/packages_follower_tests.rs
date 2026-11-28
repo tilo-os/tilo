@@ -14,7 +14,7 @@ use registry_types::{
     sign_snapshot,
 };
 use tilo_app_package::pack::SigningIdentity;
-use tilo_peer_state::workspace_membership::{AppPayload, AppRelease};
+use tilo_peer_state::workspace_membership::AppRelease;
 use tilo_test_env::SpawnUnderEnvLock as _;
 
 use super::{FOLLOWED_FILE, PackageCache, TrustLists};
@@ -298,11 +298,7 @@ fn release_of(app: &str, version: &str, tapp: &[u8]) -> AppRelease {
                 .verifying_key()
                 .to_bytes(),
         ),
-        file: None,
-        dev: false,
-        pinned: false,
-        payload: AppPayload::Tapp,
-        pending: None,
+        ..AppRelease::default()
     }
 }
 

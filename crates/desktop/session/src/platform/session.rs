@@ -1601,6 +1601,11 @@ impl Session {
         // undoes it through the record's own history, as it does an app's.
         activity.attach_services(Rc::clone(&services));
         let _ = origin_services.set(Rc::clone(&services));
+        // The apps each workspace this device holds runs, read beside this computer's packages:
+        // a default app no source offered yet stands in `device.apps` with the reason it waits.
+        if let Some(view) = &view {
+            crate::workspace_apps::lend(Arc::clone(view));
+        }
         // The session's own controls, served beside its services: an app
         // reads what they are now and invokes what changes them the way it
         // does every other resource of this device's.

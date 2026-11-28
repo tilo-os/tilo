@@ -251,5 +251,13 @@ pub fn part(
             peer.governance().call_gate(now).unwrap_or_default(),
         )),
         Part::Keeping => serde_json::to_vec(&peer.governance().keeping_devices()),
+        Part::Apps => serde_json::to_vec(
+            &peer
+                .governance()
+                .app_versions()
+                .into_iter()
+                .map(|installed| (installed.release.app, installed.release.pending))
+                .collect::<Vec<_>>(),
+        ),
     }
 }

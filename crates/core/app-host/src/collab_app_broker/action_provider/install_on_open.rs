@@ -278,7 +278,7 @@ mod tests {
         workspace_provider,
     };
     use tilo_actions::{ActionDescriptor, InvocationUpdate};
-    use tilo_peer_state::workspace_membership::{AppPayload, AppRelease};
+    use tilo_peer_state::workspace_membership::AppRelease;
     use tilo_workspace_service::workspaces::providers::{Providers, Reach};
 
     const APP: &str = "so.tilo.lang.gallery";
@@ -429,11 +429,7 @@ mod tests {
             surface: String::new(),
             package: "a".repeat(64),
             publisher: "b".repeat(64),
-            file: None,
-            dev: false,
-            pinned: false,
-            payload: AppPayload::Tapp,
-            pending: None,
+            ..AppRelease::default()
         });
         let governance = Arc::new(Governance {
             workspace: workspace_id.clone(),

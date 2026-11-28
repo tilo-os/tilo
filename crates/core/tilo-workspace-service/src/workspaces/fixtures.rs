@@ -698,11 +698,9 @@ pub async fn install_app(
         surface,
         package: "00".repeat(32),
         publisher: "00".repeat(32),
-        file: None,
         dev: true,
-        pinned: false,
         payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
-        pending: None,
+        ..tilo_peer_state::workspace_membership::AppRelease::default()
     };
     let installed = tilo_peer_state::InstalledApp {
         release,

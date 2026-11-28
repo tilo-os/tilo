@@ -821,11 +821,7 @@ mod tests {
                 surface: hex64("a"),
                 package: hex64("b"),
                 publisher: hex64("c"),
-                file: None,
-                dev: false,
-                pinned: false,
-                payload: AppPayload::Tapp,
-                pending: None,
+                ..AppRelease::default()
             });
             assert_eq!(install.validate().is_ok(), expected, "install {app:?}");
             let uninstall = WorkspaceMembershipCommand::UninstallApp {
@@ -844,10 +840,7 @@ mod tests {
             package: "b".repeat(64),
             publisher: "c".repeat(64),
             file: Some("d".repeat(64)),
-            dev: false,
-            pinned: false,
-            payload: AppPayload::Tapp,
-            pending: None,
+            ..AppRelease::default()
         });
         assert_eq!(pack.validate(), Ok(()));
         let no_package = WorkspaceMembershipCommand::InstallApp(AppRelease {
@@ -856,11 +849,7 @@ mod tests {
             surface: String::new(),
             package: String::new(),
             publisher: "c".repeat(64),
-            file: None,
-            dev: false,
-            pinned: false,
-            payload: AppPayload::Tapp,
-            pending: None,
+            ..AppRelease::default()
         });
         assert!(
             no_package.validate().is_err(),
@@ -877,11 +866,8 @@ mod tests {
                 surface: String::new(),
                 package: String::new(),
                 publisher: String::new(),
-                file: None,
-                dev: false,
-                pinned: false,
-                payload: AppPayload::Tapp,
                 pending: pending.map(str::to_owned),
+                ..AppRelease::default()
             })
         };
         let reason = Some("No app source offered it yet");
@@ -917,13 +903,10 @@ mod tests {
             surface: String::new(),
             package: String::new(),
             publisher: String::new(),
-            file: None,
-            dev: false,
-            pinned: false,
             payload: AppPayload::Flatpak {
                 reference: reference.into(),
             },
-            pending: None,
+            ..AppRelease::default()
         });
         assert_eq!(flatpak.validate(), Ok(()));
         let with_package = WorkspaceMembershipCommand::InstallApp(AppRelease {
@@ -932,13 +915,10 @@ mod tests {
             surface: String::new(),
             package: "b".repeat(64),
             publisher: String::new(),
-            file: None,
-            dev: false,
-            pinned: false,
             payload: AppPayload::Flatpak {
                 reference: reference.into(),
             },
-            pending: None,
+            ..AppRelease::default()
         });
         assert!(
             with_package.validate().is_err(),

@@ -869,17 +869,14 @@ tilo_test_env::scenario! {
         let (mut peer, key, guest) = workspace_with(Role::Editor);
         let owner_key = SigningKey::from_bytes(&[2; 32]);
         let owner = member_cert(&SigningKey::from_bytes(&[1; 32]), &owner_key, "owner");
-        let release = AppRelease {
-            app: APP.into(),
+        let release = AppRelease {                        app: APP.into(),
             version: "2.0.0-dev.1".into(),
             surface: hex::encode(NEWER),
             package: hex::encode([9; 32]),
             publisher: hex::encode([10; 32]),
-            file: None,
             dev: true,
-            pinned: false,
             payload: crate::workspace_membership::AppPayload::Tapp,
-            pending: None,
+            ..crate::workspace_membership::AppRelease::default()
         };
         let refused = peer
             .clone()
@@ -1327,11 +1324,9 @@ fn release_of(surface: [u8; 32], version: &str) -> crate::workspace_membership::
         surface: hex::encode(surface),
         package: hex::encode([9; 32]),
         publisher: hex::encode([10; 32]),
-        file: None,
         dev: true,
-        pinned: false,
         payload: crate::workspace_membership::AppPayload::Tapp,
-        pending: None,
+        ..crate::workspace_membership::AppRelease::default()
     }
 }
 

@@ -246,6 +246,12 @@ impl WorkspaceView {
         self.part(workspace, Part::Keeping).unwrap_or_default()
     }
 
+    /// The apps `workspace` runs, each its id and, where it runs no version yet, the reason.
+    #[must_use]
+    pub fn apps(&self, workspace: WorkspaceId) -> Vec<(String, Option<String>)> {
+        self.part(workspace, Part::Apps).unwrap_or_default()
+    }
+
     /// The person's workspaces, as the daemon lists them.
     #[must_use]
     pub fn listed(&self) -> Vec<Listed> {

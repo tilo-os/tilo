@@ -362,25 +362,44 @@ pub(crate) struct SessionControls {
     apps: u64,
 }
 
-/// The applications installed on this device, as `session:apps` publishes them.
+/// The applications this device lists as `session:apps`: the apps its workspaces run and the
+/// packages installed here.
 fn installed_apps() -> Apps {
-    let installed = crate::app_icons::app_lists_snapshot()
-        .map(|(_, lists)| {
-            lists
-                .applications
-                .iter()
-                .map(|app| App {
-                    key: app.id.clone(),
-                    name: app.title.clone(),
-                    icon: tilo_ui_base::icons::app_glyph(&app.id, app.category.as_deref())
-                        .name()
-                        .to_owned(),
-                    category: app.category.clone().unwrap_or_default(),
-                    pending: String::new(),
-                })
-                .collect()
+    #[cfg(target_os = "linux")]
+    let workspace_apps: Vec<tilo_runtime::in_process::App> = crate::workspace_apps::current();
+    #[cfg(not(target_os = "linux"))]
+    let workspace_apps: Vec<tilo_runtime::in_process::App> = Vec::new();
+    listed_apps(workspace_apps)
+}
+
+/// [`installed_apps`] for the apps `workspace_apps` names the workspaces run, each first and an
+/// app named by both once.
+fn listed_apps(workspace_apps: Vec<tilo_runtime::in_process::App>) -> Apps {
+    let mut installed: Vec<App> = workspace_apps
+        .into_iter()
+        .map(|row| App {
+            key: row.key,
+            name: row.name,
+            icon: row.icon,
+            category: row.category,
+            pending: row.pending,
         })
-        .unwrap_or_default();
+        .collect();
+    if let Some((_, lists)) = crate::app_icons::app_lists_snapshot() {
+        for app in lists.applications.iter().map(|app| App {
+            key: app.id.clone(),
+            name: app.title.clone(),
+            icon: tilo_ui_base::icons::app_glyph(&app.id, app.category.as_deref())
+                .name()
+                .to_owned(),
+            category: app.category.clone().unwrap_or_default(),
+            pending: String::new(),
+        }) {
+            if !installed.iter().any(|row| row.key == app.key) {
+                installed.push(app);
+            }
+        }
+    }
     Apps {
         installed,
         ..Apps::default()
@@ -651,6 +670,23 @@ mod tests {
             assert_eq!(controls.read("session:nothing"), None);
             assert!(controls.poll(), "a reader is told what it was not told");
             assert!(!controls.poll(), "an unchanged reading is no revision");
+        }
+
+        phase the_workspaces_apps_are_listed_with_their_reason;
+        {
+            let reason = "No app source offers it yet.";
+            let app = tilo_runtime::in_process::App {
+                key: "so.tilo.notes".into(),
+                name: "Notes".into(),
+                icon: "file-text".into(),
+                category: String::new(),
+                pending: reason.into(),
+            };
+            let listed = listed_apps(vec![app]);
+            assert!(
+                listed.installed.iter().any(|app| app.pending == reason),
+                "the waiting app stands with its reason: {listed:?}"
+            );
         }
     }
 }

@@ -120,7 +120,6 @@ impl WorkspaceMembershipCommand {
                         args.optional_text("file")?.map(str::to_owned)
                     },
                     dev: args.flag_or("dev", false)?,
-                    pinned: false,
                     payload: match flatpak {
                         Some(reference) => AppPayload::Flatpak {
                             reference: reference.to_owned(),
@@ -128,6 +127,7 @@ impl WorkspaceMembershipCommand {
                         None => AppPayload::Tapp,
                     },
                     pending,
+                    ..AppRelease::default()
                 })
             }
             UNINSTALL_APP => Self::UninstallApp {

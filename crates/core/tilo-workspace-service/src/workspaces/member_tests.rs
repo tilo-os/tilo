@@ -2236,11 +2236,9 @@ async fn every_copy_admits_by_the_apps_its_own_store_holds() {
             surface: hex::encode([5; 32]),
             package: "00".repeat(32),
             publisher: "00".repeat(32),
-            file: None,
             dev: true,
-            pinned: false,
             payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
-            pending: None,
+            ..tilo_peer_state::workspace_membership::AppRelease::default()
         },
         installed_by: hex::encode(host.signing_device().cert.user_public_key),
         installed_at_ns: 1,
