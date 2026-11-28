@@ -164,16 +164,19 @@ impl IndexedContent {
             .collect()
     }
 
-    /// The row for one result: what it is, who it shows, and the action that opens it.
+    /// The row for one result: what it is, who it shows, and the action that opens it. The app
+    /// that runs the action is the result's own, or the one that shows a system record
+    /// ([`Found::opener`]).
     fn row(&self, found: &Found) -> Option<Hit> {
         let app = found.app.as_deref()?;
+        let opener = found.opener.as_deref().unwrap_or(app);
         let workspace = found
             .workspace
             .clone()
             .or_else(|| self.caller.workspace().map(str::to_owned))?;
         let subtitle = found.subtitle.clone().or_else(|| match found.about {
             Some(_) => Self::under_name(found),
-            None => Some((self.app_name)(app)),
+            None => Some((self.app_name)(opener)),
         });
         let (avatar, faces) = shown(found);
         // What the entry is, when its app says something the generic record row would read
@@ -222,7 +225,7 @@ impl IndexedContent {
                 found,
                 InvokeTarget {
                     arguments: found.arguments.clone(),
-                    ..InvokeTarget::action(app, &workspace, &found.resource, action)
+                    ..InvokeTarget::action(opener, &workspace, &found.resource, action)
                 },
             ))),
         })
@@ -390,6 +393,8 @@ fn kind(about: Option<IndexKind>) -> ResourceKind {
         }
         Some(IndexKind::Message) => ResourceKind::Custom(crate::i18n::t("search-kind-messages")),
         Some(IndexKind::Person) => ResourceKind::Custom(crate::i18n::t("search-kind-people")),
+        Some(IndexKind::Device) => ResourceKind::Custom(crate::i18n::t("search-kind-devices")),
+        Some(IndexKind::Account) => ResourceKind::Custom(crate::i18n::t("search-kind-accounts")),
         None => ResourceKind::Record,
     }
 }
@@ -420,7 +425,7 @@ fn shown(found: &Found) -> (Option<ui::search::RowFace>, Vec<ui::search::RowFace
             None,
             people.map(|(name, person)| face(name, person)).collect(),
         ),
-        None => (None, Vec::new()),
+        Some(IndexKind::Device | IndexKind::Account) | None => (None, Vec::new()),
     }
 }
 
@@ -497,7 +502,7 @@ fn recipient(person: &str, found: &Found) -> Option<ui::floating_surface::Recipi
                 },
             )
         }
-        IndexKind::Message => return None,
+        IndexKind::Message | IndexKind::Device | IndexKind::Account => return None,
     };
     Some(recipient)
 }
@@ -722,6 +727,7 @@ mod tests {
             task.action = Some(IndexAction {
                 resource: "tl:tasks:doc".into(),
                 action: OPEN_ACTION.into(),
+                ..IndexAction::default()
             });
             publish(&index, "tasks", None, vec![task]);
             let content = over(&index, str::to_owned, "");

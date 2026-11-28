@@ -31,11 +31,7 @@ use tilo_server_protocol::WorkspaceId;
 
 use crate::workspaces::WeakWorkspaces;
 use crate::workspaces::Workspaces;
-use crate::workspaces::person_workspace::{
-    self,
-    device_answers::{DEVICE_ANSWERS, DeviceAnswers},
-    devices::{DEVICES, Devices},
-};
+use crate::workspaces::person_workspace;
 use crate::workspaces::providers::{RECORD_MOVES, Reach};
 
 /// Apply the typed actions of the resources [`Declared`] names on this device from now on, for
@@ -153,49 +149,24 @@ struct Declared {
 }
 
 impl Declared {
+    /// The records the system keeps whose typed actions this device answers, from the one
+    /// declaration of them ([`crate::workspaces::system_records`]).
     fn all() -> Vec<Self> {
-        let workspace = |kind: tilo_resource::ResourceKind, app: &'static str| Self {
-            app,
-            id: collab_types::workspace_document_id(kind.kind()),
-            kind,
-        };
-        vec![
-            workspace(
-                tilo_resource::ResourceKind::of::<tilo_workspace_agent::WorkspaceAgents>()
-                    .hosted_by(tilo_workspace_agent::OWNER, "Workspace"),
-                tilo_workspace_agent::OWNER,
-            ),
-            workspace(
-                tilo_resource::ResourceKind::of::<tilo_workspace_emoji::WorkspaceEmoji>()
-                    .hosted_by(tilo_workspace_emoji::OWNER, "Chat"),
-                tilo_workspace_emoji::OWNER,
-            ),
-            workspace(
-                tilo_resource::ResourceKind::of::<tilo_contact_directory::ContactDirectory>()
-                    .hosted_by(tilo_app_id::apps::CONTACTS, "Contacts"),
-                tilo_app_id::apps::CONTACTS,
-            ),
-            Self {
-                app: tilo_user_identity::workspace_list::APP,
-                id: tilo_user_identity::workspace_list::RESOURCE.to_owned(),
-                kind: tilo_user_identity::workspace_list::kind(),
-            },
-            // The record of the person's devices: what each of their devices says of itself (its
-            // screens, its session, how it wakes), kept by that device's shell.
-            Self {
-                app: DEVICES.0,
-                id: DEVICES.1.to_owned(),
-                kind: tilo_resource::ResourceKind::of::<Devices>().hosted_by(DEVICES.0, "Devices"),
-            },
-            // What the person answered about their devices' cameras and microphones, kept by the
-            // device that asked them.
-            Self {
-                app: DEVICE_ANSWERS.0,
-                id: DEVICE_ANSWERS.1.to_owned(),
-                kind: tilo_resource::ResourceKind::of::<DeviceAnswers>()
-                    .hosted_by(DEVICE_ANSWERS.0, "Devices"),
-            },
-        ]
+        crate::workspaces::system_records::records()
+            .iter()
+            .filter(|record| record.answers)
+            .map(|record| {
+                let kind = (record.kind)();
+                Self {
+                    app: record.app,
+                    id: record.fixed.map_or_else(
+                        || collab_types::workspace_document_id(kind.kind()),
+                        str::to_owned,
+                    ),
+                    kind: kind.hosted_by(record.app, kind.label()),
+                }
+            })
+            .collect()
     }
 
     /// The tree the record publishes when founded: its resource and the actions on it, which a

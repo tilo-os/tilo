@@ -1184,7 +1184,7 @@ mod tests {
     use tilo_actions::remote::Caller;
     use tilo_actions::{Actor, MemberId};
     use tilo_resource_store::Stamp;
-    use tilo_workspace_records::search::Within;
+    use tilo_workspace_records::search::{Found, Within};
     use tilo_workspace_search::records::{RecordIndex, RecordReader, StoreReader, Unread};
     use tilo_workspace_search::{AppContentIndex, IndexSearch, deciding};
 
@@ -2489,8 +2489,9 @@ mod tests {
         }
     }
 
-    /// The workspaces' stores as the device's search reads them: every app's records, none of
-    /// them a tilolang app's.
+    /// The workspaces' stores as the device's search reads them: every app's records, the
+    /// system's own kinds included, through the one read path the daemon uses
+    /// (`InstalledPackages`).
     struct Stores(Workspaces);
 
     impl StoreReader for Stores {
@@ -2511,17 +2512,21 @@ mod tests {
             self.0.stored_record(workspace, app, record)
         }
 
-        fn reads(&self, _: &str) -> bool {
-            false
+        /// The system's own kinds are read here, in the store; an app's own are its binary's to
+        /// read, and no test app answers as one.
+        fn reads(&self, app: &str) -> bool {
+            self.0.reads_record_here(app)
         }
 
         fn entries(
             &self,
-            _: &str,
-            _: &str,
-            _: &str,
+            workspace: &str,
+            app: &str,
+            record: &str,
         ) -> Result<Vec<tilo_resource::search_index::IndexEntry>, String> {
-            Ok(Vec::new())
+            let person = hex::encode(self.0.device_cert().user_public_key);
+            self.0
+                .record_entries_of(workspace, app, record, None, &person)
         }
     }
 
@@ -3108,6 +3113,151 @@ mod tests {
                 Ok(Reply::Written)
             ),
             "the app's write is admitted now"
+        );
+    }
+    /// A device, an account and a person of the workspace's records, as this device writes them:
+    /// what search reads with no app of theirs installed.
+    async fn system_records_held(workspaces: &Workspaces, workspace: &str) {
+        use crate::workspaces::person_workspace::{self, devices};
+        let cert = workspaces.member_identity().unwrap().cert.clone();
+        let key = hex::encode(cert.device_public_key);
+        let machine = hex::encode(postcard::to_allocvec(&cert).unwrap());
+        let kept = devices::Devices::KEEP_DEVICE.with((key.clone(), machine));
+        person_workspace::apply_on(workspaces, workspace, devices::DEVICES, kept)
+            .await
+            .expect("the person's devices record takes the write");
+        let named = devices::Devices::NAME_DEVICE.with((key, "Ada's laptop".to_owned()));
+        person_workspace::apply_on(workspaces, workspace, devices::DEVICES, named)
+            .await
+            .expect("the person's devices record takes the name");
+        let mut account = accounts::Account::new("ada-at-fastmail", "email");
+        "Work — Fastmail".clone_into(&mut account.display_name);
+        let accounts_record = collab_types::workspace_document_id("tilo.accounts");
+        person_workspace::apply_on(
+            workspaces,
+            workspace,
+            (tilo_app_id::apps::SETTINGS, accounts_record.as_str()),
+            accounts::person::AccountList::saving(&account),
+        )
+        .await
+        .expect("the workspace takes the account");
+        let directory = collab_types::workspace_document_id("tilo.contacts.identities");
+        person_workspace::apply_on(
+            workspaces,
+            workspace,
+            (tilo_app_id::apps::CONTACTS, directory.as_str()),
+            tilo_contact_directory::ContactDirectory::PROJECT_CONTACT.with((
+                tilo_resource::Id::from_raw(ARIA.to_owned()),
+                "Aria".to_owned(),
+            )),
+        )
+        .await
+        .expect("the workspace takes the person");
+    }
+
+    /// A person of the workspace's directory, as the directory keeps them.
+    const ARIA: &str = "8d1a4f2c-2b3e-4a5d-9c6f-1a2b3c4d5e6f";
+    /// A surface an app ships that redeclares the accounts kind, which the system keeps.
+    const OLD_ACCOUNTS: &str =
+        "{\"resources\":[{\"kind\":\"tilo.accounts\",\"label\":\"Accounts\",\"version\":1}]}";
+
+    /// The index over `workspaces`' records, which the caller keeps alive, and the search of it:
+    /// each record by the workspace's own read decision, as the daemon serves it.
+    fn indexed(workspaces: &Workspaces) -> (std::sync::Arc<RecordIndex>, IndexSearch) {
+        let content = std::sync::Arc::new(AppContentIndex::in_memory());
+        let records = RecordIndex::start(
+            std::sync::Arc::new(NoteReader),
+            std::sync::Arc::new(Stores(workspaces.clone())),
+            std::sync::Arc::clone(&content),
+        );
+        let reads = crate::workspaces::RecordReads::of_device(Some(workspaces.downgrade()), None);
+        let search = IndexSearch::new(
+            content,
+            tilo_workspace_search::reading_records(std::sync::Arc::new(reads)),
+        );
+        (records, search)
+    }
+
+    /// What `caller` finds for `query`, once the index has read the workspace's records.
+    async fn found(search: &IndexSearch, caller: &Caller, query: &str) -> Vec<Found> {
+        let started = std::time::Instant::now();
+        loop {
+            let found = search.found(caller, query, &Within::default());
+            if !found.is_empty() || started.elapsed() > std::time::Duration::from_secs(20) {
+                return found;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    /// The one result `found` is.
+    fn only(found: Vec<Found>) -> Found {
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.into_iter().next().unwrap()
+    }
+
+    /// A device, an account and a person of the workspace are found by name with no app
+    /// installed, each opening where it is shown; one who may not read the records finds none of
+    /// them; and an app that redeclares a kind the system keeps does not own it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_systems_records_are_found_with_no_app_installed() {
+        use tilo_resource::search_index::IndexKind;
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        system_records_held(workspaces, &workspace).await;
+        let (_records, search) = indexed(workspaces);
+        let caller = caller_of(workspaces, &workspace);
+        let laptop = only(found(&search, &caller, "laptop").await);
+        assert_eq!(
+            (laptop.label.as_str(), laptop.about),
+            ("Ada's laptop", Some(IndexKind::Device))
+        );
+        assert_eq!(laptop.opener.as_deref(), Some("so.tilo.settings"));
+        assert_eq!(
+            laptop.arguments.get("pane").and_then(|pane| pane.as_str()),
+            Some("devices_access")
+        );
+        let account = only(found(&search, &caller, "fastmail").await);
+        assert_eq!(account.about, Some(IndexKind::Account));
+        assert_eq!(
+            account.arguments.get("pane").and_then(|pane| pane.as_str()),
+            Some("external_accounts")
+        );
+        let aria = only(found(&search, &caller, "aria").await);
+        assert_eq!(
+            (aria.label.as_str(), aria.open.as_deref()),
+            ("Aria", Some("open"))
+        );
+        assert_eq!(
+            aria.resource,
+            format!("tl:so.tilo.contacts:tilo.contacts.identities/people/{ARIA}")
+        );
+
+        // One who is no member of the workspace reads none of them: the same record decision the
+        // daemon serves app records by is the one that answers a system record's rows.
+        let outsider = Caller::local_person("mallory").in_workspace(workspace);
+        for query in ["laptop", "fastmail", "aria"] {
+            assert!(
+                search
+                    .found(&outsider, query, &Within::default())
+                    .is_empty(),
+                "{query}"
+            );
+        }
+
+        // An app that redeclares the accounts kind does not own it: its surface loses the kind,
+        // and the account is still found through the system's declaration.
+        workspaces.declare_package_surface("test.old-accounts", OLD_ACCOUNTS.as_bytes());
+        let surfaces = &workspaces.inner.host.surfaces;
+        let kinds = surfaces.resources_of("test.old-accounts");
+        assert!(
+            !kinds.iter().any(|surface| surface.kind == "tilo.accounts"),
+            "the system declares the kind, so the app's copy of it is no declaration"
+        );
+        assert_eq!(
+            only(found(&search, &caller, "fastmail").await).about,
+            Some(IndexKind::Account)
         );
     }
 }

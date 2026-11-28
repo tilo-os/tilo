@@ -146,6 +146,11 @@ pub struct Found {
     /// unlock it ([`Found::app`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// The app that publishes the action choosing it runs, where it is not the app that published
+    /// the result: a system record's row opens the app that shows the record (Settings for a
+    /// device), which is not the app that keeps it. `None` for the result's own app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<String>,
 }
 
 /// The kind of a result that is a file of the workspace's folder: its [`Found::resource`] is the

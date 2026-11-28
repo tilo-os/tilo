@@ -124,13 +124,10 @@ impl StoreReader for InstalledPackages {
     }
 
     /// An installed tilolang app, or one built into this build that the daemon runs for a
-    /// workspace with no package of it installed.
+    /// workspace with no package of it installed, or a record kind the system keeps: the device
+    /// reads all of them from its workspaces' stores, with no window open.
     fn reads(&self, app: &str) -> bool {
-        super::package_runs::runs_in_process(app)
-            || self
-                .copies
-                .tilolang()
-                .is_some_and(|tilolang| tilolang.records.built_in(app))
+        super::package_runs::runs_in_process(app) || self.copies.reads_record_here(app)
     }
 
     fn entries(

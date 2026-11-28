@@ -193,6 +193,7 @@ tilo_test_env::scenario! {
             action: Some(IndexAction {
                 resource: "tl:so.tilo.tasks:their-tasks".to_owned(),
                 action: "open".to_owned(),
+                ..IndexAction::default()
             }),
             title: "Their invoice".to_owned(),
             fields: vec![

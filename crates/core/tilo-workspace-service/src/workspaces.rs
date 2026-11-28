@@ -195,6 +195,9 @@ pub mod person_list;
 pub mod person_workspace;
 #[cfg(test)]
 mod surfaces_tests;
+/// The record kinds the system itself keeps, as one declaration: what judges each, what search
+/// reads of it and how a row of it opens.
+pub(crate) mod system_records;
 // One record followed as it changes: what a part of the daemon reads without waiting.
 #[cfg(not(target_arch = "wasm32"))]
 mod followed_record;

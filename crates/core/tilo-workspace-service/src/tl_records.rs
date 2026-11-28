@@ -686,6 +686,17 @@ impl Workspaces {
         records.entries(record, policy, &viewer, app, installed)
     }
 
+    /// Whether this device reads `app`'s records here itself: a tilolang package it carries or
+    /// installed, or a record kind the system keeps ([`Self::record_entries_of`]). What the
+    /// device's search index asks before it reads a record from the store rather than from the
+    /// app's own binary.
+    #[must_use]
+    pub fn reads_record_here(&self, app: &str) -> bool {
+        self.tilolang()
+            .is_some_and(|tilolang| tilolang.records.built_in(app))
+            || crate::workspaces::system_records::keeps(app)
+    }
+
     /// What `app` keeps in the store document `document` of `workspace` publishes to search,
     /// read from the workspace's resource store as `person` reads it: every entry the resources
     /// that document holds now. The app and the person are read as [`Self::record_entries`]
@@ -701,6 +712,11 @@ impl Workspaces {
         installed: Option<&runtime_portal::process_link::Module>,
         person: &str,
     ) -> Result<Vec<tilo_resource::search_index::IndexEntry>, String> {
+        // A record kind the system keeps is read by the system itself, from the workspace's
+        // store, with no app installed and no window open: the same read path, one producer.
+        if let Some(entries) = self.system_record_entries(workspace, app, document)? {
+            return Ok(entries);
+        }
         let records = self
             .tilolang()
             .ok_or_else(|| "this device runs no tilolang runtime".to_owned())?

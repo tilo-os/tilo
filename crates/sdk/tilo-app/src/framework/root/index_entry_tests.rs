@@ -23,6 +23,7 @@ tilo_test_env::scenario! {
             Some(IndexAction {
                 resource: "notes.notebook".into(),
                 action: "open".into(),
+                ..IndexAction::default()
             })
         );
         assert_eq!(indexed.subtitle.as_deref(), Some("Notes"));

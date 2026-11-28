@@ -816,6 +816,7 @@ fn entry(hit: &Hit) -> Option<IndexEntry> {
         action: Some(IndexAction {
             resource: hit.opens_in.clone(),
             action: OPEN_ACTION.to_owned(),
+            ..IndexAction::default()
         }),
         owner: hit.owner.clone(),
         title: hit.title.clone(),
@@ -858,6 +859,7 @@ fn block_entries(hit: &Hit) -> impl Iterator<Item = IndexEntry> + '_ {
             action: Some(IndexAction {
                 resource: hit.opens_in.clone(),
                 action: OPEN_ACTION.to_owned(),
+                ..IndexAction::default()
             }),
             owner: Some(hit.resource.clone()),
             title,

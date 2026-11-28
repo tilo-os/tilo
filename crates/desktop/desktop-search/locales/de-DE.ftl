@@ -120,5 +120,7 @@ search-open-beside = Öffnet ein Fenster daneben
 search-kind-agents = Agenten
 search-kind-conversations = Unterhaltungen
 search-kind-messages = Nachrichten
+search-kind-devices = Geräte
+search-kind-accounts = Konten
 search-row-message = { $sender } in { $conversation }, { $age }
 search-row-message-unnamed = In { $conversation }, { $age }

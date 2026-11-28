@@ -1,0 +1,292 @@
+//! The record kinds the system keeps, as one declaration: the type that judges each, the surface
+//! the service declares it by wherever it starts, and what search reads of it.
+//!
+//! A kind is a row here, never a reader of its own: the generic reader in
+//! [`tilo_resource::search_index::rows`] reads every kind's items from the record's JSON, and only
+//! the workspace's files — a tree kept in chunks — are walked by [`tree_entries`].
+
+use std::sync::OnceLock;
+
+use tilo_resource::search_index::{IndexKind, RowOpen, RowSpec, rows};
+use tilo_resource::{Resource, ResourceKind, surface::Surface};
+
+use super::person_workspace::{connected, device_answers, devices};
+use super::{blocked, membership, region, servers};
+
+/// One record kind the system keeps.
+pub struct SystemRecord {
+    /// The app that keeps it.
+    pub app: &'static str,
+    /// The type that reads and judges it.
+    pub kind: fn() -> ResourceKind,
+    /// The compiled surface the service declares it by.
+    pub surface: fn() -> Surface,
+    /// Its id in a workspace, when it is not the one its kind derives.
+    pub fixed: Option<&'static str>,
+    /// Whether this device answers the actions of its typed resources
+    /// (`resource_actions::Declared`).
+    pub answers: bool,
+    /// What search reads of it; `None` for a record with no rows.
+    pub rows: Option<&'static RowSpec>,
+    /// How a row of it opens.
+    pub open: Option<&'static RowOpen>,
+}
+
+/// The devices' rows: one per device, titled by the name the person gave it.
+static DEVICES_ROWS: RowSpec = RowSpec {
+    items: "devices",
+    title: &["name"],
+    fields: &["agent"],
+    skipped: None,
+    kind: IndexKind::Device,
+};
+
+/// The accounts' rows: one per account, titled as the account goes by.
+static ACCOUNTS_ROWS: RowSpec = RowSpec {
+    items: "accounts",
+    title: &["display_name", "name"],
+    fields: &["type_id", "account", "issuer"],
+    skipped: None,
+    kind: IndexKind::Account,
+};
+
+/// The directory's rows: one per person of the workspace, found by how they are reached.
+static CONTACTS_ROWS: RowSpec = RowSpec {
+    items: "people",
+    title: &["label"],
+    fields: &["emails", "phones"],
+    skipped: Some("removed"),
+    kind: IndexKind::Person,
+};
+
+/// Where Settings publishes the actions that open one of its panes, and the pages that show the
+/// person's devices and the accounts.
+const SETTINGS_RESOURCE: &str = "tl:so.tilo.settings";
+const OPEN_PANE: &str = "open_pane";
+
+static DEVICES_OPEN: RowOpen = RowOpen {
+    app: tilo_app_id::apps::SETTINGS,
+    resource: Some(SETTINGS_RESOURCE),
+    action: OPEN_PANE,
+    arguments: &[("pane", "devices_access")],
+};
+
+static ACCOUNTS_OPEN: RowOpen = RowOpen {
+    app: tilo_app_id::apps::SETTINGS,
+    resource: Some(SETTINGS_RESOURCE),
+    action: OPEN_PANE,
+    arguments: &[("pane", "external_accounts")],
+};
+
+/// A person of the directory opens in Contacts at their own page: the window publishes what it
+/// shows and answers `open` there, so the row opens the identity, not the list.
+static CONTACTS_OPEN: RowOpen = RowOpen {
+    app: tilo_app_id::apps::CONTACTS,
+    resource: None,
+    action: "open",
+    arguments: &[],
+};
+
+/// A record of the app `app`, of the type `R`: its id `fixed` where it is not its kind's,
+/// whether this device answers its actions, and what search reads of it.
+fn typed<R: Resource>(
+    app: &'static str,
+    fixed: Option<&'static str>,
+    answers: bool,
+    reading: Option<(&'static RowSpec, &'static RowOpen)>,
+) -> SystemRecord {
+    let (rows, open) = reading.map_or((None, None), |(rows, open)| (Some(rows), Some(open)));
+    SystemRecord {
+        app,
+        kind: ResourceKind::of::<R>,
+        surface: tilo_resource::surface::surface_of::<R>,
+        fixed,
+        answers,
+        rows,
+        open,
+    }
+}
+
+/// A record of `R` that answers search with the rows `$rows`, opened through `$open`.
+macro_rules! reading {
+    ($ty:ty, $app:expr, $fixed:expr, $answers:expr, $rows:expr, $open:expr) => {
+        typed::<$ty>($app, $fixed, $answers, Some((&$rows, &$open)))
+    };
+}
+
+/// A record of `R` that publishes no rows of its own.
+macro_rules! kept {
+    ($ty:ty, $app:expr, $fixed:expr, $answers:expr) => {
+        typed::<$ty>($app, $fixed, $answers, None)
+    };
+}
+
+/// Every record kind the system keeps, declared wherever the service starts.
+#[must_use]
+pub fn records() -> &'static [SystemRecord] {
+    static RECORDS: OnceLock<Vec<SystemRecord>> = OnceLock::new();
+    RECORDS.get_or_init(|| {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut records = vec![
+            reading!(
+                devices::Devices,
+                devices::DEVICES.0,
+                Some(devices::DEVICES.1),
+                true,
+                DEVICES_ROWS,
+                DEVICES_OPEN
+            ),
+            kept!(
+                device_answers::DeviceAnswers,
+                device_answers::DEVICE_ANSWERS.0,
+                Some(device_answers::DEVICE_ANSWERS.1),
+                true
+            ),
+            kept!(blocked::Blocked, blocked::BLOCKED.0, None, false),
+            reading!(
+                connected::ConnectedAccounts,
+                connected::CONNECTED.0,
+                None,
+                false,
+                ACCOUNTS_ROWS,
+                ACCOUNTS_OPEN
+            ),
+            kept!(region::Region, region::REGION.0, None, false),
+            kept!(servers::Servers, servers::SERVERS.0, None, false),
+            kept!(servers::floor::Floor, servers::SERVERS.0, None, false),
+            kept!(
+                membership::Ownership,
+                membership::OWNERSHIP.0,
+                Some(membership::OWNERSHIP.1),
+                false
+            ),
+            kept!(
+                tilo_user_identity::workspace_list::WorkspaceList,
+                tilo_user_identity::workspace_list::APP,
+                Some(tilo_user_identity::workspace_list::RESOURCE),
+                true
+            ),
+            kept!(
+                tilo_workspace_agent::WorkspaceAgents,
+                tilo_workspace_agent::OWNER,
+                None,
+                true
+            ),
+        ];
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            records.push(kept!(
+                tilo_workspace_emoji::WorkspaceEmoji,
+                tilo_workspace_emoji::OWNER,
+                None,
+                true
+            ));
+            records.push(reading!(
+                tilo_contact_directory::ContactDirectory,
+                tilo_app_id::apps::CONTACTS,
+                None,
+                true,
+                CONTACTS_ROWS,
+                CONTACTS_OPEN
+            ));
+            records.push(kept!(
+                crate::environment::VmEnvironment,
+                crate::environment::VM_APP,
+                None,
+                false
+            ));
+            records.push(reading!(
+                accounts::person::AccountList,
+                tilo_app_id::apps::SETTINGS,
+                None,
+                false,
+                ACCOUNTS_ROWS,
+                ACCOUNTS_OPEN
+            ));
+            records.push(kept!(
+                super::vault_entries::WorkspaceVaultEntries,
+                super::vault::APP,
+                Some(tilo_app_id::passwords::VAULT_RECORD),
+                false
+            ));
+        }
+        records
+    })
+}
+
+/// The declaration of `app`'s `kind`, when the system keeps one.
+#[must_use]
+pub fn of(app: &str, kind: &str) -> Option<&'static SystemRecord> {
+    records()
+        .iter()
+        .find(|record| record.app == app && (record.kind)().kind() == kind)
+}
+
+/// Whether `app` keeps any record kind the system declares here.
+#[must_use]
+pub fn keeps(app: &str) -> bool {
+    records().iter().any(|record| record.app == app)
+}
+
+/// Declare every record kind the system keeps where the service starts: those a workspace record
+/// is for are declared from their type (`declare_system`); the person's own records are kept as
+/// their app's surface, one surface per app holding all of its kinds.
+///
+/// # Errors
+/// A surface does not compile into the file the app's records are judged by.
+pub(crate) fn declare(surfaces: &collab_types::app_surface::Surfaces) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    let mut packages: BTreeMap<&'static str, Vec<Surface>> = BTreeMap::new();
+    for record in records() {
+        let surface = (record.surface)();
+        let kept = collab_types::WORKSPACE_DOCUMENTS
+            .iter()
+            .any(|known| known.app == record.app && known.kind == surface.kind);
+        if kept {
+            surfaces.declare_system(record.app, surface);
+        } else {
+            packages.entry(record.app).or_default().push(surface);
+        }
+    }
+    for (app, resources) in packages {
+        let file = collab_types::surface::canonical(&serde_json::json!({ "resources": resources }));
+        super::keep_surface(surfaces, app, file.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// The record `record` of `app`'s `kind` in the store, as it publishes it to search: each row its
+/// [`RowSpec`] names, opened through its [`RowOpen`].
+///
+/// # Errors
+/// The type does not read the record, or its rows do not read.
+pub(crate) fn entries(
+    store: &mut tilo_resource_store::Store,
+    app: &str,
+    kind: &str,
+    record: &str,
+) -> Result<Option<Vec<tilo_resource::search_index::IndexEntry>>, String> {
+    let Some(declared) = of(app, kind) else {
+        return Ok(None);
+    };
+    let Some(spec) = declared.rows else {
+        return Ok(Some(Vec::new()));
+    };
+    let doc = store
+        .content_document(kind, record)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("{record} holds nothing here"))?;
+    let doc = tilo_resource::Doc::load(&doc.save()).map_err(|error| error.to_string())?;
+    let state = (declared.kind)()
+        .read(&doc)
+        .map_err(|error| error.to_string())?;
+    let value = (declared.kind)()
+        .to_json(&*state)
+        .map_err(|error| error.to_string())?;
+    Ok(Some(
+        tilo_resource::search_index::merged_by_key(rows(&value, kind, spec, declared.open))
+            .into_iter()
+            .filter_map(tilo_resource::search_index::IndexEntry::bounded)
+            .collect(),
+    ))
+}

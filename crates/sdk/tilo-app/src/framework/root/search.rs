@@ -323,95 +323,15 @@ fn count_facets(facets: &mut Facets, entry: &SearchEntry, add: bool) {
     }
 }
 
-/// `entry` as the session's persistent search index keeps it: keyed by the
-/// resource a hit opens, with its short fields. A prose body stays in the
-/// app, and a secret-bearing entry carries only its title, secondary line
-/// and fields (what the app chose to show of it, never a secret value).
-/// An entry invokes its own action, else its anchor's `open` where the
-/// window publishes one there (`is_item`), else the `open` of `opens`, the
-/// resource holding the anchor, told the anchor. `None` for an entry a hit
-/// cannot open from outside the app.
+/// `entry` as the session's persistent search index keeps it. The producer lives in the toolkit-free
+/// resource layer ([`tilo_resource::search_index::index_entry`]) because the system's own record
+/// reader, in the daemon, reads its records' entries through the same one.
 pub(crate) fn index_entry(
     entry: &SearchEntry,
     opens: &str,
     is_item: &dyn Fn(&str) -> bool,
 ) -> Option<ui_core::search::index_publication::IndexEntry> {
-    use tilo_resource::SearchWeight;
-    use ui_core::search::index_publication::{IndexAction, IndexEntry, IndexWeight};
-    let (key, resource, action) = match (&entry.action, &entry.anchor) {
-        (Some(address), anchor) => (
-            format!("{}\u{1f}{}", address.resource, address.action),
-            anchor.clone().unwrap_or_else(|| address.resource.clone()),
-            Some(address.clone()),
-        ),
-        (None, Some(anchor)) => (
-            anchor.clone(),
-            anchor.clone(),
-            (!is_item(anchor)).then(|| {
-                tilo_actions::ActionAddress::new(
-                    opens,
-                    tilo_actions::remote::APPLICATION_OPEN_ACTION,
-                )
-            }),
-        ),
-        (None, None) => return None,
-    };
-    // An item lives in the resource that holds it (a page in its notebook): a search scoped
-    // to that resource narrows to it.
-    let owner = is_item(&resource).then(|| opens.to_owned());
-    let action = action.map(|address| IndexAction {
-        resource: address.resource,
-        action: address.action,
-    });
-    let mut fields = Vec::new();
-    if !entry.secret && !entry.text.trim().is_empty() {
-        fields.push((entry.text.clone(), IndexWeight::Body));
-    }
-    fields.extend(entry.fields.iter().filter_map(|(text, weight)| {
-        let weight = match weight {
-            SearchWeight::Title => IndexWeight::Title,
-            SearchWeight::Identity => IndexWeight::Identity,
-            SearchWeight::Subtitle => IndexWeight::Subtitle,
-            SearchWeight::Metadata => IndexWeight::Metadata,
-            SearchWeight::Body => IndexWeight::Body,
-            SearchWeight::Unranked => return None,
-        };
-        Some((text.clone(), weight))
-    }));
-    let subtitle = entry
-        .subtitle
-        .clone()
-        .or_else(|| entry.row.as_ref().and_then(|row| row.subtitle.clone()));
-    let icon = entry
-        .icon
-        .clone()
-        .or_else(|| entry.row.as_ref().and_then(|row| row.icon.clone()));
-    Some(IndexEntry {
-        key,
-        resource,
-        action,
-        owner,
-        title: entry.title.clone(),
-        subtitle,
-        group: entry.group.clone(),
-        icon,
-        kind: entry.kind,
-        people: entry.people.clone(),
-        place: entry.place.clone(),
-        when: entry.when,
-        boost: entry.boost,
-        fields,
-        secret: entry.secret,
-        references: Vec::new(),
-        readers: None,
-        // A picture's bytes are named by the app that keeps it, in the entry it
-        // publishes for search, or in the text a picture's own record holds.
-        image: entry.picture.clone().or_else(|| {
-            std::iter::once(&entry.text)
-                .chain(entry.fields.iter().map(|(text, _)| text))
-                .find_map(|text| tilo_resource::search_index::picture_address(text))
-        }),
-    })
+    tilo_resource::search_index::index_entry(entry, opens, is_item)
 }
 
 /// The index's weight for a field an entry ranks as `weight`.

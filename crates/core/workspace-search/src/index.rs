@@ -129,9 +129,7 @@ impl Inner {
                 entries
                     .values()
                     .filter(move |entry| {
-                        entry.opens_its_resource()
-                            && (!entry.secret || unlocked)
-                            && entry.readers.is_none()
+                        entry.is_a_hit() && (!entry.secret || unlocked) && entry.readers.is_none()
                     })
                     .map(move |entry| (key.app.as_str(), entry))
             })
@@ -146,10 +144,7 @@ impl Inner {
         for (key, entries) in &self.entries_by_key {
             let unlocked = self.unlocked(&key.app);
             for entry in entries.values() {
-                if entry.opens_its_resource()
-                    && (!entry.secret || unlocked)
-                    && entry.readers.is_none()
-                {
+                if entry.is_a_hit() && (!entry.secret || unlocked) && entry.readers.is_none() {
                     by_resource
                         .entry((key.workspace.as_str(), entry.resource.as_str()))
                         .or_default()
@@ -705,6 +700,7 @@ mod tests {
                             action: Some(IndexAction {
                                 resource: "notes.notebook/pages/a".into(),
                                 action: "delete".into(),
+                                ..IndexAction::default()
                             }),
                             key: "notes.notebook/pages/a\u{1f}delete".into(),
                             ..entry("notes.notebook/pages/a", "Delete Plan")
@@ -848,6 +844,7 @@ mod tests {
                             action: Some(IndexAction {
                                 resource: "n1".into(),
                                 action: "open".into(),
+                                ..IndexAction::default()
                             }),
                             ..entry("n1", "Groceries")
                         }],

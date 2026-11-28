@@ -2116,6 +2116,40 @@ impl Workspaces {
                 .collect(),
         )
     }
+    /// What the record `record` of `app` in `workspace` publishes to search, where the system is
+    /// the one that keeps that kind: each row of it, read from the store as every record of the
+    /// workspace is, with no window open. `None` for a record of a kind that is no system
+    /// record's.
+    ///
+    /// # Errors
+    /// The workspace is not held here, the store holds no such record, or the type does not read
+    /// it.
+    pub(crate) fn system_record_entries(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+    ) -> Result<Option<Vec<tilo_resource::search_index::IndexEntry>>, String> {
+        if !super::system_records::keeps(app) {
+            return Ok(None);
+        }
+        let reading = self
+            .inner
+            .readings
+            .held(workspace)
+            .ok_or_else(|| "this device does not have that workspace".to_owned())?;
+        let entries = {
+            let mut store = reading.store();
+            let kind =
+                record_changes::kind_of(&self.inner.host.surfaces, &store, app, None, record)
+                    .ok_or_else(|| format!("the store holds no record {record} of {app}"))?;
+            let entries = super::system_records::entries(&mut store, app, &kind, record)?;
+            drop(store);
+            entries
+        };
+        drop(reading);
+        Ok(entries)
+    }
 }
 
 /// Answer a read `command` of an app's record from `reading`'s store, with only what `reader`

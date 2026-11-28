@@ -325,66 +325,19 @@ pub async fn apply_actions_on<R: Resource>(
     }
 }
 
-/// The kinds of the person's own records, of what a workspace's owner alone keeps of it, and of
-/// the records the system keeps for apps, declared under the apps that keep them, each from its
-/// type: every holder's store keeps them as the resources of those apps, founded and judged by
-/// their types. What every service declares as it starts.
+/// The record kinds the system keeps, declared where the service starts: the person's own
+/// records, what a workspace's owner alone keeps of it, and the workspace records kept for apps,
+/// each from its type ([`super::system_records`]). Beside them, the records whose types live in
+/// surfaces this crate keeps as bytes: the content a host refused, the calls that wait for their
+/// person's yes, a workspace's shared desktop and the workspace's own record of its agents.
 ///
 /// # Errors
-/// A type's surface does not compile: the service cannot judge that kind's records, so it does
-/// not start.
+/// A surface of a record the system keeps does not write as the file that record is judged by.
 pub(crate) fn declare_kinds(surfaces: &collab_types::app_surface::Surfaces) -> Result<(), String> {
-    use tilo_resource::surface::surface_of;
-    declare(
-        surfaces,
-        devices::DEVICES.0,
-        &[
-            surface_of::<devices::Devices>(),
-            surface_of::<device_answers::DeviceAnswers>(),
-        ],
-    )?;
-    declare(
-        surfaces,
-        super::blocked::BLOCKED.0,
-        &[surface_of::<super::blocked::Blocked>()],
-    )?;
-    declare(
-        surfaces,
-        connected::CONNECTED.0,
-        &[surface_of::<connected::ConnectedAccounts>()],
-    )?;
-    declare(
-        surfaces,
-        super::region::REGION.0,
-        &[surface_of::<super::region::Region>()],
-    )?;
-    declare(
-        surfaces,
-        super::servers::SERVERS.0,
-        &[
-            surface_of::<super::servers::Servers>(),
-            surface_of::<super::servers::floor::Floor>(),
-        ],
-    )?;
-    declare(
-        surfaces,
-        super::membership::OWNERSHIP.0,
-        &[surface_of::<super::membership::Ownership>()],
-    )?;
-    declare(
-        surfaces,
-        tilo_user_identity::workspace_list::APP,
-        &[surface_of::<
-            tilo_user_identity::workspace_list::WorkspaceList,
-        >()],
-    )?;
+    super::system_records::declare(surfaces)?;
     // The workspace records the system keeps for apps, whether or not the app is installed here.
     #[cfg(not(target_arch = "wasm32"))]
     {
-        system::<super::vault_entries::WorkspaceVaultEntries>(surfaces, super::vault::APP);
-        system::<tilo_workspace_emoji::WorkspaceEmoji>(surfaces, tilo_workspace_emoji::OWNER);
-        system::<tilo_contact_directory::ContactDirectory>(surfaces, tilo_app_id::apps::CONTACTS);
-        system::<crate::environment::VmEnvironment>(surfaces, crate::environment::VM_APP);
         // The content a host stopped keeping past a limit, kept in each workspace's store.
         super::keep_surface(
             surfaces,
@@ -415,7 +368,8 @@ pub(crate) fn declare_kinds(surfaces: &collab_types::app_surface::Surfaces) -> R
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
     surfaces.declare_system(fs_protocol::tree::FILES_APP, fs_protocol::tree::declared());
     // The workspace's own record of its agents: its kinds and verbs, kept as an installed
-    // package's surface is, so this device decides the changes that name them.
+    // package's surface is, so this device decides the changes that name them. The agent kind
+    // itself is the system's, declared from its type above, and is left out of this file's kinds.
     #[cfg(feature = "agents")]
     super::keep_surface(
         surfaces,
@@ -423,25 +377,6 @@ pub(crate) fn declare_kinds(surfaces: &collab_types::app_surface::Surfaces) -> R
         include_bytes!("../../workspace-surface.json"),
     )?;
     Ok(())
-}
-
-/// Declare `R`, a workspace record the system keeps for `app`, from its type.
-#[cfg(not(target_arch = "wasm32"))]
-fn system<R: Resource>(surfaces: &collab_types::app_surface::Surfaces, app: &str) {
-    surfaces.declare_system(app, tilo_resource::surface::surface_of::<R>());
-}
-
-/// Declare `resources` as every kind `app` keeps, where this device's stores judge its records.
-///
-/// # Errors
-/// A surface does not write as JSON, or as the surface file `app`'s records are named by.
-fn declare(
-    surfaces: &collab_types::app_surface::Surfaces,
-    app: &str,
-    resources: &[tilo_resource::surface::Surface],
-) -> Result<(), String> {
-    let file = collab_types::surface::canonical(&serde_json::json!({ "resources": resources }));
-    super::keep_surface(surfaces, app, file.as_bytes())
 }
 
 /// Apply `action` to `doc`, a resource `R` of the app `app`, as `cert`'s person on

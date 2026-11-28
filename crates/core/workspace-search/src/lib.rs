@@ -495,7 +495,8 @@ impl Snapshot {
         rank: i32,
     ) -> Found {
         let IndexedEntry { key, entry, .. } = indexed;
-        let (resource, open, arguments) = opening(entry);
+        let (opener, resource, open, arguments) = opening(entry, &key.app);
+        let opener = (opener != key.app).then_some(opener);
         let label = match (entry.kind, needle) {
             (Some(IndexKind::Message), Some(needle)) => tilo_search::excerpt(&entry.title, needle),
             _ => entry.title.clone(),
@@ -519,6 +520,8 @@ impl Snapshot {
                     IndexKind::Conversation => "conversation",
                     IndexKind::Message => "message",
                     IndexKind::Person => "person",
+                    IndexKind::Device => "device",
+                    IndexKind::Account => "account",
                 })
                 .to_owned(),
             label,
@@ -543,6 +546,7 @@ impl Snapshot {
             rank: Some(rank),
             item: entry.opens_its_resource(),
             locked: false,
+            opener,
         }
     }
 
@@ -602,30 +606,51 @@ fn holds(within: &Within, indexed: &IndexedEntry) -> bool {
         && within.holds_in(place, Some(owner), entry.when)
 }
 
-/// The action that opens `entry`, on which resource, told what: its own published action, or the
-/// `open` of the resource holding the item it is, told the item as its anchor.
-fn opening(entry: &IndexEntry) -> (String, String, serde_json::Map<String, serde_json::Value>) {
-    let anchored = |resource: &str| {
+/// The action that opens `entry`, published by which app, on which resource, told what: its own
+/// published action (of another app than `publisher`'s when it names one), or the `open` of the
+/// resource holding the item it is, told the item as its anchor.
+fn opening(
+    entry: &IndexEntry,
+    publisher: &str,
+) -> (
+    String,
+    String,
+    String,
+    serde_json::Map<String, serde_json::Value>,
+) {
+    let anchored = || {
         let mut arguments = serde_json::Map::new();
         arguments.insert(OPEN_ANCHOR.to_owned(), entry.resource.clone().into());
-        (
-            resource.to_owned(),
-            APPLICATION_OPEN_ACTION.to_owned(),
-            arguments,
-        )
+        arguments
     };
     match &entry.action {
-        Some(action)
-            if action.action == APPLICATION_OPEN_ACTION && action.resource != entry.resource =>
-        {
-            anchored(&action.resource)
-        }
-        Some(action) => (
-            action.resource.clone(),
-            action.action.clone(),
-            serde_json::Map::new(),
+        None => (
+            publisher.to_owned(),
+            entry.resource.clone(),
+            APPLICATION_OPEN_ACTION.to_owned(),
+            anchored(),
         ),
-        None => anchored(&entry.resource),
+        Some(action) => {
+            let arguments = if action.arguments.is_empty() {
+                if action.action == APPLICATION_OPEN_ACTION && action.resource != entry.resource {
+                    anchored()
+                } else {
+                    serde_json::Map::new()
+                }
+            } else {
+                action
+                    .arguments
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect()
+            };
+            (
+                action.app.clone().unwrap_or_else(|| publisher.to_owned()),
+                action.resource.clone(),
+                action.action.clone(),
+                arguments,
+            )
+        }
     }
 }
 

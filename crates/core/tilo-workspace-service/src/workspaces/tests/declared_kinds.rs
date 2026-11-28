@@ -17,7 +17,6 @@ use collab_types::app_surface::Surfaces;
 use collab_types::store::wire::Command;
 use collab_types::store::{Cell, Resource, Value};
 use tilo_actions::surface::FieldType;
-use tilo_resource::surface::surface_of;
 use tilo_resource_store::{Schema, Stamp, Store, reference, wire};
 
 /// The kind of the record an app's action queues when it reaches outside the workspace, which
@@ -38,76 +37,13 @@ fn record(app: impl Into<String>, kind: impl Into<String>) -> Record {
     }
 }
 
-/// The person's own records: the kinds a typed action of the person's workspace founds and
-/// changes, each by its type (`person_workspace::apply`).
-fn person_records() -> Vec<Record> {
-    use crate::workspaces::person_workspace::devices;
-    use crate::workspaces::{blocked, membership, region, servers};
-    vec![
-        record(devices::DEVICES.0, surface_of::<devices::Devices>().kind),
-        record(blocked::BLOCKED.0, surface_of::<blocked::Blocked>().kind),
-        record(region::REGION.0, surface_of::<region::Region>().kind),
-        record(servers::SERVERS.0, surface_of::<servers::Servers>().kind),
-        record(
-            servers::SERVERS.0,
-            surface_of::<servers::floor::Floor>().kind,
-        ),
-        record(
-            membership::OWNERSHIP.0,
-            surface_of::<membership::Ownership>().kind,
-        ),
-        record(
-            tilo_user_identity::workspace_list::APP,
-            surface_of::<tilo_user_identity::workspace_list::WorkspaceList>().kind,
-        ),
-    ]
-}
-
-/// The workspace records the system keeps for apps, each written by the module that names it.
+/// The record kinds the system keeps, as one declaration (`system_records`): the person's own
+/// records, what a workspace's owner alone keeps of it and the workspace records kept for apps.
 fn system_records() -> Vec<Record> {
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(unused_mut, reason = "the vault is not held on wasm")
-    )]
-    let mut records = vec![
-        // The VM session's settings, which a placed device's host keeps for it
-        // (`environment::keep_setting`).
-        record(
-            crate::environment::VM_APP,
-            surface_of::<crate::environment::VmEnvironment>().kind,
-        ),
-        // The workspace's emoji and the people it knows, kept for every app of the workspace.
-        record(
-            tilo_workspace_emoji::OWNER,
-            surface_of::<tilo_workspace_emoji::WorkspaceEmoji>().kind,
-        ),
-        record(
-            tilo_app_id::apps::CONTACTS,
-            surface_of::<tilo_contact_directory::ContactDirectory>().kind,
-        ),
-        // The workspace's list of its agents, which the host writes as its own when they act.
-        record(tilo_workspace_agent::OWNER, tilo_workspace_agent::KIND),
-        // The calls that wait for their person's yes (`asked_kept`).
-        record(
-            tilo_action_services::workspace_invocations::PROVIDER,
-            collab_types::surface::SurfaceFile::compiled(
-                crate::workspaces::asked_kept::surface().as_bytes(),
-            )
-            .expect("the asked calls' surface")
-            .resources
-            .into_iter()
-            .next()
-            .expect("the asked record")
-            .kind,
-        ),
-    ];
-    // The workspace's vault (`workspaces::vault`).
-    #[cfg(not(target_arch = "wasm32"))]
-    records.push(record(
-        crate::workspaces::vault::APP,
-        surface_of::<crate::workspaces::vault_entries::WorkspaceVaultEntries>().kind,
-    ));
-    records
+    crate::workspaces::system_records::records()
+        .iter()
+        .map(|kept| record(kept.app, (kept.kind)().kind()))
+        .collect()
 }
 
 #[test]
@@ -131,8 +67,7 @@ fn every_kind_a_write_path_names_is_declared_in_the_store_a_start_builds() {
 
     platform_writes_land(&mut store, &surfaces);
 
-    let mut named = person_records();
-    named.extend(system_records());
+    let mut named = system_records();
     // Every kind an app's shipped surface declares: registered as the app ships it, no kind is
     // left out of the store that judges its records.
     for (app, _, surface) in fleet_catalogue::surfaced() {

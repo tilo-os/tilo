@@ -41,10 +41,19 @@ pub const MAX_ENTRIES: usize = 20_000;
 
 /// A published action a hit invokes: an action of a resource the app
 /// publishes, by their ids.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct IndexAction {
     pub resource: String,
     pub action: String,
+    /// The app that publishes the action, where it is not the app the entry was published from: a
+    /// system record's row opens the app that shows it (Settings' `open_pane`), which is not the
+    /// app that keeps the record. `None` for the publishing app's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// The arguments the action runs with, by parameter name, beyond what the index gives it (a
+    /// hit's anchor). Empty for an action that takes none.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub arguments: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// How much a match in one of an entry's fields counts.
@@ -84,6 +93,10 @@ pub enum IndexKind {
     Message,
     /// A person or an agent the workspace knows, drawn as themselves.
     Person,
+    /// A device of the person's, opened in the app that lists them.
+    Device,
+    /// An account the workspace connected, opened where its app shows it.
+    Account,
 }
 
 /// A person or an agent an entry is about: who a row shows and what it says
@@ -193,6 +206,136 @@ fn cut(mut text: String, max: usize) -> String {
     text
 }
 
+/// How a record's rows are read from its JSON form ([`Model::to_json`](crate::Model::to_json)):
+/// one row per item of a collection, as the record's own declaration names them. Data, so a kind
+/// is a row of a table rather than a search function of its own.
+#[derive(Clone, Copy, Debug)]
+pub struct RowSpec {
+    /// The record field holding the items, each of which is one row.
+    pub items: &'static str,
+    /// The item fields the row's title is read from, the first holding text.
+    pub title: &'static [&'static str],
+    /// Other item fields the row is found by, each as written (a list of texts joined).
+    pub fields: &'static [&'static str],
+    /// The item field that, being true, leaves it out (a removed contact).
+    pub skipped: Option<&'static str>,
+    /// The kind of thing a row is: its section, and how the shell draws it.
+    pub kind: IndexKind,
+}
+
+/// The action a row runs, published by the app that shows the record, and what it is told.
+#[derive(Clone, Copy, Debug)]
+pub struct RowOpen {
+    /// The app that publishes the action.
+    pub app: &'static str,
+    /// The resource it is published at: the one every row runs it at, or `None` for the row's
+    /// own published id (`tl:<app>:<resource>`), which a window publishes for what it shows.
+    pub resource: Option<&'static str>,
+    pub action: &'static str,
+    /// Arguments every row runs with.
+    pub arguments: &'static [(&'static str, &'static str)],
+}
+
+/// Every row `spec` names of `value`, a record's JSON form of the kind `kind`, each opened
+/// through `open`.
+#[must_use]
+pub fn rows(
+    value: &serde_json::Value,
+    kind: &str,
+    spec: &RowSpec,
+    open: Option<&RowOpen>,
+) -> Vec<IndexEntry> {
+    let items = value
+        .get(spec.items)
+        .and_then(serde_json::Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let mut found = Vec::new();
+    for item in items {
+        let Some(id) = item.get("id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let held = item.get("value").unwrap_or(&serde_json::Value::Null);
+        if spec
+            .skipped
+            .is_some_and(|field| held.get(field).and_then(serde_json::Value::as_bool) == Some(true))
+        {
+            continue;
+        }
+        let Some(title) = spec.title.iter().find_map(|path| text_at(held, path)) else {
+            continue;
+        };
+        let fields: Vec<(String, crate::SearchWeight)> = spec
+            .fields
+            .iter()
+            .filter_map(|path| Some((text_at(held, path)?, crate::SearchWeight::Metadata)))
+            .collect();
+        let anchor = crate::items::item_resource_id_in(
+            kind,
+            spec.items,
+            &crate::Id::from_raw(id.to_owned()),
+        );
+        let entry = crate::SearchEntry {
+            anchor: Some(anchor),
+            title,
+            fields,
+            kind: Some(spec.kind),
+            ..crate::SearchEntry::default()
+        };
+        let Some(mut indexed) = index_entry(&entry, "", &|_| true) else {
+            continue;
+        };
+        if let Some(open) = open {
+            let resource = open.resource.map_or_else(
+                || format!("tl:{}:{}", open.app, indexed.resource),
+                str::to_owned,
+            );
+            let arguments: std::collections::BTreeMap<String, serde_json::Value> = open
+                .arguments
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        (*name).to_owned(),
+                        serde_json::Value::String((*value).to_owned()),
+                    )
+                })
+                .collect();
+            indexed.action = Some(IndexAction {
+                app: Some(open.app.to_owned()),
+                resource,
+                action: open.action.to_owned(),
+                arguments,
+            });
+        }
+        found.push(indexed);
+    }
+    found
+}
+
+/// The text at `path` (`emails`, `sync.health`) of `value`: a string, or a list of strings joined
+/// as a person reads them. `None` for a path holding nothing to find it by.
+fn text_at(value: &serde_json::Value, path: &str) -> Option<String> {
+    let mut at = value;
+    for key in path.split('.') {
+        at = at.get(key)?;
+    }
+    match at {
+        serde_json::Value::String(text) => {
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_owned())
+        }
+        serde_json::Value::Array(items) => {
+            let texts: Vec<&str> = items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .collect();
+            (!texts.is_empty()).then(|| texts.join(", "))
+        }
+        _ => None,
+    }
+}
+
 /// `entries` with one entry per key, in the order each key first appears: an
 /// app that publishes several entries about one resource (a note, and each
 /// paragraph of it, all opening the note) is one entry the index keeps,
@@ -252,6 +395,103 @@ pub fn picture_address(text: &str) -> Option<String> {
     (text.starts_with("tilo-blob://") || text.starts_with("tilo.content:")).then(|| text.to_owned())
 }
 
+/// `entry`, a record's [`SearchEntry`](crate::SearchEntry), as the system index keeps it: keyed by
+/// the resource a hit opens, with its short fields. A prose body stays in the app, and a
+/// secret-bearing entry carries only its title, secondary line and fields (what the app chose to
+/// show of it, never a secret value).
+///
+/// An entry invokes its own action, else its anchor's `open` where the window publishes one there
+/// (`is_item`), else the `open` of `opens`, the resource holding the anchor, told the anchor.
+/// `None` for an entry a hit cannot open from outside the app.
+///
+/// This is the one producer of the index's entries: an app's own binary (its record mode) and the
+/// system's own record reader both read their records with their types' [`search`](crate::Resource)
+/// and convert them here.
+#[must_use]
+pub fn index_entry(
+    entry: &crate::SearchEntry,
+    opens: &str,
+    is_item: &dyn Fn(&str) -> bool,
+) -> Option<IndexEntry> {
+    use crate::SearchWeight;
+    let (key, resource, action) = match (&entry.action, &entry.anchor) {
+        (Some(address), anchor) => (
+            format!("{}\u{1f}{}", address.resource, address.action),
+            anchor.clone().unwrap_or_else(|| address.resource.clone()),
+            Some(address.clone()),
+        ),
+        (None, Some(anchor)) => (
+            anchor.clone(),
+            anchor.clone(),
+            (!is_item(anchor)).then(|| {
+                tilo_actions::ActionAddress::new(
+                    opens,
+                    tilo_actions::remote::APPLICATION_OPEN_ACTION,
+                )
+            }),
+        ),
+        (None, None) => return None,
+    };
+    // An item lives in the resource that holds it (a page in its notebook): a search scoped
+    // to that resource narrows to it.
+    let owner = is_item(&resource).then(|| opens.to_owned());
+    let action = action.map(|address| IndexAction {
+        resource: address.resource,
+        action: address.action,
+        app: None,
+        arguments: std::collections::BTreeMap::new(),
+    });
+    let mut fields = Vec::new();
+    if !entry.secret && !entry.text.trim().is_empty() {
+        fields.push((entry.text.clone(), IndexWeight::Body));
+    }
+    fields.extend(entry.fields.iter().filter_map(|(text, weight)| {
+        let weight = match weight {
+            SearchWeight::Title => IndexWeight::Title,
+            SearchWeight::Identity => IndexWeight::Identity,
+            SearchWeight::Subtitle => IndexWeight::Subtitle,
+            SearchWeight::Metadata => IndexWeight::Metadata,
+            SearchWeight::Body => IndexWeight::Body,
+            SearchWeight::Unranked => return None,
+        };
+        Some((text.clone(), weight))
+    }));
+    let subtitle = entry
+        .subtitle
+        .clone()
+        .or_else(|| entry.row.as_ref().and_then(|row| row.subtitle.clone()));
+    let icon = entry
+        .icon
+        .clone()
+        .or_else(|| entry.row.as_ref().and_then(|row| row.icon.clone()));
+    Some(IndexEntry {
+        key,
+        resource,
+        action,
+        owner,
+        title: entry.title.clone(),
+        subtitle,
+        group: entry.group.clone(),
+        icon,
+        kind: entry.kind,
+        people: entry.people.clone(),
+        place: entry.place.clone(),
+        when: entry.when,
+        boost: entry.boost,
+        fields,
+        secret: entry.secret,
+        references: Vec::new(),
+        readers: None,
+        // A picture's bytes are named by the app that keeps it, in the entry it
+        // publishes for search, or in the text a picture's own record holds.
+        image: entry.picture.clone().or_else(|| {
+            std::iter::once(&entry.text)
+                .chain(entry.fields.iter().map(|(text, _)| text))
+                .find_map(|text| picture_address(text))
+        }),
+    })
+}
+
 impl IndexEntry {
     /// Whether `reader` (a member, as [`Self::readers`] names them; `None`
     /// for a caller who is no member) may find the entry among what it may
@@ -271,6 +511,18 @@ impl IndexEntry {
         self.action
             .as_ref()
             .is_none_or(|action| action.action == tilo_actions::remote::APPLICATION_OPEN_ACTION)
+    }
+
+    /// Whether a search lists the entry: it opens something — its own resource, or an action of
+    /// the app that shows it ([`IndexAction::app`]): a system record's row opens the app that
+    /// shows the record, which is not the app that keeps it.
+    #[must_use]
+    pub fn is_a_hit(&self) -> bool {
+        self.opens_its_resource()
+            || self
+                .action
+                .as_ref()
+                .is_some_and(|action| action.app.is_some())
     }
 
     /// The entry within this module's bounds: texts cut, fields capped,

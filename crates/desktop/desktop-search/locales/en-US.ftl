@@ -121,5 +121,7 @@ search-open-beside = Opens a window beside
 search-kind-agents = Agents
 search-kind-conversations = Conversations
 search-kind-messages = Messages
+search-kind-devices = Devices
+search-kind-accounts = Accounts
 search-row-message = { $sender } in { $conversation }, { $age }
 search-row-message-unnamed = In { $conversation }, { $age }
