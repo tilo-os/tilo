@@ -7,7 +7,7 @@
 # broker, shell-owned tools), one range for all of them: the image serves
 # every version from `oldest` to `version`.
 name = "runtime"
-version = 59
+version = 60
 version_const = "crates/core/runtime-interface/src/lib.rs:RUNTIME_INTERFACE_VERSION"
 oldest_const = "crates/core/runtime-interface/src/lib.rs:OLDEST_RUNTIME_INTERFACE_VERSION"
 encoding = "postcard"
@@ -537,9 +537,9 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::act_call" = "iii -> i"
 "IMPORTS::act_call_input" = "ii -> i"
 "IMPORTS::act_call_volume" = "iif -> i"
-"IMPORTS::act_choose" = "ii -> i"
-"IMPORTS::act_choose_editing" = "ii -> i"
-"IMPORTS::act_choose_folder" = "ii -> i"
+"IMPORTS::act_choose" = "iii -> i"
+"IMPORTS::act_choose_editing" = "iii -> i"
+"IMPORTS::act_choose_folder" = "iii -> i"
 "IMPORTS::act_close" = " -> i"
 "IMPORTS::act_made_from" = "ii -> i"
 "IMPORTS::act_many" = "i -> i"
@@ -752,6 +752,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::keep" = "ii -> "
 "IMPORTS::keep_window" = "ii -> i"
 "IMPORTS::kept_state" = "ii -> i"
+"IMPORTS::key_of" = "iii -> i"
 "IMPORTS::lenses" = "i -> i"
 "IMPORTS::lines_run" = "i -> i"
 "IMPORTS::links" = "i -> i"

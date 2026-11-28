@@ -28,8 +28,8 @@ mode = "off"
 [sandbox.portals]
 
 [sandbox.services]
-collab = "optional@58"
-tilo-fs = "optional@58"
+collab = "optional@60"
+tilo-fs = "optional@60"
 
 [entrypoint]
 bin = "bin/example-background-task"
