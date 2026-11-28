@@ -387,6 +387,38 @@ def members(root: Path, text: str) -> set[str]:
     return {p["name"] for p in meta["packages"] if p["id"] in set(meta["workspace_members"])}
 
 
+# The files cargo reads the contents of to load and resolve the workspace and plan its build:
+# every manifest, the lock file, the toolchain file, and cargo's own configuration (any file in a
+# `.cargo` directory). Of every other file it reads only that it is there: a target's source
+# (`src/lib.rs`, `tests/*.rs`, `build.rs`) is found by its path, and no source is opened before a
+# compile, which `--unit-graph` and `cargo metadata` never start.
+READ_BY_CARGO = {"Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml"}
+
+
+def shaped_copy(root: Path, copy: Path) -> None:
+    """A copy of the tree at `root` to resolve in: its directories and symlinks as they are, the
+    files cargo reads (`READ_BY_CARGO`) with their contents, and every other file empty at its
+    path. Its sources' contents are nothing a resolution reads; copied, every one of them was
+    read by every check, so an edit to any source in the repository made t run the check again,
+    each time copying the whole tree, about a minute on x86_64 for each of main's commits."""
+    for directory, subdirectories, files in os.walk(root):
+        subdirectories[:] = [d for d in subdirectories if d not in (".git", "target")]
+        here = Path(directory)
+        there = copy / here.relative_to(root)
+        there.mkdir(parents=True, exist_ok=True)
+        for name in [*files, *(d for d in subdirectories if (here / d).is_symlink())]:
+            source, target = here / name, there / name
+            if source.is_symlink():
+                target.symlink_to(os.readlink(source))
+            elif name in READ_BY_CARGO or here.name == ".cargo":
+                shutil.copy2(source, target)
+            else:
+                target.touch()
+        # A symlinked directory is copied as the link alone, as shutil.copytree(symlinks=True)
+        # copies it, and never walked into.
+        subdirectories[:] = [d for d in subdirectories if not (here / d).is_symlink()]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = ap.add_mutually_exclusive_group(required=True)
@@ -411,7 +443,7 @@ def main() -> int:
     # of that architecture can write again.
     with tempfile.TemporaryDirectory(prefix="workspace-unify-") as scratch:
         copy = Path(scratch) / "tree"
-        shutil.copytree(ROOT, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", "target"))
+        shaped_copy(ROOT, copy)
         want = manifest(copy, have)
         # The tables name libraries the workspace builds, never new members: a member's own
         # dev-dependencies resolve in every build of the workspace, so a member added here would

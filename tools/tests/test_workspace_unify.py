@@ -185,6 +185,35 @@ class WorkspaceUnifyTests(unittest.TestCase):
         self.assertIn(unify.with_features(HICKORY_HERE, '["access-control", "std"]'),
                       self.manifest.read_text())
 
+    def test_the_tree_resolved_in_keeps_what_cargo_reads_and_only_the_shape_of_the_rest(self) -> None:
+        # Copied whole, every source was read by the check, so an edit to any of them made t run it
+        # again; cargo finds a target by its path and opens no source to resolve or plan a build.
+        with tempfile.TemporaryDirectory() as scratch:
+            tree, copy = Path(scratch) / "tree", Path(scratch) / "copy"
+            files = {
+                "Cargo.toml": "[workspace]\n", "Cargo.lock": "version = 4\n",
+                "rust-toolchain.toml": "[toolchain]\n", ".cargo/config.toml": "[build]\n",
+                "crates/a/Cargo.toml": "[package]\n", "crates/a/src/lib.rs": "pub fn a() {}\n",
+                "crates/a/tests/it.rs": "#[test]\nfn it() {}\n", "crates/a/build.rs": "fn main() {}\n",
+                "apps/x/surface.json": "{}\n", ".git/HEAD": "ref\n", "target/debug/out": "built\n",
+            }
+            for name, text in files.items():
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).write_text(text)
+            (tree / "crates/linked").symlink_to("a")
+            (tree / "crates/a/README.md").symlink_to("../../apps/x/surface.json")
+            unify.shaped_copy(tree, copy)
+            for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
+                         "crates/a/Cargo.toml"):
+                self.assertEqual((copy / name).read_text(), files[name], name)
+            for name in ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "crates/a/build.rs",
+                         "apps/x/surface.json"):
+                self.assertEqual((copy / name).read_text(), "", name)
+            self.assertFalse((copy / ".git").exists())
+            self.assertFalse((copy / "target").exists())
+            self.assertEqual(str((copy / "crates/linked").readlink()), "a")
+            self.assertTrue((copy / "crates/a/README.md").is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()
