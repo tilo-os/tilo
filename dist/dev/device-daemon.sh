@@ -35,19 +35,11 @@ start_device_daemon() {
         ((tries--)) || { echo "the device daemon did not open $socket (see $log)" >&2; return 1; }
         sleep 0.1
     done
-    python3 -I - "$socket" <<'PY'
-import json, socket, sys
-
-# The call `tilo`'s first command makes (tilo_api::daemon::DaemonPlace::found).
-ask = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-       "params": {"name": "tilo_do", "arguments": {"path": "devices#found", "args": {}}}}
-with socket.socket(socket.AF_UNIX) as native:
-    native.settimeout(120)
-    native.connect(sys.argv[1])
-    native.sendall((json.dumps(ask) + "\n").encode())
-    answer = native.makefile().readline()
-if '"error"' in answer or '"isError":true' in answer.replace(" ", ""):
-    if "this device is a person's already" not in answer:
-        sys.exit(f"the device daemon founded no person: {answer.strip()}")
-PY
+    # A computer no person's certificate names yet founds its person through the daemon, as its
+    # first `tilo` command does: the daemon answers the call under an invocation while the
+    # person's services start, and the call is followed to the person or to the reason there is
+    # none (`tilo-runtime --found-person`, tilo_api::daemon::DaemonPlace::found).
+    env -u TILO_RUNTIME_PROFILE -u WAYLAND_DISPLAY -u DISPLAY \
+        "$bin/tilo-runtime" --found-person \
+        || { echo "the device daemon founded no person" >&2; return 1; }
 }

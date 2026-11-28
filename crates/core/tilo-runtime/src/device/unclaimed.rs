@@ -1014,8 +1014,12 @@ impl DeviceOnly {
                     done.complete(Ok(answering.keep(invocation, update)));
                 }
                 // The founding ends with what kept the person's workspace from being bound:
-                // answered as the refusal it is, never as a person whose workspace is here.
-                Err(why) => done.complete(Err(ActionCallError::refused(why))),
+                // answered as the refusal it is, never as a person whose workspace is here,
+                // and kept on the call so whoever follows it by its id reads the same reason.
+                Err(why) => {
+                    let _ = answering.keep(invocation, failed(invocation, &why));
+                    done.complete(Err(ActionCallError::refused(why)));
+                }
             }
         });
         answer

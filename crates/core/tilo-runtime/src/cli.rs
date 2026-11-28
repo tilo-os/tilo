@@ -28,6 +28,12 @@ pub const CHOOSER_HELPER_ARG: &str = "--file-chooser";
 /// it), as its running daemon answers it, and exits.
 pub const DEVICE_INFO_ARG: &str = "--device-info";
 
+/// Founds this computer's person through its running daemon (`devices#found`), as the first
+/// `tilo` command does, and exits: a development session's start has no `tilo` beside it, and
+/// the call is answered pending while the person's services start, so it is followed to the
+/// person or to the reason they were not founded.
+pub const FOUND_PERSON_ARG: &str = "--found-person";
+
 /// Prints the tools a workspace's MCP server offers an agent, as JSON, and exits.
 pub const TOOLS_JSON_ARG: &str = "--tools-json";
 
@@ -61,19 +67,13 @@ fn run() -> io::Result<()> {
     // The tools a hosted workspace offers an agent, without a workspace or a session:
     // `tools/docs/reference/mcp_tools.py` writes their reference from this answer, so the page
     // is the server's own list.
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == TOOLS_JSON_ARG)
-    {
+    if first_argument_is(&arguments, TOOLS_JSON_ARG) {
         println!("{}", tilo_mcp::tools_json());
         return Ok(());
     }
     // What each workspace a server's state directory keeps holds where its types' readers are
     // not: counts an operator reads with the daemon stopped, and nothing written.
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == READERS_REPORT_ARG)
-    {
+    if first_argument_is(&arguments, READERS_REPORT_ARG) {
         let [_, workspaces, surfaces] = arguments.as_slice() else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -96,10 +96,7 @@ fn run() -> io::Result<()> {
     }
     // What this computer's device is, as its daemon answers it: a workspace VM's keeper reads it
     // to learn the device its daemon logged in as. Only the daemon reads the device's key.
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == DEVICE_INFO_ARG)
-    {
+    if first_argument_is(&arguments, DEVICE_INFO_ARG) {
         let info = tilo_device_identity::login::daemon::DeviceActions::here(
             tilo_api::calls::device_keys(),
         )
@@ -109,18 +106,15 @@ fn run() -> io::Result<()> {
         println!("{info}");
         return Ok(());
     }
+    if first_argument_is(&arguments, FOUND_PERSON_ARG) {
+        return found_person();
+    }
     #[cfg(target_os = "macos")]
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == CHOOSER_HELPER_ARG)
-    {
+    if first_argument_is(&arguments, CHOOSER_HELPER_ARG) {
         return tilo_dialogs::confined::run_chooser_helper();
     }
     #[cfg(target_os = "macos")]
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == CONSENT_HELPER_ARG)
-    {
+    if first_argument_is(&arguments, CONSENT_HELPER_ARG) {
         return tilo_dialogs::confined::run_consent_helper();
     }
     let args = daemon::parse_args(arguments)?;
@@ -160,6 +154,21 @@ fn run() -> io::Result<()> {
             capture.as_deref(),
         ),
     }
+}
+
+/// Whether the command line's first argument is `argument`: what names one of this program's
+/// own modes, which run before the daemon's arguments are read.
+fn first_argument_is(arguments: &[OsString], argument: &str) -> bool {
+    arguments.first().is_some_and(|first| first == argument)
+}
+
+/// Founds this computer's person through its running daemon, followed to the person or to the
+/// reason there is none: what a development session's start asks, as `tilo`'s first command does.
+fn found_person() -> io::Result<()> {
+    tilo_api::daemon::this_computer()
+        .and_then(|place| place.found(&tilo_api::daemon::Founding::default()))
+        .map_err(io::Error::other)?;
+    Ok(())
 }
 
 /// Run the executable named `program`, serving the Automerge isolation workers that re-enter it
