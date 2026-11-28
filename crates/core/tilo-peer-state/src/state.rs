@@ -144,6 +144,8 @@ pub(crate) use durable::Durable;
 use durable::brought_up;
 pub use durable::{DURABLE_VERSION, DurableLayout, LayoutChange, PartRun};
 pub(crate) use durable::{DocumentParts, DurableParts};
+#[cfg(test)]
+pub(crate) use written_under::HISTORY_READ;
 mod copied;
 mod receiving;
 mod records;

@@ -216,6 +216,39 @@ tilo_test_env::scenario! {
     }
 }
 
+/// A copy that read ahead for a write naming older governance, on another thread and a copy of
+/// its state, as a replay does with the workspace let go, judges the write without building the
+/// governance's history again: the governance at the heads it names is forked already.
+#[test]
+fn a_write_read_ahead_for_is_judged_without_reading_history_again() {
+    let mut story = demotion();
+    let guest = story.guest.clone();
+    let NeighbourMsg::AppDocument {
+        app_id,
+        document_id,
+        envelope,
+        ..
+    } = story.beside.clone()
+    else {
+        panic!("a document write")
+    };
+    let ahead = story.owner_copy.clone();
+    std::thread::spawn(move || {
+        ahead.read_ahead([(app_id.as_str(), document_id.as_str(), &*envelope)]);
+    })
+    .join()
+    .unwrap();
+    let read = || crate::state::HISTORY_READ.with(std::cell::Cell::get);
+    let before = read();
+    let refusal = handed(&mut story.owner_copy, &guest, story.beside.clone()).unwrap_err();
+    assert!(refusal.contains("forbidden"), "{refusal}");
+    assert_eq!(
+        read() - before,
+        0,
+        "the write is judged under governance read ahead"
+    );
+}
+
 /// The owner's send from the mailbox: a reach outside the workspace, which
 /// its owner may make and an administrator must ask for.
 fn send() -> Did {

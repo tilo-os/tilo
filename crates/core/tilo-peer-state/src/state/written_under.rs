@@ -82,6 +82,19 @@ fn forks() -> &'static Forks {
     FORKS.get_or_init(Mutex::default)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread read the governance's whole history to judge a write: a
+    /// fork at a write's heads, or a reading of what was written since them.
+    pub(crate) static HISTORY_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count a reading of the governance's whole history, for the tests that pin who reads it.
+fn history_read() {
+    #[cfg(test)]
+    HISTORY_READ.with(|read| read.set(read.get().saturating_add(1)));
+}
+
 /// `doc` as it was at `heads`.
 fn forked(doc: &CachedDocument, heads: &BTreeSet<ChangeHash>) -> Result<CachedDocument, String> {
     let key: Vec<ChangeHash> = heads.iter().copied().collect();
@@ -96,6 +109,7 @@ fn forked(doc: &CachedDocument, heads: &BTreeSet<ChangeHash>) -> Result<CachedDo
         fork.with_apps(doc.apps_read());
         return Ok(fork);
     }
+    history_read();
     let fork: CachedDocument = automerge::AutoCommit::from_document(
         doc.committed_document()
             .fork_at(&key)
@@ -116,6 +130,37 @@ fn forked(doc: &CachedDocument, heads: &BTreeSet<ChangeHash>) -> Result<CachedDo
 
 /// How many changes back from the governance held [`only_coverage_since`] reads.
 const COVERAGE_STEPS: usize = 8;
+
+/// Answers of [`only_coverage_since`], by the heads of the governance asked and the heads the
+/// write named, newest last: telling builds the changes since from the whole operation log, and
+/// a copy that read ahead for the writes it is about to judge ([`StatePeer::read_ahead`]) has
+/// asked already.
+type CoverageAnswers = Mutex<VecDeque<((Vec<ChangeHash>, BTreeSet<[u8; 4]>), bool)>>;
+
+fn coverage_answers() -> &'static CoverageAnswers {
+    static ANSWERS: OnceLock<CoverageAnswers> = OnceLock::new();
+    ANSWERS.get_or_init(Mutex::default)
+}
+
+/// [`only_coverage_since`], answered once for a governance state and the heads a write named.
+fn only_coverage_since_held(doc: &CachedDocument, named: &BTreeSet<[u8; 4]>) -> bool {
+    let key = (doc.committed_document().get_heads(), named.clone());
+    if let Some((_, answer)) = coverage_answers()
+        .lock_recover()
+        .iter()
+        .find(|(held, _)| *held == key)
+    {
+        return *answer;
+    }
+    history_read();
+    let answer = only_coverage_since(doc, named);
+    let mut answers = coverage_answers().lock_recover();
+    if answers.len() == FORKS_KEPT {
+        answers.pop_front();
+    }
+    answers.push_back((key, answer));
+    answer
+}
 
 /// Whether the governance `doc` holds is the one at the heads `named` names with nothing written
 /// since but checkpoint coverage and durable receipts, which no judgement of who may write reads:
@@ -184,6 +229,22 @@ impl StatePeer {
     /// # Errors
     ///
     /// The cuts the workspace keeps do not read.
+    /// Read ahead what judging `writes` needs of the governance this copy holds: the governance
+    /// at the heads each names, forked once for every copy of the process, and whether what was
+    /// written since is coverage alone. Both cost the governance's whole history, so a caller
+    /// about to judge writes that name older governance, a replay of what a store kept, reads
+    /// ahead on a copy of the state, with the workspace let go, and judges them under it after.
+    pub fn read_ahead<'a>(
+        &self,
+        writes: impl IntoIterator<Item = (&'a str, &'a str, &'a SignedOp)>,
+    ) {
+        for (app, document, write) in writes {
+            if let Err(error) = self.judged_under(app, document, write, true) {
+                tracing::warn!(%error, "the governance a write names was not read ahead");
+            }
+        }
+    }
+
     pub(super) fn judged_under(
         &self,
         app: &str,
@@ -202,7 +263,7 @@ impl StatePeer {
         if !named.is_empty() && named == current {
             return Ok(Under::Now);
         }
-        if !named.is_empty() && only_coverage_since(doc, &named) {
+        if !named.is_empty() && only_coverage_since_held(doc, &named) {
             return Ok(Under::Now);
         }
         let changes = doc.changes_named();

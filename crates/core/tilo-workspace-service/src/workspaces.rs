@@ -3212,7 +3212,10 @@ impl Workspaces {
         let Ok(state) = self.workspace(workspace).await else {
             return None;
         };
-        let workspace_id = state.lock().await.workspace_id();
+        let (workspace_id, peer) = {
+            let hosted = state.lock().await;
+            (hosted.workspace_id(), hosted.peer().clone())
+        };
         let retained = match self.inner.records.retained_settled(workspace_id).await {
             Ok(retained) => retained,
             Err(error) => {
@@ -3222,6 +3225,35 @@ impl Workspaces {
         };
         #[cfg(feature = "device-keys")]
         self.found_retained(workspace, &state, &retained).await;
+        // The governance an older write names is forked from the whole history: read ahead on a
+        // copy of the state, with the workspace let go, so the writes and reads of everyone else
+        // do not wait behind it while the replay judges them.
+        let writes: Vec<(String, String, collab_types::SignedOp)> = retained
+            .iter()
+            .filter_map(|retained| {
+                match neighbour_wire::NeighbourMsg::decode(&retained.body).ok()? {
+                    neighbour_wire::NeighbourMsg::AppDocument {
+                        app_id,
+                        document_id,
+                        envelope,
+                        ..
+                    } => Some((app_id, document_id, *envelope)),
+                    _ => None,
+                }
+            })
+            .collect();
+        if !writes.is_empty()
+            && let Err(error) = tokio::task::spawn_blocking(move || {
+                peer.read_ahead(
+                    writes
+                        .iter()
+                        .map(|(app, document, write)| (app.as_str(), document.as_str(), write)),
+                );
+            })
+            .await
+        {
+            tracing::warn!(%workspace, %error, "the governance a replay judges by was not read ahead");
+        }
         let mut hosted = state.lock().await;
         self.recall_retained(&mut hosted, retained).await
     }
