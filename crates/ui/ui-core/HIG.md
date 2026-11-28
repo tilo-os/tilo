@@ -923,7 +923,7 @@ a composer, both have a timeline) would produce one app that does neither job.
 What they do not differ in is the *mechanics*: when a day starts, what time a
 line was said, whether it arrived, what happens to a draft, which key sends, and
 what an attachment does when you touch it. Those live once, in
-[`widget::conversation`](src/widget/conversation/mod.rs), and an app that invents
+[`ui-conversation`](../ui-conversation/src/lib.rs), and an app that invents
 its own is a defect of the same class as a hand-rolled text field (§8).
 
 | Piece | The rule |
