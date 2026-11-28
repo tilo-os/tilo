@@ -860,6 +860,7 @@ view window(f: Firewall) {
     state sort_by: Text = "action"
     state descending: Bool = false
     let now = device.firewall
+    on show(zone: Zone): set(chosen, zone.kind)
     let shown_kind = if let zone = zone_shown(f, chosen) { zone.kind } else { "" }
     let title = if shown_kind == "" { "Firewall" } else { zone_title(shown_kind) }
     ui.NavShell(content_kind: .page, title: title, sidebar_title: "Firewall") {

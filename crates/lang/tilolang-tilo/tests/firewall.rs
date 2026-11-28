@@ -156,6 +156,40 @@ fn the_window_lists_the_zones_and_their_rules() {
     }
 }
 
+/// A zone is a place of the window: search, a link or an agent opening it lands the window on
+/// that zone's page.
+#[test]
+fn a_zone_opens_on_its_page_in_the_window() {
+    let app = installed(READING);
+    let window = app.window();
+    let Value::List(zones) = app
+        .host
+        .runtime()
+        .read(app.root(), "zones")
+        .expect("the zones read")
+    else {
+        panic!("zones are a list")
+    };
+    let work = zones
+        .iter()
+        .find_map(|zone| {
+            let Value::Ref(zone) = zone else { return None };
+            let held = std::rc::Rc::unwrap_or_clone(zone.target.clone());
+            let kind = app.host.runtime().read(&held, "kind").expect("kind");
+            (kind == Value::text("work")).then_some(held)
+        })
+        .expect("the work zone");
+    assert!(
+        window.show(&work).expect("the zone opens"),
+        "the window shows zones"
+    );
+    assert_eq!(
+        window.view_state("chosen"),
+        Some(Value::text("work")),
+        "the window is on the work zone"
+    );
+}
+
 #[test]
 fn the_zone_page_reads_the_active_zone_and_its_details() {
     let app = installed(READING);
