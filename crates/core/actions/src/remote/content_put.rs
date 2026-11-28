@@ -219,7 +219,9 @@ pub enum ContentPutAnswer {
 }
 
 /// The uploads a provider keeps open for the callers that began them over a
-/// session, each answerable only to its own caller.
+/// session, each answerable only to its own caller: the one who began it, or
+/// that caller on a connection admitted after the one it began on ended, so a
+/// lost connection goes on rather than losing the bytes it carried.
 #[derive(Default)]
 pub struct HostedContentPuts {
     open: std::sync::Mutex<HostedOpen>,
@@ -255,7 +257,7 @@ impl HostedContentPuts {
             .lock_recover()
             .uploads
             .get(&upload)
-            .filter(|open| open.caller == *caller)
+            .filter(|open| caller.continues(&open.caller))
             .map(|open| ContentPutAnswer::Appended {
                 written: open.put.written(),
             })
@@ -273,7 +275,7 @@ impl HostedContentPuts {
         let mine = open
             .uploads
             .values()
-            .filter(|open| open.caller == *caller)
+            .filter(|open| caller.continues(&open.caller))
             .count();
         if mine >= MAX_OPEN_CONTENT_PUTS {
             return Err(ActionCallError::InvalidRequest {
@@ -421,7 +423,7 @@ impl HostedContentPuts {
                 let entry = open
                     .uploads
                     .get_mut(&upload)
-                    .filter(|open| open.caller == *caller)
+                    .filter(|open| caller.continues(&open.caller))
                     .ok_or_else(|| gone(upload))?;
                 entry.touched = now;
                 let appended = entry.put.append(offset, &chunk);
@@ -448,7 +450,7 @@ impl HostedContentPuts {
                 let found = open
                     .uploads
                     .get(&upload)
-                    .filter(|open| open.caller == *caller)
+                    .filter(|open| caller.continues(&open.caller))
                     .ok_or_else(|| gone(upload))?;
                 // Short of its size, the upload stays open to be completed.
                 let (written, size) = (found.put.written(), found.put.size());

@@ -120,12 +120,18 @@ impl Frames {
                     )
                 },
             );
-        Some(Self::new(move |workspace| {
-            let daemon = daemon
-                .upgrade()
-                .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
-            daemon.program_tree_from(workspace, &program)
-        }))
+        Some({
+            let mut frames = Self::new(move |workspace| {
+                let daemon = daemon
+                    .upgrade()
+                    .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
+                daemon.program_tree_from(workspace, &program)
+            });
+            // The uploads are the device's, begun on any of its connections: a program that lost
+            // its connection takes its upload up on the next, as the person's own connection does.
+            frames.uploads = Arc::clone(&self.uploads);
+            frames
+        })
     }
 
     /// These frames, their connection's requests of `/v1` answered by an API of its own over
