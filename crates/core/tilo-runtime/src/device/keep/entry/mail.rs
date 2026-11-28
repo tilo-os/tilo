@@ -16,8 +16,8 @@
 //! `{{#name}}…{{/name}}`, or only when none is, `{{^name}}…{{/name}}`. Only those
 //! placeholders are allowed where they belong, each is filled once, and a filled
 //! value is never searched for placeholders again: a name or address that spells
-//! `{{link}}` stays text. The `mail-preview <dir>` command of `tilo-server` writes
-//! every mail as it is sent.
+//! `{{link}}` stays text. The tests' `preview` writes every mail as it is
+//! sent.
 //!
 //! A [`EntryMail`] hands what it sends to the outbox it opened, which
 //! sends through a [`Mailer`] — [`Resend`] over its HTTPS API, or a fake in

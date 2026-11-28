@@ -478,17 +478,6 @@ that workspace environment's own, never in a guest sharing the host's kernel
   session it came from (`ush::hosted_vm::MachineAgents`), which decides what
   it is. It ends with the program
   ([`agent_socket.rs`](../../crates/vm/linux-vm-agent/src/agent_socket.rs)).
-  The server asks the person whose Terminal `run` the workspace admitted for
-  that session, on their approving devices, whether the program may work in
-  the workspace as `<client>@<environment>#n` (numbered from one in each
-  workspace since the server started). "Always allow" is kept for that person
-  per environment, executable and client name. Allowed, it acts as that agent
-  for them through the workspace's actions, held to their access and an
-  agent's bound, and History keeps what it does as that agent's; a session
-  nobody is known to have started is refused before anyone is asked
-  ([`machine_agents.rs`](../../crates/core/tilo-server/src/machine_agents.rs)).
-  This holds where the server runs its workspaces' shells itself; where their
-  machines are on VM hosts, the hosts do not carry these connections back yet.
 - **Secrets:** a workspace hands items of its vault to the programs its VM
   starts through Terminal's machine secrets (`MachineSecret` records under its
   `MachineSecrets` root, read by

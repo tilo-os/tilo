@@ -122,7 +122,7 @@ pub use tilo_server_client::ServerAddress;
 /// Where to connect and as whom.
 #[derive(Clone)]
 pub struct PeerConfig {
-    /// The user's host (`tilo-server`).
+    /// The user's host (the daemon).
     pub host: ServerAddress,
     /// This device's certificate.
     pub cert: DeviceCert,

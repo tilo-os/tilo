@@ -1,10 +1,8 @@
-//! On-disk config schema for `tilo-server`.
-//!
-//! The daemon reads a TOML file — path is passed via `--config` and
-//! defaults to `/etc/tilo/server.toml`. The file contains
-//! filesystem paths + a listen address + policy. Which workspaces a server
-//! holds is decided by the workspaces themselves (their governance), never by
-//! this file. Any secrets stay on disk under those paths and are never
+//! On-disk config schema for the daemon's `server.toml`, at the path
+//! `TILO_SERVER_CONFIG` names (`/etc/tilo/server.toml` by default). The file
+//! contains filesystem paths + a listen address + policy. Which workspaces a
+//! server holds is decided by the workspaces themselves (their governance),
+//! never by this file. Any secrets stay on disk under those paths and are never
 //! inlined here.
 //!
 //! Example:

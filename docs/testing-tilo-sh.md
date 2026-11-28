@@ -132,7 +132,7 @@ Everything listens on `127.0.0.1`. Ports start at `TILO_SH_PORT_BASE`
 
 | Service | Production | Locally |
 | --- | --- | --- |
-| Lounge server | `eu1.tilo.sh` and `live-eu1.tilo.sh`, image `lounge` | `tilo-server` through the image's entrypoint, laid out by the image's context script, behind production's Caddy at `127.0.0.1:24100` and `127.0.0.1:24106`; its entry takes people by invitation and keeps a wait list (`TILO_SH_ADMISSION=open` admits anyone as a guest, which the checks ask for) |
+| Lounge server | `eu1.tilo.sh` and `live-eu1.tilo.sh`, image `lounge` | `tilo-runtime` through the image's entrypoint, laid out by the image's context script, behind production's Caddy at `127.0.0.1:24100` and `127.0.0.1:24106`; its entry takes people by invitation and keeps a wait list (`TILO_SH_ADMISSION=open` admits anyone as a guest, which the checks ask for) |
 | Mail (wait-list confirmations, invitations) | Resend | a sink that keeps each mail as a file at `127.0.0.1:24123`; `stack.sh mail` lists them with their links |
 | A mail account's servers | the person's mail provider | with `TILO_SH_MAIL_STAND_IN=1`, an IMAP and an SMTP server with real sockets at `127.0.0.1:24124` and `127.0.0.1:24125` that take one made-up login, show an empty inbox and send nothing; its certificate is in this stack's trust bundle alone, and `stack.sh mail-account` prints the settings to type |
 | API server (MCP, `/v1`, keys, OAuth) | `mcp.tilo.sh`, image `api` | `tilo-api` at `http://localhost:24110` |

@@ -546,25 +546,20 @@ There are two device lists: `CertifiedFleet` (`tilo-user-identity`
 `fleet.rs`, a verifier) and the devices the person's own workspace holds
 (`so.tilo.devices/devices`), which every host reads through the daemon that
 keeps it.
-Revocation has a defect: `tilo-server` `admin.rs` `persist_fleet_revocation`
-defaults to `$XDG_CONFIG_HOME/tilo/identities`, while every other reader
-uses `tilo/identity`. It finds no fleet there and returns success, so by
-default a revocation never reaches the fleet.
 
-There are seven ways to add a device:
+There are five ways to add a device:
 
 1. The imager: the person's root on the machine writing an image certifies
    the image's new device key, and the key and certificate go where a
    ticket's login keeps them (`imager` `handoff.rs`).
 2. `tilo-identity` `certification_ceremony` with `pairing_code` and
    `enrollment/` (about 2,500).
-3. The `tilo-enroll` and `tilo-approve` binaries in `tilo-server` (1,741).
-4. `tilo login` with a ticket, the certify action on the device that issued
+3. `tilo login` with a ticket, the certify action on the device that issued
    it (`tilo_device_identity::login`, `tilo_peer_state::new_device`, `tilo-cli`
    `login.rs` and `device.rs`), and the tickets a page's host serves it
-   (`tilo-server` `web/tickets.rs`).
-5. The browser's `web/pairing.mjs` (348).
-6. The boot-key enrolment in `tilo-auth` `sibling/enrol.rs` (1,121).
+   (`tilo-server-protocol` `device_tickets.rs`).
+4. The browser's `web/pairing.mjs` (348).
+5. The boot-key enrolment in `tilo-auth` `sibling/enrol.rs` (1,121).
 
 ### What survives
 
@@ -722,24 +717,18 @@ An app's write goes from the app to the collaboration broker client
 (`collaboration`, 56,611), over the `runtime-collab` wire (14,012) to the
 workspace service's broker (`tilo-workspace-service` `apps/collab_app_broker`,
 65,255), and into `tilo-peer-state`'s owner journal. From there it travels
-one of two ways:
-
-- over `tilo-server/1` as `Envelope::Delta` (`tilo-server-protocol`,
-  `tilo-delivery-protocol` 1,946, `tilo-server-session` 4,819,
-  `tilo-server-client` 3,982), admitted by the host in `peer/` (16,274) and
-  kept by `persistence.rs` and `store/` (9,264);
-- or over the direct device link `tilo-peer-state-direct/3`
-  (`tilo-peer-state` `direct.rs`), kept by `tilo_peer_state::store::Store`.
-
-`workspaces/link_follow.rs` copies between the two.
+over the device link `tilo-peer-state-direct/4` (`tilo-server-protocol`
+`transport.rs`, `tilo-peer-state` `direct.rs`), which carries the workspace's
+records, its governance and the content they name on one connection; each
+device keeps what it reads in `tilo_peer_state::store::Store`.
 
 The copies:
 
 | Concept | Copies |
 |---|---|
-| Frame and document stores | `tilo-peer-state` `Store` (one frame file per write); the host's retained store (`tilo-workspace-service` `store/`, `persistence.rs`, `compaction.rs`) and `tilo-server-store` (1,298); `fs` `kept_documents` |
-| Compaction | `tilo-workspace-service` `compaction.rs` and `store/compaction.rs`; `tilo-peer-state` `sealed_compaction`; `tilo-workspace-service` `sealed_documents` and `repaired_documents` |
-| Document sync protocols | `tilo-server/1` deltas with co-edit and anti-entropy; `tilo-peer-state-direct/3`; `tilo-personal-store/1`; `tilo-server-sibling/2` |
+| Frame and document stores | `tilo-peer-state` `Store` (one frame file per write); the host's retained changes (`tilo-workspace-service` `workspaces/` `workspace_stores.rs`, `sealed_documents.rs`); `fs` `kept_documents` |
+| Compaction | `tilo-workspace-service` `workspaces/sealed_documents.rs` and `workspaces/replacing.rs`; `tilo-peer-state` `sealed_compaction` |
+| Document sync protocols | `tilo-peer-state-direct/4` (records, governance and content on one link) |
 | Resource index | `resource-store` (7,475, used only by the workspace service); `tilolang-tilo` `index/` on redb (10,614); `tilolang-tilo` `TiloStore` |
 | Brokers | `collaboration` `broker*.rs` (13,813); `collab_app_broker` (65,255) |
 | Settings | the host's `person_settings` (the person's and the device's sections are resources of the workspace, read through `settings-store`'s typed readers) |
@@ -762,8 +751,8 @@ and screen share only, never documents, and stays as it is.
   rebuilt from the kept signed frames.
 - **One wire and one link**: `NeighbourMsg` on one device link. Device to
   device and device to host are the same link, over iroh, and the page uses
-  the same framing over WebTransport. `tilo-server/1` goes: joining is a ticket and
-  there is no address lookup.
+  the same framing over WebTransport. Joining is a ticket and there is no
+  address lookup.
 - **One compaction**: `tilo-peer-state` `sealed_compaction`.
 - **One resource index**: `resource-store`, with a persistent backend taken
   from the tilolang redb pager. Every host of resources (the workspace

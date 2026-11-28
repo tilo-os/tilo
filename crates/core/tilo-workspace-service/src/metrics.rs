@@ -1,8 +1,7 @@
-//! Cheap per-workspace counters — accessible via
-//! `tilo-server status` and eventually a Prometheus endpoint.
+//! Cheap per-workspace counters, read by the daemon's embedder for its status
+//! reports.
 //!
-//! These are `AtomicU64` counters with no external client; a peer
-//! only observes them if it explicitly asks (`admin status`).
+//! These are `AtomicU64` counters with no external client of their own.
 //! Keeping them lock-free means the hot path (Delta fan-out) does
 //! not contend on the metrics mutex.
 //!
@@ -149,7 +148,7 @@ impl Metrics {
         }
     }
 
-    /// Read a snapshot of every counter (for `admin status`).
+    /// Read a snapshot of every counter.
     pub fn snapshot(&self) -> MetricsSnapshot {
         MetricsSnapshot {
             bytes_sent: self.bytes_sent.load(Ordering::Relaxed),

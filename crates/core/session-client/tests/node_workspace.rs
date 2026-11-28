@@ -3,8 +3,8 @@
 //! root behind a passkey with the production `identity.mjs`. A node is
 //! provisioned with a device key and an install token and no certificate;
 //! the root certifies it and the page installs the certificate through the
-//! node's install route, as `tilo-server run --web … --install-token-file`
-//! serves it. With it the root certifies the session beside the node, which
+//! node's install route, which serves it once the node was provisioned with
+//! an install token. With it the root certifies the session beside the node, which
 //! runs the person's apps and agents with a key of its own: the node vouches
 //! for that key, and the session becomes one of her devices, never a host.
 //! The node then starts as the founder's host: the page's own device connects,
@@ -251,7 +251,7 @@ async fn a_company_node_hosts_and_seals_the_workspace_people_join() {
     assert_eq!(delivered.user_public_key, root.public_key);
     assert!(!delivered.capabilities.can_admit_devices);
 
-    // It starts as `tilo-server run` then does: the person's host, on the
+    // It starts as the daemon then does: the person's host, on the
     // identity it was installed with.
     let cert = persist::read_owner_cert(&paths).unwrap().unwrap();
     let server = KeptServer::start(

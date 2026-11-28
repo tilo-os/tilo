@@ -23,8 +23,8 @@
 //! restarts into the generation that failed again.
 //!
 //! The update service, `tilo-server-update-apply` as root, asks this daemon
-//! over a socket in its state root ([`SOCKET`]), through `tilo-server
-//! rollout`, since the daemon itself may not restart the machine. A desktop
+//! over a socket in its state root ([`SOCKET`]), since the daemon itself may
+//! not restart the machine. A desktop
 //! never takes the lease: desktops holding a workspace together restart when
 //! their people do.
 

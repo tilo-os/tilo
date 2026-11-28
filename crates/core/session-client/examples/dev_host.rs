@@ -1,4 +1,4 @@
-//! A local host for browser runs of the runtime bundle: `tilo-server` serving
+//! A local host for browser runs of the runtime bundle: the daemon serving
 //! HTTPS with a certificate its local CA issues, a throwaway user root, and an
 //! approver that signs in every browser that asks to be one of the root's devices.
 //! Never use it outside development: anyone who reaches it is admitted.
