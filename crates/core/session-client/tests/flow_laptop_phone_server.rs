@@ -1005,17 +1005,16 @@ async fn flow_every_device_manages_every_other() {
 async fn offered_to_the_phone(
     f: &Rig,
     laptop_key: &str,
-) -> tilo_workspace_service::workspaces::person_workspace::devices::ContinuityOffer {
+) -> Option<tilo_workspace_service::workspaces::person_workspace::devices::ContinuityOffer> {
     use tilo_workspace_service::workspaces::person_workspace::{self, devices};
     let workspaces = f.desk.server.workspaces().unwrap();
     person_workspace::read::<devices::Devices>(workspaces, devices::DEVICES)
         .await
-        .expect("the record of the person's devices reads")
+        .ok()?
         .continuity
         .iter()
         .find(|(from, _)| from.as_str() == laptop_key)
         .map(|(_, offer)| offer.clone())
-        .expect("the laptop's offer is in the record")
 }
 
 /// One device moves a window onto another device's monitor: the laptop's Files window, on the
