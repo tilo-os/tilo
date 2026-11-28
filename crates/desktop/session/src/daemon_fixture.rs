@@ -589,6 +589,67 @@ impl TestDaemon {
         settle(&record, |record| record.devices.get(&key).is_some());
     }
 
+    /// Keep the interfaces `cert`'s device wakes through, and the networks they were last seen
+    /// on, in the person's record, as that device's daemon keeps them: devices that share one are
+    /// near each other.
+    pub fn keeping_routes(
+        &self,
+        cert: &DeviceCert,
+        routes: &[tilo_workspace_service::workspaces::person_workspace::wake::WakeRoute],
+    ) {
+        use tilo_workspace_service::workspaces::person_workspace::devices::Devices;
+        use tilo_workspace_service::workspaces::person_workspace::wake;
+        let record = self.person_devices();
+        record
+            .invoke(&Devices::KEEP_FACT.with((
+                hex::encode(cert.device_public_key),
+                hex::encode(postcard::to_allocvec(cert).expect("the certificate encodes")),
+                wake::WAKE_FACT.to_owned(),
+                wake::encoded(routes),
+            )))
+            .expect("the device keeps its interfaces");
+        let key = tilo_resource::Id::from_raw(hex::encode(cert.device_public_key));
+        settle(&record, |record| {
+            record
+                .devices
+                .get(&key)
+                .is_some_and(|device| wake::routes(device) == routes)
+        });
+    }
+
+    /// Say how the person's session stands on `device`, as that device says it of itself in the
+    /// person's record: what their other devices follow.
+    pub fn saying_session(
+        &self,
+        device: [u8; 32],
+        session: tilo_workspace_service::workspaces::person_workspace::devices::OwnerSession,
+    ) {
+        use tilo_workspace_service::workspaces::person_workspace::devices::Devices;
+        let record = self.person_devices();
+        record
+            .invoke(&Devices::saying_session(&device, session))
+            .expect("the device says its session");
+        let key = tilo_resource::Id::from_raw(hex::encode(device));
+        settle(&record, |record| {
+            record
+                .devices
+                .get(&key)
+                .is_some_and(|device| device.session == session)
+        });
+    }
+
+    /// How the person's session stands on `device`, as the record keeps it now.
+    #[must_use]
+    pub fn session_of(
+        &self,
+        device: [u8; 32],
+    ) -> Option<tilo_workspace_service::workspaces::person_workspace::devices::OwnerSession> {
+        let key = tilo_resource::Id::from_raw(hex::encode(device));
+        let record = self.person_devices();
+        record.read_now().ok()?;
+        record.get().devices.get(&key).map(|device| device.session)
+    }
+
     /// The person's devices as this daemon's shell reads them: their record and its readings of
     /// which devices are online and which are heard here, and the link that carries a route to
     /// another device.

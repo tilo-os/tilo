@@ -165,6 +165,8 @@ mod library_items;
 mod live_activities;
 #[path = "live_relay_bound.rs"]
 mod live_relay_bound;
+#[path = "lock_follows.rs"]
+mod lock_follows;
 #[path = "lockdown_live.rs"]
 mod lockdown_live;
 #[path = "log_says_once.rs"]
