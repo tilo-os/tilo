@@ -1662,21 +1662,23 @@ view book_window(book: Book) {
                 stack(fill, gap: .none) {
                     // The book's own job takes the file's cards, batch by batch: the row says
                     // how far through the file it is and how many cards it filed, and the job
-                    // goes on whether or not this window does.
+                    // goes on whether or not this window does. A job the first batch finished
+                    // shows its report instead: a paste of a few cards is never a row that
+                    // flashes, and the row appears only where the work outlasts one batch.
                     if let running = book.import {
                         if let job = engine.job(running.job) {
-                            stack(padding: .related) {
-                                ui.ListRow(
-                                    title: "Importing {running.filename}",
-                                    secondary: "{std.size(job.done)} of {std.size(job.total)}",
-                                    icon: .file_plus,
-                                )
-                                ui.ProgressBar(
-                                    value: if job.total > 0 {
-                                        job.done.to_float() / job.total.to_float()
-                                    } else { 0.0 },
-                                    label: "{tally_of(job.detail).cards} cards",
-                                )
+                            if job.state == .running and job.total > 0 {
+                                stack(padding: .related) {
+                                    ui.ListRow(
+                                        title: "Importing {running.filename}",
+                                        secondary: "{std.size(job.done)} of {std.size(job.total)}",
+                                        icon: .file_plus,
+                                    )
+                                    ui.ProgressBar(
+                                        value: job.done.to_float() / job.total.to_float(),
+                                        label: "{tally_of(job.detail).cards} cards",
+                                    )
+                                }
                             }
                         }
                     }
