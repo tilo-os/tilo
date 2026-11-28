@@ -1445,7 +1445,7 @@ impl StatePeer {
     pub(crate) fn approved_keys(&self, now: SystemTime) -> Vec<tilo_action_policy::Grant> {
         let workspace = &self.core.workspace;
         let now_ms = now_ns(now) / 1_000_000;
-        let workspace_doc = self.core.workspace_doc.as_deref();
+        let workspace_doc = self.core.workspace_doc.as_ref();
         // The workspace lists the grant once a server admitted the key to it;
         // its person revoking it there, or its expiry passing, ends it,
         // whatever its certificate says. So it ends the grants below, both the

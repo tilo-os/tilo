@@ -96,7 +96,7 @@ mod checkpoint_coverage;
 mod held;
 mod joined;
 mod publication;
-mod workspace_grants;
+pub(crate) mod workspace_grants;
 pub use workspace_grants::workspace_grants_of;
 mod imported_history;
 pub use imported_history::{IMPORTED_HISTORY_PREFIX, Imported, ImportedHistory};

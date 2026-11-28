@@ -43,6 +43,10 @@ pub(crate) struct CachedDocument {
     /// holds the workspace ([`crate::state::holder_role`]), once read: each host's address is
     /// checked against its signature.
     keeping: Carried<Vec<(tilo_workspace_join::TransportHint, crate::state::CopyRole)>>,
+    /// The grants the document records by their entries
+    /// ([`crate::state::workspace_grants::key_grants_of`]), once read.
+    grants:
+        Carried<std::collections::BTreeMap<String, collab_types::workspace_grant::WorkspaceGrant>>,
     /// The views of the state this one was changed from, when they were
     /// read: a change to a workspace of hundreds touches a row or two, so the
     /// rows whose bytes are as they were keep what reading them took
@@ -266,6 +270,7 @@ impl From<AutoCommit> for CachedDocument {
             apps: None,
             map_apps: Carried::default(),
             keeping: Carried::default(),
+            grants: Carried::default(),
             redemptions: Arc::default(),
             earlier: None,
             stored: Arc::default(),
@@ -305,6 +310,7 @@ impl DerefMut for CachedDocument {
         self.workspace_policy = Arc::default();
         self.map_apps = self.map_apps.passed_on(&self.doc);
         self.keeping = self.keeping.passed_on(&self.doc);
+        self.grants = self.grants.passed_on(&self.doc);
         self.redemptions = Arc::default();
         self.security_basis = Arc::default();
         self.named = Arc::default();
@@ -375,6 +381,17 @@ impl CachedDocument {
                     })
                     .collect()
             },
+        )
+    }
+    /// The grants this state records, by the entry each is kept under.
+    pub(crate) fn key_grants(
+        &self,
+    ) -> Arc<std::collections::BTreeMap<String, collab_types::workspace_grant::WorkspaceGrant>>
+    {
+        self.grants.read(
+            &self.doc,
+            collab_types::workspace_grant::WORKSPACE_GRANTS_KEY,
+            || crate::state::workspace_grants::key_grants_of(&self.doc),
         )
     }
     /// The apps the copy holding this state read, if it read any.
@@ -503,6 +520,7 @@ impl CachedDocument {
             apps: self.apps.clone(),
             map_apps: self.map_apps.passed_on(&self.doc),
             keeping: self.keeping.passed_on(&self.doc),
+            grants: self.grants.passed_on(&self.doc),
             ..Self::from(doc)
         }
     }

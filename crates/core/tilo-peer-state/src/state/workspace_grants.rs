@@ -37,30 +37,46 @@ pub enum GrantEnded {
     Expired,
 }
 
-/// The grant `doc` records for the key `device` speaks for: read from that one key's entry,
-/// without reading the others. An entry this build cannot read is no grant.
-fn key_grant_in(doc: &automerge::AutoCommit, device: &[u8; 32]) -> Option<WorkspaceGrant> {
+/// The grants `doc` records, by the entry each is kept under: what [`key_grant_in`] reads, once
+/// per state of the governance ([`crate::cached_document::CachedDocument::key_grants`]). An entry
+/// this build cannot read is no grant.
+pub(crate) fn key_grants_of(
+    doc: &automerge::AutoCommit,
+) -> std::collections::BTreeMap<String, WorkspaceGrant> {
     let Ok(Some((Value::Object(ObjType::Map), grants))) = doc.get(ROOT, WORKSPACE_GRANTS_KEY)
     else {
-        return None;
+        return std::collections::BTreeMap::new();
     };
-    let id = WorkspaceGrant::id_of(device);
-    let Ok(Some((Value::Scalar(value), _))) = doc.get(&grants, id.as_str()) else {
-        return None;
-    };
-    let automerge::ScalarValue::Str(json) = value.as_ref() else {
-        return None;
-    };
-    tilo_failure::ignored!(
-        "a grant entry that does not read back is no grant",
-        serde_json::from_str::<WorkspaceGrant>(json).ok()
-    )
+    doc.keys(&grants)
+        .filter_map(|id| {
+            let Ok(Some((Value::Scalar(value), _))) = doc.get(&grants, id.as_str()) else {
+                return None;
+            };
+            let automerge::ScalarValue::Str(json) = value.as_ref() else {
+                return None;
+            };
+            let grant = tilo_failure::ignored!(
+                "a grant entry that does not read back is no grant",
+                serde_json::from_str::<WorkspaceGrant>(json).ok()
+            )?;
+            Some((id, grant))
+        })
+        .collect()
 }
 
-/// Whether `doc` lists the key `device` speaks for as revoked by its person: read from that one
-/// key's entry, without reading the others.
+/// The grant `doc` records for the key `device` speaks for.
+fn key_grant_in(
+    doc: &crate::cached_document::CachedDocument,
+    device: &[u8; 32],
+) -> Option<WorkspaceGrant> {
+    doc.key_grants()
+        .get(&WorkspaceGrant::id_of(device))
+        .cloned()
+}
+
+/// Whether `doc` lists the key `device` speaks for as revoked by its person.
 #[must_use]
-fn revoked_key_in(doc: &automerge::AutoCommit, device: &[u8; 32]) -> bool {
+fn revoked_key_in(doc: &crate::cached_document::CachedDocument, device: &[u8; 32]) -> bool {
     key_grant_in(doc, device).is_some_and(|grant| grant.revoked_ms.is_some())
 }
 
@@ -68,8 +84,8 @@ fn revoked_key_in(doc: &automerge::AutoCommit, device: &[u8; 32]) -> bool {
 /// expiry they gave it passed. One rule for every place that reads whether a key's grant still
 /// stands, so nothing that decides a key's authority sees an ended grant as a live one.
 #[must_use]
-pub fn ended_key_in(
-    doc: &automerge::AutoCommit,
+pub(crate) fn ended_key_in(
+    doc: &crate::cached_document::CachedDocument,
     device: &[u8; 32],
     now_ms: u64,
 ) -> Option<GrantEnded> {
@@ -92,7 +108,7 @@ impl PeerGovernance<'_> {
         self.peer
             .core
             .workspace_doc
-            .as_deref()
+            .as_ref()
             .is_some_and(|doc| revoked_key_in(doc, device))
     }
 
