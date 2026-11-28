@@ -1208,8 +1208,11 @@ d-vt5ctxzy = Katalogübersicht
 
 d-kwmae5il = Entwerfen
     .doc = Bittet den Agenten, einen Kurzbefehl zu entwerfen, der tut, was die Beschreibung sagt.
+    .w-describe-what-the-shortcut-should-do = Beschreibe, was der Kurzbefehl tun soll
 
 d-kwmae5il-description = Beschreibung
+
+d-eopnofyv = Beschreiben~present
 
 d-aszyebp3 = Ändern
     .doc = Fragt den Agenten, was der Kurzbefehl anders tun soll.

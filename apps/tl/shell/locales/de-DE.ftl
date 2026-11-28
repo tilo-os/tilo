@@ -623,6 +623,11 @@ d-u2tma44r = Gerätebereich
     .w-everything-this-device-plays = Alles, was dieses Gerät abspielt
     .w-drive-with-this-pointer = { $label } mit diesem Zeiger bedienen
     .w-use-s-connection = Die Verbindung von { $label } nutzen
+    .w-use-s-camera-microphone-or-scanner = Kamera, Mikrofon oder Scanner von { $label } nutzen
+    .w-use-its-camera-here = Die Kamera des Geräts hier nutzen
+    .w-use-its-microphone-here = Das Mikrofon des Geräts hier nutzen
+    .w-use-its-scanner-here = Den Scanner des Geräts hier nutzen
+    .w-play-on-it-with-this-game = Damit mit diesem Gamecontroller spielen
 
 
 d-2abiywd2 = Kachel-Editor
@@ -1345,6 +1350,9 @@ d-hro7k2jr = Wartet
 
 d-uykuo63i = Person
     .doc = Die Person an diesem Gerät, mit ihrem Namen.
+
+d-imnqxzvh = Gehostet auf
+    .doc = Der Name des Desktops, in dem diese Sitzung gehostet wird, wenn sie in einem Fenster eines Desktops läuft, den sie nicht selbst gestartet hat: was die Leiste als Host angibt.
 
 d-yb7sokzs = Personen
     .doc = Die anderen, die im vorderen Arbeitsbereich hier sind.
@@ -2254,6 +2262,18 @@ d-zxfismzy = Verbindungszeile
     .w-joining-the-hotspot = Tritt dem Hotspot { $network } bei
     .w-waiting-for-your-answer = Wartet auf deine Antwort
     .w-waiting-for-an-answer-there = Wartet dort auf eine Antwort
+
+d-clyn4hnh = Remote-Titel
+    .w-this-game-controller-plays-on = Dieser Gamecontroller spielt auf { $label }
+    .w-s-game-controller-plays-here = Der Gamecontroller von { $label } spielt hier
+    .w-using-s-in = { $kind } von { $label } in { $app }
+    .w-uses-this-device-s = { $label } nutzt { $kind } dieses Geräts
+
+d-6odklzzf = Remote-Zeile
+    .w-waiting-for-an-answer-there = Wartet dort auf eine Antwort
+    .w-waiting-for-your-answer = Wartet auf deine Antwort
+    .w-in = In { $app }
+    .w-stops-when-leaves-the-front = Endet, wenn { $app } aus dem Vordergrund geht
 
 d-annpbov6 = Ort in der Nähe
     .w-away = Abwesend
