@@ -1,60 +1,12 @@
-//! The render broker: which workspace's render service draws which app, and keeping those
-//! services alive.
-//!
-//! The launcher writes each app's id and workspace before the app holds the broker's connection
-//! ([`tilo_render_protocol::broker`]); the broker reads that, never what the app says. The
-//! person's private workspaces share one service and every other workspace gets its own, so an
-//! app never shares a device, a cache or GPU memory with another workspace's apps.
+//! The session's render broker ([`tilo_render_service::host`]): the person's private workspaces,
+//! read from the seat's shell, draw in one service.
 
-use std::collections::{BTreeSet, HashMap};
-use std::io;
-use std::os::fd::AsFd;
-use std::os::unix::net::UnixStream;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
 
-use tilo_lock::MutexRecover as _;
-use tilo_render_protocol::broker as wire;
-use tilo_render_protocol::channel::Channel;
-use tilo_render_service::RENDER_NODE_ENV;
-use tilo_render_service::broker::{FromService, MODE, ToService};
+use tilo_render_service::host;
 use tilo_session_core::desktop::state::DesktopHandle;
-
-/// The service name of the person's private workspaces.
-pub(crate) const PRIVATE: &str = "private";
-
-/// How long a request waits for a starting service to be ready.
-const READY_WAIT: Duration = Duration::from_secs(10);
-
-/// A service that lived at least this long is not crash-looping.
-const STABLE_AFTER: Duration = Duration::from_secs(30);
-
-/// Most channels one app connection may hold open on the broker's books.
-const MAX_CHANNELS_PER_APP: usize = 32;
-
-/// Environment a service must not inherit: it talks to no display and no bus.
-const STRIPPED_ENV: &[&str] = &[
-    "WAYLAND_DISPLAY",
-    "WAYLAND_SOCKET",
-    "DISPLAY",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "TILO_SVC_RENDER_FD",
-    "TILO_RENDER_SOCKET",
-];
-
-/// Which service draws the apps of `workspace`, given the workspaces that draw privately
-/// ([`private_workspaces`]): the person's own when nobody else may read it, and one of its own
-/// otherwise.
-fn render_key(private: &BTreeSet<String>, workspace: Option<&str>) -> String {
-    match workspace {
-        // A workspace this session does not know is nobody's private one.
-        Some(workspace) if !private.contains(workspace) => format!("workspace:{workspace}"),
-        // Launched outside any workspace: by the person, from their own session.
-        _ => PRIVATE.to_owned(),
-    }
-}
 
 /// The workspaces of `tree` nobody but `person` may read, by their id: their apps draw in the
 /// private service.
@@ -73,497 +25,93 @@ fn private_workspaces(tree: &tilo_desktop_model::Layout, person: &str) -> BTreeS
         .collect()
 }
 
-/// Whether a service has come up: `Some(Ok(device))` once ready,
-/// `Some(Err(()))` if it failed, `None` while it starts; signalled when it
-/// changes.
-type Readiness = Arc<(Mutex<Option<Result<String, ()>>>, Condvar)>;
-
-/// A running service.
-struct Service {
-    channel: Arc<Channel>,
-    /// `Some(device)` once ready; `None` while it starts.
-    ready: Readiness,
-    /// Reaped by the service's watcher.
-    _child: Arc<Mutex<std::process::Child>>,
-}
-
-/// Restart bookkeeping for one key.
-#[derive(Default, Clone, Copy)]
-struct Crashes {
-    count: u32,
-    last_start: Option<Instant>,
-}
-
-/// An app channel the broker handed out.
-struct Live {
-    key: String,
-    workspace: Option<String>,
-}
-
-struct Inner {
-    /// The workspaces on the seat's shell whose apps draw in the private service, as the loop
-    /// decided at the shell's last change ([`render_key`]): what an app connecting on its own
-    /// thread is placed by, since only the loop reads the shell.
-    private: Mutex<BTreeSet<String>>,
+/// The broker; serves until dropped with the session.
+pub(crate) struct Broker {
+    served: host::Broker,
     person: String,
-    /// The render node of the GPU the compositor composites on, as the session reads it once the
-    /// backend is up: what every service opens.
-    node: Option<PathBuf>,
-    /// The program a service runs as: this session's own binary, which is a render service in its
-    /// own mode, or the session program a test's session names.
-    exe: PathBuf,
-    services: Mutex<HashMap<String, Service>>,
-    crashes: Mutex<HashMap<String, Crashes>>,
-    live: Mutex<HashMap<u64, Live>>,
-    next_connection: AtomicU64,
-    /// The shell revision the private workspaces and the live channels' keys were last decided at.
+    /// The shell revision the private workspaces were last decided at.
     checked: AtomicU64,
 }
 
-/// The broker; serves until dropped with the session.
-pub(crate) struct Broker {
-    inner: Arc<Inner>,
-}
-
 impl Broker {
-    /// Bind the broker's socket and, on a session that draws on a GPU, start
-    /// the private workspaces' service so the first app finds it warm.
-    ///
-    /// `node` is the render node the compositor composites on
-    /// ([`tilo_compositor::Compositor::render_node`]); a session with no GPU
-    /// draws in software, in a service of the same shape. `program` is the session program a
-    /// service runs as ([`crate::Options::render_service`]): this process's own when none is
-    /// named.
+    /// Serve the broker for the seat's shell `handle`. `node` is the render node the compositor
+    /// composites on ([`tilo_compositor::Compositor::render_node`]); a session with no GPU
+    /// draws in software. `program` is the session program a service runs as
+    /// ([`crate::Options::render_service`]): this process's own when none is named.
     ///
     /// # Errors
     ///
     /// When the socket cannot be bound or the acceptor cannot start.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "session helper: the broker accepts and serves on its own threads"
-    )]
     pub(crate) fn start(
         handle: &DesktopHandle,
         person: String,
         node: Option<PathBuf>,
         program: Option<PathBuf>,
     ) -> Result<Self, String> {
-        launcher::services::ensure_services_root()
-            .map_err(|error| format!("create render broker directory: {error}"))?;
-        let path = launcher::services::socket_for(wire::SERVICE);
-        if path.exists() {
-            std::fs::remove_file(&path)
-                .map_err(|error| format!("remove stale render broker socket: {error}"))?;
-        }
-        let listener = tilo_files::native::socket::bind(&path)
-            .map_err(|error| format!("bind render broker {}: {error}", path.display()))?;
         let exe = match program {
             Some(program) => program,
             None => std::env::current_exe()
                 .map_err(|error| format!("render broker: the session's own binary: {error}"))?,
         };
         let private = handle.read(|tree| private_workspaces(tree, &person));
-        let inner = Arc::new(Inner {
-            private: Mutex::new(private),
+        Ok(Self {
+            served: host::Broker::start(private, node, exe)?,
             person,
-            node,
-            exe,
-            services: Mutex::default(),
-            crashes: Mutex::default(),
-            live: Mutex::default(),
-            next_connection: AtomicU64::new(1),
             checked: AtomicU64::new(handle.revision()),
-        });
-        // Warm before the first app asks: starting a service opens its device and builds every
-        // vello pipeline, which the first app's first frame would otherwise wait on. A machine
-        // that draws on the CPU builds them too, in its software adapter, and slower than a GPU
-        // does: a cold service there held the first app's window for over a second.
-        let warm = Arc::clone(&inner);
-        std::thread::Builder::new()
-            .name("tilo-render-warm".into())
-            .spawn(move || {
-                if let Err(error) = warm.service(PRIVATE) {
-                    tracing::warn!(%error, "the private workspaces' render service did not start");
-                }
-            })
-            .map_err(|error| format!("render broker: {error}"))?;
-        let acceptor = Arc::clone(&inner);
-        std::thread::Builder::new()
-            .name("tilo-render-accept".into())
-            .spawn(move || {
-                for stream in listener.incoming() {
-                    match stream {
-                        Ok(stream) => {
-                            let inner = Arc::clone(&acceptor);
-                            if let Err(error) = std::thread::Builder::new()
-                                .name("tilo-render-app".into())
-                                .spawn(move || inner.serve_app(stream))
-                            {
-                                tracing::warn!(%error, "a render connection could not be served");
-                            }
-                        }
-                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                        Err(error) => {
-                            tracing::warn!(%error, "render broker accept failed");
-                            std::thread::sleep(Duration::from_millis(100));
-                        }
-                    }
-                }
-            })
-            .map_err(|error| format!("render broker: {error}"))?;
-        tracing::info!(path = %path.display(), "serving apps' render services");
-        Ok(Self { inner })
-    }
-
-    /// Decide again which workspaces of the seat's shell `handle` draw privately, and move apps
-    /// whose workspace changed hands between private and shared to the right service. Cheap when
-    /// the shell did not change: call every pass, on the loop.
-    pub(crate) fn sync_workspaces(&self, handle: &DesktopHandle) {
-        let revision = handle.revision();
-        if self.inner.checked.swap(revision, Ordering::AcqRel) == revision {
-            return;
-        }
-        *self.inner.private.lock_recover() =
-            handle.read(|tree| private_workspaces(tree, &self.inner.person));
-        let mut moved = Vec::new();
-        {
-            let mut live = self.inner.live.lock_recover();
-            live.retain(|connection, channel| {
-                let key = self.inner.key(channel.workspace.as_deref());
-                if key == channel.key {
-                    return true;
-                }
-                moved.push((*connection, channel.key.clone()));
-                false
-            });
-        }
-        let services = self.inner.services.lock_recover();
-        for (connection, key) in moved {
-            tracing::info!(
-                connection,
-                %key,
-                "a workspace changed hands: its app renders elsewhere now"
-            );
-            if let Some(service) = services.get(&key) {
-                let _ = service.channel.send(&ToService::Drop { connection }, &[]);
-            }
-        }
-    }
-}
-
-impl Inner {
-    /// Which service draws the apps of `workspace`, as the loop last decided.
-    fn key(&self, workspace: Option<&str>) -> String {
-        render_key(&self.private.lock_recover(), workspace)
-    }
-
-    /// Serve one app's broker connection: its handshake, then its requests.
-    fn serve_app(self: &Arc<Self>, mut stream: UnixStream) {
-        if let Err(error) = stream.set_read_timeout(Some(Duration::from_secs(5))) {
-            tracing::warn!(%error, "render broker: the handshake read has no timeout");
-        }
-        let handshake = match wire::read_handshake(&mut stream) {
-            Ok(handshake) => handshake,
-            Err(error) => {
-                tracing::warn!(%error, "render broker: no handshake");
-                return;
-            }
-        };
-        if let Err(error) = stream.set_read_timeout(None) {
-            tracing::warn!(%error, "render broker: the connection keeps its handshake timeout");
-        }
-        let mut mine: Vec<u64> = Vec::new();
-        while matches!(wire::read_request(stream.as_fd()), Ok(true)) {
-            mine.retain(|connection| self.live.lock_recover().contains_key(connection));
-            let channel = if mine.len() >= MAX_CHANNELS_PER_APP {
-                Err("too many windows".to_owned())
-            } else {
-                self.connect(&handshake)
-            };
-            match channel {
-                Ok((connection, channel)) => {
-                    mine.push(connection);
-                    if wire::answer(stream.as_fd(), Some(&channel)).is_err() {
-                        break;
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!(app = %handshake.app_id, %error, "no render service for the app");
-                    if wire::answer(stream.as_fd(), None).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-        let mut live = self.live.lock_recover();
-        for connection in mine {
-            live.remove(&connection);
-        }
-    }
-
-    /// A channel to the service of the app's workspace.
-    fn connect(self: &Arc<Self>, handshake: &wire::Handshake) -> Result<(u64, Channel), String> {
-        let key = self.key(handshake.workspace_id.as_deref());
-        let service = self.service(&key)?;
-        let (app, theirs) = Channel::pair().map_err(|error| error.to_string())?;
-        let connection = self.next_connection.fetch_add(1, Ordering::Relaxed);
-        service
-            .send(
-                &ToService::Connect {
-                    connection,
-                    app_id: handshake.app_id.clone(),
-                    workspace: key.clone(),
-                },
-                &[theirs.as_fd()],
-            )
-            .map_err(|error| error.to_string())?;
-        self.live.lock_recover().insert(
-            connection,
-            Live {
-                key,
-                workspace: handshake.workspace_id.clone(),
-            },
-        );
-        Ok((connection, app))
-    }
-
-    /// The running, ready service for `key` , started if there is none.
-    fn service(self: &Arc<Self>, key: &str) -> Result<Arc<Channel>, String> {
-        let (channel, ready) = {
-            let mut services = self.services.lock_recover();
-            if let Some(service) = services.get(key) {
-                (Arc::clone(&service.channel), Arc::clone(&service.ready))
-            } else {
-                let service = self.spawn(key)?;
-                let found = (Arc::clone(&service.channel), Arc::clone(&service.ready));
-                services.insert(key.to_owned(), service);
-                found
-            }
-        };
-        let (state, signal) = &*ready;
-        let (state, timeout) = signal
-            .wait_timeout_while(state.lock_recover(), READY_WAIT, |state| state.is_none())
-            .map_err(|_| "render service state poisoned".to_owned())?;
-        match &*state {
-            Some(Ok(_)) => Ok(channel),
-            Some(Err(())) => Err(format!("the {key} render service failed to start")),
-            None if timeout.timed_out() => Err(format!("the {key} render service is not ready")),
-            None => Err("render service state".to_owned()),
-        }
-    }
-
-    /// Start the service for `key` , waiting out the backoff of one that keeps dying.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "session helper: each service is watched by a thread of its own"
-    )]
-    fn spawn(self: &Arc<Self>, key: &str) -> Result<Service, String> {
-        let delay = {
-            let mut crashes = self.crashes.lock_recover();
-            let record = crashes.entry(key.to_owned()).or_default();
-            let delay = backoff(*record);
-            record.last_start = Some(Instant::now());
-            drop(crashes);
-            delay
-        };
-        if !delay.is_zero() {
-            tracing::warn!(
-                %key,
-                ?delay,
-                "render service keeps dying; waiting before starting it again"
-            );
-            std::thread::sleep(delay);
-        }
-        let (ours, theirs) = Channel::pair().map_err(|error| error.to_string())?;
-        let mut command = std::process::Command::new(&self.exe);
-        command
-            .arg(MODE)
-            .env(
-                RENDER_NODE_ENV,
-                // Once the compositor gave its GPU up (`tilo_ui_base::gpu::recover`), a service started after
-                // draws on the CPU too, instead of opening the dead GPU again.
-                self.node
-                    .clone()
-                    .filter(|_| tilo_ui_base::gpu::software_fallback().is_none())
-                    .map(PathBuf::into_os_string)
-                    .unwrap_or_default(),
-            )
-            // The service's socket, as its stdin, which it moves to the one descriptor it keeps:
-            // a descriptor placed anywhere else takes a `pre_exec` step, and that makes
-            // `Command::spawn` `fork()` the compositor (`runtime_portal::launch_hold`).
-            .stdin(std::process::Stdio::from(
-                theirs
-                    .as_fd()
-                    .try_clone_to_owned()
-                    .map_err(|error| error.to_string())?,
-            ));
-        for variable in STRIPPED_ENV {
-            command.env_remove(variable);
-        }
-        let child = command
-            .spawn()
-            .map_err(|error| format!("start the {key} render service: {error}"))?;
-        // The service's end goes with the command: only the service holds it from here.
-        drop((command, theirs));
-        tracing::info!(%key, pid = child.id(), "render service started");
-        let channel = Arc::new(ours);
-        let ready = Arc::new((Mutex::new(None), Condvar::new()));
-        let child = Arc::new(Mutex::new(child));
-        let watch = Watch {
-            key: key.to_owned(),
-            channel: Arc::clone(&channel),
-            ready: Arc::clone(&ready),
-            child: Arc::clone(&child),
-            started: Instant::now(),
-            broker: Arc::downgrade(self),
-        };
-        std::thread::Builder::new()
-            .name("tilo-render-watch".into())
-            .spawn(move || watch.run())
-            .map_err(|error| format!("watch the {key} render service: {error}"))?;
-        Ok(Service {
-            channel,
-            ready,
-            _child: child,
         })
     }
 
-    /// The service for `key` ended: forget it (if it is still the one on the books), so the next
-    /// request starts another, and count the death if it died young.
-    fn ended(&self, key: &str, channel: &Arc<Channel>, lived: Duration) {
-        {
-            let mut services = self.services.lock_recover();
-            if services
-                .get(key)
-                .is_some_and(|service| Arc::ptr_eq(&service.channel, channel))
-            {
-                services.remove(key);
-            }
+    /// Decide again which workspaces of the seat's shell `handle` draw privately. Cheap when the
+    /// shell did not change: call every pass, on the loop.
+    pub(crate) fn sync_workspaces(&self, handle: &DesktopHandle) {
+        let revision = handle.revision();
+        if self.checked.swap(revision, Ordering::AcqRel) == revision {
+            return;
         }
-        let mut crashes = self.crashes.lock_recover();
-        let record = crashes.entry(key.to_owned()).or_default();
-        record.count = if lived < STABLE_AFTER {
-            record.count.saturating_add(1)
-        } else {
-            0
-        };
-        drop(crashes);
-        self.live.lock_recover().retain(|_, live| live.key != key);
-    }
-}
-
-/// Watches one service: its ready message, then its end.
-struct Watch {
-    key: String,
-    channel: Arc<Channel>,
-    ready: Readiness,
-    child: Arc<Mutex<std::process::Child>>,
-    started: Instant,
-    broker: std::sync::Weak<Inner>,
-}
-
-impl Watch {
-    fn run(self) {
-        loop {
-            match self.channel.recv::<FromService>() {
-                Ok(received) => {
-                    let FromService::Ready { device, gpu } = received.message;
-                    tracing::info!(key = %self.key, %device, gpu, "render service ready");
-                    let (state, signal) = &*self.ready;
-                    *state.lock_recover() = Some(Ok(device));
-                    signal.notify_all();
-                }
-                Err(error) => {
-                    let status = self.child.lock_recover().wait();
-                    tracing::warn!(key = %self.key, %error, ?status, "render service ended");
-                    let (state, signal) = &*self.ready;
-                    {
-                        let mut state = state.lock_recover();
-                        if state.is_none() {
-                            *state = Some(Err(()));
-                        }
-                    }
-                    signal.notify_all();
-                    if let Some(broker) = self.broker.upgrade() {
-                        broker.ended(&self.key, &self.channel, self.started.elapsed());
-                    }
-                    return;
-                }
-            }
-        }
-    }
-}
-
-/// How long to wait before starting a service again that last started at `record.last_start` and
-/// died `record.count` times in a row young.
-fn backoff(record: Crashes) -> Duration {
-    match record.last_start {
-        Some(started) if started.elapsed() < STABLE_AFTER => Duration::from_millis(
-            100_u64.saturating_mul(1_u64.checked_shl(record.count.min(6)).unwrap_or(64)),
-        )
-        .min(Duration::from_secs(5)),
-        _ => Duration::ZERO,
+        self.served
+            .set_private(handle.read(|tree| private_workspaces(tree, &self.person)));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tilo_render_service::host::{PRIVATE, render_key};
 
-    tilo_test_env::scenario! {
-        fn the_render_service_is_private_to_a_workspace_and_restarted_with_patience;
+    #[test]
+    fn workspaces_render_in_the_private_service_only_while_nobody_else_is_in_them() {
+        let person = "person-at-this-device";
+        let mut tree = tilo_desktop_model::Layout::default();
+        let mut workspace =
+            tilo_desktop_model::Workspace::new(tilo_desktop_model::WorkspaceId::new(), "Notes");
+        workspace.policy.set_owner(person.to_owned());
+        let workspace_id = workspace.id().to_string();
+        tree.workspaces.push(workspace);
 
-        phase workspaces_render_in_the_private_service_only_while_nobody_else_is_in_them;
-        // The person's own workspace renders in the private service; a
-        // workspace anyone else may read, or one this session does not know,
-        // renders in a service of its own.
-        {
-            let person = "person-at-this-device";
-            let mut tree = tilo_desktop_model::Layout::default();
-            let mut workspace =
-                tilo_desktop_model::Workspace::new(tilo_desktop_model::WorkspaceId::new(), "Notes");
-            workspace.policy.set_owner(person.to_owned());
-            let workspace_id = workspace.id().to_string();
-            tree.workspaces.push(workspace);
+        assert_eq!(
+            render_key(&private_workspaces(&tree, person), Some(&workspace_id)),
+            PRIVATE,
+            "the person's own workspace"
+        );
+        assert_eq!(
+            render_key(&private_workspaces(&tree, person), None),
+            PRIVATE,
+            "a launch outside any workspace"
+        );
+        assert_eq!(
+            render_key(&private_workspaces(&tree, person), Some("elsewhere")),
+            "workspace:elsewhere"
+        );
 
-            assert_eq!(
-                render_key(&private_workspaces(&tree, person), Some(&workspace_id)),
-                PRIVATE,
-                "the person's own workspace"
-            );
-            assert_eq!(
-                render_key(&private_workspaces(&tree, person), None),
-                PRIVATE,
-                "a launch outside any workspace"
-            );
-            assert_eq!(
-                render_key(&private_workspaces(&tree, person), Some("elsewhere")),
-                "workspace:elsewhere"
-            );
-
-            for workspace in &mut tree.workspaces {
-                workspace.policy.add_member("ada", tilo_action_policy::Role::Editor);
-            }
-            assert_eq!(
-                render_key(&private_workspaces(&tree, person), Some(&workspace_id)),
-                format!("workspace:{workspace_id}"),
-                "a workspace someone else is in"
-            );
+        for workspace in &mut tree.workspaces {
+            workspace
+                .policy
+                .add_member("ada", tilo_action_policy::Role::Editor);
         }
-
-        phase a_service_that_keeps_dying_young_waits_longer_each_time;
-        {
-            let young = |count| Crashes {
-                count,
-                last_start: Some(Instant::now()),
-            };
-            assert_eq!(
-                backoff(Crashes::default()),
-                Duration::ZERO,
-                "the first start"
-            );
-            assert!(backoff(young(1)) < backoff(young(3)));
-            assert_eq!(backoff(young(30)), Duration::from_secs(5), "bounded");
-        }
+        assert_eq!(
+            render_key(&private_workspaces(&tree, person), Some(&workspace_id)),
+            format!("workspace:{workspace_id}"),
+            "a workspace someone else is in"
+        );
     }
 }

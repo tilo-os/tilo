@@ -191,6 +191,18 @@ pub fn host(program: &str) -> std::process::ExitCode {
     if let Some(code) = tilo_automerge_isolate::dispatch_early() {
         return std::process::ExitCode::from(code);
     }
+    // A workspace's render service is this executable in its own mode, started by the render
+    // broker this daemon serves while no session does.
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(code) = tilo_render_service::dispatch(&args) {
+            return code;
+        }
+        if let Ok(program) = std::env::current_exe() {
+            crate::apps::render_services_run_as(program);
+        }
+    }
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

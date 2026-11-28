@@ -28,6 +28,8 @@ pub mod buffers;
 #[cfg(target_os = "linux")]
 mod confine;
 mod gpu;
+#[cfg(target_os = "linux")]
+pub mod host;
 mod registry;
 mod service;
 mod surface;

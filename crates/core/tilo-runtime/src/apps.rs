@@ -57,6 +57,8 @@ mod instances;
 pub(crate) use instances::chosen_store;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::render_services_run_as;
 #[cfg(target_os = "macos")]
 mod macos;
 mod verified;
@@ -1637,6 +1639,10 @@ impl Apps {
             }
             return started;
         }
+        // With no session, nobody serves the render broker its window draws through: this
+        // daemon does.
+        #[cfg(target_os = "linux")]
+        linux::serve_renders();
         let launch = self.start_showing(app, workspace, Shows::Window, None, &Runs::default())?;
         self.watch(app, launch, || {})
             .map_err(|error| format!("could not watch {app}'s window: {error}"))

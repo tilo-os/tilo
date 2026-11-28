@@ -19,6 +19,49 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// The program a workspace's render service runs as: this daemon's executable, once its entry
+/// point named it ([`render_services_run_as`]). A daemon a test runs in-process names none, and
+/// serves no render broker.
+static RENDER_PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The render broker this daemon serves, once a window needed it with no session serving one.
+static RENDERS_SERVED: std::sync::Mutex<Option<tilo_render_service::host::Broker>> =
+    std::sync::Mutex::new(None);
+
+/// A workspace's render service runs as `program` in its own mode ([`tilo_render_service::dispatch`]).
+pub(crate) fn render_services_run_as(program: PathBuf) {
+    let _ = RENDER_PROGRAM.set(program);
+}
+
+/// Serve the render broker a tilolang window draws through, as a session does, while no session
+/// serves it: a window this daemon opens on another desktop's display draws through its
+/// workspace's render service exactly as under a session. Its services draw on the GPU the
+/// firmware brought the display up on ([`tilo_render_service::host::boot_render_node`]), the
+/// one a desktop composites on, and on the CPU where there is none.
+pub(super) fn serve_renders() {
+    use tilo_lock::MutexRecover as _;
+    let Some(program) = RENDER_PROGRAM.get() else {
+        return;
+    };
+    // Held while starting, so two windows opening at once start one broker.
+    let mut broker = RENDERS_SERVED.lock_recover();
+    if broker.is_some() || tilo_render_service::host::served() {
+        return;
+    }
+    let node = tilo_render_service::host::boot_render_node();
+    *broker = tilo_render_service::host::Broker::start(
+        std::collections::BTreeSet::new(),
+        node.clone(),
+        program.clone(),
+    )
+    .inspect(
+        |_| tracing::info!(node = ?node, "serving the apps' render broker: no session serves one"),
+    )
+    .inspect_err(|error| tracing::warn!(%error, "the apps' render broker is unavailable"))
+    .ok();
+    drop(broker);
+}
+
 /// The launcher's view of `XDG_RUNTIME_DIR`, beside the daemon's service sockets.
 const LAUNCH_RUNTIME_DIR: &str = "launch";
 /// A Unix socket path longer than this cannot be connected (`sun_path`).
