@@ -1091,16 +1091,21 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             // The face is the raised tier while that is a visible step off the ground it
             // stands on (a card re-points both), and a lift step of that ground where not.
             // The face is the raised tier while that is a visible step off the ground it
-            // stands on (a card re-points both), and a lift step of that ground where not. High
-            // contrast keeps its face on the ground: its boundary is the hairline edge below.
+            // stands on (a card re-points both), and where not, as few lift steps of that ground
+            // as make one: a warm or quiet palette's single step can fall short. High contrast
+            // keeps its face on the ground: its boundary is the hairline edge below.
             let ground = colors.surfaces.content;
-            let raised = if colors.palette.high_contrast
-                || tilo_ui_base::a11y::contrast_ratio(colors.surfaces.raised, ground)
-                    >= VISIBLE_STEP_MIN_CONTRAST
-            {
+            let seen = |face: Color| {
+                tilo_ui_base::a11y::contrast_ratio(face, ground) >= VISIBLE_STEP_MIN_CONTRAST
+            };
+            let raised = if colors.palette.high_contrast || seen(colors.surfaces.raised) {
                 colors.surfaces.raised
             } else {
-                colors.lift_on(ground, 1.0)
+                [1.0, 1.5, 2.0, 2.5, 3.0]
+                    .into_iter()
+                    .map(|steps| colors.lift_on(ground, steps))
+                    .find(|face| seen(*face))
+                    .unwrap_or_else(|| colors.lift_on(ground, 3.0))
             };
             let wanted = if role == ButtonRole::Destructive {
                 colors.semantic.danger

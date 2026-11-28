@@ -27,7 +27,10 @@ fn hex(c: Color) -> String {
 }
 
 fn themes() -> Vec<Theme> {
-    vec![Theme::dark(), Theme::light(), Theme::high_contrast()]
+    tilo_ui_base::theme::ALL_PRESETS_FOR_TEST
+        .iter()
+        .map(|theme| theme())
+        .collect()
 }
 
 /// A transparent fill is not a ground — the label lands on whatever the control
