@@ -3621,13 +3621,13 @@ mod tests {
         );
         assert_eq!(laptop.opener.as_deref(), Some("so.tilo.settings"));
         assert_eq!(
-            laptop.arguments.get("pane").and_then(|pane| pane.as_str()),
+            laptop.arguments.get("page").and_then(|page| page.as_str()),
             Some("devices_access")
         );
         let account = only(found(&search, &caller, "fastmail").await);
         assert_eq!(account.about, Some(IndexKind::Account));
         assert_eq!(
-            account.arguments.get("pane").and_then(|pane| pane.as_str()),
+            account.arguments.get("page").and_then(|page| page.as_str()),
             Some("external_accounts")
         );
         let aria = only(found(&search, &caller, "aria").await);

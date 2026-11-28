@@ -713,7 +713,7 @@ fn pressing_a_device_with_nothing_playing_opens_its_settings() {
                 "tl:so.tilo.settings",
                 "open_pane"
             ),
-            serde_json::Map::from_iter([("pane".to_owned(), serde_json::json!("devices_sync"))])
+            serde_json::Map::from_iter([("page".to_owned(), serde_json::json!("devices_sync"))])
         )),
         "a device without a screen is managed on the devices page, through the page's own row"
     );
@@ -759,7 +759,7 @@ fn pressing_a_device_with_nothing_playing_opens_its_settings() {
     );
     assert!(
         host.invoked.borrow().iter().any(|(target, arguments)| {
-            *target == displays && arguments.get("pane") == Some(&serde_json::json!("displays"))
+            *target == displays && arguments.get("page") == Some(&serde_json::json!("displays"))
         }),
         "a device that shows opens the displays page, through the page's own row: {:?}",
         host.invoked.borrow()

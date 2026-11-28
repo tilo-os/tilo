@@ -238,7 +238,7 @@ fn a_page_found_in_search_runs_that_pages_own_action() {
         "the page's own row shows it"
     );
     assert_eq!(
-        arguments["pane"], "external_accounts",
+        arguments["page"], "external_accounts",
         "the row names the page: {arguments:?}"
     );
 }

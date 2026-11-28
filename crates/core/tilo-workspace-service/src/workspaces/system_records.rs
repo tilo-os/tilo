@@ -71,14 +71,14 @@ static DEVICES_OPEN: RowOpen = RowOpen {
     app: tilo_app_id::apps::SETTINGS,
     resource: Some(SETTINGS_RESOURCE),
     action: OPEN_PANE,
-    arguments: &[("pane", "devices_access")],
+    arguments: &[("page", "devices_access")],
 };
 
 static ACCOUNTS_OPEN: RowOpen = RowOpen {
     app: tilo_app_id::apps::SETTINGS,
     resource: Some(SETTINGS_RESOURCE),
     action: OPEN_PANE,
-    arguments: &[("pane", "external_accounts")],
+    arguments: &[("page", "external_accounts")],
 };
 
 /// A person of the directory opens in Contacts at their own page: the window publishes what it

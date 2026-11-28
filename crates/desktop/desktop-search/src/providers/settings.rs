@@ -32,7 +32,7 @@ const PAGE_ANCHOR: &str = "settings.section:";
 const SETTING_ANCHOR: &str = "settings.setting:";
 /// Settings' action that shows a page, and the parameter naming its slug.
 const OPEN_PANE_ACTION: &str = "open_pane";
-const PANE_ARGUMENT: &str = "pane";
+const PAGE_ARGUMENT: &str = "page";
 /// The action Settings publishes to show a setting, and the parameter naming
 /// it.
 const SHOW_SETTING_ACTION: &str = "show_setting";
@@ -266,7 +266,7 @@ impl Settings {
 pub fn opening(workspace: &str, anchor: &str) -> InvokeTarget {
     if let Some(slug) = anchor.strip_prefix(PAGE_ANCHOR) {
         return InvokeTarget::action(SETTINGS_APP, workspace, SETTINGS_RESOURCE, OPEN_PANE_ACTION)
-            .with_argument(PANE_ARGUMENT, slug);
+            .with_argument(PAGE_ARGUMENT, slug);
     }
     if let Some(setting) = anchor.strip_prefix(SETTING_ANCHOR) {
         return InvokeTarget::action(
@@ -395,7 +395,7 @@ mod tests {
                     (
                         SETTINGS_RESOURCE.to_owned(),
                         OPEN_PANE_ACTION.to_owned(),
-                        Some((PANE_ARGUMENT.to_owned(), "network".to_owned()))
+                        Some((PAGE_ARGUMENT.to_owned(), "network".to_owned()))
                     ),
                     "the page's own row shows it, told which page"
                 );
