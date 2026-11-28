@@ -10,10 +10,9 @@ description = "An app's model as a WebAssembly module: the guest side of the doc
 name = "tilo_model_guest"
 path = "src/lib.rs"
 
-# The model modules an app's package carries build this for wasm32
-# (`apps/*-model-wasm`), sharing the workspace's lock and target directory so
-# its dependencies compile once across apps. Built with `--cfg
-# tilo_model_guest`, the resource layer's documents are the device's.
+# The guest ABI a model module is built against, and the layer the model engine
+# applies an app's module with: built with `--cfg tilo_model_guest`, the
+# resource layer's documents are the device's.
 
 [dependencies]
 getrandom = { version = "0.4", features = ["sys_rng"] }

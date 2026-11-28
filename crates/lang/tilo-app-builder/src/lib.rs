@@ -27,7 +27,6 @@ pub mod examples;
 mod font_assets;
 pub mod interface_versions;
 mod json;
-pub mod model_wasm;
 pub mod native_libs;
 /// Binding a package to a signed native SDK checks its ELF evidence, a Linux runtime bundle's.
 #[cfg(target_os = "linux")]
@@ -5437,12 +5436,6 @@ fn stage_payload(
         let destination = payload.join(tilo_surface_compile::FILE);
         std::fs::write(&destination, compiled)
             .with_context(|| format!("writing {}", destination.display()))?;
-    }
-    if let Some(module) = model_wasm::build(&spec.app_dir)? {
-        let destination = payload.join(model_wasm::MODEL_MODULE);
-        std::fs::copy(&module, &destination).with_context(|| {
-            format!("copying {} to {}", module.display(), destination.display())
-        })?;
     }
     for (cargo_bin, payload_path) in shipped {
         let source = built

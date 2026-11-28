@@ -1550,8 +1550,6 @@ readers = [
   "crates/lang/tilo-app-builder/src/capability_usage.rs",
   # Android packaging copies the standalone font catalog out of the SDK.
   "crates/lang/tilo-app-builder/src/android.rs",
-  # The model module embeds the wasm-opt argument list ("tools/web/wasm-opt-flags").
-  "crates/lang/tilo-app-builder/src/model_wasm.rs",
   "crates/lang/tilo-app-builder/src/resource_kinds.rs",
   "crates/lang/tilo-app-builder/src/native_sdk/tests.rs",
   # `--from-example` embeds the example apps' files.
