@@ -613,8 +613,7 @@ impl StatePeer {
             .workspace_doc
             .as_ref()
             .ok_or(MembershipError::RulesMissing)?
-            .workspace_policy(&self.core.workspace)
-            .clone();
+            .shared_policy(&self.core.workspace);
         Ok(access_of(policy, self.member_of(&source, now)?).granted(self.approved_keys(now)))
     }
     /// The access of the device `source` under `policy`, the workspace's
@@ -665,8 +664,7 @@ impl StatePeer {
             .workspace_doc
             .as_ref()
             .ok_or(MembershipError::RulesMissing)?
-            .workspace_policy(&self.core.workspace)
-            .clone();
+            .shared_policy(&self.core.workspace);
         let (_, delegate) = backend::member::role_in_history(&self.core, source, now)?;
         let cert = self
             .core
@@ -789,8 +787,7 @@ impl StatePeer {
             .workspace_doc
             .as_ref()
             .ok_or(MembershipError::RulesMissing)?
-            .workspace_policy(&self.core.workspace)
-            .clone();
+            .shared_policy(&self.core.workspace);
         Ok(access_of(
             policy,
             (

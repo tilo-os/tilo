@@ -30,7 +30,7 @@ pub(crate) struct CachedDocument {
     /// [`Self::stored_policy`], once read.
     stored_policy: Arc<OnceLock<tilo_action_policy::WorkspacePolicy>>,
     /// [`Self::workspace_policy`]: the stored policy with the apps [`Self::apps`] names.
-    workspace_policy: Arc<OnceLock<tilo_action_policy::WorkspacePolicy>>,
+    workspace_policy: Arc<OnceLock<Arc<tilo_action_policy::WorkspacePolicy>>>,
     /// The apps the workspace runs, as the copy holding this state last read them from the
     /// workspace's apps resource ([`crate::state::WorkspaceApps`]): kept across the state's
     /// changes, as which apps run is not this document's. `None` for a copy that read none yet,
@@ -328,8 +328,22 @@ impl CachedDocument {
     /// workspace runs has to its own records ([`crate::state::with_installed_apps`]): built
     /// once per document state and apps read.
     pub(crate) fn workspace_policy(&self, workspace: &str) -> &tilo_action_policy::WorkspacePolicy {
+        self.held_policy(workspace)
+    }
+    /// [`Self::workspace_policy`], shared rather than copied: what every member's access holds.
+    pub(crate) fn shared_policy(
+        &self,
+        workspace: &str,
+    ) -> Arc<tilo_action_policy::WorkspacePolicy> {
+        Arc::clone(self.held_policy(workspace))
+    }
+    /// [`Self::workspace_policy`] as this state holds it.
+    fn held_policy(&self, workspace: &str) -> &Arc<tilo_action_policy::WorkspacePolicy> {
         let policy = self.workspace_policy.get_or_init(|| {
-            crate::state::with_installed_apps(self.stored_policy(workspace).clone(), &self.apps())
+            Arc::new(crate::state::with_installed_apps(
+                self.stored_policy(workspace).clone(),
+                &self.apps(),
+            ))
         });
         debug_assert_eq!(
             policy.workspace, workspace,
@@ -451,7 +465,7 @@ impl CachedDocument {
     /// ([`crate::standing::Standing::held_in`]). Every other view of the state
     /// is the state's own.
     pub(crate) fn under_policy(mut self, policy: tilo_action_policy::WorkspacePolicy) -> Self {
-        self.workspace_policy = Arc::new(OnceLock::from(policy));
+        self.workspace_policy = Arc::new(OnceLock::from(Arc::new(policy)));
         self
     }
     /// Whether the replay of the document moved `workspace`'s owner from the

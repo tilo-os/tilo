@@ -184,7 +184,7 @@ impl PeerGovernance<'_> {
         // person approved, walked once for all of them: walking the
         // workspace's certificates per device made admitting one cost more
         // the more devices the workspace had.
-        let policy = std::sync::Arc::new(doc.workspace_policy(&self.peer.core.workspace).clone());
+        let policy = doc.shared_policy(&self.peer.core.workspace);
         let approved = self.peer.approved_keys(now);
         Ok(devices
             .iter()
