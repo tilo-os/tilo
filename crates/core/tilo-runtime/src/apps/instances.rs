@@ -410,6 +410,12 @@ impl Instances {
         }));
     }
 
+    /// The person's clipboard, the one service both languages' apps copy and paste through: the
+    /// session's, or none when this device serves none.
+    fn clipboard_for() -> Option<Descriptor> {
+        launcher::services::resolve_clipboard_bind(false).map(|bound| bound.host)
+    }
+
     /// Where `workspace`'s resources open on the web, as a tilolang instance receives it
     /// (`runtime_portal::process_link::InstanceRequest::link_home`): the entry of the server
     /// that keeps it, and `None` for a workspace this device keeps for no server.
@@ -740,6 +746,7 @@ impl Instances {
         let chooser = self.chooser_for(app, workspace);
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let chooser = None;
+        let clipboard = Self::clipboard_for();
         if let Some(ends) = ends {
             let start = (app.to_owned(), workspace.to_owned(), ends);
             processes.starts.lock_recover().insert(instance, start);
@@ -756,7 +763,7 @@ impl Instances {
                 origin,
                 content: self.content(app, workspace),
                 chooser,
-                clipboard: None,
+                clipboard,
                 tools: None,
                 document,
                 reveal,

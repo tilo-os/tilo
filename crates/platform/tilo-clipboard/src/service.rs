@@ -353,9 +353,17 @@ impl Connected {
 
 /// An app's clipboard as its `ClipboardBackend`: a Rust `ui` app's copies and pastes over the
 /// session's connection, the same service [`Connected`] reaches in tilolang.
-pub struct ServiceClipboard(Connected);
+pub struct ServiceClipboard(Arc<Connected>);
 
 impl ServiceClipboard {
+    /// The clipboard over a connection this process already holds, such as the one a hosted app
+    /// was handed for its instance: what the window it draws copies and pastes through, beside the
+    /// app's own `clipboard` actions, so both reach the one selection.
+    #[must_use]
+    pub fn over(clipboard: Arc<Connected>) -> Self {
+        Self(clipboard)
+    }
+
     /// The clipboard over the connection the session opened for this app, named by [`FD_ENV`];
     /// none when this process was handed none.
     #[cfg(unix)]
@@ -370,7 +378,7 @@ impl ServiceClipboard {
         let stream = Stream::from(unsafe {
             <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd)
         });
-        Some(Self(Connected::connect(stream)?))
+        Some(Self(Arc::new(Connected::connect(stream)?)))
     }
 }
 
@@ -680,7 +688,9 @@ mod tests {
         }
         (
             selection,
-            ServiceClipboard(Connected::connect(rust_app).expect("the connection is usable")),
+            ServiceClipboard(Arc::new(
+                Connected::connect(rust_app).expect("the connection is usable"),
+            )),
             Connected::connect(lang_app).expect("the connection is usable"),
         )
     }
@@ -803,7 +813,9 @@ mod tests {
         let (app, session) = tilo_socket::pair().expect("a socket pair");
         let refusing: Arc<dyn ClipboardSide> = Arc::new(Refusing);
         std::thread::spawn(move || serve(session, &*refusing));
-        let app = ServiceClipboard(Connected::connect(app).expect("the connection is usable"));
+        let app = ServiceClipboard(Arc::new(
+            Connected::connect(app).expect("the connection is usable"),
+        ));
         assert!(!app.set_text(ClipboardTarget::Clipboard, "words"));
         assert_eq!(app.text(ClipboardTarget::Clipboard), None);
         assert_eq!(app.image(), None);
@@ -820,7 +832,9 @@ mod tests {
         // A connection whose session went away refuses what it tries to copy and reads nothing.
         let (app, session) = tilo_socket::pair().expect("a socket pair");
         drop(session);
-        let app = ServiceClipboard(Connected::connect(app).expect("the connection is usable"));
+        let app = ServiceClipboard(Arc::new(
+            Connected::connect(app).expect("the connection is usable"),
+        ));
         assert!(!app.set_text(ClipboardTarget::Clipboard, "gone"));
         assert_eq!(app.text(ClipboardTarget::Clipboard), None);
         assert_eq!(app.rich_text(), None);
@@ -832,7 +846,9 @@ mod tests {
         // Nothing answers on the other end: the bound is the client's, checked before anything is
         // written, and nothing here waits for a reply.
         drop(session);
-        let app = ServiceClipboard(Connected::connect(app).expect("the connection is usable"));
+        let app = ServiceClipboard(Arc::new(
+            Connected::connect(app).expect("the connection is usable"),
+        ));
         assert!(!app.set_text(ClipboardTarget::Clipboard, &"a".repeat(TEXT + 1)));
         assert!(!app.set_rich_text(&"a".repeat(TEXT + 1), "plain"));
         assert!(
@@ -935,7 +951,9 @@ mod tests {
         }
         (
             os,
-            ServiceClipboard(Connected::connect(rust_app).expect("the connection is usable")),
+            ServiceClipboard(Arc::new(
+                Connected::connect(rust_app).expect("the connection is usable"),
+            )),
             Connected::connect(lang_app).expect("the connection is usable"),
         )
     }

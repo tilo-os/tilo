@@ -2330,6 +2330,16 @@ fn open_instance(
 ) -> Opened {
     let surface: SurfaceSlot = Rc::default();
     let builds: BuildsSlot = Rc::default();
+    // The toolkit draws this window in this process, and the toolkit's clipboard is the
+    // process's: it reads what its session handed the instance, as the app's own `clipboard`
+    // actions do, so a field the person copies in is the person's copy. A process its session
+    // handed none keeps the toolkit's refusal.
+    #[cfg(feature = "app-launch")]
+    if let Some(clipboard) = &kept.clipboard {
+        ui::process::install_default(ui::process::current().with_clipboard(Arc::new(
+            tilo_clipboard::service::ServiceClipboard::over(Arc::clone(clipboard)),
+        )));
+    }
     let in_scope = scope.enter();
     let used = used_apps(spec, bundle, store);
     let personal = PersonalDocument::open(&spec.app, &spec.person, store);

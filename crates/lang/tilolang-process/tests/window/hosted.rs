@@ -51,6 +51,8 @@ mod availability;
 
 #[path = "hosted/blank.rs"]
 mod blank;
+#[path = "hosted/clipboard.rs"]
+mod clipboard;
 #[path = "hosted/packages.rs"]
 mod packages;
 #[path = "hosted/place_switch.rs"]
@@ -190,6 +192,12 @@ thread_local! {
     /// ([`Session::opening_files_through`]).
     static DEVICE_TOOLS: std::cell::RefCell<
         Option<std::sync::Arc<runtime_interface::tools::Service>>,
+    > = const { std::cell::RefCell::new(None) };
+    /// The person's clipboard the windows opened from here on are handed, as the session opens
+    /// its clipboard for an app's instance: none unless a test serves one
+    /// ([`Session::keeping_a_clipboard`]).
+    static DEVICE_CLIPBOARD: std::cell::RefCell<
+        Option<std::sync::Arc<tilo_clipboard::service::Connected>>,
     > = const { std::cell::RefCell::new(None) };
 }
 
@@ -830,6 +838,12 @@ impl Session {
         DEVICE_TOOLS.with(|served| *served.borrow_mut() = Some(Arc::clone(tools)));
     }
 
+    /// The windows this thread opens from here on copy and paste through `clipboard`, the
+    /// connection the session opens for an app's instance on the person's own clipboard.
+    fn keeping_a_clipboard(clipboard: &Arc<tilo_clipboard::service::Connected>) {
+        DEVICE_CLIPBOARD.with(|kept| *kept.borrow_mut() = Some(Arc::clone(clipboard)));
+    }
+
     /// [`Self::open`], before the window had a frame.
     fn opened(app: &str, person: &str, window: impl FnOnce(HostedWindow) -> Window) -> Self {
         Self::opened_in_language(app, person, "en-US", window)
@@ -1069,6 +1083,7 @@ impl Session {
             content: Some(content.clone()),
             chooser: DEVICE_CHOOSER.with(|chooser| chooser.borrow().clone()),
             tools: DEVICE_TOOLS.with(|tools| tools.borrow().clone()),
+            clipboard: DEVICE_CLIPBOARD.with(|kept| kept.borrow().clone()),
             presence,
             ..tilolang_process::hosted::Kept::default()
         };
