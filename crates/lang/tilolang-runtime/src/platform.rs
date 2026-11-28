@@ -2116,8 +2116,37 @@ impl Core {
 
     /// `person` has seen every version of `at` there is now, and of what it holds when it is a
     /// container (a conversation's messages): the time they read to, which each item's version
-    /// is later or earlier than. Whether the mark moved.
+    /// is later or earlier than. What the record's page shows as made from it (the comments
+    /// under a task) is read with it, and is marked seen too. Whether any mark moved.
     pub(crate) fn mark_seen(
+        &self,
+        person: &Actor,
+        at: &ResourceRef,
+    ) -> Result<bool, crate::store::StoreError> {
+        let mut moved = false;
+        let mut pending = vec![at.clone()];
+        let mut looked = std::collections::BTreeSet::new();
+        while let Some(at) = pending.pop() {
+            if !looked.insert(at.id_string()) {
+                continue;
+            }
+            moved |= self.mark_one_seen(person, &at)?;
+            // A record made from this one stands under it on its page: a task's comments, and
+            // their replies. Reading the page reads them, as `seen_mark_of_tree` reads the
+            // mark of what a record was made from when a person opens a comment.
+            let linked = self.store.borrow().linked(&at)?;
+            for link in linked {
+                if link.how == crate::store::LinkHow::CreatedFrom {
+                    pending.push(link.of);
+                }
+            }
+        }
+        Ok(moved)
+    }
+
+    /// Mark what `at` holds and its own versions seen, if the mark moves: one step of
+    /// [`Self::mark_seen`], which also reads what the record's page shows as made from it.
+    fn mark_one_seen(
         &self,
         person: &Actor,
         at: &ResourceRef,
