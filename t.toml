@@ -7389,10 +7389,11 @@ arch = ["x86_64", "aarch64"]
 # font catalog (tools/font-catalog.py, from tilo's package store by the SHA-256 the catalog pins).
 [[check]]
 name = "os-payload-{arch}"
-on = ["idle", "stable"]
-# On main's newest head when t has room and on every head of stable: keyed by what it and its
-# needs read, so only a commit that changes the payload builds it, and a failure on main is
-# bisected to the commit that caused it.
+on = ["schedule:15 */6 * * *", "idle", "stable"]
+# On main's newest head when t has room, every six hours whether it has room or not, and on every
+# head of stable: keyed by what it and its needs read, so only a commit that changes the payload
+# builds it, and a failure on main is bisected to the commit that caused it. The schedule is what
+# keeps an image break on main's board on a busy day, when t never has room for idle work.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/payload"
 needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}"]
@@ -7437,6 +7438,8 @@ default = false
 # carry.
 [[check]]
 name = "os-image-x86_64"
+# Every six hours on main's newest head, so an image that no longer composes shows on main's board.
+on = ["schedule:45 */6 * * *"]
 run = "bash os/image/build-layer.sh compose x86_64 /target/os/x86_64/image"
 needs = ["os-base-x86_64", "os-layer-packages-x86_64", "os-layer-kernel-x86_64", "os-layer-system-x86_64", "os-layer-trust-x86_64", "os-layer-image-x86_64", "os-compile-x86_64", "os-assets-image-x86_64"]
 requires = ["arch=x86_64"]
