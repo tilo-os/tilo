@@ -2956,6 +2956,29 @@ mod tests {
         }
     }
 
+    /// Chat keeps the workspace's emoji, a record the system reads for search, beside its own
+    /// conversations: a document of its conversations is no system record, and is left to Chat's
+    /// own reader rather than refused, so its messages are found.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_apps_own_document_beside_a_system_record_is_read_as_the_apps() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let chat = tilo_app_id::apps::CHAT;
+        assert!(
+            crate::workspaces::system_records::keeps(chat),
+            "the workspace's emoji are a system record Chat keeps"
+        );
+        let read = host.workspaces().system_record_entries(
+            &workspace,
+            chat,
+            "*/tl.so.tilo.chat.Conversations#0",
+        );
+        assert!(
+            matches!(read, Ok(None)),
+            "Chat's conversations are Chat's to read: {read:?}"
+        );
+    }
+
     /// A Rust app's record is found by the title its own reader computes from what the store
     /// holds, once a window's write lands; renamed, it is found by its new title alone.
     #[tokio::test(flavor = "current_thread")]

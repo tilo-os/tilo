@@ -2214,8 +2214,7 @@ impl Workspaces {
     /// record's.
     ///
     /// # Errors
-    /// The workspace is not held here, the store holds no such record, or the type does not read
-    /// it.
+    /// The workspace is not held here, or the type does not read the record.
     pub(crate) fn system_record_entries(
         &self,
         workspace: &str,
@@ -2232,9 +2231,14 @@ impl Workspaces {
             .ok_or_else(|| "this device does not have that workspace".to_owned())?;
         let entries = {
             let mut store = reading.store();
-            let kind =
+            // An app that keeps a system record keeps its own documents beside it (Chat's
+            // conversations beside the workspace's emoji): a document the store holds no system
+            // kind of is the app's, read through the app as every app's document is.
+            let Some(kind) =
                 record_changes::kind_of(&self.inner.host.surfaces, &store, app, None, record)
-                    .ok_or_else(|| format!("the store holds no record {record} of {app}"))?;
+            else {
+                return Ok(None);
+            };
             let entries = super::system_records::entries(&mut store, app, &kind, record)?;
             drop(store);
             entries
