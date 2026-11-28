@@ -513,7 +513,7 @@ imports! {
     FileOfDocument = "file_of_document" ([H, H, H] -> [H]);
     // A rich text written as a document file of the format named: what a document opened into an
     // editor and changed is saved as, its comments and tracked changes with it.
-    FileOfRichDocument = "file_of_rich_document" ([H, H, H, H, H] -> [H]);
+    FileOfRichDocument = "file_of_rich_document" ([H, H, H, H, H, I32] -> [H]);
     // A document file read into the editor's blocks, its comments and tracked changes carried in
     // the marks over the words they are about.
     RichFromDocument = "rich_from_document" ([H] -> [H]);
@@ -687,6 +687,16 @@ imports! {
     HeldSend = "held_send" ([H, H] -> [H]);
     HeldSaid = "held_said" ([H] -> [H]);
     HeldClose = "held_close" ([H] -> [I32]);
+
+
+    // `r.resolved(change:, accept:)`: the document with the recorded change `change` (every
+    // change when it names none) accepted or rejected, the words it wrote or removed gone or
+    // taken in.
+    RichResolved = "rich_resolved" ([H, H, I32] -> [H]);
+
+    // `file.tracks_changes()`: whether the document records the changes its writers make, as its
+    // own settings say.
+    FileTracksChanges = "file_tracks_changes" ([H] -> [I32]);
 
     Abort = "abort" ([H] -> []);
 }

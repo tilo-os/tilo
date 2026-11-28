@@ -13,6 +13,7 @@ pub mod meta;
 pub mod notes;
 mod paragraph;
 mod section;
+pub mod settings;
 mod side_part;
 pub mod styles;
 

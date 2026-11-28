@@ -409,9 +409,21 @@ impl Adapter {
                         Some(Prop::Float(number)) => {
                             Some(UiEvent::Edit(fired.key, number.to_string()))
                         }
+                        Some(Prop::RichEdits(edits)) => Some(UiEvent::EditRich(
+                            fired.key,
+                            edits,
+                            fired.gesture.map(|gesture| gesture.0.to_string()),
+                        )),
+                        // A control that hands its whole value (a composer): the window edits it
+                        // against what it last showed it.
                         Some(Prop::Rich(rich)) => Some(UiEvent::EditRich(
                             fired.key,
-                            rich,
+                            tilo_render_protocol::patch::rich::RichEdits {
+                                base: tilo_render_protocol::patch::rich::RichText::default(),
+                                now: rich,
+                                record: false,
+                                accepted: false,
+                            },
                             fired.gesture.map(|gesture| gesture.0.to_string()),
                         )),
                         _ => None,
@@ -527,6 +539,7 @@ impl Adapter {
             | Prop::Action(_)
             | Prop::Picture(_)
             | Prop::Link { .. }
+            | Prop::RichEdits(_)
             | Prop::Case { .. } => {
                 return None;
             }

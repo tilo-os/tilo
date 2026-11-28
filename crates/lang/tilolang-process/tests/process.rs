@@ -1540,7 +1540,12 @@ fn key_edit(
             level,
             target: target.clone(),
             key: input.to_owned(),
-            rich: typed_rich(shown),
+            edits: patch::rich::RichEdits {
+                base: patch::rich::RichText::default(),
+                now: typed_rich(shown),
+                record: false,
+                accepted: false,
+            },
             gesture: None,
         }
     } else {

@@ -536,6 +536,9 @@ pub enum Value {
         reference: String,
         title: String,
     },
+    /// A gesture on rich text, as a rich-text editor reports one: the value it was shown and the
+    /// value its gesture made, for the host to write as the difference between them.
+    RichEdits(crate::rich::RichEdits),
 }
 
 /// A picture a component shows, by where its bytes are. The address is opaque to the toolkit: a
@@ -611,6 +614,7 @@ impl Value {
             Self::Map(_) => "Map",
             Self::Action(_) => "Action",
             Self::Link { .. } => "Link",
+            Self::RichEdits(_) => "a rich text edit",
         }
     }
 }

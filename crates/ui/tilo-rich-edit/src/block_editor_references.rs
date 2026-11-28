@@ -11,7 +11,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use super::{BlockEditor, Pages};
 use crate::block_editor::{ImageInserter, PictureIn};
-use crate::block_editor_body::BodyBinding;
+use crate::block_editor_body::{BodyBinding, Markup};
 use crate::slash_menu::SlashHostCommand;
 use tilo_ui::widget::link_popover::PageEntry;
 use tilo_ui_base::theme::Theme;
@@ -163,6 +163,16 @@ pub struct BlockEditorProps {
     /// The dictionary the document is checked against: a language tag such as `de-DE`, for a
     /// document written in another language than the person's. Their own when nothing is said.
     pub spell_language: Option<String>,
+    /// Whether the document records the person's changes: what they write is kept as an insertion
+    /// and what they remove as a deletion, marked with who made the change and when, until someone
+    /// accepts or rejects it. The app's own field decides, so every view of the document records
+    /// or none does.
+    pub record_changes: Option<bool>,
+    /// How the document's recorded changes are shown, as the person reading chose: `all` (each
+    /// change in its own colour), `simple` (the same words marked in the text's ink) or `none`
+    /// (the words as accepting every change leaves them). Presentation only: the person's choice
+    /// is theirs, and the document keeps every change.
+    pub markup: Option<String>,
     /// A picture to write in at the caret, as a view asks after the person chose a file: the
     /// address of its content, then a count the view changes every time it asks
     /// (`{address}:1`), so the same picture chosen twice is two pictures. A view asks this from
@@ -519,6 +529,8 @@ impl Described for BlockEditor {
             read_only,
             spellcheck,
             spell_language,
+            record_changes,
+            markup,
             size,
             align,
             colour,
@@ -568,7 +580,14 @@ impl Described for BlockEditor {
         if editing {
             editor.set_image_inserter(Some(picture_inserter()));
             editor.set_image_event(image);
-            let (body, placeholder) = BodyBinding::of(rich, markdown, placeholder);
+            editor.set_markup(Markup::of_name(markup.as_deref().unwrap_or("all")));
+            let (body, placeholder) = BodyBinding::of(
+                rich,
+                markdown,
+                placeholder,
+                record_changes.unwrap_or(false),
+                Markup::of_name(markup.as_deref().unwrap_or("all")),
+            );
             editor.set_empty_hint(&placeholder);
             editor.show_body(&body);
             editor.body = Some(body);
@@ -628,6 +647,8 @@ impl Described for BlockEditor {
             read_only,
             spellcheck,
             spell_language,
+            record_changes,
+            markup,
             size,
             align,
             colour,
@@ -672,7 +693,13 @@ impl Described for BlockEditor {
             self.show_rich_text(&value.unwrap_or_default());
             true
         } else {
-            self.rebind_body(rich, markdown, &placeholder.unwrap_or_default())
+            self.rebind_body(
+                rich,
+                markdown,
+                &placeholder.unwrap_or_default(),
+                record_changes.unwrap_or(false),
+                Markup::of_name(markup.as_deref().unwrap_or("all")),
+            )
         };
         // A view that asks for a heading again changes its count, so the same heading is shown
         // again rather than read as the ask it already answered.
@@ -956,22 +983,33 @@ impl BlockEditor {
         if self.references.changes.is_none() {
             return;
         }
+        // The document's own changes, read from the field: a view showing no markup still lists
+        // what the page holds.
+        let held: Vec<(String, bool)> = if let Some(body) = &self.body {
+            body.changes()
+        } else {
+            let mut found: Vec<(String, bool)> = Vec::new();
+            for block in &self.blocks {
+                for span in block.line.marks() {
+                    let Some(id) = span.mark.change() else {
+                        continue;
+                    };
+                    if found.iter().any(|(seen, _)| seen == id) {
+                        continue;
+                    }
+                    found.push((
+                        id.to_owned(),
+                        matches!(span.mark, ui::widget::marks::Mark::Deletion(_)),
+                    ));
+                }
+            }
+            found
+        };
         let mut ids: Vec<String> = Vec::new();
         let mut kinds: Vec<i64> = Vec::new();
-        for block in &self.blocks {
-            for span in block.line.marks() {
-                let Some(id) = span.mark.change() else {
-                    continue;
-                };
-                if ids.iter().any(|seen| seen == id) {
-                    continue;
-                }
-                ids.push(id.to_owned());
-                kinds.push(i64::from(matches!(
-                    span.mark,
-                    ui::widget::marks::Mark::Deletion(_)
-                )));
-            }
+        for (id, deleted) in held {
+            ids.push(id);
+            kinds.push(i64::from(deleted));
         }
         let reported = (ids, kinds);
         if self.references.reported_changes.as_ref() == Some(&reported) {
@@ -1595,7 +1633,7 @@ mod tests {
                 .into_iter()
                 .rev()
                 .find_map(|fired| match fired.value {
-                    Some(Value::Rich(rich)) => Some(rich),
+                    Some(Value::RichEdits(edits)) => Some(edits.now),
                     _ => None,
                 });
             let edited = edit.expect("the view is told what the document is now");

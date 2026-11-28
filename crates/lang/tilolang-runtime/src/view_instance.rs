@@ -2177,6 +2177,74 @@ impl ViewInstance {
             return self.settle(action, &target, &field, &value, view_module, gesture);
         }
         let value = &value;
+        let mutation = field_mutation(&field, value)?;
+        // A control hands over the whole of what it holds, so a field drawn again and given
+        // back exactly what it already says is no edit: nothing is written, and nothing is
+        // recorded as a step of the resource's history.
+        let spec = crate::store::FieldSpec {
+            id: field.id.clone(),
+            kind: field.kind,
+        };
+        let held = self.core.store.borrow().read(&target, &spec);
+        if already_holds(&mutation, held) {
+            return Ok(EditOutcome::Applied);
+        }
+        let said = to_json(value).map_err(RuntimeError::BadArgs)?;
+        self.commit_field_edit(&target, &field, &mutation, &said, &view_module, gesture)
+    }
+
+    /// Edit the rich-text field a rich editor is bound to, from the gesture it reports: the
+    /// difference between the value it was shown and the value its gesture made, written as
+    /// splices of the value the field holds now ([`crate::rich::merged`]), so a change another
+    /// member made meanwhile stays. With `record` the document keeps each word written and each
+    /// word removed as a tracked change, stamped with this person and when.
+    ///
+    /// # Errors
+    ///
+    /// As [`ViewInstance::edit`].
+    pub fn edit_rich(
+        &self,
+        key: &str,
+        edits: &tilo_ui_graph::rich::RichEdits,
+    ) -> Result<EditOutcome, RuntimeError> {
+        self.edit_rich_in(key, edits, None)
+    }
+
+    /// [`ViewInstance::edit_rich`] as one part of the person's act `gesture`.
+    ///
+    /// # Errors
+    ///
+    /// As [`ViewInstance::edit_rich`].
+    pub fn edit_rich_in(
+        &self,
+        key: &str,
+        edits: &tilo_ui_graph::rich::RichEdits,
+        gesture: Option<&str>,
+    ) -> Result<EditOutcome, RuntimeError> {
+        let node = self
+            .live
+            .find(key)
+            .ok_or_else(|| RuntimeError::NotFound(format!("a unique node `{key}`")))?;
+        let binding = node
+            .binding
+            .clone()
+            .or_else(|| self.begun_binding(key))
+            .ok_or_else(|| RuntimeError::NotFound(format!("a binding on `{key}`")))?;
+        let view_module = binding.author;
+        let (target, field_id) = match binding.target {
+            BindTarget::Field { target, field } => (target, field),
+            BindTarget::State { key, ty, at, .. } => {
+                let held = self.state_rich(&key, at);
+                let stamp = self.change_stamp(edits);
+                let merged = crate::rich::merged(&held, edits, stamp.as_ref());
+                let value = Value::Rich(merged);
+                return match at {
+                    Some(at) => self.edit_state_at(&key, at, &value),
+                    None => self.edit_state(&key, &ty, &value),
+                };
+            }
+        };
+        let (pkg, field) = self.bound_field(&target, &field_id)?;
         let ctx = ExecCtx {
             invoker: self.live.viewer.clone(),
             app: None,
@@ -2204,32 +2272,103 @@ impl ViewInstance {
             Decision::Ask => return Ok(EditOutcome::NeedsApproval),
             Decision::Allow => {}
         }
-        // A resource of an app this runtime does not run is changed where that app runs: the
-        // edit goes to the host's invoker, which sends it to the resource's action API, and the new
-        // reading that comes back draws it.
-        if crate::foreign::is_foreign(&target) {
-            return self.edit_foreign(pkg.meta.app.clone(), &target, &field, value);
-        }
-        let mutation = field_mutation(&field, value)?;
-        // A control hands over the whole of what it holds, so a field drawn again and given
-        // back exactly what it already says is no edit: nothing is written, and nothing is
-        // recorded as a step of the resource's history.
         let spec = crate::store::FieldSpec {
             id: field.id.clone(),
             kind: field.kind,
         };
         let held = self.core.store.borrow().read(&target, &spec);
-        let unchanged = already_holds(&mutation, held);
-        if unchanged {
+        let current = match &held {
+            Ok(crate::store::FieldValue::Rich(rich)) => rich.clone(),
+            _ => crate::rich::RichValue::default(),
+        };
+        let merged = {
+            let stamp = self.change_stamp(edits);
+            crate::rich::merged(&current, edits, stamp.as_ref())
+        };
+        if crate::foreign::is_foreign(&target) {
+            return self.edit_foreign(pkg.meta.app.clone(), &target, &field, &Value::Rich(merged));
+        }
+        let mutation = Mutation::SetRich {
+            field: field.id.clone(),
+            value: merged.clone(),
+        };
+        if already_holds(&mutation, held) {
             return Ok(EditOutcome::Applied);
         }
+        let said = to_json(&Value::Rich(merged)).map_err(RuntimeError::BadArgs)?;
+        self.commit_field_edit(&target, &field, &mutation, &said, &view_module, gesture)
+    }
+
+    /// The value a rich-text state of the view holds, by the state's name and, for a list of
+    /// them, the item it is at: what an editor bound to the view's own state was shown.
+    fn state_rich(&self, key: &StateKey, at: Option<usize>) -> crate::rich::RichValue {
+        let found = self
+            .core
+            .view_states
+            .borrow()
+            .get(key)
+            .cloned()
+            .or_else(|| self.live.state_seen(key));
+        let value = match (found, at) {
+            (Some(Value::List(items)), Some(at)) => items.get(at).cloned(),
+            (found, None) => found,
+            _ => None,
+        };
+        match value {
+            Some(Value::Rich(rich)) => rich,
+            _ => crate::rich::RichValue::default(),
+        }
+    }
+
+    /// The stamp a recorded change carries: this person as the workspace names them, and when,
+    /// for the field's document to record each word the gesture wrote and each it removed.
+    fn change_stamp(
+        &self,
+        edits: &tilo_ui_graph::rich::RichEdits,
+    ) -> Option<crate::rich::ChangeStamp> {
+        if !edits.record {
+            return None;
+        }
+        let viewer = &self.live.viewer;
+        let name = self
+            .core
+            .names
+            .borrow()
+            .as_ref()
+            .map_or_else(String::new, |names| names.name(viewer));
+        let count = self.core.change_count.get().saturating_add(1);
+        self.core.change_count.set(count);
+        let date = self.core.clock_now();
+        Some(crate::rich::ChangeStamp {
+            // Each gesture is a change of its own, even one made in the same second as the last:
+            // the id is the page's, and a file writes its own change id where it goes.
+            id: format!("{}-{date}-{count}", viewer.id()),
+            author: name,
+            date,
+            identity: viewer
+                .member_id()
+                .map_or_else(String::new, |member| member.id().to_owned()),
+        })
+    }
+
+    /// Write an edit of `field` of `target` the permission let through, as the view `view_module`
+    /// made it: the change `said` records in the resource's history.
+    fn commit_field_edit(
+        &self,
+        target: &ResourceRef,
+        field: &crate::registry::FieldInfo,
+        mutation: &Mutation,
+        said: &serde_json::Value,
+        view_module: &ModuleHash,
+        gesture: Option<&str>,
+    ) -> Result<EditOutcome, RuntimeError> {
         let change = ChangeNote {
             invoked: None,
             action: "$edit".into(),
-            args: serde_json::json!([field.id, to_json(value).map_err(RuntimeError::BadArgs)?]),
+            args: serde_json::json!([field.id, said]),
             invoker: Some(self.live.viewer.clone()),
             chain: vec![view_module.0.clone()],
-            module: view_module.0,
+            module: view_module.0.clone(),
             approved_by: None,
             at: Some(self.core.clock_now()),
             touched: vec![target.id_string()],
@@ -2243,7 +2382,7 @@ impl ViewInstance {
         };
         let mut store = self.core.store.borrow_mut();
         let txn = store.begin()?;
-        if let Err(e) = store.apply(txn, &target, &mutation) {
+        if let Err(e) = store.apply(txn, target, mutation) {
             store.rollback(txn);
             return Err(e.into());
         }

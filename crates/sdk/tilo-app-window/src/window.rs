@@ -112,6 +112,11 @@ enum Held {
     Rich {
         base: wire::rich::RichText,
         now: wire::rich::RichText,
+        /// Whether the document records the change the gesture makes.
+        record: bool,
+        /// Whether the values are the text as its markup leaves it, which the runtime maps back
+        /// onto the text's recorded changes.
+        accepted: bool,
     },
 }
 
@@ -120,7 +125,7 @@ impl Held {
     fn texts(&self) -> (String, String) {
         match self {
             Self::Text { base, now } => (base.clone(), now.clone()),
-            Self::Rich { base, now } => (rich_text_of(base), rich_text_of(now)),
+            Self::Rich { base, now, .. } => (rich_text_of(base), rich_text_of(now)),
         }
     }
 }
@@ -2470,8 +2475,8 @@ impl AppWindow {
                 Some(message) => message,
                 None => return,
             },
-            UiEvent::EditRich(composed, rich, gesture) => {
-                match self.edited_rich(&composed, rich, gesture) {
+            UiEvent::EditRich(composed, edits, gesture) => {
+                match self.edited_rich(&composed, edits, gesture) {
                     Some(message) => message,
                     None => return,
                 }
@@ -2509,14 +2514,25 @@ impl AppWindow {
     fn edited_rich(
         &mut self,
         composed: &str,
-        rich: wire::rich::RichText,
+        mut edits: wire::rich::RichEdits,
         gesture: Option<String>,
     ) -> Option<ToApp> {
-        let base = match self.bound.borrow().get(composed) {
-            Some(Value::Rich(before)) => before.clone(),
-            _ => wire::rich::RichText::default(),
+        // A control that hands its whole value (a composer) is edited against what the window
+        // last showed it; a rich-text editor hands the value it was shown itself.
+        if edits.base.blocks.is_empty()
+            && !edits.accepted
+            && !edits.record
+            && let Some(Value::Rich(before)) = self.bound.borrow().get(composed)
+        {
+            edits.base = before.clone();
+        }
+        let held = Held::Rich {
+            base: edits.base,
+            now: edits.now,
+            record: edits.record,
+            accepted: edits.accepted,
         };
-        self.bound_text(composed, Held::Rich { base, now: rich }, gesture)
+        self.bound_text(composed, held, gesture)
     }
 
     /// The bound control `composed` now holds `held`: shown as the person left it, and sent, unless
@@ -2564,7 +2580,12 @@ impl AppWindow {
         }
         match held {
             Held::Text { base, now } => self.splice(composed, &base, now),
-            Held::Rich { now, .. } => {
+            Held::Rich {
+                base,
+                now,
+                record,
+                accepted,
+            } => {
                 let target = self.target(level)?;
                 self.bound
                     .borrow_mut()
@@ -2573,7 +2594,12 @@ impl AppWindow {
                     level,
                     target,
                     key,
-                    rich: now,
+                    edits: wire::rich::RichEdits {
+                        base,
+                        now,
+                        record,
+                        accepted,
+                    },
                     gesture,
                 })
             }
@@ -2683,7 +2709,7 @@ impl AppWindow {
                     // line break a body's text ends with does not move into a title.
                     let insert = match &typed.held {
                         Held::Text { base, now } => splice_between(base, now).2,
-                        Held::Rich { base, now } => {
+                        Held::Rich { base, now, .. } => {
                             splice_between(&rich_text_of(base), &rich_text_of(now)).2
                         }
                     };
@@ -2692,6 +2718,8 @@ impl AppWindow {
                         Held::Rich { now, .. } if rich => Held::Rich {
                             base: wire::rich::RichText::default(),
                             now: rich_spliced_at(now, 0, rich_text_of(now).len(), &kept),
+                            record: false,
+                            accepted: false,
                         },
                         _ => Held::Text {
                             base: String::new(),
@@ -2767,6 +2795,8 @@ impl AppWindow {
                     Held::Rich {
                         now: rich_spliced_at(&rich, rich_text_of(&rich).len(), 0, text),
                         base: rich.clone(),
+                        record: false,
+                        accepted: false,
                     },
                     Value::Rich(rich),
                 ),
@@ -3133,7 +3163,12 @@ impl AppWindow {
                     level,
                     target,
                     key: field,
-                    rich,
+                    edits: wire::rich::RichEdits {
+                        base: before.clone(),
+                        now: rich,
+                        record: false,
+                        accepted: false,
+                    },
                     gesture: None,
                 });
             }
@@ -3147,7 +3182,15 @@ impl AppWindow {
                     self.out.push(message);
                 }
             }
-            (_, Held::Rich { now, .. }) => {
+            (
+                _,
+                Held::Rich {
+                    base,
+                    now,
+                    record,
+                    accepted,
+                },
+            ) => {
                 self.bound
                     .borrow_mut()
                     .insert(key.to_owned(), Value::Rich(now.clone()));
@@ -3155,7 +3198,12 @@ impl AppWindow {
                     level,
                     target,
                     key: field,
-                    rich: now.clone(),
+                    edits: wire::rich::RichEdits {
+                        base: base.clone(),
+                        now: now.clone(),
+                        record: *record,
+                        accepted: *accepted,
+                    },
                     gesture: None,
                 });
             }
@@ -3197,18 +3245,36 @@ impl AppWindow {
     ) -> ToApp {
         let (show_at, delete, insert) = Self::place_of(held, shown);
         match (held, shown) {
-            (Held::Rich { base, .. }, _) => ToApp::EditRich {
+            (
+                Held::Rich {
+                    base,
+                    record,
+                    accepted,
+                    ..
+                },
+                _,
+            ) => ToApp::EditRich {
                 level,
                 target,
                 key: field,
-                rich: rich_spliced_at(base, show_at, delete, &insert),
+                edits: wire::rich::RichEdits {
+                    base: base.clone(),
+                    now: rich_spliced_at(base, show_at, delete, &insert),
+                    record: *record,
+                    accepted: *accepted,
+                },
                 gesture: None,
             },
             (Held::Text { .. }, Value::Rich(before)) => ToApp::EditRich {
                 level,
                 target,
                 key: field,
-                rich: rich_spliced_at(before, show_at, delete, &insert),
+                edits: wire::rich::RichEdits {
+                    base: before.clone(),
+                    now: rich_spliced_at(before, show_at, delete, &insert),
+                    record: false,
+                    accepted: false,
+                },
                 gesture: None,
             },
             (Held::Text { .. }, _) => {

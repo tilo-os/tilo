@@ -11,10 +11,14 @@ view writer(d: Document) {
     state panel: Text = ""
     state ruler: Bool = false
     state outline: Bool = false
-    // The tracked changes the editor reports, by id and kind (0 inserted, 1 deleted), so the
+    // The tracked changes the document holds, by id and kind (0 inserted, 1 deleted), so the
     // review panel takes or rejects one at a time.
     state change_ids: List<Text> = []
     state change_kinds: List<Int> = []
+    // How the page shows its recorded changes: all of them in their own colours, the simple
+    // markup in the text's ink, or none — the words as accepting every change leaves them. The
+    // person reading chooses; the document keeps every change either way.
+    state markup: Text = "all"
     // The headings the editor reports, and the one a person chose in the map of them.
     state heading_lines: List<Text> = []
     state heading_levels: List<Int> = []
@@ -63,6 +67,7 @@ view writer(d: Document) {
                     panel,
                     change_ids,
                     change_kinds,
+                    markup,
                     comment_draft,
                     comment_open,
                     comment_at,
@@ -127,6 +132,8 @@ view writer(d: Document) {
                                     spell_language: if d.spell_language == "" {
                                         .none
                                     } else { .some(d.spell_language) },
+                                    record_changes: d.record_changes,
+                                    markup: .some(markup),
                                     insert: if d.chosen == "" {
                                         .none
                                     } else { .some("{d.chosen}:{d.chosen_count}") },
@@ -458,10 +465,37 @@ template view ruler_band(d: Document, format_ask: State<Option<Text>>, asked: St
     }
 }
 
-/// What one tracked change did, read by its place among the ids the editor reported.
+/// One recorded change's stamp, as the mark that carries it says: who made the change and when.
+type ChangeStamp {
+    author: Text
+    date: Text
+}
+
+/// What one recorded change did, read by its place among the ids the changes were reported with.
 fn change_kind(ids: List<Text>, kinds: List<Int>, id: Text) -> Text {
     let at = ids.index_of(id) ?? 0
     if (kinds.at(at) ?? 0) == 1 { "Deleted" } else { "Inserted" }
+}
+
+/// Who made one recorded change, as its stamp names them: empty for a change whose stamp names
+/// nobody, or one no stamp is found for.
+fn change_author(id: Text) -> Text {
+    match json.decode<ChangeStamp>(id) {
+        .ok(stamp) => stamp.author,
+        .err(_) => "",
+    }
+}
+
+/// How the page shows its recorded changes, as the review panel names the choice.
+fn markup_name(markup: Text) -> Text {
+    if markup == "none" {
+        "No markup"
+    } else if markup == "simple" { "Simple markup" } else { "All markup" }
+}
+
+/// The ways the page shows its recorded changes, as the review panel offers them.
+fn markup_choices() -> List<Text> {
+    ["all", "simple", "none"]
 }
 
 /// The steps a paragraph's indent and spacing are set in, in points: none, then the widths a
@@ -485,6 +519,7 @@ template view side_panel(
     panel: State<Text>,
     change_ids: List<Text>,
     change_kinds: List<Int>,
+    markup: State<Text>,
     comment_draft: State<RichText>,
     comment_open: Text,
     comment_at: Text,
@@ -522,7 +557,7 @@ template view side_panel(
                     open: comment_open,
                 )
             } else {
-                review_panel(d, format_ask, asked, change_ids, change_kinds)
+                review_panel(d, change_ids, change_kinds, markup)
             }
         }
     }
@@ -921,45 +956,56 @@ fn style_sizes() -> List<Float> {
     [10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 24.0, 32.0]
 }
 
-/// What others suggested for the document: tracked changes a person accepts or rejects, and the
-/// suggestions waiting for their yes.
+/// What others suggested for the document: every recorded change a person accepts or rejects, the
+/// choice of how the page shows them, and whether the page goes on recording.
 view review_panel(
     d: Document,
-    format_ask: State<Option<Text>>,
-    asked: State<Int>,
     change_ids: List<Text>,
     change_kinds: List<Int>,
+    markup: State<Text>,
 ) {
     stack(gap: .group) {
         section("Tracked changes") {
+            ui.Toggle(shown: d.record_changes, label: "Record changes") {
+                on check(on): set_recording(d, on)
+            }
+            row(gap: .related, align: .center) {
+                text("Show", role: .caption, secondary: true)
+                spacer()
+                ui.MenuButton(markup_name(markup), icon: .eye) {
+                    for choice in markup_choices() {
+                        ui.MenuItem(markup_name(choice), checked: markup == choice) {
+                            on choose: set(markup, choice)
+                        }
+                    }
+                }
+            }
             if change_ids.is_empty() {
                 text("No changes stand in the words.", role: .caption, secondary: true)
             }
             for id in change_ids {
                 row(gap: .tight, align: .center, wrap: true) {
-                    text(change_kind(change_ids, change_kinds, id), role: .caption)
+                    if change_author(id) != "" {
+                        text(change_author(id), role: .caption)
+                    }
+                    text(change_kind(change_ids, change_kinds, id), role: .caption, secondary: true)
+                    spacer()
                     ui.Button("Accept", role: .plain, size: .small) {
-                        on press: set(asked, asked + 1)
-                            .then(
-                                set(format_ask, "change:accept:{id}:{asked + 1}"),
-                            )
+                        on press: accept_change(d, id)
                     }
                     ui.Button("Reject", role: .plain, size: .small) {
-                        on press: set(asked, asked + 1)
-                            .then(
-                                set(format_ask, "change:reject:{id}:{asked + 1}"),
-                            )
+                        on press: reject_change(d, id)
                     }
                 }
             }
-            row(gap: .tight, wrap: true) {
-                ui.Button("Accept all changes", icon: .check) {
-                    on press: set(asked, asked + 1)
-                        .then(set(format_ask, "changes:accept:{asked + 1}"))
-                }
-                ui.Button("Reject all changes", icon: .x) {
-                    on press: set(asked, asked + 1)
-                        .then(set(format_ask, "changes:reject:{asked + 1}"))
+            if not change_ids.is_empty() {
+                row(gap: .tight, wrap: true) {
+                    ui.Button("Accept all changes", icon: .check) {
+                        on press: accept_change(d)
+                    }
+                    ui.Button("Reject all changes", icon: .x) {
+                        on press: reject_change(d)
+                    }
                 }
             }
         }

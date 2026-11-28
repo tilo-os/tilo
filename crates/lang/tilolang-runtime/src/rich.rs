@@ -25,7 +25,9 @@ use automerge::{AutoCommit, ObjId, ObjType};
 use serde::{Deserialize, Serialize};
 use tilo_doc::document::{MarkSpan, MarkValue};
 use tilo_doc::model::Region;
+use tilo_doc::schema::{MARK_DEL, MARK_INS};
 use tilo_doc::snapshot::BlockView;
+pub use tilo_doc_codecs::rich::ChangeStamp;
 
 /// The mark a reference's run carries, valued with what it refers to (`tilo_doc`'s and
 /// ui-core's `mention`).
@@ -1230,3 +1232,991 @@ fn one_line(words: &[char], before: bool, after: bool) -> String {
 
 /// How many characters of a change history shows before it cuts the rest.
 const CHANGED_WORDS: usize = 80;
+
+impl RichValue {
+    /// This text with the recorded change `only` — the value its `ins` or `del` mark carries, or
+    /// every change when it names none — accepted or rejected: accepting keeps the words a change
+    /// wrote and takes away the words it removed; rejecting does the other way. The words taken
+    /// away go, and every mark and comment around them moves with the words that stay. A change
+    /// nobody asked about, and every other mark, stays as it is.
+    #[must_use]
+    pub fn resolved(&self, only: &str, accept: bool) -> Self {
+        let mut out = self.clone();
+        for block in &mut out.blocks {
+            let mine = |span: &MarkSpan| {
+                (span.name == MARK_INS || span.name == MARK_DEL)
+                    && (only.is_empty() || span.value.as_str() == Some(only))
+            };
+            if !block.marks.iter().any(mine) {
+                continue;
+            }
+            // The words that go: an accepted deletion's, or a rejected insertion's.
+            let mut gone: Vec<std::ops::Range<usize>> = block
+                .marks
+                .iter()
+                .filter(|span| {
+                    mine(span)
+                        && if accept {
+                            span.name == MARK_DEL
+                        } else {
+                            span.name == MARK_INS
+                        }
+                })
+                .map(|span| span.start..span.end)
+                .collect();
+            let (text, shifts) = strip_ranges(&block.text, &mut gone);
+            block.text = text;
+            let kept: Vec<MarkSpan> = block
+                .marks
+                .iter()
+                .filter(|span| !mine(span))
+                .filter_map(|span| {
+                    let start = shifted(span.start, &shifts);
+                    let end = shifted(span.end, &shifts);
+                    (start < end).then(|| MarkSpan {
+                        start,
+                        end,
+                        name: span.name.clone(),
+                        value: span.value.clone(),
+                    })
+                })
+                .collect();
+            block.marks = kept;
+        }
+        out
+    }
+}
+
+/// The words `text` left once the ranges `removed` (sorted, merged on the way) are taken out,
+/// with where each removal stood beside the shift it made: `(the place it began at, how many
+/// characters went)`, in order.
+fn strip_ranges(
+    text: &str,
+    removed: &mut Vec<std::ops::Range<usize>>,
+) -> (String, Vec<(usize, isize)>) {
+    removed.sort_by_key(|range| range.start);
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(removed.len());
+    for range in removed.drain(..) {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+            continue;
+        }
+        merged.push(range);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut shifts: Vec<(usize, isize)> = Vec::with_capacity(merged.len());
+    let mut cursor = 0usize;
+    let mut removed_total = 0isize;
+    for range in merged {
+        let (start, end) = (range.start.min(chars.len()), range.end.min(chars.len()));
+        out.extend(chars.iter().take(start).skip(cursor).copied());
+        let length = isize::try_from(end.saturating_sub(start)).unwrap_or(isize::MAX);
+        removed_total = removed_total.saturating_add(length);
+        shifts.push((start, removed_total.saturating_neg()));
+        cursor = end;
+    }
+    out.extend(chars.iter().skip(cursor).copied());
+    (out.into_iter().collect(), shifts)
+}
+
+/// Where a character `at` of the words before a stripping stands after it.
+fn shifted(at: usize, shifts: &[(usize, isize)]) -> usize {
+    let shift = shifts
+        .iter()
+        .rev()
+        .find(|(start, _)| *start <= at)
+        .map_or(0, |(_, shift)| *shift);
+    at.saturating_add_signed(shift)
+}
+
+/// The value a window's rich text says, as the runtime holds it: its paragraphs with their marks
+/// and attributes. The paragraphs have no names here — the store gives each its own when the text
+/// is written — so an edit of one is matched to the stored one by what it says.
+#[must_use]
+pub fn value_of(rich: &tilo_ui_graph::rich::RichText) -> RichValue {
+    let attr = |value: &tilo_ui_graph::rich::Attr| match value {
+        tilo_ui_graph::rich::Attr::Int(number) => tilo_doc::AttrVal::Int(*number),
+        tilo_ui_graph::rich::Attr::Bool(flag) => tilo_doc::AttrVal::Bool(*flag),
+        tilo_ui_graph::rich::Attr::Text(text) => tilo_doc::AttrVal::Str(text.clone()),
+        tilo_ui_graph::rich::Attr::Float(number) => tilo_doc::AttrVal::Float(*number),
+    };
+    let mark = |value: &tilo_ui_graph::rich::Attr| match value {
+        tilo_ui_graph::rich::Attr::Bool(flag) => MarkValue::Bool(*flag),
+        tilo_ui_graph::rich::Attr::Int(number) => MarkValue::Int(*number),
+        tilo_ui_graph::rich::Attr::Text(text) => MarkValue::Str(text.clone()),
+        tilo_ui_graph::rich::Attr::Float(number) => MarkValue::Str(number.to_string()),
+    };
+    RichValue {
+        styles: None,
+        blocks: rich
+            .blocks
+            .iter()
+            .map(|block| BlockView {
+                id: String::new(),
+                kind: block.kind.clone(),
+                text: block.text.clone(),
+                marks: block
+                    .marks
+                    .iter()
+                    .map(|span| MarkSpan {
+                        start: span.start,
+                        end: span.end,
+                        name: span.name.clone(),
+                        value: mark(&span.value),
+                    })
+                    .collect(),
+                attrs: block
+                    .attrs
+                    .iter()
+                    .map(|(key, value)| (key.clone(), attr(value)))
+                    .collect(),
+                children: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+/// The value `rich` as a window's rich text says it: its paragraphs, marks and attributes, as a
+/// control hands them back with a gesture.
+#[must_use]
+pub fn wire_of(rich: &RichValue) -> tilo_ui_graph::rich::RichText {
+    let attr = |value: &tilo_doc::AttrVal| match value {
+        tilo_doc::AttrVal::Int(number) => tilo_ui_graph::rich::Attr::Int(*number),
+        tilo_doc::AttrVal::Bool(flag) => tilo_ui_graph::rich::Attr::Bool(*flag),
+        tilo_doc::AttrVal::Str(text) => tilo_ui_graph::rich::Attr::Text(text.clone()),
+        tilo_doc::AttrVal::Float(number) => tilo_ui_graph::rich::Attr::Float(*number),
+    };
+    let mark = |value: &MarkValue| match value {
+        MarkValue::Int(number) => tilo_ui_graph::rich::Attr::Int(*number),
+        MarkValue::Bool(flag) => tilo_ui_graph::rich::Attr::Bool(*flag),
+        MarkValue::Str(text) => tilo_ui_graph::rich::Attr::Text(text.clone()),
+    };
+    tilo_ui_graph::rich::RichText {
+        blocks: rich
+            .blocks
+            .iter()
+            .map(|block| tilo_ui_graph::rich::Block {
+                kind: block.kind.clone(),
+                text: block.text.clone(),
+                marks: block
+                    .marks
+                    .iter()
+                    .map(|span| tilo_ui_graph::rich::Mark {
+                        start: span.start,
+                        end: span.end,
+                        name: span.name.clone(),
+                        value: mark(&span.value),
+                    })
+                    .collect(),
+                attrs: block
+                    .attrs
+                    .iter()
+                    .map(|(key, value)| (key.clone(), attr(value)))
+                    .collect(),
+            })
+            .collect(),
+        embeds: Vec::new(),
+        styles: rich
+            .styles
+            .iter()
+            .flatten()
+            .map(|(name, look)| {
+                let look = look.iter().map(|(k, v)| (k.clone(), attr(v))).collect();
+                (name.clone(), look)
+            })
+            .collect(),
+    }
+}
+
+/// What a field holds after an editor's gesture: the difference between the value the editor was
+/// shown (`edits.base`) and the value the gesture made (`edits.now`), spliced paragraph by
+/// paragraph into `current`, the value the field holds now.
+///
+/// A paragraph the gesture did not change is not written, so a change another member made to it
+/// meanwhile stays; a paragraph both changed keeps both, spliced where each edited. With
+/// `edits.record` the difference is written as tracked changes: the words the gesture wrote are
+/// marked `ins` and the words it removed are kept, marked `del`, each stamped with `stamp` — the
+/// acting member and when.
+#[must_use]
+pub fn merged(
+    current: &RichValue,
+    edits: &tilo_ui_graph::rich::RichEdits,
+    stamp: Option<&ChangeStamp>,
+) -> RichValue {
+    let base = value_of(&edits.base).blocks;
+    let now = value_of(&edits.now).blocks;
+    let gesture = aligned(&base, &now);
+    let mut to_current: Vec<Option<usize>> = vec![None; base.len()];
+    for (old, at) in aligned(&base, &current.blocks) {
+        if let (Some(old), Some(at)) = (old, at)
+            && let Some(slot) = to_current.get_mut(old)
+        {
+            *slot = Some(at);
+        }
+    }
+    let mut out: Vec<BlockView> = Vec::with_capacity(current.blocks.len());
+    let mut cursor = 0usize;
+    for (old, made) in gesture {
+        match (old, made) {
+            (Some(old), Some(made)) => {
+                let (Some(before), Some(after)) = (base.get(old), now.get(made)) else {
+                    continue;
+                };
+                if before == after {
+                    if let Some(at) = to_current.get(old).copied().flatten() {
+                        copied(&mut out, &mut cursor, current, at);
+                        if let Some(block) = current.blocks.get(at) {
+                            out.push(block.clone());
+                        }
+                        cursor = at.saturating_add(1);
+                    }
+                    continue;
+                }
+                match to_current.get(old).copied().flatten() {
+                    Some(at) => {
+                        copied(&mut out, &mut cursor, current, at);
+                        if let Some(block) = current.blocks.get(at) {
+                            out.push(changed(block, before, after, edits.accepted, stamp));
+                        }
+                        cursor = at.saturating_add(1);
+                    }
+                    // Someone else removed the paragraph: what the gesture made stands in its
+                    // place.
+                    None => out.push(inserted(after, stamp)),
+                }
+            }
+            // The gesture removed the paragraph. A recorded removal keeps its words, struck
+            // through, until the person accepts it.
+            (Some(old), None) => {
+                let Some(at) = to_current.get(old).copied().flatten() else {
+                    continue;
+                };
+                copied(&mut out, &mut cursor, current, at);
+                if let Some(block) = current.blocks.get(at)
+                    && stamp.is_some()
+                {
+                    out.push(removed(block, stamp));
+                }
+                cursor = at.saturating_add(1);
+            }
+            (None, Some(made)) => {
+                if let Some(block) = now.get(made) {
+                    out.push(inserted(block, stamp));
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    copied(&mut out, &mut cursor, current, current.blocks.len());
+    RichValue {
+        blocks: out,
+        styles: current.styles.clone(),
+    }
+}
+
+/// The paragraphs of `current` before `until` that nothing has taken yet, in their place.
+fn copied(out: &mut Vec<BlockView>, cursor: &mut usize, current: &RichValue, until: usize) {
+    while *cursor < until {
+        if let Some(block) = current.blocks.get(*cursor) {
+            out.push(block.clone());
+        }
+        *cursor = cursor.saturating_add(1);
+    }
+}
+
+/// How the paragraphs of two texts pair, in document order: a paragraph that says the same (its
+/// kind and its words) on both sides is an anchor, and between two anchors paragraphs pair one to
+/// one, a side with more of them left over. `None` on a side is a paragraph only the other has.
+fn aligned(old: &[BlockView], new: &[BlockView]) -> Vec<(Option<usize>, Option<usize>)> {
+    use std::collections::BTreeMap;
+    let mut places: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
+    for (index, block) in old.iter().enumerate() {
+        places
+            .entry((block.kind.as_str(), block.text.as_str()))
+            .or_default()
+            .push(index);
+    }
+    // The anchors: each paragraph of `new` with a twin in `old` after the last one paired.
+    let mut anchors: Vec<(usize, usize)> = Vec::new();
+    let mut from = 0usize;
+    for (index, block) in new.iter().enumerate() {
+        let Some(candidates) = places.get(&(block.kind.as_str(), block.text.as_str())) else {
+            continue;
+        };
+        let Some(at) = candidates.iter().find(|candidate| **candidate >= from) else {
+            continue;
+        };
+        anchors.push((*at, index));
+        from = at.saturating_add(1);
+    }
+    let mut out: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+    let (mut old_at, mut new_at) = (0usize, 0usize);
+    for (old_index, new_index) in anchors
+        .into_iter()
+        .chain(std::iter::once((old.len(), new.len())))
+    {
+        let olds: Vec<usize> = (old_at..old_index).collect();
+        let news: Vec<usize> = (new_at..new_index).collect();
+        let paired = olds.len().min(news.len());
+        for step in 0..paired {
+            if let (Some(old), Some(new)) = (olds.get(step), news.get(step)) {
+                out.push((Some(*old), Some(*new)));
+            }
+        }
+        for index in olds.get(paired..).unwrap_or_default() {
+            out.push((Some(*index), None));
+        }
+        for index in news.get(paired..).unwrap_or_default() {
+            out.push((None, Some(*index)));
+        }
+        if old_index < old.len() {
+            out.push((Some(old_index), Some(new_index)));
+        }
+        old_at = old_index.saturating_add(1);
+        new_at = new_index.saturating_add(1);
+    }
+    out
+}
+
+/// A paragraph the gesture wrote: as it reads, with its words marked as the acting member's
+/// insertion when the document records changes.
+fn inserted(block: &BlockView, stamp: Option<&ChangeStamp>) -> BlockView {
+    let mut out = block.clone();
+    let Some(stamp) = stamp.and_then(stamp_value) else {
+        return out;
+    };
+    let len = out.text.chars().count();
+    if len > 0 {
+        out.marks.push(MarkSpan {
+            start: 0,
+            end: len,
+            name: MARK_INS.to_owned(),
+            value: stamp,
+        });
+    }
+    out
+}
+
+/// A paragraph the gesture removed, kept as it was with its words struck through as the acting
+/// member's deletion: the person reads what they took away until they accept it.
+fn removed(block: &BlockView, stamp: Option<&ChangeStamp>) -> BlockView {
+    let mut out = block.clone();
+    let Some(stamp) = stamp.and_then(stamp_value) else {
+        return out;
+    };
+    let len = out.text.chars().count();
+    if len > 0 {
+        out.marks.push(MarkSpan {
+            start: 0,
+            end: len,
+            name: MARK_DEL.to_owned(),
+            value: stamp,
+        });
+    }
+    out
+}
+
+/// The value a change mark carries, as the file's change record reads it back.
+fn stamp_value(stamp: &ChangeStamp) -> Option<MarkValue> {
+    serde_json::to_string(stamp).ok().map(MarkValue::Str)
+}
+
+/// What the paragraph `wanted` makes of the stored paragraph `current`: the words it changed
+/// spliced where they changed, its kind and look taken from what the gesture made, and with a
+/// `stamp` the words written marked as the member's insertion and the words removed kept, marked
+/// as their deletion.
+#[expect(
+    clippy::too_many_lines,
+    reason = "a paragraph's words, its marks and its stamp are one change, kept in one place to read"
+)]
+fn changed(
+    current: &BlockView,
+    before: &BlockView,
+    wanted: &BlockView,
+    accepted: bool,
+    stamp: Option<&ChangeStamp>,
+) -> BlockView {
+    let mut out = current.clone();
+    out.kind.clone_from(&wanted.kind);
+    out.attrs.clone_from(&wanted.attrs);
+    // What the person edited, in the words they saw: with no markup shown, the words read as the
+    // changes leave them, so the edit is placed on the text as it is written.
+    let (have, places) = if accepted {
+        accepted_text(&current.text, &current.marks)
+    } else {
+        (
+            current.text.clone(),
+            (0..=current.text.chars().count()).collect(),
+        )
+    };
+    // The gesture, as the person made it: what the paragraph said when they were shown it is
+    // what their edit is placed by, so a change another member made elsewhere in it stays.
+    let (gesture_at, gesture_gone, written) = char_splice(&before.text, &wanted.text);
+    let (other_at, other_gone, other_written) = char_splice(&before.text, &have);
+    let other_written = other_written.chars().count();
+    let at = if gone_stays_put(gesture_at, gesture_gone, other_at) {
+        gesture_at
+    } else {
+        // The words the other member wrote before the gesture push it along.
+        gesture_at
+            .saturating_sub(other_gone)
+            .saturating_add(other_written)
+    };
+    let gone = gesture_gone;
+    let (start, end) = if accepted {
+        (
+            places
+                .get(at)
+                .copied()
+                .unwrap_or_else(|| have.chars().count()),
+            places
+                .get(at.saturating_add(gone))
+                .copied()
+                .unwrap_or_else(|| have.chars().count()),
+        )
+    } else {
+        (at, at.saturating_add(gone))
+    };
+    let chars: Vec<char> = current.text.chars().collect();
+    let kept: String = chars
+        .get(start.min(chars.len())..end.min(chars.len()))
+        .unwrap_or_default()
+        .iter()
+        .collect();
+    let kept_len = kept.chars().count();
+    let written_len = written.chars().count();
+    let mut text = String::new();
+    text.extend(chars.iter().take(start).copied());
+    let started = text.chars().count();
+    let mut marks: Vec<MarkSpan> = Vec::new();
+    if stamp.is_some() {
+        text.push_str(&kept);
+        if kept_len > 0
+            && let Some(value) = stamp.and_then(stamp_value)
+        {
+            marks.push(MarkSpan {
+                start: started,
+                end: started.saturating_add(kept_len),
+                name: MARK_DEL.to_owned(),
+                value,
+            });
+        }
+    }
+    let written_at = text.chars().count();
+    text.push_str(&written);
+    text.extend(chars.iter().skip(end).copied());
+    let total = text.chars().count();
+    // Where a position of the words the person saw stands in the text as it is written: the
+    // words before it stay, the words written stand past the words a recorded removal keeps, and
+    // the words after them move by what was written.
+    let place_of = |position: usize| -> usize {
+        let tracked = |at: usize| {
+            if accepted {
+                places
+                    .get(at)
+                    .copied()
+                    .unwrap_or_else(|| have.chars().count())
+            } else {
+                at
+            }
+        };
+        if position <= at {
+            tracked(position)
+        } else if position >= at.saturating_add(written_len) {
+            tracked(position).saturating_add(written_len)
+        } else {
+            written_at.saturating_add(position.saturating_sub(at))
+        }
+    };
+    // The look the gesture left: its marks over the words it shows.
+    for span in &wanted.marks {
+        let (from, to) = (
+            place_of(span.start).min(total),
+            place_of(span.end).min(total),
+        );
+        if from < to {
+            marks.push(MarkSpan {
+                start: from,
+                end: to,
+                name: span.name.clone(),
+                value: span.value.clone(),
+            });
+        }
+    }
+    // What the stored paragraph already records stays recorded: another member's changes are not
+    // this gesture's to unmark (a view showing no markup does not carry them at all).
+    for span in &current.marks {
+        if span.name != MARK_INS && span.name != MARK_DEL {
+            continue;
+        }
+        let mapped = if span.end <= start {
+            Some((span.start, span.end))
+        } else if span.start >= end {
+            // The words it covers stay after the words written.
+            Some((
+                span.start.saturating_add(written_len),
+                span.end.saturating_add(written_len),
+            ))
+        } else {
+            None
+        };
+        if let Some((from, to)) = mapped {
+            let (from, to) = (from.min(total), to.min(total));
+            if from < to
+                && !marks.iter().any(|mark| {
+                    mark.name == span.name
+                        && mark.value == span.value
+                        && mark.start == from
+                        && mark.end == to
+                })
+            {
+                marks.push(MarkSpan {
+                    start: from,
+                    end: to,
+                    name: span.name.clone(),
+                    value: span.value.clone(),
+                });
+            }
+        }
+    }
+    if written_len > 0
+        && let Some(value) = stamp.and_then(stamp_value)
+    {
+        marks.push(MarkSpan {
+            start: written_at,
+            end: written_at.saturating_add(written_len),
+            name: MARK_INS.to_owned(),
+            value,
+        });
+    }
+    marks.sort_by_key(|mark| (mark.start, mark.end));
+    out.text = text;
+    out.marks = marks;
+    out
+}
+
+/// The words `text` reads as when its markup is taken off: the runs marked deleted are not
+/// there, and `places[i]` is where the character `i` of the words left stands in the text as it
+/// is written (`places[n]` its end).
+fn accepted_text(text: &str, marks: &[MarkSpan]) -> (String, Vec<usize>) {
+    let total = text.chars().count();
+    let mut gone = vec![false; total];
+    for span in marks {
+        if span.name != MARK_DEL {
+            continue;
+        }
+        for index in span.start.min(total)..span.end.min(total) {
+            if let Some(flag) = gone.get_mut(index) {
+                *flag = true;
+            }
+        }
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut places = Vec::with_capacity(total.saturating_add(1));
+    for (index, ch) in chars.iter().enumerate() {
+        if gone.get(index).copied().unwrap_or(false) {
+            continue;
+        }
+        out.push(*ch);
+        places.push(index);
+    }
+    places.push(total);
+    (out, places)
+}
+
+/// Whether the gesture `(at, gone)` stands before the change another member made,
+/// `(other_at, other_gone)`: the two touch different words, so the other's writing moves the
+/// gesture along without touching it.
+fn gone_stays_put(at: usize, gone: usize, other_at: usize) -> bool {
+    at.saturating_add(gone) <= other_at
+}
+
+/// The change from `have` to `wanted` as one splice: how many characters before it, how many of
+/// `have` it removes and the characters it writes in their place.
+fn char_splice(have: &str, wanted: &str) -> (usize, usize, String) {
+    let have: Vec<char> = have.chars().collect();
+    let wanted: Vec<char> = wanted.chars().collect();
+    let prefix = have
+        .iter()
+        .zip(&wanted)
+        .take_while(|(held, made)| held == made)
+        .count();
+    let suffix = have
+        .iter()
+        .rev()
+        .zip(wanted.iter().rev())
+        .take(
+            have.len()
+                .saturating_sub(prefix)
+                .min(wanted.len().saturating_sub(prefix)),
+        )
+        .take_while(|(held, made)| held == made)
+        .count();
+    let removed = have.len().saturating_sub(prefix).saturating_sub(suffix);
+    let written: String = wanted
+        .iter()
+        .skip(prefix)
+        .take(wanted.len().saturating_sub(prefix).saturating_sub(suffix))
+        .collect();
+    (prefix, removed, written)
+}
+
+#[cfg(test)]
+mod change_tests {
+    use super::*;
+    use tilo_ui_graph::rich::{Block as WireBlock, RichEdits, RichText};
+
+    fn paragraph(text: &str) -> WireBlock {
+        WireBlock {
+            kind: "paragraph".to_owned(),
+            text: text.to_owned(),
+            ..WireBlock::default()
+        }
+    }
+
+    fn edited(paragraphs: &[&str]) -> RichText {
+        RichText {
+            blocks: paragraphs.iter().map(|text| paragraph(text)).collect(),
+            embeds: Vec::new(),
+            styles: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn held(paragraphs: &[&str]) -> RichValue {
+        RichValue {
+            blocks: paragraphs
+                .iter()
+                .enumerate()
+                .map(|(index, text)| BlockView {
+                    id: format!("b{index}"),
+                    kind: "paragraph".to_owned(),
+                    text: (*text).to_owned(),
+                    marks: Vec::new(),
+                    attrs: std::collections::BTreeMap::new(),
+                    children: Vec::new(),
+                })
+                .collect(),
+            styles: None,
+        }
+    }
+
+    fn ada() -> ChangeStamp {
+        ChangeStamp {
+            author: "Ada".to_owned(),
+            date: "2026-11-28T10:00:00Z".to_owned(),
+            identity: "u-ada".to_owned(),
+            id: "ada-1".to_owned(),
+        }
+    }
+
+    fn stamped(value: &MarkValue, identity: &str) -> bool {
+        let MarkValue::Str(json) = value else {
+            return false;
+        };
+        let Some(stamp) = tilo_doc_codecs::rich::change_stamp(json) else {
+            return false;
+        };
+        stamp.identity == identity
+    }
+
+    fn gesture(base: &[&str], now: &[&str], record: bool) -> RichEdits {
+        RichEdits {
+            base: edited(base),
+            now: edited(now),
+            record,
+            accepted: false,
+        }
+    }
+
+    #[test]
+    fn a_recorded_gesture_marks_the_words_it_wrote_and_keeps_the_words_it_removed() {
+        let current = held(&["The cat sat."]);
+        let merged = merged(
+            &current,
+            &gesture(&["The cat sat."], &["The dog sat."], true),
+            Some(&ada()),
+        );
+        assert_eq!(merged.blocks.len(), 1);
+        let block = &merged.blocks[0];
+        assert_eq!(
+            block.text, "The catdog sat.",
+            "the removed words stay, the written ones stand after them"
+        );
+        let deletion = block
+            .marks
+            .iter()
+            .find(|mark| mark.name == MARK_DEL)
+            .expect("the words removed are marked");
+        assert_eq!(
+            (deletion.start, deletion.end),
+            (4, 7),
+            "`cat`, struck through"
+        );
+        assert!(
+            stamped(&deletion.value, "u-ada"),
+            "the deletion carries the member's identity"
+        );
+        let insertion = block
+            .marks
+            .iter()
+            .find(|mark| mark.name == MARK_INS)
+            .expect("the words written are marked");
+        assert_eq!(
+            (insertion.start, insertion.end),
+            (7, 10),
+            "`dog`, underlined"
+        );
+        assert!(stamped(&insertion.value, "u-ada"));
+        let MarkValue::Str(json) = &insertion.value else {
+            panic!("a stamp");
+        };
+        let stamp = tilo_doc_codecs::rich::change_stamp(json).unwrap();
+        assert_eq!(
+            stamp.author, "Ada",
+            "the file names the member as the workspace does"
+        );
+        assert_eq!(stamp.date, "2026-11-28T10:00:00Z");
+    }
+
+    #[test]
+    fn a_paragraph_the_gesture_wrote_is_marked_as_its_members() {
+        let current = held(&["One."]);
+        let merged = merged(
+            &current,
+            &gesture(&["One."], &["One.", "Two."], true),
+            Some(&ada()),
+        );
+        assert_eq!(merged.blocks.len(), 2);
+        let written = &merged.blocks[1];
+        assert_eq!(written.text, "Two.");
+        let insertion = written
+            .marks
+            .iter()
+            .find(|mark| mark.name == MARK_INS)
+            .expect("marked");
+        assert_eq!((insertion.start, insertion.end), (0, 4));
+        assert!(stamped(&insertion.value, "u-ada"));
+    }
+
+    #[test]
+    fn a_paragraph_the_gesture_removed_goes_when_nothing_is_recorded() {
+        let current = held(&["One.", "Two."]);
+        let merged = merged(
+            &current,
+            &gesture(&["One.", "Two."], &["One."], false),
+            None,
+        );
+        assert_eq!(merged.blocks.len(), 1, "the paragraph is gone");
+        assert_eq!(merged.blocks[0].text, "One.");
+    }
+
+    #[test]
+    fn a_paragraph_the_gesture_removed_is_kept_struck_through() {
+        let current = held(&["One.", "Two."]);
+        let merged = merged(
+            &current,
+            &gesture(&["One.", "Two."], &["One."], true),
+            Some(&ada()),
+        );
+        assert_eq!(
+            merged.blocks.len(),
+            2,
+            "the paragraph stays until someone accepts its removal"
+        );
+        let gone = &merged.blocks[1];
+        assert_eq!(gone.text, "Two.");
+        let deletion = gone
+            .marks
+            .iter()
+            .find(|mark| mark.name == MARK_DEL)
+            .expect("marked");
+        assert_eq!((deletion.start, deletion.end), (0, 4));
+        assert!(stamped(&deletion.value, "u-ada"));
+    }
+
+    #[test]
+    fn two_members_editing_apart_keep_both_changes() {
+        // Ada's gesture was made against the text before Ben's edit reached her.
+        let current = held(&["one two three four"]);
+        let merged = merged(
+            &current,
+            &gesture(&["one two three"], &["one X two three"], true),
+            Some(&ada()),
+        );
+        // Ben's own edit is the same paragraph's tail: the gesture's splice is placed against
+        // what the field holds now, not against what Ada was shown.
+        let block = &merged.blocks[0];
+        assert!(
+            block.text.contains('X'),
+            "Ada's words are written: {}",
+            block.text
+        );
+        assert!(
+            block.text.ends_with("four") || block.text.contains("four"),
+            "Ben's words stay: {}",
+            block.text
+        );
+    }
+
+    #[test]
+    fn a_gesture_touches_only_the_paragraphs_it_changed() {
+        let current = held(&["One, as Ben left it.", "Two."]);
+        let merged = merged(
+            &current,
+            &gesture(&["One.", "Two."], &["One.", "Two, as Ada left it."], false),
+            None,
+        );
+        assert_eq!(
+            merged.blocks[0].text, "One, as Ben left it.",
+            "the paragraph Ada did not touch stays"
+        );
+        assert_eq!(merged.blocks[1].text, "Two, as Ada left it.");
+    }
+
+    #[test]
+    fn without_recording_no_word_is_marked_and_the_edit_merges() {
+        let current = held(&["The cat sat."]);
+        let merged = merged(
+            &current,
+            &gesture(&["The cat sat."], &["The dog sat."], false),
+            None,
+        );
+        assert_eq!(merged.blocks[0].text, "The dog sat.");
+        assert!(
+            merged.blocks[0]
+                .marks
+                .iter()
+                .all(|mark| mark.name != MARK_INS && mark.name != MARK_DEL),
+            "nothing is marked: {:?}",
+            merged.blocks[0].marks
+        );
+    }
+
+    #[test]
+    fn an_edit_of_the_accepted_reading_lands_on_the_text_as_it_is_written() {
+        let mut current = held(&["The cat sat."]);
+        current.blocks[0].marks.push(MarkSpan {
+            start: 4,
+            end: 7,
+            name: MARK_DEL.to_owned(),
+            value: stamp_value(&ada()).unwrap(),
+        });
+        // No markup shown: the person reads "The  sat." and writes "The  sit.".
+        let base = tilo_ui_graph::rich::RichEdits {
+            base: edited(&["The  sat."]),
+            now: edited(&["The  sit."]),
+            record: true,
+            accepted: true,
+        };
+        let merged = merged(&current, &base, Some(&ada()));
+        let block = &merged.blocks[0];
+        assert_eq!(
+            block.text, "The cat sait.",
+            "the word replaced stands as its deletion and its insertion: {}",
+            block.text
+        );
+        assert!(
+            block
+                .marks
+                .iter()
+                .any(|mark| mark.name == MARK_DEL && mark.start == 4 && mark.end == 7),
+            "the earlier member's deletion stays recorded: {:?}",
+            block.marks
+        );
+        assert!(
+            block
+                .marks
+                .iter()
+                .any(|mark| mark.name == MARK_INS && mark.start == 10 && mark.end == 11),
+            "the new word is marked where it landed: {:?}",
+            block.marks
+        );
+    }
+
+    #[test]
+    fn accepting_a_change_keeps_what_it_wrote_and_takes_away_what_it_removed() {
+        let mut value = held(&["The catdog sat."]);
+        value.blocks[0].marks.push(MarkSpan {
+            start: 4,
+            end: 7,
+            name: MARK_DEL.to_owned(),
+            value: stamp_value(&ada()).unwrap(),
+        });
+        value.blocks[0].marks.push(MarkSpan {
+            start: 7,
+            end: 10,
+            name: MARK_INS.to_owned(),
+            value: stamp_value(&ada()).unwrap(),
+        });
+        let accepted = value.resolved("", true);
+        assert_eq!(accepted.blocks[0].text, "The dog sat.");
+        assert!(
+            accepted.blocks[0].marks.is_empty(),
+            "the change reads as words"
+        );
+        let rejected = value.resolved("", false);
+        assert_eq!(rejected.blocks[0].text, "The cat sat.");
+        assert!(rejected.blocks[0].marks.is_empty());
+    }
+
+    #[test]
+    fn accepting_every_change_takes_the_marks_of_every_gesture() {
+        let mut value = held(&["The catdog sat."]);
+        value.blocks[0].marks.push(MarkSpan {
+            start: 4,
+            end: 7,
+            name: MARK_DEL.to_owned(),
+            value: stamp_value(&ada()).unwrap(),
+        });
+        value.blocks[0].marks.push(MarkSpan {
+            start: 7,
+            end: 10,
+            name: MARK_INS.to_owned(),
+            value: stamp_value(&ada()).unwrap(),
+        });
+        value.blocks[0].marks.push(MarkSpan {
+            start: 12,
+            end: 15,
+            name: MARK_INS.to_owned(),
+            value: MarkValue::Str("another".to_owned()),
+        });
+        let accepted = value.resolved("", true);
+        assert_eq!(accepted.blocks[0].text, "The dog sat.");
+        assert!(
+            accepted.blocks[0].marks.is_empty(),
+            "{:?}",
+            accepted.blocks[0].marks
+        );
+    }
+
+    #[test]
+    fn one_change_is_taken_alone() {
+        let mut value = held(&["oldnew"]);
+        value.blocks[0].marks.push(MarkSpan {
+            start: 0,
+            end: 3,
+            name: MARK_DEL.to_owned(),
+            value: MarkValue::Str("d1".to_owned()),
+        });
+        value.blocks[0].marks.push(MarkSpan {
+            start: 3,
+            end: 6,
+            name: MARK_INS.to_owned(),
+            value: MarkValue::Str("i1".to_owned()),
+        });
+        let one = value.resolved("d1", true);
+        assert_eq!(one.blocks[0].text, "new");
+        assert_eq!(
+            one.blocks[0].marks.len(),
+            1,
+            "the insertion still stands as a change"
+        );
+        let both = one.resolved("i1", false);
+        assert_eq!(both.blocks[0].text, "");
+        assert!(both.blocks[0].marks.is_empty());
+    }
+}

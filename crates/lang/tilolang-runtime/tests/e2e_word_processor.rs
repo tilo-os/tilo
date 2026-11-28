@@ -46,6 +46,25 @@ view member_row(p: Member) {
 }
 "#;
 
+    /// The names the workspace's members go by, as the host reads them: a change the page records
+    /// is stamped with the display name, not with the identity alone.
+    struct Names;
+
+    impl tilolang_runtime::NameHost for Names {
+        fn name(&self, who: &tilolang_runtime::Actor) -> String {
+            match who.id() {
+                "me" => "Ada".to_owned(),
+                "ben" => "Ben".to_owned(),
+                other => other.to_owned(),
+            }
+        }
+    }
+
+    /// Ben, the other member of the workspace.
+    fn ben() -> tilolang_runtime::Actor {
+        tilolang_runtime::Actor::from(tilolang_runtime::ids::MemberId::person("ben"))
+    }
+
     struct Writer {
         rt: Runtime,
         app: App,
@@ -61,6 +80,7 @@ view member_row(p: Member) {
             let device = Files::default();
             rt.set_blobs(device.clone());
             rt.set_clock(|| "2026-11-24T09:00:00Z".to_owned());
+            rt.set_name_host(Names);
             let workspace = App::compile(WORKSPACE, &[]);
             workspace.load(&rt);
             let discussion = App::compile(DISCUSSION, &[workspace.meta().clone()]);
@@ -144,6 +164,67 @@ view member_row(p: Member) {
                 )
                 .unwrap()
         }
+    }
+
+    /// The paragraphs `paragraphs` as a rich text, for a gesture a rich-text editor reports: the
+    /// words it made, with no marks of their own.
+    fn wire_paragraphs(paragraphs: &[&str]) -> tilo_ui_graph::rich::RichText {
+        tilo_ui_graph::rich::RichText {
+            blocks: paragraphs
+                .iter()
+                .map(|text| tilo_ui_graph::rich::Block {
+                    kind: "paragraph".to_owned(),
+                    text: (*text).to_owned(),
+                    ..tilo_ui_graph::rich::Block::default()
+                })
+                .collect(),
+            embeds: Vec::new(),
+            styles: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// The gesture an editor makes when it shows `base` and its person leaves `now`.
+    fn gesture(
+        base: &tilo_ui_graph::rich::RichText,
+        now: &[&str],
+        record: bool,
+    ) -> tilo_ui_graph::rich::RichEdits {
+        tilo_ui_graph::rich::RichEdits {
+            base: base.clone(),
+            now: wire_paragraphs(now),
+            record,
+            accepted: false,
+        }
+    }
+
+    /// Every recorded change the document holds, by the kind that recorded it (inserted or
+    /// deleted words), what it reads and the stamp of who made it.
+    fn recorded(writer: &Writer) -> Vec<(String, String, tilo_doc_codecs::rich::ChangeStamp)> {
+        rich_body(writer)
+            .blocks
+            .iter()
+            .flat_map(|block| {
+                block.marks.iter().map(move |mark| {
+                    let words = block
+                        .text
+                        .chars()
+                        .skip(mark.start)
+                        .take(mark.end.saturating_sub(mark.start))
+                        .collect::<String>();
+                    (
+                        mark.name.clone(),
+                        words,
+                        mark.value
+                            .as_str()
+                            .and_then(tilo_doc_codecs::rich::change_stamp),
+                    )
+                })
+            })
+            .filter_map(|(kind, words, stamp)| {
+                (kind == "ins" || kind == "del")
+                    .then(|| (kind, words, stamp.expect("a stamped change")))
+            })
+            .collect()
     }
 
     /// The key of the one `kind` node in `view` whose `label` reads `label`.
@@ -1464,6 +1545,264 @@ view member_row(p: Member) {
             assert!(
                 !shown.iter().any(|text| text == "We ship Tuesday, not Monday."),
                 "the thread made here is not listed again as something the file brought: {shown:?}"
+            );
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn e2e_word_processor_changes;
+
+        phase a_change_the_page_records_is_stamped_with_who_made_it;
+        {
+            let writer = Writer::new();
+            writer.one(
+                "set_recording",
+                vec![Value::resource(&writer.doc), Value::Bool(true)],
+            );
+            let mut view = writer.window();
+            let editor = of_kind(view.tree(), "ui.BlockEditor")[0].key.clone();
+            let base = tilolang_runtime::rich::wire_of(&rich_body(&writer));
+            view.edit_rich(&editor, &gesture(&base, &["The plan holds."], true))
+                .unwrap();
+            view.poll_patches().unwrap();
+            assert_eq!(writer.body(), "The plan holds.", "the words are the page's");
+            let changes = recorded(&writer);
+            assert_eq!(changes.len(), 1, "one change: {changes:?}");
+            let (kind, words, stamp) = &changes[0];
+            assert_eq!(kind, "ins", "the words written are an insertion");
+            assert_eq!(words, "The plan holds.");
+            assert_eq!(stamp.author, "Ada", "the member as the workspace names them");
+            assert_eq!(stamp.identity, "me", "and which member that is");
+            assert_eq!(stamp.date, "2026-11-24T09:00:00Z", "and when");
+
+            // The review panel lists it with who made it, and offers the choice of recording.
+            // The editor reports the changes it holds as a window's control does, with each
+            // change's id and whether it removed words.
+            let (_, _, stamp) = &changes[0];
+            let reported = serde_json::to_string(stamp).expect("the stamp reads as JSON");
+            view.fire_with(
+                &editor,
+                "changes",
+                Some(&Value::List(vec![
+                    Value::List(vec![Value::text(reported)]),
+                    Value::List(vec![Value::Int(0)]),
+                ])),
+            )
+            .unwrap();
+            let review = control(&view, "ui.ToolbarButton", "Review");
+            view.press(&review).unwrap();
+            view.poll_patches().unwrap();
+            let shown = texts(&view);
+            assert!(
+                shown.iter().any(|text| text == "Ada"),
+                "the panel names who made the change: {shown:?}"
+            );
+            assert!(
+                shown.iter().any(|text| text == "Inserted"),
+                "and what it did: {shown:?}"
+            );
+            let toggle = of_kind(view.tree(), "ui.Toggle")
+                .into_iter()
+                .find(|toggle| toggle.props.get("label") == Some(&Value::text("Record changes")));
+            assert!(
+                toggle.is_some(),
+                "the panel offers to go on recording:\n{}",
+                dump(view.tree())
+            );
+
+            // With recording off, what the person writes is no change of anyone's.
+            writer.one(
+                "set_recording",
+                vec![Value::resource(&writer.doc), Value::Bool(false)],
+            );
+            let base = tilolang_runtime::rich::wire_of(&rich_body(&writer));
+            view.edit_rich(
+                &editor,
+                &gesture(&base, &["The plan holds. And more."], false),
+            )
+            .unwrap();
+            assert_eq!(writer.body(), "The plan holds. And more.");
+            assert_eq!(
+                recorded(&writer).len(),
+                1,
+                "only the first gesture is recorded: a document that records nothing marks nothing"
+            );
+        }
+
+        phase two_members_editing_apart_keep_their_own_stamps;
+        {
+            let writer = Writer::new();
+            writer.one(
+                "replace_body",
+                vec![
+                    Value::resource(&writer.doc),
+                    Value::text("First.\n\nSecond."),
+                ],
+            );
+            writer.one(
+                "set_recording",
+                vec![Value::resource(&writer.doc), Value::Bool(true)],
+            );
+            let base = tilolang_runtime::rich::wire_of(&rich_body(&writer));
+            let mut ada = writer.window();
+            let mut ben_view = writer
+                .rt
+                .open_view(
+                    &ben(),
+                    &writer.app.view("writer"),
+                    vec![Value::resource(&writer.doc)],
+                )
+                .unwrap();
+            let ada_editor = of_kind(ada.tree(), "ui.BlockEditor")[0].key.clone();
+            let ben_editor = of_kind(ben_view.tree(), "ui.BlockEditor")[0].key.clone();
+            ada.edit_rich(
+                &ada_editor,
+                &gesture(&base, &["First.", "Second, as Ada left it."], true),
+            )
+            .unwrap();
+            ada.poll_patches().unwrap();
+            // Ben's gesture was made against the text as it was before Ada's edit reached him.
+            ben_view
+                .edit_rich(
+                    &ben_editor,
+                    &gesture(&base, &["First, as Ben left it.", "Second."], true),
+                )
+                .unwrap();
+            ben_view.poll_patches().unwrap();
+            let body = writer.body();
+            assert!(
+                body.contains("First, as Ben left it."),
+                "Ben's change stands: {body}"
+            );
+            assert!(
+                body.contains("Second, as Ada left it."),
+                "Ada's change stands too: {body}"
+            );
+            let changes = recorded(&writer);
+            let inserted: Vec<(&str, &str, &str)> = changes
+                .iter()
+                .filter(|(kind, _, _)| kind == "ins")
+                .map(|(_, words, stamp)| {
+                    (words.as_str(), stamp.author.as_str(), stamp.identity.as_str())
+                })
+                .collect();
+            assert!(
+                inserted.iter().any(|(words, author, identity)| {
+                    words.contains("as Ada left it") && *author == "Ada" && *identity == "me"
+                }),
+                "Ada's words are stamped as hers: {inserted:?}"
+            );
+            assert!(
+                inserted.iter().any(|(words, author, identity)| {
+                    words.contains("as Ben left it") && *author == "Ben" && *identity == "ben"
+                }),
+                "Ben's words are stamped as his: {inserted:?}"
+            );
+        }
+
+        phase accepting_and_rejecting_a_change_is_one_step_the_person_takes_back;
+        {
+            let writer = Writer::new();
+            writer.one(
+                "set_recording",
+                vec![Value::resource(&writer.doc), Value::Bool(true)],
+            );
+            let mut view = writer.window();
+            let editor = of_kind(view.tree(), "ui.BlockEditor")[0].key.clone();
+            let base = tilolang_runtime::rich::wire_of(&rich_body(&writer));
+            view.edit_rich(&editor, &gesture(&base, &["The cat sat."], true))
+                .unwrap();
+            view.poll_patches().unwrap();
+            let base = tilolang_runtime::rich::wire_of(&rich_body(&writer));
+            view.edit_rich(&editor, &gesture(&base, &["The dog sat."], true))
+                .unwrap();
+            view.poll_patches().unwrap();
+            assert!(writer.body().contains("cat"), "the words removed are kept until answered");
+
+            // Accepting every change is one change of the document, which the person takes back
+            // as one step.
+            let before = writer.rt.history(&writer.doc.doc).unwrap().len();
+            writer.one("accept_change", vec![Value::resource(&writer.doc)]);
+            let history = writer.rt.history(&writer.doc.doc).unwrap();
+            let accepting = history.last().expect("the accept is a change");
+            assert_eq!(
+                accepting.action,
+                writer.app.action("accept_change"),
+                "accepting is the app's own action, named in the document's history"
+            );
+            assert_eq!(
+                history.len(),
+                before.saturating_add(1),
+                "accepting is one change, which one undo takes back"
+            );
+            assert_eq!(writer.body(), "The dog sat.", "the change reads as words");
+            assert!(
+                recorded(&writer).is_empty(),
+                "no change stands once it is accepted: {:?} in {:?}",
+                recorded(&writer),
+                rich_body(&writer)
+            );
+
+            // Rejecting one takes the words it wrote away and brings back the words it removed.
+            let base = tilolang_runtime::rich::wire_of(&rich_body(&writer));
+            view.edit_rich(&editor, &gesture(&base, &["The dog sat loudly."], true))
+                .unwrap();
+            view.poll_patches().unwrap();
+            assert!(writer.body().contains("loudly"));
+            writer.one("reject_change", vec![Value::resource(&writer.doc)]);
+            assert_eq!(writer.body(), "The dog sat.", "the rejected words are gone");
+            assert!(recorded(&writer).is_empty(), "{:?}", recorded(&writer));
+        }
+
+        phase the_file_keeps_the_recording_and_the_changes_it_was_written_with;
+        {
+            let writer = Writer::new();
+            writer.one(
+                "set_recording",
+                vec![Value::resource(&writer.doc), Value::Bool(true)],
+            );
+            let mut view = writer.window();
+            let editor = of_kind(view.tree(), "ui.BlockEditor")[0].key.clone();
+            let base = tilolang_runtime::rich::wire_of(&rich_body(&writer));
+            view.edit_rich(&editor, &gesture(&base, &["The plan holds."], true))
+                .unwrap();
+            view.poll_patches().unwrap();
+            let file = file_of(
+                writer.call(
+                    "export_document",
+                    vec![Value::resource(&writer.doc), Value::text("docx")],
+                ),
+            );
+            let bytes = writer.device.read(&file.hash).expect("the file is kept");
+            assert!(
+                tilo_doc_codecs::rich::tracks_changes("docx", &bytes),
+                "the file records the changes its writers make"
+            );
+            let read = tilo_doc_codecs::rich::blocks_of_document("docx", &bytes)
+                .expect("the file reads");
+            let stamps: Vec<tilo_doc_codecs::rich::ChangeStamp> = read
+                .iter()
+                .flat_map(|block| block.marks.iter())
+                .filter_map(|mark| mark.value.as_str())
+                .filter_map(tilo_doc_codecs::rich::change_stamp)
+                .collect();
+            assert!(
+                stamps.iter().any(|stamp| stamp.author == "Ada"),
+                "the file names the member who made the change: {stamps:?}"
+            );
+
+            // A file opened with recording on sets the page to go on recording.
+            writer.one(
+                "open_document",
+                vec![
+                    Value::resource(&writer.doc),
+                    Value::file(chosen(&writer.device, "Plan.docx", DOCX, &bytes, true)),
+                ],
+            );
+            assert_eq!(
+                writer.rt.read(&writer.doc, "record_changes").unwrap(),
+                Value::Bool(true),
+                "the page goes on recording, as the file did"
             );
         }
     }

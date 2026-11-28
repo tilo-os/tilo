@@ -6425,6 +6425,20 @@
           }
         },
         {
+          "name": "record_changes",
+          "doc": "Whether the document records the person's changes: what they write is kept as an insertion and what they remove as a deletion, marked with who made the change and when, until someone accepts or rejects it. The app's own field decides, so every view of the document records or none does.",
+          "type": {
+            "option": "bool"
+          }
+        },
+        {
+          "name": "markup",
+          "doc": "How the document's recorded changes are shown, as the person reading chose: `all` (each change in its own colour), `simple` (the same words marked in the text's ink) or `none` (the words as accepting every change leaves them). Presentation only: the person's choice is theirs, and the document keeps every change.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "link_to",
           "doc": "The record the block named by `link` becomes a link to: the page a view made from it.",
           "type": {

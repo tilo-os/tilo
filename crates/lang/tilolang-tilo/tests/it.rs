@@ -187,6 +187,7 @@ mod window_find_shot;
 mod window_reads;
 mod window_refused;
 mod windows_apps;
+mod word_changes;
 mod words;
 mod workspace_members;
 mod written_views;

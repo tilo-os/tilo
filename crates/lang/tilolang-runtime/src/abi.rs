@@ -402,7 +402,7 @@ imports! {
     (FileMarkdown, "file_markdown", "i", "i"),
     (FileComments, "file_comments", "i", "i"),
     (FileOfDocument, "file_of_document", "iii", "i"),
-    (FileOfRichDocument, "file_of_rich_document", "iiiii", "i"),
+    (FileOfRichDocument, "file_of_rich_document", "iiiiii", "i"),
     (FileOverwrite, "file_overwrite", "ii", "i"),
     (RichFromDocument, "rich_from_document", "i", "i"),
     (FileHere, "file_here", "i", "i"),
@@ -518,6 +518,8 @@ imports! {
     (MissingV, "missing", "", "i"),
     // Appended after every import the released runtimes know, so their numbers never move.
     (StrUrlDecode, "str_url_decode", "i", "i"),
+    (RichResolved, "rich_resolved", "iii", "i"),
+    (FileTracksChanges, "file_tracks_changes", "i", "i"),
 }
 
 /// The import with this table index.

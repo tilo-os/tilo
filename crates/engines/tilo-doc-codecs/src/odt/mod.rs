@@ -14,6 +14,7 @@ pub mod language;
 pub mod meta;
 pub mod notes;
 mod plain_paragraphs;
+pub mod settings;
 pub mod styles;
 
 use crate::format::{CodecError, FormatProvider};

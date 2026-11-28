@@ -394,6 +394,10 @@ fn transcript(window: &Window) -> String {
 /// A member's picture reaches another member's view of a message said before they set it: the
 /// transcript's row names Ada as its author, and draws the picture she sets afterwards.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scripted conversation reads whole: what each member says and what both read"
+)]
 fn a_members_picture_reaches_another_members_view_of_an_earlier_message() {
     let workspace = uuid::Uuid::new_v4();
     let route = RouteSpec::app(CHAT, workspace);
@@ -445,7 +449,12 @@ fn a_members_picture_reaches_another_members_view_of_an_earlier_message() {
         level: Level::Detail,
         target,
         key: input.clone(),
-        rich: typed_rich("Lunch is at noon."),
+        edits: tilo_render_protocol::patch::rich::RichEdits {
+            base: tilo_render_protocol::patch::rich::RichText::default(),
+            now: typed_rich("Lunch is at noon."),
+            record: false,
+            accepted: false,
+        },
         gesture: None,
     }]);
     settle_all(&mut host, &mut [&mut ada, &mut bo], |_| false);

@@ -52,6 +52,7 @@ pub(crate) fn export(doc: DocRef, content: &dyn ContentSource) -> Result<Vec<u8>
     let mut had_manifest = false;
     let mut had_meta = false;
     let mut had_styles = false;
+    let mut had_settings = false;
     let mut original_meta: Option<Vec<u8>> = None;
     let mut original_styles: Option<Vec<u8>> = None;
     for (key, bytes) in preserved {
@@ -66,6 +67,9 @@ pub(crate) fn export(doc: DocRef, content: &dyn ContentSource) -> Result<Vec<u8>
                 had_styles = true;
                 original_styles = Some(bytes.clone());
             }
+            if name == "settings.xml" {
+                had_settings = true;
+            }
             c.set(name, bytes);
         }
     }
@@ -77,6 +81,16 @@ pub(crate) fn export(doc: DocRef, content: &dyn ContentSource) -> Result<Vec<u8>
             had_meta = true;
         }
     }
+    // Whether the document records the changes its writers make, as its state says it and the
+    // settings part it carried said it: the file tells the next writer what this one meant.
+    if let Some(track) = tilo_doc::model::doc_prop(doc.doc, doc.c, super::settings::PROPERTY) {
+        let existing = c.get(super::settings::PART).map(<[u8]>::to_vec);
+        c.set(
+            super::settings::PART,
+            super::settings::settings_with_tracking(existing.as_deref(), track == "true"),
+        );
+        had_settings |= existing.is_none();
+    }
     if !had_mimetype {
         c.set("mimetype", MIMETYPE.to_vec());
     }
@@ -84,7 +98,7 @@ pub(crate) fn export(doc: DocRef, content: &dyn ContentSource) -> Result<Vec<u8>
         c.set("META-INF/manifest.xml", MANIFEST.to_vec());
     }
 
-    let pic_entries = write_image_blobs(snap, &mut c, had_meta, had_styles);
+    let pic_entries = write_image_blobs(snap, &mut c, had_meta, had_styles, had_settings);
     if !pic_entries.is_empty() {
         let manifest = c
             .get("META-INF/manifest.xml")
@@ -146,6 +160,7 @@ fn write_image_blobs(
     c: &mut ZipPackage,
     had_meta: bool,
     had_styles: bool,
+    had_settings: bool,
 ) -> Vec<(String, &'static str)> {
     let mut pic_entries: Vec<(String, &'static str)> = Vec::new();
     if had_meta {
@@ -153,6 +168,9 @@ fn write_image_blobs(
     }
     if had_styles {
         pic_entries.push(("styles.xml".to_string(), "text/xml"));
+    }
+    if had_settings {
+        pic_entries.push(("settings.xml".to_string(), "text/xml"));
     }
     for b in &snap.blocks {
         if b.kind != "image" {

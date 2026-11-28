@@ -87,9 +87,11 @@ impl Core {
             Imp::RichFromMarkdown | Imp::RichFromHtml | Imp::RichFromDocument => {
                 self.rich_from_text(imp, a)
             }
-            Imp::RichMarked | Imp::RichTableEdited | Imp::RichCellWritten | Imp::RichReplaced => {
-                self.rich_edit(imp, a)
-            }
+            Imp::RichMarked
+            | Imp::RichTableEdited
+            | Imp::RichCellWritten
+            | Imp::RichReplaced
+            | Imp::RichResolved => self.rich_edit(imp, a),
             Imp::RichStyleNames
             | Imp::RichStyleLook
             | Imp::RichStyleSet
@@ -264,6 +266,14 @@ impl Core {
                 let with = self.text(a.h(2)?)?;
                 let all = a.h(3)? != 0;
                 self.ret_h(Value::Rich(r.replaced(&find, &with, all).0))
+            }
+            // `r.resolved(change: id, accept: yes)`: the document with the recorded change `id`
+            // accepted or rejected — every change when it names none.
+            Imp::RichResolved => {
+                let r = self.rich_arg(a.h(0)?)?;
+                let change = self.text(a.h(1)?)?;
+                let accept = a.h(2)? != 0;
+                self.ret_h(Value::Rich(r.resolved(&change, accept)))
             }
             _ => trap("not a rich text import"),
         }

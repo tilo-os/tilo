@@ -310,6 +310,20 @@ pub struct RichTextLine {
     /// field's (Enter, the arrows and Backspace at the start go to the field and the view's key
     /// bindings), and nothing is signalled to a block editor.
     composer: bool,
+    /// How its recorded changes are painted: in their own colours, or in the text's ink.
+    change_style: ChangeStyle,
+}
+
+/// How a recorded change is painted over the words it covers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChangeStyle {
+    /// An insertion underlined in the accent ink and a deletion struck in the danger one: each
+    /// change reads as itself.
+    #[default]
+    Marked,
+    /// The same marks in the text's own ink: underlined where written, struck where removed,
+    /// without the change's colour.
+    Plain,
 }
 
 impl RichTextLine {
@@ -356,6 +370,7 @@ impl RichTextLine {
             mention_paint: None,
             emoji_revision: None,
             composer: false,
+            change_style: ChangeStyle::Marked,
         }
     }
 
@@ -1229,9 +1244,9 @@ impl RichTextLine {
                 | Mark::Underline => (theme.tokens.colors.text_primary, false),
                 // A tracked change says what it did: an insertion is underlined in the accent
                 // ink, a deletion struck in the danger one, until the person takes or rejects it.
-                Mark::Insertion(_) => (theme.tokens.colors.intent.accent_ink, false),
+                Mark::Insertion(_) => (self.change_ink(theme, true), false),
                 Mark::Strikethrough => (theme.tokens.colors.text_primary, true),
-                Mark::Deletion(_) => (theme.tokens.colors.semantic.danger, true),
+                Mark::Deletion(_) => (self.change_ink(theme, false), true),
                 _ => continue,
             };
             for bounds in self
@@ -1247,6 +1262,26 @@ impl RichTextLine {
                 scene.fill(vello::peniko::Fill::NonZero, transform, color, None, &rule);
             }
         }
+    }
+
+    /// The ink a recorded change is painted in: the change's own when the person reads all
+    /// markup, the text's when they read the simple one.
+    fn change_ink(&self, theme: &Theme, written: bool) -> vello::peniko::Color {
+        match (self.change_style, written) {
+            (ChangeStyle::Marked, true) => theme.tokens.colors.intent.accent_ink,
+            (ChangeStyle::Marked, false) => theme.tokens.colors.semantic.danger,
+            (ChangeStyle::Plain, true) => theme.tokens.colors.text_primary,
+            (ChangeStyle::Plain, false) => theme.tokens.colors.text_dim,
+        }
+    }
+
+    /// Paint the recorded changes over it this way ([`ChangeStyle`]).
+    pub fn set_change_style(&mut self, style: ChangeStyle) {
+        if self.change_style == style {
+            return;
+        }
+        self.change_style = style;
+        self.paint_dirty = true;
     }
 
     pub fn mark_rects(&self, theme: &Theme, range: std::ops::Range<usize>) -> Vec<Rect> {

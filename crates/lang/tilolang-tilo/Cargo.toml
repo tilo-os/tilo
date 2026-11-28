@@ -70,6 +70,9 @@ tilo-workspace-emoji = { version = "0.1.0", path = "../../core/tilo-workspace-em
 
 [dev-dependencies]
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
+# A rich-text editor's gesture, as a window reports it: the value it was shown and the value it
+# made, which Writer's change tests hand the document.
+tilo-ui-graph = { version = "0.1.0", path = "../../ui/ui-graph" }
 # The system's mention notices, read from a workspace holding tilolang rich text.
 ui = { package = "tilo-ui-app", path = "../../ui/ui-app", default-features = false, features = ["model"] }
 # The swapped view a tab fade leaves behind, read back from the window.

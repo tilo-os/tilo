@@ -339,6 +339,8 @@ d-xxexkmsk = Writer
     .w-justified = Blocksatz
     .w-indent = Einzug
     .w-tracked-changes = Nachverfolgte Änderungen
+    .w-record-changes = Änderungen aufzeichnen
+    .w-show = Anzeigen
     .w-no-changes-stand-in-the-words = Keine Änderungen stehen im Text.
     .w-accept = Annehmen
     .w-reject = Ablehnen
@@ -627,3 +629,41 @@ d-22tfhkwg-path = Pfad
 d-22tfhkwg-to = Format
 
 d-srzxmiqa = Eine Datei umwandeln
+
+d-z3ai6jpq = Änderungen aufzeichnen
+    .doc = Ob die Seite die Änderungen an ihren Wörtern aufzeichnet: was eine Person schreibt, bleibt als Einfügung erhalten und was sie entfernt als Löschung, jede mit der Angabe, wer sie gemacht hat und wann, bis jemand sie annimmt oder ablehnt.
+
+d-swntfsuf-filter-record_changes = Änderungen aufzeichnen
+
+d-iwagurua = Änderungsstempel
+    .doc = Der Stempel einer aufgezeichneten Änderung, wie ihn die Markierung sagt, die ihn trägt: wer die Änderung gemacht hat und wann.
+    .noun = { $count ->
+        [one] Änderungsstempel
+       *[other] Änderungsstempel
+    }
+
+d-dekjqc76 = Autor
+
+d-4gobcg2c = Datum
+
+
+
+d-gzpplr62 = Änderungen aufzeichnen
+    .doc = Ob die Seite die Änderungen an ihren Wörtern aufzeichnet: jedes geschriebene Wort bleibt als Einfügung erhalten und jedes entfernte als durchgestrichene Löschung, mit der Angabe, wer die Änderung gemacht hat und wann, bis jemand sie annimmt oder ablehnt.
+
+d-gzpplr62-on = An
+
+d-hzhmtigg = Änderung annehmen
+    .doc = Nimmt die aufgezeichnete Änderung `change` an, oder jede Änderung, wenn sie keine nennt: die Wörter, die sie geschrieben hat, bleiben, die Wörter, die sie entfernt hat, gehen.
+
+d-hzhmtigg-change = Änderung
+
+d-f5sssvfz = Änderung ablehnen
+    .doc = Lehnt die aufgezeichnete Änderung `change` ab, oder jede Änderung, wenn sie keine nennt: die Wörter, die sie geschrieben hat, gehen, die Wörter, die sie entfernt hat, kommen zurück.
+
+d-f5sssvfz-change = Änderung
+
+d-bs4pyjy3 = Markierungsname
+    .w-no-markup = Keine Markierungen
+    .w-simple-markup = Einfache Markierungen
+    .w-all-markup = Alle Markierungen

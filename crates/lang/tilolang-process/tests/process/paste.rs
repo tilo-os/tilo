@@ -41,7 +41,12 @@ fn one_paragraph_pasted_past_a_mebibyte_is_kept_and_undoes() {
         level: Level::Root,
         target: note.clone(),
         key: field.clone(),
-        rich,
+        edits: tilo_render_protocol::patch::rich::RichEdits {
+            base: tilo_render_protocol::patch::rich::RichText::default(),
+            now: rich,
+            record: false,
+            accepted: false,
+        },
         gesture: None,
     };
     window.send(&[edit(typed_rich("draft"))]);

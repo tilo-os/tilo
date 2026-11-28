@@ -577,6 +577,13 @@ pub struct Instance {
     retry_act: Option<ToApp>,
 }
 
+/// What a window's edit carries: a control's whole value, or a rich-text editor's gesture — the
+/// value it was shown and the value it made, which the runtime splices into the field.
+enum Edited {
+    Value(Value),
+    Rich(tilo_render_protocol::patch::rich::RichEdits),
+}
+
 impl Instance {
     /// The instance of `config`, sending its window what it shows over `transport`.
     #[must_use]
@@ -2903,12 +2910,9 @@ impl Instance {
                 level,
                 target,
                 key,
-                rich,
+                edits,
                 gesture,
-            } => {
-                let rich = Value::Rich(wire::runtime_rich(&rich));
-                self.edit(level, &target, &key, rich, gesture.as_deref())
-            }
+            } => self.edit_rich(level, &target, &key, edits, gesture.as_deref()),
             _ => Ok(()),
         }
     }
@@ -2981,7 +2985,14 @@ impl Instance {
             .and_then(|at| place.view().borrow().text_shown(key, &at))
             .unwrap_or_default();
         let text = spliced(&current, at as usize, delete as usize, insert);
-        self.edit_at(level, target, place, key, Value::Text(text), None)
+        self.edit_at(
+            level,
+            target,
+            place,
+            key,
+            &Edited::Value(Value::Text(text)),
+            None,
+        )
     }
 
     /// Apply an edit of the bound control `key` of the view of `target` in `level`.
@@ -2994,7 +3005,21 @@ impl Instance {
         gesture: Option<&str>,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
-        self.edit_at(level, target, place, key, value, gesture)
+        self.edit_at(level, target, place, key, &Edited::Value(value), gesture)
+    }
+
+    /// Apply a rich-text gesture of the bound control `key` of the view of `target` in `level`:
+    /// the value it was shown and the value it made, which the runtime splices into the field.
+    fn edit_rich(
+        &mut self,
+        level: Level,
+        target: &ui::ResourceRef,
+        key: &str,
+        edits: tilo_render_protocol::patch::rich::RichEdits,
+        gesture: Option<&str>,
+    ) -> Result<(), Words> {
+        let place = self.edited(level, target, key)?;
+        self.edit_at(level, target, place, key, &Edited::Rich(edits), gesture)
     }
 
     /// Apply the edit of the bound control `key` made in the view of `target` in `level`, where
@@ -3006,7 +3031,7 @@ impl Instance {
         target: &ui::ResourceRef,
         place: Place,
         key: &str,
-        value: Value,
+        edited: &Edited,
         gesture: Option<&str>,
     ) -> Result<(), Words> {
         let shown = place.shown();
@@ -3028,7 +3053,7 @@ impl Instance {
                 return Err(Words::phrase("tilolang-open-failed"));
             }
             let view = place.into_view();
-            let outcome = Self::edit_view(&view.borrow(), key, value, gesture);
+            let outcome = Self::edit_view(&view.borrow(), key, edited, gesture);
             if let Some(before) = beside
                 && let Err(error) = view.borrow().show(&before)
             {
@@ -3049,7 +3074,7 @@ impl Instance {
             return Ok(());
         }
         let view = place.into_view();
-        Self::edit_view(&view.borrow(), key, value, gesture)?;
+        Self::edit_view(&view.borrow(), key, edited, gesture)?;
         if shown {
             self.shown_by_window(level, key);
         }
@@ -3060,28 +3085,41 @@ impl Instance {
     fn edit_view(
         view: &ViewInstance,
         key: &str,
-        value: Value,
+        edited: &Edited,
         gesture: Option<&str>,
     ) -> Result<(), Words> {
-        let value = match (&value, view.bound_value(key)) {
-            (Value::Text(text), Some(Value::Int(_))) => Value::Int(
-                text.trim()
-                    .parse()
-                    .map_err(|_| Words::Plain(String::new()))?,
-            ),
-            (Value::Text(text), Some(Value::Float(_))) => Value::Float(
-                text.trim()
-                    .parse()
-                    .map_err(|_| Words::Plain(String::new()))?,
-            ),
-            _ => value,
+        let outcome = match edited {
+            Edited::Rich(edits) => view.edit_rich_in(key, edits, gesture),
+            Edited::Value(value) => Self::edit_value(view, key, value, gesture),
         };
-        match view.edit_in(key, &value, gesture) {
+        match outcome {
             Ok(EditOutcome::Applied) => Ok(()),
             Ok(EditOutcome::NeedsApproval) => Err(Words::phrase("tilolang-ask-needs-approval")),
             Ok(EditOutcome::Denied) => Err(Words::phrase("tilolang-ask-denied")),
             Err(error) => Err(Self::refusal(&error)),
         }
+    }
+
+    fn edit_value(
+        view: &ViewInstance,
+        key: &str,
+        value: &Value,
+        gesture: Option<&str>,
+    ) -> Result<EditOutcome, tilolang_runtime::RuntimeError> {
+        let value = match (value, view.bound_value(key)) {
+            (Value::Text(text), Some(Value::Int(_))) => {
+                Value::Int(text.trim().parse().map_err(|_| {
+                    tilolang_runtime::RuntimeError::BadArgs(format!("`{text}` is no whole number"))
+                })?)
+            }
+            (Value::Text(text), Some(Value::Float(_))) => {
+                Value::Float(text.trim().parse().map_err(|_| {
+                    tilolang_runtime::RuntimeError::BadArgs(format!("`{text}` is no number"))
+                })?)
+            }
+            _ => value.clone(),
+        };
+        view.edit_in(key, &value, gesture)
     }
 
     /// What the window says about an edit that did not apply: the reason in the person's own

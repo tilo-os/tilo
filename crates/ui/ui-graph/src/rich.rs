@@ -32,6 +32,32 @@ pub struct RichText {
     pub styles: BTreeMap<String, BTreeMap<String, Attr>>,
 }
 
+/// A gesture an editor made on rich text: the value it was shown, the value its gesture made,
+/// and whether the document records the change.
+///
+/// What a host writes is the difference between the two values, spliced one paragraph at a time
+/// into the value the field holds by then: a paragraph the gesture did not change is not written,
+/// so a change another member made meanwhile stays. `accepted` says the two values are the text as
+/// its markup leaves it (a view showing no markup), which the host maps onto the text as it is
+/// written, keeping each recorded change where it stands.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RichEdits {
+    /// The value the editor was shown when the gesture began.
+    pub base: RichText,
+    /// The value the gesture made.
+    pub now: RichText,
+    /// Whether the document records changes: every word the gesture wrote is marked as the
+    /// acting member's insertion and every word it removed as their deletion, with when.
+    #[serde(default)]
+    pub record: bool,
+    /// Whether `base` and `now` are the text as its markup leaves it: insertions read as words,
+    /// deletions are not there. The host maps the gesture onto the text it holds, where each
+    /// recorded change still stands.
+    #[serde(default)]
+    pub accepted: bool,
+}
+
 /// One paragraph: its kind (`paragraph`, `heading`, `list_item`, `quote`, `divider`), its
 /// text, the marks over runs of it and its attributes (`level`, `ordered`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -530,6 +530,76 @@ pub fn block_of_view(view: &BlockView) -> tilo_ui_graph::rich::Block {
     }
 }
 
+/// `rich` as a person reading it with no markup shown reads it: the words an insertion wrote are
+/// words, the words a deletion removed are not there, and neither reads as a change. Every other
+/// mark stays over the words it covers.
+#[must_use]
+pub fn accepted(rich: &tilo_ui_graph::rich::RichText) -> tilo_ui_graph::rich::RichText {
+    let mut out = rich.clone();
+    let mut blocks = Vec::with_capacity(rich.blocks.len());
+    for block in &rich.blocks {
+        let total = block.text.chars().count();
+        let mut gone = vec![false; total];
+        let mut changed = false;
+        for mark in &block.marks {
+            match mark.name.as_str() {
+                "del" => {
+                    changed = true;
+                    for index in mark.start.min(total)..mark.end.min(total) {
+                        if let Some(flag) = gone.get_mut(index) {
+                            *flag = true;
+                        }
+                    }
+                }
+                "ins" => changed = true,
+                _ => {}
+            }
+        }
+        if !changed {
+            blocks.push(block.clone());
+            continue;
+        }
+        let mut text = String::with_capacity(block.text.len());
+        for (index, ch) in block.text.chars().enumerate() {
+            if gone.get(index).copied().unwrap_or(false) {
+                continue;
+            }
+            text.push(ch);
+        }
+        let place = |at: usize| -> usize {
+            (0..at.min(total))
+                .filter(|index| !gone.get(*index).copied().unwrap_or(false))
+                .count()
+        };
+        let mut marks = Vec::with_capacity(block.marks.len());
+        for mark in &block.marks {
+            if mark.name == "ins" || mark.name == "del" {
+                continue;
+            }
+            let (start, end) = (place(mark.start), place(mark.end));
+            if start < end {
+                marks.push(tilo_ui_graph::rich::Mark {
+                    start,
+                    end,
+                    name: mark.name.clone(),
+                    value: mark.value.clone(),
+                });
+            }
+        }
+        // A paragraph every word of which was deleted reads empty, and keeps its place: the
+        // paragraph is still the document's until someone accepts its removal, and an edit made
+        // here is placed on it by the place it stands in.
+        blocks.push(tilo_ui_graph::rich::Block {
+            kind: block.kind.clone(),
+            text,
+            marks,
+            attrs: block.attrs.clone(),
+        });
+    }
+    out.blocks = blocks;
+    out
+}
+
 /// The blocks of `rich` as the editor that edits it holds them: each paragraph as its writer
 /// wrote it, every reference as its run (never as what a reader reads for it), and a block id
 /// that stands for its place, so the editor keeps a block's widget from one presentation to the
@@ -1328,5 +1398,84 @@ mod tests {
             stored.marks[0].value.as_str(),
             Some(tilo_doc::schema::FIELD_TOC)
         );
+    }
+
+    /// With no markup shown, the page reads as accepting every change leaves it: the words a
+    /// deletion removed are not there, the words an insertion wrote are words, and neither reads
+    /// as a change. Nothing is written: the document keeps every one.
+    #[test]
+    fn the_accepted_reading_leaves_the_deleted_words_out() {
+        let deep = RichText {
+            blocks: vec![
+                Block {
+                    kind: "paragraph".into(),
+                    text: "The cat sat.".into(),
+                    marks: vec![
+                        RichMark {
+                            start: 4,
+                            end: 7,
+                            name: "del".into(),
+                            value: Attr::Text("{\"author\":\"Ada\",\"date\":\"\"}".into()),
+                        },
+                        RichMark {
+                            start: 0,
+                            end: 3,
+                            name: "strong".into(),
+                            value: Attr::Bool(true),
+                        },
+                    ],
+                    attrs: Default::default(),
+                },
+                Block {
+                    kind: "paragraph".into(),
+                    text: "Gone entirely.".into(),
+                    marks: vec![RichMark {
+                        start: 0,
+                        end: 14,
+                        name: "del".into(),
+                        value: Attr::Text("{\"author\":\"Ada\",\"date\":\"\"}".into()),
+                    }],
+                    attrs: Default::default(),
+                },
+                Block {
+                    kind: "paragraph".into(),
+                    text: "New words.".into(),
+                    marks: vec![RichMark {
+                        start: 0,
+                        end: 3,
+                        name: "ins".into(),
+                        value: Attr::Text("{\"author\":\"Ada\",\"date\":\"\"}".into()),
+                    }],
+                    attrs: Default::default(),
+                },
+            ],
+            embeds: Vec::new(),
+            styles: Default::default(),
+        };
+        let read = accepted(&deep);
+        assert_eq!(read.blocks.len(), 3, "every paragraph keeps its place");
+        assert_eq!(
+            read.blocks[1].text, "",
+            "the paragraph every word of was deleted reads empty"
+        );
+        assert_eq!(read.blocks[0].text, "The  sat.");
+        assert!(
+            read.blocks[0]
+                .marks
+                .iter()
+                .all(|mark| mark.name != "ins" && mark.name != "del"),
+            "no change reads as a change: {:?}",
+            read.blocks[0].marks
+        );
+        assert_eq!(
+            (read.blocks[0].marks[0].start, read.blocks[0].marks[0].end),
+            (0, 3),
+            "the look around the words stays over the words that are left"
+        );
+        assert_eq!(
+            read.blocks[2].text, "New words.",
+            "the words written are words"
+        );
+        assert!(read.blocks[2].marks.is_empty());
     }
 }

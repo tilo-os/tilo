@@ -35,9 +35,11 @@ use tilo_ui_base::presence::PathSegment;
 pub enum UiEvent {
     Press(String),
     Edit(String, String),
+    /// A rich-text control's edit: its key, the gesture it made (the value it was shown and the
+    /// value it made), and the act it is one part of.
     EditRich(
         String,
-        tilo_render_protocol::patch::rich::RichText,
+        tilo_render_protocol::patch::rich::RichEdits,
         Option<String>,
     ),
     Toggle(String, bool),

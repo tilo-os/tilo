@@ -43,6 +43,8 @@ const COMMENTS_OVERRIDE: &str = r#"<Override PartName="/word/comments.xml" Conte
 const COMMENTS_REL: &str = r#"<Relationship Id="rIdQdocComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#;
 
 const STYLES_OVERRIDE: &str = r#"<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>"#;
+const SETTINGS_OVERRIDE: &str = r#"<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>"#;
+const SETTINGS_REL: &str = r#"<Relationship Id="rIdQdocSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"#;
 const STYLES_REL: &str = r#"<Relationship Id="rIdQdocStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#;
 const STYLES_XML_OPEN: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#;
@@ -102,6 +104,25 @@ fn copy_preserved_parts(
     (flags, original_core, original_app)
 }
 
+/// Write the settings part's tracked-changes flag as the document's state says it, and answer
+/// whether the part is new, so its content type and relationship are declared: the file tells the
+/// next writer what this one meant.
+fn write_tracking(c: &mut ZipPackage, doc: &DocRef) -> bool {
+    let Some(track) = tilo_doc::model::doc_prop(doc.doc, doc.c, super::settings::PROPERTY) else {
+        return false;
+    };
+    let track = track == "true";
+    let existing = c.get(super::settings::PART).map(<[u8]>::to_vec);
+    // A file with no settings part and no recording needs none: its absence says off.
+    if track || existing.is_some() {
+        c.set(
+            super::settings::PART,
+            super::settings::settings_with_tracking(existing.as_deref(), track),
+        );
+    }
+    track && existing.is_none()
+}
+
 fn region_parts(section: &super::section::SectionPlan) -> Vec<RegionPart> {
     let header = section.header_part.clone().map(|part| RegionPart {
         part,
@@ -147,6 +168,7 @@ struct Wireups {
     wrote_core: bool,
     wrote_app: bool,
     need_styles: bool,
+    need_settings: bool,
     need_core: bool,
     need_app: bool,
     /// qdoc's header/footer parts. Any header/footer relationship, part and override carried
@@ -205,6 +227,9 @@ fn build_content_types(c: &mut ZipPackage, flags: &PartFlags, w: &Wireups, image
         if w.need_styles {
             add("/word/styles.xml", STYLES_OVERRIDE);
         }
+        if w.need_settings {
+            add("/word/settings.xml", SETTINGS_OVERRIDE);
+        }
         if w.need_core {
             add("/docProps/core.xml", CORE_OVERRIDE);
         }
@@ -250,6 +275,9 @@ fn build_content_types(c: &mut ZipPackage, flags: &PartFlags, w: &Wireups, image
         }
         if w.has_styles {
             ct.push_str(STYLES_OVERRIDE);
+        }
+        if w.need_settings {
+            ct.push_str(SETTINGS_OVERRIDE);
         }
         if w.wrote_core {
             ct.push_str(CORE_OVERRIDE);
@@ -305,6 +333,7 @@ fn build_root_rels(c: &mut ZipPackage, flags: &PartFlags, w: &Wireups) {
 fn build_document_rels(c: &mut ZipPackage, flags: &PartFlags, w: &Wireups, images: &ImageExport) {
     if !(w.has_lists
         || w.need_styles
+        || w.need_settings
         || !w.regions.is_empty()
         || w.need_footnotes
         || w.need_endnotes
@@ -318,6 +347,9 @@ fn build_document_rels(c: &mut ZipPackage, flags: &PartFlags, w: &Wireups, image
         let mut inner = String::new();
         if w.need_styles {
             inner.push_str(STYLES_REL);
+        }
+        if w.need_settings {
+            inner.push_str(SETTINGS_REL);
         }
         if w.has_lists {
             inner.push_str(NUMBERING_REL);
@@ -360,6 +392,9 @@ fn build_document_rels(c: &mut ZipPackage, flags: &PartFlags, w: &Wireups, image
         }
         if w.need_styles && !s.contains("Target=\"styles.xml\"") {
             inject_before(&mut s, "</Relationships>", STYLES_REL);
+        }
+        if w.need_settings && !s.contains("Target=\"settings.xml\"") {
+            inject_before(&mut s, "</Relationships>", SETTINGS_REL);
         }
         for r in &w.regions {
             inject_before(&mut s, "</Relationships>", &r.relationship());
@@ -531,6 +566,8 @@ pub(crate) fn export(doc: DocRef, content: &dyn ContentSource) -> Result<Vec<u8>
     let regions = region_parts(&section);
     copy_fixed_parts(&mut c, hf_parts, &section, &notes, &comments);
 
+    let need_settings = write_tracking(&mut c, &doc);
+
     let (wrote_core, wrote_app) = write_doc_props(
         &mut c,
         &doc,
@@ -555,6 +592,7 @@ pub(crate) fn export(doc: DocRef, content: &dyn ContentSource) -> Result<Vec<u8>
         wrote_core,
         wrote_app,
         need_styles: has_styles && !flags.had_styles_part,
+        need_settings,
         need_core: wrote_core && !flags.had_core,
         need_app: wrote_app && !flags.had_app,
         regions,

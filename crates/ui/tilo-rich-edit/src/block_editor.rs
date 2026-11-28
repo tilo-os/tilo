@@ -20,7 +20,8 @@ use vello::peniko::Fill;
 use winit::event::{ElementState, KeyEvent, Modifiers, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::rich_text_line::{LineSignal, RichTextLine, TransientColorSpan};
+use crate::block_editor_body::Markup;
+use crate::rich_text_line::{ChangeStyle, LineSignal, RichTextLine, TransientColorSpan};
 use crate::slash_menu::{SlashCommand, SlashHostCommand, SlashMenu};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -636,6 +637,9 @@ pub struct BlockEditor {
     #[cfg(test)]
     stack_measures: usize,
     read_only: bool,
+    /// How the document's recorded changes are painted: as changes in their own colours, as
+    /// marks in the text's ink, or not at all ([`Markup`]).
+    markup: Markup,
     block_handles: bool,
     flush: bool,
     handle_reveal: handle_reveal::HandleReveal,
@@ -961,6 +965,7 @@ impl BlockEditor {
             #[cfg(test)]
             stack_measures: 0,
             read_only: false,
+            markup: Markup::All,
             block_handles: true,
             flush: false,
             handle_reveal: handle_reveal::HandleReveal::default(),
@@ -1585,6 +1590,7 @@ impl BlockEditor {
         if self.blocks.is_empty() {
             self.blocks.push(Block::paragraph(""));
         }
+        self.style_changes();
         self.apply_spelling();
         self.focused = None;
         self.is_focused = false;
@@ -1599,6 +1605,27 @@ impl BlockEditor {
         self.visual_formulas.clear();
         self.visual_formula_focus = None;
         self.restack();
+    }
+
+    /// Paint the document's recorded changes the way the person reads them ([`Markup`]).
+    pub(super) fn set_markup(&mut self, markup: Markup) {
+        if self.markup == markup {
+            return;
+        }
+        self.markup = markup;
+        self.style_changes();
+        self.dirty = true;
+    }
+
+    /// How the document's recorded changes are painted, on every line.
+    fn style_changes(&mut self) {
+        let style = match self.markup {
+            Markup::Simple => ChangeStyle::Plain,
+            Markup::All | Markup::None => ChangeStyle::Marked,
+        };
+        for block in &mut self.blocks {
+            block.line.set_change_style(style);
+        }
     }
 
     /// Show the blocks without taking input or focus: a read-only view of

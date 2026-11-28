@@ -788,7 +788,10 @@ impl<'a> Validator<'a> {
             } => self.value(value, 0),
             ToApp::Splice { insert, .. } => self.string(insert),
             ToApp::Edit { text, .. } | ToApp::FormEdit { text, .. } => self.string(text),
-            ToApp::EditRich { rich, .. } => self.value(&Value::Rich(rich.clone()), 0),
+            ToApp::EditRich { edits, .. } => {
+                self.value(&Value::Rich(edits.base.clone()), 0)?;
+                self.value(&Value::Rich(edits.now.clone()), 0)
+            }
             ToApp::Open { resource } => self.resource(resource),
             ToApp::OpenReference { reference } => self.string(reference),
             ToApp::Rows { start, end, .. } => {

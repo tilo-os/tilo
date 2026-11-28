@@ -40,43 +40,44 @@ use Imp::{
     FileImageInfo, FileList, FileMarkdown, FileMkdir, FileMove, FileOfBytes, FileOfDocument,
     FileOfRichDocument, FileOfText, FileOpen, FileOpenPath, FileOverwrite, FilePart, FilePreview,
     FileReadPath, FileRemove, FileRename, FileResize, FileRestore, FileSize, FileStat, FileText,
-    FileThumbnail, FileTrash, FileTrashEntries, FileTurn, FileWatch, FileWrite, FileZip, FilterLit,
-    Filters, Find, FirstUnseen, FloatAbs, FloatAcos, FloatAsin, FloatAtan, FloatCbrt, FloatCeil,
-    FloatCeilTo, FloatClamp, FloatCos, FloatCosh, FloatExp, FloatFloor, FloatFloorTo, FloatFract,
-    FloatGamma, FloatIsFinite, FloatIsNan, FloatLn, FloatLog2, FloatLog10, FloatMax, FloatMin,
-    FloatPow, FloatRound, FloatRoundTo, FloatSign, FloatSin, FloatSinh, FloatSqrt, FloatTan,
-    FloatTanh, FloatToDegrees, FloatToRadians, FloatToStr, FloatTrunc, FontFamilies, ForeignRef,
-    Grep, GroupBy, HeldClose, HeldOpen, HeldSaid, HeldSend, IdentPart, IntAbs, IntClamp, IntMax,
-    IntMin, IntToStr, InvocationPop, InvocationPush, Invoke, Invoked, Invoker, IsError, IsSome,
-    JsonDecode, JsonEncode, JsonParse, Keep, KeptGet, KeyOf, Lenses, LinesRun, Links, ListAvg,
-    ListConcat, ListEnd, ListGetF, ListGetH, ListGetI, ListIndexOf, ListLen, ListNew, ListPrevious,
-    ListPushF, ListPushH, ListPushI, ListReverse, ListSortByKey, ListSumF, ListSumI, MadeFrom,
-    MapGetH, MapGetValue, MapKeys, MapKeysValue, MapNew, MapPut, MapPutValue, MapRemove,
-    MapRemoveValue, MapSetAdd, MapSetRemove, MatchGroup, MayRead, Me, Members, Mentions, MetaOf,
-    MissingV, ModelCall, NoneV, Notice, Notify, Now, Occurrences, OfType, Outside, OutsideAt,
-    PageCall, PdfFields, PdfImport, PdfLinks, PdfMarkup, PdfOutline, PdfPages, PdfPicture, PdfSave,
-    PdfText, PersonNamed, Phrase, Presence, Print, PrintRows, ProposalNote, Query, QueueBlock,
-    RandomChoice, RandomFloat, RandomId, RandomInt, RandomShuffle, Ranked, Reach, ReadText,
-    ReadWith, RecNew, RecOwn, RecSetF, RecSetH, RecSetI, RecordAt, RefEq, RefId, RefIs, RefLit,
-    RelativeAgo, ResAddF, ResAddI, ResGetF, ResGetH, ResGetI, ResSetF, ResSetH, ResSetI,
-    ResTextSet, ResourceRef, RichAppended, RichCellWritten, RichEmbed, RichEmpty, RichFromDocument,
-    RichFromHtml, RichFromMarkdown, RichMarkdown, RichMarked, RichNew, RichPart, RichRelinked,
-    RichReplaced, RichStyleCopied, RichStyleLook, RichStyleNames, RichStyleRemoved, RichStyleSet,
-    RichTableEdited, RichTime, RowKey, RowOpen, RunChanges, SeenBy, SetAdd, SetRemove, Sha256,
-    SheetEdit, SheetEntry, SheetFile, SheetNumbers, SheetOfFile, SheetRanges, SheetRecords,
-    SheetValues, Single, SomeB, SomeF, SomeH, SomeI, SortLit, SpaceF, SpaceI, Speakers,
-    SpellLanguages, Spots, StageReading, StateAt, StateGet, StateShown, Steps, StrCmp, StrConcat,
-    StrContains, StrEndsWith, StrEq, StrFind, StrJoin, StrLen, StrLit, StrLower, StrMatches,
-    StrMisspelled, StrReplace, StrSlice, StrSplit, StrStartsWith, StrSuggestions, StrToFloat,
-    StrToInt, StrTrim, StrUpper, StrUrlDecode, StrUrlEncode, StrWords, Suggest, Take, TextBytes,
-    TimeClock, TimeDay, TimeDayIn, TimeFromWall, TimeOfDay, TimeParse, TimeShift, TimeSpan,
-    TimeWall, Today, ToolContainerShell, ToolContext, ToolDocumentApps, ToolOpenLink, ToolOpenWith,
-    ToolTerminal, TryCall, TryInvoke, TupleGetF, TupleGetH, TupleGetI, TupleNew, TupleSetF,
-    TupleSetH, TupleSetI, UiAction, UiActions, UiAnchor, UiBind, UiBindBegin, UiBindState,
-    UiBindStateAt, UiChild, UiChoose, UiNode, UiOn, UiPropB, UiPropF, UiPropH, UiPropI, UiPropPic,
-    Unreadable, Unseen, UnwrapF, UnwrapH, UnwrapI, ValueEq, VaultCode, VersionChange, VersionEnd,
-    Versions, WallClock, WebBody, WebDurationMs, WebGet, WebHeaders, WebOk, WebPost, WebPostBytes,
-    WebStatus, WebStatusText, WebText, WindowState, Withdraw, Word, Zones,
+    FileThumbnail, FileTracksChanges, FileTrash, FileTrashEntries, FileTurn, FileWatch, FileWrite,
+    FileZip, FilterLit, Filters, Find, FirstUnseen, FloatAbs, FloatAcos, FloatAsin, FloatAtan,
+    FloatCbrt, FloatCeil, FloatCeilTo, FloatClamp, FloatCos, FloatCosh, FloatExp, FloatFloor,
+    FloatFloorTo, FloatFract, FloatGamma, FloatIsFinite, FloatIsNan, FloatLn, FloatLog2,
+    FloatLog10, FloatMax, FloatMin, FloatPow, FloatRound, FloatRoundTo, FloatSign, FloatSin,
+    FloatSinh, FloatSqrt, FloatTan, FloatTanh, FloatToDegrees, FloatToRadians, FloatToStr,
+    FloatTrunc, FontFamilies, ForeignRef, Grep, GroupBy, HeldClose, HeldOpen, HeldSaid, HeldSend,
+    IdentPart, IntAbs, IntClamp, IntMax, IntMin, IntToStr, InvocationPop, InvocationPush, Invoke,
+    Invoked, Invoker, IsError, IsSome, JsonDecode, JsonEncode, JsonParse, Keep, KeptGet, KeyOf,
+    Lenses, LinesRun, Links, ListAvg, ListConcat, ListEnd, ListGetF, ListGetH, ListGetI,
+    ListIndexOf, ListLen, ListNew, ListPrevious, ListPushF, ListPushH, ListPushI, ListReverse,
+    ListSortByKey, ListSumF, ListSumI, MadeFrom, MapGetH, MapGetValue, MapKeys, MapKeysValue,
+    MapNew, MapPut, MapPutValue, MapRemove, MapRemoveValue, MapSetAdd, MapSetRemove, MatchGroup,
+    MayRead, Me, Members, Mentions, MetaOf, MissingV, ModelCall, NoneV, Notice, Notify, Now,
+    Occurrences, OfType, Outside, OutsideAt, PageCall, PdfFields, PdfImport, PdfLinks, PdfMarkup,
+    PdfOutline, PdfPages, PdfPicture, PdfSave, PdfText, PersonNamed, Phrase, Presence, Print,
+    PrintRows, ProposalNote, Query, QueueBlock, RandomChoice, RandomFloat, RandomId, RandomInt,
+    RandomShuffle, Ranked, Reach, ReadText, ReadWith, RecNew, RecOwn, RecSetF, RecSetH, RecSetI,
+    RecordAt, RefEq, RefId, RefIs, RefLit, RelativeAgo, ResAddF, ResAddI, ResGetF, ResGetH,
+    ResGetI, ResSetF, ResSetH, ResSetI, ResTextSet, ResourceRef, RichAppended, RichCellWritten,
+    RichEmbed, RichEmpty, RichFromDocument, RichFromHtml, RichFromMarkdown, RichMarkdown,
+    RichMarked, RichNew, RichPart, RichRelinked, RichReplaced, RichResolved, RichStyleCopied,
+    RichStyleLook, RichStyleNames, RichStyleRemoved, RichStyleSet, RichTableEdited, RichTime,
+    RowKey, RowOpen, RunChanges, SeenBy, SetAdd, SetRemove, Sha256, SheetEdit, SheetEntry,
+    SheetFile, SheetNumbers, SheetOfFile, SheetRanges, SheetRecords, SheetValues, Single, SomeB,
+    SomeF, SomeH, SomeI, SortLit, SpaceF, SpaceI, Speakers, SpellLanguages, Spots, StageReading,
+    StateAt, StateGet, StateShown, Steps, StrCmp, StrConcat, StrContains, StrEndsWith, StrEq,
+    StrFind, StrJoin, StrLen, StrLit, StrLower, StrMatches, StrMisspelled, StrReplace, StrSlice,
+    StrSplit, StrStartsWith, StrSuggestions, StrToFloat, StrToInt, StrTrim, StrUpper, StrUrlDecode,
+    StrUrlEncode, StrWords, Suggest, Take, TextBytes, TimeClock, TimeDay, TimeDayIn, TimeFromWall,
+    TimeOfDay, TimeParse, TimeShift, TimeSpan, TimeWall, Today, ToolContainerShell, ToolContext,
+    ToolDocumentApps, ToolOpenLink, ToolOpenWith, ToolTerminal, TryCall, TryInvoke, TupleGetF,
+    TupleGetH, TupleGetI, TupleNew, TupleSetF, TupleSetH, TupleSetI, UiAction, UiActions, UiAnchor,
+    UiBind, UiBindBegin, UiBindState, UiBindStateAt, UiChild, UiChoose, UiNode, UiOn, UiPropB,
+    UiPropF, UiPropH, UiPropI, UiPropPic, Unreadable, Unseen, UnwrapF, UnwrapH, UnwrapI, ValueEq,
+    VaultCode, VersionChange, VersionEnd, Versions, WallClock, WebBody, WebDurationMs, WebGet,
+    WebHeaders, WebOk, WebPost, WebPostBytes, WebStatus, WebStatusText, WebText, WindowState,
+    Withdraw, Word, Zones,
 };
 
 pub type HResult<T> = Result<T, HostFail>;
@@ -320,6 +321,10 @@ pub struct Core {
     /// References to collection items built so far: what a view materialized of the
     /// collections it read.
     pub items_built: std::cell::Cell<u64>,
+    /// The number of the last recorded change a rich-text editor's gesture made, counted from 1:
+    /// what tells one gesture from the next, so each is a change of its own even within one
+    /// second.
+    pub change_count: std::cell::Cell<u64>,
     /// What links to each resource of the page of rows a host builds now: the resources the page
     /// shows and, once a row reads its links, what links to the page's rows, read for the page
     /// in one ask ([`Self::links_to`]). Dropped when the page is done
@@ -640,6 +645,7 @@ impl Core {
             week_start: RefCell::new(None),
             zone_name: RefCell::new(None),
             items_built: std::cell::Cell::new(0),
+            change_count: std::cell::Cell::new(0),
             page_links: RefCell::new(None),
             offer_shapes: RefCell::new(crate::platform::OfferShapes::default()),
             program: RefCell::new(None),
@@ -848,7 +854,7 @@ impl Core {
             RichNew | RichPart | RichEmpty | RichAppended | RichTime | RichFromMarkdown
             | RichFromHtml | RichFromDocument | RichMarkdown | RichEmbed | RichRelinked
             | RichMarked | RichTableEdited | RichCellWritten | RichReplaced | RichStyleNames
-            | RichStyleLook | RichStyleSet | RichStyleCopied | RichStyleRemoved => {
+            | RichStyleLook | RichStyleSet | RichStyleCopied | RichStyleRemoved | RichResolved => {
                 self.rich_import(imp, a)
             }
             EnumNew | EnumSetI | EnumSetF | EnumSetH | EnumIs | EnumGetI | EnumGetF | EnumGetH
@@ -900,9 +906,8 @@ impl Core {
             FileOfText | FileOfBytes | FileAt | FileZip | SheetOfFile | Imp::PresentationOfFile => {
                 self.file_make(imp, a)
             }
-            FileMarkdown | FileOfDocument | FileOfRichDocument | FileOverwrite => {
-                self.document_import(imp, a)
-            }
+            FileMarkdown | FileOfDocument | FileOfRichDocument | FileOverwrite
+            | FileTracksChanges => self.document_import(imp, a),
             FileImageInfo | FileCrop | FileTurn | FileResize | FileEncode | FileThumbnail => {
                 self.image_import(imp, a)
             }

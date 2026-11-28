@@ -7,7 +7,7 @@
 # broker, shell-owned tools), one range for all of them: the image serves
 # every version from `oldest` to `version`.
 name = "runtime"
-version = 64
+version = 65
 version_const = "crates/core/runtime-interface/src/lib.rs:RUNTIME_INTERFACE_VERSION"
 oldest_const = "crates/core/runtime-interface/src/lib.rs:OLDEST_RUNTIME_INTERFACE_VERSION"
 encoding = "postcard"
@@ -670,7 +670,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::file_move" = "ii -> i"
 "IMPORTS::file_of_bytes" = "ii -> i"
 "IMPORTS::file_of_document" = "iii -> i"
-"IMPORTS::file_of_rich_document" = "iiiii -> i"
+"IMPORTS::file_of_rich_document" = "iiiiii -> i"
 "IMPORTS::file_of_text" = "ii -> i"
 "IMPORTS::file_open" = "i -> i"
 "IMPORTS::file_open_path" = "i -> i"
@@ -686,6 +686,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::file_stat" = "i -> i"
 "IMPORTS::file_text" = "i -> i"
 "IMPORTS::file_thumbnail" = "il -> i"
+"IMPORTS::file_tracks_changes" = "i -> i"
 "IMPORTS::file_trash" = "i -> i"
 "IMPORTS::file_trash_entries" = " -> i"
 "IMPORTS::file_turn" = "il -> i"
@@ -870,6 +871,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::rich_part" = "ii -> i"
 "IMPORTS::rich_relinked" = "iiii -> i"
 "IMPORTS::rich_replaced" = "iiii -> i"
+"IMPORTS::rich_resolved" = "iii -> i"
 "IMPORTS::rich_style_copied" = "iii -> i"
 "IMPORTS::rich_style_look" = "iii -> i"
 "IMPORTS::rich_style_names" = "i -> i"

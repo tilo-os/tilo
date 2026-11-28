@@ -154,7 +154,24 @@ pub fn document_of_blocks_with(
     ext: &str,
     content: &dyn tilo_content::ContentSource,
 ) -> Result<Vec<u8>, CodecError> {
-    let document = document_from_blocks(blocks)?;
+    document_of_blocks_tracking(blocks, ext, content, None)
+}
+
+/// [`document_of_blocks_with`] with `track`: whether the document records the changes its
+/// writers make, which the file keeps (`track-revisions` in a Word file, `TrackChanges` in an
+/// `OpenDocument` one). `None` leaves the flag out, as a document that never chose one.
+///
+/// # Errors
+///
+/// As [`document_of_blocks_with`].
+pub fn document_of_blocks_tracking(
+    blocks: &[BlockView],
+    ext: &str,
+    content: &dyn tilo_content::ContentSource,
+    track: Option<bool>,
+) -> Result<Vec<u8>, CodecError> {
+    let mut document = document_from_blocks(blocks)?;
+    set_tracking(&mut document, track);
     #[cfg(feature = "epub")]
     if ext.eq_ignore_ascii_case("epub") {
         return crate::export_epub::render_epub(&document.as_ref().materialize(), content)
@@ -178,11 +195,63 @@ pub fn document_written(
     from: Option<&[u8]>,
     content: &dyn tilo_content::ContentSource,
 ) -> Result<Vec<u8>, CodecError> {
+    document_written_tracking(blocks, ext, from, content, None)
+}
+
+/// [`document_written`] with `track`: whether the document records the changes its writers make,
+/// written into the file (see [`document_of_blocks_tracking`]).
+///
+/// # Errors
+///
+/// As [`document_written`].
+pub fn document_written_tracking(
+    blocks: &[BlockView],
+    ext: &str,
+    from: Option<&[u8]>,
+    content: &dyn tilo_content::ContentSource,
+    track: Option<bool>,
+) -> Result<Vec<u8>, CodecError> {
     match from {
-        Some(original) => document_into_with(original, ext, blocks, content),
-        None => document_of_blocks_with(blocks, ext, content),
+        Some(original) => document_into_tracking(original, ext, blocks, content, track),
+        None => document_of_blocks_tracking(blocks, ext, content, track),
     }
 }
+
+/// Whether the document file `bytes` of `ext` records the changes its writers make: Word's
+/// `w:trackRevisions` in its settings, an `OpenDocument` file's `TrackChanges`, or a file whose
+/// content carries change regions. A format that keeps no such flag answers `false`.
+#[must_use]
+pub fn tracks_changes(ext: &str, bytes: &[u8]) -> bool {
+    let Ok(container) = crate::package::ZipPackage::read(bytes) else {
+        return false;
+    };
+    match ext.to_ascii_lowercase().as_str() {
+        #[cfg(feature = "docx")]
+        "docx" => container
+            .get(crate::docx::settings::PART)
+            .is_some_and(crate::docx::settings::tracks_changes),
+        #[cfg(feature = "odt")]
+        "odt" => {
+            let settings = container.get(crate::odt::settings::PART);
+            let content = container.get("content.xml").unwrap_or_default();
+            crate::odt::settings::tracks_changes(settings, content)
+        }
+        _ => false,
+    }
+}
+
+/// `document` told whether it records its changes, for the codecs that keep the flag.
+fn set_tracking(document: &mut tilo_doc::Document, track: Option<bool>) {
+    let Some(track) = track else {
+        return;
+    };
+    document
+        .as_mut()
+        .set_doc_prop(PROPERTY, if track { "true" } else { "false" });
+}
+
+/// The document property a file's tracked-changes flag is written from.
+pub const PROPERTY: &str = "track-changes";
 
 /// The document `blocks` say, with the comments and tracked changes their marks carry, as the
 /// format codecs write: a file of one of those formats, a PDF rendered from it, or what a caller
@@ -241,6 +310,22 @@ pub fn document_into_with(
     blocks: &[BlockView],
     content: &dyn tilo_content::ContentSource,
 ) -> Result<Vec<u8>, CodecError> {
+    document_into_tracking(original, ext, blocks, content, None)
+}
+
+/// [`document_into_with`] with `track`: whether the document records the changes its writers
+/// make, written into the file (see [`document_of_blocks_tracking`]).
+///
+/// # Errors
+///
+/// As [`document_into_with`].
+pub fn document_into_tracking(
+    original: &[u8],
+    ext: &str,
+    blocks: &[BlockView],
+    content: &dyn tilo_content::ContentSource,
+    track: Option<bool>,
+) -> Result<Vec<u8>, CodecError> {
     let expanded = expand_tables(blocks)?;
     let (mut document, inputs) = crate::convert::import(ext, original)?;
     let written = {
@@ -255,6 +340,7 @@ pub fn document_into_with(
         let mut dm = document.as_mut();
         tilo_doc::reconcile::reconcile_body(&mut dm, &written);
     }
+    set_tracking(&mut document, track);
     crate::convert::export(&document, &Held::new(&inputs, content), ext)
 }
 
@@ -339,10 +425,20 @@ pub struct ReplyStamp {
 /// or deleted words is the mark's own name (`ins` or `del`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ChangeStamp {
+    /// Who made it, as a person reads the name: the workspace member's display name, written
+    /// into the file as its author.
     #[serde(default)]
     pub author: String,
     #[serde(default)]
     pub date: String,
+    /// The member who made it, as the workspace names them, when a member of the workspace made
+    /// it: a file names its author in words only and reads back without one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub identity: String,
+    /// The page's own name for the change, so each gesture it records is a change of its own; a
+    /// file names its changes itself and reads back without one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
 }
 
 /// The comment a mark's value stamps, when it is one this carried in rather than a resource id.
@@ -403,6 +499,8 @@ fn stamp_marks(blocks: &mut [BlockView], snapshot: &tilo_doc::snapshot::DocSnaps
                 let stamp = ChangeStamp {
                     author: change.author.clone(),
                     date: change.date.clone(),
+                    identity: String::new(),
+                    id: String::new(),
                 };
                 if let Ok(json) = serde_json::to_string(&stamp) {
                     mark.value = MarkValue::Str(json);
@@ -1388,5 +1486,119 @@ mod tests {
             eprintln!("case: {case}");
             run();
         }
+    }
+
+    #[test]
+    /// The page records the changes it is told to: a Word file keeps the answer in its settings
+    /// (`w:trackRevisions`) and an `OpenDocument` one in its `TrackChanges`, and both keep each
+    /// recorded change with who made it, as the workspace names them, and when.
+    fn a_recorded_change_and_the_flag_round_trip_through_word_and_opendocument() {
+        let stamp = ChangeStamp {
+            author: "Ada Lovelace".to_owned(),
+            date: "2026-11-28T10:00:00Z".to_owned(),
+            identity: "u-ada".to_owned(),
+            id: "ada-1".to_owned(),
+        };
+        let valued = serde_json::to_string(&stamp).expect("a stamp");
+        let mut blocks = blocks_of_markdown("The cat sat.").expect("Markdown reads");
+        blocks[0].marks.push(MarkSpan {
+            start: 4,
+            end: 7,
+            name: tilo_doc::schema::MARK_DEL.to_owned(),
+            value: MarkValue::Str(valued.clone()),
+        });
+        blocks[0].marks.push(MarkSpan {
+            start: 8,
+            end: 11,
+            name: tilo_doc::schema::MARK_INS.to_owned(),
+            value: MarkValue::Str(valued),
+        });
+        for ext in ["docx", "odt"] {
+            let bytes =
+                document_of_blocks_tracking(&blocks, ext, &tilo_content::NoContent, Some(true))
+                    .unwrap_or_else(|why| panic!("{ext} writes: {why}"));
+            assert!(
+                tracks_changes(ext, &bytes),
+                "{ext} keeps the recording flag"
+            );
+            let part = crate::package::ZipPackage::read(&bytes).expect("a package");
+            if ext == "docx" {
+                let xml =
+                    String::from_utf8_lossy(part.get("word/document.xml").expect("the document"))
+                        .into_owned();
+                assert!(
+                    xml.contains("w:author=\"Ada Lovelace\""),
+                    "the file names the member: {xml}"
+                );
+                assert!(xml.contains("w:date=\"2026-11-28T10:00:00Z\""), "{xml}");
+                let settings = String::from_utf8_lossy(
+                    part.get("word/settings.xml").expect("a settings part"),
+                )
+                .into_owned();
+                assert!(settings.contains("<w:trackRevisions"), "{settings}");
+            } else {
+                let content =
+                    String::from_utf8_lossy(part.get("content.xml").expect("the content"))
+                        .into_owned();
+                assert!(
+                    content.contains("Ada Lovelace"),
+                    "the file names the member: {content}"
+                );
+                let settings =
+                    String::from_utf8_lossy(part.get("settings.xml").expect("a settings part"))
+                        .into_owned();
+                assert!(settings.contains("TrackChanges"), "{settings}");
+            }
+            let read = blocks_of_document(ext, &bytes).expect("the file reads");
+            let changes: Vec<ChangeStamp> = read
+                .iter()
+                .flat_map(|block| block.marks.iter())
+                .filter_map(|mark| mark.value.as_str().and_then(change_stamp))
+                .collect();
+            assert_eq!(changes.len(), 2, "{ext} keeps both changes: {changes:?}");
+            assert!(
+                changes.iter().all(|change| change.author == "Ada Lovelace"),
+                "{ext} names the member: {changes:?}"
+            );
+            // A save that turns recording off takes the flag out of the file.
+            let quiet = document_written_tracking(
+                &read,
+                ext,
+                Some(&bytes),
+                &tilo_content::NoContent,
+                Some(false),
+            )
+            .unwrap_or_else(|why| panic!("{ext} writes: {why}"));
+            assert!(
+                !tracks_changes(ext, &quiet),
+                "{ext} keeps no flag once it is off"
+            );
+        }
+    }
+
+    #[test]
+    /// A file that records changes without a settings flag still tells a writer it does: its
+    /// change regions say so.
+    fn a_file_with_change_regions_records_changes() {
+        let mut blocks = blocks_of_markdown("Said.").expect("Markdown reads");
+        blocks[0].marks.push(MarkSpan {
+            start: 0,
+            end: 4,
+            name: tilo_doc::schema::MARK_INS.to_owned(),
+            value: MarkValue::Str(
+                serde_json::to_string(&ChangeStamp {
+                    author: "Grace".to_owned(),
+                    date: "2026-11-28T09:00:00Z".to_owned(),
+                    identity: String::new(),
+                    id: String::new(),
+                })
+                .expect("a stamp"),
+            ),
+        });
+        let odt = document_of_blocks(&blocks, "odt").expect("OpenDocument writes");
+        let mut package = crate::package::ZipPackage::read(&odt).expect("a package");
+        package.parts.retain(|(name, _)| name != "settings.xml");
+        let bytes = package.write_odf().expect("the package writes");
+        assert!(tracks_changes("odt", &bytes));
     }
 }

@@ -16,6 +16,34 @@ pub(super) enum Stored {
     Rich(Bound<RichText>),
 }
 
+/// How a document's tracked changes are shown, as the person reading chose: as changes with what
+/// each one did, as plain marks of the words written and removed, or not at all — the text as
+/// accepting every change leaves it. Presentation only: the document keeps every change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Markup {
+    /// Insertions in the accent ink and deletions struck through in the danger one, each a
+    /// change the person accepts or rejects.
+    #[default]
+    All,
+    /// The same words marked, in the text's own ink: underlined where written, struck where
+    /// removed, without the change's own colour.
+    Simple,
+    /// The accepted reading: the words written are words and the words removed are not there.
+    None,
+}
+
+impl Markup {
+    /// The markup a view names (`all`, `simple`, `none`); every other name is all of it.
+    #[must_use]
+    pub fn of_name(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "simple" => Self::Simple,
+            "none" | "accepted" => Self::None,
+            _ => Self::All,
+        }
+    }
+}
+
 impl Stored {
     fn of(&self) -> Held {
         match self {
@@ -46,6 +74,10 @@ pub(super) struct BodyBinding {
     /// that made more than one change: a picture's insert and the app naming it, one step of
     /// the person's ([`BlockEditor::place_picture`]).
     gesture: Option<tilo_actions::ActionId>,
+    /// Whether the document records the person's changes: what the app's own field says.
+    record: bool,
+    /// How the document's changes are shown, which the person reading chose.
+    markup: Markup,
 }
 
 impl BodyBinding {
@@ -59,12 +91,14 @@ impl BodyBinding {
         rich: Bound<RichText>,
         markdown: Bound<String>,
         placeholder: Option<String>,
+        record: bool,
+        markup: Markup,
     ) -> (Self, String) {
         let field = match (rich.edits.is_some(), markdown.edits.is_some()) {
             (false, true) => Stored::Markdown(markdown),
             _ => Stored::Rich(rich),
         };
-        let shown = field.of();
+        let shown = project(field.of(), markup);
         let seen = field.revision();
         (
             Self {
@@ -72,9 +106,24 @@ impl BodyBinding {
                 shown,
                 seen,
                 gesture: None,
+                record,
+                markup,
             },
             placeholder.unwrap_or_default(),
         )
+    }
+
+    /// Whether the document records changes, and how they are shown: the app's field and the
+    /// person's own choice of markup. `true` when either changed, so the editor shows the text
+    /// again as the new choice reads it.
+    pub(super) fn set_showing(&mut self, record: bool, markup: Markup) -> bool {
+        if self.record == record && self.markup == markup {
+            return false;
+        }
+        self.record = record;
+        self.markup = markup;
+        self.shown = project(self.field.of(), markup);
+        true
     }
 
     /// The edit the document reports next is one part of `gesture`, as a picture's insert is:
@@ -90,6 +139,32 @@ impl BodyBinding {
         };
     }
 
+    /// The recorded changes the document holds, each one's mark value and whether it removes the
+    /// words it covers: read from the field, so a view showing no markup still lists them.
+    pub(super) fn changes(&self) -> Vec<(String, bool)> {
+        let Stored::Rich(value) = &self.field else {
+            return Vec::new();
+        };
+        let rich = value.state.with(Clone::clone);
+        let mut out: Vec<(String, bool)> = Vec::new();
+        for block in &rich.blocks {
+            for mark in &block.marks {
+                let deleted = match mark.name.as_str() {
+                    "ins" => false,
+                    "del" => true,
+                    _ => continue,
+                };
+                let tilo_ui_graph::rich::Attr::Text(id) = &mark.value else {
+                    continue;
+                };
+                if !out.iter().any(|(seen, _)| seen == id) {
+                    out.push((id.clone(), deleted));
+                }
+            }
+        }
+        out
+    }
+
     pub(super) fn presence_path(&self) -> &[PathSegment] {
         match &self.field {
             Stored::Markdown(value) => &value.path,
@@ -97,6 +172,10 @@ impl BodyBinding {
         }
     }
 
+    /// Take the gesture the editor made, as the difference between the value it was shown and the
+    /// value it made: the app host writes the difference into the field, so a change another
+    /// member made meanwhile stays. Every gesture is one change of the resource, and one step of
+    /// the person's to take back.
     fn take_edits(&mut self, editor: &mut BlockEditor) -> bool {
         if editor.take_edit_ops().is_empty() {
             return false;
@@ -125,12 +204,21 @@ impl BodyBinding {
                 value.edited_in(Value::Text(markdown.clone()), self.gesture.take());
             }
             (Stored::Rich(value), Held::Rich(rich)) => {
+                let Held::Rich(base) = &self.shown else {
+                    return false;
+                };
+                let edits = tilo_ui_graph::rich::RichEdits {
+                    base: base.clone(),
+                    now: rich.clone(),
+                    record: self.record,
+                    accepted: self.markup == Markup::None,
+                };
                 value.state.set(rich.clone());
-                value.edited_in(Value::Rich(rich.clone()), self.gesture.take());
+                value.edited_in(Value::RichEdits(edits), self.gesture.take());
             }
             _ => return false,
         }
-        self.shown = now;
+        self.shown = project(now, self.markup);
         self.seen = self.field.revision();
         self.gesture = None;
         true
@@ -177,12 +265,21 @@ impl BodyBinding {
                 value.edited(Value::Text(markdown.clone()));
             }
             (Stored::Rich(value), Held::Rich(rich)) => {
+                let Held::Rich(base) = &self.shown else {
+                    return false;
+                };
+                let edits = tilo_ui_graph::rich::RichEdits {
+                    base: base.clone(),
+                    now: rich.clone(),
+                    record: self.record,
+                    accepted: self.markup == Markup::None,
+                };
                 value.state.set(rich.clone());
-                value.edited(Value::Rich(rich.clone()));
+                value.edited(Value::RichEdits(edits));
             }
             _ => return false,
         }
-        self.shown = now;
+        self.shown = project(now, self.markup);
         self.seen = self.field.revision();
         editor.set_blocks(blocks_of(&self.shown));
         true
@@ -195,7 +292,7 @@ impl BodyBinding {
             return false;
         }
         self.seen = revision;
-        let held = self.field.of();
+        let held = project(self.field.of(), self.markup);
         if held == self.shown {
             return false;
         }
@@ -207,6 +304,15 @@ impl BodyBinding {
 }
 
 impl Held {
+    /// What the editor is shown of this value under `markup`: the value itself, or — with no
+    /// markup shown — the reading that takes every recorded change as accepted.
+    fn projected(self, markup: Markup) -> Self {
+        match (self, markup) {
+            (Self::Rich(rich), Markup::None) => Self::Rich(rich_doc::accepted(&rich)),
+            (held, _) => held,
+        }
+    }
+
     /// What the editor reads beside the paragraphs: how each reference reads, and the look of
     /// each named style the document keeps.
     fn show_references(&self, editor: &mut BlockEditor) {
@@ -215,6 +321,11 @@ impl Held {
             editor.set_named_styles(&rich.styles);
         }
     }
+}
+
+/// `held` as the editor is shown it under `markup`.
+fn project(held: Held, markup: Markup) -> Held {
+    held.projected(markup)
 }
 
 fn blocks_of(held: &Held) -> Vec<Block> {
@@ -245,6 +356,8 @@ impl BlockEditor {
         rich: Bound<RichText>,
         markdown: Bound<String>,
         placeholder: &str,
+        record: bool,
+        markup: Markup,
     ) -> bool {
         let Some(mut body) = self.body.take() else {
             return false;
@@ -254,6 +367,13 @@ impl BlockEditor {
             return false;
         }
         body.rebind(rich, markdown);
+        if body.set_showing(record, markup) {
+            // The person reads the document another way now: show it as that way reads it.
+            self.set_markup(markup);
+            self.show_body(&body);
+            self.body = Some(body);
+            return true;
+        }
         if let Some(presence) = presence_of(body.presence_path()) {
             self.set_presence_key(presence);
         }

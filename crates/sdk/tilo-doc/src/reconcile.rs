@@ -408,6 +408,17 @@ impl Place {
     }
 }
 
+/// What a mark reads as on both sides: its range, its name and its value, which is all a write
+/// compares.
+fn span_key(span: &MarkSpan) -> (usize, usize, String, (u8, i64, String)) {
+    (
+        span.start,
+        span.end,
+        span.name.clone(),
+        span_value(&span.value),
+    )
+}
+
 struct Writer<'a, 'b> {
     d: &'a mut DocMut<'b>,
     stats: ReconcileStats,
@@ -538,9 +549,12 @@ impl Writer<'_, '_> {
         if current.kind != view.kind {
             place.set_kind(self.d, id, &view.kind);
         }
+        // The marks it no longer carries go while their spans still stand where they read: a
+        // mark is unmarked by its range, and a splice moves every mark after it.
+        self.marks_removed(place, id, &current.marks, &view.marks);
         self.text(place, id, &current.text, &view.text);
         self.attrs(place, id, &current.attrs, &view.attrs);
-        self.marks(place, id, &current.marks, &view.marks);
+        self.marks_added(place, id, &current.marks, &view.marks);
         // A codec import produces no nesting today — a table cell is a flat block carrying
         // `row`/`col` — so children are compared, never written.
         debug_assert!(view.children.is_empty(), "a codec import nests no blocks");
@@ -592,36 +606,37 @@ impl Writer<'_, '_> {
         }
     }
 
-    /// Cover exactly the spans the file marks; the text already reads as the file's, so a span's
-    /// offsets mean the same on both sides. An author run is this document's record of who typed
-    /// what: it stays on text that is still there, and no file can assert one.
-    fn marks(&mut self, place: &Place, id: &str, have: &[MarkSpan], wanted: &[MarkSpan]) {
-        let key = |span: &MarkSpan| {
-            (
-                span.start,
-                span.end,
-                span.name.clone(),
-                span_value(&span.value),
-            )
-        };
-        let have_at: BTreeSet<_> = have
-            .iter()
-            .filter(|span| span.name != MARK_AUTHOR && span.start < span.end)
-            .map(key)
-            .collect();
+    /// Take off every span the file no longer marks, read where the spans stand before the text
+    /// is spliced. An author run is this document's record of who typed what: it stays on text
+    /// that is still there, and no file can assert one.
+    fn marks_removed(&mut self, place: &Place, id: &str, have: &[MarkSpan], wanted: &[MarkSpan]) {
         let want_at: BTreeSet<_> = wanted
             .iter()
             .filter(|span| span.name != MARK_AUTHOR && span.start < span.end)
-            .map(key)
+            .map(span_key)
             .collect();
         for span in have {
-            if want_at.contains(&key(span)) {
+            if want_at.contains(&span_key(span)) {
                 continue;
             }
             place.remove_mark(self.d, id, span.start, span.end, &span.name);
         }
+    }
+
+    /// Cover exactly the spans the file marks, once the text reads as the file's, so a span's
+    /// offsets mean the same on both sides: the spans the block already had are not written
+    /// again.
+    fn marks_added(&mut self, place: &Place, id: &str, have: &[MarkSpan], wanted: &[MarkSpan]) {
+        let have_at: BTreeSet<_> = have
+            .iter()
+            .filter(|span| span.name != MARK_AUTHOR && span.start < span.end)
+            .map(span_key)
+            .collect();
         for span in wanted {
-            if span.start >= span.end || span.name == MARK_AUTHOR || have_at.contains(&key(span)) {
+            if span.start >= span.end
+                || span.name == MARK_AUTHOR
+                || have_at.contains(&span_key(span))
+            {
                 continue;
             }
             place.add_mark(

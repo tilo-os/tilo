@@ -4232,32 +4232,46 @@ impl Checker<'_> {
             let format = self.expr_as(&format.value, &Ty::Text);
             return Ex::host(Imp::FileOfDocument, vec![named, markdown, format], Ty::File);
         }
-        // `File.of_rich_document(name, rich, format, kept, comments)`: the editor's text —
-        // comments and tracked changes and all — written as a document of that format, what a
-        // document saves back as. `kept` is the address of the file the page was opened from,
-        // whose parts the editor never shows are written back as it had them (empty for a page
-        // that came from nowhere); `comments` the comments the page made, as JSON, written into
-        // the file as its own.
+        // `File.of_rich_document(name, rich, format, kept, comments, tracks: yes)`: the editor's
+        // text — comments and tracked changes and all — written as a document of that format,
+        // what a document saves back as. `kept` is the address of the file the page was opened
+        // from, whose parts the editor never shows are written back as it had them (empty for a
+        // page that came from nowhere); `comments` the comments the page made, as JSON, written
+        // into the file as its own; `tracks` whether the file goes on recording changes.
         if name.name == "of_rich_document" {
-            let [named, rich, format, kept, comments] = args else {
-                self.err(
-                    "E022",
-                    span,
-                    "`File.of_rich_document` takes the file's name, the text to write, the format, the address of the file whose parts are kept and the comments the page made: `File.of_rich_document(\"Notes.docx\", d.body, \"docx\", d.kept, threads)`",
-                );
-                for a in args {
-                    let _ = self.expr(&a.value, None);
+            // A source written before the file's recording flag existed names five: the file it
+            // writes does not record changes, as no file did then.
+            let (named, rich, format, kept, comments, tracks) = match args {
+                [named, rich, format, kept, comments, tracks] => {
+                    (named, rich, format, kept, comments, Some(tracks))
                 }
-                return Ex::error();
+                [named, rich, format, kept, comments] => {
+                    (named, rich, format, kept, comments, None)
+                }
+                _ => {
+                    self.err(
+                        "E022",
+                        span,
+                        "`File.of_rich_document` takes the file's name, the text to write, the format, the address of the file whose parts are kept, the comments the page made and whether the file records changes: `File.of_rich_document(\"Notes.docx\", d.body, \"docx\", d.kept, threads, d.record_changes)`",
+                    );
+                    for a in args {
+                        let _ = self.expr(&a.value, None);
+                    }
+                    return Ex::error();
+                }
             };
             let named = self.expr_as(&named.value, &Ty::Text);
             let rich = self.expr_as(&rich.value, &Ty::RichText);
             let format = self.expr_as(&format.value, &Ty::Text);
             let kept = self.expr_as(&kept.value, &Ty::Text);
             let comments = self.expr_as(&comments.value, &Ty::Text);
+            let tracks = match tracks {
+                Some(tracks) => self.expr_as(&tracks.value, &Ty::Bool),
+                None => Ex::new(Ek::Bool(false), Ty::Bool),
+            };
             return Ex::host(
                 Imp::FileOfRichDocument,
-                vec![named, rich, format, kept, comments],
+                vec![named, rich, format, kept, comments, tracks],
                 Ty::File,
             );
         }
@@ -4704,6 +4718,19 @@ impl Checker<'_> {
                 let all = self.expr_as(&named[2].value, &Ty::Bool);
                 Ex::host(Imp::RichReplaced, vec![r, find, with, all], Ty::RichText)
             }
+            // `r.resolved(change: id, accept: yes)`: the document with the recorded change `id`
+            // accepted or rejected — every change when it names none: accepting keeps the words
+            // it wrote and takes away the words it removed, and rejecting the other way.
+            (Ty::RichText, "resolved") => {
+                let form = "resolved(change: id, accept: yes)`: the document with the change `id` \
+                            (every change when it names none) accepted or rejected";
+                let Some(named) = self.named_args(args, &["change", "accept"], form, span) else {
+                    return Ex::error();
+                };
+                let change = self.expr_as(&named[0].value, &Ty::Text);
+                let accept = self.expr_as(&named[1].value, &Ty::Bool);
+                Ex::host(Imp::RichResolved, vec![r, change, accept], Ty::RichText)
+            }
             // The document's named styles: `r.style_names()` the ones a paragraph may be set in,
             // `r.style_look(style: s, key: k)` one part of one's look as words, and the document
             // with a part set (`style_set`), a style copied under a new name (`style_copied`) or
@@ -4973,6 +5000,11 @@ impl Checker<'_> {
                 vec![r],
                 Ty::Result(Box::new(Ty::Text), Box::new(Ty::Text)),
             ),
+            // Whether a document file records the changes its writers make, as its own settings
+            // say: what a page opened from it goes on doing.
+            (Ty::File, "tracks_changes") if args.is_empty() => {
+                Ex::host(Imp::FileTracksChanges, vec![r], Ty::Bool)
+            }
             // The comments a document file carries, as JSON: each one's author, when it was
             // written, what it says and the words it is about.
             (Ty::File, "comments") if args.is_empty() => Ex::host(

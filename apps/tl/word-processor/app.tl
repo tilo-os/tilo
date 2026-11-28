@@ -102,11 +102,38 @@ type Document (untitled: "Untitled Document") {
     /// could not open for writing, so its words are read and never changed. Opening a file into
     /// it would replace what cannot be saved, so an open is refused while it is.
     view_only: Bool = false
+    /// Whether the page records the changes made to its words: what a person writes is kept as an
+    /// insertion and what they remove as a deletion, each marked with who made it and when, until
+    /// someone accepts or rejects it. A Word or OpenDocument file keeps the answer with the
+    /// document, so a file opened with it on goes on recording.
+    record_changes: Bool = false
 }
 
 root document: Document
 
 default view writer for Document
+
+/// Whether the page records the changes made to its words: each word written kept as an
+/// insertion and each word removed kept, struck through, as a deletion, marked with who made the
+/// change and when, until someone accepts or rejects it. The answer is the document's, so every
+/// view of it records or none does, and a file keeps it with the document.
+action set_recording(d: Document, on: Bool) (label: "Record changes") {
+    d.record_changes = on
+}
+
+/// Accepts the recorded change `change`, or every change when it names none: the words it wrote
+/// stay and the words it removed go. Accepting is one change of the document, which the person
+/// takes back as any other.
+action accept_change(d: Document, change: Text = "") (icon: .check, label: "Accept the change") {
+    d.body = d.body.resolved(change: change, accept: true)
+}
+
+/// Rejects the recorded change `change`, or every change when it names none: the words it wrote
+/// go and the words it removed come back. Rejecting is one change of the document, which the
+/// person takes back as any other.
+action reject_change(d: Document, change: Text = "") (icon: .x, label: "Reject the change") {
+    d.body = d.body.resolved(change: change, accept: false)
+}
 
 /// Starts the document over: a blank page, or the Markdown one of the templates starts with.
 /// A document that holds words is replaced all the same — the change is one the person takes
@@ -118,6 +145,7 @@ primary action new_document(d: Document, template: Text = "blank") -> Document (
     d.title = ""
     d.body = RichText.from_markdown(template_body(template))
     d.started = template
+    d.record_changes = false
     // A page started over is not the file it was opened from: Save asks where it goes.
     d.source = ""
     d.source_name = ""
@@ -570,6 +598,9 @@ action open_document(d: Document, file: File) -> Document (
             // only read is a page to view. A file handed over as content names no place on the
             // device and is written out with Save as.
             d.view_only = file.path != "" and not file.editable
+            // The file keeps whether it records changes: a document opened from one goes on
+            // doing what its file did.
+            d.record_changes = file.tracks_changes()
             d.notice = ""
             d
         }
@@ -670,6 +701,13 @@ action export_text(d: Document) -> File (icon: .download, label: "Export as plai
     File.of_text("{file_name(d)}.txt", d.body.text)
 }
 
+/// The document written as a document file `name`, of `format`: its words, its comments and the
+/// changes it recorded, the parts of the file it was read from kept (`kept`), and whether the
+/// file goes on recording changes as the page does.
+fn written_document(d: Document, name: Text, format: Text, kept: Text, comments: Text) -> File {
+    File.of_rich_document(name, d.body, format, kept, comments, d.record_changes)
+}
+
 /// The document as a Word, OpenDocument, RTF, EPUB or PDF file, named by its title: what a
 /// person sends someone who does not write in Tilo. The comments and tracked changes the page
 /// carries are written with it.
@@ -677,13 +715,7 @@ action export_document(d: Document, format: Text) -> File (
     icon: .download,
     label: "Export the document",
 ) {
-    File.of_rich_document(
-        "{file_name(d)}.{format}",
-        d.body,
-        format,
-        kept_of(d, format),
-        threads_of(d),
-    )
+    written_document(d, "{file_name(d)}.{format}", format, kept_of(d, format), threads_of(d))
 }
 
 /// Saves the document back to the file it was opened from, in the format it was written in: the
@@ -692,9 +724,9 @@ action export_document(d: Document, format: Text) -> File (
 action save(d: Document) uses files (icon: .hard_drive, label: "Save", key: "Ctrl+S") {
     require not d.view_only "This document is open to view only"
     require d.source != "" "This document is not a file on this device yet: save it with Save as"
-    let made = File.of_rich_document(
+    let made = written_document(
+        d,
         saved_name(d),
-        d.body,
         saved_format(d),
         kept_of(d, saved_format(d)),
         threads_of(d),
@@ -723,7 +755,7 @@ action save_to(d: Document, path: Text) -> Result<Text, Text> uses files (
     require extension_of(path) != "" "Name the file's format as its extension, such as Reports/Plan.docx"
     let as_format = extension_of(path)
     let name = name_of_path(path, "{file_name(d)}.{as_format}")
-    let made = File.of_rich_document(name, d.body, as_format, kept_of(d, as_format), threads_of(d))
+    let made = written_document(d, name, as_format, kept_of(d, as_format), threads_of(d))
     match made.bytes() {
         .ok(bytes) => match File.write(path, bytes) {
             .ok(_) => .ok(path),
@@ -731,6 +763,12 @@ action save_to(d: Document, path: Text) -> Result<Text, Text> uses files (
         },
         .err(why) => .err("Couldn’t write the document as .{as_format}: {why}"),
     }
+}
+
+/// `rich` written as a file `name`, of `format`, keeping the parts of the file `source` was read
+/// from and recording changes as `source` does: what a conversion writes beside the file it read.
+fn converted(name: Text, rich: RichText, format: Text, source: File) -> File {
+    File.of_rich_document(name, rich, format, source.url, "", source.tracks_changes())
 }
 
 /// Writes the document file at `path` again in another format, beside it, and answers where it
@@ -753,12 +791,11 @@ action convert_file(path: Text, to: Text) -> Result<Text, Text> uses files (
             let source = File.of_bytes(name_of_path(path, "Document"), bytes)
             match RichText.from_document(source) {
                 .ok(rich) => {
-                    let made = File.of_rich_document(
+                    let made = converted(
                         name_of_path(written, "Document.{as_format}"),
                         rich,
                         as_format,
-                        source.url,
-                        "",
+                        source,
                     )
                     match made.bytes() {
                         .ok(bytes) => match File.write(written, bytes) {

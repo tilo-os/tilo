@@ -36,16 +36,17 @@ impl Core {
                     Err(why) => trap(why),
                 }
             }
-            // `File.of_rich_document(name, rich, format, kept, comments)`: the editor's text
-            // written as a document of that format, its comments and tracked changes with it, the
-            // parts of the file it was read from kept, and the comments the page made written as
-            // the file's own.
+            // `File.of_rich_document(name, rich, format, kept, comments, tracks: yes)`: the
+            // editor's text written as a document of that format, its comments and tracked
+            // changes with it, the parts of the file it was read from kept, the comments the page
+            // made written as the file's own, and whether the file goes on recording changes.
             Imp::FileOfRichDocument => {
                 let name = self.text(a.h(0)?)?;
                 let rich = self.rich_arg(a.h(1)?)?;
                 let format = self.text(a.h(2)?)?;
                 let kept = self.text(a.h(3)?)?;
                 let comments = self.text(a.h(4)?)?;
+                let tracks = a.h(5)? != 0;
                 let format = format.trim().trim_start_matches('.').to_ascii_lowercase();
                 let threads = threads_of(&comments);
                 let blocks = tilo_doc_codecs::rich::stamp_threads(&rich.blocks, &threads);
@@ -63,11 +64,12 @@ impl Core {
                         })
                 } else {
                     let pictures = Blobs(blobs.as_deref());
-                    tilo_doc_codecs::rich::document_written(
+                    tilo_doc_codecs::rich::document_written_tracking(
                         &blocks,
                         &format,
                         kept.as_deref(),
                         &pictures,
+                        Some(tracks),
                     )
                     .map_err(|why| why.to_string())
                 };
@@ -78,6 +80,16 @@ impl Core {
                     },
                     Err(why) => trap(format!("a document cannot be written as .{format}: {why}")),
                 }
+            }
+            // `file.tracks_changes()`: whether the document records the changes its writers make,
+            // as its own settings say: what a page opened from it goes on doing.
+            Imp::FileTracksChanges => {
+                let file = self.file_arg(a.h(0)?)?;
+                let ext = extension(&file.name);
+                let answer = self
+                    .file_bytes(&file)
+                    .map(|bytes| tilo_doc_codecs::rich::tracks_changes(&ext, &bytes));
+                self.result(answer.map(Value::Bool))
             }
             // `File.overwrite(path, file)`: the bytes of `file` written over the file the person
             // chose at `path`, as saving a document back where it was opened. A file that was not

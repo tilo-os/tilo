@@ -47,7 +47,7 @@ pub mod unix;
 pub mod validate;
 
 /// The version both ends name. A newer end must still read this one's messages.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 
 /// Whether a node of `kind` is a virtual list on the wire: a `ui.VirtualList` or a
 /// `ui.TreeView`, whose rows the app sends apart from the tree ([`ToUi::Rows`]) as the list
@@ -816,14 +816,15 @@ pub enum ToApp {
         key: String,
         text: String,
     },
-    /// The bound rich-text control `key` of the view of `target` now holds `rich`: its
-    /// paragraphs, marks and references (the runtime brings the field to it by splices and
-    /// marks).
+    /// The bound rich-text control `key` of the view of `target` made the gesture `edits`: the
+    /// value it was shown and the value it made. The runtime writes the difference into the
+    /// field as splices of what the field holds by then, so a change another member made
+    /// meanwhile stays, and records each change when the document records changes.
     EditRich {
         level: Level,
         target: ResourceRef,
         key: String,
-        rich: rich::RichText,
+        edits: rich::RichEdits,
         /// The gesture the edit is one part of, when the person's act made more than one change
         /// ([`ToApp::Fire`]'s `gesture`): both changes are one step of theirs.
         gesture: Option<String>,
@@ -1168,7 +1169,7 @@ mod tests {
             embeds: Vec::new(),
             styles: std::collections::BTreeMap::default(),
         };
-        for rich in [rich::RichText::default(), plain] {
+        for now in [rich::RichText::default(), plain] {
             let edit = vec![ToApp::EditRich {
                 level: Level::Root,
                 target: ResourceRef {
@@ -1176,7 +1177,12 @@ mod tests {
                     ty: "Note".into(),
                 },
                 key: "draft".into(),
-                rich,
+                edits: rich::RichEdits {
+                    base: rich::RichText::default(),
+                    now,
+                    record: true,
+                    accepted: false,
+                },
                 gesture: None,
             }];
             let bytes = encode_batch(&edit).expect("encodes");
