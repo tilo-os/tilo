@@ -322,7 +322,8 @@ async fn a_device_that_is_no_server_enters_what_the_list_shows_on_it() {
 
 /// A join on a device of the person's that their keys have not reached yet, so their list arrives
 /// there sealed, keeps the workspace there at once, and the list names it once the keys come, the
-/// device restarted in between. The invitation is spent then, and one taken back admits nobody.
+/// device restarted in between. One kept here that it did not join stays off the list. The
+/// invitation is spent then, and one taken back admits nobody.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_later() {
     let devices = desk_and_laptop().await;
@@ -383,6 +384,17 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
         test_host_holding_as_member(dir.path(), &phone_key, &phone_cert, keys.clone()).await;
     let phone = phone_host.workspaces();
     assert!(sealed(phone.clone()).await, "the list is still arriving");
+    // A workspace kept here that the person did not join here, as one entered at someone's site
+    // is: their list never names it.
+    let site = workspaces.create("Elsewhere").await.unwrap().workspace;
+    workspaces
+        .enter(&site, (&phone_cert, &phone_key))
+        .await
+        .unwrap();
+    let at = workspaces.hosts(&site).await.unwrap().remove(0);
+    let site_id = tilo_server_protocol::WorkspaceId::parse(&site).unwrap();
+    phone.hold_as_members([(site_id, vec![at])]).await;
+    assert!(phone.state(&site).await.is_some(), "it is kept here");
     keys.hand_every_member_of(&devices.keys, &own);
     tilo_test_env::within("the person's list names it", async {
         while !lists(phone, &joined).await {
@@ -390,6 +402,10 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
         }
     })
     .await;
+    assert!(
+        !lists(phone, &site).await,
+        "a workspace this device did not join is not on the person's list"
+    );
     let again = phone.join_member(&invited).await.expect_err("spent");
     assert!(again.contains("already redeemed"), "{again}");
     let invited = invitation_by(&them, &theirs, &their_cert, &joined, 73, &person).await;

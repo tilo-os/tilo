@@ -450,8 +450,8 @@ pub(super) fn member_of(path: &Path) -> Option<Member> {
             return None;
         }
     };
-    match postcard::from_bytes::<TransportHint>(&bytes) {
-        Ok(hint) => match WorkspaceDeviceHintV1::from_transport_hint(&hint) {
+    match postcard::take_from_bytes::<TransportHint>(&bytes) {
+        Ok((hint, _)) => match WorkspaceDeviceHintV1::from_transport_hint(&hint) {
             Ok(address) => Some(Member {
                 addr: address.endpoint_addr,
                 hint,
@@ -488,11 +488,48 @@ fn keeps_itself(peer: &StatePeer, own: &[u8; 32]) -> bool {
 }
 
 /// Keep `hint`, the address of the device `path`'s member copy syncs with,
-/// beside its workspace.
+/// beside its workspace, with whether it is still to go on the person's list.
 fn keep_member(path: &Path, hint: &TransportHint) -> Result<(), String> {
-    let bytes = postcard::to_stdvec(hint).map_err(|error| error.to_string())?;
+    write_member(path, hint, listing_due(path)?)
+}
+
+fn write_member(path: &Path, hint: &TransportHint, due: bool) -> Result<(), String> {
+    let mut bytes = postcard::to_stdvec(hint).map_err(|error| error.to_string())?;
+    bytes.extend(due.then_some(LISTING_DUE));
     tilo_files::native::atomic::write(&path.with_extension(MEMBER), &bytes)
         .map_err(|error| error.to_string())
+}
+
+/// What follows the address in the file of a copy served by another device when the person joined it here and their
+/// list does not name it yet: the list's follower lists it once the list reads, across a restart.
+const LISTING_DUE: u8 = 1;
+
+/// Whether the copy at `path` is one the person joined here that their list does not name yet.
+///
+/// # Errors
+/// Its file could not be read, or does not hold an address.
+pub(super) fn listing_due(path: &Path) -> Result<bool, String> {
+    let bytes = match std::fs::read(path.with_extension(MEMBER)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "the file of a workspace this device joined was not read: {error}"
+            ));
+        }
+    };
+    let (_, rest) = postcard::take_from_bytes::<TransportHint>(&bytes).map_err(|error| {
+        format!("the file of a workspace this device joined holds no address: {error}")
+    })?;
+    Ok(rest == [LISTING_DUE])
+}
+
+/// Say whether the copy at `path`, served at `hint`, is still to go on the person's list.
+///
+/// # Errors
+/// Its file could not be written.
+pub(super) fn mark_listing(path: &Path, hint: &TransportHint, due: bool) -> Result<(), String> {
+    write_member(path, hint, due)
 }
 
 /// The replica of a member copy: the workspace as that device answered it,
@@ -787,6 +824,7 @@ impl Workspaces {
             && let Err(why) = self.list_joined(&id).await
         {
             tracing::warn!(%why, %id, "a joined workspace is not listed yet: the list's follower lists it");
+            self.mark_listing(&id, true).await?;
         }
         Ok(joined)
     }
@@ -1471,6 +1509,51 @@ impl Workspaces {
             }
         }
         entering
+    }
+
+    /// The copies kept here that the person joined on this device and their list does not
+    /// name yet ([`listing_due`]).
+    ///
+    /// # Errors
+    /// A copy's file could not be read.
+    pub(crate) async fn listing_due(&self) -> Result<Vec<String>, String> {
+        let kept: Vec<_> = self
+            .inner
+            .workspaces
+            .lock()
+            .await
+            .iter()
+            .map(|(name, state)| (name.clone(), Arc::clone(state)))
+            .collect();
+        let mut due = Vec::new();
+        for (name, state) in kept {
+            let hosted = state.lock().await;
+            if hosted.member.is_some() && listing_due(&hosted.path)? {
+                due.push(name);
+            }
+        }
+        Ok(due)
+    }
+
+    /// Say whether the copy of `workspace` kept here is still to go on the person's list.
+    ///
+    /// # Errors
+    /// It is not kept here as a copy another device serves, or its file could not be written.
+    pub(crate) async fn mark_listing(&self, workspace: &str, due: bool) -> Result<(), String> {
+        let state = self
+            .inner
+            .workspaces
+            .lock()
+            .await
+            .get(workspace)
+            .cloned()
+            .ok_or_else(|| format!("{workspace} is not kept on this device"))?;
+        let hosted = state.lock().await;
+        let member = hosted
+            .member
+            .as_ref()
+            .ok_or_else(|| format!("{workspace} is not served to this device by another"))?;
+        mark_listing(&hosted.path, &member.hint, due)
     }
 
     /// Whether `workspace` is held here as a member copy of another device.

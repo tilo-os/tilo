@@ -314,34 +314,38 @@ async fn listed(
     Ok((listing, went))
 }
 
-/// List each workspace this device takes part in as a member that the person's list names
-/// neither as theirs nor as gone: one they joined here while the list was still arriving. The
-/// copy held here records the join, across a restart too, until the list names it.
+/// List each workspace the person joined on this device while their list was still arriving, as
+/// its copy here records ([`Workspaces::listing_due`]), and clear that once the list names
+/// it. One the list already names, or says went, or the person was taken out of, is not listed
+/// again.
 ///
 /// # Errors
-/// The list could not be written.
+/// A copy's file could not be read or written, or the list could not be written.
 async fn list_joined_here(
     workspaces: &Workspaces,
     list: &[Listed],
     went: &[String],
 ) -> Result<(), String> {
-    let person = workspaces.device_cert().user_public_key;
-    let own = person_workspace_id(&person);
-    let mut changes = Vec::new();
-    for workspace in workspaces.ids().await {
-        let id = workspace.to_string();
-        let named = went.contains(&id) || list.iter().any(|(listed, ..)| *listed == workspace);
-        if named || id == own || !workspaces.is_member(&id).await? {
-            continue;
-        }
-        if !taken_out(workspaces, &id, &person).await {
-            changes.extend(workspaces.listing_held(&id).await);
-        }
-    }
-    if changes.is_empty() {
+    let due = workspaces.listing_due().await?;
+    if due.is_empty() {
         return Ok(());
     }
-    person_workspace::apply_actions_on(workspaces, &own, IDENTITY_LIST, changes, None).await
+    let person = workspaces.device_cert().user_public_key;
+    let mut changes = Vec::new();
+    for id in &due {
+        let named = went.contains(id) || list.iter().any(|(listed, ..)| listed.to_string() == *id);
+        if !named && !taken_out(workspaces, id, &person).await {
+            changes.extend(workspaces.listing_held(id).await);
+        }
+    }
+    if !changes.is_empty() {
+        let own = person_workspace_id(&person);
+        person_workspace::apply_actions_on(workspaces, &own, IDENTITY_LIST, changes, None).await?;
+    }
+    for id in &due {
+        workspaces.mark_listing(id, false).await?;
+    }
+    Ok(())
 }
 
 /// Take up again the copy of `workspace` this device let go of, from the files
@@ -516,17 +520,18 @@ impl Workspaces {
     }
 
     /// Put `workspace`, which the person just joined and this device holds, on their list now
-    /// where it reads here; while it is still arriving, the follower lists it once it reads.
+    /// where it reads here; while it is still arriving, its copy here records that it is still
+    /// to go on the list, and the follower lists it once the list reads.
     ///
     /// # Errors
-    /// The list reads but could not be written.
+    /// The list reads but could not be written, or its copy's file could not be.
     pub(crate) async fn list_joined(&self, workspace: &str) -> Result<(), String> {
         let own = self.own_list();
         if person_workspace::read_on::<WorkspaceList>(self, &own, IDENTITY_LIST)
             .await
             .is_err()
         {
-            return Ok(());
+            return self.mark_listing(workspace, true).await;
         }
         let changes = self.listing_held(workspace).await;
         person_workspace::apply_actions_on(self, &own, IDENTITY_LIST, changes, None).await
