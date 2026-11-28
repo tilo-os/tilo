@@ -2325,6 +2325,14 @@ class Walk:
         self.session.right_click_at(float(x), float(y))
         return {"right_clicked_at": [x, y]}
 
+    def op_click_at(self, value) -> dict:
+        """A first-button press at a point, for what a person presses that no
+        control names: the wallpaper beside a card, which puts a surface away,
+        `[x, y]` as the step file writes it."""
+        x, y = value
+        self.session.click_at(float(x), float(y))
+        return {"clicked_at": [x, y]}
+
     def op_context_menu(self, value) -> dict:
         """Open the menu the control `selector` names shows, without a point:
         the same menu a right press opens, addressed by what the control is."""

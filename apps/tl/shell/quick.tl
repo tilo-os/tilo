@@ -87,6 +87,8 @@ view quick_settings_panel(fill_height: Bool, compact: Bool) {
                 }
             }
         }
+        // A press off the panel puts it away: the person reached for what is under it.
+        on dismiss: device.close_surface(device.overlays, part: "quick-settings")
     }
 }
 

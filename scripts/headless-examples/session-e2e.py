@@ -134,18 +134,18 @@ TOOL_TURNS = [
     ("tilo_ls", {"path": "notes"}),
     ("tilo_do", {"path": "notes#new_note", "args": {"title": "Release checklist"}}),
 ]
-# Each ask the workspace holds, what was asked in it and the agent's reply, as the REPL prints them
-# (apps/tl/agent app.tl `Agents.replies`): what Chat shows under the message the person wrote.
-ASKED = "agent.agents.replies.map(r -> [r.ask.said, r.body])"
-# What the session and its apps log when the ask or the run's own steps are refused
-# (crates/desktop/session/src/send_to.rs, apps.rs, apps/agent/src/session).
+# What the agent said to the person's message: the conversation's own messages, which is where a
+# turn's reply stands under the message the person wrote (`apps/tl/chat/app.tl`, `Message.turn`).
+ASKED = "find(chat.Message).map(m -> [m.by, m.body])"
+# What the session and the agent engine log when the ask or the run's own steps are refused
+# (crates/desktop/session/src/send_to.rs, apps.rs; crates/core/app-host/src/agents.rs).
 RUN_REFUSALS = [
     "an app action was not delivered",
     "a send did not land",
-    "an agent did not start",
-    "refused a turn that answers no message",
+    "an agent's turn did not finish",
+    "an agent on the workspace's server could not go on",
+    "a tool of an agent on the workspace's server was refused or failed",
     "the conversation refused the turn's step",
-    "the conversation offers no such action on the turn's message",
 ]
 
 

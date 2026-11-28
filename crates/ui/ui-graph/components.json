@@ -142,6 +142,13 @@
           }
         },
         {
+          "name": "selected",
+          "doc": "The row a host moved the selection to, by the value it carries: a search an agent or a script stepped, whose row the person sees armed. The same value again moves nothing.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "status",
           "doc": "A line shown under the field while there are no rows (\"Searching…\", \"Nothing matches\").",
           "type": {

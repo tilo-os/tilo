@@ -187,6 +187,8 @@ impl ShellVerbs {
                 argument.clone(),
                 way.clone(),
             ),
+            LayoutEffect::FilterSearch { kinds } => self.handle.filter_search(kinds.clone()),
+            LayoutEffect::MoveSearchSelection { by } => self.handle.move_search_selection(*by),
             LayoutEffect::Launchpad { card } => {
                 if card == "apps" {
                     self.handle.open_search(Scope::WindowGroup(None), None);

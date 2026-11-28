@@ -979,6 +979,30 @@ impl ActionPalette {
         self.rebuild(&typed);
     }
 
+    /// Pick `filters`, unpicking every other chip, as pressing each chip until only those stand
+    /// does: what a host that narrows its rows from outside sets, a script's or an agent's.
+    /// Answers whether the chips changed.
+    pub fn set_picked_filters(&mut self, filters: Vec<FacetFilter>) -> bool {
+        let mut wanted: Vec<FacetFilter> = Vec::new();
+        for filter in filters {
+            if !wanted.contains(&filter) {
+                wanted.push(filter);
+            }
+        }
+        if wanted == self.picked_filters {
+            return false;
+        }
+        self.picked_filters = wanted;
+        let typed = self.field.value().to_owned();
+        self.query = self.parsed_query(&typed);
+        if self.hosts_rows() {
+            self.structure_dirty = true;
+        } else {
+            self.rebuild(&typed);
+        }
+        true
+    }
+
     fn parsed_query(&self, typed: &str) -> SearchQuery {
         let mut parsed = SearchQuery::parse(typed, &self.facets);
         for filter in &self.picked_filters {

@@ -44,6 +44,9 @@ pub struct AutocompleteProps {
     pub kinds: Vec<String>,
     /// The kinds whose chips are chosen. Empty narrows nothing.
     pub chosen: Vec<String>,
+    /// The row a host moved the selection to, by the value it carries: a search an agent or a
+    /// script stepped, whose row the person sees armed. The same value again moves nothing.
+    pub selected: Option<String>,
     /// A line shown under the field while there are no rows ("Searching…", "Nothing matches").
     pub status: Option<String>,
     /// The field's text after each edit: what the host reads as the person types. Carries the
@@ -84,6 +87,7 @@ impl Default for AutocompleteProps {
             filter: true,
             kinds: Vec::new(),
             chosen: Vec::new(),
+            selected: None,
             status: None,
             change: Event::None,
             accept: Event::None,
@@ -166,6 +170,7 @@ impl Described for Autocomplete {
             filter,
             kinds,
             chosen,
+            selected,
             status,
             change,
             accept,
@@ -199,6 +204,7 @@ impl Described for Autocomplete {
         }
         field.set_suggestions(suggestions.into_iter().map(Suggestion::from).collect());
         field.open_if_listed();
+        field.set_selected(selected);
         // Each edit of the field, typed or taken from a suggestion, is reported when the host
         // polls what the field holds.
         field.on_edit(edits, accept)
@@ -226,6 +232,7 @@ impl Described for Autocomplete {
                 .collect(),
         );
         self.open_if_listed();
+        self.set_selected(props.selected);
         true
     }
 }

@@ -116,6 +116,16 @@ pub struct Search {
     pub searching: bool,
     /// Whether a source is still out, so more rows may join the ones shown.
     pub expecting: bool,
+    /// The kinds the search found, each as its chip names it: what its rows can be narrowed to.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    /// The kinds picked, as their chips name them. Empty narrows nothing.
+    #[serde(default)]
+    pub chosen: Vec<String>,
+    /// The key of the row someone moved the search's choice to: its source and the row's id
+    /// there. Empty while the choice is the one the search made itself, the best row.
+    #[serde(default)]
+    pub selected: String,
     /// The rows the person sees, grouped under the kinds they are, in the order the search ranks
     /// them.
     pub groups: Vec<SearchGroup>,
@@ -178,6 +188,11 @@ pub struct Said {
 pub struct SearchResult {
     /// Its place among all the rows, counting from zero: what choosing it names.
     pub index: i64,
+    /// What tells the row apart while the search fills in: its source and the row's id there.
+    /// The rows rank again as sources answer, so a view keys its rows by this, never by
+    /// [`Self::index`], and a person's selection stays on the row it was made on.
+    #[serde(default)]
+    pub key: String,
     /// What the row is called.
     pub title: String,
     /// What says what it is under its name: where it lives, what it is.

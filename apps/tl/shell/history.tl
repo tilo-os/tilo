@@ -54,6 +54,8 @@ view history() {
                     }
                 }
             }
+            // A press off the page puts it away, as any surface's does.
+            on dismiss: device.close_surface(device.overlays, part: "history")
         }
     }
 }

@@ -21,14 +21,19 @@
 /// The launcher, with the person's last query in the field.
 view launcher() {
     state query: Text = device.overlays.spotlight
-    // The kinds a search's rows are narrowed to: empty shows every kind.
-    state chosen_kinds: List<Text> = []
     let search = device.search
     let typed = query.trim() != ""
     // The search's rows are for what is typed now, not for an earlier query: a query typed on
     // since narrows back to the apps and windows here until "Search everywhere" runs again.
     let current = typed and search.open and search.query.trim().lower() == query.trim().lower()
-    let present_kinds = search.groups.map(g -> g.kind)
+    // The kinds the search found and the ones it is narrowed to: the search keeps both, so a
+    // chip pressed, a script and an agent narrow the same rows.
+    let found: List<Text> = if current { search.kinds } else { [] }
+    let narrowed: List<Text> = if current { search.chosen } else { [] }
+    // The row an agent or a script moved the search's choice to, as this field names its rows.
+    let armed: Option<Text> = if current and search.selected != "" {
+        .some("row:{search.selected}")
+    } else { .none }
     ui.FloatingPanel {
         header: {
             ui.Autocomplete(
@@ -40,29 +45,28 @@ view launcher() {
                 filter: false,
                 max_visible: 10,
                 status: launcher_status(search, typed, current),
-                kinds: if current { present_kinds } else { [] },
-                chosen: chosen_kinds,
+                kinds: found,
+                chosen: narrowed,
+                selected: armed,
             ) {
                 on change(text): launcher_query(text)
                 on accept(choice): choose_launcher_row(choice, current)
                 on alternate(choice): choose_launcher_row_as(choice, current)
-                on filter_kind(kind): set(chosen_kinds, toggled_kind(chosen_kinds, kind))
+                on filter_kind(kind): filter_search(kind)
                 on adjust(step): step_level(step)
                 on cancel: close_launcher()
                 if current and not search.groups.is_empty() {
                     for group in search.groups {
-                        if kind_shown(chosen_kinds, search.groups.map(g -> g.kind), group.kind) {
-                            ui.Suggestion("group:{group.kind}", label: group.kind, header: true)
-                            for row in group.rows {
-                                ui.Suggestion(
-                                    "row:{row.index.to_text()}",
-                                    label: row.title,
-                                    subtitle: if row.subtitle != "" {
-                                        row.subtitle
-                                    } else { row.facts.at(0) ?? "" },
-                                    icon: group.icon,
-                                )
-                            }
+                        ui.Suggestion("group:{group.kind}", label: group.kind, header: true)
+                        for row in group.rows {
+                            ui.Suggestion(
+                                "row:{row.key}",
+                                label: row.title,
+                                subtitle: if row.subtitle != "" {
+                                    row.subtitle
+                                } else { row.facts.at(0) ?? "" },
+                                icon: group.icon,
+                            )
                         }
                     }
                 } else {
@@ -157,6 +161,9 @@ view launcher() {
                 key_hints_launcher()
             }
         }
+        // A press off the card is the way out it always was: the person pressed what they meant
+        // to, not the search.
+        on dismiss: close_launcher()
     }
 }
 
@@ -204,12 +211,12 @@ fn toggled_kind(chosen: List<Text>, kind: Text) -> List<Text> {
     } else { [chosen, [kind]].flat_map(s -> s) }
 }
 
-/// Whether a group of `kind` is shown while `chosen` narrows the kinds `present`: a group no
-/// chosen kind names is shown, so a search that changed its kinds never shows nothing.
-fn kind_shown(chosen: List<Text>, present: List<Text>, kind: Text) -> Bool {
-    if chosen.is_empty() {
-        true
-    } else if not present.any(k -> chosen.contains(k)) { true } else { chosen.contains(kind) }
+/// Narrow the open search to the kind of the chip the person pressed, or widen it again: the
+/// search keeps the kinds, so its rows, this field's chips and what an agent reads are the same
+/// narrowing.
+action filter_search(kind: Text) {
+    let chosen = toggled_kind(device.search.chosen, kind)
+    session.filter_search(kinds: chosen)
 }
 
 /// A level as a person reads it, in percent.
@@ -258,9 +265,9 @@ action choose_launcher_row_as(packed: Text, current: Bool) {
     let way = packed.split("\t").at(0) ?? ""
     let choice = packed.split("\t").at(1) ?? ""
     let kind = choice.split(":").at(0) ?? ""
-    let argument = choice.split(":").at(1) ?? ""
     if way != "" and kind == "row" {
-        if let at = argument.to_int() {
+        let at = search_row_at(choice.slice(4, choice.len()))
+        if at >= 0 {
             session.choose_search_row(row: at, way: way)
             close_launcher()
             return
@@ -301,9 +308,10 @@ action choose_launcher_row(choice: Text, current: Bool) {
             close_launcher()
         }
     } else if kind == "row" {
-        if let at = argument.to_int() {
-            // The row is the search's own, by the place it stands in: run it the way the Rust
-            // palette does, then leave the launcher for what it opened.
+        // The row is the search's own, chosen by what it is: its place among the rows moves as
+        // sources answer, so the key it carries says which one the person reached.
+        let at = search_row_at(choice.slice(4, choice.len()))
+        if at >= 0 {
             session.choose_search_row(row: at)
             close_launcher()
         }
@@ -340,6 +348,17 @@ action choose_launcher_row(choice: Text, current: Bool) {
             session.focus(window(w))
             close_launcher()
         } else { session.search(query: choice) }
+    }
+}
+
+/// Where the search's row `key` stands now among the rows it shows, or `-1` while it shows it
+/// nowhere: rows re-rank as their sources answer, so a row is chosen by what it is, never by
+/// where it stood when the person chose it.
+fn search_row_at(key: Text) -> Int {
+    let found = device.search.groups.map(g -> g.rows).flat_map(rows -> rows).find(r -> r.key == key)
+    match found {
+        .none => -1,
+        .some(r) => r.index,
     }
 }
 

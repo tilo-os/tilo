@@ -159,8 +159,10 @@ tilo_test_env::scenario! {
                 ("strip", false, Some("to")),
                 ("workspace", false, Some("to")),
                 ("display", false, Some("to")),
+                ("device", false, Some("to")),
                 ("before", false, Some("to")),
                 ("group", false, Some("to")),
+                ("keep", true, Some("to")),
             ]
         );
         let wire = tilo_actions::surface::nest_arguments(

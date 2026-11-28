@@ -88,6 +88,8 @@ view notice_list() {
                     }
                 }
             }
+            // A press off the centre puts it away; its notices wait where they were.
+            on dismiss: device.close_surface(device.overlays, part: "centre")
         }
     }
 }

@@ -120,6 +120,13 @@ pub trait FloatingRow {
         false
     }
 
+    /// What tells this row apart from another when the rows change under the person: the armed
+    /// row keeps armed when the row with the same key shows again, wherever it now stands.
+    /// `None` keeps it by its place, as a list whose rows are never re-ranked does.
+    fn keeps(&self) -> Option<&str> {
+        None
+    }
+
     fn pickable(&self) -> bool;
 
     /// Whether a panel holding only this row rounds itself concentric with
@@ -486,13 +493,18 @@ impl<R: FloatingRow> FloatingList<R> {
     }
 
     /// Replace the rows. The same rows again leave the list as it is: scrolled
-    /// where the person scrolled it and its width measured. Otherwise keeps the
-    /// armed row when it still exists and clears the status line once rows
-    /// arrive.
+    /// where the person scrolled it and its width measured. Otherwise the armed
+    /// row stays armed while it is still there — by its key where its rows carry
+    /// one, so a row that moved keeps the person's selection — and the status
+    /// line clears once rows arrive.
     pub fn set_rows(&mut self, rows: Vec<R>) {
         if self.rows.len() == rows.len() && self.rows.iter().zip(&rows).all(|(a, b)| a.same(b)) {
             return;
         }
+        let armed = self
+            .highlight
+            .and_then(|at| self.rows.get(at))
+            .and_then(|row| row.keeps().map(str::to_owned));
         self.rows = rows;
         self.measured = None;
         self.heights.clear();
@@ -500,7 +512,14 @@ impl<R: FloatingRow> FloatingList<R> {
             self.status = None;
             self.arriving = None;
         }
-        self.keep_highlight();
+        match armed.and_then(|key| {
+            self.rows
+                .iter()
+                .position(|row| row.keeps() == Some(key.as_str()))
+        }) {
+            Some(at) => self.highlight = Some(at).filter(|&at| self.rows[at].pickable()),
+            None => self.keep_highlight(),
+        }
         self.resolve_heights();
         self.reveal();
     }

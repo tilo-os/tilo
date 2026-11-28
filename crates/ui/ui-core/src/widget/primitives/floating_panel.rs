@@ -384,6 +384,12 @@ impl FloatingPanel {
         self
     }
 
+    /// Whether it is up now.
+    #[must_use]
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
     /// Whether it is up: one that is not comes in when it is, and goes when it is no more, on the
     /// shared motion, where it stands.
     #[must_use]

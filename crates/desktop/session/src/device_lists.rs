@@ -730,6 +730,7 @@ impl DeviceLists {
             let index = i64::try_from(at).unwrap_or(i64::MAX);
             let result = SearchResult {
                 index,
+                key: row.key,
                 title: row.title,
                 subtitle: row.subtitle.unwrap_or_default(),
                 facts: row.facts,
@@ -743,6 +744,11 @@ impl DeviceLists {
                 }),
             }
         }
+        let (found_kinds, chosen_kinds) = if open {
+            self.handle.search_kinds()
+        } else {
+            (Vec::new(), Vec::new())
+        };
         Search {
             query,
             open,
@@ -753,6 +759,13 @@ impl DeviceLists {
             },
             searching: open && self.handle.search_searching(),
             expecting: open && self.handle.search_expecting(),
+            kinds: found_kinds,
+            chosen: chosen_kinds,
+            selected: if open {
+                self.handle.search_selected_key().unwrap_or_default()
+            } else {
+                String::new()
+            },
             groups,
         }
     }

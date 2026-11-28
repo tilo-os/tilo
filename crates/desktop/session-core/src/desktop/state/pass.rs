@@ -466,7 +466,24 @@ impl DesktopPass {
                 }
             }
             (Some(SearchRequest::Close), true) => self.close_search(),
-            (Some(SearchRequest::Close | SearchRequest::Again) | None, _) => {}
+            // The open search narrowed to some kinds, or its choice moved: the host's own rows,
+            // as the chips and the arrow keys do them.
+            (Some(SearchRequest::Filter(kinds)), true) => {
+                let _changed = search.borrow_mut().filter_kinds(&kinds);
+            }
+            (Some(SearchRequest::Move { by }), true) => {
+                let _moved = search.borrow_mut().move_selection(by);
+            }
+            (
+                Some(
+                    SearchRequest::Close
+                    | SearchRequest::Again
+                    | SearchRequest::Filter(_)
+                    | SearchRequest::Move { .. },
+                )
+                | None,
+                _,
+            ) => {}
         }
         self.take_up_typed_ahead();
         let choices = std::mem::take(&mut self.handle.shared.borrow_mut().search_asks);
@@ -716,6 +733,10 @@ impl DesktopPass {
                 .results()
                 .iter()
                 .map(|hit| SearchRow {
+                    // A row's place among the rows moves as sources answer, so what the shell
+                    // keys it by is its source's own id: the person's selection stays on the
+                    // row it was made on.
+                    key: format!("{}:{}", hit.provider, hit.id),
                     title: hit.title.clone(),
                     // The reason the host could not carry the row out stands on it, rather than
                     // the row reading as if nothing happened.

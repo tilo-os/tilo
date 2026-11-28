@@ -514,6 +514,23 @@ impl Widget for DeclaredPanel {
         self.panel.draw_child(scene, transform, text, theme, &env);
     }
 
+    /// A panel that is up and dismissed by a press off it holds the pointer while it shows:
+    /// every press reaches it, and one off its card is its dismissal. A panel with no dismiss
+    /// stays a card beside what it covers, and the press reaches what is under it.
+    fn modal_capture(&self) -> Option<vello::kurbo::Rect> {
+        (self.panel.is_shown() && !self.dismiss.is_none()).then(|| self.panel.get_rect())
+    }
+
+    /// The panel is the modal that is up: closing it is its own dismissal, so a host closing
+    /// what a window presents takes it away as a press off it does.
+    fn dismiss_presented_modal(&mut self) -> bool {
+        if self.panel.is_shown() && !self.dismiss.is_none() {
+            self.dismiss.fire(None);
+            return true;
+        }
+        self.panel.dismiss_presented_modal()
+    }
+
     fn handle_event(
         &mut self,
         event: &winit::event::WindowEvent,

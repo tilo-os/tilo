@@ -46,8 +46,8 @@ mod source_timing_tests;
 mod windowed_host_tests;
 
 use rows::{
-    all_results_entry, always_shown, entries_for, kind_facets, narrowed, nothing_matched,
-    pressed_hit, stands_tall,
+    KIND_FACET, all_results_entry, always_shown, entries_for, kind_facets, narrowed,
+    nothing_matched, pressed_hit, stands_tall,
 };
 
 /// The row `id` names when it is a group's "more" row: an id this palette
@@ -1576,6 +1576,88 @@ impl DesktopSearch {
     /// the host's action API. Returns whether there was such a row.
     pub fn choose(&mut self, index: usize, argument: Option<String>) -> bool {
         self.choose_with(index, argument, self.palette.held_modifier())
+    }
+
+    /// The kinds this search found, each as its chip names it: what a person narrows the rows by.
+    #[must_use]
+    pub fn found_kinds(&self) -> Vec<String> {
+        self.palette
+            .facets()
+            .iter()
+            .filter(|facet| facet.key == KIND_FACET)
+            .flat_map(|facet| facet.values.iter().map(|value| value.label.clone()))
+            .collect()
+    }
+
+    /// The kinds picked, as their chips name them.
+    #[must_use]
+    pub fn chosen_kinds(&self) -> Vec<String> {
+        let facets = self.palette.facets().to_vec();
+        self.palette
+            .picked_filters()
+            .iter()
+            .filter(|filter| filter.key == KIND_FACET)
+            .map(|filter| {
+                facets
+                    .iter()
+                    .flat_map(|facet| facet.values.iter())
+                    .find(|value| value.value == filter.value)
+                    .map_or_else(|| filter.value.clone(), |value| value.label.clone())
+            })
+            .collect()
+    }
+
+    /// Narrow the rows to `kinds`, each a kind's id or the name its chip shows, as pressing the
+    /// chips until only those stand does. Answers whether the chips changed.
+    pub fn filter_kinds(&mut self, kinds: &[String]) -> bool {
+        let facets = self.palette.facets().to_vec();
+        let mut filters = Vec::new();
+        for name in kinds {
+            let found = facets
+                .iter()
+                .filter(|facet| facet.key == KIND_FACET)
+                .flat_map(|facet| facet.values.iter())
+                .find(|value| {
+                    value.value.eq_ignore_ascii_case(name.trim())
+                        || value.label.eq_ignore_ascii_case(name.trim())
+                });
+            if let Some(value) = found {
+                filters.push(ui::search::FacetFilter::new(
+                    KIND_FACET,
+                    value.value.clone(),
+                ));
+            }
+        }
+        self.palette.set_picked_filters(filters)
+    }
+
+    /// Move the chosen row `by` rows among the ones the search shows, as the arrow keys do: what
+    /// a script or an agent does to the search the person is looking at. Answers whether there
+    /// was a row to move to.
+    pub fn move_selection(&mut self, by: i64) -> bool {
+        let count = self.palette.visible_entries().len();
+        if count == 0 {
+            return false;
+        }
+        let at = i64::try_from(self.palette.cursor()).unwrap_or(0);
+        let last = i64::try_from(count.saturating_sub(1)).unwrap_or(0);
+        let to = at.saturating_add(by).clamp(0, last);
+        self.palette.set_cursor(usize::try_from(to).unwrap_or(0));
+        true
+    }
+
+    /// The key of the row someone moved the search's choice to: its source and the row's id
+    /// there. `None` while the choice is the one the search made itself, the best row.
+    #[must_use]
+    pub fn selected_key(&self) -> Option<String> {
+        let id = self.palette.selected_id()?;
+        if Some(id) == self.auto_selected.as_deref() {
+            return None;
+        }
+        match self.chosen_row(id)? {
+            ChosenRow::Hit(provider, id) => Some(format!("{provider}:{id}")),
+            ChosenRow::ShowAll(_) => None,
+        }
     }
 
     /// Choose the shown row `index` as a caller that knows the modifier `held` the person held:

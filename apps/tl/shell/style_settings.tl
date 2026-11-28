@@ -84,6 +84,8 @@ view style_panel() {
                     style_settings_body()
                 }
             }
+            // A press off the panel closes it, as it closes every surface of the shell's.
+            on dismiss: close_style_settings(s)
         }
     }
 }

@@ -188,6 +188,12 @@ impl FloatingRow for Suggestion {
         self == other
     }
 
+    /// Its value names the row: a list that fills in from several sources re-ranks its rows as
+    /// answers land, and the row the person armed stays armed where it now stands.
+    fn keeps(&self) -> Option<&str> {
+        self.is_pickable().then_some(self.value.as_str())
+    }
+
     fn paint(
         &self,
         ctx: &mut PaintCtx<'_>,
@@ -642,6 +648,12 @@ pub struct Autocomplete {
     kinds: Vec<String>,
     /// The kinds whose chips are chosen.
     chosen: Vec<String>,
+    /// The row a host moved the selection to, by its value: armed when it changes, so a person's
+    /// own arrows stay theirs while the host moves nothing.
+    selected: Option<String>,
+    /// The host's selection a frame owed the field but did not show yet: the row it names had not
+    /// arrived, or stood where it could not be armed. Armed by the first frame that can.
+    pending_selected: Option<String>,
     /// The chip rectangles, as last drawn.
     chip_rects: Vec<Rect>,
     rect: Rect,
@@ -683,6 +695,8 @@ impl Autocomplete {
             filter: true,
             kinds: Vec::new(),
             chosen: Vec::new(),
+            selected: None,
+            pending_selected: None,
             chip_rects: Vec::new(),
             rect: Rect::ZERO,
             last_pointer: Point::ZERO,
@@ -964,6 +978,7 @@ impl Autocomplete {
         if let Some(f) = &self.suggester {
             let suggestions = f(self.input.value());
             self.list.set_rows(suggestions);
+            self.arm_selected();
             return;
         }
         let query = self.input.value().trim().to_lowercase();
@@ -996,6 +1011,35 @@ impl Autocomplete {
             rows
         };
         self.list.set_rows(rows);
+        self.arm_selected();
+    }
+
+    /// Arm the row whose value is `selected`, where it stands now: what a host that moved the
+    /// selection itself (an agent, a script) shows in the field. The same value again moves
+    /// nothing, so the person's own arrows stay theirs until the host moves the selection again.
+    pub fn set_selected(&mut self, selected: Option<String>) {
+        if selected == self.selected {
+            return;
+        }
+        self.selected = selected;
+        self.pending_selected.clone_from(&self.selected);
+        self.arm_selected();
+    }
+
+    /// Arm the host's selection, once the row it names stands where it can be armed.
+    fn arm_selected(&mut self) {
+        let Some(value) = self.pending_selected.clone() else {
+            return;
+        };
+        if let Some(at) = self
+            .list
+            .rows()
+            .iter()
+            .position(|row| row.is_pickable() && row.value == value)
+        {
+            self.list.set_highlight(Some(at));
+            self.pending_selected = None;
+        }
     }
 
     fn accept(&mut self, value: String) {
@@ -2327,5 +2371,86 @@ fn a_step_on_an_adjustable_row_reports_the_step_and_the_row() {
                 Some(Value::Text("-1\tlevel:volume".into()))
             ),
         ]
+    );
+}
+
+/// A search answers in parts, and each answer re-ranks the rows of the same query: the row the
+/// person armed stays armed when it shows again higher or lower, so Enter does not open whatever
+/// slid under the cursor.
+#[test]
+fn the_armed_row_stays_armed_when_the_rows_re_rank() {
+    let mut ac = Autocomplete::new().with_id("search");
+    ac.set_suggestions(vec![
+        Suggestion::new("app:one"),
+        Suggestion::new("app:two"),
+        Suggestion::new("app:three"),
+    ]);
+    ac.set_highlight(Some(1));
+    // A source answering late puts another row above the armed one.
+    ac.set_suggestions(vec![
+        Suggestion::new("app:new"),
+        Suggestion::new("app:one"),
+        Suggestion::new("app:two"),
+        Suggestion::new("app:three"),
+    ]);
+    assert_eq!(
+        ac.highlighted().map(|row| row.value.as_str()),
+        Some("app:two"),
+        "the armed row moved down with the row it names"
+    );
+    // A plain offered list keeps its row by the same value: a view whose rows are rebuilt in
+    // another order leaves the armed one armed.
+    let mut plain = SuggestionList::new();
+    plain.set_rows(vec![Suggestion::new("a"), Suggestion::new("b")]);
+    plain.set_highlight(Some(1));
+    plain.set_rows(vec![
+        Suggestion::new("c"),
+        Suggestion::new("a"),
+        Suggestion::new("b"),
+    ]);
+    assert_eq!(plain.highlighted().map(|row| row.value.as_str()), Some("b"));
+}
+
+/// A host that moved the search's selection (an agent, a script) arms that row in the field, and
+/// the same selection again moves nothing: the person's own arrows stay theirs.
+#[test]
+fn a_host_selection_arms_its_row_once() {
+    let mut ac = Autocomplete::new().with_id("search");
+    ac.set_suggestions(vec![
+        Suggestion::new("app:one"),
+        Suggestion::new("app:two"),
+        Suggestion::new("app:three"),
+    ]);
+    assert_eq!(ac.highlighted().map(|row| row.value.as_str()), None);
+    ac.set_selected(Some("app:three".into()));
+    assert_eq!(
+        ac.highlighted().map(|row| row.value.as_str()),
+        Some("app:three")
+    );
+    // The person moves; the host's selection is unchanged, so it does not pull the row back.
+    ac.set_highlight(Some(0));
+    ac.set_selected(Some("app:three".into()));
+    assert_eq!(
+        ac.highlighted().map(|row| row.value.as_str()),
+        Some("app:one")
+    );
+    // The host moves the selection elsewhere: the field arms its new row.
+    ac.set_selected(Some("app:two".into()));
+    assert_eq!(
+        ac.highlighted().map(|row| row.value.as_str()),
+        Some("app:two")
+    );
+    // A row that had not arrived when the host named it is armed by the frame that brings it.
+    let mut late = Autocomplete::new().with_id("late");
+    late.set_suggestions(vec![Suggestion::new("app:one")]);
+    late.set_selected(Some("app:four".into()));
+    assert_eq!(late.highlighted().map(|row| row.value.as_str()), None);
+    late.set_suggestions(vec![
+        Suggestion::new("app:one"),
+        Suggestion::new("app:four"),
+    ]);
+    assert_eq!(
+        late.highlighted().map(|row| row.value.as_str()),
+        Some("app:four")
     );
 }

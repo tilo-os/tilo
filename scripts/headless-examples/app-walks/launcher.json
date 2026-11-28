@@ -84,6 +84,47 @@
         ]
       },
       "budget_ms": 30000
+    },
+    {
+      "id": "press-away",
+      "said": "Press off the card: the search puts itself away",
+      "ops": [
+        {
+          "do": [
+            "so.tilo.session",
+            "desktop:shell",
+            "search",
+            {
+              "query": "Settings"
+            }
+          ]
+        },
+        {
+          "must": [
+            {
+              "prefix": "Up + Down: Choose"
+            }
+          ]
+        },
+        {
+          "click_at": [
+            4,
+            780
+          ]
+        },
+        {
+          "must_not": [
+            {
+              "prefix": "Up + Down: Choose"
+            }
+          ]
+        },
+        {
+          "window_of": "settings"
+        }
+      ],
+      "dark": true,
+      "budget_ms": 10000
     }
   ]
 }

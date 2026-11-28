@@ -249,6 +249,29 @@ pub enum LayoutEffect {
         label: Option<String>,
     },
 
+    /// Narrow the search
+    /// Show only the kinds of result this search found: each a kind's id (`file`) or the name its
+    /// chip shows (`Files`). Empty shows every kind, as pressing the chips until none is picked
+    /// does.
+    #[effect(kind = "outside")]
+    #[effect(own_device)]
+    FilterSearch {
+        /// The kinds to show; none shows every kind.
+        #[param("The kinds to show (Files, Apps…); none shows every kind")]
+        kinds: Vec<String>,
+    },
+
+    /// Move the search's selection
+    /// Move the chosen row of the open search, as the arrow keys do, so a person sees the row an
+    /// agent or a script reached and Enter takes it.
+    #[effect(kind = "outside")]
+    #[effect(own_device)]
+    MoveSearchSelection {
+        /// The rows to move by; negative moves up.
+        #[param("Rows to move by; negative moves up")]
+        by: i64,
+    },
+
     /// Choose a search row
     #[effect(on = SearchRow, kind = "outside")]
     #[effect(own_device)]
@@ -1415,6 +1438,8 @@ fn admit_layout(verb: &LayoutEffect, tree: &Layout) -> Result<Admitted, String> 
         | LayoutEffect::FocusDisplay { .. }
         | LayoutEffect::MoveToDisplay { .. }
         | LayoutEffect::ChooseSearchRow { .. }
+        | LayoutEffect::FilterSearch { .. }
+        | LayoutEffect::MoveSearchSelection { .. }
         | LayoutEffect::Launchpad { .. }
         | LayoutEffect::WaitWindow { .. }
         | LayoutEffect::ForceQuitApp { .. } => Err("The shell carries this out itself".into()),

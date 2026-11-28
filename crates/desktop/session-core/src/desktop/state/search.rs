@@ -13,6 +13,8 @@
 //! does: a sum or a unit conversion is copied, an address or a web search opens in a new browser
 //! tab.
 
+use std::rc::Rc;
+
 use tilo_desktop_model::{GroupId, Layout, StripId, TabId, TileContent};
 use tilo_desktop_search::Target;
 use tilo_desktop_search::providers::{CommandSpec, WindowEntry};
@@ -389,6 +391,39 @@ impl DesktopHandle {
             .search_asks
             .push((index, argument, way, press));
     }
+
+    /// Narrow the open search's rows to `kinds`, each a kind's id or the name its chip shows, on
+    /// the next update pass: as pressing the chips until only those stand does. Empty is every
+    /// kind.
+    pub fn filter_search(&self, kinds: Vec<String>) {
+        let mut shared = self.shared.borrow_mut();
+        shared.search_request = Some(SearchRequest::Filter(kinds));
+        self.wake();
+    }
+
+    /// Move the open search's choice `by` rows among the ones it shows, on the next update pass:
+    /// as the arrow keys do.
+    pub fn move_search_selection(&self, by: i64) {
+        let mut shared = self.shared.borrow_mut();
+        shared.search_request = Some(SearchRequest::Move { by });
+        self.wake();
+    }
+
+    /// The kinds the open search found and the ones picked, each as its chip names it: what the
+    /// shell offers to narrow by, and what is chosen.
+    pub fn search_kinds(&self) -> (Vec<String>, Vec<String>) {
+        let search = Rc::clone(&self.shared.borrow().search);
+        let search = search.borrow();
+        (search.found_kinds(), search.chosen_kinds())
+    }
+
+    /// The key of the row someone moved the open search's choice to, or `None` while the choice
+    /// is the one the search made itself.
+    pub fn search_selected_key(&self) -> Option<String> {
+        let search = Rc::clone(&self.shared.borrow().search);
+        let search = search.borrow();
+        search.selected_key()
+    }
 }
 
 /// The search chords: Super+K and Super+Space as in the native shell, and Ctrl+K where Ctrl is the
@@ -437,6 +472,12 @@ pub enum SearchRequest {
     /// Close search wherever it stands: a host dismissing the one that holds the keyboard, which
     /// asks nothing of what is under it and does nothing when none is open.
     Close,
+    /// Narrow the open search's rows to these kinds, each a kind's id or its chip's name.
+    Filter(Vec<String>),
+    /// Move the open search's choice by this many rows among the ones it shows.
+    Move {
+        by: i64,
+    },
     /// Open the open search again where it stands, with the person's query: the host changed.
     Again,
 }
@@ -572,6 +613,10 @@ pub trait SearchHost {
 /// One row the open search shows, as the desktop publishes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchRow {
+    /// What tells the row apart while the search fills in: its source and the row's id there.
+    /// Rows arrive from several sources at once and rank again as answers land, so a row keeps
+    /// this key while its place among the rows moves.
+    pub key: String,
     pub title: String,
     pub subtitle: Option<String>,
     /// The group it stands in ("Apps", "Settings").

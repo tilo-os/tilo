@@ -1592,6 +1592,72 @@ tilo_test_env::scenario! {
             "a caller that names the modifier opens the row beside"
         );
     }
+
+    phase the_kinds_a_search_found_narrow_it_and_a_script_can_pick_them;
+    {
+        let mut search = DesktopSearch::new();
+        search.open(data());
+        settled(&mut search);
+        search.set_query("sheets");
+        settled(&mut search);
+        let found = search.found_kinds();
+        assert!(!found.is_empty(), "the search found kinds: {found:?}");
+        let first = found[0].clone();
+        assert!(
+            search.filter_kinds(std::slice::from_ref(&first)),
+            "the chip changes"
+        );
+        settled(&mut search);
+        assert_eq!(search.chosen_kinds().first(), Some(&first));
+        assert!(
+            search
+                .rows
+                .iter()
+                .all(|row| row.kind.display_label() == first),
+            "only the kind picked is shown"
+        );
+        // Every chip cleared shows every kind the search found again.
+        assert!(search.filter_kinds(&[]), "clearing the chip changes");
+        settled(&mut search);
+        assert!(search.chosen_kinds().is_empty());
+        assert!(
+            search
+                .rows
+                .iter()
+                .any(|row| row.kind.display_label() != first),
+            "the rows of other kinds are back"
+        );
+        // A kind the search never found narrows nothing: a query typed since keeps its rows.
+        assert!(!search.filter_kinds(&["No such kind".to_owned()]));
+        settled(&mut search);
+        assert!(!search.rows.is_empty(), "the rows stand as they were");
+    }
+
+    phase a_selection_a_script_moved_names_the_row_it_reached;
+    {
+        let mut search = DesktopSearch::new();
+        search.open(data());
+        settled(&mut search);
+        search.set_query("sheets");
+        settled(&mut search);
+        // The search's own choice is its best row, which no one moved.
+        assert_eq!(search.selected_key(), None);
+        assert!(search.move_selection(1), "there are rows to move through");
+        settled(&mut search);
+        let key = search.selected_key().expect("the row the caller moved to");
+        let id = search
+            .palette
+            .selected_id()
+            .expect("a row stands chosen")
+            .to_owned();
+        let at: usize = id
+            .strip_prefix("hit:")
+            .expect("the chosen row is a hit")
+            .parse()
+            .expect("the hit's place");
+        let row = &search.rows[at];
+        assert_eq!(key, format!("{}:{}", row.provider, row.id));
+    }
 }
 
 /// An app whose rows for a query come after it is asked, as a framework

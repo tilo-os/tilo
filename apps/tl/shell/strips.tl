@@ -1479,6 +1479,7 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
         for s in layout.strips.filter(s -> s.workspace == w.workspace_key and s.key != w.group_key) {
             ui.MenuItem("Move into {menu_strip_name(s.key)} as a tab") {
                 on choose: session.move_tab(
+                    keep: false,
                     tab: w.key,
                     group: s.key,
                     strip: .none,
@@ -1490,6 +1491,7 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
         for o in layout.workspaces.filter(o -> o.key != w.workspace_key) {
             ui.MenuItem("Move to {o.name}") {
                 on choose: session.move_tab(
+                    keep: false,
                     tab: w.key,
                     workspace: o.key,
                     strip: .none,
@@ -1501,6 +1503,7 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
             if d.id != w.display_id {
                 ui.MenuItem("Display {d.number}") {
                     on choose: session.move_tab(
+                        keep: false,
                         tab: w.key,
                         display: "{d.id}",
                         strip: .none,
@@ -1608,6 +1611,7 @@ action move_before(
     before: Text (label: "The window it goes before"),
 ) (icon: .arrow_left, label: "Move the window left") {
     session.move_tab(
+        keep: false,
         tab: w.key,
         strip: w.strip_key,
         before: before,
@@ -1627,6 +1631,7 @@ action move_right(w: device.Window (label: "The window")) (
         let beyond = strip_groups(w.strip_key).filter(v -> v.place > n.place).first()
         if let b = beyond {
             session.move_tab(
+                keep: false,
                 tab: w.key,
                 strip: w.strip_key,
                 before: b.group_key,
@@ -1635,6 +1640,7 @@ action move_right(w: device.Window (label: "The window")) (
             )
         } else {
             session.move_tab(
+                keep: false,
                 tab: w.key,
                 strip: w.strip_key,
                 before: .none,

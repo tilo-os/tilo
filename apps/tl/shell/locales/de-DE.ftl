@@ -664,6 +664,7 @@ d-lwt7iwsj = Dock-Kachel
     .w-new = { $title }, { $badge } neu
 
 d-dpqvjh2f = Launcher
+    .w-row = Zeile
     .w-search-apps-windows-actions-and-files = Suche Apps, Fenster, Aktionen und Dateien
     .w-windows = Fenster
     .w-recent-windows = Letzte Fenster
@@ -1670,6 +1671,11 @@ d-fzhgfiq2 = Als Tab öffnen
     .doc = Öffnet den Text der Person als Tab der vordersten Leiste und verlässt den Launcher, wie die Wahl einer Zeile es tut.
 
 d-fzhgfiq2-text = Text
+
+d-ym3jflb6 = Suche eingrenzen
+    .doc = Grenzt die offene Suche auf die Art des gedrückten Chips ein oder hebt die Eingrenzung wieder auf: die Suche behält die Arten, sodass ihre Zeilen, die Chips dieses Feldes und was ein Agent liest dieselbe Eingrenzung sind.
+
+d-ym3jflb6-kind = Art
 
 d-rfepr4yx = Leistenteil
     .w-strip-name = Name der Leiste

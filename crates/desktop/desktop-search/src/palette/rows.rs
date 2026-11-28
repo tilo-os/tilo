@@ -12,7 +12,7 @@ use super::{ALL_APPS_ID, ALL_RESULTS_ID, MORE_PREFIX, Recents, Sources, Switches
 use crate::model::{Hit, Source, Target};
 
 /// The facet the kinds are picked by: one chip per kind this search found.
-const KIND_FACET: &str = "kind";
+pub(super) const KIND_FACET: &str = "kind";
 
 /// The chips over the rows: one per kind this search found, so a person
 /// narrows what came back by what it is instead of reading every group.
@@ -35,7 +35,9 @@ pub(super) fn narrowed(
         .filter(|filter| filter.key == KIND_FACET)
         .map(|filter| filter.value.as_str())
         .collect();
-    if kinds.is_empty() {
+    // Nothing picked is every kind, and a picked kind the search no longer found narrows
+    // nothing: a query typed on since the chip was pressed never shows nothing because of it.
+    if kinds.is_empty() || !groups.iter().any(|group| kinds.contains(&group.kind.id())) {
         return groups;
     }
     groups

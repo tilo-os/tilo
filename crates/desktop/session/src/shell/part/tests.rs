@@ -1510,6 +1510,51 @@ fn a_workspace_named_in_the_workspaces_surface_is_made_with_its_name() {
     );
 }
 
+/// A press off the card, on the wall the views do not draw: the surface goes, as Escape takes
+/// it, and the session is told which one. A press on the card's own field is the field's.
+#[test]
+fn a_press_off_the_launcher_puts_it_away() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link) =
+        part_with(super::tests_support::Staged::from(reading()).showing("launcher"));
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+    // The display's foot-leading corner, off the card: the panel holds the pointer while it
+    // shows, so the press reaches it wherever it lands.
+    part.pointer_motion(4.0, 780.0);
+    part.prepare_frame();
+    part.pointer_button(0x110, true);
+    part.prepare_frame();
+    part.pointer_button(0x110, false);
+    part.prepare_frame();
+    let asked = link.asked.borrow_mut().pop_front().map(|(ask, _)| ask);
+    let ask = asked.unwrap_or_else(|| panic!("the press asks; refusals {:?}", part.refusals()));
+    assert_eq!(
+        ask.action, "show-surface",
+        "the press off the card closes the surface"
+    );
+    assert!(
+        ask.arguments
+            .get("surface")
+            .is_some_and(|surface| surface.as_str() == Some("none")),
+        "the surface it leaves is none: {:?}",
+        ask.arguments
+    );
+
+    // A press on the card's field is the field's: it asks nothing of the surface.
+    link.asked.borrow_mut().clear();
+    click(&mut part, LAUNCHER_SEARCH);
+    assert!(
+        link.asked
+            .borrow()
+            .iter()
+            .all(|(ask, _)| ask.action != "close-surface"),
+        "the field's own press closes nothing"
+    );
+}
+
 #[test]
 fn every_letter_typed_into_the_launcher_reaches_its_search() {
     // Once something is typed, the launcher's footer and body change; the panel keeps its
