@@ -118,6 +118,10 @@ type Transfer (title: label) {
     current: Text = ""
     /// Why it stopped short; empty while it runs or once it finished.
     failed: Text = ""
+    /// Whether the device says it has run long enough for the window to show a row for it: a
+    /// copy that finishes in a moment is done before a row could say anything, so it never
+    /// flashes one.
+    shown: Bool = false
     /// What it was asked to do, so a retry asks again.
     paths: List<Text>
     folder: Text = ""
@@ -194,6 +198,9 @@ type TransferState {
     done: Int
     total: Int
     current: Text
+    /// Whether it has run long enough to show a row: a copy that finishes in a moment never
+    /// makes the window flash one.
+    visible: Bool = false
     /// Each entry it has put in place so far; none while its device says none, as an older
     /// device does.
     placed: Option<List<Placed>> = .none
@@ -770,6 +777,9 @@ action transfer_moved(t: Transfer, j: host.Job) {
             t.done = state.done
             t.total = state.total
             t.current = state.current
+            if state.visible {
+                t.shown = true
+            }
             if let placed = state.placed {
                 t.placed = placed
             }
@@ -2029,7 +2039,11 @@ view files(f: Files) {
                         }
                     }
                     for t in s.transfers {
-                        transfer_row(f, t)
+                        // A row stands once the work has run long enough to be worth one, or
+                        // says why it stopped: a copy that finishes in a moment flashes nothing.
+                        if t.shown or t.failed != "" {
+                            transfer_row(f, t)
+                        }
                     }
                     if let c = s.clash {
                         clash_row(f, c)

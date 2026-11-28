@@ -147,8 +147,10 @@ impl Clash {
 }
 
 /// One transfer in flight, and how far it has got.
-#[derive(Default)]
 struct Job {
+    /// When it started: a transfer the person would barely see is not worth a row that flashes
+    /// and leaves, so the window shows one only once it has run [`SHOW_AFTER`].
+    started: std::time::Instant,
     finished: AtomicBool,
     /// Asked to stop, and whether it stopped before it put every entry in place.
     stopped: AtomicBool,
@@ -175,6 +177,10 @@ fn jobs() -> &'static Mutex<BTreeMap<String, Arc<Job>>> {
 /// How often a transfer tells how far it got while it writes.
 const TELL_EVERY: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// How long a transfer runs before the window shows a row for it: a copy that finishes quicker
+/// than this is done before a row could say anything, so it never flashes one.
+const SHOW_AFTER: std::time::Duration = std::time::Duration::from_millis(600);
+
 /// Starts the transfer `id` on a thread of its own, telling `moved` how far it got as it writes
 /// and how it ended.
 fn transfer(id: &str, ask: Ask, moved: JobSink) -> Result<(), String> {
@@ -187,8 +193,17 @@ fn transfer(id: &str, ask: Ask, moved: JobSink) -> Result<(), String> {
     }
     let id = id.to_owned();
     let job = Arc::new(Job {
+        started: std::time::Instant::now(),
+        finished: AtomicBool::new(false),
+        stopped: AtomicBool::new(false),
+        cancelled: AtomicBool::new(false),
+        done: AtomicU64::new(0),
+        total: AtomicU64::new(0),
+        items: AtomicUsize::new(0),
         count: ask.paths.len(),
-        ..Job::default()
+        current: Mutex::new(String::new()),
+        placed: Mutex::new(Vec::new()),
+        error: Mutex::new(None),
     });
     jobs()
         .lock()
@@ -204,8 +219,13 @@ fn transfer(id: &str, ask: Ask, moved: JobSink) -> Result<(), String> {
                 Ordering::Relaxed,
             );
             let told = std::cell::Cell::new(std::time::Instant::now());
+            // Whether a report has already said the transfer has run long enough to show: the
+            // first one that crosses [`SHOW_AFTER`] goes at once, not up to a cadence later.
+            let showing = std::cell::Cell::new(false);
             let tell = || {
-                if told.get().elapsed() >= TELL_EVERY {
+                let visible = job.started.elapsed() >= SHOW_AFTER;
+                if told.get().elapsed() >= TELL_EVERY || (visible && !showing.get()) {
+                    showing.set(visible);
                     told.set(std::time::Instant::now());
                     moved.moved(State::Running, said(&job).1);
                 }
@@ -354,7 +374,7 @@ fn size_of(path: &Path) -> u64 {
 }
 
 /// How far a transfer has got: its state, and as its fields the bytes and entries done of how
-/// many, the entry it is on, and what failed.
+/// many, the entry it is on, whether the window should show its row yet, and what failed.
 fn said(job: &Job) -> (State, serde_json::Value) {
     let error = job.error.lock().ok().and_then(|error| error.clone());
     let finished = job.finished.load(Ordering::Relaxed);
@@ -391,6 +411,7 @@ fn said(job: &Job) -> (State, serde_json::Value) {
             "count": job.count,
             "current": current,
             "placed": placed,
+            "visible": job.started.elapsed() >= SHOW_AFTER,
             "why": error,
         }),
     )
@@ -480,6 +501,37 @@ mod tests {
         });
         transfer(&job, ask, moved).expect("it starts");
         Started { job, ended }
+    }
+
+    #[test]
+    fn a_transfer_shows_a_row_only_once_it_has_run_long_enough_to_be_worth_one() {
+        let job = |started| Job {
+            started,
+            finished: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
+            done: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+            items: AtomicUsize::new(0),
+            count: 1,
+            current: Mutex::new(String::new()),
+            placed: Mutex::new(Vec::new()),
+            error: Mutex::new(None),
+        };
+        let just_started = job(std::time::Instant::now());
+        assert_eq!(
+            said(&just_started).1["visible"],
+            false,
+            "a copy the person would barely see says nothing yet"
+        );
+        let long_ago = std::time::Instant::now()
+            .checked_sub(SHOW_AFTER + std::time::Duration::from_millis(50))
+            .expect("the clock holds");
+        assert_eq!(
+            said(&job(long_ago)).1["visible"],
+            true,
+            "one still running after the delay shows its row"
+        );
     }
 
     #[test]

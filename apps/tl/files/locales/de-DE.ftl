@@ -750,7 +750,12 @@ d-o5vail2q = Aktuell
 d-gdzzzq6x = Fehlgeschlagen
     .doc = Warum sie vorzeitig aufhörte; leer, solange sie läuft oder sobald sie fertig ist.
 
+d-ipad4um3 = Angezeigt
+    .doc = Ob das Gerät sagt, dass sie lange genug läuft, dass das Fenster eine Zeile für sie zeigt: eine Kopie, die im Nu fertig ist, ist erledigt, bevor eine Zeile etwas sagen könnte, und zeigt nie eine.
+
 d-spg47sjt-filter-done = Erledigt
+
+d-spg47sjt-filter-shown = Angezeigt
 
 d-spg47sjt-filter-total = Gesamt
 
@@ -782,9 +787,14 @@ d-xqn7tfzw = Gesamt
 
 d-mfmf4wlj = Aktuell
 
+d-uahku3vy = Angezeigt
+    .doc = Ob sie lange genug läuft, dass eine Zeile steht: eine Kopie, die im Nu fertig ist, lässt das Fenster nie eine zeigen.
+
 d-gwl4xhmy-filter-done = Erledigt
 
 d-gwl4xhmy-filter-total = Gesamt
+
+d-gwl4xhmy-filter-visible = Angezeigt
 
 d-3jhnrnyu = Übertragungen
     .doc = Die Kopien und Verschiebungen, die von diesem Fenster aus laufen, und die, die vorzeitig aufhörten.

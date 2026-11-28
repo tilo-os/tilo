@@ -612,13 +612,20 @@ impl Files {
             .expect("the nearby-send reading is set");
     }
 
-    /// The device's record of the first transfer moves to `state` with `detail`: what the start
-    /// named for it runs, as the device runs it.
+    /// The device's record of the transfer it started first moves to `state` with `detail`:
+    /// what the start named for it runs, as the device runs it.
     fn transfer_moves(&self, state: &str, detail: serde_json::Value) {
+        self.transfer_n_moves(0, state, detail);
+    }
+
+    /// The device's record of its `n`th transfer (counting from 0) moves to `state` with
+    /// `detail`, as the device runs the handlers its start named.
+    fn transfer_n_moves(&self, n: usize, state: &str, detail: serde_json::Value) {
+        let id = format!("devices/ab/jobs/transfer-{}", n + 1);
         let record = serde_json::json!({
-            "id": "devices/ab/jobs/transfer-1", "op": "transfer", "state": state, "detail": detail,
+            "id": id, "op": "transfer", "state": state, "detail": detail,
         });
-        let handlers = self.transfers.handlers.borrow()[0].clone();
+        let handlers = self.transfers.handlers.borrow()[n].clone();
         let handler = if state == "running" {
             handlers.progress
         } else {
@@ -626,7 +633,7 @@ impl Files {
         }
         .expect("the transfer names what runs as it moves and ends");
         let runtime = self.host.runtime();
-        runtime.set_job("devices/ab/jobs/transfer-1", &record);
+        runtime.set_job(&id, &record);
         let call = runtime
             .job_call(&handler, &record)
             .expect("the handler names an action");
@@ -1377,10 +1384,12 @@ fn a_move_says_how_far_it_got_and_stops_when_asked() {
     assert_eq!(asked[0]["folder"], "~/Archive");
     assert!(has(&mut app.window(), "Moving “report.pdf” to “Archive”"));
 
-    // While it runs, it says how far it has got, and a press stops it.
+    // While it runs, it says how far it has got, and a press stops it. The device says it has
+    // run long enough for the window to show a row, so one stands.
     app.transfer_moves(
         "running",
-        serde_json::json!({"done": 1_048_576, "total": 4_194_304, "current": "report.pdf"}),
+        serde_json::json!({"done": 1_048_576, "total": 4_194_304, "current": "report.pdf",
+            "visible": true}),
     );
     let mut window = app.window();
     assert!(
@@ -1421,6 +1430,85 @@ fn a_move_says_how_far_it_got_and_stops_when_asked() {
     let mut window = app.window();
     assert!(nodes_of(&mut window, "ui.ProgressBar").is_empty());
     assert!(!has(&mut window, "report.pdf"), "the folder shows it gone");
+}
+
+#[test]
+fn a_quick_copy_never_flashes_a_transfer_row_but_a_failed_one_says_why() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    write(&home, "Inbox/quick.txt", "quick");
+    write(&home, "Inbox/second.txt", "second");
+    std::fs::create_dir_all(home.join("Archive")).expect("a folder");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Inbox")]);
+    app.call(
+        "choose",
+        vec![
+            app.root_value(),
+            Value::List(vec![Files::text("~/Inbox/quick.txt")]),
+        ],
+    );
+    app.call(
+        "copy_into",
+        vec![app.root_value(), Files::text("~/Archive")],
+    );
+
+    // The device says the copy has not run long enough to be worth a row: none stands.
+    app.transfer_moves(
+        "running",
+        serde_json::json!({"done": 3, "total": 5, "current": "quick.txt", "visible": false}),
+    );
+    let mut window = app.window();
+    assert!(
+        nodes_of(&mut window, "ui.ProgressBar").is_empty(),
+        "a copy that has just started flashes no row"
+    );
+    assert!(
+        !has(&mut window, "Copying “quick.txt” to “Archive”"),
+        "nothing of the transfer shows yet: {:?}",
+        shown(&mut window)
+    );
+
+    // It ends before it ever said otherwise: it leaves quietly.
+    app.transfer_moves(
+        "done",
+        serde_json::json!({"done": 5, "total": 5, "current": "quick.txt", "visible": false}),
+    );
+    assert!(nodes_of(&mut app.window(), "ui.ProgressBar").is_empty());
+
+    // One that fails before it had run long enough still says why, so a failure is never silent.
+    app.call(
+        "choose",
+        vec![
+            app.root_value(),
+            Value::List(vec![Files::text("~/Inbox/second.txt")]),
+        ],
+    );
+    app.call(
+        "copy_into",
+        vec![app.root_value(), Files::text("~/Archive")],
+    );
+    app.transfer_n_moves(
+        1,
+        "running",
+        serde_json::json!({"done": 0, "total": 6, "current": "second.txt", "visible": false}),
+    );
+    assert!(
+        nodes_of(&mut app.window(), "ui.ProgressBar").is_empty(),
+        "the second copy has run no longer than the first"
+    );
+    app.transfer_n_moves(
+        1,
+        "failed",
+        serde_json::json!({"done": 0, "total": 6, "current": "second.txt", "visible": false,
+            "why": "the disk is full"}),
+    );
+    let mut window = app.window();
+    assert!(
+        has(&mut window, "the disk is full"),
+        "a quick failure says why: {:?}",
+        shown(&mut window)
+    );
 }
 
 #[test]
