@@ -794,6 +794,9 @@ heavy = true
 name = "bench-imagefilter"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "crates/lang/tilolang-tilo/bench/imagefilter/build.sh"
+# The benchmark is built for wasm32, which runs on either node's architecture: one module stands
+# on both.
+requires = ["arch=any"]
 outputs = ["/target/wasm32-unknown-unknown/release/tilolang_bench_imagefilter.wasm"]
 default = false
 
@@ -869,6 +872,9 @@ name = "docs-site"
 on = ["idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/docs/build-site.sh /target/docs/site /target/docs/generated"
+# The site is generated from documents its needs left; nothing of the node's architecture is in
+# it.
+requires = ["arch=any"]
 needs = ["docs-reference", "docs-reference-sdk"]
 outputs = ["/target/docs/site/**"]
 git = true
@@ -3169,6 +3175,9 @@ default = false
 [[check]]
 name = "source-date-ci-fast"
 run = "bash tools/ci/publish/source-date.sh /target/source-date/ci-fast os/Containerfile.ci-fast os/scripts/finalize-rpmdb.sh os/scripts/clean-dnf-layer-state.sh os/scripts/pin-directory-times.py"
+# The date is the newest commit time of the files read, taken from the tree's Git history on any
+# node: the same date on either architecture.
+requires = ["arch=any"]
 git = true
 outputs = ["/target/source-date/ci-fast"]
 default = false
@@ -3176,6 +3185,9 @@ default = false
 [[check]]
 name = "source-date-ci-sdk"
 run = "bash tools/ci/publish/source-date.sh /target/source-date/ci-sdk os/Containerfile.ci-sdk sdk/python/pyproject.toml sdk/python/uv.lock sdk/typescript/package.json sdk/typescript/bun.lock"
+# The date is the newest commit time of the files read, taken from the tree's Git history on any
+# node: the same date on either architecture.
+requires = ["arch=any"]
 git = true
 outputs = ["/target/source-date/ci-sdk"]
 default = false
@@ -3183,6 +3195,9 @@ default = false
 [[check]]
 name = "source-date-release-tools"
 run = "bash tools/ci/publish/source-date.sh /target/source-date/release-tools os/Containerfile.release-tools"
+# The date is the newest commit time of the files read, taken from the tree's Git history on any
+# node: the same date on either architecture.
+requires = ["arch=any"]
 git = true
 outputs = ["/target/source-date/release-tools"]
 default = false
@@ -3190,6 +3205,9 @@ default = false
 [[check]]
 name = "source-date-ci-builder"
 run = "bash tools/ci/publish/source-date.sh /target/source-date/ci-builder $(bash tools/ci/publish/ci-builder.sh inputs)"
+# The date is the newest commit time of the files read, taken from the tree's Git history on any
+# node: the same date on either architecture.
+requires = ["arch=any"]
 git = true
 outputs = ["/target/source-date/ci-builder"]
 default = false
@@ -3300,6 +3318,9 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "image-ci-builder"
 run = "python3 -I tools/ci/publish/oci-index.py /target/publish/ci-builder/index /target/publish/ci-builder/x86_64/image.oci.tar /target/publish/ci-builder/aarch64/image.oci.tar"
+# It joins the two architectures' images into one index; nothing here is built for the node's
+# architecture.
+requires = ["arch=any"]
 needs = ["image-ci-builder-x86_64", "image-ci-builder-aarch64"]
 outputs = ["/target/publish/ci-builder/index/image.oci.tar", "/target/publish/ci-builder/index/digest"]
 default = false
@@ -3309,6 +3330,8 @@ name = "sign-ci-builder"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-builder /target/publish/ci-builder/x86_64\nbash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-builder /target/publish/ci-builder/aarch64\nbash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-builder /target/publish/ci-builder/index\n"
+# It signs bytes its needs left; the node adds nothing of its own architecture.
+requires = ["arch=any"]
 needs = ["image-ci-builder", "image-ci-builder-x86_64", "image-ci-builder-aarch64", "canary-ci-builder-cache-warm-x86_64", "canary-ci-builder-cache-warm-aarch64", "canary-ci-builder-browser-x86_64", "canary-ci-builder-browser-aarch64", "canary-ci-builder-browser-tests-x86_64", "canary-ci-builder-browser-tests-aarch64", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 env = { COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-release-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner", TILO_SIGNING_AUDIENCE = "sts.amazonaws.com", TILO_SIGN_TLOG = "1" }
@@ -3323,6 +3346,8 @@ name = "sign-dev-ci-builder"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-builder /target/publish/ci-builder/x86_64\nbash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-builder /target/publish/ci-builder/aarch64\nbash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-builder /target/publish/ci-builder/index\n"
+# It signs bytes its needs left; the node adds nothing of its own architecture.
+requires = ["arch=any"]
 needs = ["image-ci-builder", "image-ci-builder-x86_64", "image-ci-builder-aarch64", "canary-ci-builder-cache-warm-x86_64", "canary-ci-builder-cache-warm-aarch64", "canary-ci-builder-browser-x86_64", "canary-ci-builder-browser-aarch64", "signing-tools"]
 optional_needs = ["canary-ci-builder-browser-tests-x86_64"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
@@ -3415,6 +3440,9 @@ default = false
 [[check]]
 name = "source-date-os-vm"
 run = "bash tools/ci/publish/source-date.sh /target/source-date/os-vm os/Containerfile.os-vm tools/ci/packages/os-vm.txt tools/ci/packages/qemu-x86_64.txt tools/ci/packages/qemu-aarch64.txt"
+# The date is the newest commit time of the files read, taken from the tree's Git history on any
+# node: the same date on either architecture.
+requires = ["arch=any"]
 git = true
 outputs = ["/target/source-date/os-vm"]
 default = false
@@ -3539,6 +3567,9 @@ runtime = ["llama-cpp-cpu-x86_64", "llama-cpp-cpu-aarch64", "llama-cpp-vulkan-x8
 [[check]]
 name = "source-date-local-model-runtimes"
 run = "bash tools/ci/publish/source-date.sh /target/source-date/local-model-runtimes tools/release/local-model-runtime.sh dist/local-models/runtimes tools/ci/publish/oci-run.sh tools/ci/publish/lib.sh"
+# The date is the newest commit time of the files read, taken from the tree's Git history on any
+# node: the same date on either architecture.
+requires = ["arch=any"]
 git = true
 outputs = ["/target/source-date/local-model-runtimes"]
 default = false
@@ -3584,7 +3615,9 @@ name = "local-model-runtime-vllm-cuda-x86_64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/release/local-model-runtime.sh build vllm-cuda-x86_64 /target/local-model-runtimes/vllm-cuda-x86_64"
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
-requires = ["disk-100g"]
+# Its name gives the architecture its consumers require: it copies the image by the digest its
+# sources pin, so it runs on that architecture's node.
+requires = ["disk-100g", "arch=x86_64"]
 outputs = ["/target/local-model-runtimes/vllm-cuda-x86_64/*"]
 on = ["dispatch"]
 heavy = true
@@ -4149,6 +4182,9 @@ name = "desktop-package-{deb}"
 # Publishes with a stored token, to hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "set -eu\n# dist/arch/test-package.sh, dist/debian/test-package.sh and dist/rpm/test-package.sh are the\n# install tests each of the job's userspaces runs (dist/ci/run-package-job.sh).\nbash dist/ci/package-job.sh {deb}"
+# Its name gives the architecture its packages are built for: it runs on a node of that
+# architecture, whose container and toolchain build them natively.
+requires = ["arch={deb}"]
 isolation = "vm"
 outputs = ["dist/ci-output/**"]
 git = true
@@ -4247,6 +4283,9 @@ name = "rpm-snapshot-{arch}"
 # key.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443"], pinned = true }
 run = "bash tools/ci/publish/rpm-snapshot-ref.sh {arch} /target/publish/rpm-snapshot/{arch}"
+# Its name gives the architecture whose snapshot it resolves: it runs on a node of that
+# architecture, where it has always run.
+requires = ["arch={arch}"]
 needs = ["signing-tools"]
 optional_needs = ["publish-rpms-{arch}"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
@@ -4918,7 +4957,9 @@ egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/kernel-compile-cache.sh {arch} /target/publish/kernel-cache/{arch}"
 needs = ["os-assets", "signing-tools"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
-requires = ["disk-100g"]
+# The cache is compiled in its name's architecture's image: it runs on a node of that
+# architecture, so the compile is native.
+requires = ["disk-100g", "arch={arch}"]
 isolation = "vm"
 outputs = ["/target/publish/kernel-cache/{arch}/compiler-cache.tar"]
 timeout_secs = 14400
@@ -4929,6 +4970,9 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "rpm-package-set"
 run = "mkdir -p /target/publish/rpm-package-set && for arch in x86_64 aarch64; do python3 -I os/dev/derive-rpm-package-set.py --arch $arch > /target/publish/rpm-package-set/$arch.txt; done"
+# Both architectures' lists are derived from the tree's RPM sources, not from the node: the same
+# lists on either.
+requires = ["arch=any"]
 outputs = ["/target/publish/rpm-package-set/x86_64.txt", "/target/publish/rpm-package-set/aarch64.txt"]
 default = false
 
@@ -4937,6 +4981,9 @@ name = "kernel-signer-crate"
 # Fetches from mirrors, registries and release hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/kernel.sh signer-crate /target/publish/kernel-signer"
+# The signer crate's sources are written from the tree; nothing of the node's architecture is in
+# them.
+requires = ["arch=any"]
 needs = ["signing-tools"]
 outputs = ["/target/publish/kernel-signer/**"]
 default = false
@@ -5074,6 +5121,8 @@ name = "env-tools-plan"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/env-tools-release.sh plan /target/publish/env-tools/plan"
+# The plan names the tools and their pins; nothing of the node's architecture is in it.
+requires = ["arch=any"]
 needs = ["signing-tools"]
 optional_needs = ["release-env-runtime"]
 isolation = "vm"
@@ -5416,6 +5465,9 @@ default = false
 name = "os-assets-appimage-{arch}"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh linuxdeploy-1-alpha-20251107-1-{arch}.AppImage appimagetool-1.9.1-{arch}.AppImage type2-runtime-20251108-{arch}"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/linuxdeploy-1-alpha-20251107-1-{arch}.AppImage", "os/external-assets/cache/appimagetool-1.9.1-{arch}.AppImage", "os/external-assets/cache/type2-runtime-20251108-{arch}"]
 default = false
 [check.matrix]
@@ -5503,6 +5555,8 @@ secrets = ["TILO_SITE_TOKEN"]
 [[check]]
 name = "sign/linux-{arch}"
 run = "bash tools/ci/linux-imager/sign.sh {arch} /target/linux/{arch}/release /target/linux/{arch}/signed"
+# It signs bytes its needs left; the node adds nothing of its own architecture.
+requires = ["arch=any"]
 needs = ["release/linux-{arch}"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 outputs = ["/target/linux/{arch}/signed/*"]
@@ -5535,6 +5589,9 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "release-catalog/imager"
 run = "GITHUB_REF_NAME=${T_REF#tag:} bash apps/imager/packaging/build-release-catalog.sh /target/imager-medium /target/imager-release/catalog"
+# The catalogue names what the release ships, each artifact given by its own need: nothing here is
+# built for the node's architecture.
+requires = ["arch=any"]
 needs = ["medium/imager-x86_64", "medium/imager-aarch64"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 outputs = ["/target/imager-release/catalog/*"]
@@ -6552,6 +6609,8 @@ name = "sign-dev-os-{arch}"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-vm /target/publish/os-dev/{arch}"
+# It signs bytes its needs left; the node adds nothing of its own architecture.
+requires = ["arch=any"]
 needs = ["os-dev-image-{arch}", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 env = { COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-dev-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTDevSigner", TILO_SIGNING_AUDIENCE = "tilo-dev-signing", TILO_DEV_SIGNING = "1" }
@@ -6836,6 +6895,8 @@ name = "sign-os-release-lenovo-83ed"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh sign-board lenovo-83ed /target/publish/os-release/lenovo-83ed"
+# It signs bytes its needs left; the node adds nothing of its own architecture.
+requires = ["arch=any"]
 needs = ["os-release-lenovo-83ed", "os-release-reproduce-lenovo-83ed", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 env = { COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-release-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner", TILO_SIGNING_AUDIENCE = "sts.amazonaws.com", TILO_SIGN_TLOG = "1" }
@@ -6918,6 +6979,9 @@ name = "os-assets"
 # Downloads checked against the SHA-256 or SHA-512 its sources pin; GitHub sends them on to CDN hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/**"]
 default = false
 
@@ -6931,6 +6995,9 @@ default = false
 name = "os-assets-builder-x86_64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh sccache-v0.17.0-x86_64-unknown-linux-musl.tar.gz mold-2.40.4-x86_64-linux.tar.gz"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/sccache-v0.17.0-x86_64-unknown-linux-musl.tar.gz", "os/external-assets/cache/mold-2.40.4-x86_64-linux.tar.gz"]
 default = false
 
@@ -6938,6 +7005,9 @@ default = false
 name = "os-assets-builder-aarch64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh sccache-v0.17.0-aarch64-unknown-linux-musl.tar.gz mold-2.40.4-aarch64-linux.tar.gz"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/sccache-v0.17.0-aarch64-unknown-linux-musl.tar.gz", "os/external-assets/cache/mold-2.40.4-aarch64-linux.tar.gz"]
 default = false
 
@@ -6947,6 +7017,9 @@ egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 # The AirPlay sender also builds with the Go modules it pins, which its builder picks from the
 # manifest by their proxy.golang.org source.
 run = "bash os/dev/cache-github-assets.sh doubletake-ae06722.tar.gz joycond-0df025a.tar.gz xwayland-satellite-779151f.tar.gz bootc-fa0d3f9.tar.gz composefs-rs-f720d6c.tar.gz $(awk -F '\\t' '$1 !~ /^#/ && $3 ~ /^https:[/][/]proxy[.]golang[.]org[/]/ { print $2 }' os/external-assets/github-assets.tsv)"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/doubletake-ae06722.tar.gz", "os/external-assets/cache/joycond-0df025a.tar.gz", "os/external-assets/cache/xwayland-satellite-779151f.tar.gz", "os/external-assets/cache/bootc-fa0d3f9.tar.gz", "os/external-assets/cache/composefs-rs-f720d6c.tar.gz", "os/external-assets/cache/gomod-*"]
 default = false
 
@@ -6954,6 +7027,9 @@ default = false
 name = "os-assets-system-x86_64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh umu-proton-10.0-4.tar.gz umu-database-8297d420.csv bottles-programs-d1160b8.tar.gz doubletake-ae06722-LICENSE joycond-0df025a-LICENSE pdfium-8057-linux-x64.tgz"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/umu-proton-10.0-4.tar.gz", "os/external-assets/cache/umu-database-8297d420.csv", "os/external-assets/cache/bottles-programs-d1160b8.tar.gz", "os/external-assets/cache/doubletake-ae06722-LICENSE", "os/external-assets/cache/joycond-0df025a-LICENSE", "os/external-assets/cache/pdfium-8057-linux-x64.tgz"]
 default = false
 
@@ -6961,6 +7037,9 @@ default = false
 name = "os-assets-system-aarch64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh umu-proton-10.0-4.tar.gz umu-database-8297d420.csv bottles-programs-d1160b8.tar.gz doubletake-ae06722-LICENSE joycond-0df025a-LICENSE pdfium-8057-linux-arm64.tgz"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/umu-proton-10.0-4.tar.gz", "os/external-assets/cache/umu-database-8297d420.csv", "os/external-assets/cache/bottles-programs-d1160b8.tar.gz", "os/external-assets/cache/doubletake-ae06722-LICENSE", "os/external-assets/cache/joycond-0df025a-LICENSE", "os/external-assets/cache/pdfium-8057-linux-arm64.tgz"]
 default = false
 
@@ -6968,6 +7047,9 @@ default = false
 name = "os-assets-image-x86_64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh cosign-v2.5.2-linux-amd64"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/cosign-v2.5.2-linux-amd64"]
 default = false
 
@@ -6975,6 +7057,9 @@ default = false
 name = "os-assets-image-aarch64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh cosign-v2.5.2-linux-arm64"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/cosign-v2.5.2-linux-arm64"]
 default = false
 
@@ -6982,6 +7067,9 @@ default = false
 name = "os-assets-chromium-x86_64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh cef-152.0.7977.83-linux64-minimal.tar.bz2"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/cef-152.0.7977.83-linux64-minimal.tar.bz2"]
 default = false
 
@@ -6989,6 +7077,9 @@ default = false
 name = "os-assets-chromium-aarch64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh cef-152.0.7977.83-linuxarm64-minimal.tar.bz2"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/cef-152.0.7977.83-linuxarm64-minimal.tar.bz2"]
 default = false
 
@@ -6996,6 +7087,9 @@ default = false
 name = "os-assets-host"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh firecracker-v1.17.0-x86_64.tgz"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["os/external-assets/cache/firecracker-v1.17.0-x86_64.tgz"]
 default = false
 
@@ -7014,6 +7108,9 @@ name = "signing-tools"
 # Downloads checked against the SHA-256 or SHA-512 its sources pin; GitHub sends them on to CDN hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "TILO_GITHUB_ASSET_CACHE=/target/signing-tools TILO_ASSET_STORE= bash os/dev/cache-github-assets.sh cosign-v2.5.2-linux-amd64 cosign-v2.5.2-linux-arm64"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
 outputs = ["/target/signing-tools/**"]
 default = false
 
@@ -7047,6 +7144,9 @@ name = "os-base-x86_64"
 # blob read with a redirect into its object storage, named here as `pins` names it.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh base x86_64 /target/os/x86_64/base"
+# The base layer is this architecture's, copied by digest: it runs on a node of that architecture,
+# where it has always run.
+requires = ["arch=x86_64"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 outputs = ["/target/os/x86_64/base/**"]
 default = false
@@ -7213,6 +7313,9 @@ default = false
 [[check]]
 name = "os-compiled-apps-{arch}"
 run = "bash os/image/compile.sh --apps /target/os/{arch}/compiled /target/os/{arch}/compiled-apps"
+# It packs what its need compiled for the architecture its name gives; the node only copies files,
+# so one result stands on both.
+requires = ["arch={arch}"]
 needs = ["os-compile-{arch}"]
 outputs = ["/target/os/{arch}/compiled-apps/**"]
 cache = false
@@ -7223,6 +7326,9 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "os-compiled-apps-release-{arch}"
 run = "bash os/image/compile.sh --apps /target/os/{arch}/compiled-release /target/os/{arch}/compiled-release-apps"
+# It packs what its need compiled for the architecture its name gives; the node only copies files,
+# so one result stands on both.
+requires = ["arch={arch}"]
 needs = ["os-compile-release-{arch}"]
 outputs = ["/target/os/{arch}/compiled-release-apps/**"]
 cache = false
@@ -7237,6 +7343,9 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "os-compiled-image-{arch}"
 run = "bash os/image/compile.sh --image /target/os/{arch}/compiled /target/os/{arch}/compiled-image"
+# It packs what its need compiled for the architecture its name gives; the node only copies files,
+# so one result stands on both.
+requires = ["arch={arch}"]
 needs = ["os-compile-{arch}"]
 outputs = ["/target/os/{arch}/compiled-image/**"]
 cache = false
@@ -7247,6 +7356,9 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "os-compiled-image-release-{arch}"
 run = "bash os/image/compile.sh --image /target/os/{arch}/compiled-release /target/os/{arch}/compiled-release-image"
+# It packs what its need compiled for the architecture its name gives; the node only copies files,
+# so one result stands on both.
+requires = ["arch={arch}"]
 needs = ["os-compile-release-{arch}"]
 outputs = ["/target/os/{arch}/compiled-release-image/**"]
 cache = false
@@ -7317,6 +7429,9 @@ default = false
 [[check]]
 name = "os-image-size-x86_64"
 run = "bash tools/ci/os/image-size.sh production-x86_64 /target/os/x86_64/image/oci /target/os/x86_64/size"
+# It measures the image its name's architecture built, in a VM of that architecture: a node of the
+# other would run it under emulation.
+requires = ["arch=x86_64"]
 needs = ["os-image-x86_64"]
 outputs = ["/target/os/x86_64/size/**"]
 default = false
@@ -7360,6 +7475,9 @@ default = false
 [[check]]
 name = "os-release-image-size-x86_64"
 run = "bash tools/ci/os/image-size.sh production-x86_64 /target/os/x86_64/release-image/oci /target/os/x86_64/release-size"
+# It measures the image its name's architecture built, in a VM of that architecture: a node of the
+# other would run it under emulation.
+requires = ["arch=x86_64"]
 needs = ["os-release-image-x86_64"]
 outputs = ["/target/os/x86_64/release-size/**"]
 default = false
@@ -7386,6 +7504,9 @@ name = "os-base-aarch64"
 # blob read with a redirect into its object storage, named here as `pins` names it.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh base aarch64 /target/os/aarch64/base"
+# The base layer is this architecture's, copied by digest: it runs on a node of that architecture,
+# where it has always run.
+requires = ["arch=aarch64"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 outputs = ["/target/os/aarch64/base/**"]
 default = false
@@ -7566,6 +7687,9 @@ default = false
 [[check]]
 name = "os-image-size-aarch64"
 run = "bash tools/ci/os/image-size.sh production-aarch64 /target/os/aarch64/image/oci /target/os/aarch64/size"
+# It measures the image its name's architecture built, in a VM of that architecture: a node of the
+# other would run it under emulation.
+requires = ["arch=aarch64"]
 needs = ["os-image-aarch64"]
 outputs = ["/target/os/aarch64/size/**"]
 default = false
@@ -7609,6 +7733,9 @@ default = false
 [[check]]
 name = "os-release-image-size-aarch64"
 run = "bash tools/ci/os/image-size.sh production-aarch64 /target/os/aarch64/release-image/oci /target/os/aarch64/release-size"
+# It measures the image its name's architecture built, in a VM of that architecture: a node of the
+# other would run it under emulation.
+requires = ["arch=aarch64"]
 needs = ["os-release-image-aarch64"]
 outputs = ["/target/os/aarch64/release-size/**"]
 default = false
@@ -7685,6 +7812,9 @@ default = false
 [[check]]
 name = "os-release-image-size-lenovo-83ed"
 run = "bash tools/ci/os/image-size.sh board-lenovo-83ed /target/os/aarch64/release-image-lenovo-83ed/oci /target/os/aarch64/release-size-lenovo-83ed"
+# It measures the board's aarch64 release image, in a VM of that architecture: a node of the other
+# would run it under emulation.
+requires = ["arch=aarch64"]
 needs = ["os-release-image-lenovo-83ed"]
 outputs = ["/target/os/aarch64/release-size-lenovo-83ed/**"]
 default = false
@@ -8985,6 +9115,9 @@ default = false
 [[check]]
 name = "source-date-host-base"
 run = "bash tools/ci/publish/source-date.sh /target/source-date/host-base os/Containerfile.host-base os/image/helpers/uki-tools.Containerfile os/dev/uki-tools.packages os/dev/uki.sh os/dev/uki-hardware-profile.py os/dev/hardware_profile.py os/dev/make-boot-splash.py os/base-snapshot.env os/external-assets/github-assets.tsv os/dev/cache-github-assets.sh tools/ci/publish/host-base.sh tools/ci/publish/lib.sh"
+# The date is the newest commit time of the files read, taken from the tree's Git history on any
+# node: the same date on either architecture.
+requires = ["arch=any"]
 git = true
 outputs = ["/target/source-date/host-base"]
 default = false
@@ -8992,6 +9125,9 @@ default = false
 [[check]]
 name = "source-date-host"
 run = "bash tools/ci/publish/source-date.sh /target/source-date/host os/Containerfile.host os/image/boot.Containerfile os/containers/tilo-vm-host/hosted-jail.json os/etc/containers os/etc/modules-load.d/tilo-hosted.conf os/usr/libexec os/usr/lib/bootc os/usr/lib/systemd/system os/usr/lib/systemd/system-generators os/usr/lib/dracut/modules.d os/usr/lib/sysusers.d os/usr/lib/tmpfiles.d os/scripts/build-initramfs.sh os/scripts/verify-board-initramfs.py keys/cosign.pub keys/release keys/tpm2-pcr-signing.public.pem docs/recovery.md docs/app-model/environments.md tools/ci/publish/host-build.sh tools/ci/publish/lib.sh"
+# The date is the newest commit time of the files read, taken from the tree's Git history on any
+# node: the same date on either architecture.
+requires = ["arch=any"]
 git = true
 outputs = ["/target/source-date/host"]
 default = false
@@ -9003,6 +9139,9 @@ default = false
 [[check]]
 name = "source-date-host-dev"
 run = "bash tools/ci/publish/source-date.sh /target/source-date/host-dev os/Containerfile.host os/image/boot.Containerfile os/Containerfile.host-dev os/components.toml os/usr/lib/tilo/node-server.toml os/scripts/install-components.py os/scripts/finalize-dev-image.py Cargo.lock crates/os/tilo-device-steps/data os/containers/tilo-vm-host/hosted-jail.json os/etc/containers os/etc/modules-load.d/tilo-hosted.conf os/etc/polkit-1/rules.d/49-tilo-device-steps.rules os/usr/libexec os/usr/lib/bootc os/usr/lib/systemd/system os/usr/lib/systemd/system-generators os/usr/lib/dracut/modules.d os/usr/lib/sysusers.d os/usr/lib/tmpfiles.d os/scripts/build-initramfs.sh os/scripts/verify-board-initramfs.py keys/cosign.pub keys/release keys/tpm2-pcr-signing.public.pem docs/recovery.md docs/app-model/environments.md tools/ci/publish/host-build.sh tools/ci/publish/lib.sh keys/cosign-dev.pub"
+# The date is the newest commit time of the files read, taken from the tree's Git history on any
+# node: the same date on either architecture.
+requires = ["arch=any"]
 git = true
 outputs = ["/target/source-date/host-dev"]
 default = false
@@ -9193,6 +9332,8 @@ name = "sign-dev-host"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-vm /target/publish/host-dev-sealed"
+# It signs bytes its needs left; the node adds nothing of its own architecture.
+requires = ["arch=any"]
 needs = ["seal-host-dev", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 env = { COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-dev-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTDevSigner", TILO_SIGNING_AUDIENCE = "tilo-dev-signing", TILO_DEV_SIGNING = "1" }
