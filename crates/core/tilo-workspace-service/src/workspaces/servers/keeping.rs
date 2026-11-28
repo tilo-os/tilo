@@ -5,9 +5,9 @@
 //! each workspace the list shows on it, as a member copy at the address the
 //! list keeps for it ([`crate::workspaces::Workspaces::hold_as_members`]): the
 //! device's daemon does, every device of theirs holding any copy of their own
-//! workspace, and the desktop session shows what it holds: the only way a
-//! device takes in a workspace of theirs, the one they just joined on it too
-//! ([`Workspaces::take_in_joined`]). One that goes off the list, or that its
+//! workspace, and the desktop session shows what it holds. A workspace they
+//! join on a device that follows the list is held there at once, and the
+//! follower lists it once the list reads. One that goes off the list, or that its
 //! members name them in only as removed, every device lets go of. A server
 //! with an entry among their servers ([`super::SERVERS`]) keeps each workspace
 //! the list names instead, unless its entry turned keeping off for it
@@ -76,8 +76,6 @@ pub(crate) static PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 /// How long a join waits for this device's follower of the person's list to hold what it joined
 /// ([`Workspaces::take_in_joined`]) before it answers why it is not here yet.
 pub const JOINED_WITHIN: Duration = Duration::from_secs(30);
-/// Where a workspace still to go on the person's list is marked ([`Workspaces::list_joined`]).
-const LISTING_DUE: &str = "listing-due";
 /// What a join answers when what it joined is not held here in time: the person is in it, and
 /// this device goes on taking it in.
 pub const NOT_HERE_YET: &str = "you're in it, but it isn't on this device yet";
@@ -128,8 +126,7 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
     let mut entering = Vec::new();
     let mut names = std::collections::BTreeMap::new();
     let (listing, went) = listed(workspaces, &own.user_public_key, &own.device_public_key).await?;
-    // One the person joined here while their list was still arriving goes on it now.
-    workspaces.list_marked().await;
+    list_joined_here(workspaces, &listing, &went).await?;
     // A workspace the person left goes from every device of theirs, and one kept off this device
     // from this one; one this device keeps itself is no member copy, and stays: it serves it.
     let off_here = listing
@@ -306,6 +303,36 @@ async fn listed(
     Ok((listing, went))
 }
 
+/// List each workspace this device takes part in as a member that the person's list names
+/// neither as theirs nor as gone: one they joined here while the list was still arriving. The
+/// copy held here records the join, across a restart too, until the list names it.
+///
+/// # Errors
+/// The list could not be written.
+async fn list_joined_here(
+    workspaces: &Workspaces,
+    list: &[Listed],
+    went: &[String],
+) -> Result<(), String> {
+    let person = workspaces.device_cert().user_public_key;
+    let own = person_workspace_id(&person);
+    let mut changes = Vec::new();
+    for workspace in workspaces.ids().await {
+        let id = workspace.to_string();
+        let named = went.contains(&id) || list.iter().any(|(listed, ..)| *listed == workspace);
+        if named || id == own || !workspaces.is_member(&id).await? {
+            continue;
+        }
+        if !taken_out(workspaces, &id, &person).await {
+            changes.extend(workspaces.listing_held(&id).await);
+        }
+    }
+    if changes.is_empty() {
+        return Ok(());
+    }
+    person_workspace::apply_actions_on(workspaces, &own, IDENTITY_LIST, changes, None).await
+}
+
 /// Take up again the copy of `workspace` this device let go of, from the files
 /// it kept, when the workspace still names this device among the ones keeping
 /// it: what it had then is where it stands, and the other keepers bring what
@@ -477,50 +504,35 @@ impl Workspaces {
             .await
     }
 
-    /// Put `workspace`, which the person joined and this device keeps, on their list; while the
-    /// list is still arriving, a mark has [`keep_listed`] put it there once it reads, across a
-    /// restart too.
-    pub(crate) async fn list_joined(&self, workspace: &str) {
-        if self.list_reads().await && self.list_kept(workspace).await.is_ok() {
-            return;
-        }
-        let due = self.dir().join(LISTING_DUE);
-        drop(std::fs::create_dir_all(&due).and_then(|()| std::fs::write(due.join(workspace), [])));
-    }
-
-    /// List each workspace [`Self::list_joined`] marked, the list reading now.
-    async fn list_marked(&self) {
-        let due = self.dir().join(LISTING_DUE);
-        for id in std::fs::read_dir(&due).into_iter().flatten().flatten() {
-            let id = id.file_name().to_string_lossy().into_owned();
-            let gone = self.state(&id).await.is_none();
-            if gone || self.list_kept(&id).await.is_ok() {
-                drop(std::fs::remove_file(due.join(&id)));
-            }
-        }
-    }
-
-    /// Whether the person's list reads here: not while it is still arriving.
-    pub(crate) async fn list_reads(&self) -> bool {
+    /// Put `workspace`, which the person just joined and this device holds, on their list now
+    /// where it reads here; while it is still arriving, the follower lists it once it reads.
+    ///
+    /// # Errors
+    /// The list reads but could not be written.
+    pub(crate) async fn list_joined(&self, workspace: &str) -> Result<(), String> {
         let own = self.own_list();
-        let list = person_workspace::read_on::<WorkspaceList>(self, &own, IDENTITY_LIST);
-        list.await.is_ok()
+        if person_workspace::read_on::<WorkspaceList>(self, &own, IDENTITY_LIST)
+            .await
+            .is_err()
+        {
+            return Ok(());
+        }
+        let changes = self.listing_held(workspace).await;
+        person_workspace::apply_actions_on(self, &own, IDENTITY_LIST, changes, None).await
     }
 
-    /// List `workspace`, kept here, under its own name and where it is kept.
-    async fn list_kept(&self, workspace: &str) -> Result<(), String> {
+    /// The changes that list `workspace`, held here, under its own name and where it is kept.
+    async fn listing_held(&self, workspace: &str) -> Vec<tilo_resource::Invoke<WorkspaceList>> {
         let name = self
             .state(workspace)
             .await
             .and_then(|kept| kept.governance().workspace_name());
         let kept = self.kept_at(workspace).await;
-        let listing = listing(
+        listing(
             workspace,
             name.as_deref().unwrap_or_default(),
             kept.as_ref(),
-        );
-        person_workspace::apply_actions_on(self, &self.own_list(), IDENTITY_LIST, listing, None)
-            .await
+        )
     }
 
     /// The person's own workspace, which holds their list.

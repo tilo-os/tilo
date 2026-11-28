@@ -773,8 +773,8 @@ impl Workspaces {
         joined
     }
 
-    /// Keep `bootstrap`'s workspace, which this device's person just joined, here at once; their
-    /// list names it where this device follows one ([`Self::list_joined`]).
+    /// Hold `bootstrap`'s workspace, which this device's person just joined, here at once, and
+    /// put it on their list where this device follows one ([`Self::list_joined`]).
     pub(super) async fn keep_joined(
         &self,
         device: &MemberDevice,
@@ -782,8 +782,11 @@ impl Workspaces {
         hint: &TransportHint,
     ) -> Result<WorkspaceId, String> {
         let joined = self.hold_member(device, bootstrap, hint).await?;
-        if self.takes_in_by_list(&joined.to_string()).await {
-            self.list_joined(&joined.to_string()).await;
+        let id = joined.to_string();
+        if self.takes_in_by_list(&id).await
+            && let Err(why) = self.list_joined(&id).await
+        {
+            tracing::warn!(%why, %id, "a joined workspace is not listed yet: the list's follower lists it");
         }
         Ok(joined)
     }

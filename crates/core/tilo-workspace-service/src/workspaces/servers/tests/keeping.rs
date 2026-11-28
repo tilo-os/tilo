@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 
 use ed25519_dalek::SigningKey;
 use tilo_resource::Id;
-use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_user_identity::{DeviceCapabilities, RevocationList, WorkspaceList};
 
 use super::super::keeping::{PASSES, keep_listed};
 use super::super::{Servers, apply, device_id, read};
@@ -21,6 +21,7 @@ use crate::workspaces::fixtures::{
 };
 use crate::workspaces::{MemberDevice, Workspaces, person_workspace};
 use tilo_server_protocol::servers::person_workspace_id;
+use tilo_server_protocol::workspaces::IDENTITY_LIST;
 
 /// The person's server, with their own workspace founded on it and its entry among their
 /// servers: the device whose list is followed.
@@ -320,8 +321,8 @@ async fn a_device_that_is_no_server_enters_what_the_list_shows_on_it() {
 }
 
 /// A join on a device of the person's that their keys have not reached yet, so their list arrives
-/// there sealed, keeps the workspace there at once, and the list names it once the keys come. The
-/// invitation is spent then, and one taken back admits nobody.
+/// there sealed, keeps the workspace there at once, and the list names it once the keys come, the
+/// device restarted in between. The invitation is spent then, and one taken back admits nobody.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_later() {
     let devices = desk_and_laptop().await;
@@ -354,19 +355,34 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
         .unwrap();
     let at = workspaces.hosts(&own).await.unwrap().remove(0);
     let own_id = tilo_server_protocol::WorkspaceId::parse(&own).unwrap();
-    let phone = phone_host.workspaces();
-    phone.hold_as_members([(own_id, at)]).await;
+    phone_host
+        .workspaces()
+        .hold_as_members([(own_id, at)])
+        .await;
+    let sealed = |phone: Workspaces| {
+        let own = own.clone();
+        async move {
+            let list = person_workspace::read_on::<WorkspaceList>(&phone, &own, IDENTITY_LIST);
+            list.await.is_err()
+        }
+    };
     tilo_test_env::within("the list reaches the phone sealed", async {
-        while phone.list_reads().await {
+        while !sealed(phone_host.workspaces().clone()).await {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
     .await;
+    let phone = phone_host.workspaces();
     phone.join_member(&invited).await.expect("the phone joins");
     assert!(
         phone.state(&joined).await.is_some(),
         "it keeps the workspace at once"
     );
+    phone_host.shutdown().await;
+    let phone_host =
+        test_host_holding_as_member(dir.path(), &phone_key, &phone_cert, keys.clone()).await;
+    let phone = phone_host.workspaces();
+    assert!(sealed(phone.clone()).await, "the list is still arriving");
     keys.hand_every_member_of(&devices.keys, &own);
     tilo_test_env::within("the person's list names it", async {
         while !lists(phone, &joined).await {
