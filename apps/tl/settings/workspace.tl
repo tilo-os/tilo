@@ -27,7 +27,11 @@ view workspace_pane() {
                         row(gap: .tight, align: .center, wrap: true) {
                             if person.owner {
                                 ui.Chip("Owner", tone: .neutral)
-                            } else if person.can_change {
+                            }
+                            if person.administrator {
+                                ui.Chip("Administrator", tone: .neutral)
+                            }
+                            if person.can_change {
                                 ui.MenuButton(
                                     "Change {person_name(person)}'s role",
                                     icon: .ellipsis,
@@ -41,7 +45,7 @@ view workspace_pane() {
                                         }
                                     }
                                 }
-                            } else {
+                            } else if not person.owner {
                                 ui.Chip(person.role_name, tone: .neutral)
                             }
                             if person.can_remove {
@@ -63,7 +67,7 @@ view workspace_pane() {
     } else {
         ui.EmptyState(
             "No workspace is open",
-            message: "The people and their roles belong to the workspace in front; open one and they show here.",
+            message: "The people and their roles belong to the workspace in front.",
             icon: .users,
             inline: true,
         )
@@ -127,13 +131,10 @@ view workspace_pane() {
                 secondary: true,
             )
             for entry in defaults {
-                ui.ListRow(
-                    entry.label,
-                    secondary: "Here: {entry.workspace} · Yours: {entry.yours}",
-                    icon: .layout_grid,
-                ) {
+                ui.ListRow(entry.label, secondary: "Here: {entry.workspace}", icon: .layout_grid) {
                     trailing: {
                         row(gap: .tight, align: .center, wrap: true) {
+                            ui.Text("Yours: {entry.yours}", role: .caption, secondary: true)
                             ui.Button("Everyone", size: .small) {
                                 on press: workspace.access.next_default(resource: entry.resource)
                             }
@@ -170,22 +171,14 @@ fn short_id(id: Text) -> Text {
     if id.len() > 8 { "{id.slice(0, 8)}…" } else { id }
 }
 
-/// A person's part, in a line: their role, and the workspace being theirs where it is.
+/// A person's part, in a line: their role.
 fn person_words(person: workspace.Person) -> Text {
-    if person.owner {
-        "{person.role_name} · the workspace is theirs"
-    } else if person.administrator {
-        "{person.role_name} · administrator"
-    } else { person.role_name }
+    person.role_name
 }
 
-/// What an agent is, in a line: the model it plans with, or the workspace's own.
+/// What an agent plans with, in a line: the model, or the workspace's own.
 fn agent_words(agent: workspace.Agent) -> Text {
-    if let model = agent.model {
-        "{agent_state_words(agent.state)} · {model}"
-    } else {
-        "{agent_state_words(agent.state)} · this workspace's model"
-    }
+    if let model = agent.model { model } else { "This workspace's model" }
 }
 
 /// How an agent stands, in the person's words.

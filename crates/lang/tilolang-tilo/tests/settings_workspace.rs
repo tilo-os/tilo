@@ -121,7 +121,6 @@ fn the_workspace_page_names_its_people_their_roles_and_its_agents() {
         "Editor",
         "Viewer",
         "Owner",
-        "the workspace is theirs",
         "Agents",
         "Researcher",
         "Old helper",
@@ -131,6 +130,12 @@ fn the_workspace_page_names_its_people_their_roles_and_its_agents() {
         assert!(
             shown.iter().any(|text| text.contains(words)),
             "{words} shows on the workspace page: {shown:?}"
+        );
+    }
+    for words in ["Here: Tilo Viewer", "Yours: Tilo Viewer"] {
+        assert!(
+            shown.iter().any(|text| text.contains(words)),
+            "a default app names the workspace's choice and the person's as two facts: {words} in {shown:?}"
         );
     }
     assert!(

@@ -1669,7 +1669,7 @@ view displays_pane() {
     ui.Section("Each screen's place in your layout") {
         let entries = settings.display_person.placement.map(e -> e).sort_by(e -> e.order)
         ui.Text(
-            "A screen left out keeps its own arrangement on its device; the ones placed here stand together, in this order, across your devices.",
+            "A screen left out keeps its own layout on its device; the ones placed here stand together, in this order, across your devices.",
             role: .caption,
             secondary: true,
         )

@@ -741,7 +741,7 @@ action free_entry(f: Files, path: Text) uses files, time {
 }
 
 /// Opens the system's History on the entry at `path`, where its earlier versions are restored:
-/// the history every app's changes are kept in, never a copy Files keeps, narrowed to that item.
+/// the history every app's changes are kept in, never a copy of its own, narrowed to that item.
 action show_history(f: Files, path: Text = "") uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     let key = workspace_key()

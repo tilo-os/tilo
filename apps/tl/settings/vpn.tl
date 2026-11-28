@@ -494,18 +494,13 @@ fn vpn_state_words(p: device.VpnProfile) -> Text {
         "Connecting…"
     } else if p.state == .disconnecting {
         "Disconnecting…"
-    } else if p.state == .connected {
-        "Connected"
-    } else if p.kind == "wireguard" { "Down · WireGuard" } else { "Down" }
+    } else if p.state == .connected { "Connected" } else { "Down" }
 }
 
-/// A profile's row under its name: where it stands, and the server it reaches without the port
-/// or transport the tunnel dials.
+/// A profile's row under its name: the server it reaches without the port or transport the
+/// tunnel dials; where it stands is the row's own control.
 fn vpn_row_words(p: device.VpnProfile) -> Text {
-    if let server = p.endpoint {
-        let host = server_host(server)
-        if host == "" { vpn_state_words(p) } else { "{vpn_state_words(p)} · {host}" }
-    } else { vpn_state_words(p) }
+    if let server = p.endpoint { server_host(server) } else { "" }
 }
 
 /// The host of a server as a profile writes it, without its port or transport: `home.example`,

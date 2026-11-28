@@ -898,7 +898,7 @@ d-taexnozm = Eintrag freigeben
 d-taexnozm-path = Pfad
 
 d-fm27szvc = Verlauf zeigen
-    .doc = Öffnet den Verlauf des Systems zu diesem Arbeitsbereich, wo frühere Fassungen einer Datei wiederhergestellt werden: der Verlauf, in dem die Änderungen jeder App liegen, nie eine Kopie, die Files hält.
+    .doc = Öffnet den Verlauf des Systems zu diesem Arbeitsbereich, wo frühere Fassungen einer Datei wiederhergestellt werden: der Verlauf, in dem die Änderungen jeder App liegen, nie eine eigene Kopie.
 d-fm27szvc-path = Pfad
 
 d-g4offtzv = Konflikttitel

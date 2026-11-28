@@ -1900,14 +1900,10 @@ view hunk_card(s: Session, h: Hunk, writing: State<Int>, typed: State<Text>, at_
 /// The merged result everyone edits, and how much of the merge still asks something.
 view merged_section(s: Session) {
     let word = language_word(s.ours_label)
-    ui.Section(
-        if s.conflicts == 0 {
-            "Merged result"
-        } else {
-            "Merged result · {count(s.conflicts)} conflicts left"
-        },
-        collapsible: false,
-    ) {
+    ui.Section("Merged result", collapsible: false) {
+        if s.conflicts > 0 {
+            ui.Text("{count(s.conflicts)} conflicts left", role: .caption, secondary: true)
+        }
         if s.merged != s.composed {
             ui.Banner(
                 "The merged result was edited by hand: the rest is resolved in it, and taking a side would replace your edit.",

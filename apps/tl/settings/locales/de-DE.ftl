@@ -1979,7 +1979,6 @@ d-m6ittnmf = VPN-Statuswörter
     .w-connecting = Verbinden…
     .w-disconnecting = Trennen…
     .w-connected = Verbunden
-    .w-down-wireguard = Aus · WireGuard
     .w-down = Aus
 
 d-h7s2w2w6 = VPN-Wörter
@@ -2885,12 +2884,8 @@ d-cpiulmpf = Zeitangaben
 d-zsgf3wtd = Personenname
     .w-you = Du
 
-d-wroxf6o2 = Personenwörter
-    .w-the-workspace-is-theirs = { $role_name } · der Arbeitsbereich gehört ihnen
-    .w-administrator = { $role_name } · Administrator
-
 d-mmzcwnbx = Agentenwörter
-    .w-this-workspace-s-model = { $agent_state_words } · das Modell dieses Arbeitsbereichs
+    .w-this-workspace-s-model = Das Modell dieses Arbeitsbereichs
 
 d-nxduld2m = Agentenzustand
     .w-active = Aktiv
@@ -2902,10 +2897,13 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-their-role-says-what-they-may = Ihre Rolle sagt, was sie hier tun dürfen. Der Arbeitsbereich gehört dem Eigentümer; seine Rolle ist eine Tatsache, keine Wahl.
     .w-their-role-says-what-they-may-2 = Ihre Rolle sagt, was sie hier tun dürfen. Sie zu ändern gehört dem, der diesen Arbeitsbereich verwaltet.
     .w-owner = Eigentümer
+    .w-administrator = Administrator
+    .w-here = Hier: { $workspace }
+    .w-yours = Deins: { $yours }
     .w-change-s-role = Rolle von { $person_name } ändern
     .w-remove = { $person_name } entfernen
     .w-no-workspace-is-open = Kein Arbeitsbereich ist geöffnet
-    .w-the-people-and-their-roles-belong = Die Personen und ihre Rollen gehören zum Arbeitsbereich im Vordergrund; öffne einen, und sie erscheinen hier.
+    .w-the-people-and-their-roles-belong = Die Personen und ihre Rollen gehören zum Arbeitsbereich im Vordergrund.
     .w-agents = Agenten
     .w-the-workspace-s-agents-could-not = Die Agenten des Arbeitsbereichs konnten nicht gelesen werden
     .w-no-agent-works-in-this-workspace = Noch arbeitet kein Agent in diesem Arbeitsbereich.
@@ -2916,7 +2914,6 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-take-it-back = Zurücknehmen
     .w-default-apps = Standard-Apps
     .w-which-app-opens-each-kind-of = Welche App jede Art von Datei oder Link hier öffnet. Die Wahl des Arbeitsbereichs gilt für alle; deine ist deine allein.
-    .w-here-yours = Hier: { $workspace } · Deine: { $yours }
     .w-everyone = Alle
     .w-mine = Meine
     .w-the-workspace-s-access-can-t = Der Zugriff des Arbeitsbereichs kann hier noch nicht gelesen werden; öffne den Arbeitsbereich, und er erscheint.
