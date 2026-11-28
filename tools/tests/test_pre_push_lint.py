@@ -1471,6 +1471,26 @@ class PrePushLintTests(unittest.TestCase):
         self.assertEqual(self.calls(), [], retry.stderr)
         self.assertIn("reusing the clippy pass for patch ", retry.stderr)
 
+    def test_a_rebase_onto_a_change_beside_the_pushed_lines_reuses_the_pass(self):
+        # Main's change is two lines below the push's, inside the context lines a diff shows
+        # around it: the push's own change is the same, so its pass stands. Keyed by a patch with
+        # its context, every commit main took near a pushed line made the retry lint again.
+        self.write("native/src/lib.rs", LIB.format(answer=70) + "pub fn tail() {}\n")
+        self.commit("test: a host crate with a tail")
+        self.base = self.head()
+        self.write("native/src/lib.rs", LIB.format(answer=71) + "pub fn tail() {}\n")
+        self.commit("feat: answer 71")
+        self.assertEqual(self.push().returncode, 0)
+        self.assertNotEqual(self.calls(), [], "the first push is linted")
+        main = self.rebase({"native/src/lib.rs": LIB.format(answer=70) + "pub fn tail() -> u8 { 1 }\n"})
+        merged = (self.root / "native/src/lib.rs").read_text()
+        self.assertIn("71", merged)
+        self.assertIn("pub fn tail() -> u8", merged)
+        retry = self.push(remote_oid=main)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(self.calls(), [], retry.stderr)
+        self.assertIn("reusing the clippy pass for patch ", retry.stderr)
+
     def test_a_rebase_that_changes_the_pushed_patch_lints_again(self):
         # A conflict resolved in the rebase makes the push another change than the one linted.
         self.write("native/src/lib.rs", LIB.format(answer=52))

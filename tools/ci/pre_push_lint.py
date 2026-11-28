@@ -75,7 +75,9 @@ compile that fails in a package whose build reads nothing the push changes is ma
 push that passes on reds says which, and whose they are; a board that cannot be read refuses.
 
 A lint that passed stands for the same change after a rebase that leaves it alone: a pass is
-remembered by the push's own patch (`git patch-id`), the packages it lints with the files it
+remembered by the push's own patch (`git patch-id` of the lines it adds and removes, without the
+unchanged lines a diff shows around them, which main's commits beside a pushed line change), the
+packages it lints with the files it
 writes in each of their own directories, and the kinds of run its lint makes. A push retried
 after main moved, whose rebase resolved nothing, has all three the same and is sent without
 linting again, however long the lint took and however much main changed elsewhere, dependencies
@@ -1769,8 +1771,9 @@ def own_key(root: Path, push: Push, selection: Selection,
             runs: list[Lint]) -> tuple[str, str] | None:
     """What a pass of this push's lint is remembered by, and the patches it names.
 
-    The push's own patches, the packages it lints with the files it writes in each of their
-    own directories, and the kinds of run its lint makes. A rebase that resolved nothing
+    The push's own patches (the lines it adds and removes, without the context around them),
+    the packages it lints with the files it writes in each of their own directories, and the
+    kinds of run its lint makes. A rebase that resolved nothing
     changes none of them, however much main moved: the same change replayed onto newer commits
     has the same patch-ids, lints the same packages, writes the same files in their
     directories, and asks for the same kinds of run. A rebase that resolved a conflict into
@@ -1792,7 +1795,11 @@ def own_key(root: Path, push: Push, selection: Selection,
     parts = [f"run {run.label}" for run in runs]
     patches = []
     for base, head in push.comparisons:
-        patch = subprocess.run(["git", "diff", "--no-renames", "--binary", f"{base}..{head}", "--"],
+        # The lines the push adds and removes, without the unchanged lines a diff shows around
+        # them: `git patch-id` hashes those context lines too, so a commit main took beside a
+        # pushed line gave the same change another id, and its retry linted from scratch.
+        patch = subprocess.run(["git", "diff", "--unified=0", "--no-renames", "--binary",
+                                f"{base}..{head}", "--"],
                                cwd=root, capture_output=True, check=False)
         identity = subprocess.run(["git", "patch-id", "--stable"], cwd=root, input=patch.stdout,
                                   capture_output=True, check=False).stdout.split()
