@@ -1010,7 +1010,7 @@ default = false
 # measures the compiler's leftovers, not the host's, so the test is ignored in the suites.
 [[check]]
 name = "workspace-write-cost"
-run = "cargo test --locked --profile fast -p tilo-workspace-service --features agents,test-support --lib -- --ignored --exact workspaces::durability_tests::a_write_is_answered_in_10_ms_at_ten_thousand_records\n"
+run = "cargo test --locked --profile fast -p tilo-workspace-service --features agents,test-support --lib -- --ignored --exact --nocapture workspaces::durability_tests::a_write_is_answered_in_10_ms_at_ten_thousand_records\n"
 timeout_secs = 1800
 
 # Pictures of a window filling the room the shell's bar and dock leave, on the foot and up the
