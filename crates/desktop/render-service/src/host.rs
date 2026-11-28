@@ -60,7 +60,7 @@ pub fn render_key(private: &BTreeSet<String>, workspace: Option<&str>) -> String
 /// another process serves.
 #[must_use]
 pub fn served() -> bool {
-    UnixStream::connect(tilo_paths::xdg::service_socket(wire::SERVICE)).is_ok()
+    tilo_files::native::socket::connect(&tilo_paths::xdg::service_socket(wire::SERVICE)).is_ok()
 }
 
 /// The render node of the GPU the firmware brought the display up on (`boot_vga`), which a
