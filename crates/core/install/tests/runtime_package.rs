@@ -632,16 +632,24 @@ tilo_test_env::scenario! {
         )
         .unwrap();
         // The loader every sandboxed binary execs through runs, though the payload carries no
-        // modes and the package names another entrypoint.
-        let loaders: Vec<_> = ["lib", "lib/lib64"]
-            .iter()
-            .flat_map(|dir| std::fs::read_dir(installed.join(dir)).unwrap())
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| {
-                path.file_name()
+        // modes and the package names another entrypoint. It is kept at the top of `lib/` and
+        // again under its own path's shape, which is `/lib64/...` on x86_64 and `/lib/...` on
+        // aarch64: walk `lib/` rather than name either arch's shape.
+        let mut loaders = Vec::new();
+        let mut dirs = vec![installed.join("lib")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path
+                    .file_name()
                     .is_some_and(|name| name.to_string_lossy().starts_with("ld-linux"))
-            })
-            .collect();
+                {
+                    loaders.push(path);
+                }
+            }
+        }
         assert!(!loaders.is_empty(), "the bundle holds no loader");
         for loader in loaders {
             assert_eq!(
