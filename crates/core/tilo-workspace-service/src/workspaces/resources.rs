@@ -1854,18 +1854,13 @@ impl Workspaces {
         if sealed && accepted {
             return Ok(envelopes);
         }
-        // Which version of the app the write was made with, and which the workspace runs: a
-        // write that waits for its app's surface is told apart by them.
-        let surface = |hash: Option<[u8; 32]>| hash.map_or_else(|| "none".to_owned(), hex::encode);
-        let versions = format!(
-            "the write names surface {}, the workspace runs {}, which declares no {:?} of it",
-            surface(envelopes.last().and_then(|envelope| envelope.surface)),
-            surface(candidate.running_surface(app)),
-            writes
-                .iter()
-                .flat_map(|write| undeclared_kinds(app, write))
-                .collect::<BTreeSet<_>>(),
-        );
+        // The write's surface, the workspace's and this device's.
+        let named = envelopes.last().and_then(|envelope| envelope.surface);
+        let known = collab_types::app_surface::hash_of(app);
+        let held = named.is_some_and(|hash| {
+            known == Some(hash) || crate::surfaces::read(&hex::encode(hash)).is_some()
+        });
+        let versions = surface_standing(app, [named, candidate.running_surface(app), known], held);
         let opened = candidate
             .publication()
             .opened_document(app, document, &mut keys.open())?
@@ -4061,31 +4056,18 @@ mod record_changes;
 pub(super) use record_changes::NOT_HELD_YET;
 mod verb_grants;
 
-/// The kinds of the records `write` makes or writes that this device declares for none of
-/// `app`'s: neither the surface it runs `app` with nor a record the system keeps for it.
-fn undeclared_kinds(app: &str, write: &tilo_resource_store::Written) -> Vec<String> {
-    let known = collab_types::app_surface::Surfaces::process();
-    let declared = collab_types::app_surface::bytes_of(app)
-        .and_then(|bytes| collab_types::surface::SurfaceFile::compiled(bytes).ok());
-    let mut kinds = collab_types::claim::kinds_made_in(&write.change);
-    kinds.extend(
-        collab_types::claim::store_record_kinds(
-            &write.doc,
-            None,
-            std::slice::from_ref(&write.change),
-        )
-        .into_values()
-        .flatten(),
-    );
-    kinds
-        .into_iter()
-        .filter(|kind| {
-            known.system_resource(app, kind).is_none()
-                && declared
-                    .as_ref()
-                    .is_none_or(|file| file.resource(kind).is_none())
-        })
-        .collect()
+/// What a write held for its app's surface waits for: the surface it names, the one the
+/// workspace runs, the one this device runs the app with, and whether it holds the named one.
+fn surface_standing(app: &str, hashes: [Option<[u8; 32]>; 3], kept: bool) -> String {
+    let [named, running, known] = hashes;
+    let hex = |hash: Option<[u8; 32]>| hash.map_or_else(|| "none".to_owned(), hex::encode);
+    format!(
+        "the write of {app} names surface {}, the workspace runs {}, this device runs {app} with {} and holds the named surface: {}",
+        hex(named),
+        hex(running),
+        hex(known),
+        if kept { "yes" } else { "no" }
+    )
 }
 
 // The tests write and read a device's resources through the store (`apps`) and

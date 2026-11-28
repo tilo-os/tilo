@@ -285,3 +285,17 @@ fn a_platform_verb_belongs_to_the_person_the_invocation_names() {
     let own_verb = platform_stamp("type", Some(as_person(other)), None);
     assert!(super::platform_write_belongs(Some(&own_verb), Some(person)));
 }
+
+/// A write held for its app's surface names the surface it waits for, and whether this device
+/// holds it.
+#[test]
+fn a_held_write_names_the_surface_it_waits_for() {
+    let (one, two, three) = ([1; 32], [2; 32], [3; 32]);
+    let holding = super::surface_standing("chat", [Some(one), Some(two), Some(three)], false);
+    for hash in [one, two, three] {
+        assert!(holding.contains(&hex::encode(hash)), "{holding}");
+    }
+    assert!(holding.contains("holds the named surface: no"), "{holding}");
+    let none = super::surface_standing("chat", [None, None, None], true);
+    assert!(none.contains("holds the named surface: yes"), "{none}");
+}

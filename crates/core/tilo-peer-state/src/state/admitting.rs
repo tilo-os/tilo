@@ -276,7 +276,17 @@ impl StatePeer {
                 member, by_owner, ..
             } => (*member, by_owner),
             super::authority::Authorized::Hold(prerequisite) => {
-                return self.defer(
+                // A write held for its app's surface names the surface and the app it waits
+                // for: a hold of that kind says what it is missing, never "nothing".
+                let waiting = (prerequisite == MissingPrerequisite::AppSurface).then(|| {
+                    format!(
+                        "the app surface {} of {app_id}",
+                        envelope
+                            .surface
+                            .map_or_else(|| "none".to_owned(), hex::encode)
+                    )
+                });
+                let mut report = self.defer(
                     source,
                     NeighbourMsg::AppDocument {
                         peer,
@@ -291,7 +301,11 @@ impl StatePeer {
                         prerequisite,
                         now,
                     },
-                );
+                )?;
+                if let Some(waiting) = waiting {
+                    report.summary.incomplete = Some(waiting);
+                }
+                return Ok(report);
             }
         };
         let payload = collab_types::validate_whole_document_payload_route(
