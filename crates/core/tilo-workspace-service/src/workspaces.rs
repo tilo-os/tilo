@@ -2112,6 +2112,12 @@ impl Workspaces {
             .cloned()
             .ok_or("this device does not have that workspace")?;
         let mut hosted = hosted.lock().await;
+        // Every write it answered is on disk, and none made after lands: a copy that holds it
+        // here again reads the same files.
+        let files = hosted.parts.files();
+        tokio::task::spawn_blocking(move || files.close())
+            .await
+            .map_err(|error| error.to_string())??;
         // Recorded first: a host stopped halfway keeps it released.
         let marker = hosted.path.with_extension(RELEASED);
         tilo_files::native::atomic::write(&marker, b"").map_err(|error| error.to_string())?;
@@ -3446,12 +3452,10 @@ impl Workspaces {
             let kept = if workspace.unkept {
                 workspace.keep_later()
             } else {
-                None
+                Ok(None)
             };
             drop(workspace);
-            // A flush the disk refused is warned of, and the copy written whole with the next
-            // write it takes.
-            let _ = Self::write_kept(&held, kept).await;
+            Self::write_kept(&held, kept).await?;
             // This host's own write is answered to whoever made it: a change the workspace
             // refuses here is an error of the write, not a verdict to file for another device.
             // A member's reaches it as their driver's answer, filed where they read it.

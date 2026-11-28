@@ -24,7 +24,12 @@ fn made(dir: &std::path::Path) -> (HostedWorkspace, SigningKey) {
 
 /// Write `record` into `workspace`'s copy as a member's write lands there, and keep it as such
 /// a write is kept before it is answered. `large` makes it a record stored in a part of its own.
-fn write(workspace: &mut HostedWorkspace, key: &SigningKey, record: &str, large: bool) {
+fn write(
+    workspace: &mut HostedWorkspace,
+    key: &SigningKey,
+    record: &str,
+    large: bool,
+) -> Result<(), String> {
     use automerge::transaction::Transactable as _;
     let mut doc = automerge::AutoCommit::new();
     let text = if large {
@@ -44,7 +49,7 @@ fn write(workspace: &mut HostedWorkspace, key: &SigningKey, record: &str, large:
         .publish_document(APP, record, doc.save(), key, SystemTime::now())
         .unwrap();
     workspace.unkept = true;
-    workspace.keep_followed();
+    workspace.keep_followed()
 }
 
 /// The records `path`'s workspace holds once it opens again.
@@ -81,9 +86,9 @@ fn a_write_is_appended_and_read_back_over_the_file() {
     let (mut workspace, key) = made(dir.path());
     let path = workspace.path.clone();
     let file = std::fs::read(&path).unwrap();
-    write(&mut workspace, &key, "first", false);
-    write(&mut workspace, &key, "large", true);
-    write(&mut workspace, &key, "second", false);
+    write(&mut workspace, &key, "first", false).unwrap();
+    write(&mut workspace, &key, "large", true).unwrap();
+    write(&mut workspace, &key, "second", false).unwrap();
     assert_eq!(
         std::fs::read(&path).unwrap(),
         file,
@@ -114,8 +119,8 @@ fn a_part_ending_inside_a_whole_write_loses_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, key) = made(dir.path());
     let path = workspace.path.clone();
-    write(&mut workspace, &key, "first", false);
-    write(&mut workspace, &key, "second", false);
+    write(&mut workspace, &key, "first", false).unwrap();
+    write(&mut workspace, &key, "second", false).unwrap();
     let log = path.with_extension("changes");
     let [segment] = segments(&path)[..] else {
         panic!("the writes are in one segment of the log")
@@ -128,7 +133,7 @@ fn a_part_ending_inside_a_whole_write_loses_nothing() {
 
     // Ended after the file was replaced, before its segments went: the mark names the file, so
     // its segment is not read again, and the change logged after it is.
-    write(&mut reopened, &key, "third", false);
+    write(&mut reopened, &key, "third", false).unwrap();
     let [segment] = segments(&path)[..] else {
         panic!("the start left the log empty, and the write is in one segment")
     };
@@ -137,7 +142,7 @@ fn a_part_ending_inside_a_whole_write_loses_nothing() {
     let holds = written.holds;
     assert_eq!(holds, segment, "the file written whole holds the segment");
     reopened.parts.files().write(&written).unwrap();
-    write(&mut reopened, &key, "fourth", false);
+    write(&mut reopened, &key, "fourth", false).unwrap();
     std::fs::write(log.join(holds.to_string()), held).unwrap();
     std::fs::write(
         log.join(format!("{holds}.done")),
@@ -156,11 +161,11 @@ fn a_copy_opened_earlier_does_not_replace_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, key) = made(dir.path());
     let path = workspace.path.clone();
-    write(&mut workspace, &key, "first", false);
+    write(&mut workspace, &key, "first", false).unwrap();
     let late = workspace.file_write().unwrap();
 
     let mut reopened = opened(&path, &["first"]);
-    write(&mut reopened, &key, "second", false);
+    write(&mut reopened, &key, "second", false).unwrap();
     let file = std::fs::read(&path).unwrap();
     assert!(
         workspace.parts.files().write(&late).is_err(),
@@ -182,8 +187,8 @@ fn a_change_cut_short_is_left_out() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, key) = made(dir.path());
     let path = workspace.path.clone();
-    write(&mut workspace, &key, "first", false);
-    write(&mut workspace, &key, "second", false);
+    write(&mut workspace, &key, "first", false).unwrap();
+    write(&mut workspace, &key, "second", false).unwrap();
     drop(workspace);
     let [segment] = segments(&path)[..] else {
         panic!("the writes are in one segment of the log")
@@ -194,4 +199,17 @@ fn a_change_cut_short_is_left_out() {
     std::fs::write(&segment, bytes).unwrap();
     let reopened = opened(&path, &["first"]);
     assert!(reopened.peer().document(APP, "second").is_none());
+}
+
+/// A copy this device let go writes nothing after: a write that reached it still fails to its
+/// writer, and the next opening reads what was answered before.
+#[test]
+fn a_copy_let_go_writes_nothing_and_its_writer_hears_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, key) = made(dir.path());
+    write(&mut workspace, &key, "kept", false).unwrap();
+    workspace.parts.files().close().unwrap();
+    assert!(write(&mut workspace, &key, "late", false).is_err());
+    let opened = opened(&workspace.path, &["kept"]);
+    assert!(opened.peer().document(APP, "late").is_none());
 }

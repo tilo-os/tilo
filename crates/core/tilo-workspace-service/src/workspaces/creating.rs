@@ -266,7 +266,7 @@ impl super::Workspaces {
         self.serve_direct(&hosted).await?;
         // Everything this create made is written through before it answers as done: the next
         // part opens the store as this one leaves it, whatever moment this one ends at.
-        hosted.keep_followed();
+        hosted.keep_followed()?;
         drop(hosted);
         // The apps it was founded with are written to its store, by the founder who installed them.
         self.bring_apps_over(&summary.workspace).await?;

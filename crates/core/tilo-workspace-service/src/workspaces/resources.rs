@@ -1978,7 +1978,7 @@ impl Workspaces {
         )
         .await?;
         if hosted.unkept {
-            hosted.keep_followed();
+            hosted.keep_followed()?;
         }
         // Kept by the store and the workspace's copy, the write goes out: what a device is
         // served is never a write its own store refused.
@@ -3017,13 +3017,13 @@ impl Workspaces {
             let kept = if hosted.unkept {
                 hosted.keep_later()
             } else {
-                None
+                Ok(None)
             };
             let workspace = hosted.workspace().to_owned();
             let shared = std::sync::Arc::clone(tokio::sync::OwnedMutexGuard::mutex(&hosted));
             drop(hosted);
-            // A refusal is warned of, and the copy kept again by the next write it takes.
-            let _ = Self::write_kept(&shared, kept).await;
+            let kept = Self::write_kept(&shared, kept).await;
+            let result = result.and_then(|reply| kept.map(|()| reply));
             // Every document the action wrote is kept now, so whoever it wakes reads the whole
             // action: a message's files are read with the message they were sent with.
             let documents: Vec<String> = writes

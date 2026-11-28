@@ -141,6 +141,8 @@ struct Log {
     whole: u64,
     /// A whole write of the workspace file is on its way.
     writing_whole: bool,
+    /// The workspace was let go here ([`PartFiles::close`]): nothing is logged or written after.
+    closed: bool,
 }
 
 /// A large part by its digest, with its content where it is at hand.
@@ -191,6 +193,9 @@ impl Kept {
         Ok(())
     }
 }
+
+/// Why a write of a workspace this device let go is refused.
+const LET_GO: &str = "the workspace was let go on this device";
 
 /// The frame of `change` as the log keeps it: its length (four bytes, little-endian), the first
 /// eight bytes of its BLAKE3 hash, then its postcard bytes.
@@ -444,6 +449,7 @@ impl PeerParts {
                     logged: 0,
                     whole: 0,
                     writing_whole: false,
+                    closed: false,
                 })),
                 syncing: Arc::new(Mutex::new(())),
                 writing: Arc::new(Mutex::new(0)),
@@ -772,6 +778,9 @@ impl PartFiles {
     fn append(&self, framed: &[u8]) -> Result<Appended, String> {
         let mut log = self.log();
         let log = &mut *log;
+        if log.closed {
+            return Err(LET_GO.into());
+        }
         if log.file.is_none() {
             let path = log.dir.join(log.segment.to_string());
             let file = std::fs::create_dir_all(&log.dir)
@@ -843,6 +852,17 @@ impl PartFiles {
         Ok(())
     }
 
+    /// Flush every change appended, wait for a whole write on its way, and take nothing after:
+    /// a copy that holds the workspace here again opens every write answered, and no later
+    /// write of this one lands in its files.
+    pub(super) fn close(&self) -> Result<(), String> {
+        let _written = self.writing.lock_recover();
+        let appended = self.log().appended;
+        self.sync(Appended(appended))?;
+        self.log().closed = true;
+        Ok(())
+    }
+
     /// The last segment of the log a workspace file named now holds: changes logged from now on
     /// go to the next.
     fn next_segment(&self) -> u64 {
@@ -865,6 +885,9 @@ impl PartFiles {
         let mut written = self.writing.lock_recover();
         if write.order <= *written {
             return Ok(false);
+        }
+        if self.log().closed {
+            return Err(LET_GO.into());
         }
         self.write_parts(&mut self.held(), &write.stored)?;
         // Held until the segments and parts this write replaces are gone: a part that opens the

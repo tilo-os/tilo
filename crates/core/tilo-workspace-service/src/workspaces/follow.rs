@@ -265,13 +265,11 @@ impl HostedWorkspace {
     /// write and may let it go. A write the host took in and lost that
     /// way left its record with a gap, once a later write that builds on it
     /// was committed, and the workspace no longer opened.
-    pub(super) fn keep_followed(&mut self) {
-        let Some(kept) = self.keep_later() else {
-            return;
+    pub(super) fn keep_followed(&mut self) -> Result<(), String> {
+        let Some(kept) = self.keep_later()? else {
+            return Ok(());
         };
-        if let Err(error) = kept.finish() {
-            self.not_kept(&error);
-        }
+        kept.finish().inspect_err(|error| self.not_kept(error))
     }
 
     /// A change [`Self::keep_later`] appended was not flushed, for `error`: the copy is written
@@ -289,15 +287,16 @@ impl HostedWorkspace {
     /// waits on the disk. A change costs what it changed, not the workspace's size; the file is
     /// written whole again once its log holds as much as it does, apart from any write.
     ///
-    /// A change that cannot be logged is written whole here instead, and nothing is left.
-    pub(super) fn keep_later(&mut self) -> Option<peer_parts::Kept> {
+    /// A change that cannot be logged is written whole here instead, and nothing is left; one
+    /// that cannot be written whole either is the caller's error.
+    pub(super) fn keep_later(&mut self) -> Result<Option<peer_parts::Kept>, String> {
         self.unkept = false;
         let logged = {
             let peer = self.peer.lock();
             self.parts.log(&peer, &mut self.record.peer)
         };
         match logged {
-            Ok(None) => None,
+            Ok(None) => Ok(None),
             Ok(Some(change)) => {
                 let whole = if self.parts.whole_due() {
                     self.file_write()
@@ -309,18 +308,17 @@ impl HostedWorkspace {
                 } else {
                     None
                 };
-                Some(peer_parts::Kept {
+                Ok(Some(peer_parts::Kept {
                     files: self.parts.files(),
                     change,
                     whole,
-                })
+                }))
             }
             Err(error) => {
                 tracing::debug!(workspace = %self.workspace(), %error, "the copy is written whole");
-                if let Err(error) = self.keep_whole() {
-                    self.not_kept(&error);
-                }
-                None
+                self.keep_whole()
+                    .inspect_err(|error| self.not_kept(error))?;
+                Ok(None)
             }
         }
     }
@@ -596,8 +594,10 @@ impl Workspaces {
                 }
                 workspace.keep_later()
             };
-            // A refusal is warned of, and the copy kept again by the next write it takes.
-            let _ = Self::write_kept(&workspace, kept).await;
+            let _ = tilo_failure::ignored!(
+                "a member copy's refusal was warned of, and its next write keeps it again",
+                Self::write_kept(&workspace, kept).await
+            );
         });
     }
 
@@ -608,9 +608,9 @@ impl Workspaces {
     /// write, and is answered.
     pub(super) async fn write_kept(
         workspace: &Arc<tokio::sync::Mutex<HostedWorkspace>>,
-        kept: Option<peer_parts::Kept>,
+        kept: Result<Option<peer_parts::Kept>, String>,
     ) -> Result<(), String> {
-        let Some(kept) = kept else {
+        let Some(kept) = kept? else {
             return Ok(());
         };
         let written = tokio::task::spawn_blocking(move || kept.finish())
@@ -1475,7 +1475,10 @@ impl Workspaces {
             }
         }
         if changed {
-            workspace.keep_followed();
+            let _ = tilo_failure::ignored!(
+                "a replay answers nobody: its refusal was warned of, and the next write keeps it",
+                workspace.keep_followed()
+            );
         }
         for (app, record) in written {
             self.wrote(workspace.workspace(), &app, &record);
