@@ -177,6 +177,13 @@ MIN_ALONGSIDE_ESP_FREE_BYTES=1073741824
 . "${TILO_INSTALL_SIZES:-$(dirname "$(readlink -f "$0")")/../share/tilo/install-sizes}"
 
 log()  { printf '%s\n' "$*"; }
+# Where the backend is and why it stopped, never a secret: also to the journal and to the
+# console (a server's serial line), so an install that stops is read there, not only on its screen.
+announce() {
+  [ -n "${TILO_INSTALL_TRANSIENT:-}" ] || return 0
+  logger -t tilo-install -- "$*" 2>/dev/null || true
+  { printf 'tilo-install: %s\n' "$*" > /dev/console; } 2>/dev/null || true
+}
 step() { printf '\n==> %s\n' "$*"; }
 
 # Wall-clock time per install phase, as `TILO_INSTALL_TIMING phase=NAME
@@ -202,12 +209,13 @@ phase() {
   [ "$INSTALL_STARTED_US" -ne 0 ] || INSTALL_STARTED_US="$now"
   PHASE="$1"
   PHASE_STARTED_US="$now"
+  announce "phase $1"
 }
 timing_summary() {
   phase ""
   log "TILO_INSTALL_TIMING summary${TIMING_SUMMARY} total=$(seconds_since "$INSTALL_STARTED_US")"
 }
-die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+die()  { printf 'error: %s\n' "$*" >&2; announce "error: $*"; exit 1; }
 
 # The shared immutable-image resolver above enforces the production repository
 # or the development image's exact bound origin and required-signature policy.

@@ -624,7 +624,7 @@ installer_diagnosis() {
   sleep 3
   server_vm type 5 >/dev/null 2>&1 && server_vm keys ret >/dev/null 2>&1 || return 0
   sleep 3
-  server_vm type "(id greetd; ls -laZ /run/tilo-installer; ps -eZ | grep -E 'installer|cage'; semodule -l | grep tilo; systemctl --no-pager status tilo-installer-setup tilo-staging-handoff; ausearch -m avc,user_avc -ts boot; journalctl -b --no-pager -g 'avc|tilo-installer-setup|staging-handoff' | tail -n 60) 2>&1 | sed 's/.*/TILO-DIAG: &/' > /dev/ttyS0" \
+  server_vm type "(id greetd; ls -laZ /run/tilo-installer; ps -eZ | grep -E 'installer|cage'; semodule -l | grep tilo; systemctl --no-pager status tilo-installer-setup tilo-staging-handoff; ausearch -m avc,user_avc -ts boot; systemctl --no-pager status 'tilo-install-*'; journalctl -b --no-pager -g 'avc|tilo-install|staging-handoff' | tail -n 80) 2>&1 | sed 's/.*/TILO-DIAG: &/' > /dev/ttyS0" \
     >/dev/null 2>&1 && server_vm keys ret >/dev/null 2>&1 || return 0
   sleep 15
   tr -d '\000' < "$serial" | grep -a 'TILO-DIAG: ' > "$out/installer-diagnosis-$label.txt" || true
