@@ -194,7 +194,7 @@ pub struct Calls {
     app: bool,
     /// Who composes a message where, as the workspace's live session told this app's connection
     /// ([`Self::composing_at`]).
-    composers: std::sync::Mutex<collab_types::presence::Composers<Instant>>,
+    composers: std::sync::Mutex<tilo_member_types::Composers<Instant>>,
 }
 
 enum At {
@@ -666,7 +666,7 @@ impl Calls {
     /// Who is composing a message in `resource` now, whichever app they said it in, sorted:
     /// what a window drawing the conversation shows as "… is typing", folded the same way from
     /// the words the workspace's live session hands this app
-    /// ([`collab_types::presence::Composers`]). `resource` is its id, or the published address
+    /// ([`tilo_member_types::Composers`]). `resource` is its id, or the published address
     /// an action names it by (`tl:<app>:<id>`). The app's own words are never handed back.
     ///
     /// # Errors

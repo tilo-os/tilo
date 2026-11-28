@@ -7,6 +7,7 @@
 mod availability;
 mod hue;
 mod key;
+mod spot;
 mod status;
 
 pub use availability::{Availability, IDLE_AFTER};
@@ -19,6 +20,7 @@ pub use key::{
     AppKind, DIGEST_KEY_FIELD, PathSegment, PointerSpace, PresenceKey, SelectionRange, ViewRect,
     ViewSubset,
 };
+pub use spot::Spot;
 pub use status::{
     INFERRED_STATUS_TTL, LiveStatus, MAX_ACTIVITY_BYTES, MAX_STATUS_CHARS, PresenceVisibility,
     StatusOrigin, StatusSharing,

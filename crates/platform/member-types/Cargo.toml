@@ -17,6 +17,10 @@ hex.workspace = true
 # A member says who wears its presence colour.
 tilo-presence = { version = "0.1.0", path = "../tilo-presence" }
 
+# A page's clock, which composers are read at in a browser.
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-time = "1"
+
 [dev-dependencies]
 tilo-test-env = { path = "../../../tools/test-env" }
 

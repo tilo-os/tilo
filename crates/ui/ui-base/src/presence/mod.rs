@@ -91,7 +91,7 @@ pub fn local_surface_pointer() -> PresenceKey {
 /// How long a person stays shown as composing after their last word: a draft under way is
 /// said again as they type ([`DraftSaid`]), so one who stops drops out shortly after, with no
 /// message.
-pub use collab_types::presence::COMPOSING_LINGER;
+pub use tilo_member_types::COMPOSING_LINGER;
 
 /// Longest forward caret jump still read as "this peer just wrote that" (the `Caret` arm of
 /// [`PresenceCtx::apply_remote_presence`]). Generous on purpose: a caret key is per *block*, so a
@@ -434,7 +434,7 @@ pub struct PresenceCtx {
     /// person, and the instant they last said so. A composer that stops, or a window that
     /// closes, says `composing: false`; one gone quiet without a word drops out after
     /// [`COMPOSING_LINGER`].
-    composing: collab_types::presence::Composers<Instant>,
+    composing: tilo_member_types::Composers<Instant>,
     /// The members of the workspace's last member list ([`Self::apply_members`]): a list that
     /// replaces it retires whoever is no longer on it.
     #[cfg(feature = "model")]
@@ -446,7 +446,7 @@ pub struct PresenceCtx {
     /// Where each member is in a document whose app declared its spot: the member and their
     /// point and selection, in the document's own units, keyed by the resource's presence key.
     /// A surface that draws the document places them; nobody else reads them.
-    pub spots: HashMap<PresenceKey, Vec<(MemberId, collab_types::presence::Spot)>>,
+    pub spots: HashMap<PresenceKey, Vec<(MemberId, tilo_presence::Spot)>>,
     pub remote_cursors: Vec<RemoteCursor>,
     /// Seeded by the shell from `Member::cursor_color`; falls
     /// through to [`user_color`] via [`PresenceCtx::color_for`] when unset.

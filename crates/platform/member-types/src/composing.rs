@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use tilo_member_types::MemberId;
+use crate::MemberId;
 use tilo_presence::PresenceKey;
 
 /// How long a member stays read as composing after their last word: a draft under way is said

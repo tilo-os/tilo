@@ -1154,13 +1154,15 @@ heavy = true
 arch = ["x86_64", "aarch64"]
 
 [[check]]
-# The toolkit as a Rust program outside Tilo builds it, with Tilo's model (the `model` feature)
-# off: its default features (the native window), every feature off, and the browser. Plain
-# cargo, so nothing else in the workspace turns the model on for it the way a workspace-wide
-# build unifies features. `tilo-app` with every feature off is the app layer's own floor.
+# The toolkit's base with no feature and with each of its features alone, as a build script that
+# links it with its defaults off resolves it; and the toolkit as a Rust program outside Tilo builds
+# it, with Tilo's model (the `model` feature) off: its default features (the native window), every
+# feature off, and the browser. Plain cargo, so nothing else in the workspace turns the model on
+# for it the way a workspace-wide build unifies features. `tilo-app` with every feature off is the
+# app layer's own floor.
 name = "portable"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "cargo check --locked -p tilo-ui --lib\ncargo check --locked -p tilo-ui --no-default-features --lib\ncargo check --locked --target wasm32-unknown-unknown -p tilo-ui --no-default-features --lib\ncargo check --locked -p tilo-app --no-default-features --lib\n"
+run = "for feature in '' $(python3 -c 'import tomllib; print(*tomllib.load(open(\"crates/ui/ui-base/Cargo.toml\", \"rb\"))[\"features\"])'); do\n  cargo check --locked -p tilo-ui-base --no-default-features --features \"$feature\" --lib || failed=\"$failed ${feature:-none}\"\ndone\ntest -z \"$failed\" || { echo \"tilo-ui-base does not build with only:$failed\" >&2; exit 1; }\ncargo check --locked -p tilo-ui --lib\ncargo check --locked -p tilo-ui --no-default-features --lib\ncargo check --locked --target wasm32-unknown-unknown -p tilo-ui --no-default-features --lib\ncargo check --locked -p tilo-app --no-default-features --lib\n"
 heavy = true
 
 # Every feature set an embedder builds the workspace service and the person
