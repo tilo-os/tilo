@@ -398,35 +398,58 @@ fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
 }
 
 /// An icon button's hover plate is seen on the ground it stands on, here a chrome body's. The
-/// plate is a state cue, not the control's boundary, so it is a visible step of that ground while
-/// the label on it keeps its own floor. The step is measured on the body's flat ground: the glass's
-/// sheen peaks only at the body's top-left corner and is gone by its middle.
+/// plate is a state cue, not the control's boundary, so it is a visible step of that ground, and
+/// the label keeps its own floor in every state: on the bare ground at rest, on the plate and on
+/// the press. The step is measured on the body's flat ground: the glass's sheen peaks only at the
+/// body's top-left corner and is gone by its middle.
 #[test]
 fn a_plain_hover_plate_is_a_visible_step_on_chrome() {
     use tilo_ui_app::widget::{ButtonRole, Interaction, face_colors};
     use tilo_ui_base::a11y::contrast_ratio;
     use tilo_ui_base::tokens::colors::ON_FILL_MIN_CONTRAST;
-    let hovered = Interaction {
-        hovered: true,
-        ..Interaction::default()
-    };
+    let states = [
+        ("rest", Interaction::default()),
+        (
+            "hovered",
+            Interaction {
+                hovered: true,
+                ..Interaction::default()
+            },
+        ),
+        (
+            "pressed",
+            Interaction {
+                pressed: true,
+                ..Interaction::default()
+            },
+        ),
+    ];
     for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
         let inside = theme.on_ground(tilo_ui_base::chrome::panel_ground(&theme));
         let ground = inside.tokens.colors.surfaces.content;
-        for role in [ButtonRole::Plain, ButtonRole::Bar] {
-            let (plate, _, ink) = face_colors(&inside, role, hovered);
-            let step = contrast_ratio(plate, ground);
-            assert!(
-                step >= 1.2,
-                "{} {role:?}: the hover plate is a {step:.2}:1 step on the chrome",
-                theme.name
-            );
-            let label = contrast_ratio(ink, plate);
-            assert!(
-                label >= ON_FILL_MIN_CONTRAST,
-                "{} {role:?}: the label on the hover plate is {label:.2}:1",
-                theme.name
-            );
+        for role in [ButtonRole::Plain, ButtonRole::Bar, ButtonRole::Key] {
+            for (state, interact) in states {
+                let (fill, _, ink) = face_colors(&inside, role, interact);
+                let face = if fill.components[3] <= 0.0 {
+                    ground
+                } else {
+                    fill
+                };
+                if state == "hovered" && role != ButtonRole::Key {
+                    let step = contrast_ratio(face, ground);
+                    assert!(
+                        step >= 1.2,
+                        "{} {role:?}: the hover plate is a {step:.2}:1 step on the chrome",
+                        theme.name
+                    );
+                }
+                let label = contrast_ratio(ink, face);
+                assert!(
+                    label >= ON_FILL_MIN_CONTRAST,
+                    "{} {role:?}/{state}: the label is {label:.2}:1 on the chrome",
+                    theme.name
+                );
+            }
         }
     }
 }

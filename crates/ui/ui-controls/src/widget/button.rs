@@ -917,6 +917,35 @@ const DANGER_WASH_CHROMA: f32 = 0.035;
 const FLUSH_HOVER_LIFT: f32 = 1.0;
 const FLUSH_PRESS_LIFT: f32 = 1.5;
 
+/// `ground` lifted by each of `steps` (a button's states, rising), and the one label that reads on
+/// every one: the label `wanted` takes on `ground`. Where a lift would cost that label its floor
+/// (high contrast's steps are large, and a light label on a lifted dark ground loses to it), every
+/// step is drawn back by the same share, so the states stay apart and the label stays put.
+fn lifts_under_label<const N: usize>(
+    colors: &tilo_ui_base::tokens::colors::Colors,
+    ground: vello::peniko::Color,
+    wanted: vello::peniko::Color,
+    steps: [f32; N],
+) -> ([vello::peniko::Color; N], vello::peniko::Color) {
+    use tilo_ui_base::a11y::contrast_ratio;
+    let ink = colors.ink_on(ground, wanted, ON_FILL_MIN_CONTRAST);
+    let mut share = 1.0;
+    loop {
+        let lifts = steps.map(|t| colors.lift_on(ground, t * share));
+        if lifts
+            .iter()
+            .all(|lift| contrast_ratio(ink, *lift) >= ON_FILL_MIN_CONTRAST)
+        {
+            return (lifts, ink);
+        }
+        if share < 0.2 {
+            let ink = colors.ink_on_any(&lifts, wanted, ON_FILL_MIN_CONTRAST);
+            return (lifts, ink);
+        }
+        share *= 0.75;
+    }
+}
+
 /// What a button does: a role is its whole appearance, so an app never picks a fill, an ink, an
 /// edge or a radius for one.
 ///
@@ -1078,11 +1107,11 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             (fill, edge, ink)
         }
         ButtonRole::Key => {
-            let ground = colors.surfaces.content;
-            let (rest, hover, pressed) = (
-                colors.lift_on(ground, 0.5),
-                colors.lift_on(ground, 1.0),
-                colors.lift_on(ground, 1.5),
+            let ([rest, hover, pressed], ink) = lifts_under_label(
+                colors,
+                colors.surfaces.content,
+                colors.text_primary,
+                [0.5, 1.0, 1.5],
             );
             let fill = if interact.pressed {
                 pressed
@@ -1091,17 +1120,15 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             } else {
                 rest
             };
-            let ink = colors.ink_on_any(
-                &[rest, hover, pressed],
-                colors.text_primary,
-                ON_FILL_MIN_CONTRAST,
-            );
             (fill, None, ink)
         }
         ButtonRole::Bar => {
-            let ground = colors.surfaces.content;
-            let hover = colors.lift_on(ground, FLUSH_HOVER_LIFT);
-            let pressed = colors.lift_on(ground, FLUSH_PRESS_LIFT);
+            let ([hover, pressed], ink) = lifts_under_label(
+                colors,
+                colors.surfaces.content,
+                colors.text_primary,
+                [FLUSH_HOVER_LIFT, FLUSH_PRESS_LIFT],
+            );
             let fill = if interact.pressed {
                 pressed
             } else if interact.hovered {
@@ -1109,11 +1136,6 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             } else {
                 Color::TRANSPARENT
             };
-            let ink = colors.ink_on_any(
-                &[ground, hover, pressed],
-                colors.text_primary,
-                ON_FILL_MIN_CONTRAST,
-            );
             (fill, None, ink)
         }
         ButtonRole::Plain => {
@@ -1122,13 +1144,11 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             // paints nothing: it stands on the ground its container handed it
             // (`surfaces.content`, re-pointed by `Theme::on_ground` inside a
             // region). One ink reads on the ground, the plate and the press.
-            let ground = colors.surfaces.content;
-            let hover = colors.lift_on(ground, FLUSH_HOVER_LIFT);
-            let pressed = colors.lift_on(ground, FLUSH_PRESS_LIFT);
-            let ink = colors.ink_on_any(
-                &[ground, hover, pressed],
+            let ([hover, pressed], ink) = lifts_under_label(
+                colors,
+                colors.surfaces.content,
                 colors.text_primary,
-                ON_FILL_MIN_CONTRAST,
+                [FLUSH_HOVER_LIFT, FLUSH_PRESS_LIFT],
             );
             let fill = if interact.pressed {
                 pressed
