@@ -1328,11 +1328,6 @@ action open_site(p: Place) (icon: .external_link, label: "Open the place's websi
     }
 }
 
-/// Opens the directions beside the map.
-action show_directions(a: Atlas) (icon: .route, label: "Show the directions") {
-    window_state("directions", true)
-}
-
 /// Opens or closes the directions beside the map, as its own row's toggle asks.
 action set_directions(a: Atlas, open: Bool) (icon: .route, label: "Directions") {
     window_state("directions", open)
@@ -2261,6 +2256,8 @@ view map(a: Atlas) {
         a.centre_longitude + 0.03,
         a.centre_longitude - 0.03,
     ]
+    on show directions "Directions" (icon: .route): set(show_places, true)
+        .then(set(directions, true))
     layers(fill) {
         split(side: .leading) {
             primary(min: 20rem) {
@@ -2655,7 +2652,7 @@ view map_controls(
             on press: set(show_places, not show_places)
         }
         ui.Button("Directions", icon: .route, icon_only: true, toggled: directions, keys: ["2"]) {
-            on press: set(show_places, true).then(show_directions(a))
+            on press: set(show_places, true).then(set_directions(a, true))
         }
         ui.Button("Zoom in", icon: .plus, icon_only: true, keys: ["+", "="]) {
             on press: zoom_map(a, 1.0)

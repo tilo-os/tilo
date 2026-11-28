@@ -901,6 +901,11 @@ fn sections_are_offered_as_places_with_their_icons() {
         ],
         "Console's places"
     );
+    assert_eq!(
+        places_offered("maps", "so.tilo.maps"),
+        [place("show-directions", "Directions", "route")],
+        "Maps' directions"
+    );
 }
 
 /// A check builds what is committed: `--locked` refuses a package whose ids lock its sources have

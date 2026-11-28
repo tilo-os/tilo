@@ -636,8 +636,7 @@ d-tltxak2a = Wegbeschreibung
 
 d-tltxak2a-open = Offen
 
-d-6s22d4so = Wegbeschreibung zeigen
-    .doc = Öffnet die Wegbeschreibung neben der Karte.
+d-ntx5rh7a = Wegbeschreibung
 
 d-e6sm3pwz = Geometrie
     .doc = Die Linie, die ein Abschnitt fährt: Breite, dann Länge, in dieser Reihenfolge; die Karte

@@ -878,6 +878,18 @@ mod cases {
                 < 0.4,
             "about 0.8 metres of the route stand for a screen pixel: {zoom}"
         );
+        // The directions are a place of the window: a caller opens them by name, as search and
+        // agents do.
+        let mut by_name = m.window();
+        by_name.poll_patches().unwrap();
+        assert!(by_name.show_place("directions").unwrap(), "the window has the place");
+        by_name.poll_patches().unwrap();
+        assert!(
+            of_kind(by_name.tree(), "ui.TextInput")
+                .iter()
+                .any(|node| props_text(node, "placeholder") == "From"),
+            "the place shows the directions"
+        );
         // The directions name both ends, offer a swap, and carry the map's keys. They stand in
         // the window's places column, which `2` opens.
         let mut panel = m.window();
