@@ -246,6 +246,9 @@ d-poz095x9-by = Nach
 d-bnbnc8s7 = Aufsteigend
     .doc = Sortiert den gezeigten Ordner mit dem Ältesten oder Kleinsten zuerst oder andersherum.
 
+d-a3xglejh = Anordnen
+    .doc = Ordnet den gezeigten Ordner so, wie das Fenster ihn sortiert: Ordner über Dateien, jeweils nach dem Feld, das die Person wählte, damit das Fenster zeichnet, was geordnet wurde, statt den ganzen Ordner selbst zu ordnen.
+
 d-bnbnc8s7-first = Zuerst
 
 d-4a6l65gk = Raster zeigen

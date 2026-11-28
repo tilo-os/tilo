@@ -369,15 +369,23 @@ action read_listing(f: Files, place: Text = "") uses files, time {
     }
     match File.list(path) {
         .ok(found) => {
-            listing.entries = found.map(
-                e -> Entry(
-                    name: e.name,
-                    path: e.path,
-                    folder: e.folder,
-                    size: e.size,
-                    modified: e.modified,
-                    hidden: e.hidden,
-                ),
+            // The folder is arranged as it is read, once, so a draw of the window reads the
+            // order it shows instead of ordering ten thousand entries again for every frame.
+            listing.entries = ordered_entries(
+                found
+                    .map(
+                        e -> Entry(
+                            name: e.name,
+                            path: e.path,
+                            folder: e.folder,
+                            size: e.size,
+                            modified: e.modified,
+                            hidden: e.hidden,
+                        ),
+                    )
+                    .filter(e -> not e.hidden or s.hidden),
+                s.sort,
+                s.ascending,
             )
             listing.error = ""
             listing.read = true
@@ -627,7 +635,7 @@ action put_into(
         return
     }
     if clash == "" {
-        let held = names_in(f, folder, s)
+        let held = names_in(folder)
         let meeting = paths.filter(p -> held.contains(name_of(p)))
         if not meeting.is_empty() {
             s.clash = .some(Clash(paths: paths, folder: folder, moving: moving, clashing: meeting))
@@ -659,12 +667,12 @@ action put_into(
     }
 }
 
-/// The names of what `folder` holds, as this window reads it: the listing it already has for the
-/// place it shows, the workspace's own reading of a folder of its tree, or the disk.
-fn names_in(f: Files, folder: Text, s: Session) -> List<Text> {
-    if let held = s.listings.find(l -> l.path == folder) {
-        held.entries.map(e -> e.name)
-    } else if workspace_place(folder) {
+/// The names of what `folder` holds, as this window reads it: the workspace's own reading of a
+/// folder of its tree, or the disk. The window's listing holds the entries it shows — hidden
+/// names left out and the order it sorts them in — so a name a folder holds is read from the
+/// folder itself, so a hidden one is never overwritten.
+fn names_in(folder: Text) -> List<Text> {
+    if workspace_place(folder) {
         workspace_folder(folder).entries.map(e -> e.name)
     } else {
         match File.list(folder) {
@@ -936,12 +944,24 @@ action refresh(f: Files) uses files, time (icon: .refresh, key: "Ctrl+R") {
 action sort_by(f: Files, by: SortBy) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     s.sort = by
+    arrange(f)
 }
 
 /// Sorts the folder shown oldest or smallest first, or the other way.
 action ascending(f: Files, first: Bool) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     s.ascending = first
+    arrange(f)
+}
+
+/// Arranges the folder shown in the order the window sorts it: folders above files, each by the
+/// field the person chose, so the window draws what was arranged rather than ordering the whole
+/// folder itself.
+action arrange(f: Files) {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if let l = place_listing(s) {
+        l.entries = ordered_entries(l.entries, s.sort, s.ascending)
+    }
 }
 
 /// Draws the folder as a grid of cards, or as rows.
@@ -955,10 +975,17 @@ action choose_view(f: Files, i: Int) {
     show_grid(f, i == 1)
 }
 
-/// Shows or hides the names that start with a dot.
-action toggle_hidden(f: Files, hidden: Bool) (icon: .eye, label: "Show hidden files") {
+/// Shows or hides the names that start with a dot. A folder of this device is read again, since
+/// what it holds is the entries the window shows; the workspace's own folder answers as it draws.
+action toggle_hidden(f: Files, hidden: Bool) uses files, time (
+    icon: .eye,
+    label: "Show hidden files",
+) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     s.hidden = hidden
+    if s.here != "recent" and s.here != "applications" and not workspace_place(s.here) {
+        read_listing(f, s.here)
+    }
 }
 
 /// Draws the entries at `step`: 0 smaller, 1 regular, 2 larger, as the two keys step it.
@@ -1674,8 +1701,7 @@ action paste(f: Files) uses files, time (icon: .clipboard_paste, label: "Paste",
 /// A name `folder` does not hold yet, for an entry that would land as `name`: the name itself, or
 /// “name (2)”, “name (3)” before the extension, so a paste or a drop never replaces a file.
 action free_name(f: Files, folder: Text, name: Text) -> Text uses files {
-    let s = f.sessions.first() ?? Session()
-    let held = names_in(f, folder, s)
+    let held = names_in(folder)
     if not held.contains(name) {
         return name
     }
@@ -1980,9 +2006,28 @@ fn shown(entries: List<Entry>, s: Session, found: Text) -> List<Entry> {
     } else {
         visible.filter(e -> e.name.lower().contains(asked))
     }
-    let folders = ordered(named.filter(e -> e.folder), s.sort, s.ascending)
-    let files = ordered(named.filter(e -> not e.folder), s.sort, s.ascending)
-    [folders, files].flat_map(x -> x)
+    ordered_entries(named, s.sort, s.ascending)
+}
+
+/// `entries` in the order a folder shows them: folders above files, each in the order the window
+/// sorts them. What a folder read arranges once, so a draw reads the order instead of building
+/// it again over every entry.
+fn ordered_entries(entries: List<Entry>, sort: SortBy, ascending: Bool) -> List<Entry> {
+    let folders = ordered(entries.filter(e -> e.folder), sort, ascending)
+    let files = ordered(entries.filter(e -> not e.folder), sort, ascending)
+    folders + files
+}
+
+/// The entries of the folder shown that the window draws, when the place is a folder of this
+/// device: what the read arranged, narrowed by what the person typed in the search. Ordering and
+/// the hidden names were decided when the folder was read, so a draw reads the rows on screen.
+fn folder_shown(l: Listing, found: Text) -> List<Entry> {
+    let asked = found.trim().lower()
+    if asked == "" {
+        l.entries
+    } else {
+        l.entries.filter(e -> e.name.lower().contains(asked))
+    }
 }
 
 /// The folder of the workspace's tree at `path`, as the workspace publishes it: what it holds and
@@ -2100,11 +2145,9 @@ view files(f: Files) {
         let visible: List<Entry> = if tree {
             shown(workspace_entries(s.here), s, found)
         } else if let l = listing {
-            shown(
-                if s.here == "trash" { workspace_trash() + l.entries } else { l.entries },
-                s,
-                found,
-            )
+            if s.here == "trash" {
+                shown(workspace_trash() + l.entries, s, found)
+            } else { folder_shown(l, found) }
         } else { [] }
         // The previews of the pictures in the folder shown fill in while the window shows it.
         if previews_waiting(s) {

@@ -707,6 +707,15 @@ impl Files {
         window
     }
 
+    /// The window as a screen reads it: its rows are built as they come into view, so a folder
+    /// of ten thousand is one list with ten thousand rows and only the shown ones made.
+    fn window_lazy(&self) -> ViewInstance {
+        self.host
+            .runtime()
+            .open_view(&me(), &self.view, vec![Value::resource(&self.root)])
+            .expect("the window opens")
+    }
+
     fn root_value(&self) -> Value {
         Value::resource(&self.root)
     }
@@ -790,6 +799,80 @@ fn write(home: &Path, path: &str, body: &str) {
         std::fs::create_dir_all(parent).expect("the folder");
     }
     std::fs::write(file, body).expect("the file");
+}
+
+/// Reads `count` rows of `list` from `from`, as a screen asks for the rows it shows, answering
+/// how many were built.
+fn read_rows(view: &mut ViewInstance, list: &str, from: usize, count: usize) -> usize {
+    (from..from.saturating_add(count))
+        .filter(|index| view.row(list, *index).ok().flatten().is_some())
+        .count()
+}
+
+#[test]
+fn a_folder_of_ten_thousand_entries_draws_and_scrolls_over_the_rows_on_screen() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    let many = home.join("Many");
+    std::fs::create_dir_all(&many).expect("a folder");
+    for i in 0..10_000 {
+        std::fs::File::create(many.join(format!("file-{i:05}.txt"))).expect("a file");
+    }
+    app.call("arrive", vec![app.root_value()]);
+    let reading = std::time::Instant::now();
+    app.call("go", vec![app.root_value(), Files::text("~/Many")]);
+    let read = reading.elapsed();
+
+    // A screen opens the folder and reads the rows it shows: the window's tree is built (its
+    // draw), then the rows on screen on top of it.
+    let opening = std::time::Instant::now();
+    let mut window = app.window_lazy();
+    let draw = opening.elapsed();
+    let list = lists_of(&window)
+        .first()
+        .cloned()
+        .expect("the folder stands as a list");
+    assert_eq!(
+        window.list_len(&list),
+        Some(10_000),
+        "the folder is all there"
+    );
+    let screening = std::time::Instant::now();
+    assert_eq!(read_rows(&mut window, &list, 0, 30), 30, "the first screen");
+    let screen = screening.elapsed();
+    assert!(
+        window.tree().of_kind("ui.ListItem").len() < 100,
+        "only the rows on screen stand: {}",
+        window.tree().of_kind("ui.ListItem").len()
+    );
+
+    // Scrolling to the middle builds the rows there and nothing else.
+    let scrolling = std::time::Instant::now();
+    assert_eq!(read_rows(&mut window, &list, 5_000, 30), 30, "the middle");
+    let scroll = scrolling.elapsed();
+
+    // Choosing one row draws the window again: a draw reads the order the folder was arranged
+    // in, never ordering the ten thousand again.
+    app.call(
+        "choose",
+        vec![
+            app.root_value(),
+            Value::List(vec![Files::text("~/Many/file-05000.txt")]),
+        ],
+    );
+    let redrawing = std::time::Instant::now();
+    let mut window = app.window_lazy();
+    let redraw = redrawing.elapsed();
+    let list = lists_of(&window)
+        .first()
+        .cloned()
+        .expect("the folder stands as a list");
+    assert_eq!(read_rows(&mut window, &list, 0, 30), 30, "after a choice");
+
+    eprintln!(
+        "10k folder: read {read:?}, draw {draw:?}, first screen {screen:?}, scroll {scroll:?}, \
+         redraw after a choice {redraw:?}"
+    );
 }
 
 #[test]
