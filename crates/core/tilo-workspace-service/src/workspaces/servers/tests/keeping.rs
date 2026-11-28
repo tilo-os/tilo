@@ -7,6 +7,7 @@
 )]
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use ed25519_dalek::SigningKey;
 use tilo_resource::Id;
@@ -283,6 +284,26 @@ async fn a_device_that_is_no_server_enters_what_the_list_shows_on_it() {
     assert!(
         theirs.workspaces().state(&joined).await.is_some(),
         "the workspace stays"
+    );
+
+    let passes = super::super::keeping::PASSES.load(Ordering::Relaxed);
+    let person = crate::workspaces::person_workspace::workspace_id(workspaces);
+    let route = ("so.tilo.identity", "probe");
+    for n in 0..16_u64 {
+        let edit = |doc: &mut automerge::AutoCommit| {
+            automerge::transaction::Transactable::put(doc, automerge::ROOT, "n", n)
+                .map(drop)
+                .map_err(|error| error.to_string())
+        };
+        crate::workspaces::fixtures::write_record(workspaces, &person, route, edit)
+            .await
+            .expect("the list takes the write");
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let read = super::super::keeping::PASSES.load(Ordering::Relaxed) - passes;
+    assert!(
+        (1..=2).contains(&read),
+        "sixteen writes to one record cost at most two passes, not one for each: {read}"
     );
 }
 
