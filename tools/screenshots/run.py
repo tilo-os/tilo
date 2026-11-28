@@ -456,16 +456,6 @@ def fit_window(session: Session, plan: Plan, viewport: tuple[int, int]) -> dict:
     return window_of(session, plan.app_id) or window
 
 
-def focus_window(session: Session, window: dict) -> None:
-    """Put the app's window in front by its bar's title, as a person clicking the title does: the
-    window's app describes its controls to the surface that is in front."""
-    rect = window.get("rect")
-    if not rect:
-        return
-    x, y, width, _height = rect
-    session.click_at(x + width / 2, y + 10)
-
-
 def until_actions(session: Session, app: str, deadline: float = 120.0) -> list[dict]:
     """The actions the app offers, waiting for it to publish them."""
     began = time.monotonic()
@@ -774,11 +764,9 @@ def run_situation(session: Session, plan: Plan, situation: Situation, size: str,
             session.answering(plan.app_id, deadline=120)
         except Failed:
             pass
-        window = fit_window(session, plan, viewport)
-        focus_window(session, window)
+        fit_window(session, plan, viewport)
         drive(session, plan, situation)
         shots = capture(session, plan, situation, size, app_dir, viewport)
-        focus_window(session, window_of(session, plan.app_id) or window)
     except (Failed, OSError) as error:
         status, log = "failed", str(error)
         shots = []
