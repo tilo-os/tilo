@@ -9,6 +9,9 @@ view window(p: Project) {
     state stage: Text = ""
     state macro: Text = ""
     state node: Text = ""
+    // The output this person is connecting from: theirs alone until the connection is made.
+    state output_node: Text = ""
+    state output_port: Text = ""
     on show graph "Operator graph" (icon: .git_branch): set(selected, "graph")
         .then(set(subject, ""))
         .then(set(stage, ""))
@@ -33,6 +36,9 @@ view window(p: Project) {
         .then(set(subject, receipt_digest_of_macro(project, m.slot)))
         .then(set(stage, stage_key_of_macro(project, m.slot)))
         .then(set(macro, m.slot))
+    on show(port: Port): set(selected, "graph")
+        .then(set(output_node, port_owner(project, port)))
+        .then(set(output_port, port.key))
     on show(op: Operator): set(selected, "graph")
         .then(set(node, op.node))
         .then(set(subject, ""))
@@ -83,7 +89,7 @@ view window(p: Project) {
                     }
                 }
                 if selected == "graph" {
-                    graph_body(p, node)
+                    graph_body(p, node, output_node, output_port)
                 } else if let r = shown_receipt(p, subject) {
                     receipt_body(p, r, stage, macro)
                 } else if let r = shown_report(p, subject) {

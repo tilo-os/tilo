@@ -875,25 +875,62 @@ mod cases {
     tilo_test_env::scenario! {
         fn e2e_chip_design_2;
 
-        phase the_graph_zooms_and_says_how_far;
+        phase each_window_zooms_and_connects_on_its_own;
         {
+            // Two members on one project: how far one zooms and the output one is connecting
+            // from are theirs; the connection, once made, is the project's.
             let c = Chip::new();
-            assert_eq!(c.number(&c.root, "zoom"), 100);
-            c.done(
-                "zoom_graph",
-                vec![Value::resource(&c.root), Value::text("in")],
-            );
-            assert_eq!(c.number(&c.root, "zoom"), 125);
-            let window = c.on_graph();
-            assert!(
-                holds(window.tree(), "125%"),
-                "the graph says how far it is zoomed: {}",
-                dump(window.tree())
-            );
-            c.done(
-                "zoom_graph",
-                vec![Value::resource(&c.root), Value::text("fit")],
-            );
+            c.add_operator("x", "input", vec![4, 8], 0, 0, 0);
+            c.add_operator("rms", "rms_norm", vec![4, 8], 0, 280, 0);
+            let mut mine = c.on_graph();
+            let mut theirs = c
+                .rt
+                .open_view(&person("mia"), &c.app.view("window"), vec![Value::resource(&c.root)])
+                .unwrap();
+            assert!(theirs.show_place("graph").unwrap());
+            theirs.poll_patches().unwrap();
+            let zoom_in = of_kind(mine.tree(), "ui.Button")
+                .into_iter()
+                .find(|b| b.props.get("label") == Some(&Value::text("Zoom in")))
+                .expect("the graph zooms in")
+                .key
+                .clone();
+            mine.press(&zoom_in).unwrap();
+            mine.poll_patches().unwrap();
+            theirs.poll_patches().unwrap();
+            assert!(holds(mine.tree(), "125%"), "{}", dump(mine.tree()));
+            assert!(!holds(theirs.tree(), "125%"));
+
+            // The canvas's shapes: rms (its box in three, its value input, its result output in
+            // two each), then x (its box, its value output). What a tap opens shows in the
+            // window tapped, as the host shows what a press made.
+            let canvas = of_kind(mine.tree(), "ui.Drawing")[0].key.clone();
+            let tap = |w: &mut ViewInstance, at: i64| {
+                if let InvokeOutcome::Done(Value::Ref(opened)) =
+                    w.fire_with(&canvas, "press", Some(&Value::Int(at))).unwrap()
+                {
+                    // The project itself (a tap that connected) is no item to open.
+                    w.show(&opened.target).unwrap();
+                }
+                w.poll_patches().unwrap();
+            };
+            tap(&mut mine, 10);
+            theirs.poll_patches().unwrap();
+            let connecting = "Connecting from the Value output of Input";
+            assert!(holds(mine.tree(), connecting), "{}", dump(mine.tree()));
+            assert!(!holds(theirs.tree(), connecting));
+
+            let drawn = |w: &ViewInstance| match of_kind(w.tree(), "ui.Drawing")[0].props.get("shapes") {
+                Some(Value::List(shapes)) => shapes.len(),
+                other => panic!("the canvas draws shapes: {other:?}"),
+            };
+            let before = drawn(&theirs);
+            tap(&mut mine, 3);
+            assert_eq!(c.records(&c.root, "connections").len(), 1);
+            assert_eq!(c.text(&c.root, "failure"), "");
+            theirs.poll_patches().unwrap();
+            assert_eq!(drawn(&theirs), before + 1, "the connection is drawn in both");
+            assert_eq!(drawn(&mine), drawn(&theirs));
         }
 
         phase an_operator_is_added_connected_reshaped_and_removed;
@@ -1170,54 +1207,23 @@ mod cases {
             assert_eq!(c.text(&c.root, "failure"), "Port shapes differ");
         }
 
-        phase choosing_an_output_names_what_it_can_feed;
+        phase a_press_opens_an_operator;
         {
             let c = Chip::new();
             c.add_operator("x", "input", vec![4, 8], 0, 0, 0);
             c.add_operator("rms", "rms_norm", vec![4, 8], 0, 280, 0);
-            let x = c.operator("x");
-            c.done(
-                "select_output",
-                vec![
-                    Value::resource(&c.root),
-                    Value::resource(&x),
-                    Value::text("value"),
-                ],
-            );
-            assert_eq!(
-                c.text(&c.root, "failure"),
-                "",
-                "choosing an output is refused"
-            );
-            assert_eq!(c.text(&c.root, "output_node"), "x");
-            assert_eq!(c.text(&c.root, "output_port"), "value");
-            let window = c.on_graph();
-            assert!(holds(
-                window.tree(),
-                "Connecting from the Value output of Input"
-            ));
-        }
-
-        phase the_graph_zooms_and_a_press_opens_an_operator;
-        {
-            let c = Chip::new();
-            c.add_operator("x", "input", vec![4, 8], 0, 0, 0);
-            c.add_operator("rms", "rms_norm", vec![4, 8], 0, 280, 0);
-            c.done(
-                "zoom_graph",
-                vec![Value::resource(&c.root), Value::text("in")],
-            );
-            assert_eq!(c.number(&c.root, "zoom"), 125);
-            c.done(
-                "zoom_graph",
-                vec![Value::resource(&c.root), Value::text("fit")],
-            );
-            assert_eq!(c.number(&c.root, "zoom"), 100);
-
             // The first shape of the canvas is the first operator's box.
             // It opens in the window that was tapped: the project keeps no open operator.
             let Value::Ref(tapped) =
-                c.done("tap_graph", vec![Value::resource(&c.root), Value::Int(0)])
+                c.done(
+                "tap_graph",
+                vec![
+                    Value::resource(&c.root),
+                    Value::Int(0),
+                    Value::text(""),
+                    Value::text(""),
+                ],
+            )
             else {
                 panic!("a tap on an operator says which one to open");
             };
@@ -1334,8 +1340,6 @@ mod cases {
                 "connect",
                 "disconnect",
                 "open_subflow",
-                "zoom_graph",
-                "select_output",
             ] {
                 assert!(
                     c.app.meta().action_named(action).is_some(),

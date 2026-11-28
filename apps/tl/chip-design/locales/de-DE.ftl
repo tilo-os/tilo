@@ -756,13 +756,8 @@ d-qajzmqsz = Operatoren
 
 d-ij6pw4z7 = Verbindungen
 
-d-mppe3c5h = Ausgangsknoten
-    .doc = Der Ausgang, von dem aus eine Person verbindet.
 
-d-ocvjm3oh = Ausgangsport
 
-d-vrtmdnei = Zoom
-    .doc = Wie weit der Graph gezoomt ist, in Prozent.
 
 d-yl422q4s = Fehlschlag
     .doc = Warum das Letzte, was eine Person verlangte, abgelehnt wurde, in den Worten des Geräts.
@@ -770,7 +765,6 @@ d-yl422q4s = Fehlschlag
 d-2cb665aj = Hinweis
     .doc = Was zuletzt geschah, schlicht gesagt.
 
-d-bmeexqpt-filter-zoom = Zoom
 
 d-h6rtufxk = Importanfrage
     .noun = { $count ->
@@ -1032,20 +1026,11 @@ d-bovpll5i-s = S
 d-xtme7y55 = Verwerfen
     .doc = Legt die Zeile über die letzte Ablehnung oder den letzten Erfolg ab.
 
-d-vmhkm6oz = Graph zoomen
-    .doc = Zoomt den Operatorgraphen näher, weiter weg, oder zurück auf seine ganze Ausdehnung.
 
-d-vmhkm6oz-step = Schritt
 
-d-xgsghcqx = Ausgang wählen
-    .doc = Wählt den Ausgang, von dem aus eine Person verbindet, und nennt die Eingänge, die er speisen kann.
 
-d-xgsghcqx-op = Operator
 
-d-xgsghcqx-port = Port
 
-d-mfra3i5f = Ausgang abwählen
-    .doc = Verlässt den Graphen ohne gewählten Ausgang.
 
 d-vlxtsdsp = Operator hinzufügen
     .did = fügte einen Operator hinzu
@@ -1142,6 +1127,10 @@ d-2i4xepvu = Graph antippen
     .doc = Ein Druck auf das Zeichenfeld: der Titel eines Operators öffnet seine Fakten, ein Ausgang ist das, wovon der nächste Eingang verbindet, und ein Eingang verbindet oder öffnet seinen Operator.
 
 d-2i4xepvu-index = Index
+
+d-2i4xepvu-output_node = Ausgangsknoten
+
+d-2i4xepvu-output_port = Ausgangsanschluss
 
 d-tw273e3b = Ablehnungswörter
     .w-an-endpoint-no-longer-exists = Ein Endpunkt existiert nicht mehr
@@ -1333,6 +1322,17 @@ d-frkvs7gt = Fenster
     .w-sketch-the-operators-in-the-operator = Skizziere die Operatoren im Operatorgraphen oder importiere einen technischen Bericht (JSON), um die aufgezeichneten Nachweise zu lesen.
     .w-open-the-operator-graph = Den Operatorgraphen öffnen
     .w-operators = Operatoren
+    .w-add-operator = Operator hinzufügen
+    .w-operator = Operator
+    .w-zoom-out = Verkleinern
+    .w-fit-to-window = An das Fenster anpassen
+    .w-zoom-in = Vergrößern
+    .w-structural-design-only-this-graph-does = Nur strukturelle Gestaltung. Dieser Graph führt keine Hardware aus und qualifiziert keine.
+    .w-cancel = Abbrechen
+    .w-to-connect-two-operators-choose-an = Um zwei Operatoren zu verbinden, wähle einen Ausgang und dann einen Eingang, den er speisen kann.
+    .w-no-operators-yet = Noch keine Operatoren
+    .w-add-one-to-start-designing = Füge einen hinzu, um zu gestalten.
+    .w-the-structural-operator-design = Die strukturelle Operatorgestaltung
 
 d-xfrgv6rb = Berichtsseite
     .w-imported-analytical-storage-report-source-authenticity = Analytischer Speicherbericht importiert. Echtheit der Quelle und Qualität der Quantisierung sind ungeprüft.
@@ -1558,18 +1558,6 @@ d-op24aqz3 = Operatorseite
     .w-disconnect = { $port_words } trennen
     .w-remove-operator = Operator entfernen
 
-d-lcswi4co = Graphkörper
-    .w-add-operator = Operator hinzufügen
-    .w-operator = Operator
-    .w-zoom-out = Verkleinern
-    .w-fit-to-window = An das Fenster anpassen
-    .w-zoom-in = Vergrößern
-    .w-structural-design-only-this-graph-does = Nur strukturelle Gestaltung. Dieser Graph führt keine Hardware aus und qualifiziert keine.
-    .w-cancel = Abbrechen
-    .w-to-connect-two-operators-choose-an = Um zwei Operatoren zu verbinden, wähle einen Ausgang und dann einen Eingang, den er speisen kann.
-    .w-no-operators-yet = Noch keine Operatoren
-    .w-add-one-to-start-designing = Füge einen hinzu, um zu gestalten.
-    .w-the-structural-operator-design = Die strukturelle Operatorgestaltung
 
 d-7xsknovi = Operatorgraph
 

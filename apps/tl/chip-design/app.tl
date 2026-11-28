@@ -464,12 +464,6 @@ type Project (untitled: "Chip Design") {
     verifications: Collection<Receipt>
     operators: Collection<Operator>
     connections: Collection<Connection>
-    /// The operator whose own facts the window shows.
-    /// The output a person chose to connect from.
-    output_node: Text = ""
-    output_port: Text = ""
-    /// How far the graph is zoomed, in percent.
-    zoom: Int = 100
     /// Why the last thing a person asked for was refused, in the engine's words.
     failure: Text = ""
     /// What last happened, said plainly.
@@ -1133,39 +1127,6 @@ action dismiss(p: Project) {
     p.notice = ""
 }
 
-/// Zooms the operator graph in, out, or back to its whole extent.
-action zoom_graph(p: Project, step: Text) (icon: .search, label: "Zoom the graph") {
-    if step == "in" {
-        p.zoom = if p.zoom < 400 { p.zoom + 25 } else { 400 }
-    } else if step == "out" {
-        p.zoom = if p.zoom > 25 { p.zoom - 25 } else { 25 }
-    } else if step == "fit" {
-        p.zoom = 100
-    } else {
-        p.failure = "There is no zoom step by that name"
-    }
-}
-
-/// Chooses the output a person connects from, naming the inputs it can feed.
-action select_output(p: Project, op: Operator, port: Text) (
-    icon: .git_branch,
-    label: "Choose output",
-) {
-    if not op.outputs.any(out -> out.key == port) {
-        p.failure = "This output port no longer exists"
-        return
-    }
-    p.output_node = op.node
-    p.output_port = port
-}
-
-/// Leaves the graph without a chosen output.
-action clear_output(p: Project) {
-    p.output_node = ""
-    p.output_port = ""
-}
-
-/// Shows one operator's own facts, or closes them.
 /// Adds an operator of `kind` after the ones already in the graph, on a four-wide grid.
 // ---------------------------------------------------------------------------
 // Building the structural design
