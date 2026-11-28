@@ -4042,7 +4042,10 @@ impl NavShell {
         let mut nodes = Vec::new();
         for column in Column::ALL {
             let header = at(&self.headers, column);
-            if header.more.is_open() || !header.more.is_shown() {
+            if header.more.is_open()
+                || !header.more.is_shown()
+                || !self.laid_out_parts.contains(&Part::More(column))
+            {
                 continue;
             }
             let count = header.actions.len();

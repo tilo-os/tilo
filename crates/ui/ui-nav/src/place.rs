@@ -289,6 +289,8 @@ fn place_header(
         fit.menu_from
             .map_or(items.len(), |from| from.min(items.len()))
     };
+    // What the row gives its title up against is the actions it never gives up, menu apart.
+    let kept = kept.max(must);
 
     // The title: what it says, and what its actions must leave it. A title the row can give
     // only an ellipsis is given no width at all rather than a name that reads as nothing: the
@@ -352,7 +354,7 @@ fn place_header(
         (true, true, kept)
     } else if !title_starved
         && let Some(words) = words
-        && trailing(&full, words + 1) <= band
+        && trailing(&full, (words + 1).max(must)) <= band
     {
         (false, true, words + 1)
     } else if trailing(&compact, kept) <= band {
@@ -437,7 +439,7 @@ fn place_header(
     }
     if let Some(index) = more {
         let rect = match more_size {
-            Some((_, (mw, mh))) => centred(x, mw, mh),
+            Some((_, (mw, mh))) => centred(x.min(trail - mw).max(lead), mw, mh),
             None => Rect::ZERO,
         };
         if let Some(slot) = placed.get_mut(index) {

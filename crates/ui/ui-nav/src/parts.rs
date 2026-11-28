@@ -13,7 +13,6 @@ impl NavShell {
                 Part::Title(..)
                     | Part::Leading(..)
                     | Part::Action(..)
-                    | Part::More(..)
                     | Part::Controls
                     | Part::Filter
                     | Part::Toggle

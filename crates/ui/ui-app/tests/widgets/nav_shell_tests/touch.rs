@@ -3,10 +3,11 @@
 use super::*;
 use tilo_ui_app::headless::InspectionNode;
 use tilo_ui_app::widget::Button;
+use tilo_ui_base::a11y::{AccessNode, Role};
 use tilo_ui_base::interaction::InteractionEnvironment;
 
 fn actions() -> Vec<Element> {
-    (0..6)
+    (0..10)
         .map(|i| {
             Box::new(Button::icon_only(
                 &format!("act-{i}"),
@@ -40,7 +41,7 @@ tilo_test_env::scenario! {
 
     // Actions an app hands the shell after the window told it a finger reaches it (the header
     // of a page a press opened) draw at the bar's control height, as the first ones did.
-    phase actions_handed_over_on_a_touchscreen_are_bar_controls;
+    phase a_touchscreen_sizes_the_shells_controls_and_names_their_commands;
     {
         let theme = Theme::light();
         let side = f64::from(theme.tokens.metrics.min_pointer_target);
@@ -61,6 +62,20 @@ tilo_test_env::scenario! {
             (rect.width() - side).abs() < 0.5 && (rect.height() - side).abs() < 0.5,
             "the new action draws {side}×{side}: {rect:?}"
         );
+        harness.root_mut::<NavShell>().set_overview(Some(TestLeaf::fill("overview").boxed().0));
+        harness.root_mut::<NavShell>().set_overview_header("Inbox", actions());
+        settle(&mut harness, 1024, 768);
+        let window = |h: &Driver| h.root::<NavShell>().accessibility().expect("window").children;
+        let name = |node: &AccessNode| node.role == Role::MenuItem;
+        let square = rect_of(&harness.inspection().root, "nav-shell-more-overview").expect("the More");
+        assert!(square.width() >= 48.0, "the More draws a finger's square: {square:?}");
+        assert!(window(&harness).into_iter().any(|node| name(&node)), "the row names its commands");
+        harness.click_at(square.x1 - 1.0, square.center().y);
+        let header = at(harness.root::<NavShell>().test_headers(), Column::Overview);
+        assert!(!header.more.menu_labels().is_empty(), "a press in the square opens it");
+        harness.root_mut::<NavShell>().set_overview(None);
+        settle(&mut harness, 1024, 768);
+        assert!(window(&harness).into_iter().all(|node| !name(&node)));
     }
 
     // A screen that went somewhere deeper has one navigation affordance: its way back, at the

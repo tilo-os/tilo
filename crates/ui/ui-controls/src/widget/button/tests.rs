@@ -644,6 +644,12 @@ tilo_test_env::scenario! {
                 },
             );
             assert_eq!(fired.get(), 1);
+            use vello::kurbo::Shape as _;
+            b.set_painted_hit_for_tests(Rect::new(4.0, 4.0, 36.0, 36.0).to_path(0.01));
+            dispatch(&mut b, tilo_ui_base::synthetic_input::cursor_moved(1.0, 1.0));
+            dispatch(&mut b, tilo_ui_base::synthetic_input::mouse_press());
+            dispatch(&mut b, tilo_ui_base::synthetic_input::mouse_release());
+            assert_eq!(fired.get(), 2, "a press in the box's corner is the button's");
         }
 
         cursor_shape_is_pointer_over_button();

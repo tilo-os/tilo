@@ -2282,12 +2282,7 @@ impl Button {
     }
 
     fn takes(&self, point: Point) -> bool {
-        match &self.painted_hit {
-            Some(hit) => {
-                tilo_ui_base::part_paint::hit_contains(hit, point - self.rect.origin().to_vec2())
-            }
-            None => self.hit_rect().contains(point),
-        }
+        self.rect.contains(point)
     }
 
     pub fn hit_rect(&self) -> Rect {
@@ -3056,6 +3051,11 @@ impl Button {
     /// The area a pointer presses the button in.
     pub fn hit_rect_for_tests(&self) -> Rect {
         self.hit_rect()
+    }
+
+    /// The face a draw would have left, so a test meets a drawn button without painting one.
+    pub fn set_painted_hit_for_tests(&mut self, hit: vello::kurbo::BezPath) {
+        self.painted_hit = Some(hit);
     }
 }
 
