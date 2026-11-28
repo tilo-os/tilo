@@ -198,3 +198,22 @@ fn a_handlers_receipt_is_its_invocations_answer() {
         InvocationUpdate::Failed { .. }
     ));
 }
+
+/// A line a job types runs as whom its invocation's caller acts for, and a job whose app claims
+/// it acts for another member, or in another workspace, is refused: the claim is the app's word.
+#[test]
+fn a_job_claiming_another_member_than_its_invocations_caller_is_refused() {
+    let (person, other) = ("a".repeat(64), "b".repeat(64));
+    let agent = tilo_actions::remote::Caller::own_person(person.as_str())
+        .delegated_to("scout")
+        .in_workspace("w");
+    assert_eq!(super::vouched(&agent, &person, "w"), Ok(()));
+    for (by, workspace) in [(other.as_str(), "w"), (&person, "v"), ("", "w")] {
+        assert!(
+            super::vouched(&agent, by, workspace).is_err(),
+            "{by} in {workspace}"
+        );
+    }
+    let theirs = tilo_actions::remote::Caller::own_person(other.as_str()).in_workspace("w");
+    assert!(super::vouched(&theirs, &person, "w").is_err());
+}

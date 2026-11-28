@@ -85,10 +85,14 @@ pub struct WorkspaceShells {
     browsers: Option<PathBuf>,
     /// Who serves the agent socket of the workspaces' machines to their sessions' programs.
     agents: Option<Arc<dyn crate::hosted_vm::MachineAgents>>,
+    vouch: Option<Arc<Vouch>>,
     sessions: Arc<Mutex<HashMap<(String, String), Shared>>>,
 }
 
 type FilesOf = dyn Fn(&str) -> PathBuf + Send + Sync;
+
+/// Whom the job at a path acts as in a workspace, as the device that keeps the job knows it.
+pub type Vouch = dyn Fn(&str, &str) -> Option<Person> + Send + Sync;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Payer {
@@ -231,8 +235,16 @@ impl WorkspaceShells {
             on_machine: false,
             browsers: None,
             agents: None,
+            vouch: None,
             sessions: Arc::default(),
         }
+    }
+
+    /// A line typed at a session's prompt for a job runs as whom `vouch` says the job acts as.
+    #[must_use]
+    pub fn vouching(mut self, vouch: Arc<Vouch>) -> Self {
+        self.vouch = Some(vouch);
+        self
     }
 
     /// The same shells, whose sessions' programs in a workspace's machine find Tilo's MCP
@@ -520,6 +532,10 @@ impl WorkspaceShells {
                 stopped: Arc::clone(&stopped),
                 terminal: Arc::clone(&terminal),
                 cooked: Mutex::new(None),
+                workspace: workspace.to_owned(),
+                vouch: self.vouch.clone(),
+                identity: Arc::clone(&identity),
+                before: Mutex::new(Vec::new()),
             }),
             notices_out,
         );
@@ -745,6 +761,11 @@ struct HostPlace {
     stopped: Arc<AtomicBool>,
     terminal: HeldTerminal,
     cooked: Mutex<Option<libc::termios>>,
+    workspace: String,
+    vouch: Option<Arc<Vouch>>,
+    identity: Identity,
+    /// Whom the session ran as before a job's line.
+    before: Mutex<Vec<Option<Person>>>,
 }
 
 /// What a session's interactive terminal says it is: Terminal's emulator.
@@ -757,6 +778,18 @@ impl Place for HostPlace {
 
     fn clear_interrupt(&self) {
         self.stopped.store(false, Ordering::SeqCst);
+    }
+
+    fn acts_for(&self, job: Option<&str>) {
+        let person = job.and_then(|job| self.vouch.as_ref()?(&self.workspace, job));
+        let mut identity = self.identity.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut before = self.before.lock().unwrap_or_else(PoisonError::into_inner);
+        if job.is_some() {
+            before.push(std::mem::replace(&mut *identity, person));
+        } else if let Some(was) = before.pop() {
+            *identity = was;
+        }
+        drop((identity, before));
     }
 
     fn now(&self) -> i64 {

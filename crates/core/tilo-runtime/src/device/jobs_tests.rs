@@ -79,6 +79,10 @@ struct Recorded {
 struct Effects(Arc<Mutex<Recorded>>);
 
 impl JobEffects for Effects {
+    fn actor(&self, _: &str, _: &str, _: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+
     fn progress(&self, record: &Value) {
         self.0.lock().unwrap().progress.push(record.clone());
     }

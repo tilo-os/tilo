@@ -215,6 +215,9 @@ pub trait Host: Send + Sync {
     /// Forget a pending interrupt, once it has stopped what it was for.
     fn clear_interrupt(&self) {}
 
+    /// Run what follows as the member the job `job` acts as, and as before again for `None`.
+    fn acts_for(&self, _job: Option<&str>) {}
+
     /// Seconds since the Unix epoch.
     fn now(&self) -> i64 {
         0

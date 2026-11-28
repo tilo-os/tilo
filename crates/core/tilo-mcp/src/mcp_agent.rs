@@ -61,9 +61,6 @@ pub use tilo::TaskHosts;
 pub(super) use tilo::TaskLink;
 use tilo::actions_note;
 pub use tilo::{Go, TaskProgram};
-/// A person's own line in a run's conversation, run in the task's host as they are
-/// (shell.md §8.1): what the API's `person_line` hands on.
-pub use tilo::{PersonStep, literals_in};
 pub(super) use tilo::{ProgramForms, Programs};
 
 #[cfg(test)]

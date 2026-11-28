@@ -55,7 +55,9 @@ pub fn call(op: &str, input: &str, opener: &dyn Opener) -> Result<String, String
             let bytes = crate::input::encode_paste(text(&ask)?, live.modes());
             answered(live.write(&bytes))
         }),
-        "run" => with_live(&ask, |live| answered(live.run_as(text(&ask)?, agent(&ask)))),
+        "run" => with_live(&ask, |live| {
+            answered(live.run_as(text(&ask)?, agent(&ask), None))
+        }),
         "answer_history" => with_live(&ask, |live| history(&ask, live)),
         "interrupt" => with_live(&ask, |live| answered(live.interrupt())),
         "clear" => with_live(&ask, |live| {
@@ -287,7 +289,7 @@ fn begin_run(job: &str, live: std::sync::Arc<Live>, command: String, agent: bool
         .spawn(move || {
             let job = handle_job;
             let (_, cursor) = live.events(0);
-            if let Err(error) = live.run_as(&command, agent) {
+            if let Err(error) = live.run_as(&command, agent, None) {
                 set_job(&job, json!({"state": "failed", "why": error.to_string()}));
                 return;
             }
@@ -623,7 +625,7 @@ fn begin_run_told(job: &str, live: Arc<Live>, command: String, agent: bool, move
             let moved = told;
             moved.moved(State::Running, json!({}));
             let (_, cursor) = live.events(0);
-            if let Err(error) = live.run_as(&command, agent) {
+            if let Err(error) = live.run_as(&command, agent, Some(&job)) {
                 moved.failed(&error.to_string());
                 if let Ok(mut jobs) = running().lock() {
                     jobs.remove(&job);

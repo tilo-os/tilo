@@ -31,11 +31,12 @@
 //! shell said at its prompt that it reads them (`in=1` on the prompt mark):
 //!
 //! ```text
-//! input ← ESC ] 133 ; R ; k=<key> ; cmd=<b64> [; agent=1] BEL
+//! input ← ESC ] 133 ; R ; k=<key> ; cmd=<b64> [; agent=1] [; job=<path>] BEL
 //! ```
 //!
 //! It replaces whatever was typed, shows as if typed, and runs; `agent=1`
-//! says an agent asked, and its output takes the agent rendering.
+//! says an agent asked, and its output takes the agent rendering. `job`
+//! names the job it runs for ([`crate::host::Host::acts_for`]).
 
 pub(crate) mod complete;
 pub(crate) mod keys;
@@ -65,7 +66,11 @@ pub(crate) enum Read {
     Line(String),
     Eof,
     Cancelled,
-    Requested { line: String, agent: bool },
+    Requested {
+        line: String,
+        agent: bool,
+        job: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -209,6 +214,7 @@ enum Incoming {
     Run {
         line: String,
         agent: bool,
+        job: Option<String>,
     },
 }
 
@@ -232,6 +238,7 @@ fn incoming(body: &str, key: &str) -> Option<Incoming> {
         "R" => Some(Incoming::Run {
             line: unb64(mark.get("cmd")?)?,
             agent: mark.get("agent") == Some("1"),
+            job: mark.get("job").map(str::to_owned),
         }),
         _ => None,
     }
@@ -479,12 +486,12 @@ impl Shell {
                         }
                         self.redraw(screen, edit);
                     }
-                    Some(Incoming::Run { line, agent }) => {
+                    Some(Incoming::Run { line, agent, job }) => {
                         edit.search = None;
                         edit.line = Line::new(&line);
                         self.redraw(screen, edit);
                         self.leave(screen, edit);
-                        return Read::Requested { line, agent };
+                        return Read::Requested { line, agent, job };
                     }
                     None => {}
                 }
@@ -986,7 +993,7 @@ mod tests {
             let run = format!("R;k=key;cmd={};agent=1", b64("ls -R"));
             assert!(matches!(
                 incoming(&run, "key"),
-                Some(Incoming::Run { line, agent: true }) if line == "ls -R"
+                Some(Incoming::Run { line, agent: true, job: None }) if line == "ls -R"
             ));
         }
 

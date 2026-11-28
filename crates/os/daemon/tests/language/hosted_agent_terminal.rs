@@ -538,6 +538,8 @@ fn a_commands_git_identity_is_the_agent_that_asked_as_the_workspace_names_it() {
             .await,
         );
         assert!(!failed, "her command is taken: {ran}");
+        // A call on her key is a program she runs: it asks her, and runs once she allows it.
+        allow(host).await;
         // The person this computer founded is unnamed there, so their programs sign as a
         // member of it, at the workspace's address.
         let hers = format!("Tilo member <tilo-member@{WORKSPACE_NAME}.tilo>");

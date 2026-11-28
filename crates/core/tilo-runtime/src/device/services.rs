@@ -3361,6 +3361,44 @@ impl Daemon {
             jobs.serve_effects(tilo_app_host::collab_app_broker::JobHandlers::new(
                 broker.state(),
             ));
+            // A line a job types at a workspace shell's prompt runs as whom the job's invocation
+            // acts for, as the workspace names them.
+            #[cfg(target_os = "linux")]
+            {
+                let jobs = Arc::clone(&jobs);
+                let copies = workspaces.copies().clone();
+                let _ = super::take_work::VOUCH.set(Box::new(move |workspace, job| {
+                    let handle = tilo_rt::app().handle();
+                    let record = handle.block_on(jobs.running(job))?;
+                    (record.get("workspace")?.as_str() == Some(workspace)).then_some(())?;
+                    let actor = record.get("actor")?;
+                    let member: tilo_actions::MemberId =
+                        serde_json::from_value(actor.get("member")?.clone()).ok()?;
+                    let name = actor
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let caller = match member.as_agent() {
+                        Some((agent, person)) => {
+                            tilo_actions::remote::Caller::local_person(person.clone())
+                                .delegated_to(agent)
+                        }
+                        None => tilo_actions::remote::Caller::local_person(member.person_id()?),
+                    }
+                    .named(name);
+                    let summary = handle.block_on(copies.summary(workspace)).ok()?;
+                    let names: Vec<_> = summary
+                        .members
+                        .into_iter()
+                        .map(|m| (m.id, m.name))
+                        .collect();
+                    tilo_agent_session::shell::person_of(
+                        &caller,
+                        &names,
+                        &format!("{}.tilo", summary.name),
+                    )
+                }));
+            }
             let cancelling = Arc::clone(&jobs);
             broker.state().serve_job_canceller(Arc::new(
                 move |invocation: &tilo_actions::InvocationId| {

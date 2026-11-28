@@ -89,6 +89,8 @@ impl HeldRun {
 struct Asked {
     command: String,
     agent: bool,
+    /// The job it runs for: the shell runs it as that job's member, once its host vouches.
+    job: Option<String>,
 }
 
 /// What the session knows of its shell's marks, as the threads that type into it read it.
@@ -554,30 +556,32 @@ impl Live {
     ///
     /// Why the write failed.
     pub fn run(&self, command: &str) -> std::io::Result<()> {
-        self.run_as(command, false)
+        self.run_as(command, false, None)
     }
 
     /// Run one command line at the shell's prompt, `agent` saying an agent asked: a shell that
     /// marks its commands takes it once it shows its prompt, in place of what was half typed
-    /// there, and one that reads Terminal's marks knows who asked. A shell that marks nothing
-    /// is typed into now.
+    /// there, and one that reads Terminal's marks knows who asked, and the job it runs for. A
+    /// shell that marks nothing is typed into now.
     ///
     /// # Errors
     ///
     /// Why the write failed.
-    pub fn run_as(&self, command: &str, agent: bool) -> std::io::Result<()> {
+    pub fn run_as(&self, command: &str, agent: bool, job: Option<&str>) -> std::io::Result<()> {
         let mut prompt = self
             .shared
             .prompt
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !prompt.marked {
+        // A job's line waits for a marking shell's first prompt, to run as the job's member.
+        if !prompt.marked && (job.is_none() || self.session.commands_key().is_none()) {
             drop(prompt);
             return self.write(&typed_line(command));
         }
         prompt.waiting.push_back(Asked {
             command: command.to_owned(),
             agent,
+            job: job.map(str::to_owned),
         });
         self.type_waiting(prompt)
     }
@@ -595,10 +599,14 @@ impl Live {
         let line = if prompt.reads_input {
             use base64::Engine as _;
             format!(
-                "\x1b]133;R;k={};cmd={}{}\x07",
+                "\x1b]133;R;k={};cmd={}{}{}\x07",
                 prompt.key,
                 base64::engine::general_purpose::STANDARD.encode(&asked.command),
-                if asked.agent { ";agent=1" } else { "" }
+                if asked.agent { ";agent=1" } else { "" },
+                asked
+                    .job
+                    .map(|job| format!(";job={job}"))
+                    .unwrap_or_default()
             )
             .into_bytes()
         } else {

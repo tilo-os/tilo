@@ -20,11 +20,17 @@ struct Command {
     text: String,
     /// An agent asked for it: its output takes the agent rendering.
     agent: bool,
+    /// The job it runs for, as whom it runs.
+    job: Option<String>,
 }
 
 impl Command {
     const fn typed(text: String) -> Self {
-        Self { text, agent: false }
+        Self {
+            text,
+            agent: false,
+            job: None,
+        }
     }
 }
 
@@ -93,7 +99,7 @@ impl Shell {
                 // `in=1`: this shell reads Terminal's marks on its input.
                 self.out(&format!("\x1b]133;A;k={key}{reads}\x07"));
             }
-            let Some(Command { text, agent }) = self.read_command() else {
+            let Some(Command { text, agent, job }) = self.read_command() else {
                 return self.exit_trap(self.last_status);
             };
             crate::editor::lock_state(&self.editor).ran(&text);
@@ -116,7 +122,12 @@ impl Shell {
             if agent {
                 self.render = crate::commands::Render::Agent;
             }
+            // A line run for a job runs as whom the job acts as.
+            self.host.acts_for(job.as_deref());
             let result = self.run_in_foreground(&text);
+            if job.is_some() {
+                self.host.acts_for(None);
+            }
             self.render = render;
             self.set_run(None);
             self.host.clear_interrupt();
@@ -168,12 +179,13 @@ impl Shell {
                     prompt = self.vars.scalar("PS1").unwrap_or_default();
                     continue;
                 }
-                Some(Read::Requested { line, agent }) => {
+                Some(Read::Requested { line, agent, job }) => {
                     // Asked for at the prompt: whatever was half typed,
                     // over however many lines, is not part of it.
                     return Some(Command {
                         text: format!("{line}\n"),
                         agent,
+                        job,
                     });
                 }
                 None => {

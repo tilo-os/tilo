@@ -52,6 +52,12 @@ pub trait JobEffects: Send + Sync {
 
     /// The last live job of `invocation` ended.
     fn release(&self, invocation: &str);
+
+    /// Whom a job started under `invocation` acts as: its caller's member and name ([`vouched`]).
+    ///
+    /// # Errors
+    /// The invocation runs no longer, or its caller is not whom `by` names.
+    fn actor(&self, invocation: &str, workspace: &str, by: &str) -> Result<Value, String>;
 }
 
 impl AppBrokerState {
@@ -413,6 +419,42 @@ impl JobEffects for JobHandlers {
     fn release(&self, invocation: &str) {
         self.inner.broker.release_jobs(invocation);
     }
+
+    fn actor(&self, invocation: &str, workspace: &str, by: &str) -> Result<Value, String> {
+        let broker = &self.inner.broker;
+        let invocation = invocation
+            .parse()
+            .map_err(|_| "the job names no invocation")?;
+        let (caller, _) = broker
+            .running_peer(&invocation)
+            .and_then(|peer| broker.running_for(peer, invocation))
+            .ok_or("the call that started the job no longer runs")?;
+        vouched(&caller, by, workspace)?;
+        let member = caller.acting().member_id();
+        Ok(serde_json::json!({"member": member, "name": caller.agent_name()}))
+    }
+}
+
+/// Refuses a job whose `by` or `workspace`, its app's word, is not whom and where its
+/// invocation's `caller` acts.
+pub(crate) fn vouched(
+    caller: &tilo_actions::remote::Caller,
+    by: &str,
+    workspace: &str,
+) -> Result<(), String> {
+    let acting = caller.acting();
+    let person = acting.member_id().and_then(|member| {
+        member
+            .as_agent()
+            .map(|(_, person)| person.as_str())
+            .or_else(|| member.person_id())
+    });
+    if Some(by) != person || Some(workspace) != caller.workspace() {
+        return Err(format!(
+            "the job claims to act for {by}, which the call that started it does not"
+        ));
+    }
+    Ok(())
 }
 
 /// What a ended job's own record comes to, for an invocation no handler ends.

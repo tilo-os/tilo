@@ -291,6 +291,11 @@ fn keep_vm_leases(holding: &Arc<ServiceWorkspaces>, vms: PathBuf) {
     }
 }
 
+/// Whom a job acts as, for every workspace shell here, once the daemon's jobs exist.
+#[cfg(target_os = "linux")]
+pub(crate) static VOUCH: std::sync::OnceLock<Box<ush::workspace_shell::Vouch>> =
+    std::sync::OnceLock::new();
+
 /// This device's workspaces' shells, ush's: the folder of the synced replica of each
 /// workspace's files once `replicas` holds them, and the hosted-VM service it runs programs on.
 #[cfg(target_os = "linux")]
@@ -304,6 +309,7 @@ pub(crate) fn workspace_shells(
     let member = profile.to_path_buf();
     let holder = Arc::downgrade(workspaces);
     WorkspaceShells::from_env(profile.join(STATE))
+        .vouching(Arc::new(|workspace, job| VOUCH.get()?(workspace, job)))
         .with_files(move |workspace| {
             // The workspace's files are held from its first run on, a workspace
             // entered for the run included.

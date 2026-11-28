@@ -111,18 +111,24 @@ impl Processes {
     /// The process `from` (its start `generation`) starts the engine job `job` as its own app in
     /// its own workspace: run on the device's engine host, or, for work that needs what only the
     /// app's own process may hold, run there while the device holds that process.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a job's start read top to bottom: each refusal, then where it runs"
+    )]
     pub(super) fn engine_start(self: &Arc<Self>, from: &HostKey, generation: u64, job: &EngineJob) {
         let Some(jobs) = self.jobs().cloned() else {
             tracing::warn!(job = job.job, app = %from.app, "this device keeps no record of jobs, so it runs none");
             return;
         };
         let starter = process_key(from, generation);
+        let actor = jobs.actor(&job.invocation, &job.workspace, &job.by);
         // What the job's record says from its first word: whose call started it, for whom, and
         // what its app asked to run as it moves and once it ends.
         let first = |state: &str, detail: Value| {
             let mut record = json!({
                 "invocation": job.invocation,
                 "by": job.by,
+                "actor": actor.clone().unwrap_or_default(),
                 "op": job.op,
                 "state": state,
                 "detail": detail,
@@ -161,6 +167,9 @@ impl Processes {
                 ),
                 &starter,
             );
+        }
+        if let Err(why) = &actor {
+            return refuse(why.clone(), &starter);
         }
         if self.engines().known.contains_key(&job.job) {
             return refuse("a job of that name runs already".to_owned(), &starter);

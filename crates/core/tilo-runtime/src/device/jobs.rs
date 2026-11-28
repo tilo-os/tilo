@@ -363,6 +363,30 @@ impl DeviceJobs {
         ended.len()
     }
 
+    /// Whom a job started under `invocation` acts as ([`JobEffects::actor`]): nobody under none.
+    ///
+    /// # Errors
+    /// Why the job is refused.
+    pub fn actor(&self, invocation: &str, workspace: &str, by: &str) -> Result<Value, String> {
+        match self.effects.get() {
+            Some(effects) if !invocation.is_empty() => effects.actor(invocation, workspace, by),
+            _ => Ok(Value::Null),
+        }
+    }
+
+    /// This device's running job at `path`, waited for: its line may reach the shell first.
+    pub async fn running(&self, path: &str) -> Option<Value> {
+        let (device, job) = tilo_actions::remote::parse_job_path(path)?;
+        (device == self.device).then_some(())?;
+        let mut moved = self.revision.subscribe();
+        loop {
+            if let Some(held) = self.records.lock_recover().get(&job) {
+                return (!ended_state(state_of(&held.value))).then(|| held.value.clone());
+            }
+            moved.changed().await.ok()?;
+        }
+    }
+
     /// The app whose read rule decides who reads job `job`, and where: the app's record of the
     /// workspace it runs in. `None` when the device runs no such job.
     #[must_use]

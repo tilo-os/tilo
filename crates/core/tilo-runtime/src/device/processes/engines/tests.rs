@@ -88,6 +88,10 @@ struct Effects {
 }
 
 impl JobEffects for Effects {
+    fn actor(&self, _: &str, _: &str, _: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+
     fn progress(&self, record: &Value) {
         self.moves.lock().unwrap().push(record.clone());
         self.moved.notify_all();

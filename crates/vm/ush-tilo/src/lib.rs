@@ -222,6 +222,9 @@ pub trait Place: Send + Sync {
 
     fn clear_interrupt(&self) {}
 
+    /// As [`ush_shell::host::Host::acts_for`].
+    fn acts_for(&self, _job: Option<&str>) {}
+
     /// Seconds since the Unix epoch.
     fn now(&self) -> i64 {
         0
@@ -528,6 +531,10 @@ impl Host for TiloHost {
 
     fn clear_interrupt(&self) {
         self.0.place.clear_interrupt();
+    }
+
+    fn acts_for(&self, job: Option<&str>) {
+        self.0.place.acts_for(job);
     }
 
     fn now(&self) -> i64 {
