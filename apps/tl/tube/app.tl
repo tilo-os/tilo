@@ -585,32 +585,20 @@ fn kind_colour(category: Text) -> Text {
     } else if category == "music_offtopic" { "#ff9400" } else { "#7a00ff" }
 }
 
-/// One span the player marks on its seek bar, as its JSON wants it.
-type Mark {
-    start: Float
-    end: Float
-    colour: Text
-    label: Text
-}
-
-/// The segments of `v` whose kinds the person sees marked, as the JSON the player draws on its
-/// seek bar: one span each, in its kind's colour, where it plays.
+/// The segments of `v` whose kinds the person sees marked, as the player draws them on its
+/// seek bar: `start|end|colour|label` for each, one after another, in its kind's colour where it
+/// plays.
 fn segment_marks(yt: YouTube, v: Video, who: Actor) -> Text {
     let pref = prefs_for(yt, who)
     if not (pref?.sponsorblock ?? true) or v.duration <= 0 {
-        return "[]"
+        return ""
     }
-    let marks = yt.segments
+    yt.segments
         .filter(s -> s.video_key == v.key and kind_mode(pref, s.category) != "disabled")
         .map(
-            s -> Mark(
-                start: s.start.to_float() / v.duration.to_float(),
-                end: s.end.to_float() / v.duration.to_float(),
-                colour: kind_colour(s.category),
-                label: kind_name(s.category),
-            ),
+            s -> "{s.start.to_float() / v.duration.to_float()}|{s.end.to_float() / v.duration.to_float()}|{kind_colour(s.category)}|{kind_name(s.category)}",
         )
-    json.encode(marks)
+        .join(";")
 }
 
 /// What a kind of marked segment is, in the settings' words: what the community marks it for.

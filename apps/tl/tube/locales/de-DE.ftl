@@ -1004,24 +1004,12 @@ d-qynvz25p-filter-dearrow_thumbnails = DeArrow-Vorschaubilder
 d-wd57h6sj = Hinweis
     .doc = Was die App zuletzt getan hat, in einer Zeile, die die Person liest und schließen kann: ein kopierter Link, ein übersprungener Abschnitt, ein Link, der nichts nennt.
 
-d-yfq4vjou = Markierung
-    .doc = Ein Bereich, den der Player auf seinem Suchbalken markiert, wie sein JSON ihn will.
-    .noun = { $count ->
-        [one] Markierung
-       *[other] Markierungen
-    }
 
-d-yfq4vjou-filter-start = Anfang
 
-d-yfq4vjou-filter-end = Ende
 
-d-qfhxacs2 = Anfang
 
-d-d5gbfrel = Ende
 
-d-fobtwecd = Farbe
 
-d-46trohtv = Bezeichnung
 
 d-iual7x4i = Link kopieren
     .doc = Kopiert den Link eines Videos und sagt, welchen es kopiert hat.

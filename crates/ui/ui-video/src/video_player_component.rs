@@ -65,9 +65,9 @@ pub struct VideoPlayerProps {
     /// The words of the chosen track, as the WebVTT document it is: drawn over the picture as
     /// the playhead reaches each cue.
     pub captions: Option<String>,
-    /// Spans of the video the view marks on its seek bar, as JSON: each an object of `start` and
-    /// `end` (shares, `0..=1`), `colour` (`#rrggbb`) and `label`, which assistive technology
-    /// announces.
+    /// Spans of the video the view marks on its seek bar: `start|end|colour|label` for each, one
+    /// after another, separated by `;` — shares `0..=1`, a colour `#rrggbb`, and a label
+    /// assistive technology announces.
     #[component(data)]
     pub markers: Option<String>,
     /// Whether it begins again when it ends.

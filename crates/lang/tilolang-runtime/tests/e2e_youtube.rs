@@ -1269,7 +1269,7 @@ mod cases {
                 vec![Value::resource(&w.yt), Value::Bool(false)],
             );
             let page = w.open("video_page", vec![Value::resource(&video)]);
-            assert_eq!(marks(&page), "[]", "nothing is marked while the marks are off");
+            assert_eq!(marks(&page), "", "nothing is marked while the marks are off");
         }
 
         phase a_skipped_segment_says_which_one_it_skipped;

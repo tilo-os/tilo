@@ -10483,6 +10483,14 @@
           }
         },
         {
+          "name": "markers",
+          "doc": "Spans of the video the view marks on its seek bar: `start|end|colour|label` for each, one after another, separated by `;` — shares `0..=1`, a colour `#rrggbb`, and a label assistive technology announces.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
+        },
+        {
           "name": "repeat",
           "doc": "Whether it begins again when it ends.",
           "type": "bool"

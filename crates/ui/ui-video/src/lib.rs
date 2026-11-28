@@ -265,28 +265,31 @@ pub struct Marker {
     pub label: String,
 }
 
-/// The spans a view's JSON names: `[{"start":0.1,"end":0.3,"colour":"#00d400","label":"Sponsor"}]`.
-/// A list that does not read marks nothing, so a bad prop never spoils the player.
-fn parse_markers(json: &str) -> Vec<Marker> {
-    #[derive(serde::Deserialize)]
-    struct Named {
-        start: f64,
-        end: f64,
-        #[serde(default)]
-        colour: String,
-        #[serde(default)]
-        label: String,
-    }
-    let permille = |share: f64| (share.clamp(0.0, 1.0) * 1000.0).round() as u16;
-    serde_json::from_str::<Vec<Named>>(json)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|named| named.end > named.start)
-        .map(|named| Marker {
-            start_permille: permille(named.start),
-            end_permille: permille(named.end),
-            colour: named.colour,
-            label: named.label,
+/// The spans a view names, as `start|end|colour|label` one after another, separated by `;`:
+/// shares, `0..=1`. A span that does not read, or ends where it starts, marks nothing, so a bad
+/// prop never spoils the player.
+fn parse_markers(markers: &str) -> Vec<Marker> {
+    let permille = |share: &str| {
+        share
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|share| (share.clamp(0.0, 1.0) * 1000.0).round() as u16)
+    };
+    markers
+        .split(';')
+        .filter_map(|span| {
+            let mut parts = span.split('|');
+            let start = permille(parts.next()?)?;
+            let end = permille(parts.next()?)?;
+            let colour = parts.next().unwrap_or("").trim().to_owned();
+            let label = parts.next().unwrap_or("").trim().to_owned();
+            (end > start).then_some(Marker {
+                start_permille: start,
+                end_permille: end,
+                colour,
+                label,
+            })
         })
         .collect()
 }
@@ -924,9 +927,9 @@ impl VideoPlayer {
     }
 
     /// Show the words of `vtt`, a WebVTT document, over the picture; `None` turns captions off.
-    /// Marks the spans of the video a view names, as its JSON: each an object of `start` and
-    /// `end` (shares, `0..=1`), `colour` (`#rrggbb`) and `label`, which assistive technology
-    /// announces. An unreadable list marks nothing.
+    /// Marks the spans of the video a view names: `start|end|colour|label` for each, one after
+    /// another, separated by `;` — shares `0..=1`, a colour `#rrggbb`, and a label assistive
+    /// technology announces. A span that does not read marks nothing.
     pub fn set_markers(&mut self, markers: Option<&str>) {
         let parsed = markers.map(parse_markers).unwrap_or_default();
         if parsed != self.markers {
