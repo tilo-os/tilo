@@ -569,3 +569,57 @@ d-bzdpeux4 = Datei gebunden
 d-bzdpeux4-done = Gespeichert
 
 d-bzdpeux4-format = Format
+
+d-krxfmbtz = Kommentarfaden
+    .doc = Ein Kommentar, den die Seite gemacht hat, wie eine Datei Kommentare schreibt: die Kennung, die die ihn verankernde Markierung hält, wer ihn schrieb, wann, was gesagt wurde und die Antworten darunter.
+    .noun = { $count ->
+        [one] Kommentarfaden
+       *[other] Kommentarfäden
+    }
+
+d-set6h6lh = Id
+
+d-xumcajw4 = Autor
+
+d-kls2mfhu = Datum
+
+d-q5ntjtxi = Text
+
+d-agduqisf = Antworten
+
+d-uqrv76uw = Antwort
+    .doc = Eine Antwort unter einem Kommentar, den die Seite gemacht hat, wie eine Datei sie schreibt.
+    .noun = { $count ->
+        [one] Antwort
+       *[other] Antworten
+    }
+
+d-6dmzsric = Autor
+
+d-dpudmgsh = Datum
+
+d-xcx67ffj = Text
+
+d-5q4glkug = Herkunftsdatei
+    .doc = Die Adresse der Datei, aus der das Dokument geöffnet wurde, wie der Dateiwähler sie nannte: dorthin schreibt Speichern die Datei, sodass die Teile, die die Seite nie zeigt — ihre Kopf- und Fußzeile, ihre Fußnoten, ihre Lesezeichen, ihr Seitenlayout und die Bilder, die sie trägt — so bleiben, wie diese Datei sie schrieb. Leer für eine Seite, die von nirgendwo kam oder die ein Speichern zu einer eigenen Datei gemacht hat.
+
+d-c7nch7k7 = In eine Datei speichern
+    .doc = Schreibt das Dokument in die Datei unter dem Pfad, in dem Format, das die Erweiterung des Pfades nennt.
+    .w-name-the-file-to-save-to = Nennen Sie die Datei, in die gespeichert werden soll
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
+    .w-name-the-file-s-format-as = Nennen Sie das Format der Datei als ihre Erweiterung, etwa Berichte/Plan.docx
+
+d-c7nch7k7-path = Pfad
+
+d-q4kwa6zp = In eine Datei speichern
+
+d-22tfhkwg = Eine Datei umwandeln
+    .doc = Schreibt die Dokumentdatei unter dem Pfad erneut in einem anderen Format, daneben, und antwortet, wohin geschrieben wurde.
+    .w-name-the-file-to-convert = Nennen Sie die Datei, die umgewandelt werden soll
+    .w-name-the-format-to-write = Nennen Sie das Format, das geschrieben werden soll
+
+d-22tfhkwg-path = Pfad
+
+d-22tfhkwg-to = Format
+
+d-srzxmiqa = Eine Datei umwandeln
