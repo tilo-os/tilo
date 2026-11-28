@@ -1540,6 +1540,18 @@ fn an_origin_connector_runs_at_the_app_host() {
         ["native", "identity"],
         "it is handed what the daemon made for it, and no collaboration connection: {launch}"
     );
+    // The store the daemon resolved the app in is named to the launcher: it runs as an account
+    // of its own, which may find another store, or none.
+    let store = rest
+        .windows(2)
+        .find(|pair| pair[0] == "--apps-data-dir")
+        .map(|pair| pair[1])
+        .expect("the launcher is told the store the daemon resolved the app in");
+    assert_eq!(
+        Path::new(store),
+        root.join("store"),
+        "the fixture store the daemon reads: {launch}"
+    );
     connector.kill().unwrap();
     assert!(
         !connector.wait().unwrap().success(),

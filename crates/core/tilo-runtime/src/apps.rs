@@ -117,6 +117,13 @@ struct Runs {
     window: Option<u64>,
 }
 
+/// A connection, by the workspace and the app it is.
+type EndedKey = (String, String);
+
+/// A connection of an app that keeps its own process, having ended on its own: how long it ran
+/// and what ended it.
+type EndedRun = (Duration, String);
+
 /// A start that has already happened: the answer a call gets when the process that takes it
 /// runs already.
 fn ready_when_started() -> tilo_app_host::services::WindowlessStart {
@@ -185,6 +192,9 @@ pub struct Apps {
     /// Why each app's long-lived connection is not running here, and when this device tries it
     /// again.
     failures: Arc<Failures>,
+    /// A connection of an app that keeps its own process, having ended on its own: how long it
+    /// ran and why, until the device's turn of it reads that and backs off.
+    ended_soon: Arc<Mutex<HashMap<EndedKey, EndedRun>>>,
     /// How a start that failed is retried.
     retry: Retry,
     /// Who starts a decided launch's process: this daemon, or the seat's shell.
@@ -325,6 +335,7 @@ impl Apps {
             data_home,
             connectors: connectors::Connectors::default(),
             failures: Arc::default(),
+            ended_soon: Arc::default(),
             retry: Retry::default(),
             #[cfg(target_os = "linux")]
             launcher_candidates,
@@ -1133,7 +1144,7 @@ impl Apps {
                 .map(drop);
         }
         let launch = self.start(app_id, workspace).await?;
-        self.watch(app_id, launch, move || {
+        self.watch(app_id, launch, move |_, _| {
             // The default presentation's launch lock lives while its app runs: a start during
             // it waits, or shows the window this one published.
             drop(guard);
@@ -1537,12 +1548,12 @@ impl Apps {
     }
 
     /// Follow `launch` on a thread of its own until it ends, then forget its record: what a start
-    /// leaves running. `ended` runs once it did.
+    /// leaves running. `ended` runs once it did, with how long it ran and what ended it.
     fn watch(
         &self,
         app: &str,
         launch: Launch,
-        ended: impl FnOnce() + Send + 'static,
+        ended: impl FnOnce(Duration, &str) + Send + 'static,
     ) -> std::io::Result<()> {
         let watched = app.to_owned();
         let pid = launch.pid;
@@ -1552,12 +1563,14 @@ impl Apps {
         std::thread::Builder::new()
             .name("tilo-app-reaper".into())
             .spawn(move || {
-                watch_end(&watched, launch);
+                let began = std::time::Instant::now();
+                let reason = watch_end(&watched, launch);
+                let ran = began.elapsed();
                 launched.forget(pid);
                 if let Some(ticket) = ticket {
                     tickets.forget(ticket);
                 }
-                ended();
+                ended(ran, &reason);
             })
             .map(drop)
     }
@@ -1575,8 +1588,21 @@ impl Apps {
         let launch = self.start_showing(app, workspace, shows, record, &Runs::default())?;
         let ticket = self.launched.ticket(launch.pid);
         let launch = self.started(launch, app).await?;
-        self.watch(app, launch, || {})
-            .map_err(|error| format!("could not watch the launched app: {error}"))?;
+        // A connection of an app that keeps its own process is backed off by its own end: the
+        // device's turn of it reads what ended it here, as it reads a connector's.
+        let connector =
+            crate::device::package_runs::runs_in_process(app) && !self.keeps_its_own_process(app);
+        let own_process = shows == Shows::Connection && !connector;
+        let ended_soon = Arc::clone(&self.ended_soon);
+        let key = (workspace.to_owned(), app.to_owned());
+        self.watch(app, launch, move |ran, reason| {
+            if own_process {
+                ended_soon
+                    .lock_recover()
+                    .insert(key, (ran, reason.to_owned()));
+            }
+        })
+        .map_err(|error| format!("could not watch the launched app: {error}"))?;
         Ok(ticket)
     }
 
@@ -1615,7 +1641,7 @@ impl Apps {
             ..Runs::default()
         };
         let launch = self.start_showing_ticketed(ticket, app, workspace, shows, open, &runs)?;
-        self.watch(app, launch, || {})
+        self.watch(app, launch, |_, _| {})
             .map_err(|error| format!("could not watch the launched app: {error}"))
     }
 
@@ -1644,7 +1670,7 @@ impl Apps {
         #[cfg(target_os = "linux")]
         linux::serve_renders();
         let launch = self.start_showing(app, workspace, Shows::Window, None, &Runs::default())?;
-        self.watch(app, launch, || {})
+        self.watch(app, launch, |_, _| {})
             .map_err(|error| format!("could not watch {app}'s window: {error}"))
     }
 }
@@ -1670,7 +1696,7 @@ fn open_uri(open: &str) -> Result<String, String> {
 /// Follow `app`'s `launch` until it ends, and say how: an app the device started that stops
 /// while the device runs is a start or an app that failed, and how it ended and the last of
 /// what it wrote are the only trace of why. An app the person closed ends clean.
-fn watch_end(app: &str, launch: Launch) {
+fn watch_end(app: &str, launch: Launch) -> String {
     let stderr = std::sync::Arc::clone(&launch.stderr);
     let pid = launch.pid;
     let status = launch.wait();
@@ -1679,16 +1705,30 @@ fn watch_end(app: &str, launch: Launch) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .trim()
         .to_owned();
-    let said = said.as_str();
     match &status {
         Some(status) if status.success() => {
             tracing::info!(app, pid, %status, said, "an app ended");
+            if said.is_empty() {
+                "it ended by itself".to_owned()
+            } else {
+                said
+            }
         }
         Some(status) => {
             tracing::error!(app, pid, %status, said, "an app ended as it ran");
+            if said.is_empty() {
+                format!("it ended ({status})")
+            } else {
+                said
+            }
         }
         None => {
             tracing::error!(app, pid, said, "an app ended without a status");
+            if said.is_empty() {
+                "it ended without a status".to_owned()
+            } else {
+                said
+            }
         }
     }
 }

@@ -281,6 +281,20 @@ pub struct LaunchOptions {
     /// What the person gave this app a choice on, bound into its sandbox at the reference each was
     /// answered with: exactly these, read and written as each choice allows, and nothing else.
     pub granted: Vec<GrantedPath>,
+    /// The app store the daemon that decided this launch resolved the app in, and its system
+    /// store when it reads one: the launch verifies the app against these, never against the
+    /// store its own environment names. A launch this daemon starts with no person's session
+    /// runs as an account of its own, which may find another store, or none.
+    pub apps_store: Option<AppsStore>,
+}
+
+/// The app stores a launch is verified against: what the daemon that decided it resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppsStore {
+    /// The user store the daemon reads installed apps from.
+    pub user: PathBuf,
+    /// The system store it reads beside it, when it has one.
+    pub system: Option<PathBuf>,
 }
 
 /// One path the person chose for an app: the host file or folder behind it, the reference the app
@@ -328,6 +342,7 @@ impl Default for LaunchOptions {
             tilolang_joined: None,
             handed_services: Vec::new(),
             granted: Vec::new(),
+            apps_store: None,
         }
     }
 }
@@ -1456,10 +1471,30 @@ pub(crate) fn verified_original_manifest(
     let refusal =
         || LaunchError::InvalidServiceLaunch("original signed package launch changed".into());
     let app = opts.app_id.as_deref().ok_or_else(refusal)?;
-    let installed = package_store::find_installed(app)
+    let installed = original_catalog(opts)?
+        .find(app)
         .map_err(|_| refusal())?
         .ok_or_else(refusal)?;
     verified_launch_installation(&installed, manifest_path, payload_root, expected)
+}
+
+/// The stores a launch verifies its app against: the ones the daemon that decided it resolved
+/// and handed it, else the ones this process's environment names.
+fn original_catalog(opts: &LaunchOptions) -> Result<package_store::Catalog, LaunchError> {
+    let Some(store) = &opts.apps_store else {
+        return package_store::Catalog::from_env().map_err(|_| {
+            LaunchError::InvalidServiceLaunch("original signed package launch changed".into())
+        });
+    };
+    let system = store
+        .system
+        .as_ref()
+        .map(|data_dir| package_store::SystemStore {
+            data_dir: data_dir.clone(),
+            payload_dir: package_store::layout::system_payload_dir(),
+            interfaces: package_store::interfaces::system_interfaces(),
+        });
+    Ok(package_store::Catalog::at(&store.user, system))
 }
 
 /// Which entrypoint binary the launch targets, and the arguments it forwards.
@@ -3491,6 +3526,68 @@ fn drain_bounded(
         }
     }
     Ok(captured)
+}
+
+/// The store a launch verifies its app against comes from the daemon that decided it, never
+/// from the environment: a launch the device's app host starts runs as an account of its own,
+/// which may find another store, or none.
+#[cfg(test)]
+mod apps_store_tests {
+    use super::*;
+
+    const APP: &str = "so.tilo.bridge";
+    const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// A store holding one installed row for [`APP`], written as the store keeps it.
+    fn store(root: &Path) {
+        let key = "22".repeat(32);
+        let payload = root.join("pkgs").join(HEX);
+        let meta = root.join("pkgs").join(format!("{HEX}.pkg"));
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(
+            package_store::layout::Layout::new(root).registry(),
+            format!(
+                "[[entry]]\nid = {APP:?}\nversion = \"0.1.0\"\npackage_id_hex = {HEX:?}\n\
+                 payload_root = {:?}\nmanifest_path = {:?}\npublisher_key_hex = {key:?}\n",
+                payload.display().to_string(),
+                meta.join("manifest.toml").display().to_string(),
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_store_comes_from_the_launch_not_the_environment() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (daemons, elsewhere) = (root.join("daemons"), root.join("elsewhere"));
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        store(&daemons);
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.remove("TILO_APPS_SYSTEM_DIR")
+            .set("TILO_APPS_DATA_DIR", &elsewhere);
+        // The environment names a store that holds nothing: a launch that read it would find no
+        // app, and refuse to run the one its daemon resolved.
+        let found = original_catalog(&LaunchOptions::default())
+            .unwrap()
+            .find(APP)
+            .unwrap();
+        assert!(found.is_none(), "the environment's store holds no {APP}");
+        let opts = LaunchOptions {
+            apps_store: Some(AppsStore {
+                user: daemons.clone(),
+                system: None,
+            }),
+            ..LaunchOptions::default()
+        };
+        let found = original_catalog(&opts)
+            .unwrap()
+            .find(APP)
+            .unwrap()
+            .expect("the store the daemon handed holds it");
+        assert_eq!(found.payload_root, daemons.join("pkgs").join(HEX));
+    }
 }
 
 #[cfg(test)]

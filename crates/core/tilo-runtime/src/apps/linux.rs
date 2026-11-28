@@ -663,6 +663,14 @@ fn command(
     // The person's grants for this app, in the file the launcher reads them
     // from: the same one a desktop session writes. A capture's directories are its launch's
     // alone, so its file is written apart, where no other launch of the app reads it.
+    // The stores this daemon resolved `app` in, named to the launcher: a launch it starts with
+    // no person's session runs as an account of its own, which may find another store, or none.
+    if let Some(catalog) = apps.catalog.as_ref() {
+        command.arg("--apps-data-dir").arg(catalog.user().root());
+        if let Some(system) = catalog.system() {
+            command.arg("--apps-system-dir").arg(&system.data_dir);
+        }
+    }
     let capabilities = launcher::capabilities::write_capability_file(
         &writes.map_or_else(
             || apps.root.join("tilo/capabilities"),

@@ -46,6 +46,10 @@ use crate::packet::{Descriptor, Packet};
 /// Where the device's app host listens (`tilo-app-host.socket`).
 pub const SOCKET: &str = "/run/tilo-app-host.sock";
 
+/// What a launch the host starts is told it has no session of anyone's: there is no login's
+/// scope to join and no bus of a person's to ask, and an app's held connection needs neither.
+pub const NO_SESSION_ENV: &str = "TILO_NO_SESSION";
+
 /// How long an app has to end after its host asked it to, before it is killed.
 const END_GRACE: Duration = Duration::from_secs(10);
 
@@ -181,6 +185,7 @@ pub fn serve(link: &Descriptor) -> io::Result<()> {
     }
     command
         .env("XDG_RUNTIME_DIR", &runtime.dir)
+        .env(NO_SESSION_ENV, "1")
         .stdout(Stdio::inherit())
         .stderr(Stdio::piped());
     let hold = crate::launch_hold::install(&mut command)?;

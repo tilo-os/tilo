@@ -159,6 +159,14 @@ enum Cmd {
         /// none of these by path.
         #[arg(long = "handed-service", hide = true)]
         handed_services: Vec<String>,
+        /// The app store the daemon that decided this launch resolved the app in: the launch
+        /// verifies the app against it, never against the store its own environment names
+        /// (`LaunchOptions::apps_store`).
+        #[arg(long = "apps-data-dir", hide = true)]
+        apps_data_dir: Option<PathBuf>,
+        /// Its system store, when it reads one.
+        #[arg(long = "apps-system-dir", hide = true)]
+        apps_system_dir: Option<PathBuf>,
         /// Trusted service argv, forwarded verbatim after the entrypoint.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         rest: Vec<String>,
@@ -763,6 +771,8 @@ fn run_cli_args(command: Cmd) -> Option<RunCliArgs> {
         tilolang_origin_reader,
         tilolang_joined,
         handed_services,
+        apps_data_dir,
+        apps_system_dir,
         rest,
     } = command
     else {
@@ -793,6 +803,8 @@ fn run_cli_args(command: Cmd) -> Option<RunCliArgs> {
         tilolang_origin_reader,
         tilolang_joined,
         handed_services,
+        apps_data_dir,
+        apps_system_dir,
         rest,
     })
 }
@@ -1005,6 +1017,8 @@ struct RunCliArgs {
     tilolang_origin_reader: bool,
     tilolang_joined: Option<String>,
     handed_services: Vec<String>,
+    apps_data_dir: Option<PathBuf>,
+    apps_system_dir: Option<PathBuf>,
     rest: Vec<String>,
 }
 
@@ -1069,6 +1083,10 @@ fn run_gui_command(args: RunCliArgs) -> ExitCode {
         tilolang_origin_reader: args.tilolang_origin_reader,
         tilolang_joined: args.tilolang_joined,
         handed_services: args.handed_services,
+        apps_store: args.apps_data_dir.map(|user| launcher::run::AppsStore {
+            user,
+            system: args.apps_system_dir,
+        }),
         granted: granted_from(args.grants),
     };
     // Held from before the package is verified until the app exits, so an update meanwhile leaves the
@@ -1185,6 +1203,12 @@ fn verify_in_app_cgroup(
 /// session target, which would end it — and everything else in that target — when the host's
 /// desktop does.
 fn enter_app_scope(app_id: &str) {
+    // The device's app host starts a launch with no person's session: no login's scope to join,
+    // and no bus of anyone's to ask for one.
+    if std::env::var_os(runtime_portal::app_host::NO_SESSION_ENV).is_some() {
+        tilo_startup_metrics::handoff_mark("scope-skipped");
+        return;
+    }
     if !tilo_machine::owns_the_machine() {
         tilo_startup_metrics::handoff_mark("scope-skipped");
         return;
@@ -1537,6 +1561,7 @@ fn run_installed(
         tilolang_origin_reader: false,
         tilolang_joined: None,
         handed_services: Vec::new(),
+        apps_store: None,
         granted: Vec::new(),
     };
     match launcher::run::launch_with(&manifest, &entry.payload_root, &opts) {

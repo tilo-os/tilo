@@ -114,6 +114,31 @@ impl HostConnections for Apps {
     }
 
     fn ended(&self, workspace: &str, app: &str) -> Option<StartRefusal> {
+        // An app that keeps its own process ended on its own: it is backed off by how long it
+        // ran and what it said, as a connector is, rather than started again on every look.
+        let ended = self
+            .ended_soon
+            .lock_recover()
+            .remove(&(workspace.to_owned(), app.to_owned()));
+        if let Some((ran, reason)) = ended {
+            if ran >= self.retry.settled {
+                self.failures.forget(workspace, app);
+                return None;
+            }
+            let reason = if reason.is_empty() {
+                format!("{app} ended right after it started")
+            } else {
+                reason
+            };
+            return Some(self.failures.failed(
+                workspace,
+                app,
+                &self.package_of(app),
+                reason,
+                None,
+                self.retry,
+            ));
+        }
         let (reason, up) = self.connectors.ended(app, workspace)?;
         if up >= self.retry.settled {
             // It ran a connection's span: whatever failed before is over.
@@ -212,7 +237,7 @@ impl Apps {
     /// Whether `app`'s held connection is its own process: a package that carries a program
     /// (`[entrypoint] script`) runs that program as the connection, beside the module its code
     /// runs from, where a tilolang app's connection is its origin's connector.
-    fn keeps_its_own_process(&self, app: &str) -> bool {
+    pub(super) fn keeps_its_own_process(&self, app: &str) -> bool {
         self.installed()
             .into_iter()
             .find(|installed| installed.app_id == app)

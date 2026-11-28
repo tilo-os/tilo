@@ -107,6 +107,15 @@ impl Connections {
             holding.renewed_ms = now_ms;
         }
         if !host.runs(&key.0, &key.1) {
+            // A start that failed waits out what the daemon asked before this device asks again:
+            // one app's refused launch is not a loop.
+            if self
+                .again_at_ms
+                .get(key)
+                .is_some_and(|again| now_ms < *again)
+            {
+                return;
+            }
             // A connection that ended soon after it came up is a failure like a start that never
             // did: it backs off the same way, and its own words are the reason.
             if let Some(refusal) = host.ended(&key.0, &key.1) {
@@ -204,7 +213,11 @@ impl Connections {
     /// Stop the connection `key` held here, and let go of its claim when `release`: a claim
     /// that lapsed or was lost is left to go silent.
     async fn give_up(&mut self, host: &dyn HostConnections, key: &Key, release: bool) {
-        host.stop(&key.0, &key.1);
+        // Only a process that runs is stopped: a start that failed has none, and stopping what
+        // does not run would forget why it failed, restarting it on the next look.
+        if host.runs(&key.0, &key.1) {
+            host.stop(&key.0, &key.1);
+        }
         if let Some(holding) = self.holding.remove(key)
             && release
         {

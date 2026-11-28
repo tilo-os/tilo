@@ -816,7 +816,14 @@ class MachineDaemon:
                     path.chmod(0o755 if runs else 0o644)
                 else:
                     path.chmod(0o550 if runs else 0o440)
-        self.IMAGE.chmod(0o750)
+        # A device's computer store is readable by the accounts that run its apps: the app host
+        # starts an app with no person's session as an account of its own, and reads the package
+        # it runs — its payload, its signed record, the publishers it trusts — from here. The
+        # store's own directories stay the person's; this is where every account enters it.
+        self.IMAGE.chmod(0o755)
+        with contextlib.suppress(OSError):
+            parent = self.IMAGE.parent
+            parent.chmod(parent.stat().st_mode | 0o055)
         return system, publishers, user
 
     def _died(self):
