@@ -153,7 +153,8 @@ async fn a_page_and_the_other_persons_desktop_talk_in_their_conversations_record
         document_attestation_id(&route.app_id, &route.cluster_id, &route.document),
         OpKind::Change,
         std::time::SystemTime::now(),
-        2,
+        // Alice's desktop's first write of the record: a write is numbered per author.
+        1,
         metadata,
     );
     desktop.write(&route, op);
