@@ -4208,14 +4208,18 @@ impl Checker<'_> {
             let format = self.expr_as(&format.value, &Ty::Text);
             return Ex::host(Imp::FileOfDocument, vec![named, markdown, format], Ty::File);
         }
-        // `File.of_rich_document(name, rich, format)`: the editor's text — comments and tracked
-        // changes and all — written as a document of that format, what a document saves back as.
+        // `File.of_rich_document(name, rich, format, kept, comments)`: the editor's text —
+        // comments and tracked changes and all — written as a document of that format, what a
+        // document saves back as. `kept` is the address of the file the page was opened from,
+        // whose parts the editor never shows are written back as it had them (empty for a page
+        // that came from nowhere); `comments` the comments the page made, as JSON, written into
+        // the file as its own.
         if name.name == "of_rich_document" {
-            let [named, rich, format] = args else {
+            let [named, rich, format, kept, comments] = args else {
                 self.err(
                     "E022",
                     span,
-                    "`File.of_rich_document` takes the file's name, the text to write and the format: `File.of_rich_document(\"Notes.docx\", d.body, \"docx\")`",
+                    "`File.of_rich_document` takes the file's name, the text to write, the format, the address of the file whose parts are kept and the comments the page made: `File.of_rich_document(\"Notes.docx\", d.body, \"docx\", d.kept, threads)`",
                 );
                 for a in args {
                     let _ = self.expr(&a.value, None);
@@ -4225,7 +4229,13 @@ impl Checker<'_> {
             let named = self.expr_as(&named.value, &Ty::Text);
             let rich = self.expr_as(&rich.value, &Ty::RichText);
             let format = self.expr_as(&format.value, &Ty::Text);
-            return Ex::host(Imp::FileOfRichDocument, vec![named, rich, format], Ty::File);
+            let kept = self.expr_as(&kept.value, &Ty::Text);
+            let comments = self.expr_as(&comments.value, &Ty::Text);
+            return Ex::host(
+                Imp::FileOfRichDocument,
+                vec![named, rich, format, kept, comments],
+                Ty::File,
+            );
         }
         if name.name == "of_presentation" {
             let [named, deck, format] = args else {

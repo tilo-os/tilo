@@ -21,6 +21,14 @@ pub const TABLE_SOURCE: &str = tilo_doc::table_source::ATTR;
 /// tracked change), so a table written back into a file keeps both.
 const TABLE_CELL_MARKS: &str = "table-cell-marks";
 
+/// The scheme a picture's bytes read at in the Markdown the editor keeps it as:
+/// `![](tilo-blob://<hash>)`.
+const BLOB_SCHEME: &str = "tilo-blob://";
+
+/// The attribute a picture's paragraph keeps under, as JSON: the size, placement and words the
+/// file gave the picture, so a save writes it back with them.
+const PICTURE_ATTRS: &str = "picture-attrs";
+
 /// The line a table of contents is written as, in Markdown: what a person types and what a
 /// document written out carries, in the one form every Markdown reader keeps as text.
 pub use tilo_doc::schema::TOC_LINE;
@@ -131,16 +139,49 @@ pub fn comments_json(ext: &str, bytes: &[u8]) -> Result<String, CodecError> {
 ///
 /// Why the blocks cannot be written: a format this build has no codec for, or codec failures.
 pub fn document_of_blocks(blocks: &[BlockView], ext: &str) -> Result<Vec<u8>, CodecError> {
+    document_of_blocks_with(blocks, ext, &tilo_content::NoContent)
+}
+
+/// [`document_of_blocks`], its pictures read through `content`: the bytes of a picture the editor
+/// keeps as the Markdown of its address lie wherever the caller keeps them.
+///
+/// # Errors
+///
+/// Why the blocks cannot be written, or a picture's bytes cannot be read: a format this build has
+/// no codec for, or codec failures.
+pub fn document_of_blocks_with(
+    blocks: &[BlockView],
+    ext: &str,
+    content: &dyn tilo_content::ContentSource,
+) -> Result<Vec<u8>, CodecError> {
     let document = document_from_blocks(blocks)?;
     #[cfg(feature = "epub")]
     if ext.eq_ignore_ascii_case("epub") {
-        return crate::export_epub::render_epub(
-            &document.as_ref().materialize(),
-            &tilo_content::NoContent,
-        )
-        .map_err(|why| CodecError::Export(why.to_string()));
+        return crate::export_epub::render_epub(&document.as_ref().materialize(), content)
+            .map_err(|why| CodecError::Export(why.to_string()));
     }
-    crate::convert::export(&document, &tilo_content::NoContent, ext)
+    crate::convert::export(&document, content, ext)
+}
+
+/// `blocks` written as a file of `ext`, into `from` — the file the page was read from, whose
+/// parts the editor never shows are kept — when it is one, and as a document of the blocks alone
+/// when it is not. A picture's bytes are read through `content`: what the file carried, and what
+/// the page placed since.
+///
+/// # Errors
+///
+/// Why the file cannot be read, or the blocks cannot be written: a format this build has no codec
+/// for, a file over [`crate::convert::MAX_DOCUMENT_BYTES`], or codec failures.
+pub fn document_written(
+    blocks: &[BlockView],
+    ext: &str,
+    from: Option<&[u8]>,
+    content: &dyn tilo_content::ContentSource,
+) -> Result<Vec<u8>, CodecError> {
+    match from {
+        Some(original) => document_into_with(original, ext, blocks, content),
+        None => document_of_blocks_with(blocks, ext, content),
+    }
 }
 
 /// The document `blocks` say, with the comments and tracked changes their marks carry, as the
@@ -164,6 +205,108 @@ pub fn document_from_blocks(blocks: &[BlockView]) -> Result<tilo_doc::Document, 
         tilo_doc::reconcile::reconcile_body(&mut dm, &written);
     }
     Ok(document)
+}
+
+/// `blocks` written into the document `original` says, of `ext`: the words, comments and tracked
+/// changes of the editor, and every part of the file the editor never shows — its header, its
+/// footer, its footnotes, its bookmarks, its page setup and the pictures it carries — as the file
+/// had them.
+///
+/// The file is read as a document, its comments and changes are replaced by the ones the blocks
+/// name, its body is reconciled to the blocks, and it is written out again: what a person did not
+/// edit is written back untouched, rather than lost to a document built from the body alone.
+///
+/// # Errors
+///
+/// Why the file cannot be read, or the blocks cannot be written: a format this build has no codec
+/// for, a file over [`crate::convert::MAX_DOCUMENT_BYTES`], or codec failures.
+pub fn document_into(
+    original: &[u8],
+    ext: &str,
+    blocks: &[BlockView],
+) -> Result<Vec<u8>, CodecError> {
+    document_into_with(original, ext, blocks, &tilo_content::NoContent)
+}
+
+/// [`document_into`], the pictures the page placed since read through `content` beside the ones the
+/// file carried.
+///
+/// # Errors
+///
+/// Why the file cannot be read, or the blocks cannot be written: a format this build has no codec
+/// for, a file over [`crate::convert::MAX_DOCUMENT_BYTES`], or codec failures.
+pub fn document_into_with(
+    original: &[u8],
+    ext: &str,
+    blocks: &[BlockView],
+    content: &dyn tilo_content::ContentSource,
+) -> Result<Vec<u8>, CodecError> {
+    let expanded = expand_tables(blocks)?;
+    let (mut document, inputs) = crate::convert::import(ext, original)?;
+    let written = {
+        let mut dm = document.as_mut();
+        // The body's marks carry every comment and change the file had, stamped, and every one
+        // the page made; the records the file was read with are written again from those marks.
+        dm.clear_comments();
+        dm.clear_changes();
+        register_marks(&mut dm, &expanded).applied(&expanded)
+    };
+    {
+        let mut dm = document.as_mut();
+        tilo_doc::reconcile::reconcile_body(&mut dm, &written);
+    }
+    crate::convert::export(&document, &Held::new(&inputs, content), ext)
+}
+
+/// Two places a picture's bytes may be: what reading the file it was opened from put aside, and
+/// what the caller keeps — the page's own content, for a picture placed since.
+struct Held<'a> {
+    held: &'a tilo_content::ContentInputs,
+    caller: &'a dyn tilo_content::ContentSource,
+}
+
+impl<'a> Held<'a> {
+    fn new(
+        held: &'a tilo_content::ContentInputs,
+        caller: &'a dyn tilo_content::ContentSource,
+    ) -> Self {
+        Self { held, caller }
+    }
+}
+
+impl tilo_content::ContentSource for Held<'_> {
+    fn content(&self, hash: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+        tilo_content::ContentSource::content(self.held, hash).or_else(|| self.caller.content(hash))
+    }
+}
+
+/// `blocks` with each comment mark valued by a thread's id — a comment the page made, whose words
+/// are a resource of the workspace rather than a file's — valued instead with the stamp the
+/// thread's words make, so the export writes it as the file's comment. A mark over no thread of
+/// `threads` stays as it is.
+#[must_use]
+pub fn stamp_threads(
+    blocks: &[BlockView],
+    threads: &BTreeMap<String, CommentStamp>,
+) -> Vec<BlockView> {
+    let mut out = blocks.to_vec();
+    for block in &mut out {
+        for mark in &mut block.marks {
+            if mark.name != tilo_doc::schema::MARK_COMMENT {
+                continue;
+            }
+            let Some(id) = mark.value.as_str() else {
+                continue;
+            };
+            let Some(stamp) = threads.get(id) else {
+                continue;
+            };
+            if let Ok(json) = serde_json::to_string(stamp) {
+                mark.value = MarkValue::Str(json);
+            }
+        }
+    }
+    out
 }
 
 /// One comment as a document body carries it: its author, when it was written, what it says and
@@ -390,7 +533,9 @@ fn expand_tables(blocks: &[BlockView]) -> Result<Vec<BlockView>, CodecError> {
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         if !block.attrs.contains_key(TABLE_SOURCE) {
-            out.push(block.clone());
+            // A picture the editor keeps as the Markdown of its address is the picture block a
+            // document writes, with the size and placement the file gave it.
+            out.push(picture_block(block).unwrap_or_else(|| block.clone()));
             continue;
         }
         let (table, _) = crate::convert::import("md", block.text.as_bytes())?;
@@ -451,6 +596,11 @@ fn editor_blocks(blocks: &[BlockView]) -> Vec<BlockView> {
     let mut out = Vec::with_capacity(blocks.len());
     let mut index = 0;
     while let Some(block) = blocks.get(index) {
+        if block.kind == "image" {
+            out.push(picture_paragraph(block));
+            index = index.saturating_add(1);
+            continue;
+        }
         let table = table_of(block);
         let Some(table) = table else {
             out.push(if is_toc_line(block) {
@@ -518,6 +668,64 @@ fn written_block(block: &BlockView) -> BlockView {
     TOC_LINE.clone_into(&mut written.text);
     written.marks.clear();
     written
+}
+
+/// `block` as the picture block a document holds, when it is a paragraph whose whole text is the
+/// Markdown of a picture the workspace keeps: `![](tilo-blob://<hash>)`. A paragraph that names a
+/// picture elsewhere, or holds other words, stays a paragraph.
+fn picture_block(block: &BlockView) -> Option<BlockView> {
+    if block.kind != "paragraph" {
+        return None;
+    }
+    let address = block.text.trim().strip_prefix("![](")?.strip_suffix(')')?;
+    let hash = address.strip_prefix(BLOB_SCHEME)?;
+    if hash.is_empty() || hash.contains(' ') || hash.contains(')') {
+        return None;
+    }
+    let mut image = block.clone();
+    image.kind = "image".to_owned();
+    image.text = String::new();
+    image.marks.clear();
+    image.attrs.remove(TABLE_SOURCE);
+    image
+        .attrs
+        .insert("blob".to_owned(), AttrVal::Str(hash.to_owned()));
+    if let Some(kept) = block
+        .str_attr(PICTURE_ATTRS)
+        .and_then(|json| serde_json::from_str::<BTreeMap<String, AttrVal>>(json).ok())
+    {
+        image.attrs.remove(PICTURE_ATTRS);
+        for (key, value) in kept {
+            image.attrs.insert(key, value);
+        }
+    }
+    Some(image)
+}
+
+/// `block`, a picture a document holds, as the editor keeps it: the Markdown of its address in a
+/// paragraph of its own, with what the file said of its size and placement kept beside the words.
+fn picture_paragraph(block: &BlockView) -> BlockView {
+    let blob = block.str_attr("blob").unwrap_or_default();
+    let kept: BTreeMap<String, AttrVal> = block
+        .attrs
+        .iter()
+        .filter(|(key, _)| key.as_str() != "blob")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let mut attrs = BTreeMap::new();
+    if !kept.is_empty()
+        && let Ok(json) = serde_json::to_string(&kept)
+    {
+        attrs.insert(PICTURE_ATTRS.to_owned(), AttrVal::Str(json));
+    }
+    BlockView {
+        id: block.id.clone(),
+        kind: "paragraph".to_owned(),
+        text: format!("![]({BLOB_SCHEME}{blob})"),
+        marks: Vec::new(),
+        attrs,
+        children: Vec::new(),
+    }
 }
 
 fn table_of(block: &BlockView) -> Option<String> {
@@ -878,9 +1086,132 @@ mod tests {
         );
     }
 
+    /// A one-pixel picture, as a file carries one.
+    const TINY_PNG: [u8; 69] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0xf7, 0x03, 0x41, 0x43, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    /// A Word file as one a colleague sends with everything the page never shows: its header and
+    /// footer, a footnote, a bookmark, two columns and a picture, beside one paragraph.
+    fn a_word_file_with_parts() -> Vec<u8> {
+        let mut document = tilo_doc::Document::new();
+        let mut inputs = tilo_content::ContentInputs::new();
+        let first = document.insert_block(None, "paragraph");
+        document.splice_text(&first, 0, 0, "The plan holds. We ship on Monday.");
+        document.add_bookmark(&first, 4, 8, "plan");
+        let header = document.insert_header_block(None, "paragraph");
+        document.splice_header_text(&header, 0, 0, "Quarterly report");
+        let footer = document.insert_footer_block(None, "paragraph");
+        document.splice_footer_text(&footer, 0, 0, "Confidential");
+        let note = document.insert_footnote(&first, 14);
+        if let Some(words) = document.insert_note_block(&note, None, "paragraph") {
+            document.splice_note_text(&note, &words, 0, 0, "Monday is the planned day.");
+        }
+        document.as_mut().set_columns(2, None);
+        let hash = document.attach(&TINY_PNG, &mut inputs);
+        let picture = document.insert_block(Some(&first), "image");
+        {
+            let mut dm = document.as_mut();
+            dm.set_attr(&picture, "blob", hash.as_str());
+            dm.set_attr(&picture, "width", 16_i64);
+            dm.set_attr(&picture, "height", 16_i64);
+        }
+        let store = tilo_content::ContentStore::memory();
+        store.put_inputs(&inputs).unwrap();
+        crate::convert::export(&document, &store, "docx").expect("a Word file")
+    }
+
+    #[test]
+    fn a_save_into_the_file_it_was_read_from_keeps_what_the_page_never_shows() {
+        let original = a_word_file_with_parts();
+        let mut blocks = blocks_of_document("docx", &original).expect("the Word file reads");
+        let paragraph = blocks
+            .iter_mut()
+            .find(|block| block.text.contains("The plan holds"))
+            .expect("the file's words are a paragraph");
+        paragraph.text = "The plan holds. We ship on Tuesday.".to_owned();
+
+        let written = document_into(&original, "docx", &blocks).expect("a Word file");
+        let (document, _) = crate::convert::import("docx", &written).expect("the saved file reads");
+        let saved = document.as_ref().materialize();
+        assert_eq!(
+            saved.header.first().map(|block| block.text.as_str()),
+            Some("Quarterly report"),
+            "the header is kept"
+        );
+        assert_eq!(
+            saved.footer.first().map(|block| block.text.as_str()),
+            Some("Confidential"),
+            "the footer is kept"
+        );
+        assert!(
+            saved
+                .notes
+                .iter()
+                .flat_map(|note| note.blocks.iter())
+                .any(|block| block.text.contains("Monday is the planned day")),
+            "the footnote is kept: {:?}",
+            saved.notes
+        );
+        assert!(
+            saved
+                .bookmarks
+                .iter()
+                .any(|bookmark| bookmark.name == "plan"),
+            "the bookmark is kept: {:?}",
+            saved.bookmarks
+        );
+        assert_eq!(saved.columns, 2, "the page setup is kept");
+        let pictures: Vec<&tilo_doc::snapshot::BlockView> = saved
+            .blocks
+            .iter()
+            .filter(|block| block.kind == "image")
+            .collect();
+        assert_eq!(
+            pictures.len(),
+            1,
+            "the picture keeps its place: {pictures:?}"
+        );
+        assert!(
+            saved
+                .blocks
+                .iter()
+                .any(|block| block.text.contains("We ship on Tuesday")),
+            "the words written here are the ones saved: {saved:?}"
+        );
+        assert!(
+            !saved
+                .blocks
+                .iter()
+                .any(|block| block.text.contains("We ship on Monday")),
+            "the words the person replaced are gone: {saved:?}"
+        );
+    }
+
+    #[test]
+    fn a_save_into_the_file_does_not_write_its_comments_twice() {
+        let original = commented_docx();
+        let blocks = blocks_of_document("docx", &original).expect("the Word file reads");
+        let written = document_into(&original, "docx", &blocks).expect("a Word file");
+        let (document, _) = crate::convert::import("docx", &written).expect("the saved file reads");
+        let saved = document.as_ref().materialize();
+        assert_eq!(saved.comments.len(), 1, "{:?}", saved.comments);
+        assert_eq!(saved.changes.len(), 2, "{:?}", saved.changes);
+        assert_eq!(
+            saved.comments.first().map(|comment| comment.replies.len()),
+            Some(0),
+            "the comment keeps the answers it had: {:?}",
+            saved.comments
+        );
+    }
+
     #[test]
     fn a_document_reads_as_blocks_and_writes_back_as_its_markdown() {
-        let cases: [(&str, fn()); 4] = [
+        let cases: [(&str, fn()); 6] = [
             (
                 "a document reads as the blocks an editor draws",
                 a_document_reads_as_the_blocks_an_editor_draws,
@@ -896,6 +1227,14 @@ mod tests {
             (
                 "a comment's words inside a table cell survive save",
                 a_comments_words_inside_a_table_cell_survive_save,
+            ),
+            (
+                "a save into the file it was read from keeps what the page never shows",
+                a_save_into_the_file_it_was_read_from_keeps_what_the_page_never_shows,
+            ),
+            (
+                "a save into the file does not write its comments twice",
+                a_save_into_the_file_does_not_write_its_comments_twice,
             ),
         ];
         for (case, run) in cases {

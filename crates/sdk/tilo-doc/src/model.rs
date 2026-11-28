@@ -2511,6 +2511,24 @@ impl DocMut<'_> {
         id
     }
 
+    /// Delete every comment and its replies, leaving the body as it is — the marks that anchor
+    /// them stay. What an exporter does when the body's marks name the comments it writes in
+    /// their place, so the comments a file carried are not written into it twice.
+    pub fn clear_comments(&mut self) {
+        for id in comment_ids(self.doc, self.c) {
+            let _ = self.doc.delete(&self.c.comments, id.as_str());
+        }
+    }
+
+    /// Delete every tracked change's record, leaving the body as it is — the `ins` and `del` marks
+    /// stay. What an exporter does when the body's marks name the changes it writes in their
+    /// place, so the changes a file carried are not written into it twice.
+    pub fn clear_changes(&mut self) {
+        for id in change_ids(self.doc, self.c) {
+            let _ = self.doc.delete(&self.c.changes, id.as_str());
+        }
+    }
+
     /// Create one durable reply below `comment_id`, in the comments root that exists from schema
     /// creation on, so ids stay stable under action replay and collision-free under concurrent
     /// authors.

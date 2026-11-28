@@ -400,7 +400,7 @@ imports! {
     (FileMarkdown, "file_markdown", "i", "i"),
     (FileComments, "file_comments", "i", "i"),
     (FileOfDocument, "file_of_document", "iii", "i"),
-    (FileOfRichDocument, "file_of_rich_document", "iii", "i"),
+    (FileOfRichDocument, "file_of_rich_document", "iiiii", "i"),
     (FileOverwrite, "file_overwrite", "ii", "i"),
     (RichFromDocument, "rich_from_document", "i", "i"),
     (FileHere, "file_here", "i", "i"),

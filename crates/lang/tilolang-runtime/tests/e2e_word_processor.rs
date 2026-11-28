@@ -49,6 +49,8 @@ view member_row(p: Member) {
     struct Writer {
         rt: Runtime,
         app: App,
+        discussion: App,
+        comments: ResourceRef,
         doc: ResourceRef,
         device: Files,
     }
@@ -64,7 +66,8 @@ view member_row(p: Member) {
             workspace.load(&rt);
             let discussion = App::compile(DISCUSSION, &[workspace.meta().clone()]);
             discussion.load(&rt);
-            rt.create_root("Comments")
+            let comments = rt
+                .create_root("Comments")
                 .expect("the discussion's root is the workspace's comments");
             let app = App::compile(
                 SOURCE,
@@ -77,6 +80,8 @@ view member_row(p: Member) {
             Self {
                 rt,
                 app,
+                discussion,
+                comments,
                 doc,
                 device,
             }
@@ -91,6 +96,14 @@ view member_row(p: Member) {
 
         fn one(&self, action: &str, args: Vec<Value>) {
             self.call(action, args);
+        }
+
+        /// An action of the Discussion app: what the page's threads are made in.
+        fn discuss(&self, action: &str, args: Vec<Value>) -> InvokeOutcome {
+            let id = self.discussion.action(action);
+            self.rt
+                .invoke_action(&me(), (id.as_str(), args))
+                .unwrap_or_else(|error| panic!("{action}: {error:?}"))
         }
 
         /// Whether the app refuses `action` with these arguments, as a `require` does.
@@ -793,6 +806,43 @@ view member_row(p: Member) {
             .expect("a Word file")
     }
 
+    /// A one-pixel picture, as a file carries one.
+    const TINY_PNG: [u8; 69] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0xf7, 0x03, 0x41, 0x43, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    /// A Word file as one a colleague sends with everything the page never shows: its header and
+    /// footer, a footnote, a bookmark, two columns and a picture, beside one paragraph.
+    fn a_word_file_with_parts() -> Vec<u8> {
+        let mut document = tilo_doc::Document::new();
+        let mut inputs = tilo_content::ContentInputs::new();
+        let first = document.insert_block(None, "paragraph");
+        document.splice_text(&first, 0, 0, "The plan holds. We ship on Monday.");
+        document.add_bookmark(&first, 4, 8, "plan");
+        let header = document.insert_header_block(None, "paragraph");
+        document.splice_header_text(&header, 0, 0, "Quarterly report");
+        let footer = document.insert_footer_block(None, "paragraph");
+        document.splice_footer_text(&footer, 0, 0, "Confidential");
+        let note = document.insert_footnote(&first, 14);
+        if let Some(words) = document.insert_note_block(&note, None, "paragraph") {
+            document.splice_note_text(&note, &words, 0, 0, "Monday is the planned day.");
+        }
+        document.as_mut().set_columns(2, None);
+        let hash = document.attach(&TINY_PNG, &mut inputs);
+        let picture = document.insert_block(Some(&first), "image");
+        {
+            let mut dm = document.as_mut();
+            dm.set_attr(&picture, "blob", hash.as_str());
+            dm.set_attr(&picture, "width", 16_i64);
+            dm.set_attr(&picture, "height", 16_i64);
+        }
+        tilo_doc_codecs::convert::export(&document, &inputs, "docx").expect("a Word file")
+    }
+
     const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
     /// A file the chooser answered as the person chose it: where it stands, and whether the host
@@ -1250,6 +1300,169 @@ view member_row(p: Member) {
                 dump(view.tree()).contains("en_US"),
                 "the page names the dictionary it now uses: {}",
                 dump(view.tree())
+            );
+        }
+
+        phase a_save_returns_the_parts_the_page_never_shows_to_its_file;
+        {
+            let writer = Writer::new();
+            let file = chosen(
+                &writer.device,
+                "Report.docx",
+                DOCX,
+                &a_word_file_with_parts(),
+                true,
+            );
+            writer.one(
+                "open_document",
+                vec![Value::resource(&writer.doc), Value::file(file)],
+            );
+            writer.one(
+                "append_paragraph",
+                vec![
+                    Value::resource(&writer.doc),
+                    Value::text("A line written in Tilo."),
+                ],
+            );
+            writer.one("save", vec![Value::resource(&writer.doc)]);
+            let saved = writer
+                .device
+                .written_back("Report.docx")
+                .expect("the file was written back where it was read");
+            let (document, _) =
+                tilo_doc_codecs::convert::import("docx", &saved).expect("a Word file");
+            let snapshot = document.as_ref().materialize();
+            assert_eq!(
+                snapshot.header.first().map(|block| block.text.as_str()),
+                Some("Quarterly report"),
+                "the header is kept"
+            );
+            assert_eq!(
+                snapshot.footer.first().map(|block| block.text.as_str()),
+                Some("Confidential"),
+                "the footer is kept"
+            );
+            assert!(
+                snapshot
+                    .notes
+                    .iter()
+                    .flat_map(|note| note.blocks.iter())
+                    .any(|block| block.text.contains("Monday is the planned day")),
+                "the footnote is kept: {:?}",
+                snapshot.notes
+            );
+            assert!(
+                snapshot
+                    .bookmarks
+                    .iter()
+                    .any(|bookmark| bookmark.name == "plan"),
+                "the bookmark is kept: {:?}",
+                snapshot.bookmarks
+            );
+            assert_eq!(snapshot.columns, 2, "the page setup is kept");
+            assert_eq!(
+                snapshot
+                    .blocks
+                    .iter()
+                    .filter(|block| block.kind == "image")
+                    .count(),
+                1,
+                "the picture keeps its place in the words: {:?}",
+                snapshot.blocks
+            );
+            assert!(
+                snapshot
+                    .blocks
+                    .iter()
+                    .any(|block| block.text.contains("A line written in Tilo.")),
+                "the words written here are saved: {:?}",
+                snapshot.blocks
+            );
+            assert_eq!(writer.text("notice"), "", "the save says nothing went wrong");
+        }
+
+        phase a_comment_written_here_goes_into_the_saved_file_and_reopens_once;
+        {
+            let writer = Writer::new();
+            let file = chosen(&writer.device, "Note.docx", DOCX, &a_word_file(), true);
+            writer.one(
+                "open_document",
+                vec![Value::resource(&writer.doc), Value::file(file)],
+            );
+            let InvokeOutcome::Done(Value::Ref(comment)) = writer.call(
+                "comment_on",
+                vec![
+                    Value::resource(&writer.doc),
+                    Writer::words("We ship Tuesday, not Monday."),
+                    Value::text("\u{b6}2"),
+                    Value::Int(3),
+                    Value::Int(7),
+                ],
+            ) else {
+                panic!("the comment is the answer");
+            };
+            writer.discuss(
+                "reply",
+                vec![Value::Ref(comment), Writer::words("Agreed: Tuesday.")],
+            );
+            writer.one("save", vec![Value::resource(&writer.doc)]);
+            let saved = writer
+                .device
+                .written_back("Note.docx")
+                .expect("the file was written back where it was read");
+            let blocks = tilo_doc_codecs::rich::blocks_of_document("docx", &saved)
+                .expect("the saved file is a Word file");
+            let stamps: Vec<(String, String, Vec<String>)> = blocks
+                .iter()
+                .flat_map(|block| block.marks.iter())
+                .filter(|mark| mark.name == tilo_doc::schema::MARK_COMMENT)
+                .filter_map(|mark| mark.value.as_str())
+                .filter_map(tilo_doc_codecs::rich::comment_stamp)
+                .map(|stamp| {
+                    let said = |blocks: &Vec<tilo_doc::snapshot::BlockView>| {
+                        blocks
+                            .iter()
+                            .map(|block| block.text.clone())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    };
+                    (
+                        stamp.author,
+                        said(&stamp.blocks),
+                        stamp.replies.iter().map(|reply| said(&reply.blocks)).collect(),
+                    )
+                })
+                .collect();
+            assert!(
+                stamps.iter().any(|(_, said, answers)| said
+                    == "We ship Tuesday, not Monday."
+                    && answers == &["Agreed: Tuesday.".to_owned()]),
+                "the comment and its answer are in the file: {stamps:?}"
+            );
+            assert!(
+                stamps
+                    .iter()
+                    .any(|(author, said, _)| author == "Ada Lovelace" && said == "Which Monday?"),
+                "the comment the file brought is still in it: {stamps:?}"
+            );
+
+            // Reopened, the comments the file carries are the threads the page holds once: the
+            // one made here is listed as its thread, not again as something the file brought.
+            writer.one(
+                "open_document",
+                vec![
+                    Value::resource(&writer.doc),
+                    Value::file(chosen(&writer.device, "Note.docx", DOCX, &saved, true)),
+                ],
+            );
+            let brought = writer.text("brought");
+            assert!(
+                brought.contains("Which Monday?"),
+                "the file's own comment lists: {brought}"
+            );
+            assert!(
+                !brought.contains("We ship Tuesday, not Monday."),
+                "the thread made here is not listed twice: {brought}"
             );
         }
     }

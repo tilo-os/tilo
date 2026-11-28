@@ -18,6 +18,24 @@ type BroughtComment {
     block: Text
 }
 
+/// One comment the page made, as a file writes comments: the id the mark that anchors it holds,
+/// who wrote it, when, what they said and the answers under it. A saved file carries each one
+/// where the page marked its words, so another writer opens the thread as a comment.
+type ThreadStamp {
+    id: Text
+    author: Text
+    date: Option<Time>
+    text: Text
+    replies: List<AnswerStamp>
+}
+
+/// One answer under a comment the page made, as a file writes it.
+type AnswerStamp {
+    author: Text
+    date: Option<Time>
+    text: Text
+}
+
 /// A document: what a person writes, together with anyone else at it. Its words are its body —
 /// the paragraphs, headings, lists, quotes, code and tables the shared editor edits — and who
 /// wrote what, when, comes from the log rather than from a field.
@@ -64,6 +82,11 @@ type Document (untitled: "Untitled Document") {
     /// The format its file is written in, its extension without the dot (`docx`, `odt`, `rtf`,
     /// `md`, `txt`): what Save writes it as. Empty until the document is saved somewhere.
     format: Text = ""
+    /// The address of the file it was opened from, as the chooser answered: what Save writes the
+    /// file into, so the parts the page never shows — its header and footer, its footnotes, its
+    /// bookmarks, its page setup and the pictures it carries — stay as that file wrote them.
+    /// Empty for a page that came from nowhere, or that a save made a file of its own.
+    kept: Text = ""
     /// Whether the words are checked as a person types. A document set in a language no
     /// dictionary knows says so for itself.
     spelling: Bool = true
@@ -99,6 +122,7 @@ primary action new_document(d: Document, template: Text = "blank") -> Document (
     d.source = ""
     d.source_name = ""
     d.format = ""
+    d.kept = ""
     d.brought = ""
     d.view_only = false
     d
@@ -540,6 +564,7 @@ action open_document(d: Document, file: File) -> Document (
             d.source = file.path
             d.source_name = file.name
             d.format = extension_of(file.name)
+            d.kept = file.url
             d.brought = brought_of(file)
             // A file the host opened for writing is the page the person writes in; one it could
             // only read is a page to view. A file handed over as content names no place on the
@@ -563,12 +588,63 @@ fn brought_of(file: File) -> Text {
     }
 }
 
-/// The comments the page lists beside the writing, read from what the file wrote them as.
+/// The comments the page lists beside the writing: the file's, less the threads the workspace
+/// already holds — a thread this page made and saved into the file is listed once, as the
+/// thread it is, not again as something the file brought.
 fn brought_comments(d: Document) -> List<BroughtComment> {
+    let said = threads(d)
+    read_comments(d).filter(c -> not said.any(t -> t.author == c.author and t.text == c.text))
+}
+
+/// The comments the file the page was opened from carried, as it wrote them.
+fn read_comments(d: Document) -> List<BroughtComment> {
     match json.decode<List<BroughtComment>>(d.brought) {
         .ok(list) => list,
         .err(_) => [],
     }
+}
+
+/// The comments the workspace holds about the page, as a file writes comments: each one's author,
+/// the moment it was said, what it says and the answers under it. What `File.of_rich_document`
+/// writes into a saved file where the page marked its words.
+fn threads_of(d: Document) -> Text {
+    json.encode(threads(d))
+}
+
+/// The comments the workspace holds about the page.
+fn threads(d: Document) -> List<ThreadStamp> {
+    let all = discussion.comments.items
+    all
+        .filter(c -> created(c)?.from == d and c.reply_to == .none)
+        .map(
+            c -> ThreadStamp(
+                id: c.id(),
+                author: said_by(c),
+                date: created(c)?.at,
+                text: c.text.text,
+                replies: all
+                    .filter(r -> r.reply_to == .some(c))
+                    .map(
+                        r -> AnswerStamp(
+                            author: said_by(r),
+                            date: created(r)?.at,
+                            text: r.text.text,
+                        ),
+                    ),
+            ),
+        )
+}
+
+/// Who said `c`.
+fn said_by(c: host.Resource) -> Text {
+    if let made = created(c) { made.who.name() } else { "" }
+}
+
+/// The address of the file whose parts a save in `format` keeps: the file the page was opened
+/// from, while it is written in the format it was read in. A save as another format writes the
+/// page alone.
+fn kept_of(d: Document, format: Text) -> Text {
+    if d.format == format { d.kept } else { "" }
 }
 
 /// The file's name without its last extension.
@@ -601,7 +677,13 @@ action export_document(d: Document, format: Text) -> File (
     icon: .download,
     label: "Export the document",
 ) {
-    File.of_rich_document("{file_name(d)}.{format}", d.body, format)
+    File.of_rich_document(
+        "{file_name(d)}.{format}",
+        d.body,
+        format,
+        kept_of(d, format),
+        threads_of(d),
+    )
 }
 
 /// Saves the document back to the file it was opened from, in the format it was written in: the
@@ -610,7 +692,13 @@ action export_document(d: Document, format: Text) -> File (
 action save(d: Document) uses files (icon: .hard_drive, label: "Save", key: "Ctrl+S") {
     require not d.view_only "This document is open to view only"
     require d.source != "" "This document is not a file on this device yet: save it with Save as"
-    let made = File.of_rich_document(saved_name(d), d.body, saved_format(d))
+    let made = File.of_rich_document(
+        saved_name(d),
+        d.body,
+        saved_format(d),
+        kept_of(d, saved_format(d)),
+        threads_of(d),
+    )
     match File.overwrite(d.source, made) {
         .ok => {
             d.notice = ""
@@ -621,12 +709,83 @@ action save(d: Document) uses files (icon: .hard_drive, label: "Save", key: "Ctr
     }
 }
 
+/// Saves the document to the file at `path`, written in the format the path's extension names:
+/// what an agent calls to put the document somewhere without a chooser, and what a person means
+/// when they name a place. The page stays the file it was; this is the document written where it
+/// was asked for, its comments and changes with it. The path is answered, or why it could not be
+/// written.
+action save_to(d: Document, path: Text) -> Result<Text, Text> uses files (
+    icon: .hard_drive,
+    label: "Save to a file",
+) {
+    require path != "" "Name the file to save to"
+    require not d.view_only "This document is open to view only"
+    require extension_of(path) != "" "Name the file's format as its extension, such as Reports/Plan.docx"
+    let as_format = extension_of(path)
+    let name = name_of_path(path, "{file_name(d)}.{as_format}")
+    let made = File.of_rich_document(name, d.body, as_format, kept_of(d, as_format), threads_of(d))
+    match made.bytes() {
+        .ok(bytes) => match File.write(path, bytes) {
+            .ok(_) => .ok(path),
+            .err(why) => .err("Couldn’t write {path}: {why}"),
+        },
+        .err(why) => .err("Couldn’t write the document as .{as_format}: {why}"),
+    }
+}
+
+/// Writes the document file at `path` again in another format, beside it, and answers where it
+/// wrote: `convert_file("Reports/Plan.docx", "pdf")` writes `Reports/Plan.pdf`. A file another
+/// writer sent is read as the page reads one — its comments and tracked changes with it — and
+/// written in the format asked for, with the parts it carries that the editor never shows. The
+/// page itself is not touched.
+action convert_file(path: Text, to: Text) -> Result<Text, Text> uses files (
+    icon: .download,
+    label: "Convert a file",
+) {
+    require path != "" "Name the file to convert"
+    require to.trim() != "" "Name the format to write"
+    let named = to.trim()
+    let bare = if named.starts_with(".") { named.slice(1, named.len()) } else { named }
+    let as_format = bare.lower()
+    let written = "{stem_of(path)}.{as_format}"
+    match File.read(path) {
+        .ok(bytes) => {
+            let source = File.of_bytes(name_of_path(path, "Document"), bytes)
+            match RichText.from_document(source) {
+                .ok(rich) => {
+                    let made = File.of_rich_document(
+                        name_of_path(written, "Document.{as_format}"),
+                        rich,
+                        as_format,
+                        source.url,
+                        "",
+                    )
+                    match made.bytes() {
+                        .ok(bytes) => match File.write(written, bytes) {
+                            .ok(_) => .ok(written),
+                            .err(why) => .err("Couldn’t write {written}: {why}"),
+                        },
+                        .err(why) => .err("Couldn’t write the document as .{as_format}: {why}"),
+                    }
+                }
+                .err(why) => .err("Couldn’t read {path}: {why}"),
+            }
+        }
+        .err(why) => .err("Couldn’t read {path}: {why}"),
+    }
+}
+
 /// The page is the file a save just wrote: Save from now on writes it back there, in the format
 /// it was saved as. A save the person closed, or one refused, leaves the page as it was.
-action rebound(d: Document, done: host.Saved, format: Text) {
+action rebound(d: Document, done: host.SaveOutcome (label: "Save result"), format: Text) {
     if done.refused != "" {
         d.notice = "Couldn’t save {file_name(d)}: {done.refused}"
     } else if not done.cancelled and done.file != "" {
+        // A file saved as the format it was read in holds the same parts, so the page keeps the
+        // file it was read from; one saved as another format is written from its words alone.
+        if d.format != format {
+            d.kept = ""
+        }
         d.source = done.file
         d.source_name = name_of_path(done.at, "{file_name(d)}.{format}")
         d.format = format

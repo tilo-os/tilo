@@ -509,7 +509,7 @@ imports! {
     FileOfDocument = "file_of_document" ([H, H, H] -> [H]);
     // A rich text written as a document file of the format named: what a document opened into an
     // editor and changed is saved as, its comments and tracked changes with it.
-    FileOfRichDocument = "file_of_rich_document" ([H, H, H] -> [H]);
+    FileOfRichDocument = "file_of_rich_document" ([H, H, H, H, H] -> [H]);
     // A document file read into the editor's blocks, its comments and tracked changes carried in
     // the marks over the words they are about.
     RichFromDocument = "rich_from_document" ([H] -> [H]);

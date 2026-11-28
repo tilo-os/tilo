@@ -36,15 +36,23 @@ impl Core {
                     Err(why) => trap(why),
                 }
             }
-            // `File.of_rich_document(name, rich, format)`: the editor's text written as a document
-            // of that format, its comments and tracked changes with it.
+            // `File.of_rich_document(name, rich, format, kept, comments)`: the editor's text
+            // written as a document of that format, its comments and tracked changes with it, the
+            // parts of the file it was read from kept, and the comments the page made written as
+            // the file's own.
             Imp::FileOfRichDocument => {
                 let name = self.text(a.h(0)?)?;
                 let rich = self.rich_arg(a.h(1)?)?;
                 let format = self.text(a.h(2)?)?;
+                let kept = self.text(a.h(3)?)?;
+                let comments = self.text(a.h(4)?)?;
                 let format = format.trim().trim_start_matches('.').to_ascii_lowercase();
+                let threads = threads_of(&comments);
+                let blocks = tilo_doc_codecs::rich::stamp_threads(&rich.blocks, &threads);
+                let blobs = self.blobs.borrow();
+                let kept = kept_bytes(blobs.as_deref(), &kept);
                 let bytes = if format == "pdf" {
-                    tilo_doc_codecs::rich::document_from_blocks(&rich.blocks)
+                    tilo_doc_codecs::rich::document_from_blocks(&blocks)
                         .map_err(|why| why.to_string())
                         .and_then(|document| {
                             tilo_doc_pdf::render_pdf(
@@ -54,8 +62,14 @@ impl Core {
                             .map_err(|why| format!("{why:?}"))
                         })
                 } else {
-                    tilo_doc_codecs::rich::document_of_blocks(&rich.blocks, &format)
-                        .map_err(|why| why.to_string())
+                    let pictures = Blobs(blobs.as_deref());
+                    tilo_doc_codecs::rich::document_written(
+                        &blocks,
+                        &format,
+                        kept.as_deref(),
+                        &pictures,
+                    )
+                    .map_err(|why| why.to_string())
                 };
                 match bytes {
                     Ok(bytes) => match self.keep_bytes(&name, media_of(&format), &bytes) {
@@ -90,6 +104,97 @@ impl Core {
             _ => trap("not a document import"),
         }
     }
+}
+
+/// The workspace's content, as the pictures of a document read their bytes through it: what the
+/// page placed, beside what the file it was read from carried.
+struct Blobs<'a>(Option<&'a dyn crate::blob::BlobHost>);
+
+impl tilo_content::ContentSource for Blobs<'_> {
+    fn content(&self, hash: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+        self.0?.read(hash).map(std::borrow::Cow::Owned)
+    }
+}
+
+/// The bytes of the file a save writes into, when the page names one: what it was opened from,
+/// so the parts the editor never shows are written back as the file had them. A page that names
+/// none, and a file whose bytes this device no longer holds, leave the save writing the page's
+/// words alone.
+fn kept_bytes(blobs: Option<&dyn crate::blob::BlobHost>, address: &str) -> Option<Vec<u8>> {
+    let hash = address.trim().strip_prefix(crate::blob::SCHEME)?;
+    blobs?.read(hash).filter(|bytes| !bytes.is_empty())
+}
+
+/// One comment the page made, as `File.of_rich_document`'s `comments` says it: the id the mark
+/// that anchors it holds, who wrote it, when, what it says and the answers under it, as JSON.
+#[derive(serde::Deserialize)]
+struct Thread {
+    id: String,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    date: Option<String>,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    replies: Vec<Answer>,
+}
+
+/// One answer under a comment the page made.
+#[derive(serde::Deserialize)]
+struct Answer {
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    date: Option<String>,
+    #[serde(default)]
+    text: String,
+}
+
+/// The comments the page made, by the id the mark that anchors each holds, as a file writes a
+/// comment. JSON that is not a list of threads names none: a document without comments is written
+/// without them.
+fn threads_of(
+    comments: &str,
+) -> std::collections::BTreeMap<String, tilo_doc_codecs::rich::CommentStamp> {
+    let Ok(threads) = serde_json::from_str::<Vec<Thread>>(comments) else {
+        return std::collections::BTreeMap::new();
+    };
+    threads
+        .into_iter()
+        .map(|thread| {
+            let stamp = tilo_doc_codecs::rich::CommentStamp {
+                author: thread.author,
+                date: thread.date.unwrap_or_default(),
+                blocks: paragraph(&thread.text),
+                replies: thread
+                    .replies
+                    .into_iter()
+                    .map(|answer| tilo_doc_codecs::rich::ReplyStamp {
+                        author: answer.author,
+                        date: answer.date.unwrap_or_default(),
+                        blocks: paragraph(&answer.text),
+                    })
+                    .collect(),
+            };
+            (thread.id, stamp)
+        })
+        .collect()
+}
+
+/// `text` as the one paragraph a comment says it in, or no block for words there are none.
+fn paragraph(text: &str) -> Vec<tilo_doc::snapshot::BlockView> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    vec![tilo_doc::snapshot::BlockView {
+        id: String::new(),
+        kind: "paragraph".to_owned(),
+        text: text.to_owned(),
+        marks: Vec::new(),
+        attrs: std::collections::BTreeMap::new(),
+        children: Vec::new(),
+    }]
 }
 
 /// Markdown written as a file of `format`, its extension without the dot.

@@ -170,7 +170,7 @@ fn the_writer_and_the_spreadsheet_offer_the_files_they_open() {
     let source = scratch.path().join("tl");
     let identity = tilolang_cli::identity_at(&scratch.path().join("publisher.json")).unwrap();
     let mut apps: Vec<package::BuiltApp> = Vec::new();
-    for name in ["word-processor", "sheets"] {
+    for name in ["word-processor", "sheets", "ebook"] {
         for package in with_used(&[name]) {
             copy_package(&packages().join(&package), &source.join(&package));
         }
@@ -195,13 +195,11 @@ fn the_writer_and_the_spreadsheet_offer_the_files_they_open() {
     };
 
     // Every format its `open_document` reads. `odt`, `docx`, `md` and `rtf` are the ones the
-    // native app claimed before it, kept as it claimed them.
+    // native app claimed before it, kept as it claimed them. A book is Books' to open.
     let writer = offers("so.tilo.word-processor");
     assert_eq!(
         writer.opens_ext,
-        [
-            "docx", "odt", "rtf", "epub", "html", "htm", "md", "markdown", "txt"
-        ],
+        ["docx", "odt", "rtf", "html", "htm", "md", "markdown", "txt"],
         "the Writer's extensions"
     );
     assert_eq!(
@@ -210,12 +208,20 @@ fn the_writer_and_the_spreadsheet_offer_the_files_they_open() {
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/vnd.oasis.opendocument.text",
             "application/rtf",
-            "application/epub+zip",
             "text/html",
             "text/markdown",
             "text/plain",
         ],
         "the Writer's media types"
+    );
+
+    // The book the Writer no longer opens is one the Books app does.
+    let books = offers("so.tilo.ebook");
+    assert_eq!(books.opens_ext, ["epub"], "Books' extensions");
+    assert_eq!(
+        books.opens_mime,
+        ["application/epub+zip"],
+        "Books' media types"
     );
 
     let sheets = offers("so.tilo.sheets");
@@ -238,7 +244,7 @@ fn the_writer_and_the_spreadsheet_offer_the_files_they_open() {
 
     // Seen by a launcher: normalised, no leading dot and no capitals, and no URI scheme claimed
     // by an app that opens none.
-    for app in [&writer, &sheets] {
+    for app in [&writer, &sheets, &books] {
         assert!(
             app.opens_ext
                 .iter()
