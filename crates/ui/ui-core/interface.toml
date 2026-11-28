@@ -15,6 +15,7 @@ sources = [
     "crates/ui/ui-core/src/floating_surface/wire.rs",
     "crates/ui/ui-core/src/pick_wire.rs",
     "crates/ui/ui-core/src/window_targets.rs",
+    "crates/ui/ui-core/src/shell_tabs.rs",
     "crates/ui/ui-base/src/workspace_sync.rs",
     "crates/ui/ui-core/src/window_toolbar.rs",
     "crates/ui/ui-core/src/window_share.rs",
