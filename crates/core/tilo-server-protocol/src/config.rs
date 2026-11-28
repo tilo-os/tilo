@@ -257,7 +257,8 @@ pub enum ConfigError {
 }
 
 /// Settings an older server read, each with why it is gone: a file naming one fails to load and
-/// says so.
+/// says so. The table goes once the deployments still writing these fields have rewritten their
+/// config.
 const RETIRED: [(&str, &str); 5] = [
     (
         "identity_root",
