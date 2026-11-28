@@ -50,29 +50,11 @@ impl ServerDaemon {
     /// configuration keeps the workspaces placed on it, answers their apps' actions and serves
     /// its web UI on loopback, and it relays through this machine's loopback relay. Returns once
     /// it keeps and its action link answers. `apps` (directories under `apps/tl`) are installed
-    /// on it, with the runtimes they run on.
+    /// on it, with the runtimes they run on, `env` is in its environment besides what it starts
+    /// with (what points it at a fake), and the people `trusted` (their roots) may connect: the
+    /// list replaces the server's own-person default, so its own person's root is named in it too.
     #[must_use]
-    pub fn start(ticket: &str, label: &str, apps: &[&str]) -> Self {
-        Self::start_with_env(ticket, label, apps, &[])
-    }
-
-    /// [`Self::start`] with `env` in the daemon's environment besides what it starts with: what
-    /// points it at a fake, an `OpenAI` sign-in on loopback among them.
-    #[must_use]
-    pub fn start_with_env(
-        ticket: &str,
-        label: &str,
-        apps: &[&str],
-        env: &[(&'static str, OsString)],
-    ) -> Self {
-        Self::start_with_env_and_trust(ticket, label, apps, env, &[])
-    }
-
-    /// [`Self::start_with_env`], whose server also lets the people `trusted` (their roots)
-    /// connect: the list replaces the server's own-person default, so its own person's root is
-    /// named in it too.
-    #[must_use]
-    pub fn start_with_env_and_trust(
+    pub fn start(
         ticket: &str,
         label: &str,
         apps: &[&str],

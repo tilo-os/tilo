@@ -419,12 +419,6 @@ impl Host {
         host
     }
 
-    /// What a device of this machine's relays through this host.
-    #[must_use]
-    pub fn relays(&self) -> EndpointRelays {
-        self.0.relays()
-    }
-
     /// Where this host answers, for a device told to dial it.
     #[must_use]
     pub fn addr(&self) -> iroh::EndpointAddr {
@@ -455,12 +449,6 @@ impl Host {
             .block_on(self.0.workspaces.create(name))
             .expect("the workspace")
             .workspace
-    }
-
-    /// An invitation to the workspace that only `person`'s devices redeem.
-    #[must_use]
-    pub fn invitation(&self, person: [u8; 32], request: u8) -> String {
-        self.invitation_to(self.workspace(), person, request)
     }
 
     /// An invitation to `workspace`, one this host serves, that only `person`'s devices redeem.
@@ -498,11 +486,6 @@ impl Host {
                 },
             ))
             .expect("the host takes the person out");
-    }
-
-    /// Stop this host, as a machine that goes away does: nothing answers at its address.
-    pub fn stop(&mut self) {
-        self.0.halt();
     }
 
     /// Stop answering until what this returns drops, as a host that hangs or a network that loses

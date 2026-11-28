@@ -336,19 +336,10 @@ impl Server {
         Ok(connection)
     }
 
-    /// The workspaces `connection`'s grant reaches: the person's list as the
-    /// server keeps it, every workspace of theirs wherever it is hosted (one
-    /// of their desktops, a paired device, this server), each naming its host.
-    ///
-    /// # Errors
-    /// The server was not reached or refused.
-    pub async fn workspaces(&self, connection: &Connection) -> Result<Vec<Workspace>, ServerError> {
-        self.labelled(connection, &WorkspaceLabels::new()).await
-    }
-
     /// The workspaces `connection`'s grant reaches that are labelled with
-    /// every one of `labels`: the server reads only those, however many the
-    /// person has.
+    /// every one of `labels`: the person's list as the server keeps it, every
+    /// workspace of theirs wherever it is hosted, each naming its host. The
+    /// server reads only those, however many the person has.
     ///
     /// # Errors
     /// The server was not reached or refused.

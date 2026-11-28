@@ -383,13 +383,8 @@ pub fn start_server_daemon_admitting(
             &runtime, root, entry, workspaces,
         )
         .expect("the person's computer prints a ticket");
-        let daemon = test_server::ServerDaemon::start_with_env_and_trust(
-            &issuing.ticket(),
-            label,
-            &["chat"],
-            &env,
-            &trusted,
-        );
+        let daemon =
+            test_server::ServerDaemon::start(&issuing.ticket(), label, &["chat"], &env, &trusted);
         HOSTS
             .lock()
             .unwrap()

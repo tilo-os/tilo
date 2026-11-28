@@ -103,8 +103,11 @@ impl Hosts {
             match attempt {
                 Ok(Ok(connection)) => {
                     let device = device_of(server.name());
-                    let lists =
-                        tokio::time::timeout(ANSWERING, server.workspaces(&connection)).await;
+                    let lists = tokio::time::timeout(
+                        ANSWERING,
+                        server.labelled(&connection, &std::collections::BTreeMap::new()),
+                    )
+                    .await;
                     if matches!(lists, Ok(Ok(listed)) if !listed.is_empty()) {
                         keeping.push(device);
                     }
