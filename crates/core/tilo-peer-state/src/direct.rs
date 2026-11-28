@@ -3605,6 +3605,10 @@ impl DirectSync {
         let mut state_sent = *opening.answered.borrow();
         // The state an ask opens with that earlier answers had not allocated.
         let mut state = std::collections::VecDeque::new();
+        // How far this link's asks read each line the device was sent nothing of: its cursors
+        // count only what it took, and a round of frames all held back ended in the same
+        // round again at every ask, so its history never ended. Kept for this link alone.
+        let mut passed: BTreeMap<crate::retained::Lineage, u64> = BTreeMap::new();
         let own = self.device();
         let reaches = self.reach_of(remote, scope.clone());
         while let Some(frame) = read_link(&mut control.recv, MAX_FRAME_BYTES).await? {
@@ -3705,15 +3709,38 @@ impl DirectSync {
                 frames.extend(state.pop_front());
             }
             let more = if state.is_empty() {
-                let (kept, more) = self.replayed(&cursors)?;
-                // A frame the store keeps names its own author; one that does
-                // not is this device's.
-                frames.extend(
-                    kept.into_iter()
-                        .filter(|message| reaches(message))
-                        .filter(|message| eager.as_ref().is_none_or(|eager| eager.admits(message)))
-                        .map(|message| (author_of(&message).unwrap_or(own), message)),
-                );
+                let mut from: BTreeMap<_, u64> = BTreeMap::new();
+                for (lineage, seq) in cursors
+                    .iter()
+                    .map(|cursor| (cursor.lineage, cursor.after_seq))
+                    .chain(passed.iter().map(|(lineage, seq)| (*lineage, *seq)))
+                {
+                    let at = from.entry(lineage).or_insert(seq);
+                    *at = (*at).max(seq);
+                }
+                let from: Vec<Cursor> = from
+                    .into_iter()
+                    .map(|(lineage, after_seq)| Cursor { lineage, after_seq })
+                    .collect();
+                let (kept, more) = self.replayed(&from)?;
+                let mut sent = BTreeSet::new();
+                for message in kept {
+                    let lineage = Frame::of(&message)
+                        .ok()
+                        .map(|frame| (frame.lineage, frame.seq));
+                    if reaches(&message)
+                        && eager.as_ref().is_none_or(|eager| eager.admits(&message))
+                    {
+                        sent.extend(lineage.map(|(lineage, _)| lineage));
+                        // A frame the store keeps names its own author; one
+                        // that does not is this device's.
+                        frames.push((author_of(&message).unwrap_or(own), message));
+                    } else if let Some((lineage, seq)) = lineage {
+                        let at = passed.entry(lineage).or_insert(seq);
+                        *at = (*at).max(seq);
+                    }
+                }
+                passed.retain(|lineage, _| !sent.contains(lineage));
                 more
             } else {
                 true
