@@ -43,7 +43,7 @@ impl Workspaces {
         host: &PageHost,
         name: Option<&str>,
     ) -> Result<WorkspaceId, String> {
-        let one_join = self.inner.member.entering.lock().await;
+        let _one_join = self.inner.member.entering.lock().await;
         let device = self.member_identity()?;
         holds_copies(&device.cert)?;
         if workspace.is_nil() {
@@ -134,14 +134,7 @@ impl Workspaces {
         let bootstrap = self
             .prove_own(&device, &served.endpoint_addr, workspace, &list)
             .await?;
-        // The person's own computer asked for this join: it is theirs on every device, taken in
-        // by their list where this device follows one.
-        let joined = if self.takes_in_by_list(&workspace.to_string()).await {
-            drop(one_join);
-            self.take_in_joined(workspace, &hint).await
-        } else {
-            self.hold_member(&device, &bootstrap, &hint).await
-        };
+        let joined = self.keep_joined(&device, &bootstrap, &hint).await;
         if joined.is_ok() {
             self.name_entered((&served.endpoint_addr, workspace), &device, name)
                 .await;

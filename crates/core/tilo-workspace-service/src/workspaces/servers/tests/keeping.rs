@@ -11,12 +11,13 @@ use std::sync::atomic::Ordering;
 
 use ed25519_dalek::SigningKey;
 use tilo_resource::Id;
-use tilo_user_identity::DeviceCapabilities;
+use tilo_user_identity::{DeviceCapabilities, RevocationList};
 
 use super::super::keeping::{PASSES, keep_listed};
 use super::super::{Servers, apply, device_id, read};
 use crate::workspaces::fixtures::{
-    TestHost, device_cert, hosting_device, invitation_by, list_workspace, lists, test_host,
+    TestGroupKeys, TestHost, device_cert, hosting_device, invitation_by, list_workspace, lists,
+    test_host, test_host_holding, test_host_holding_as_member,
 };
 use crate::workspaces::{MemberDevice, Workspaces, person_workspace};
 use tilo_server_protocol::servers::person_workspace_id;
@@ -156,6 +157,7 @@ struct DeskAndLaptop {
     made: String,
     hint: tilo_peer_state::join::TransportHint,
     laptop: TestHost,
+    keys: Arc<TestGroupKeys>,
     _state: [tempfile::TempDir; 2],
 }
 
@@ -183,7 +185,8 @@ async fn desk_and_laptop() -> DeskAndLaptop {
         "laptop",
         DeviceCapabilities::member(),
     );
-    let laptop = test_host(laptop_state.path(), &key, &cert).await;
+    let keys = Arc::<TestGroupKeys>::default();
+    let laptop = test_host_holding(laptop_state.path(), &key, &cert, Arc::clone(&keys)).await;
     let workspaces = laptop.workspaces();
     workspaces.set_member_device(Arc::new(MemberDevice {
         cert: cert.clone(),
@@ -207,6 +210,7 @@ async fn desk_and_laptop() -> DeskAndLaptop {
         made: made.workspace,
         hint,
         laptop,
+        keys,
         _state: [desk_state, laptop_state],
     }
 }
@@ -313,6 +317,81 @@ async fn a_device_that_is_no_server_enters_what_the_list_shows_on_it() {
         (1..=6).contains(&read),
         "sixteen writes cost one pass per pass they span, not one for each: {read}"
     );
+}
+
+/// A join on a device of the person's that their keys have not reached yet, so their list arrives
+/// there sealed, keeps the workspace there at once, and the list names it once the keys come. The
+/// invitation is spent then, and one taken back admits nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_later() {
+    let devices = desk_and_laptop().await;
+    let workspaces = devices.laptop.workspaces();
+    list_workspace(workspaces, &devices.made, "Desk", &devices.hint).await;
+    let state = tempfile::tempdir().unwrap();
+    let them = SigningKey::from_bytes(&[9; 32]);
+    let (their_key, their_cert) = device_cert(&them, "home", DeviceCapabilities::member());
+    let theirs = test_host(state.path(), &their_key, &their_cert).await;
+    let joined = theirs
+        .workspaces()
+        .create("Theirs")
+        .await
+        .unwrap()
+        .workspace;
+    let person = hosting_device().1;
+    let invited = invitation_by(&them, &theirs, &their_cert, &joined, 72, &person).await;
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let (phone_key, phone_cert) = device_cert(&root, "phone", DeviceCapabilities::member());
+    let (dir, keys) = (
+        tempfile::tempdir().unwrap(),
+        Arc::new(TestGroupKeys::admitted_only()),
+    );
+    let phone_host =
+        test_host_holding_as_member(dir.path(), &phone_key, &phone_cert, keys.clone()).await;
+    let own = person_workspace_id(&person.user_public_key);
+    workspaces
+        .enter(&own, (&phone_cert, &phone_key))
+        .await
+        .unwrap();
+    let at = workspaces.hosts(&own).await.unwrap().remove(0);
+    let own_id = tilo_server_protocol::WorkspaceId::parse(&own).unwrap();
+    let phone = phone_host.workspaces();
+    phone.hold_as_members([(own_id, at)]).await;
+    tilo_test_env::within("the list reaches the phone sealed", async {
+        while phone.list_reads().await {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    phone.join_member(&invited).await.expect("the phone joins");
+    assert!(
+        phone.state(&joined).await.is_some(),
+        "it keeps the workspace at once"
+    );
+    keys.hand_every_member_of(&devices.keys, &own);
+    tilo_test_env::within("the person's list names it", async {
+        while !lists(phone, &joined).await {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    let again = phone.join_member(&invited).await.expect_err("spent");
+    assert!(again.contains("already redeemed"), "{again}");
+    let invited = invitation_by(&them, &theirs, &their_cert, &joined, 73, &person).await;
+    let (revoked, now) = (RevocationList::new(), tilo_clock::unix_now_ns());
+    let join =
+        tilo_peer_state::join::decode_and_verify_invitation_text(&invited, None, &revoked, now);
+    let (request_id, invite_id) = ([74; 32], join.unwrap().invite_id());
+    let cancel = crate::workspaces::CancelInvitationRequest {
+        request_id,
+        invite_id,
+    };
+    theirs
+        .workspaces()
+        .cancel(&joined, &their_cert, cancel)
+        .await
+        .unwrap();
+    let refused = phone.join_member(&invited).await.expect_err("taken back");
+    assert!(refused.contains("cancelled"), "{refused}");
 }
 
 /// A workspace the list shows on a device while the device keeping it is away is not here yet,

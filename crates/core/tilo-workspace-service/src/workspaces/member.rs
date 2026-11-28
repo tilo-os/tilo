@@ -692,7 +692,7 @@ impl Workspaces {
         invitation: &str,
         name: Option<&str>,
     ) -> Result<WorkspaceId, String> {
-        let one_join = self.inner.member.entering.lock().await;
+        let _one_join = self.inner.member.entering.lock().await;
         let device = self.member_identity()?;
         holds_copies(&device.cert)?;
         let now_ns = tilo_clock::try_unix_now_ns().ok_or("the clock is before the Unix epoch")?;
@@ -764,21 +764,28 @@ impl Workspaces {
             .or_else(|| join.grant().invitee_name.as_deref())
             .map(str::trim)
             .filter(|name| !name.is_empty());
-        // The person's own computer asked for this join when it redeemed the invitation: it is
-        // theirs on every device, listed, and each one's follower of the list takes it in, this
-        // one's too. A device with no list to follow holds what the host answered itself.
-        let joined = if self.takes_in_by_list(&workspace.to_string()).await {
-            drop(one_join);
-            self.take_in_joined(workspace, &hint).await
-        } else {
-            self.hold_member(&device, &bootstrap, &hint).await
-        };
+        let joined = self.keep_joined(&device, &bootstrap, &hint).await;
         if let Some(name) = name
             && let Err(why) = self.name_at(&address.endpoint_addr, workspace, name).await
         {
             tracing::debug!(%why, "the person is not named in the workspace they joined");
         }
         joined
+    }
+
+    /// Keep `bootstrap`'s workspace, which this device's person just joined, here at once; their
+    /// list names it where this device follows one ([`Self::list_joined`]).
+    pub(super) async fn keep_joined(
+        &self,
+        device: &MemberDevice,
+        bootstrap: &JoinBootstrap,
+        hint: &TransportHint,
+    ) -> Result<WorkspaceId, String> {
+        let joined = self.hold_member(device, bootstrap, hint).await?;
+        if self.takes_in_by_list(&joined.to_string()).await {
+            self.list_joined(&joined.to_string()).await;
+        }
+        Ok(joined)
     }
 
     /// The join's second exchange: this device's proof of possession and the admission it signed,

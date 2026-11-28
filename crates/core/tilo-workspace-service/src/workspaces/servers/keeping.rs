@@ -76,6 +76,8 @@ pub(crate) static PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 /// How long a join waits for this device's follower of the person's list to hold what it joined
 /// ([`Workspaces::take_in_joined`]) before it answers why it is not here yet.
 pub const JOINED_WITHIN: Duration = Duration::from_secs(30);
+/// Where a workspace still to go on the person's list is marked ([`Workspaces::list_joined`]).
+const LISTING_DUE: &str = "listing-due";
 /// What a join answers when what it joined is not held here in time: the person is in it, and
 /// this device goes on taking it in.
 pub const NOT_HERE_YET: &str = "you're in it, but it isn't on this device yet";
@@ -126,6 +128,8 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
     let mut entering = Vec::new();
     let mut names = std::collections::BTreeMap::new();
     let (listing, went) = listed(workspaces, &own.user_public_key, &own.device_public_key).await?;
+    // One the person joined here while their list was still arriving goes on it now.
+    workspaces.list_marked().await;
     // A workspace the person left goes from every device of theirs, and one kept off this device
     // from this one; one this device keeps itself is no member copy, and stays: it serves it.
     let off_here = listing
@@ -470,6 +474,52 @@ impl Workspaces {
         }
         let gone = unlisting(workspace);
         person_workspace::apply_actions_on(self, &self.own_list(), IDENTITY_LIST, vec![gone], None)
+            .await
+    }
+
+    /// Put `workspace`, which the person joined and this device keeps, on their list; while the
+    /// list is still arriving, a mark has [`keep_listed`] put it there once it reads, across a
+    /// restart too.
+    pub(crate) async fn list_joined(&self, workspace: &str) {
+        if self.list_reads().await && self.list_kept(workspace).await.is_ok() {
+            return;
+        }
+        let due = self.dir().join(LISTING_DUE);
+        drop(std::fs::create_dir_all(&due).and_then(|()| std::fs::write(due.join(workspace), [])));
+    }
+
+    /// List each workspace [`Self::list_joined`] marked, the list reading now.
+    async fn list_marked(&self) {
+        let due = self.dir().join(LISTING_DUE);
+        for id in std::fs::read_dir(&due).into_iter().flatten().flatten() {
+            let id = id.file_name().to_string_lossy().into_owned();
+            let gone = self.state(&id).await.is_none();
+            if gone || self.list_kept(&id).await.is_ok() {
+                drop(std::fs::remove_file(due.join(&id)));
+            }
+        }
+    }
+
+    /// Whether the person's list reads here: not while it is still arriving.
+    pub(crate) async fn list_reads(&self) -> bool {
+        let own = self.own_list();
+        let list = person_workspace::read_on::<WorkspaceList>(self, &own, IDENTITY_LIST);
+        list.await.is_ok()
+    }
+
+    /// List `workspace`, kept here, under its own name and where it is kept.
+    async fn list_kept(&self, workspace: &str) -> Result<(), String> {
+        let name = self
+            .state(workspace)
+            .await
+            .and_then(|kept| kept.governance().workspace_name());
+        let kept = self.kept_at(workspace).await;
+        let listing = listing(
+            workspace,
+            name.as_deref().unwrap_or_default(),
+            kept.as_ref(),
+        );
+        person_workspace::apply_actions_on(self, &self.own_list(), IDENTITY_LIST, listing, None)
             .await
     }
 
