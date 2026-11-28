@@ -115,14 +115,54 @@ pub struct Connector {
     online: Arc<AtomicBool>,
     /// The content store the files messages carry are kept in ([`EngineConnector::keeping`]).
     content: Option<tilo_content::ContentStore>,
-    /// The dispatch reader this connector reports its device's rows of each account's sync
-    /// through, when the device's connection opened.
-    reporter: Option<SigningIn>,
+    /// Where this connector reports this device's row of each account's sync, when the device's
+    /// connection opened: the dispatch ([`SigningIn`]), or what a host's tests keep in its place.
+    reporter: Option<Box<dyn Reports>>,
     /// How this device's row of each account's sync stands, by the account: what it last
     /// reported, so a row is written when it changes and not once per poll.
     rows: BTreeMap<String, Reported>,
     /// The accounts whose row changed since it was last written.
     dirty: BTreeSet<String>,
+}
+
+/// Where the connector says how this device's sync of each account goes: the accounts'
+/// `report-sync` action over the device's dispatch, as the session serves it
+/// ([`SigningIn`]), or, in a host's tests, what keeps this device's rows in its place.
+pub trait Reports: Send {
+    /// Say how this device's sync of `account` goes, as `report-sync` takes it: its `health`,
+    /// whether the person just signed in, the words a person reads and of what kind the
+    /// trouble is, and whether the device still has the account and is checking it now.
+    ///
+    /// # Errors
+    /// The report was refused, in words a person reads.
+    fn reported(
+        &self,
+        account: &str,
+        health: &str,
+        signed_in: bool,
+        details: (&str, &str),
+        state: (bool, bool),
+    ) -> Result<(), String>;
+}
+
+impl Reports for SigningIn {
+    fn reported(
+        &self,
+        account: &str,
+        health: &str,
+        signed_in: bool,
+        details: (&str, &str),
+        state: (bool, bool),
+    ) -> Result<(), String> {
+        self.report_sync(
+            crate::sign_ins::report_sync(),
+            account,
+            health,
+            signed_in,
+            details,
+            state,
+        )
+    }
 }
 
 /// How this device's sync of one account stands, as the connector reports it.
@@ -161,14 +201,15 @@ impl Connector {
     /// The connector reading its accounts from `source`, its engine answering on
     /// `requests`/`events`, keeping the files messages carry in `content`: the device's content
     /// store, which the app's window reads them from. `online` is set when the device comes
-    /// online again.
+    /// online again. `reporter`, when given, is where this device's row of each account's sync
+    /// is said, for every window and every member's Settings to read.
     #[must_use]
     pub fn new(
         source: AccountSource,
         (requests, events): (Sender<EngineRequest>, Receiver<EngineEvent>),
         online: Arc<AtomicBool>,
         content: Option<tilo_content::ContentStore>,
-        reporter: Option<SigningIn>,
+        reporter: Option<Box<dyn Reports>>,
     ) -> Self {
         let source = Rc::new(source);
         let own = EngineConnector::sharing(shared(&source), requests.clone())
@@ -234,8 +275,7 @@ impl Connector {
                 continue;
             };
             if reporter
-                .report_sync(
-                    crate::sign_ins::report_sync(),
+                .reported(
                     &account,
                     row.health,
                     false,
@@ -781,6 +821,7 @@ pub fn serve(link: Stream, attachments: impl Iterator<Item = Stream> + Send + 's
         crate::sign_ins::follow(link, move || wake())
     };
     let (accounts, reporter) = accounts;
+    let reporter = reporter.map(|reporter| Box::new(reporter) as Box<dyn Reports>);
     let (requests, events) = mail_engine::engine::spawn(tilo_content::ContentStore::memory(), wake);
     let attaching = woken.clone();
     let spawned = std::thread::Builder::new()

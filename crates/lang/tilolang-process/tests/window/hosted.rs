@@ -37,6 +37,9 @@ mod cost;
 #[path = "hosted/delivered_call.rs"]
 mod delivered_call;
 
+#[path = "hosted/readings.rs"]
+mod readings;
+
 #[path = "hosted/language.rs"]
 mod language;
 

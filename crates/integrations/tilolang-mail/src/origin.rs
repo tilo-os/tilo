@@ -12,7 +12,7 @@
 //! - A send waits in the outbox until the server took it; while it has not, the outbox keeps it
 //!   with the reason.
 //! - A person asking for their mail again (`imap.check`) asks the account's server now, and the
-//!   account's own fields say how it answered.
+//!   connector reports how it answered as this device's row of the account's sync.
 //! - Mail that comes to an inbox the workspace already read is marked on its conversation
 //!   (`arrived`), for the app to tell the people who read it. A search finds mail the workspace
 //!   does not hold. A draft put in the server's Drafts folder, and a message deleted for good,
@@ -216,16 +216,12 @@ pub struct ImapOrigin {
     /// Why the copy of the send asked as `Request` could not be kept in Sent, until that send
     /// is answered.
     unfiled: HashMap<Request, String>,
-    /// Why each account's server could not be reached, until it can.
-    trouble: HashMap<String, String>,
-    /// Of what kind each account's trouble is (`signed-out`, `no-password`, `withheld`,
-    /// `offline`, `unreachable`), so the window can say what helps.
-    trouble_kind: HashMap<String, String>,
     /// Why each account's mail could not be written into the workspace, until it can be.
     unsaved: HashMap<String, String>,
-    /// When each account's mail was last taken in from its server: what the account says of
-    /// itself, so a window can say how old the mail it shows is.
-    fetched: HashMap<String, String>,
+    /// The accounts whose server could not be reached, until it can: what the connector reports
+    /// to the workspace's accounts, which a window reads, and what is asked again when the
+    /// device comes online.
+    unreachable: BTreeSet<String>,
     /// The steps the workspace could not take, oldest first.
     unwritten: Unwritten<Step>,
     /// Accounts whose changes to take in, with the mailboxes to ask for.
@@ -252,10 +248,8 @@ impl ImapOrigin {
             pending: BTreeMap::new(),
             sends: HashMap::new(),
             unfiled: HashMap::new(),
-            trouble: HashMap::new(),
-            trouble_kind: HashMap::new(),
             unsaved: HashMap::new(),
-            fetched: HashMap::new(),
+            unreachable: BTreeSet::new(),
             unwritten: Unwritten::new(),
             due: Vec::new(),
             reconnected: Arc::default(),
@@ -268,7 +262,7 @@ impl ImapOrigin {
         if !self.reconnected.swap(false, Ordering::AcqRel) {
             return false;
         }
-        for account in self.trouble.keys() {
+        for account in &self.unreachable {
             self.due.push((account.clone(), "inbox".to_owned()));
         }
         host.runtime().retry_waiting();
@@ -346,15 +340,12 @@ impl ImapOrigin {
         for event in self.connector.events() {
             match event {
                 Event::Changes(changes) => {
-                    // The server answered with its mail: this is when the account's mail was
-                    // last read from it, kept or not.
-                    self.fetched.insert(changes.account.clone(), now.to_owned());
-                    self.trouble.remove(&changes.account);
-                    self.trouble_kind.remove(&changes.account);
+                    // The server answered with its mail: it can be reached again.
+                    self.unreachable.remove(&changes.account);
                     polled.wrote |= self.take_changes(host, now, changes).wrote();
                 }
                 Event::Found { account, messages } => {
-                    self.fetched.insert(account.clone(), now.to_owned());
+                    self.unreachable.remove(&account);
                     let changes = Changes {
                         account,
                         mailbox: String::new(),
@@ -371,13 +362,10 @@ impl ImapOrigin {
                         tracing::warn!(account, "new mail arrived and was not asked for");
                     }
                 }
-                Event::Unreachable {
-                    account,
-                    reason,
-                    kind,
-                } => {
-                    self.trouble_kind.insert(account.clone(), kind);
-                    self.trouble.insert(account, reason);
+                // Why, and of what kind, is the connector's to report as this device's row of
+                // the account's sync; the origin asks it again when the device comes online.
+                Event::Unreachable { account, .. } => {
+                    self.unreachable.insert(account);
                 }
                 Event::Unfiled { request, reason } => {
                     self.unfiled.insert(request, reason);
@@ -409,18 +397,13 @@ impl ImapOrigin {
                         key,
                         before,
                     }) => {
-                        self.trouble.insert(account.clone(), reason);
-                        self.trouble_kind
-                            .insert(account.clone(), "unreachable".to_owned());
+                        tracing::info!(%account, %reason, "the server refused a change's write");
                         polled.wrote |= self.write_back(host, now, account, key, before);
                     }
-                    // A message deleted here stays deleted here: the account says why its
-                    // server would not, and the server's next mail brings it back if it keeps
-                    // it.
+                    // A message deleted here stays deleted here: the server's next mail brings
+                    // it back if it keeps it.
                     Some(Pending::Purge { account, .. }) => {
-                        self.trouble_kind
-                            .insert(account.clone(), "unreachable".to_owned());
-                        self.trouble.insert(account, reason);
+                        tracing::info!(%account, %reason, "the server refused a deletion");
                     }
                     None => {}
                 },
@@ -434,15 +417,11 @@ impl ImapOrigin {
                         key,
                         before,
                     }) => {
-                        self.trouble.insert(account.clone(), reason);
-                        self.trouble_kind
-                            .insert(account.clone(), "offline".to_owned());
+                        tracing::info!(%account, %reason, "the device was offline for a change's write");
                         polled.wrote |= self.write_back(host, now, account, key, before);
                     }
                     Some(Pending::Purge { account, .. }) => {
-                        self.trouble_kind
-                            .insert(account.clone(), "offline".to_owned());
-                        self.trouble.insert(account, reason);
+                        tracing::info!(%account, %reason, "the device was offline for a deletion");
                     }
                     None => {}
                 },
@@ -764,7 +743,6 @@ impl ImapOrigin {
                 "identities",
                 text(&a.identities.join("\n")),
             );
-            put(&t.account, &mut fields, "online", Value::Bool(false));
             writes.push(OriginWrite::Insert {
                 owner: state.root.clone(),
                 field: t.accounts_field.clone(),
@@ -1229,8 +1207,9 @@ impl ImapOrigin {
         }
     }
 
-    /// Each account says whether its server answers, what is wrong with it, why not, and the
-    /// names and addresses it sends as, which the settings' account carries.
+    /// Each account carries the names and addresses it sends as, which the settings' account
+    /// says. How its server stands is no field of the record's: the connector reports that as
+    /// this device's row of the account's sync, which a window reads.
     fn account_state(&self, host: &Host) -> Vec<OriginWrite> {
         let Some(state) = self.state.as_ref() else {
             return Vec::new();
@@ -1239,43 +1218,14 @@ impl ImapOrigin {
         let accounts = self.connector.accounts();
         let mut writes = Vec::new();
         for (id, acct) in &state.accounts {
-            let unreached = self.trouble.get(id).map_or("", String::as_str);
-            // What is wrong with the account: a server not reached is said before mail that
-            // could not be written, which the next poll writes again.
-            let trouble = if unreached.is_empty() {
-                self.unsaved.get(id).map_or("", String::as_str)
-            } else {
-                unreached
-            };
-            let online = unreached.is_empty();
-            // A server that could not be reached says of what kind its trouble is; mail that
-            // could not be saved is no trouble of the account's sign-in or network.
-            let kind = if unreached.is_empty() {
-                ""
-            } else {
-                self.trouble_kind.get(id).map_or("", String::as_str)
-            };
-            let fetched = self.fetched.get(id).map_or("", String::as_str);
             let identities = accounts
                 .iter()
                 .find(|a| &a.id == id)
                 .map(|a| a.identities.join("\n"))
                 .unwrap_or_default();
-            if read_text(host, &acct.record, &t.account, "trouble") != trouble
-                || read_text(host, &acct.record, &t.account, "trouble_kind") != kind
-                || read_bool(host, &acct.record, &t.account, "online") != online
-                || read_text(host, &acct.record, &t.account, "identities") != identities
-                || (!fetched.is_empty()
-                    && read_text(host, &acct.record, &t.account, "fetched") != fetched)
-            {
+            if read_text(host, &acct.record, &t.account, "identities") != identities {
                 let mut fields = Vec::new();
-                put(&t.account, &mut fields, "trouble", text(trouble));
-                put(&t.account, &mut fields, "trouble_kind", text(kind));
-                put(&t.account, &mut fields, "online", Value::Bool(online));
                 put(&t.account, &mut fields, "identities", text(&identities));
-                if !fetched.is_empty() {
-                    put(&t.account, &mut fields, "fetched", text(fetched));
-                }
                 writes.push(OriginWrite::Set {
                     target: acct.record.clone(),
                     fields,

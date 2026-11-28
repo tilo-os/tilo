@@ -15,22 +15,14 @@ use tilo.accounts as accounts
 /// What the server of one of the workspace's mail accounts holds. The account itself, its
 /// address, servers and signature, is the workspace settings', and its credentials stay in
 /// ownership; the system keeps this in step with the server.
+///
+/// How the account stands is no field of this record's: the workspace's accounts keep one row
+/// per device that attaches it, and a window reads this device's row (or every device's, when it
+/// says which device checked the account last).
 type Account (origin: imap.account) {
     key: Text merge register
     address: Text
     name: Text
-    /// What the account's server said when it could not be reached, in its words: empty while
-    /// it stands well.
-    trouble: Text
-    /// Of what kind that trouble is, so the window says what helps: `signed-out` (the server
-    /// refused the password), `no-password` (the account has none on this device), `withheld`
-    /// (the workspace's rules kept it back), `offline` (the device has no network), or
-    /// `unreachable` for anything else. Empty while the account stands well.
-    trouble_kind: Text = ""
-    online: Bool
-    /// When the account's mail was last taken in from its server, as the clock the person read
-    /// it at: 1970 when it never was.
-    fetched: Time = Time("1970-01-01T00:00:00Z")
     /// What the account's messages end with. Empty for none.
     signature: Text
     /// The other names and addresses the account sends as, beside its own, one `Name <address>`
@@ -1091,18 +1083,6 @@ fn as_lines(body: Text) -> Text {
     body.replace("\r\n", "\n")
 }
 
-/// The clock time a moment falls at, as people read one: `10:41` or `10:41 AM`, in the clock the
-/// person chose in Settings, as every other time the window shows reads. What the window says
-/// when an account's mail was last read from its server; an account whose mail never came says
-/// nothing, its moment at the epoch.
-fn fetched_clock(a: Account) -> Text {
-    let never = Time("1970-01-01T00:00:00Z")
-    if a.fetched <= never {
-        return ""
-    }
-    a.fetched.clock()
-}
-
 /// Where the quotation in what a message says begins: the blank line above the line naming who
 /// wrote it and when ("On 30 Jun 2026, Ada wrote:"), as Gmail and Apple Mail read one. None when
 /// it quotes nothing.
@@ -1862,10 +1842,16 @@ fn place_title(m: Mail, query: Text) -> Text {
 /// that is offline says new mail waits for the connection. An account no device that is here now
 /// has set up says so, since this device reads its mail but cannot check for more, and one a
 /// device here checks names that device and how long ago it did.
+///
+/// How the server stands is this device's row of the account in the workspace's accounts, never
+/// a field of the record: the connector that signs in reports it there, and Settings reads the
+/// same row.
 view account_notice(a: Account) {
-    if a.trouble != "" {
+    let mine = this_row(a)
+    let kind = mine?.kind ?? ""
+    if kind != "" {
         stack(padding: .group, gap: .tight) {
-            if a.trouble_kind == "signed-out" {
+            if kind == "signed-out" {
                 ui.Banner(
                     "Can't sign in to {a.address}",
                     message: "Check its password in Settings, under Accounts.",
@@ -1875,7 +1861,7 @@ view account_notice(a: Account) {
                     on act: check_now(a)
                 }
                 ui.Link("settings://accounts", label: "Open account settings")
-            } else if a.trouble_kind == "no-password" {
+            } else if kind == "no-password" {
                 ui.Banner(
                     "Mail has no password for {a.address}",
                     message: "Nothing was sent to its server. Enter its password in Settings, under Accounts.",
@@ -1885,17 +1871,17 @@ view account_notice(a: Account) {
                     on act: check_now(a)
                 }
                 ui.Link("settings://accounts", label: "Open account settings")
-            } else if a.trouble_kind == "withheld" {
+            } else if kind == "withheld" {
                 ui.Banner(
                     "Mail can't use {a.address}'s password",
-                    message: a.trouble,
+                    message: mine?.words ?? "",
                     kind: .warning,
                     action: "Try again",
                 ) {
                     on act: check_now(a)
                 }
                 ui.Link("settings://accounts", label: "Open account settings")
-            } else if a.trouble_kind == "offline" {
+            } else if kind == "offline" {
                 ui.Banner(
                     "You're offline",
                     message: "New mail arrives when you're back online.",
@@ -1906,13 +1892,7 @@ view account_notice(a: Account) {
                     on act: check_now(a)
                 }
             } else {
-                std.service_banner(
-                    a.address,
-                    a.online,
-                    a.trouble,
-                    retry: check_now(a),
-                    fetched: fetched_clock(a),
-                )
+                std.service_banner(a.address, false, mine?.words ?? "", retry: check_now(a))
             }
         }
     } else if no_device_can_check(a) {
@@ -1954,11 +1934,18 @@ fn no_device_can_check(a: Account) -> Bool {
     if let row = account_row(a) {
         // The devices here now are the only ones this window can tell anything about: with none
         // read, it says nothing rather than call every device away.
-        a.trouble == ""
-            and not device.devices.devices.is_empty()
+        not device.devices.devices.is_empty()
             and not row.devices.is_empty()
             and live_checks(row).is_empty()
     } else { false }
+}
+
+/// This device's own row of the account `a`'s sync, when the workspace's accounts have one: what
+/// says how the server stands for the window this device has open.
+fn this_row(a: Account) -> Option<accounts.AccountDevice> {
+    if let row = account_row(a) {
+        row.devices.find(d -> d.device == this_device())
+    } else { .none }
 }
 
 /// The newest check of the account `a` by a device that is here now, when one made one.
@@ -2110,7 +2097,9 @@ view unified(m: Mail) {
             // The accounts whose server does not stand well, beside the name of the accounts
             // they are: each mark names its own account on hover, so none is passed over.
             for acct in m.accounts {
-                std.service_mark(acct.address, acct.online, acct.trouble)
+                if let mine = this_row(acct) {
+                    std.service_mark(acct.address, false, mine.words)
+                }
             }
         }
         sidebar: {
@@ -2438,7 +2427,9 @@ view mailboxes(a: Account) {
         overview_count: shown.len(),
     ) {
         sidebar_actions: {
-            std.service_mark(a.address, a.online, a.trouble)
+            if let mine = this_row(a) {
+                std.service_mark(a.address, false, mine.words)
+            }
         }
         sidebar: {
             ui.NavList(selected: if query == "" { "all" } else { query }) {
@@ -3394,12 +3385,7 @@ scenario "a busy inbox" -> Thread {
 scenario "a reply being written" -> Draft {
     let m = root Mail
     let a = m.accounts.insert(
-        Account(
-            key: "sam@rivera.example",
-            address: "sam@rivera.example",
-            name: "Sam Rivera",
-            online: true,
-        ),
+        Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
     )
     a.mailboxes.insert(Mailbox(key: "inbox", name: "Inbox", role: "inbox", total: 1))
     a.mailboxes.insert(Mailbox(key: "drafts", name: "Drafts", role: "drafts"))
@@ -3468,12 +3454,7 @@ scenario "no account yet" {
 scenario "messages waiting to go" {
     let m = root Mail
     let a = m.accounts.insert(
-        Account(
-            key: "sam@rivera.example",
-            address: "sam@rivera.example",
-            name: "Sam Rivera",
-            online: true,
-        ),
+        Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
     )
     a.mailboxes.insert(Mailbox(key: "inbox", name: "Inbox", role: "inbox"))
     a.mailboxes.insert(Mailbox(key: "sent", name: "Sent", role: "sent"))
@@ -3533,19 +3514,14 @@ scenario "mail recovered from the last account" {
     )
 }
 
-/// An account whose server cannot be reached: the mail under it is what was last fetched, and
-/// the window says so beside the account and over its mail.
+/// An account whose server cannot be reached: the mail under it is what was last fetched. How
+/// the server stands is the workspace's accounts to say, one row per device, and the layout
+/// check stages this device's row as unreachable beside this scenario, so the window says why
+/// over its mail.
 scenario "an account that cannot be reached" -> Account {
     let m = root Mail
     let a = m.accounts.insert(
-        Account(
-            key: "sam@rivera.example",
-            address: "sam@rivera.example",
-            name: "Sam Rivera",
-            trouble: "connection refused",
-            online: false,
-            fetched: 2026-06-30T10:41,
-        ),
+        Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
     )
     a.mailboxes.insert(Mailbox(key: "inbox", name: "Inbox", role: "inbox", unread: 2, total: 3))
     a.mailboxes.insert(Mailbox(key: "archive", name: "Archive", role: "archive", total: 1))
@@ -3619,12 +3595,7 @@ scenario "an account that cannot be reached" -> Account {
 scenario "a mailbox on its own" -> Mailbox {
     let m = root Mail
     let a = m.accounts.insert(
-        Account(
-            key: "sam@rivera.example",
-            address: "sam@rivera.example",
-            name: "Sam Rivera",
-            online: true,
-        ),
+        Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
     )
     let inbox = a.mailboxes.insert(
         Mailbox(key: "inbox", name: "Inbox", role: "inbox", unread: 1, total: 2),
@@ -3696,12 +3667,7 @@ scenario "a mailbox on its own" -> Mailbox {
 scenario "a letter with its papers" {
     let m = root Mail
     let a = m.accounts.insert(
-        Account(
-            key: "sam@rivera.example",
-            address: "sam@rivera.example",
-            name: "Sam Rivera",
-            online: true,
-        ),
+        Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
     )
     a.mailboxes.insert(Mailbox(key: "inbox", name: "Inbox", role: "inbox", unread: 1, total: 1))
     let lease = a.threads.insert(
@@ -3746,12 +3712,7 @@ scenario "a letter with its papers" {
 scenario "a conversation in the trash" {
     let m = root Mail
     let a = m.accounts.insert(
-        Account(
-            key: "sam@rivera.example",
-            address: "sam@rivera.example",
-            name: "Sam Rivera",
-            online: true,
-        ),
+        Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
     )
     a.mailboxes.insert(Mailbox(key: "inbox", name: "Inbox", role: "inbox", total: 1))
     a.mailboxes.insert(Mailbox(key: "trash", name: "Trash", role: "trash", total: 1))

@@ -230,6 +230,20 @@ impl Staged {
         &self.window.harness
     }
 
+    /// Publish `reading` as the reading of the platform resource `resource`, of the type `ty`,
+    /// as a session publishes a root its window follows: what a scenario cannot stage, since it
+    /// is another app's resource (this device and the workspace's accounts). The views that read
+    /// it run again, so the window composes with it.
+    #[cfg(test)]
+    pub fn publish_reading(&mut self, resource: &str, ty: &str, reading: &serde_json::Value) {
+        let host = self.window.instance.host().expect("the app's host");
+        let target = RuntimeRef::parse_id(resource, ty).expect("the root's resource and type");
+        host.runtime()
+            .set_reading(&target, &reading.to_string())
+            .expect("the reading is taken");
+        self.exchange();
+    }
+
     /// The places the staged shell holds, as the shell's own layout has them: each the app it
     /// shows and the record it shows.
     #[cfg(test)]
@@ -966,6 +980,71 @@ mod tests {
         );
     }
 
+    /// The account `address` as the workspace's accounts read it, this device's row saying its
+    /// server could not be reached: what the connector reports, published as a session does. The
+    /// scenario stages the mail under it; the row is the device's and the workspace's, which no
+    /// scenario writes.
+    fn stage_unreachable_account(staged: &mut Staged, address: &str) {
+        const DEVICE: &str = "ada-laptop";
+        staged.publish_reading(
+            "session:devices",
+            "so.tilo.device#Devices",
+            &serde_json::json!({
+                "devices": [{
+                    "id": DEVICE,
+                    "label": "Ada's laptop",
+                    "online": true,
+                    "nearby": false,
+                    "local": true,
+                    "display": false,
+                    "wakeable": false,
+                    "audio_output": false,
+                    "displays": [],
+                    "seen_ms": 0,
+                    "storage": [],
+                }],
+            }),
+        );
+        staged.publish_reading(
+            "accounts",
+            "tilo.accounts#Accounts",
+            &serde_json::json!({
+                "accounts": [{
+                    "id": address,
+                    "kind": "mail",
+                    "name": "Sam Rivera",
+                    "address": address,
+                    "username": address,
+                    "provider": "other",
+                    "status": "error",
+                    "words": "",
+                    "devices": [{
+                        "device": DEVICE,
+                        "attached": true,
+                        "checking": false,
+                        "health": "error",
+                        "attemptedMs": 0,
+                        "checkedMs": 0,
+                        "words": "connection refused",
+                        "kind": "unreachable",
+                    }],
+                    "enabled": true,
+                    "incoming": "",
+                    "outgoing": "",
+                    "identities": [],
+                    "calendars": [],
+                    "services": {"mail": true, "calendar": false, "files": false},
+                    "filesMode": "",
+                    "paused": false,
+                    "service": "imap",
+                    "scope": "",
+                }],
+                "connected": [],
+                "now_ms": 0,
+            }),
+        );
+    }
+
     /// Every notice's message under `node`, its whole tree walked.
     fn notice_said(node: &tilo_app_window::UiNode, out: &mut Vec<String>) {
         if node.kind == "ui.Banner"
@@ -978,47 +1057,39 @@ mod tests {
         }
     }
 
-    /// The clock a window says a moment in is the person's own: the notice over a mail list says
-    /// when the server last answered in the style they chose in Settings, as the list beside it
-    /// reads the times of its messages.
+    /// A server that cannot be reached says why over the account's mail: the workspace's
+    /// accounts say how it stands, one row per device, and the window reads this device's row.
     #[test]
-    fn a_notice_says_the_time_in_the_clock_the_person_reads() {
+    fn a_notice_says_why_a_server_cannot_be_reached() {
         tilo_app_window::i18n::ensure();
-        tilo_ui_base::clock::freeze_for_capture();
         let packages = app_packages("mail");
         let app = packages.compiled.last().expect("the app").meta.app.clone();
-        let notice = |style: tilo_ui_base::clock::TimeStyle| -> String {
-            tilo_ui_base::format::region::install(tilo_ui_base::format::region::RegionFormats {
-                time: style,
-                ..tilo_ui_base::format::region::RegionFormats::default()
-            });
-            let mut staged = Staged::over(
-                &app,
-                &packages,
-                "an account that cannot be reached",
+        let theme = tilo_ui_base::Theme::light();
+        let mut staged = Staged::over(
+            &app,
+            &packages,
+            "an account that cannot be reached",
+            (1280, 800),
+            theme.clone(),
+            None,
+            &[],
+        )
+        .expect("the scenario stages");
+        stage_unreachable_account(&mut staged, "sam@rivera.example");
+        staged
+            .lay_out(
                 (1280, 800),
-                tilo_ui_base::Theme::light(),
-                None,
-                &[],
+                theme,
+                tilo_ui_base::interaction::InteractionEnvironment::POINTER,
+                1.0,
             )
-            .expect("the scenario stages");
-            let composed = staged.composed().expect("the window composes");
-            let mut said = Vec::new();
-            notice_said(&composed, &mut said);
-            said.pop().unwrap_or_else(|| {
-                panic!("the window says why it cannot reach the server: {composed:?}")
-            })
-        };
-        // 12-hour where the person chose it: the notice reads the clock the list beside it reads.
-        assert_eq!(
-            notice(tilo_ui_base::clock::TimeStyle::H12),
-            "Connection refused. Last fetched 10:41 AM",
-            "the notice says the time as the person reads clocks"
-        );
-        // 24-hour where they chose that: one clock for everything the window says.
-        assert_eq!(
-            notice(tilo_ui_base::clock::TimeStyle::H24),
-            "Connection refused. Last fetched 10:41"
+            .expect("the window lies out");
+        let composed = staged.composed().expect("the window composes");
+        let mut said = Vec::new();
+        notice_said(&composed, &mut said);
+        assert!(
+            said.iter().any(|said| said == "Connection refused"),
+            "the notice says why, in the server's words: {said:#?}"
         );
     }
 
@@ -2327,7 +2398,10 @@ mod tests {
     #[test]
     fn a_service_notice_keeps_one_gutter_over_and_under_it() {
         tilo_app_window::i18n::ensure();
-        let gaps = |packages: &Rc<Packages>, scenario: &str, (width, height): (u32, u32)| {
+        let gaps = |packages: &Rc<Packages>,
+                    scenario: &str,
+                    account: Option<&str>,
+                    (width, height): (u32, u32)| {
             let id = packages.compiled.last().expect("the app").meta.app.clone();
             let theme = tilo_ui_base::Theme::light();
             let mut staged = Staged::over(
@@ -2340,6 +2414,9 @@ mod tests {
                 &[],
             )
             .expect("the scenario stages");
+            if let Some(address) = account {
+                stage_unreachable_account(&mut staged, address);
+            }
             staged
                 .lay_out(
                     (width, height),
@@ -2379,13 +2456,17 @@ mod tests {
         let gutter = f64::from(tilo_ui_base::Theme::light().tokens.spacing.rhythm.group);
         // Each app is built once, and staged from that build at both sizes.
         let apps = [
-            ("mail", "an account that cannot be reached"),
-            ("tube", "YouTube cannot be reached"),
+            (
+                "mail",
+                "an account that cannot be reached",
+                Some("sam@rivera.example"),
+            ),
+            ("tube", "YouTube cannot be reached", None),
         ]
-        .map(|(app, scenario)| (app, scenario, app_packages(app)));
+        .map(|(app, scenario, account)| (app, scenario, account, app_packages(app)));
         for size in [(390, 844), (1280, 800)] {
-            for &(app, scenario, ref packages) in &apps {
-                let (over, under): (f64, f64) = gaps(packages, scenario, size);
+            for &(app, scenario, account, ref packages) in &apps {
+                let (over, under): (f64, f64) = gaps(packages, scenario, account, size);
                 assert!(
                     (over - gutter).abs() < 0.5,
                     "{app} at {size:?}: {over} over the notice, where the page's gutter is {gutter}"

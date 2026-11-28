@@ -16,7 +16,7 @@ use tilolang_mail::serve::{Connector, Wakeup};
 use tilolang_tilo::runtime::store::Store as _;
 use tilolang_tilo::runtime::{ResourceRef, UiNode, Value as RtValue};
 
-use super::{Session, Window};
+use super::{Session, Window, readings};
 
 const APP: &str = "so.tilo.mail";
 const ME: &str = "sam@rivera.example";
@@ -196,6 +196,10 @@ struct MailConnector {
     online: Arc<AtomicBool>,
 }
 
+/// The device a test's Mail window runs on, as the person's devices name it: the key the rows of
+/// the workspace's accounts are written under here.
+const DEVICE: &str = "ada-laptop";
+
 impl MailConnector {
     fn new(source: impl Fn() -> Vec<AccountConfig> + Send + 'static) -> Self {
         Self::keeping(source, None)
@@ -207,6 +211,19 @@ impl MailConnector {
         source: impl Fn() -> Vec<AccountConfig> + Send + 'static,
         content: Option<tilo_content::ContentStore>,
     ) -> Self {
+        // The device's window reads the workspace's accounts and this person's devices, as a
+        // session publishes them: the accounts it has now, and the row each device reports.
+        let platform = readings::platform();
+        platform.devices(vec![readings::Device::here(DEVICE, "Ada's laptop")]);
+        for config in source() {
+            let name = if config.display_name.trim().is_empty() {
+                config.email.clone()
+            } else {
+                config.display_name.clone()
+            };
+            platform.mail_account(&config.email, &config.email, &name);
+        }
+        let reports = readings::ReportsHere::on(platform.clone(), DEVICE);
         let (wakeups, woken) = std::sync::mpsc::channel::<Wakeup>();
         let looping = wakeups.clone();
         let online = Arc::new(AtomicBool::new(false));
@@ -226,8 +243,14 @@ impl MailConnector {
             .expect("the engine starts");
             let (requests, events) = ::mail_engine::engine::spawn_waking(Box::new(engine), wake);
             let source = move || source().into_iter().map(Into::into).collect();
-            Connector::new(Box::new(source), (requests, events), device, content, None)
-                .run(&woken, &looping);
+            Connector::new(
+                Box::new(source),
+                (requests, events),
+                device,
+                content,
+                Some(Box::new(reports)),
+            )
+            .run(&woken, &looping);
         });
         Self { wakeups, online }
     }
@@ -724,8 +747,10 @@ fn an_account_syncs_into_mailboxes_and_conversations() {
     assert_eq!(session.text(&account, "address"), ME);
     assert_eq!(session.text(&account, "name"), "Sam Rivera");
     assert!(
-        session.text(&account, "fetched") != "1970-01-01T00:00:00Z",
-        "the account says when its mail was read from the server"
+        readings::platform()
+            .row(ME, DEVICE)
+            .is_some_and(|row| row.checked_ms > 0),
+        "the row says when its mail was last read from the server"
     );
     let boxes: Vec<String> = session
         .refs(&account, "mailboxes")
@@ -1679,14 +1704,26 @@ fn an_unreachable_server_is_said_on_the_account() {
     // Nothing listens there.
     config.imap_port = 1;
     let (_connector, mut session) = window_of(config);
-    session.until("the account to say why", |session| {
-        session
-            .accounts()
-            .first()
-            .is_some_and(|a| !session.text(a, "trouble").is_empty())
+    let account = session.wait_for("the account to be made", |session| {
+        session.accounts().into_iter().next()
     });
-    let account = session.accounts().remove(0);
-    assert!(!session.flag(&account, "online"));
+    // The account's window says the server cannot be reached, in the notice over its mail.
+    session.until("the account's window to say why", |session| {
+        session
+            .view_of(&account)
+            .iter()
+            .any(|text| text == "Can't reach sam@rivera.example")
+    });
+    // The row this device reports says what kind of trouble it is, and why, where Settings and
+    // every window read it.
+    let row = readings::platform()
+        .row(ME, DEVICE)
+        .expect("this device reports the account's sync");
+    assert_eq!(
+        row.kind, "unreachable",
+        "the row says of what kind the trouble is"
+    );
+    assert!(!row.words.is_empty(), "the row says why, in words");
     assert!(session.threads().is_empty());
 }
 
@@ -1719,7 +1756,14 @@ fn a_troubled_account_says_so_in_its_window_and_clears_when_the_server_answers()
                 .then_some(said)
         },
     );
-    let trouble = session.text(&account, "trouble");
+    let trouble = readings::platform()
+        .row(ME, DEVICE)
+        .expect("this device reports the account's sync")
+        .words;
+    assert!(
+        !trouble.is_empty(),
+        "the row says why the server could not be reached"
+    );
     assert!(
         said.iter()
             .any(|text| text == "Can't reach sam@rivera.example"),
@@ -1758,8 +1802,10 @@ fn a_troubled_account_says_so_in_its_window_and_clears_when_the_server_answers()
     *config.lock().unwrap() = reachable;
     session.call("check_now", &account, &json!({}));
     synced(&mut session);
-    session.until("the account to say nothing more", |session| {
-        session.text(&account, "trouble").is_empty() && session.flag(&account, "online")
+    session.until("the row to say nothing more", |_| {
+        readings::platform()
+            .row(ME, DEVICE)
+            .is_some_and(|row| row.kind.is_empty())
     });
     let said = session.wait_for("the window to say nothing more", |session| {
         let said = session.view_of(&account);
@@ -1769,6 +1815,73 @@ fn a_troubled_account_says_so_in_its_window_and_clears_when_the_server_answers()
         !said.iter().any(|text| text.contains(&trouble)),
         "the words the mark carried are gone with it: {said:#?}"
     );
+}
+
+/// Bo's laptop, which checks the account while Ada's is here.
+const BO: &str = "bo-laptop";
+
+// USER REQUIREMENT: a window says which device checked the account when another device did, and
+// says none can when no device that is here now has it.
+#[test]
+fn a_window_says_which_device_checked_the_account_and_when_none_can() {
+    let servers = servers();
+    let (_connector, mut session) = window_of(account(&servers));
+    synced(&mut session);
+    let account = session.accounts().remove(0);
+    let platform = readings::platform();
+    // The connector has stopped asking: this device's row is up to date and checking nothing, so
+    // no later report moves it.
+    session.until("this device's sync to come to rest", |_| {
+        platform
+            .row(ME, DEVICE)
+            .is_some_and(|row| row.health == "connected" && !row.checking)
+    });
+    for _ in 0..40 {
+        session.settle();
+    }
+    assert!(
+        platform
+            .row(ME, DEVICE)
+            .is_some_and(|row| row.health == "connected" && !row.checking),
+        "the connector re-reports nothing once the account is up to date"
+    );
+    // This device no longer has the account set up; Bo's laptop checked it two minutes ago, and
+    // the window says which device did and how long ago.
+    platform.detached(ME, DEVICE);
+    let now = platform.now_ms();
+    platform.pin_clock(now + 120_000);
+    platform.checked_by(ME, BO, "Bo's laptop", now);
+    session.until(
+        "the window to say which device checked the account",
+        |session| {
+            session
+                .view_of(&account)
+                .iter()
+                .any(|text| text == "Checked by Bo's laptop 2 min ago")
+        },
+    );
+    // No device that is here now has the account: the window says none can check it, and that
+    // what it shows is the mail the devices already fetched.
+    platform.devices(vec![
+        readings::Device {
+            id: DEVICE.to_owned(),
+            label: "Ada's laptop".to_owned(),
+            online: false,
+            local: true,
+        },
+        readings::Device {
+            id: BO.to_owned(),
+            label: "Bo's laptop".to_owned(),
+            online: false,
+            local: false,
+        },
+    ]);
+    session.until("the window to say no device can check it", |session| {
+        session
+            .view_of(&account)
+            .iter()
+            .any(|text| text == "No device can check sam@rivera.example right now")
+    });
 }
 
 /// A sent message waits out the person's hold: it has not left, waits for its moment, says so
@@ -2698,8 +2811,10 @@ fn a_message_written_with_no_account_is_kept_and_sends_once_one_is_added() {
     assert!(session.try_call("send", &draft, &json!({})).is_err());
     assert!(!session.flag(&draft, "sent"));
 
-    // The person adds an account, as Settings' accounts page does.
-    *config.lock().unwrap() = vec![reachable];
+    // The person adds an account, as Settings' accounts page does: the workspace's accounts
+    // read it, and the connector signs in to it.
+    *config.lock().unwrap() = vec![reachable.clone()];
+    readings::platform().mail_account(&reachable.email, &reachable.email, "Sam Rivera");
     connector.come_online();
     session.until("the account to be added", |session| {
         !session.accounts().is_empty()
@@ -3972,8 +4087,13 @@ fn an_account_with_no_password_says_so_and_leads_to_settings() {
         Some(&RtValue::Text("Try again".to_owned())),
         "the notice offers to ask again"
     );
-    assert_eq!(session.text(&account, "trouble_kind"), "no-password");
-    assert!(!session.flag(&account, "online"));
+    // The row this device reports says what the trouble is, where Settings reads it too.
+    let row = readings::platform()
+        .row(ME, DEVICE)
+        .expect("this device reports the account's sync");
+    assert_eq!(row.kind, "no-password", "the row says what the trouble is");
+    assert_eq!(row.health, "error", "the row says its last sync failed");
+    assert!(row.attached, "the device still has the account set up");
 }
 
 // USER REQUIREMENT: what waits to go has a place of its own, showing how each message stands,

@@ -5,7 +5,7 @@ d-so-tilo-mail = Mail
 d-so-tilo-mail-keywords = email, e-mail, mail, inbox, mailbox, gmail, imap, smtp, apple mail, evolution, geary, kmail, kontact, emails, post, posteingang, briefe, postfach, mailprogramm, elektronische post, e-mails
 
 d-weesm3yb = Konto
-    .doc = Was der Server eines Mailkontos des Arbeitsbereichs hält.
+    .doc = Was der Server eines Mailkontos des Arbeitsbereichs hält. Wie es steht, sagen die Zeilen des Arbeitsbereichs zu den Konten, eine je Gerät.
     .noun = { $count ->
         [one] Konto
        *[other] Konten
@@ -17,14 +17,6 @@ d-4lo3ei5n = Adresse
 
 d-j6nqqrit = Name
 
-d-b5k7mvka = Störung
-    .doc = Was der Server des Kontos sagte, als es ihn nicht erreichte, in seinen Worten: leer, solange es ihm gut geht.
-
-d-33f3rqw2 = Online
-
-d-hzbwof46 = Geholt
-    .doc = Wann die Mail des Kontos zuletzt von seinem Server hereingenommen wurde, nach der Uhr, die die Person las: 1970, wenn nie.
-
 d-jxc5rufs = Signatur
     .doc = Womit die Nachrichten des Kontos enden: die eigene der Person, je Konto, wie jedes Mailprogramm eine Nachricht signiert.
 
@@ -34,10 +26,6 @@ d-yinmk5zb = Identitäten
 d-ehmoyzk2 = Postfächer
 
 d-qybqg4dl = Unterhaltungen
-
-d-weesm3yb-filter-online = Online
-
-d-weesm3yb-filter-fetched = Geholt
 
 d-ecbhcqdr = Postfach
     .doc = Ein Postfach eines Kontos.
@@ -802,9 +790,6 @@ d-u5uuebo4 = Inspizieren
     .w-unread = Ungelesen
     .w-it-stays-unread-until-its-conversation = Sie bleibt ungelesen, bis ihre Unterhaltung geöffnet wird.
     .w-to = an { $to }
-
-d-z3itgb5e = Art der Störung
-    .doc = Von welcher Art die Störung ist, damit das Fenster sagt, was hilft: `signed-out` (der Server hat das Passwort abgelehnt), `no-password` (das Konto hat auf diesem Gerät keines), `withheld` (die Regeln des Arbeitsbereichs haben es zurückgehalten), `offline` (das Gerät hat kein Netz) oder `unreachable` für alles andere.
 
 d-ypxqazxd = Angekommen
     .doc = Wann zuletzt Mail im Posteingang dieser Unterhaltung ankam, während die Menschen, die sie lesen, noch nicht davon erfahren haben: der Zeitpunkt, für den die Ankündigung läuft, und nichts, wenn es keine gibt.
