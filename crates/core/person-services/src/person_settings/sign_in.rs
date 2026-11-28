@@ -702,152 +702,28 @@ impl crate::PersonServices {
         let vault = self.vault_for(workspace, &asker);
         let vault = call.map_or(vault, |call| vault.serving(call));
         keep_webdav_account(vault, &name, &server, &username, &password).await?;
-        Ok(SignInStep {
-            id: String::new(),
-            open: String::new(),
-            code: String::new(),
-        })
+        Ok(kept())
     }
 
     /// Connect a server a person typed the address of: an SFTP server, an
     /// SMB share or an FTPS server. SFTP's host key is read first and held
     /// for the person to confirm ([`SUBMIT_SIGN_IN_CODE`]); the others are
     /// kept once the fields are complete.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one arm per server kind: each is a short run of field checks, and sharing them would obscure which kind refuses what"
-    )]
     async fn begin_server_cloud(
         &self,
         (person, workspace): ([u8; 32], &str),
         call: Option<&tilo_actions::remote::InvokeRequest>,
         asking: &BeginCloudSignIn,
     ) -> Result<SignInStep, String> {
-        let server = asking.server.trim().to_owned();
-        let username = asking.username.trim().to_owned();
-        let secret = Zeroizing::new(asking.password.clone());
-        if server.is_empty() {
-            return Err("Enter the server's address".to_owned());
-        }
-        let url = Url::parse(&server).map_err(|_| "That is no server address".to_owned())?;
-        let name = cloud_name(asking, asking.kind.label());
+        let fields = ServerFields::read(asking)?;
         let asker = tilo_member_types::Acting::person(hex::encode(person));
         let vault = self.vault_for(workspace, &asker);
         let vault = call.map_or(vault, |call| vault.serving(call));
         match asking.kind {
-            CloudKind::Smb => {
-                if url.scheme() != "smb" {
-                    return Err("A share's address begins with smb://".to_owned());
-                }
-                let share = asking
-                    .share
-                    .trim()
-                    .trim_matches(|c| c == '/' || c == '\\')
-                    .to_owned();
-                if share.is_empty() || share.contains('/') || share.contains('\\') {
-                    return Err("Enter the share's name, as in smb://server/share".to_owned());
-                }
-                if !asking.guest && (username.is_empty() || secret.is_empty()) {
-                    return Err(
-                        "Enter the share's user name and password, or choose a guest share"
-                            .to_owned(),
-                    );
-                }
-                let config = json!({
-                    "server_url": server,
-                    "share": share,
-                    "username": username,
-                    "guest": asking.guest,
-                    "use_files": true,
-                    "use_calendar": false,
-                    "use_mail": false,
-                });
-                let secret = (!asking.guest).then_some(secret);
-                keep_server_account(vault, asking.kind, &name, &username, config, secret).await?;
-                Ok(SignInStep {
-                    id: String::new(),
-                    open: String::new(),
-                    code: String::new(),
-                })
-            }
-            CloudKind::Ftps => {
-                if url.scheme() == "ftp" {
-                    return Err(
-                        "Plain FTP sends your password where anyone can read it. Begin the address with ftps://"
-                            .to_owned(),
-                    );
-                }
-                if url.scheme() != "ftps" {
-                    return Err("An FTPS server's address begins with ftps://".to_owned());
-                }
-                if username.is_empty() || secret.is_empty() {
-                    return Err("Enter the FTPS server's user name and password".to_owned());
-                }
-                let config = json!({
-                    "server_url": server,
-                    "username": username,
-                    "use_files": true,
-                    "use_calendar": false,
-                    "use_mail": false,
-                });
-                keep_server_account(vault, asking.kind, &name, &username, config, Some(secret))
-                    .await?;
-                Ok(SignInStep {
-                    id: String::new(),
-                    open: String::new(),
-                    code: String::new(),
-                })
-            }
+            CloudKind::Smb => keep_share(vault, asking, fields).await,
+            CloudKind::Ftps => keep_ftps(vault, asking, fields).await,
             CloudKind::Sftp => {
-                if url.scheme() != "ssh" {
-                    return Err("An SFTP server's address begins with ssh://".to_owned());
-                }
-                if username.is_empty() || secret.is_empty() {
-                    return Err(
-                        "Enter the SFTP server's user name and its password or private key"
-                            .to_owned(),
-                    );
-                }
-                let probed = url.clone();
-                let fingerprint =
-                    tokio::task::spawn_blocking(move || cloud_source_sftp::host_key_of(&probed))
-                        .await
-                        .map_err(|_| "The server's key was not read to the end".to_owned())?
-                        .map_err(|error| error.to_string())?;
-                let id = tilo_oauth::random_token().map_err(|error| error.to_string())?;
-                begun().insert(
-                    id.clone(),
-                    Begun {
-                        id: id.clone(),
-                        person,
-                        root: self.workspace_root(workspace),
-                        until_ms: now_ms().saturating_add(minutes_ms(SIGN_IN_MINUTES)),
-                        failed: None,
-                        flow: Flow::Sftp {
-                            pending: Some(Box::new(PendingServer {
-                                kind: asking.kind,
-                                name,
-                                username,
-                                config: json!({
-                                    "server_url": server,
-                                    "auth": if asking.key { "key" } else { "password" },
-                                    "use_files": true,
-                                    "use_calendar": false,
-                                    "use_mail": false,
-                                }),
-                                secret,
-                                fingerprint: fingerprint.clone(),
-                            })),
-                        },
-                    },
-                );
-                Ok(SignInStep {
-                    id,
-                    open: String::new(),
-                    code: format!(
-                        "The server's key is {fingerprint}. Check it against the one your server's administrator gave you, then type trust."
-                    ),
-                })
+                hold_sftp_for_trust(self.workspace_root(workspace), person, asking, fields).await
             }
             CloudKind::GoogleDrive
             | CloudKind::OneDrive
@@ -1481,6 +1357,186 @@ async fn keep_webdav_account(
     .await?;
     account.config = config;
     vault.keep_account(&account).await
+}
+
+/// What a person typed to connect a server: the address, the sign-in and the
+/// name the account keeps.
+struct ServerFields {
+    /// The address as typed.
+    address: String,
+    /// The address read as a URL, so each kind judges its scheme.
+    url: Url,
+    /// The user name, when the kind takes one.
+    username: String,
+    /// The password or private key.
+    secret: Zeroizing<String>,
+    /// What the account is called among the person's others.
+    name: String,
+}
+
+impl ServerFields {
+    /// Read what the person typed for the server `asking` names, refusing an
+    /// address that does not read as one.
+    fn read(asking: &BeginCloudSignIn) -> Result<Self, String> {
+        let address = asking.server.trim().to_owned();
+        if address.is_empty() {
+            return Err("Enter the server's address".to_owned());
+        }
+        let url = Url::parse(&address).map_err(|_| "That is no server address".to_owned())?;
+        Ok(Self {
+            address,
+            url,
+            username: asking.username.trim().to_owned(),
+            secret: Zeroizing::new(asking.password.clone()),
+            name: cloud_name(asking, asking.kind.label()),
+        })
+    }
+}
+
+/// The step of a sign-in that has everything it needs and waits for nothing
+/// more.
+const fn kept() -> SignInStep {
+    SignInStep {
+        id: String::new(),
+        open: String::new(),
+        code: String::new(),
+    }
+}
+
+/// Keep an SMB share's sign-in: the address names the share, and a guest
+/// share keeps no password.
+async fn keep_share(
+    vault: VaultAt<'_>,
+    asking: &BeginCloudSignIn,
+    fields: ServerFields,
+) -> Result<SignInStep, String> {
+    if fields.url.scheme() != "smb" {
+        return Err("A share's address begins with smb://".to_owned());
+    }
+    let share = asking
+        .share
+        .trim()
+        .trim_matches(|c| c == '/' || c == '\\')
+        .to_owned();
+    if share.is_empty() || share.contains('/') || share.contains('\\') {
+        return Err("Enter the share's name, as in smb://server/share".to_owned());
+    }
+    if !asking.guest && (fields.username.is_empty() || fields.secret.is_empty()) {
+        return Err("Enter the share's user name and password, or choose a guest share".to_owned());
+    }
+    let config = json!({
+        "server_url": fields.address,
+        "share": share,
+        "username": &fields.username,
+        "guest": asking.guest,
+        "use_files": true,
+        "use_calendar": false,
+        "use_mail": false,
+    });
+    let secret = (!asking.guest).then_some(fields.secret);
+    keep_server_account(
+        vault,
+        asking.kind,
+        &fields.name,
+        &fields.username,
+        config,
+        secret,
+    )
+    .await?;
+    Ok(kept())
+}
+
+/// Keep an FTPS server's sign-in, refusing plain FTP: it sends the password
+/// where anyone can read it.
+async fn keep_ftps(
+    vault: VaultAt<'_>,
+    asking: &BeginCloudSignIn,
+    fields: ServerFields,
+) -> Result<SignInStep, String> {
+    if fields.url.scheme() == "ftp" {
+        return Err(
+            "Plain FTP sends your password where anyone can read it. Begin the address with ftps://"
+                .to_owned(),
+        );
+    }
+    if fields.url.scheme() != "ftps" {
+        return Err("An FTPS server's address begins with ftps://".to_owned());
+    }
+    if fields.username.is_empty() || fields.secret.is_empty() {
+        return Err("Enter the FTPS server's user name and password".to_owned());
+    }
+    let config = json!({
+        "server_url": fields.address,
+        "username": &fields.username,
+        "use_files": true,
+        "use_calendar": false,
+        "use_mail": false,
+    });
+    keep_server_account(
+        vault,
+        asking.kind,
+        &fields.name,
+        &fields.username,
+        config,
+        Some(fields.secret),
+    )
+    .await?;
+    Ok(kept())
+}
+
+/// Hold an SFTP sign-in until the person confirms the server's host key: the
+/// key is read and shown, and nothing is kept before they trust it.
+async fn hold_sftp_for_trust(
+    root: PathBuf,
+    person: [u8; 32],
+    asking: &BeginCloudSignIn,
+    fields: ServerFields,
+) -> Result<SignInStep, String> {
+    if fields.url.scheme() != "ssh" {
+        return Err("An SFTP server's address begins with ssh://".to_owned());
+    }
+    if fields.username.is_empty() || fields.secret.is_empty() {
+        return Err("Enter the SFTP server's user name and its password or private key".to_owned());
+    }
+    let probed = fields.url.clone();
+    let fingerprint = tokio::task::spawn_blocking(move || cloud_source_sftp::host_key_of(&probed))
+        .await
+        .map_err(|_| "The server's key was not read to the end".to_owned())?
+        .map_err(|error| error.to_string())?;
+    let id = tilo_oauth::random_token().map_err(|error| error.to_string())?;
+    begun().insert(
+        id.clone(),
+        Begun {
+            id: id.clone(),
+            person,
+            root,
+            until_ms: now_ms().saturating_add(minutes_ms(SIGN_IN_MINUTES)),
+            failed: None,
+            flow: Flow::Sftp {
+                pending: Some(Box::new(PendingServer {
+                    kind: asking.kind,
+                    name: fields.name,
+                    username: fields.username,
+                    config: json!({
+                        "server_url": fields.address,
+                        "auth": if asking.key { "key" } else { "password" },
+                        "use_files": true,
+                        "use_calendar": false,
+                        "use_mail": false,
+                    }),
+                    secret: fields.secret,
+                    fingerprint: fingerprint.clone(),
+                })),
+            },
+        },
+    );
+    Ok(SignInStep {
+        id,
+        open: String::new(),
+        code: format!(
+            "The server's key is {fingerprint}. Check it against the one your server's administrator gave you, then type trust."
+        ),
+    })
 }
 
 /// Finish an SFTP sign-in whose server's key the person confirmed by typing
