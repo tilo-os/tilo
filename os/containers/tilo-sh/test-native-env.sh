@@ -46,7 +46,7 @@ mkdir -p "$state"/{logs,server,secrets} "$native" "$told"
 
 # The Lounge as its image's context lays it out: the image's own entry point, one runtime
 # bundle, and a tilo-runtime that says what it was started with and whether that bundle is where
-# the daemon looks for it: its profile's data directory (tilo-runtime's profile.rs).
+# the daemon looks for it: its store's runtimes/<version>.
 lounge=$work/lounge
 mkdir -p "$lounge"/{bin,surfaces,fonts} "$lounge/runtimes/2026.07+test"
 : > "$lounge/runtimes/2026.07+test/bundle.toml"
@@ -54,10 +54,10 @@ cp "$repo/os/containers/tilo-lounge/entrypoint.sh" "$lounge/entrypoint.sh"
 cat > "$lounge/bin/tilo-runtime" <<'STAND_IN'
 #!/bin/sh
 printf 'TILO_WORKSPACES_STATE=%s\n' "${TILO_WORKSPACES_STATE-}"
-if [ -f "${TILO_RUNTIME_PROFILE-}/data/tilo-runtime/2026.07+test/bundle.toml" ]; then
+if [ -f "${TILO_WORKSPACES_STATE-}/apps/runtimes/2026.07+test/bundle.toml" ]; then
   echo 'runtime bundle found'
 else
-  echo "no runtime bundle under ${TILO_RUNTIME_PROFILE-}/data/tilo-runtime"
+  echo "no runtime bundle under ${TILO_WORKSPACES_STATE-}/apps/runtimes"
 fi
 STAND_IN
 chmod +x "$lounge/bin/tilo-runtime"
