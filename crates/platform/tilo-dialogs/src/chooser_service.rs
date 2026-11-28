@@ -908,7 +908,8 @@ mod tests {
         assert_eq!(
             outcome,
             SaveOutcome::Saved {
-                to: destination.display().to_string()
+                to: destination.display().to_string(),
+                reference: Some("/run/tilo/chosen/records/test/report.txt".to_owned())
             },
             "the chooser commits the save"
         );

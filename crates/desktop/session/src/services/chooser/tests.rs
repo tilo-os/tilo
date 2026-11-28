@@ -306,7 +306,7 @@ fn a_save_writes_beside_the_file_and_the_chooser_commits_it() {
     assert!(
         matches!(
             saving.recv_timeout(answer()).unwrap(),
-            SaveOutcome::Saved { to } if to.ends_with("report.txt")
+            SaveOutcome::Saved { to, .. } if to.ends_with("report.txt")
         ),
         "the save names the place it wrote"
     );
@@ -901,7 +901,7 @@ fn a_save_grants_writing_the_node_and_keeps_the_record() {
     assert!(
         matches!(
             saving.recv_timeout(answer()).unwrap(),
-            SaveOutcome::Saved { to } if to.ends_with("report.txt")
+            SaveOutcome::Saved { to, .. } if to.ends_with("report.txt")
         ),
         "the save names the place it wrote"
     );

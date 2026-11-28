@@ -465,6 +465,20 @@ pub fn warm_up_language(language: &str) {
         });
 }
 
+/// The dictionaries this device can check spelling against, by the name each is kept under
+/// (`de_DE`, `en_GB`), and the English dictionary every build carries (`en_US`): what a picker
+/// offers a document's own language from. Sorted, each once.
+#[must_use]
+pub fn languages() -> Vec<String> {
+    let mut names = hunspell::installed();
+    if !names.iter().any(|name| name == "en_US") {
+        names.push("en_US".to_owned());
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
 pub fn default_language() -> String {
     let raw = std::env::var("LC_ALL")
         .ok()

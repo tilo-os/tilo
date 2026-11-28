@@ -75,7 +75,10 @@ impl Platform for Device {
             media: request.media.clone(),
             content: String::from_utf8(content.to_vec()).expect("an export is text"),
         });
-        Ok(tilolang_runtime::blob::Saved::At(request.name.clone()))
+        Ok(tilolang_runtime::blob::Saved::At {
+            to: request.name.clone(),
+            reference: None,
+        })
     }
 
     fn read_content(&self, hash: &str) -> Option<Vec<u8>> {

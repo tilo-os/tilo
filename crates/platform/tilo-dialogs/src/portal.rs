@@ -702,8 +702,13 @@ impl PickRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaveOutcome {
     /// Written, at `to`: the place as the person reads it, empty when this host keeps the file
-    /// without a path of its own (a page's download, a destination the host keeps).
-    Saved { to: String },
+    /// without a path of its own (a page's download, a destination the host keeps). `reference`
+    /// is what reopens the file for saving again — what a page bound to it saves back to — or
+    /// none where the host keeps no such place.
+    Saved {
+        to: String,
+        reference: Option<String>,
+    },
     /// The person closed the chooser without saving.
     Cancelled,
     /// The save was refused, with the reason.
@@ -729,6 +734,7 @@ pub(crate) fn write_picked(destination: Option<PortalChannel>, bytes: Vec<u8>) -
                 Ok(PortalOutcome::Opened(path)) => match std::fs::write(&path, bytes) {
                     Ok(()) => SaveOutcome::Saved {
                         to: path.display().to_string(),
+                        reference: None,
                     },
                     Err(error) => SaveOutcome::Failed(format!("{}: {error}", path.display())),
                 },

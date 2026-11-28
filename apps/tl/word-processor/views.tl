@@ -307,29 +307,58 @@ view file_menu(d: Document) {
             on choose: file.choose(open_document(d), accept: opened_kinds(), edit: true)
         }
         // Save writes the document back to the file it was opened from, in that file's format; a
-        // page that has never been a file asks where it goes, as Markdown.
+        // page that has never been a file asks where it goes, as Markdown, and is that file from
+        // then on.
         ui.MenuItem("Save", icon: .hard_drive, key: "Ctrl+S") {
             on choose: if d.source == "" {
-                file.save(export_document(d, saved_format(d)), name: saved_name(d))
+                file.save(
+                    export_document(d, saved_format(d)),
+                    name: saved_name(d),
+                    then: saved -> rebound(d, saved, saved_format(d)),
+                )
             } else { save(d) }
         }
         ui.MenuItem("Save as Markdown…", icon: .download) {
-            on choose: file.save(export_content(d), name: "{file_name(d)}.md")
+            on choose: file.save(
+                export_content(d),
+                name: "{file_name(d)}.md",
+                then: saved -> rebound(d, saved, "md"),
+            )
         }
         ui.MenuItem("Save as plain text…", icon: .download) {
-            on choose: file.save(export_text(d), name: "{file_name(d)}.txt")
+            on choose: file.save(
+                export_text(d),
+                name: "{file_name(d)}.txt",
+                then: saved -> rebound(d, saved, "txt"),
+            )
         }
         ui.MenuItem("Export as HTML…", icon: .download) {
-            on choose: file.save(export_html(d), name: "{file_name(d)}.html")
+            on choose: file.save(
+                export_html(d),
+                name: "{file_name(d)}.html",
+                then: saved -> rebound(d, saved, "html"),
+            )
         }
         ui.MenuItem("Save as Word (.docx)…", icon: .download) {
-            on choose: file.save(export_document(d, "docx"), name: "{file_name(d)}.docx")
+            on choose: file.save(
+                export_document(d, "docx"),
+                name: "{file_name(d)}.docx",
+                then: saved -> rebound(d, saved, "docx"),
+            )
         }
         ui.MenuItem("Save as OpenDocument (.odt)…", icon: .download) {
-            on choose: file.save(export_document(d, "odt"), name: "{file_name(d)}.odt")
+            on choose: file.save(
+                export_document(d, "odt"),
+                name: "{file_name(d)}.odt",
+                then: saved -> rebound(d, saved, "odt"),
+            )
         }
         ui.MenuItem("Save as rich text (.rtf)…", icon: .download) {
-            on choose: file.save(export_document(d, "rtf"), name: "{file_name(d)}.rtf")
+            on choose: file.save(
+                export_document(d, "rtf"),
+                name: "{file_name(d)}.rtf",
+                then: saved -> rebound(d, saved, "rtf"),
+            )
         }
         ui.MenuItem("Save as EPUB…", icon: .download) {
             on choose: file.save(export_document(d, "epub"), name: "{file_name(d)}.epub")
@@ -694,10 +723,19 @@ view page_setup(d: Document, format_ask: State<Option<Text>>, asked: State<Int>)
                 spacer()
                 ui.Toggle(bind: d.spelling)
             }
-            ui.TextInput(
-                bind: d.spell_language,
-                placeholder: "The dictionary's language, such as de-DE; empty for your own",
-            )
+            row(gap: .related, align: .center) {
+                text("Dictionary", role: .caption, secondary: true)
+                ui.MenuButton(dictionary_name(d.spell_language), icon: .spell_check) {
+                    ui.MenuItem("Your own language", checked: d.spell_language == "") {
+                        on choose: set_proofing(d, language: "")
+                    }
+                    for name in dictionaries() {
+                        ui.MenuItem(name, checked: d.spell_language == name) {
+                            on choose: set_proofing(d, language: name)
+                        }
+                    }
+                }
+            }
         }
         section("Header and footer") {
             stack(gap: .tight) {
@@ -863,6 +901,12 @@ view style_sheet(d: Document, format_ask: State<Option<Text>>, asked: State<Int>
             }
         }
     }
+}
+
+/// The dictionary a document is checked against, as its page names it: the language tag, or the
+/// person's own language when it names none.
+fn dictionary_name(language: Text) -> Text {
+    if language == "" { "Your own language" } else { language }
 }
 
 /// A face as the style panel names it.

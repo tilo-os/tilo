@@ -239,9 +239,13 @@ pub struct SaveRequest {
 /// What a save came to, as the app that asked reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Saved {
-    /// Written, at the place as the person reads it; empty when this host keeps the file
-    /// without a path of its own (a page's download, a destination the host keeps).
-    At(String),
+    /// Written, at `to` as the person reads it — empty when this host keeps the file without a
+    /// path of its own (a page's download, a destination the host keeps) — and at `reference`,
+    /// the place that reopens it for saving again, when the host names one.
+    At {
+        to: String,
+        reference: Option<String>,
+    },
     /// The person closed the chooser without saving.
     Cancelled,
 }

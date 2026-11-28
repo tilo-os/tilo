@@ -37,6 +37,32 @@ pub(super) fn load_from(name: &str, dirs: &[PathBuf]) -> Option<spellbook::Dicti
     spellbook::Dictionary::new(&aff, &dic).ok()
 }
 
+/// Every dictionary this device has installed, by the name it is kept under (`de_DE`,
+/// `en_GB`): one per `.dic` with its `.aff` beside it, sorted, each once.
+pub(super) fn installed() -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for dir in DICTIONARY_DIRS {
+        let dir = std::path::Path::new(dir);
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file) = entry.file_name().into_string() else {
+                continue;
+            };
+            let Some(stem) = file.strip_suffix(".dic") else {
+                continue;
+            };
+            if dir.join(format!("{stem}.aff")).is_file() {
+                names.push(stem.to_owned());
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
 fn locate(dir: &Path, name: &str) -> Option<(PathBuf, PathBuf)> {
     let pair = |stem: &str| {
         let aff = dir.join(format!("{stem}.aff"));

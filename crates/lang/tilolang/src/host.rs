@@ -179,6 +179,13 @@ pub const VALUE_TYPES: &[ValueType] = &[
                 "Text",
                 "Why the save was refused; empty unless it was.",
             ),
+            (
+                "file",
+                "Text",
+                "The place that reopens the file for saving again, once it is saved: what a page \
+                 bound to it writes back to. Empty when this host keeps the file without such a \
+                 place (a page's download), or when nothing was saved.",
+            ),
         ],
     },
     ValueType {

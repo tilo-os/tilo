@@ -125,6 +125,7 @@ fn write_path(path: PathBuf, bytes: Vec<u8>) -> SaveChannel {
             let _ = tx.send(match super::replace_saved(&path, &bytes) {
                 Ok(()) => SaveOutcome::Saved {
                     to: path.display().to_string(),
+                    reference: Some(path.display().to_string()),
                 },
                 Err(error) => SaveOutcome::Failed(format!("{}: {error}", path.display())),
             });
@@ -222,7 +223,8 @@ mod tests {
             assert_eq!(
                 saved.recv().unwrap(),
                 SaveOutcome::Saved {
-                    to: path.display().to_string()
+                    to: path.display().to_string(),
+                    reference: Some(path.display().to_string())
                 }
             );
             assert_eq!(std::fs::read(&path).unwrap(), b"%PDF");
@@ -235,18 +237,18 @@ mod tests {
             let into = std::sync::Arc::clone(&written);
             let destination = SaveDestination::kept("notes.pdf", move |bytes| {
                 into.lock().unwrap().extend(bytes);
-                answered(SaveOutcome::Saved { to: String::new() })
+                answered(SaveOutcome::Saved { to: String::new(), reference: None })
             });
             assert_eq!(destination.name(), "notes.pdf");
             assert_eq!(destination.location(), None, "no path to save in place");
             assert_eq!(
                 destination.write(b"%PDF".to_vec()).recv().unwrap(),
-                SaveOutcome::Saved { to: String::new() }
+                SaveOutcome::Saved { to: String::new(), reference: None }
             );
             assert_eq!(*written.lock().unwrap(), b"%PDF");
             assert_eq!(
                 destination.write(b"!".to_vec()).recv().unwrap(),
-                SaveOutcome::Saved { to: String::new() },
+                SaveOutcome::Saved { to: String::new(), reference: None },
                 "a kept destination takes the next save too"
             );
             assert_eq!(*written.lock().unwrap(), b"%PDF!");

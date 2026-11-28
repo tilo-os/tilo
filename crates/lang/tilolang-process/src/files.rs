@@ -317,7 +317,7 @@ pub fn save(
     // The confirm button reads Save, not the file's media type.
     let pick = PickRequest::save(&title, "", &request.name).thread_name("tilolang-save-file");
     match wait(&chooser.save_contents(pick, content.to_vec()))? {
-        SaveOutcome::Saved { to } => Ok(Saved::At(to)),
+        SaveOutcome::Saved { to, reference } => Ok(Saved::At { to, reference }),
         SaveOutcome::Cancelled => Ok(Saved::Cancelled),
         SaveOutcome::Failed(why) => Err(why),
     }

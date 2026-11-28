@@ -621,6 +621,27 @@ action save(d: Document) uses files (icon: .hard_drive, label: "Save", key: "Ctr
     }
 }
 
+/// The page is the file a save just wrote: Save from now on writes it back there, in the format
+/// it was saved as. A save the person closed, or one refused, leaves the page as it was.
+action rebound(d: Document, done: host.Saved, format: Text) {
+    if done.refused != "" {
+        d.notice = "Couldn’t save {file_name(d)}: {done.refused}"
+    } else if not done.cancelled and done.file != "" {
+        d.source = done.file
+        d.source_name = name_of_path(done.at, "{file_name(d)}.{format}")
+        d.format = format
+        d.view_only = false
+        d.brought = ""
+        d.notice = ""
+    }
+}
+
+/// The name a path ends in: the file's own name, or `otherwise` when the host names no path.
+fn name_of_path(path: Text, otherwise: Text) -> Text {
+    let name = path.split("/").last() ?? ""
+    if name == "" { otherwise } else { name }
+}
+
 /// The name the document's file is written under: the name it was opened from, or its title.
 fn saved_name(d: Document) -> Text {
     if d.source_name != "" { d.source_name } else { "{file_name(d)}.{saved_format(d)}" }

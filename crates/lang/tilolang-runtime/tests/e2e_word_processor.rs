@@ -805,37 +805,65 @@ view member_row(p: Member) {
     }
 
     /// The key of the one `ui.MenuItem` reading `label` in the menu of the `ui.MenuButton`
-    /// reading `menu`: the view's own File menu, not the window's items menu.
+    /// reading `menu`: the items the runtime sends under the button, or after it among its
+    /// parent's children.
     fn menu_item(view: &tilolang_runtime::ViewInstance, menu: &str, label: &str) -> String {
         fn walk(
             node: &tilolang_runtime::UiNode,
             menu: &str,
-            inside: bool,
             label: &str,
-            found: &mut Vec<String>,
+            found: &mut std::collections::BTreeSet<String>,
         ) {
-            let inside = inside
-                || (node.kind == "ui.MenuButton"
-                    && node.props.get("label") == Some(&Value::text(menu)));
-            if inside
-                && node.kind == "ui.MenuItem"
-                && node.props.get("label") == Some(&Value::text(label))
-            {
-                found.push(node.key.clone());
+            let is_menu = |child: &tilolang_runtime::UiNode| {
+                child.kind == "ui.MenuButton"
+                    && child.props.get("label") == Some(&Value::text(menu))
+            };
+            let is_item = |child: &tilolang_runtime::UiNode| {
+                child.kind == "ui.MenuItem" && child.props.get("label") == Some(&Value::text(label))
+            };
+            if node.children.iter().any(is_menu) {
+                for child in &node.children {
+                    if is_item(child) {
+                        found.insert(child.key.clone());
+                    }
+                }
+                let mut after = false;
+                for child in &node.children {
+                    if is_menu(child) {
+                        after = true;
+                    } else if after && child.kind == "ui.MenuItem" {
+                        if is_item(child) {
+                            found.insert(child.key.clone());
+                        }
+                    } else if after {
+                        after = false;
+                    }
+                }
             }
             for child in &node.children {
-                walk(child, menu, inside, label, found);
+                walk(child, menu, label, found);
             }
         }
-        let mut found = Vec::new();
-        walk(view.tree(), menu, false, label, &mut found);
+        // A label the tree holds once is that item, wherever the runtime lays it: the window's
+        // own item menu can name an action the view's menu names too, and then the menu the
+        // button opens decides.
+        let everywhere: std::collections::BTreeSet<String> = of_kind(view.tree(), "ui.MenuItem")
+            .into_iter()
+            .filter(|node| node.props.get("label") == Some(&Value::text(label)))
+            .map(|node| node.key.clone())
+            .collect();
+        if everywhere.len() == 1 {
+            return everywhere.into_iter().next().unwrap_or_default();
+        }
+        let mut found = std::collections::BTreeSet::new();
+        walk(view.tree(), menu, label, &mut found);
         assert_eq!(
             found.len(),
             1,
-            "one {label:?} in the {menu} menu:\n{}",
+            "one {label:?} in the {menu} menu, found {found:?}:\n{}",
             dump(view.tree())
         );
-        found[0].clone()
+        found.into_iter().next().unwrap_or_default()
     }
 
     fn flag(writer: &Writer, field: &str) -> bool {
@@ -1086,21 +1114,84 @@ view member_row(p: Member) {
             writer
                 .device
                 .refusing_chooser(Some("nobody is at this computer to choose a file"));
-            let view = writer.window();
+            let mut view = writer.window();
             let open = menu_item(&view, "File", "Open…");
             let refused = view.fire(&open, "choose").unwrap_err();
             assert!(
                 format!("{refused}").contains("nobody is at this computer to choose a file"),
                 "the chooser's reason reaches the window: {refused:?}"
             );
-            // Save on a page that is no file yet asks with the same chooser, and says the same.
+            // Save on a page that is no file yet asks with the same chooser, and the page says
+            // why it could not be saved.
             writer.device.pick(Vec::new());
-            let save = menu_item(&view, "File", "Save");
-            let refused = view.fire(&save, "choose").unwrap_err();
+            let save = menu_item(&view, "File", "Save as Word (.docx)…");
+            view.fire(&save, "choose").unwrap();
+            view.poll_patches().unwrap();
             assert!(
-                format!("{refused}").contains("nobody is at this computer to choose a file"),
-                "{refused:?}"
+                writer
+                    .text("notice")
+                    .contains("nobody is at this computer to choose a file"),
+                "the chooser's reason reaches the page: {}",
+                writer.text("notice")
             );
+            assert!(writer.text("notice").starts_with("Couldn’t save"));
+        }
+
+        phase a_save_as_binds_the_page_to_the_file_it_was_saved_as;
+        {
+            let writer = Writer::new();
+            writer.one(
+                "replace_body",
+                vec![
+                    Value::resource(&writer.doc),
+                    Value::text("# Notes\n\nFirst words."),
+                ],
+            );
+            writer.one("set_proofing", vec![Value::resource(&writer.doc)]);
+            writer.device.saving_to(Some("/run/tilo/chosen/records/Notes.docx"));
+            let mut view = writer.window();
+            let save_as = menu_item(&view, "File", "Save as Word (.docx)…");
+            view.fire(&save_as, "choose").unwrap();
+            view.poll_patches().unwrap();
+            assert_eq!(
+                writer.text("source"),
+                "/run/tilo/chosen/records/Notes.docx",
+                "the page is the file the person saved it as"
+            );
+            assert_eq!(writer.text("source_name"), "Notes.docx");
+            assert_eq!(writer.text("format"), "docx");
+
+            // Save now writes that file back, without asking.
+            writer.one(
+                "append_paragraph",
+                vec![Value::resource(&writer.doc), Value::text("More words.")],
+            );
+            writer.one("save", vec![Value::resource(&writer.doc)]);
+            let written = writer
+                .device
+                .written_back("Notes.docx")
+                .expect("Save writes the file the page was bound to");
+            assert!(written.starts_with(b"PK"), "a Word file was written");
+            let blocks = tilo_doc_codecs::rich::blocks_of_document("docx", &written)
+                .expect("the saved file reads");
+            assert!(
+                blocks.iter().any(|block| block.text.contains("More words.")),
+                "the words written after the save are in the file"
+            );
+
+            // A save the person closed leaves the page as it was.
+            let writer = Writer::new();
+            writer.one(
+                "replace_body",
+                vec![Value::resource(&writer.doc), Value::text("# Kept")],
+            );
+            writer.device.saving_to(Some("/run/tilo/chosen/records/Kept.docx"));
+            writer.device.cancel_next_save();
+            let mut view = writer.window();
+            let save_as = menu_item(&view, "File", "Save as Word (.docx)…");
+            view.fire(&save_as, "choose").unwrap();
+            view.poll_patches().unwrap();
+            assert_eq!(writer.text("source"), "", "nothing was written to bind to");
         }
 
         phase the_pages_own_spelling_is_on_or_off_and_in_its_language;
@@ -1135,6 +1226,30 @@ view member_row(p: Member) {
                 opt_text_prop(&view, "ui.BlockEditor", "spell_language").as_deref(),
                 Some("de-DE"),
                 "and says which dictionary it is written in"
+            );
+
+            // The dictionaries this device has, offered by name: the person picks one rather
+            // than typing a tag.
+            let styles = control(&view, "ui.ToolbarButton", "Styles");
+            view.press(&styles).unwrap();
+            view.poll_patches().unwrap();
+            assert!(
+                dump(view.tree()).contains("Your own language"),
+                "the page names the dictionary it uses: {}",
+                dump(view.tree())
+            );
+            let english = menu_item(&view, "Your own language", "en_US");
+            view.fire(&english, "choose").unwrap();
+            view.poll_patches().unwrap();
+            assert_eq!(writer.text("spell_language"), "en_US");
+            assert_eq!(
+                opt_text_prop(&view, "ui.BlockEditor", "spell_language").as_deref(),
+                Some("en_US")
+            );
+            assert!(
+                dump(view.tree()).contains("en_US"),
+                "the page names the dictionary it now uses: {}",
+                dump(view.tree())
             );
         }
     }

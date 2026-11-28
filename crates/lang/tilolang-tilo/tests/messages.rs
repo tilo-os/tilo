@@ -189,7 +189,10 @@ impl BlobHost for Kept {
     }
 
     fn save(&self, _: &SaveRequest, _: &[u8]) -> Result<Saved, String> {
-        Ok(Saved::At(String::new()))
+        Ok(Saved::At {
+            to: String::new(),
+            reference: None,
+        })
     }
 
     fn keep(&self, name: &str, media: &str, bytes: &[u8]) -> Result<FileValue, String> {

@@ -56,7 +56,10 @@ impl Platform for Device {
         _content: &[u8],
     ) -> Result<tilolang_runtime::blob::Saved, String> {
         self.saved.borrow_mut().push(request.name.clone());
-        Ok(tilolang_runtime::blob::Saved::At(request.name.clone()))
+        Ok(tilolang_runtime::blob::Saved::At {
+            to: request.name.clone(),
+            reference: None,
+        })
     }
 
     fn read_content(&self, hash: &str) -> Option<Vec<u8>> {

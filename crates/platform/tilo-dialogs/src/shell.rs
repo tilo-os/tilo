@@ -1052,7 +1052,10 @@ fn write_and_commit(
         let _ = tx.send(outcome);
     });
     match rx.recv_timeout(SAVE_COMMIT_WAIT) {
-        Ok(Ok(to)) => SaveOutcome::Saved { to },
+        Ok(Ok(to)) => SaveOutcome::Saved {
+            to,
+            reference: Some(reference.display().to_string()),
+        },
         Ok(Err(reason)) => SaveOutcome::Failed(reason),
         Err(_) => SaveOutcome::Failed("the chooser did not commit the save in time".to_owned()),
     }
@@ -1240,9 +1243,13 @@ impl FilePicker for ShellChooser {
                 if let Err(reason) = write_bytes(file, &bytes) {
                     return deliver(SaveOutcome::Failed(reason));
                 }
+                let saved_at = reference.display().to_string();
                 link.saved(&reference, move |outcome| {
                     deliver(match outcome {
-                        Ok(to) => SaveOutcome::Saved { to },
+                        Ok(to) => SaveOutcome::Saved {
+                            to,
+                            reference: Some(saved_at),
+                        },
                         Err(reason) => SaveOutcome::Failed(reason),
                     });
                 });

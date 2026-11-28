@@ -1715,13 +1715,24 @@ impl ViewInstance {
         // What the save came to, as the app reads it: where it went, that the chooser was
         // closed, or why it was refused.
         let outcome = match &saved {
-            Ok(crate::blob::Saved::At(to)) => {
-                Value::Tuple(vec![Value::text(to), Value::Bool(false), Value::text("")])
-            }
-            Ok(crate::blob::Saved::Cancelled) => {
-                Value::Tuple(vec![Value::text(""), Value::Bool(true), Value::text("")])
-            }
-            Err(why) => Value::Tuple(vec![Value::text(""), Value::Bool(false), Value::text(why)]),
+            Ok(crate::blob::Saved::At { to, reference }) => Value::Tuple(vec![
+                Value::text(to),
+                Value::Bool(false),
+                Value::text(""),
+                Value::text(reference.clone().unwrap_or_default()),
+            ]),
+            Ok(crate::blob::Saved::Cancelled) => Value::Tuple(vec![
+                Value::text(""),
+                Value::Bool(true),
+                Value::text(""),
+                Value::text(""),
+            ]),
+            Err(why) => Value::Tuple(vec![
+                Value::text(""),
+                Value::Bool(false),
+                Value::text(why),
+                Value::text(""),
+            ]),
         };
         fill_event(&mut after, Some(&outcome), Held::default())
             .map_err(|()| RuntimeError::BadArgs("a malformed `file.save`".into()))?;

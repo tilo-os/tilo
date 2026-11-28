@@ -46,6 +46,9 @@ pub struct Files {
     /// The bytes written back over a file the person chose, by the name it has there: what a
     /// save did, as against what an export kept.
     written_back: Rc<RefCell<HashMap<String, Vec<u8>>>>,
+    /// The place a save answers as where it wrote, when the host names one: what a page bound
+    /// to the saved file writes back to.
+    save_reference: Rc<RefCell<Option<String>>>,
 }
 
 impl Default for Files {
@@ -69,6 +72,7 @@ impl Default for Files {
             chooser_refusal: Rc::default(),
             write_refusal: Rc::default(),
             written_back: Rc::default(),
+            save_reference: Rc::default(),
         }
     }
 }
@@ -146,6 +150,12 @@ impl Files {
     /// again.
     pub fn refusing_writes(&self, why: Option<&str>) {
         *self.write_refusal.borrow_mut() = why.map(str::to_owned);
+    }
+
+    /// Every save answers that it wrote at `reference`, as a host that names the place it saved
+    /// to does: what a page bound to the saved file writes back to. `None` names no place.
+    pub fn saving_to(&self, reference: Option<&str>) {
+        *self.save_reference.borrow_mut() = reference.map(str::to_owned);
     }
 
     /// What the next chooser answers.
@@ -253,7 +263,14 @@ impl BlobHost for Files {
         self.saved
             .borrow_mut()
             .insert(request.name.clone(), content.to_vec());
-        Ok(Saved::At(request.name.clone()))
+        Ok(Saved::At {
+            to: self
+                .save_reference
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| request.name.clone()),
+            reference: self.save_reference.borrow().clone(),
+        })
     }
 
     fn keep(&self, name: &str, media: &str, bytes: &[u8]) -> Result<FileValue, String> {

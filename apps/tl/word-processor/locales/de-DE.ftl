@@ -299,7 +299,8 @@ d-xxexkmsk = Writer
     .w-the-replacement = Der Ersatz
     .w-with-the-caret-in-a-picture = Mit dem Cursor in einem Bild ändern diese es.
     .w-spelling = Rechtschreibung
-    .w-the-dictionary-s-language-such-as = Die Sprache des Wörterbuchs, etwa de-DE; leer für Ihre eigene
+    .w-dictionary = Wörterbuch
+    .w-your-own-language = Ihre eigene Sprache
     .w-the-document-could-not-be-saved = Das Dokument konnte nicht gespeichert werden
     .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .w-zoom-in = Vergrößern
@@ -558,3 +559,13 @@ d-7tbzuzcl = Speichern
 d-ahdtotpp = Öffnen
 
 d-5u7ootbr = Speichern
+
+d-6hichtev = Wörterbuchname
+    .w-your-own-language = Ihre eigene Sprache
+
+d-bzdpeux4 = Datei gebunden
+    .doc = Die Seite ist die Datei, die ein Speichern gerade geschrieben hat: Speichern schreibt sie von nun an dorthin zurück, in dem Format, in dem sie gespeichert wurde. Ein Speichern, das die Person geschlossen hat, oder eines, das abgelehnt wurde, lässt die Seite, wie sie war.
+
+d-bzdpeux4-done = Gespeichert
+
+d-bzdpeux4-format = Format

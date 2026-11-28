@@ -93,7 +93,9 @@ impl Core {
             Imp::StrStartsWith | Imp::StrEndsWith | Imp::StrContains | Imp::StrMatches => {
                 self.text_predicate(imp, a)
             }
-            Imp::StrMisspelled | Imp::StrSuggestions => self.spelling_import(imp, a),
+            Imp::StrMisspelled | Imp::StrSuggestions | Imp::SpellLanguages => {
+                self.spelling_import(imp, a)
+            }
             // A digest of the text, in lowercase hex: a program keeps it in a record and
             // compares what it is handed later without ever keeping the text itself.
             Imp::Sha256 => {
@@ -188,6 +190,15 @@ impl Core {
             }
             // What `word` is most likely meant to be, best first: the same dictionaries a text
             // field's suggestions come from, so a view and a field never disagree.
+            // The dictionaries this device checks spelling against: every one it has installed,
+            // and the English one every build carries.
+            Imp::SpellLanguages => {
+                let names = spellcheck::languages()
+                    .into_iter()
+                    .map(Value::Text)
+                    .collect();
+                self.ret_h(Value::List(names))
+            }
             Imp::StrSuggestions => {
                 let word = self.text(a.h(1)?)?;
                 let language = spellcheck::default_language();

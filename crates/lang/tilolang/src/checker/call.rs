@@ -336,6 +336,25 @@ impl Checker<'_> {
             "meta" => return self.builtin_meta(args, span),
             "cases" => return self.builtin_cases(args, span),
             "phrase" => return self.builtin_phrase(args, span),
+            // `dictionaries()`: the dictionaries this device checks spelling against, by the
+            // name each is kept under, as a document's own language is picked from.
+            "dictionaries" => {
+                if !args.is_empty() {
+                    self.err(
+                        "E022",
+                        span,
+                        "`dictionaries()` takes nothing: the dictionaries this device has",
+                    );
+                }
+                for a in args {
+                    let _ = self.expr(&a.value, None);
+                }
+                return Ex::host(
+                    Imp::SpellLanguages,
+                    Vec::new(),
+                    Ty::List(Box::new(Ty::Text)),
+                );
+            }
             // `fonts()`: the families this device sets text in, as a reading face's picker
             // offers them.
             "fonts" => {

@@ -49,6 +49,7 @@ imports! {
     (StrJoin, "str_join", "ii", "i"),
     (StrMatches, "str_matches", "ii", "i"),
     (StrMisspelled, "str_misspelled", "i", "i"),
+    (SpellLanguages, "spell_languages", "", "i"),
     (StrSuggestions, "str_suggestions", "ii", "i"),
     (Sha256, "sha256", "i", "i"),
     (Blake3, "blake3", "i", "i"),

@@ -62,6 +62,8 @@ imports! {
     // The device's spelling: the words of a text no dictionary knows (`Text.misspelled`), and
     // what a word is most likely meant to be (`Text.suggestions`).
     StrMisspelled = "str_misspelled" ([H] -> [H]);
+    // The dictionaries this device checks spelling against, each by the name it is kept under.
+    SpellLanguages = "spell_languages" ([] -> [H]);
     StrSuggestions = "str_suggestions" ([H, H] -> [H]);
     // A text's digest, in lowercase hex: what a program keeps to compare text it must not
     // keep itself.
