@@ -151,7 +151,7 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
     if !out.is_empty() {
         person_workspace::apply_actions_on(workspaces, &person, IDENTITY_LIST, out, None).await?;
     }
-    for (workspace, name, hint, shown) in listing {
+    for (workspace, name, hints, shown) in listing {
         let id = workspace.to_string();
         let keeps = entry.as_ref().map_or(shown, |entry| entry.keeps(&id));
         if id == person || !keeps || workspaces.state(&id).await.is_some() {
@@ -161,18 +161,17 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
             kept.entered.push(id);
             continue;
         }
-        match hint {
-            Some(hint) => {
-                names.insert(workspace, name);
-                entering.push((workspace, hint));
-            }
-            // The device that made it says where it is reached once it holds it: that write
+        if hints.is_empty() {
+            // The device that made it says where it is reached once it keeps it: that write
             // to the list brings another pass.
-            None => kept.missing.push(NotHere {
+            kept.missing.push(NotHere {
                 workspace: id,
                 name,
                 why: "none of your devices has said yet where it is kept".to_owned(),
-            }),
+            });
+        } else {
+            names.insert(workspace, name);
+            entering.push((workspace, hints));
         }
     }
     // A join leaves from this device's relay: wake one and wait for it to be named, where it
@@ -214,7 +213,13 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
 async fn enter_as_this_device(workspaces: &Workspaces) -> Kept {
     let entering = workspaces.held_as_another_device().await;
     let ids: Vec<String> = entering.iter().map(|(id, _)| id.to_string()).collect();
-    workspaces.hold_as_members(entering).await;
+    workspaces
+        .hold_as_members(
+            entering
+                .into_iter()
+                .map(|(workspace, hint)| (workspace, vec![hint])),
+        )
+        .await;
     let mut kept = Kept::default();
     for id in ids {
         if workspaces.holds_as_this_device(&id).await {
@@ -259,9 +264,9 @@ async fn let_go(workspaces: &Workspaces, workspace: &str) -> bool {
             .is_ok()
 }
 
-/// A workspace of the person's list: its id, its name, the address the list keeps for it (`None`
+/// A workspace of the person's list: its id, its name, the addresses the list keeps for it (none
 /// for one no device of theirs said where it is kept) and whether it shows on this device.
-type Listed = (WorkspaceId, String, Option<TransportHint>, bool);
+type Listed = (WorkspaceId, String, Vec<TransportHint>, bool);
 
 /// Each workspace of `person`'s list, as [`Listed`] says it for `device`, and each the list says
 /// went.
@@ -286,16 +291,20 @@ async fn listed(
         .listed()
         .filter_map(|(id, listed)| {
             let workspace = WorkspaceId::parse(&id.to_string())?;
-            let hint = listed.address().and_then(|bytes| {
-                tilo_failure::ignored!(
-                    "an address the list keeps that does not read names none",
-                    postcard::from_bytes::<TransportHint>(&bytes).ok()
-                )
-            });
+            let hints = listed
+                .addresses
+                .values()
+                .filter_map(|address| {
+                    tilo_failure::ignored!(
+                        "an address the list keeps that does not read names none",
+                        postcard::from_bytes::<TransportHint>(&hex::decode(address).ok()?).ok()
+                    )
+                })
+                .collect();
             Some((
                 workspace,
                 listed.name.clone(),
-                hint,
+                hints,
                 listed.shows_on(device),
             ))
         })

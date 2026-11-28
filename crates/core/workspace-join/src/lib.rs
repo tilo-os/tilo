@@ -74,6 +74,34 @@ pub const JOIN_PROOF_LAPSED: u16 = 410;
 /// ([`JoinTransportRequest::MembershipChallenge`]) instead.
 pub const JOIN_COMPLETED_REFRESH: u16 = 409;
 
+/// The `code` of a [`JoinTransportResponse::Error`] from a device that let the workspace go: its
+/// message is [`KEPT_ELSEWHERE`] and the devices keeping the workspace now, as its governance
+/// named them when this device let it go ([`kept_elsewhere`]).
+pub const JOIN_KEPT_ELSEWHERE: u16 = 307;
+
+/// What a [`JOIN_KEPT_ELSEWHERE`] message starts with, before the signed addresses it names.
+pub const KEPT_ELSEWHERE: &str = "the workspace is kept on other devices now: ";
+
+/// The message of a [`JOIN_KEPT_ELSEWHERE`] answer naming `keeping`.
+#[must_use]
+pub fn kept_elsewhere_at(keeping: &[TransportHint]) -> String {
+    let bytes = postcard::to_allocvec(keeping).unwrap_or_default();
+    format!(
+        "{KEPT_ELSEWHERE}{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    )
+}
+
+/// The devices a [`JOIN_KEPT_ELSEWHERE`] message, anywhere in `refusal`, names.
+#[must_use]
+pub fn kept_elsewhere(refusal: &str) -> Option<Vec<TransportHint>> {
+    let (_, named) = refusal.split_once(KEPT_ELSEWHERE)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(named.trim())
+        .ok()?;
+    postcard::from_bytes(&bytes).ok()
+}
+
 /// An application record, named at its committed heads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentRow {

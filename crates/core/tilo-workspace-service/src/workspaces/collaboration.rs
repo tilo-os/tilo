@@ -1585,6 +1585,26 @@ impl WorkspaceTxn for HeldWorkspace<'_> {
 /// everyone who staged one meanwhile (`Workspaces::written`); a governance
 /// change is committed under the workspace's lock and published before the
 /// lock is released.
+impl Workspaces {
+    /// Where `workspace`, which this device let go of, is kept now, as the governance it kept of
+    /// it says: what a device entering it here is told, so it enters it there instead.
+    fn kept_now(&self, workspace: &str) -> Option<CollaborationError> {
+        let path = self.inner.dir.join(format!("{workspace}.workspace"));
+        if !path.with_extension(super::RELEASED).exists() {
+            return None;
+        }
+        let kept = HostedWorkspace::open(path, self.device_keys().as_ref()).ok()?;
+        let own = self.device_cert().device_public_key;
+        let mut keeping = kept.peer().governance().keeping_devices();
+        keeping.retain(|hint| hint.host.device_public_key != own);
+        let message = tilo_peer_state::join::kept_elsewhere_at(&keeping);
+        Some(CollaborationError::coded(
+            message,
+            tilo_peer_state::join::JOIN_KEPT_ELSEWHERE,
+        ))
+    }
+}
+
 impl JoinWorkspaces for Workspaces {
     fn signer(&self) -> &dyn collab_types::signer::DeviceSigner {
         &self.inner.host.key
@@ -1605,8 +1625,11 @@ impl JoinWorkspaces for Workspaces {
         if self.stopped() {
             return Err(CollaborationError::new(AWAY));
         }
-        let held = self.workspace(workspace).await?;
-        let mut locked = held.lock().await;
+        let kept = match self.workspace(workspace).await {
+            Ok(kept) => kept,
+            Err(missing) => return Err(self.kept_now(workspace).unwrap_or(missing)),
+        };
+        let mut locked = kept.lock().await;
         let (answer, staged, committed, own_rows) = {
             // A member's write reaches this workspace's replica over the link it
             // syncs on, without this workspace's lock: holding the replica for

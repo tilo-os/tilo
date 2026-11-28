@@ -1349,7 +1349,7 @@ impl tilo_session_client::MemberLinks for MemberLinks {
                     tracing::warn!(%workspace, %why, "a workspace this device was let into is not here yet");
                 }
             } else {
-                Box::pin(copies.hold_as_members([(workspace, host)])).await;
+                Box::pin(copies.hold_as_members([(workspace, vec![host])])).await;
             }
         });
     }

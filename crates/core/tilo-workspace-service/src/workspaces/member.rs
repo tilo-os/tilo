@@ -945,10 +945,35 @@ impl Workspaces {
             .lock_recover()
             .remove(&workspace)
             .unwrap_or_default();
-        let bootstrap = self
+        let refused = match self
             .prove_own(&device, &address.endpoint_addr, workspace, &entered)
-            .await?;
-        self.hold_member(&device, &bootstrap, hint).await
+            .await
+        {
+            Ok(bootstrap) => return self.hold_member(&device, &bootstrap, hint).await,
+            Err(refused) => refused,
+        };
+        // A device that let the workspace go names the devices keeping it now: entered at the
+        // first of them that answers, one step on and no further.
+        let Some(keeping) = tilo_peer_state::join::kept_elsewhere(&refused) else {
+            return Err(refused);
+        };
+        let mut why = "none of the devices keeping it now answered".to_owned();
+        for kept in &keeping {
+            let Ok((address, _)) = WorkspaceDeviceHintV1::authenticate_transport_hint(kept) else {
+                continue;
+            };
+            if address.workspace_id != workspace {
+                continue;
+            }
+            match self
+                .prove_own(&device, &address.endpoint_addr, workspace, &entered)
+                .await
+            {
+                Ok(bootstrap) => return self.hold_member(&device, &bootstrap, kept).await,
+                Err(error) => why = error,
+            }
+        }
+        Err(why)
     }
 
     /// Keep `list`, `workspace`'s member list as this device's session holds it once it entered
@@ -989,27 +1014,35 @@ impl Workspaces {
         Ok(bootstrap)
     }
 
-    /// Hold each of `held`, a workspace and where the device hosting it serves it, as a member
-    /// copy synced with that device: the workspaces this device takes part in that its service
-    /// does not hold yet. Each that is not taken in is answered with why, and left for the next
-    /// call.
+    /// Keep each of `entering`, a workspace and the devices keeping it, as a copy synced with the
+    /// first of them that answers: the workspaces this device takes part in that its service does
+    /// not keep yet. Each that is not taken in is answered with why, and left for the next call.
     pub async fn hold_as_members(
         &self,
-        held: impl IntoIterator<Item = (WorkspaceId, TransportHint)>,
+        entering: impl IntoIterator<Item = (WorkspaceId, Vec<TransportHint>)>,
     ) -> Vec<(WorkspaceId, String)> {
         let mut missing = Vec::new();
-        for (workspace, hint) in held {
-            let why =
-                match tokio::time::timeout(HOLD_WITHIN, self.enter_as_member(workspace, &hint))
-                    .await
+        'workspaces: for (workspace, keeping) in entering {
+            let mut why = Vec::new();
+            for hint in &keeping {
+                match tokio::time::timeout(HOLD_WITHIN, self.enter_as_member(workspace, hint)).await
                 {
-                    Ok(Ok(_)) => continue,
-                    Ok(Err(error)) => error,
-                    Err(_) => format!(
+                    Ok(Ok(_)) => continue 'workspaces,
+                    Ok(Err(error)) => why.push(error),
+                    Err(_) => why.push(format!(
                         "the device keeping it did not answer within {} seconds",
                         HOLD_WITHIN.as_secs()
-                    ),
-                };
+                    )),
+                }
+            }
+            let why = match why.as_slice() {
+                [] => "none of your devices has said yet where it is kept".to_owned(),
+                [one] => one.clone(),
+                [.., last] => format!(
+                    "none of the {} devices keeping it answered; the last said: {last}",
+                    why.len()
+                ),
+            };
             tracing::warn!(%why, %workspace, "a workspace this device takes part in is not held on its service");
             missing.push((workspace, why));
         }

@@ -696,6 +696,108 @@ async fn a_new_device_of_the_person_opens_the_persons_workspace_as_a_member() {
     assert!(!outside.host.workspaces().is_member(&id).await.unwrap());
 }
 
+/// A device of the person's that has no copy yet enters a workspace wherever it is kept now: a
+/// host that let it go names the devices keeping it, and a device that is away gives way
+/// to the next the person's list keeps.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_device_enters_a_workspace_where_it_is_kept_now() {
+    let alice = TestUser::fresh("Alice");
+    let (laptop, nas) = (
+        alice.enrol("laptop", DeviceCapabilities::primary()),
+        alice.enrol("nas", DeviceCapabilities::member()),
+    );
+    let laptop_host = own_host(&alice, &laptop).await;
+    let nas_host = crate::keep::common::serve_on(&alice, &nas, WorkSetting::own_person()).await;
+    let workspaces = laptop_host.host.workspaces();
+    let made = workspaces.create("Notes").await.unwrap();
+    let addr = nas_host.host.node_addr();
+    workspaces
+        .attach_server(
+            &made.workspace,
+            nas.device_pubkey(),
+            addr,
+            tilo_peer_state::CopyRole::KeyHolder,
+        )
+        .await
+        .unwrap();
+    let hosts = workspaces.hosts(&made.workspace).await.unwrap();
+    let at = |device: &TestDevice| {
+        hosts
+            .iter()
+            .find(|hint| hint.host.device_public_key == device.device_pubkey())
+            .cloned()
+            .unwrap()
+    };
+    let (nas_hint, laptop_hint) = (at(&nas), at(&laptop));
+    assert!(
+        workspaces
+            .detach_host(&made.workspace, nas.device_pubkey(), None)
+            .await
+            .unwrap()
+    );
+
+    let phone = alice.enrol("phone", DeviceCapabilities::member());
+    let phone = member_host(&alice, &phone).await;
+    let entering = phone
+        .host
+        .workspaces()
+        .hold_as_members([(made.workspace_id, vec![nas_hint.clone()])]);
+    let missing =
+        tilo_test_env::within("the phone enters where the nas says it went", entering).await;
+    assert!(
+        missing.is_empty(),
+        "the nas that let it go sends the phone on: {missing:?}"
+    );
+    assert!(
+        phone
+            .host
+            .workspaces()
+            .is_member(&made.workspace)
+            .await
+            .unwrap()
+    );
+
+    // A device that stopped answers at once that it is away.
+    nas_host.host.workspaces().stop();
+    let tablet = alice.enrol("tablet", DeviceCapabilities::member());
+    let tablet = member_host(&alice, &tablet).await;
+    let both = vec![nas_hint, laptop_hint];
+    let both_again = both.clone();
+    let entering = tablet
+        .host
+        .workspaces()
+        .hold_as_members([(made.workspace_id, both)]);
+    let missing = tilo_test_env::within("the tablet enters at the next address", entering).await;
+    assert!(
+        missing.is_empty(),
+        "a device that is away gives way: {missing:?}"
+    );
+    assert!(
+        tablet
+            .host
+            .workspaces()
+            .is_member(&made.workspace)
+            .await
+            .unwrap()
+    );
+
+    workspaces.stop();
+    let watch = alice.enrol("watch", DeviceCapabilities::member());
+    let watch = member_host(&alice, &watch).await;
+    let entering = watch
+        .host
+        .workspaces()
+        .hold_as_members([(made.workspace_id, both_again)]);
+    let missing = tilo_test_env::within("the watch is told why", entering).await;
+    let [(_, why)] = missing.as_slice() else {
+        panic!("the workspace is missing: {missing:?}")
+    };
+    assert!(
+        why.starts_with("none of the 2 devices keeping it answered"),
+        "{why}"
+    );
+}
+
 /// A Wi-Fi passphrase one device of the person kept, and what that device says
 /// of itself, reach a device of theirs taken in later through their own
 /// workspace: the new device reads both as the first one wrote them.

@@ -357,7 +357,7 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
     let own_id = tilo_server_protocol::WorkspaceId::parse(&own).unwrap();
     phone_host
         .workspaces()
-        .hold_as_members([(own_id, at)])
+        .hold_as_members([(own_id, vec![at])])
         .await;
     let sealed = |phone: Workspaces| {
         let own = own.clone();

@@ -166,6 +166,10 @@ pub(crate) async fn endpoint_delegation(
 /// A host's refusal, in words fit to show: its control characters dropped and
 /// its length bounded.
 pub(crate) fn refused(message: &str) -> String {
+    // Where the workspace is kept now is passed on whole: the device entering goes there.
+    if message.starts_with(crate::join::KEPT_ELSEWHERE) {
+        return message.to_owned();
+    }
     let message: String = message
         .chars()
         .filter(|c| !c.is_control())
