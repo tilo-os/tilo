@@ -59,7 +59,10 @@ mac_a=52:54:01:00:12:34
 mac_b=52:54:01:00:12:35
 identity_dir='$HOME/.config/tilo/identity'
 
-die() { printf 'joined device: %s\n' "$*" >&2; exit 1; }
+step='created the overlay disks'
+cause=''
+at() { step="$*"; }
+die() { cause="$*"; printf 'joined device: %s\n' "$*" >&2; exit 1; }
 note() { printf 'joined device: %s\n' "$*" >&2; }
 
 mkdir -p "$out"
@@ -103,12 +106,21 @@ cleanup() {
   vm_b stop >/dev/null 2>&1 || true
   rm -f -- "$run_a/disk.qcow2" "$run_b/disk.qcow2"
   printf '%s\n' "$rc" > "$out/exit-status.txt"
+  if [ "$rc" -ne 0 ]; then
+    # After every dump, so the run's own last word is why it failed.
+    if [ -n "$cause" ]; then
+      printf 'joined device: %s\n' "$cause" | tee "$out/failure.txt" >&2
+    else
+      printf 'joined device: failed at: %s\n' "$step" | tee "$out/failure.txt" >&2
+    fi
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
 
 qemu-img create -f qcow2 -F qcow2 -b "$base" "$run_a/disk.qcow2" >/dev/null
 qemu-img create -f qcow2 -F qcow2 -b "$base" "$run_b/disk.qcow2" >/dev/null
+at 'booting both guests'
 vm_a boot "--$display" --disk "$run_a/disk.qcow2"
 vm_b boot "--$display" --disk "$run_b/disk.qcow2"
 for each in vm_a vm_b; do
@@ -126,6 +138,7 @@ for each in vm_a vm_b; do
   done
 done
 
+at "founding the person on A"
 # --- the person is founded on A, and issues B's ticket ------------------------
 # A device founds its person through the first-use ceremony its signed-in
 # session runs: the session, as the account, writes the identity the daemon
@@ -211,6 +224,7 @@ fi
 case "$ticket" in tilo1*) ;; *) die "the issued ticket is not a Tilo ticket" ;; esac
 note "A issued a ticket for B"
 
+at "B joining the person"
 # --- B joins the person with it ----------------------------------------------
 # `-` takes the ticket on standard input, so it never shows in a process list.
 joined="$(printf '%s\n' "$ticket" | TILO_SSH_BOUND=300 vm_b ssh 'tilo login - --label "Joined laptop"')" \
@@ -231,6 +245,7 @@ vm_b ssh "ls -la $identity_dir /var/lib/tilo/device /var/lib/tilo/device-private
   > "$out/joined-layout.txt" 2>&1 || true
 
 # --- B signs in at its greeter ------------------------------------------------
+at "B signing in"
 vm_b wait
 vm_b login --passcode-only "$TILO_PASS"
 for attempt in $(seq 1 120); do

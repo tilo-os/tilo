@@ -85,6 +85,7 @@ for track in "${tracks[@]}"; do
   esac
 done
 pids=()
+failed=()
 for track in "${tracks[@]}"; do
   ( set -o pipefail; "$track" 2>&1 | tee "$out/$track.log" | sed -u "s/^/[$track] /" ) &
   pids+=("$!")
@@ -94,21 +95,38 @@ for i in "${!tracks[@]}"; do
     echo "ok    ${tracks[$i]}"
   else
     echo "FAIL  ${tracks[$i]} (its log: $out/${tracks[$i]}.log)"
+    failed+=("${tracks[$i]}")
     status=1
   fi
 done
 # A failed check keeps no outputs, so the guests' own account of a failure goes to the log:
-# the end of each session's journal and compositor log the checks collected,
-# without the periodic frame counters and SSH logins that would fill it.
+# the end of each session's journal and compositor log the checks collected, and the sign-in
+# side of it (greetd's journal and what the session left in its runtime directory), without
+# the periodic frame counters and SSH logins that would fill it.
 if ((status != 0)); then
   while IFS= read -r -d '' evidence; do
     printf '\n--- %s (last 80 lines of what it said)\n' "${evidence#"$out"/}"
     grep -avE '^(paint-stats|frames)[:=]|sshd-session\[' "$evidence" | tail -n 80
-  done < <(find "$out" -type f \( -name '*session-journal.txt' -o -name '*compositor-session.log' \) -print0 | sort -z)
+  done < <(find "$out" -type f \
+    \( -name '*session-journal.txt' -o -name '*compositor-session.log' \
+       -o -name '*greetd-journal.txt' -o -name '*signin-journal.txt' \
+       -o -name '*session-scope.txt' \) -print0 | sort -z)
   # A frozen compositor's record opens with its main thread, the one that froze.
   while IFS= read -r -d '' evidence; do
     printf '\n--- %s (first 80 lines)\n' "${evidence#"$out"/}"
     head -n 80 "$evidence"
   done < <(find "$out" -type f -name '*compositor-freeze.log' -size +0 -print0 | sort -z)
+  # Last, after every piece of evidence above: the sentence the track itself
+  # failed on, so a red ends on its cause rather than on a journal it kept.
+  for track in "${failed[@]}"; do
+    case $track in
+      devices) failure="$out/joined-device/failure.txt" ;;
+      desktop) failure="$out/installed-desktop/failure.txt" ;;
+      *) continue ;;
+    esac
+    [ -s "$failure" ] || continue
+    printf '\n--- %s\n' "${failure#"$out"/}"
+    cat "$failure"
+  done
 fi
 exit "$status"

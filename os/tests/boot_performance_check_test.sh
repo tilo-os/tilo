@@ -205,6 +205,33 @@ PATH="$work:$PATH" TILO_PROC_STAT="$work/stat" TILO_BOOT_HOST_SAMPLES="$work/lat
   || { cat "$work/late-wait" >&2; fail 'a boot within budget once its host wait was taken off failed'; }
 grep -Fq 'of it 7.000s waiting on the host' "$work/late-wait" \
   || { cat "$work/late-wait" >&2; fail 'a late sample was not reduced by the time since the greeter'; }
+# A boot whose only samples came after its greeter has no measurement of its
+# own: the wait it is credited with is a floor, and the report says so.
+printf '50.0 25000000 0\n' >"$work/floor-samples"
+if PATH="$work:$PATH" TILO_PROC_STAT="$work/stat" TILO_BOOT_HOST_SAMPLES="$work/floor-samples" \
+  TILO_TEST_ACTIVE_US=40000000 "$repo/os/tests/boot_performance_check.sh" >/dev/null 2>"$work/floor"; then
+  echo 'boot performance check accepted an over-budget boot whose host wait is a floor' >&2
+  exit 1
+fi
+grep -Fq 'of it 15.000s waiting on the host' "$work/floor" || { cat "$work/floor" >&2; fail 'the floor case lost its host wait'; }
+grep -Fq 'the host wait is a floor: the guest answered SSH only after its greeter' "$work/floor" \
+  || { cat "$work/floor" >&2; fail 'the check did not say its host wait was a floor'; }
+# A boot that sampled its own start keeps a measured wait, not a floor.
+printf '20.0 5000000 0\n' >"$work/early-samples"
+if PATH="$work:$PATH" TILO_PROC_STAT="$work/stat" TILO_BOOT_HOST_SAMPLES="$work/early-samples" \
+  TILO_TEST_ACTIVE_US=30000000 "$repo/os/tests/boot_performance_check.sh" >/dev/null 2>"$work/early"; then
+  echo 'boot performance check accepted an over-budget boot with a measured host wait' >&2
+  exit 1
+fi
+grep -Fq 'of it 5.000s waiting on the host' "$work/early" || { cat "$work/early" >&2; fail 'the measured case lost its host wait'; }
+if grep -Fq 'the host wait is a floor' "$work/early"; then
+  echo 'boot performance check called a measured host wait a floor' >&2
+  exit 1
+fi
+# The verdict is the last line a failed boot prints, so a red names its cause
+# after every report it kept.
+[ "$(tail -n 1 "$work/floor")" = 'boot performance: the greeter was usable in 40.000s (budget: 20s)' ] \
+  || { cat "$work/floor" >&2; fail 'a failed boot did not end on its verdict'; }
 
 if PATH="$work:$PATH" TILO_TEST_ACTIVE_US=10000000 TILO_TEST_GREETD_US=20000001 \
   "$repo/os/tests/boot_performance_check.sh" >"$work/late-greeter.out" 2>"$work/late-greeter.err"; then

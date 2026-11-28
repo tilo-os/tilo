@@ -367,11 +367,23 @@ host_wait() {
 }
 host_wait_us="$(host_wait)"
 case "$host_wait_us" in ''|*[!0-9]*) host_wait_us=0 ;; esac
+# A boot that answered SSH only after the greeter has no sample of its own: its
+# host wait is counted back from the first sample after the greeter and is a
+# floor, not a measurement. Say so where the boot is judged.
+host_wait_late=0
+if [ -n "${TILO_BOOT_HOST_SAMPLES:-}" ] && [ -s "${TILO_BOOT_HOST_SAMPLES}" ] \
+   && ! awk -v e="$entered_us" '
+        NF >= 3 && $1 ~ /^[0-9.]+$/ && $1 * 1e6 <= e { found = 1 }
+        END { exit found ? 0 : 1 }' "$TILO_BOOT_HOST_SAMPLES"; then
+  host_wait_late=1
+fi
 judged_us=$((entered_us - host_wait_us))
 host_wait_note() {
   [ "$host_wait_us" -gt 0 ] || return 0
   awk -v w="$host_wait_us" -v j="$judged_us" 'BEGIN {
     printf "of it %.3fs waiting on the host (I/O pressure and CPU steal), %.3fs the image'"'"'s\n", w / 1e6, j / 1e6 }'
+  [ "$host_wait_late" = 0 ] \
+    || printf 'the host wait is a floor: the guest answered SSH only after its greeter, so it holds no sample of its own boot\n'
 }
 # Within half the budget the total is enough; a closer or failing boot also
 # names where its time went.
@@ -395,6 +407,9 @@ if [ "$judged_us" -gt "$budget_us" ]; then
   first_boot_update_check >&2
   systemd-analyze critical-chain graphical.target >&2 || true
   systemd-analyze blame --no-pager 2>/dev/null | grep -v '\.device$' | head -20 >&2 || true
+  # Last, after the report above, so a failed boot's log ends on its verdict.
+  printf 'boot performance: the greeter was usable in %d.%03ds (budget: %ss)\n' \
+    "$seconds" "$milliseconds" "$budget_seconds" >&2
   exit 1
 fi
 boot_phases

@@ -45,10 +45,29 @@ export TILO_RUN="${TILO_DESKTOP_RUN:-/var/tmp/tilo-desktop-$arch}"
 export TILO_SSH_PORT="${TILO_DESKTOP_SSH_PORT:-2222}"
 export TILO_DISK="$TILO_RUN/disk.qcow2"
 
-die() { printf 'installed desktop: %s\n' "$*" >&2; exit 1; }
+# What the run was doing when it failed, and the sentence a `die` gave. The
+# last lines of a failed run repeat them after every dump, so a red names its
+# own cause instead of ending in whichever journal the cleanup read last.
+step='created the overlay disk'
+cause=''
+at() { step="$*"; }
+die() { cause="$*"; printf 'installed desktop: %s\n' "$*" >&2; exit 1; }
 note() { printf 'installed desktop: %s\n' "$*" >&2; }
+# The failure's own account: the user's journal, and the sign-in side of it,
+# which is greetd's and the greeter's rather than the signed-in person's.
 session_journal() {
   "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 300 _UID=$(id -u)' || true
+  "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 200 -u greetd.service' || true
+  "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 200 \
+    | grep -aE "tilo-greeter|greetd|cage|tilo-session" | tail -n 120' || true
+}
+# A session that never published its ready record: what the session made in its
+# runtime directory, and the user units it runs.
+session_state() {
+  "$vm" ssh 'printf "runtime dir: %s\n" "$XDG_RUNTIME_DIR/tilo-session"
+    ls -la "$XDG_RUNTIME_DIR/tilo-session" 2>&1
+    systemctl --user --failed --no-pager 2>&1
+    systemctl --user list-units --no-pager "tilo*" 2>&1' || true
 }
 
 rm -rf -- "$TILO_RUN"
@@ -71,17 +90,32 @@ cleanup() {
     # A compositor the watchdog ended for freezing records every thread's stack.
     TILO_SSH_BOUND=60 "$vm" ssh 'cat "$HOME"/.cache/tilo/crashes/*-freeze.log 2>/dev/null' \
       > "$out/compositor-freeze.log" 2>&1 || true
+    # Sign-in is greetd's to answer: its journal is where a refused passcode or a
+    # session that never started says so.
+    TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 200 -u greetd.service' \
+      > "$out/greetd-journal.txt" 2>&1 || true
+    TILO_SSH_BOUND=60 "$vm" ssh 'loginctl list-sessions --no-legend; systemctl status "session-*.scope" --no-pager' \
+      > "$out/session-scope.txt" 2>&1 || true
   fi
   "$vm" stop >/dev/null 2>&1 || true
   cp -f "$TILO_RUN/qemu.log" "$TILO_RUN/serial.log" "$TILO_RUN"/*.png "$out/" 2>/dev/null || true
   rm -f -- "$TILO_DISK"
   printf '%s\n' "$rc" > "$out/exit-status.txt"
+  if [ "$rc" -ne 0 ]; then
+    # After every dump above, so the run's own last word is why it failed.
+    if [ -n "$cause" ]; then
+      printf 'installed desktop: %s\n' "$cause" | tee "$out/failure.txt" >&2
+    else
+      printf 'installed desktop: failed at: %s\n' "$step" | tee "$out/failure.txt" >&2
+    fi
+  fi
   exit "$rc"
 }
 sampler=
 trap cleanup EXIT
 
 "$vm" tool qemu-img create -f qcow2 -F qcow2 -b "$base" "$TILO_DISK" >/dev/null
+at 'booting the guest'
 "$vm" boot "--$display"
 # The boot check below counts the time the boot waited on this host (its disk,
 # its CPUs) apart from the image's own, from what the guest records while it
@@ -100,6 +134,7 @@ sample_host_wait() {
 }
 sample_host_wait >/dev/null 2>&1 &
 sampler=$!
+at 'waiting for the greeter'
 "$vm" wait
 for attempt in $(seq 1 60); do
   "$vm" ssh true >/dev/null 2>&1 && break
@@ -117,11 +152,18 @@ python3 "$dev_dir/probe-kvm.py" "$arch" >/dev/null 2>&1 && kvm=1
 # network wait, initramfs stall, or service timeout. Before the login: it
 # checks the greeter's login endpoint, which greetd removes once the session
 # has started.
-"$vm" with-tests "TILO_BOOT_USERSPACE_BUDGET_SEC=20 TILO_BOOT_HOST_SAMPLES=$host_samples \"\$TILO_GUEST_TESTS/boot-performance-check.sh\""
+at 'the boot to a usable greeter'
+if ! "$vm" with-tests "TILO_BOOT_USERSPACE_BUDGET_SEC=20 TILO_BOOT_HOST_SAMPLES=$host_samples \"\$TILO_GUEST_TESTS/boot-performance-check.sh\"" \
+     2>&1 | tee "$out/boot-gate.log"; then
+  # The gate's own last line is its verdict; a red ends on it rather than on
+  # the report it printed first.
+  die "the boot to a usable greeter did not pass: $(tail -n 1 "$out/boot-gate.log")"
+fi
 
 # The device's daemon is a system service: at the greeter, before anyone signs in, it runs as
 # `tilo` with the machine's device key and answers the device's actions, whether or not anyone's
 # certificate names the device yet.
+at "the device daemon's actions at the greeter"
 "$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' sh -c '
   systemctl is-active --quiet tilo-runtime.service || { systemctl status --no-pager tilo-runtime.service; exit 1; }
   [ \"\$(systemctl show -p User --value tilo-runtime.service)\" = tilo ] || exit 1
@@ -136,10 +178,12 @@ python3 "$dev_dir/probe-kvm.py" "$arch" >/dev/null 2>&1 && kvm=1
 # out: whole before any input and while the pointer moves, each keystroke on
 # screen within the latency bound and repainting only the field, and a wrong
 # passcode answered with a plain sentence on a steady frame.
+at 'the sign-in screen'
 "$vm" greeter-acceptance "$out/greeter"
 
 # The disk holds one account, so the greeter shows its personal form: the
 # account is chosen and the passcode field has focus.
+at 'signing in'
 "$vm" login --passcode-only "$TILO_PASS"
 
 # A fresh installed user: the compositor's first use of this computer, whose
@@ -157,16 +201,19 @@ for attempt in $(seq 1 90); do
   if [ "$attempt" = 90 ]; then
     "$vm" serial | tail -120
     session_journal
+    session_state
     die "the desktop did not come on screen after sign-in"
   fi
   sleep 1
 done
 sleep 2
 # The session that sign-in started is on screen, fully painted.
+at 'the painted desktop after sign-in'
 "$vm" check-frame 05-after-login "$out/greeter"
 # Password fields refuse Copy and Cut. Typed and copied with the real
 # keyboard, ordinary chrome text reaches the session clipboard while the
 # backup passphrase leaves it holding what it held.
+at "the first-use flow's secret fields"
 "$vm" test native-atspi-smoke.sh oobe-copy-plain
 "$vm" type tiloplainprobe
 "$vm" keys ctrl-a ctrl-c
@@ -176,6 +223,7 @@ sleep 2
 "$vm" keys ctrl-a ctrl-c ctrl-x
 "$vm" test native-atspi-smoke.sh clipboard-keeps tilo-clipboard-sentinel tilosecretprobe42
 "$vm" test native-atspi-smoke.sh oobe-actions
+at 'the identity ceremony'
 for attempt in $(seq 1 60); do
   # The account's person, in the store the account keeps (identity/accounts/<uid>), and the
   # certified chain in the device's identity root.
@@ -198,6 +246,7 @@ done
 # have failed by now, and the rollback confirmation (which refuses to confirm
 # a degraded generation) must have run and succeeded. Before the app checks,
 # so none of them can mask it.
+at 'the boot units after the first session'
 "$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/libexec/tilo/boot-units-check.sh"
 
 # The recovery story on this booted disk: the repair image is on the ESP, its
@@ -216,6 +265,7 @@ else
 fi
 "$vm" ssh "/usr/libexec/tilo-session-report --render-check $render_budgets"
 
+at 'the device services the session uses'
 "$vm" test projection-boot-check.sh
 # Another of the person's devices can use this one's camera, microphone,
 # scanner and game controller: the virtual camera exists from boot and the
@@ -241,6 +291,7 @@ fi
 "$vm" test collaborative-files-image-contract.sh runtime
 # The signed Settings and Files payloads, driven as an independent AT-SPI
 # client.
+at 'the installed apps'
 "$vm" test installed-atspi-apps.sh
 # The sandboxed Settings reads the device's network through the system
 # authorities it is granted: its Network pane says what nmcli says.
@@ -255,6 +306,7 @@ fi
 # address arrives on the real keyboard, and the loaded page's title is read
 # back over AT-SPI.
 page_log="$TILO_RUN/browser-page.log"
+at "Browser's page"
 "$vm" test installed-atspi-apps.sh page > "$page_log" 2>&1 &
 page_check=$!
 page_url=""
@@ -303,6 +355,7 @@ new_tab_check() {
 }
 new_tab_check Files
 new_tab_check Browser
+at 'the desktop chrome'
 "$vm" test native-atspi-smoke.sh desktop
 # Quick Settings reaches the system: the power profile changed there reads
 # back from the daemon.
@@ -314,13 +367,16 @@ new_tab_check Browser
 # The greetd login left the display manager's SELinux domain: the session runs
 # as the user, in its logind scope and app scopes, with no home access denied
 # in its first minute.
+at "the session's context"
 "$vm" ssh /usr/libexec/tilo/session-context-check.sh
 # The device admin drives the session through the action model over their own
 # ssh login: no test control socket, no synthetic input.
+at "the device admin's actions"
 "$vm" test installed-admin-actions.sh
 
 # Typing in a note is a keyboard's job: the sentence reaches Notes as key
 # presses, and the document reads back exactly what was typed, saved.
+at 'typing into Notes'
 typed_sentence='The quick brown fox jumps over the lazy dog, twice!'
 "$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-typing'
 "$vm" type "$typed_sentence"
@@ -357,6 +413,7 @@ long_note=$(python3 -c 'import itertools; words = "sidebar flickers when a note 
 # keyboard hot-added on QEMU's bus and removed again, listed in the
 # compositor's input snapshot as opened and dropped.
 usb_kbd='QEMU QEMU USB Keyboard'
+at 'input plugged in after sign-in'
 usb_kbds=$("$vm" test input-hotplug-check.sh "count '$usb_kbd'")
 "$vm" cmd 'device_add usb-kbd,id=hotplug-kbd'
 "$vm" test input-hotplug-check.sh "wait-count '$usb_kbd' $((usb_kbds + 1))"
@@ -365,11 +422,13 @@ usb_kbds=$("$vm" test input-hotplug-check.sh "count '$usb_kbd'")
 
 # The windows opened above logged the GPU adapter they render on: on a virgl
 # boot none fell back to a CPU rasterizer.
+at "the windows' GPU adapter"
 "$vm" ssh "$(python3 "$repo/scripts/vm-acceptance/gpu_check.py" --probe)" \
   | python3 "$repo/scripts/vm-acceptance/gpu_check.py"
 
 # Every app opened above logged its time from process start to first frame,
 # held to its cold-start budget; an emulated CPU only reports them.
+at "the apps' start times"
 startup_judgement=()
 [ "$kvm" = 1 ] || startup_judgement=(--report-only)
 "$vm" ssh "$(python3 "$repo/scripts/vm-acceptance/app_startup_check.py" --probe)" \
@@ -380,6 +439,7 @@ startup_judgement=()
 # the field, read back over AT-SPI. Root owns the touchscreen; the session
 # user's client says where to tap.
 touch_log="$TILO_RUN/touch.log"
+at 'the on-screen keyboard'
 "$vm" with-tests "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' \"\$TILO_GUEST_TESTS/input-hotplug-check.sh\" touchscreen \"\$XDG_RUNTIME_DIR/tilo/input-state.json\" \"/run/user/\$(id -u)/tilo-touch\" \"\$(id -un)\"" \
   > "$touch_log" 2>&1 &
 touch_helper=$!
@@ -405,6 +465,7 @@ cat "$touch_log"
 # field and instructions on the session bus. The chord comes from a virtual
 # keyboard plugged in for it, so a hot-plugged device's keys reach the
 # compositor as well.
+at 'the lock screen'
 "$vm" with-tests "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' \"\$TILO_GUEST_TESTS/input-hotplug-check.sh\" uinput \"\$XDG_RUNTIME_DIR/tilo/input-state.json\""
 "$vm" test native-atspi-smoke.sh lock
 "$vm" type "$TILO_PASS"
@@ -412,17 +473,21 @@ cat "$touch_log"
 
 # What makes the disk a dev VM: its status step answers, on this
 # architecture, built on the image it names.
+at "the dev VM's status"
 "$dev_dir/check-dev-vm.sh" --arch "$arch" ${base_digest:+--base-digest "$base_digest"}
 # The image's apps are installed packages: Settings updates from a registry,
 # launches as the new version, and rolls back.
+at "the image's app update"
 RUNNER="$vm ssh" "$repo/os/tests/booted_app_update.sh"
 # The store the image ships works on the running system, not only in the files
 # the build wrote: the registry lists the packages, the runtime bundle matches,
 # and what it offers resolves.
+at "the image's app store"
 RUNNER="$vm ssh" "$repo/os/tests/booted_app_store.sh"
 # A real Flathub app through the whole Flatpak path of this signed-in desktop:
 # found by search, installed with its runtime, opened, and removed keeping its
 # data and dropping the runtime nothing uses any more.
+at 'a Flathub app through this desktop'
 RUNNER="$vm ssh" "$repo/os/tests/booted_flatpak_lifecycle.sh"
 printf 'PASS\n' > "$out/verdict.txt"
 note "the installed desktop passed"
