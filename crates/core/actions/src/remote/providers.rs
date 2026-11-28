@@ -28,7 +28,7 @@ pub const DEVICE_FILES_PROVIDER: &str = "tilo.device-files";
 pub const DEVICE_FILES_FOLDER: &str = "files.folder";
 
 /// Files' verbs on a workspace's own folder by paths in it; naming a `device`, they change its disk.
-pub const DEVICE_FILES_VERBS: [&str; 9] = [
+pub const DEVICE_FILES_VERBS: [&str; 11] = [
     "new-folder",
     "write-file",
     "rename",
@@ -37,6 +37,8 @@ pub const DEVICE_FILES_VERBS: [&str; 9] = [
     "trash",
     "restore",
     "purge",
+    "compress",
+    "extract",
     "undo",
 ];
 

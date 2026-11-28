@@ -684,6 +684,39 @@ fn the_windows_trash_deletes_the_workspaces_entries_for_good() {
     });
 }
 
+/// The window packs a file of the workspace's tree into an archive beside it, and unpacks that
+/// into a new folder named after it: each step is in the tree.
+#[test]
+fn the_window_compresses_and_extracts_in_the_workspaces_tree() {
+    host::run_with(&["files"], |host| async move {
+        let workspace = host.workspace().to_owned();
+        host.install_app("so.tilo.file-explorer").await;
+        let key = host.key("Desktop");
+        let session = Session::Key(&key);
+        view(&session, &workspace).await;
+        let content = put(&session, &workspace, b"Launch on Friday.\n").await;
+        let files = json!({"files": [{"content": content, "name": "plan.txt"}]});
+        runs(&session, &workspace, "files#import_dropped", files).await;
+        kept_when(&host, &workspace, |tree| {
+            file_at(tree, "", "plan.txt").is_some()
+        })
+        .await;
+        let zip = json!({"path": "plan.txt", "zip": true});
+        runs(&session, &workspace, "files#compress_entry", zip).await;
+        kept_when(&host, &workspace, |tree| {
+            file_at(tree, "", "plan.txt.zip").is_some()
+        })
+        .await;
+        let archive = json!({"path": "plan.txt.zip"});
+        runs(&session, &workspace, "files#extract_entry", archive).await;
+        // `plan.txt` is taken by the file, so the folder takes the next free name.
+        kept_when(&host, &workspace, |tree| {
+            file_at(tree, "plan (2).txt", "plan.txt").is_some()
+        })
+        .await;
+    });
+}
+
 /// A press of the window is decided as whoever pressed it, never as Files: an agent the
 /// workspace lets read its files but not change them sees the person's folder, presses New
 /// folder, the window says why, and the tree holds no such folder.

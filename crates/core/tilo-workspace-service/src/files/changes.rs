@@ -1,5 +1,6 @@
 //! Files' verbs that change a workspace's own folder, made where this device holds its tree:
-//! `new-folder`, `rename`, `move`, `copy-into`, `trash`, `restore`, `purge` and `write-file`, each naming
+//! `new-folder`, `rename`, `move`, `copy-into`, `trash`, `restore`, `purge`, `write-file`, `compress`
+//! and `extract`, each naming
 //! paths in the workspace (`Tasks/12 Plan/notes.md`), and `undo`, which takes one of them back.
 //!
 //! On a device these verbs name the device and absolute paths, and that device changes its own
@@ -25,14 +26,19 @@ use super::{OpenedFiles, Putting, put_scope};
 use tilo_broker_core::services::FilesPutCall;
 
 /// One verb's change of the tree, answered with what the verb answers.
-type TreeChange<'a> = Box<dyn FnMut(&mut Namespace) -> Result<Value, String> + 'a>;
+pub(super) type TreeChange<'a> = Box<dyn FnMut(&mut Namespace) -> Result<Value, String> + 'a>;
 
 /// The most text one `write-file` takes, as Files on a device does: a longer file is put into
 /// the workspace and named by its `content`.
 const MOST_TEXT_BYTES: usize = 256 * 1024;
 
+/// Packs entries of a folder into an archive written beside them.
+const COMPRESS: &str = "compress";
+/// Unpacks an archive of the tree into a new folder.
+pub(super) const EXTRACT: &str = "extract";
+
 /// The folder `name` names as a path in the workspace; the workspace's own when it names none.
-fn folder(arguments: &Map<String, Value>, name: &str) -> Result<String, String> {
+pub(super) fn folder(arguments: &Map<String, Value>, name: &str) -> Result<String, String> {
     match arguments.get(name) {
         None | Some(Value::Null) => Ok(String::new()),
         Some(Value::String(folder)) => Ok(folder.trim().to_owned()),
@@ -41,7 +47,7 @@ fn folder(arguments: &Map<String, Value>, name: &str) -> Result<String, String> 
 }
 
 /// The name or path `name` gives, which the verb cannot do without.
-fn word(arguments: &Map<String, Value>, name: &str) -> Result<String, String> {
+pub(super) fn word(arguments: &Map<String, Value>, name: &str) -> Result<String, String> {
     arguments
         .get(name)
         .and_then(Value::as_str)
@@ -52,7 +58,7 @@ fn word(arguments: &Map<String, Value>, name: &str) -> Result<String, String> {
 }
 
 /// The entries `name` lists: names in the folder, or paths from it.
-fn listed(arguments: &Map<String, Value>, name: &str) -> Result<Vec<String>, String> {
+pub(super) fn listed(arguments: &Map<String, Value>, name: &str) -> Result<Vec<String>, String> {
     let Some(Value::Array(entries)) = arguments.get(name) else {
         return Err(format!("`{name}` lists what the verb acts on"));
     };
@@ -289,10 +295,10 @@ fn answer(verb: &str, changed: &Changed, invocation: Option<InvocationId>) -> Va
 
 /// What `write-file` answers: where the file is and how long, whether it took the place of
 /// another's content, the folders made on the way, and the call it was.
-fn written(written: &Written, size: u64, invocation: Option<InvocationId>) -> Value {
+fn written(verb: &str, written: &Written, size: u64, invocation: Option<InvocationId>) -> Value {
     let changed = &written.changed;
     json!({
-        "action": WRITE_FILE,
+        "action": verb,
         "path": changed.entries.first().and_then(|entry| entry.to.as_deref()),
         "size": size,
         "replaced": written.replaced,
@@ -404,8 +410,15 @@ impl OpenedFiles {
         let context = acting.clone().unwrap_or_default();
         let now = tilo_clock::unix_now_ms();
         let mut change: TreeChange<'_> = match verb {
-            WRITE_FILE => {
-                let writing = Writing::named(self, workspace, arguments)?;
+            WRITE_FILE | COMPRESS => {
+                let writing = if verb == COMPRESS {
+                    Writing {
+                        putting: self.compressed(workspace, arguments)?,
+                        replace: false,
+                    }
+                } else {
+                    Writing::named(self, workspace, arguments)?
+                };
                 let sealing = self.sealing(workspace)?;
                 let mut named =
                     self.named_for_the_tree(workspace, sealing.as_ref(), vec![writing.putting])?;
@@ -420,9 +433,10 @@ impl OpenedFiles {
                         replace,
                         now,
                     )?;
-                    Ok(written(&done, size, invocation))
+                    Ok(written(verb, &done, size, invocation))
                 })
             }
+            EXTRACT => self.extract_change(workspace, arguments, now, invocation)?,
             UNDO => Box::new(|tree| {
                 let held = |hash: &str| {
                     self.read(workspace, hash).is_some()

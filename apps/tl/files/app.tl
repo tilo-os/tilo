@@ -550,11 +550,15 @@ action show(f: Files, path: Text) uses files, time {
 /// rows that offer a folder to extract into ask.
 action extract_into(f: Files, path: Text, folder: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    if workspace_place(path) or workspace_place(folder) {
-        s.notice = no_archives_in_tree()
+    let to = free_name(f, folder, stem_of(name_of(path)))
+    if workspace_place(path) and workspace_place(folder) {
+        let ask = TreeAsk(folder: parent_of(path), entry: name_of(path), to: join(folder, to))
+        let why = change_tree(f, "extract", ask)
+        if why != "" {
+            s.notice = "Couldn’t extract “{name_of(path)}”: {why}"
+        }
         return
     }
-    let to = free_name(f, folder, stem_of(name_of(path)))
     match File.extract(path, join(folder, to)) {
         .ok(_) => { read_listing(f, s.here) }
         .err(why) => {
@@ -1102,11 +1106,19 @@ action open_terminal(f: Files, folder: Text) uses files {
 /// and TAR.ZST otherwise.
 action compress_entry(f: Files, path: Text, zip: Bool) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    let ext = if zip { ".zip" } else { ".tar.zst" }
     if workspace_place(path) {
-        s.notice = no_archives_in_tree()
+        let named = free_name(f, parent_of(path), name_of(path) + ext)
+        let why = change_tree(
+            f,
+            "compress",
+            TreeAsk(folder: parent_of(path), entries: [name_of(path)], name: named),
+        )
+        if why != "" {
+            s.notice = "Couldn’t compress “{name_of(path)}”: {why}"
+        }
         return
     }
-    let ext = if zip { ".zip" } else { ".tar.zst" }
     let to = join(parent_of(path), name_of(path) + ext)
     match File.compress([path], to) {
         .ok(_) => { read_listing(f, s.here) }
@@ -1120,7 +1132,15 @@ action compress_entry(f: Files, path: Text, zip: Bool) uses files, time {
 action extract_entry(f: Files, path: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if workspace_place(path) {
-        s.notice = no_archives_in_tree()
+        let to = join(parent_of(path), free_name(f, parent_of(path), stem_of(name_of(path))))
+        let why = change_tree(
+            f,
+            "extract",
+            TreeAsk(folder: parent_of(path), entry: name_of(path), to: to),
+        )
+        if why != "" {
+            s.notice = "Couldn’t extract “{name_of(path)}”: {why}"
+        }
         return
     }
     let to = join(parent_of(path), stem_of(name_of(path)))
@@ -1594,14 +1614,21 @@ action compress_selection(f: Files, zip: Bool) uses files, time {
     require not acted_on(f).is_empty() "Select files first"
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     let paths = acted_on(f)
-    if paths.any(p -> workspace_place(p)) {
-        s.notice = no_archives_in_tree()
-        return
-    }
     let ext = if zip { ".zip" } else { ".tar.zst" }
     let named = if paths.len() == 1 { name_of(paths.at(0) ?? "") } else { name_of(s.here) }
     let to = free_name(f, parent_of(paths.at(0) ?? s.here), named + ext)
     let folder = parent_of(paths.at(0) ?? s.here)
+    if paths.all(p -> workspace_place(p)) {
+        let why = change_tree(
+            f,
+            "compress",
+            TreeAsk(folder: folder, entries: paths.map(p -> name_of(p)), name: to),
+        )
+        if why != "" {
+            s.notice = "Couldn’t compress them: {why}"
+        }
+        return
+    }
     match File.compress(paths, join(folder, to)) {
         .ok(_) => { read_listing(f, s.here) }
         .err(why) => {
@@ -1650,12 +1677,6 @@ action free_name(f: Files, folder: Text, name: Text) -> Text uses files {
 /// The reference the workspace names what `file` holds by: what the tree's `write-file` takes.
 fn content_of(file: File) -> Text {
     "tilo.content:" + file.url.replace("tilo-blob://", "")
-}
-
-/// What the window says when asked to compress or extract in the workspace's tree, which has
-/// no verb for either.
-fn no_archives_in_tree() -> Text {
-    "Compress and Extract work in folders on this device, not in the workspace’s folder"
 }
 
 /// A key pressed on the row `focused`: what Files does with a copy, a cut or a delete over the

@@ -23311,6 +23311,7 @@ dependencies = [
  "tilo-agent-session",
  "tilo-app-id",
  "tilo-app-package",
+ "tilo-archive",
  "tilo-automation",
  "tilo-automerge",
  "tilo-automerge-fork",

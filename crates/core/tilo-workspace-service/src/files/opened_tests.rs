@@ -25,9 +25,13 @@ use tilo_user_identity::DeviceCapabilities;
 
 use tilo_peer_state::fixture::labelled_with;
 /// A content store's shelf in memory, as a device's own is: content kept under the scope a
-/// record's content lives under, addressed by its hash.
+/// record's content lives under, addressed by its hash, and the room left on its disk when that
+/// is counted.
 #[derive(Default)]
-struct Shelf(Mutex<HashMap<ContentScope, HashMap<String, Vec<u8>>>>);
+struct Shelf(
+    Mutex<HashMap<ContentScope, HashMap<String, Vec<u8>>>>,
+    Mutex<Option<usize>>,
+);
 
 impl ContentShelf for Shelf {
     fn read(&self, scope: &ContentScope, hash: &str) -> Option<Vec<u8>> {
@@ -38,6 +42,11 @@ impl ContentShelf for Shelf {
         let address = hex::encode(blake3::hash(bytes).as_bytes());
         if address != hash {
             return Err(format!("these bytes are {address}, not {hash}"));
+        }
+        if let Some(room) = self.1.lock().unwrap().as_mut() {
+            *room = room
+                .checked_sub(bytes.len())
+                .ok_or("no space left on the device")?;
         }
         self.0
             .lock()
@@ -955,7 +964,12 @@ async fn the_trash_lets_entries_go_for_good_and_undo_needs_their_content() {
         &json!({"folder": "Inbox", "entries": ["a.md", "b.md", "c.md"]}),
     )
     .unwrap();
-    let trash = || names(&read(&put, tree::LIST, &json!({"trash": true})).unwrap());
+    // The trash lists what it holds in the order it was put there, which an undo changes.
+    let trash = || {
+        let mut held = names(&read(&put, tree::LIST, &json!({"trash": true})).unwrap());
+        held.sort();
+        held
+    };
     let gone = put.change("purge", &json!({"entries": ["a.md"]})).unwrap();
     assert_eq!(trash(), ["b.md", "c.md"]);
     put.change("undo", &json!({"invocation": gone["invocation"]}))
@@ -983,6 +997,90 @@ async fn the_trash_lets_entries_go_for_good_and_undo_needs_their_content() {
         .unwrap_err();
     assert!(refused.contains("let its content go"), "{refused}");
     assert!(trash().is_empty(), "a refused undo changes nothing");
+}
+
+/// A tar holding the one file `name`, written as an archiver writes any name, one that climbs
+/// out of its folder too.
+fn tar_naming(name: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut header = [0_u8; 512];
+    header[..name.len()].copy_from_slice(name.as_bytes());
+    for (at, field) in [(100, "0000644"), (108, "0000000"), (116, "0000000")] {
+        header[at..][..7].copy_from_slice(field.as_bytes());
+    }
+    header[124..135].copy_from_slice(format!("{:011o}", bytes.len()).as_bytes());
+    header[136..147].copy_from_slice(b"00000000000");
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[263..265].copy_from_slice(b"00");
+    header[148..156].copy_from_slice(b"        ");
+    let sum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
+    header[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    let mut tar = header.to_vec();
+    tar.extend_from_slice(bytes);
+    tar.resize(tar.len().next_multiple_of(512).saturating_add(1024), 0);
+    tar
+}
+
+/// Entries of the tree packed into an archive beside them and unpacked into a new folder, each
+/// one change that undo takes back: the files read back as they were. An archive with a name
+/// that climbs out of its folder, and an extract the workspace has no room for, are refused
+/// with the tree as it was.
+#[tokio::test]
+async fn an_archive_of_the_tree_packs_and_unpacks_as_one_change() {
+    let put = fixture().await;
+    for (folder, name, text) in [("Docs", "a.md", "alpha\n"), ("Docs/sub", "b.md", "beta\n")] {
+        put.change(
+            "write-file",
+            &json!({"folder": folder, "name": name, "text": text}),
+        )
+        .unwrap();
+    }
+    let listed = |folder: &str| names(&read(&put, tree::LIST, &json!({"folder": folder})).unwrap());
+    let text =
+        |file: &str| read(&put, tree::READ_TEXT, &json!({"file": file})).unwrap()["text"].clone();
+    for (archive, into) in [("Docs.zip", "Out"), ("Docs.tar.zst", "Out 2")] {
+        let packed = put
+            .change("compress", &json!({"entries": ["Docs"], "name": archive}))
+            .unwrap();
+        assert_eq!(packed["path"], archive, "{packed}");
+        let unpacked = put
+            .change("extract", &json!({"entry": archive, "to": into}))
+            .unwrap();
+        assert_eq!(unpacked["files"], 2, "{unpacked}");
+        assert_eq!(text(&format!("{into}/Docs/a.md")), "alpha\n");
+        assert_eq!(text(&format!("{into}/Docs/sub/b.md")), "beta\n");
+        put.change("undo", &json!({"invocation": unpacked["invocation"]}))
+            .unwrap();
+        assert!(
+            !listed("").contains(&into.to_owned()),
+            "undo took the folder back"
+        );
+    }
+
+    let evil = put_content(&put.shelf, put.workspace, &tar_naming("../evil", b"out\n"));
+    put.change(
+        "write-file",
+        &json!({"folder": "", "name": "evil.tar", "content": evil}),
+    )
+    .unwrap();
+    let refused = put
+        .change("extract", &json!({"entry": "evil.tar", "to": "evil"}))
+        .unwrap_err();
+    assert!(
+        refused.contains("outside the archive's folder"),
+        "{refused}"
+    );
+
+    *put.shelf.1.lock().unwrap() = Some(0);
+    let refused = put
+        .change("extract", &json!({"entry": "Docs.zip", "to": "Full"}))
+        .unwrap_err();
+    assert!(refused.contains("no room left"), "{refused}");
+    assert_eq!(
+        listed(""),
+        ["Docs", "Docs.tar.zst", "Docs.zip", "evil.tar"],
+        "a refused extract changes nothing"
+    );
 }
 
 /// A call naming a device, a path out of the workspace, a write with nothing to write or a call

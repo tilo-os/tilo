@@ -586,6 +586,8 @@ impl OpenedFiles {
     }
 }
 
+#[path = "archives.rs"]
+mod archives;
 #[path = "changes.rs"]
 mod changes;
 #[path = "reads.rs"]

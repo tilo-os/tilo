@@ -28,7 +28,7 @@ device-keys = ["dep:tilo-workspace-keys", "dep:tilo-identity"]
 # for its workspaces' records, with or without apps on top.
 content = ["dep:tilo-broker-core", "dep:tilo-workspace-search"]
 # A workspace's file tree held in the device's own service, its bytes on the records' route.
-files = ["content", "dep:tilo-fs", "dep:fs-protocol", "dep:iroh-blobs", "dep:bytes", "dep:rustix", "dep:ui", "dep:tilo-ui-model"]
+files = ["content", "dep:tilo-archive", "dep:tempfile", "dep:tilo-fs", "dep:fs-protocol", "dep:iroh-blobs", "dep:bytes", "dep:rustix", "dep:ui", "dep:tilo-ui-model"]
 # A session client's pages, read through the document core over the replica its engine admits
 # into: what a session's tests read their workspace through.
 session-pages = ["device-keys", "dep:tilo-session-client"]
@@ -198,6 +198,9 @@ tilo-formats = { path = "../../ui/tilo-formats" }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process"], optional = true }
+# Files packs and unpacks archives in the workspace's folder with the one archive code.
+tilo-archive = { path = "../../engines/tilo-archive", optional = true }
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Compiles the surface this crate publishes for the test that holds its file to it.
