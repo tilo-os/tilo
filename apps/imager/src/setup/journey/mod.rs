@@ -1696,6 +1696,10 @@ impl InstallerPreview {
         self.journey.device_name = t("installer-preview-device-default");
         self.journey.destination = Some(Destination::Computer);
         self.journey.page = scenarios::page(&mut self.journey, scenario);
+        // The migrate page asks for a ticket only once the person says they used Tilo before.
+        if scenario == "installer-migrate" {
+            self.sign_in.choose("returning");
+        }
         if scenario == "installer-plan-ready" {
             self.journey.device_name = "cupboard".into();
             self.machine.created = Some(machine::example());
