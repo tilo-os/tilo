@@ -36,7 +36,7 @@
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
-use tilo_compositor::Screenshot;
+use tilo_compositor::{OutputConfig, Screenshot};
 use tilo_session::{Options, Session};
 use tilo_ui_base::theme::PresetDesign;
 
@@ -894,4 +894,226 @@ fn the_switcher_dims_what_it_covers_in_light_and_dark() {
 fn brightness(shot: &Screenshot, at: (i32, i32)) -> Option<u32> {
     let pixel = shot.pixel(u32::try_from(at.0).ok()?, u32::try_from(at.1).ok()?)?;
     Some(pixel[..3].iter().map(|channel| u32::from(*channel)).sum())
+}
+
+/// How light a pixel reads, on the WCAG scale: 0 is black, 1 is white.
+fn relative_luminance(pixel: &[u8]) -> f64 {
+    let channel = |value: u8| {
+        let value = f64::from(value) / 255.0;
+        if value <= 0.040_45 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(pixel[0]) + 0.7152 * channel(pixel[1]) + 0.0722 * channel(pixel[2])
+}
+
+/// How far apart two pixels read, on the WCAG scale: 1 is the same colour, 21 black on white.
+fn contrast(a: &[u8], b: &[u8]) -> f64 {
+    let (light, dark) = {
+        let (a, b) = (relative_luminance(a), relative_luminance(b));
+        if a >= b { (a, b) } else { (b, a) }
+    };
+    (light + 0.05) / (dark + 0.05)
+}
+
+/// The theme and fonts a session starts with, as a real one does: the theme the person's
+/// appearance settings hold, not the fixed fixture theme a capture starts in.
+fn light_presentation() -> ui::application::ComponentRunnerInputs {
+    ui::application::ComponentRunnerInputs {
+        theme: tilo_ui_base::Theme::light(),
+        ..ui::headless::fixture_runner_inputs()
+    }
+}
+
+/// The same session as [`session`], started in the light theme the person's settings hold.
+fn light_session() -> Session {
+    let mut services = crate::common::seeded_apps();
+    services.push(Box::new(settings_sections::service::SettingsService::new()));
+    Session::headless(
+        Options {
+            person: PERSON.to_owned(),
+            collab: false,
+            services,
+            presentation: light_presentation,
+            ..Options::default()
+        },
+        &[OutputConfig::new(
+            "HEADLESS-1",
+            crate::common::WIDTH,
+            crate::common::HEIGHT,
+        )],
+    )
+    .expect("session")
+}
+
+#[test]
+fn the_bars_labels_and_glyphs_follow_a_live_switch_to_dark() {
+    let _home = tilo_test_env::TestHome::new().expect("a home of its own");
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let at = ui::time::wall()
+        .checked_sub(Duration::from_secs(
+            u64::try_from(
+                tilo_ui_base::clock::local_now()
+                    .timestamp()
+                    .as_second()
+                    .rem_euclid(60),
+            )
+            .expect("a second of the minute"),
+        ))
+        .expect("the minute the test runs in");
+    ui::time::testing::with_wall(at, || {
+        // The session starts in a light theme, the way a person who chose one starts it: its
+        // presentation theme is the light one, as a real session reads the person's settings for
+        // it, and the settings document says the same, so no pass turns it back.
+        let waiting =
+            settings_store::config_path(std::path::Path::new(settings_store::outside::WAITING))
+                .expect("a settings document beneath the test's home");
+        settings_store::workspace::keep_waiting(
+            &waiting,
+            &[settings_store::workspace::WaitingStep {
+                sections: std::collections::BTreeMap::from([(
+                    "appearance".to_owned(),
+                    json!({ "mode": "light", "light_theme": "paper-light" })
+                        .as_object()
+                        .expect("an object")
+                        .clone(),
+                )]),
+                actor: None,
+                action: None,
+            }],
+        )
+        .expect("the appearance waits for the session");
+        let mut session = light_session();
+        step(&mut session, 200);
+        let light = bar_inks(&mut session);
+        println!(
+            "the bar starts in the light theme: ground {:?}",
+            light.ground
+        );
+        assert!(
+            relative_luminance(&light.ground) > 0.5,
+            "the session starts in the light theme the appearance section holds: the bar's \
+             ground is {:?}",
+            light.ground
+        );
+        // Then the person chooses Tilo dark, live.
+        choose_theme(&mut session, Theme::ALL[0]);
+        step(&mut session, 300);
+        let dark = bar_inks(&mut session);
+        println!("after the live switch: ground {:?}", dark.ground);
+        for (role, label, bounds, ink, ratio) in &dark.labels {
+            if role == "Button" {
+                println!(
+                    "  {label:?} at {bounds:?}: {ink:?} on {:?} reads {ratio:.2}:1",
+                    dark.ground
+                );
+            }
+        }
+        assert!(
+            relative_luminance(&dark.ground) < 0.2,
+            "the live switch makes the bar's ground dark: {:?}",
+            dark.ground
+        );
+
+        let mut failures = Vec::new();
+        let mut read = 0;
+        for (role, label, bounds, ink, ratio) in &dark.labels {
+            // The bar's labels and glyphs are its buttons; a part's box or the bar's own group
+            // is not ink a person reads.
+            if role != "Button" {
+                continue;
+            }
+            read += 1;
+            if *ratio < 4.5 {
+                failures.push(format!(
+                    "{label:?} ({role}) at {bounds:?} draws {ink:?} at {ratio:.2}:1 on the \
+                     bar's {:?}",
+                    dark.ground
+                ));
+            }
+        }
+        assert!(
+            read > 3,
+            "the bar's labels and glyphs are buttons the sample reads: {read} of {}",
+            dark.labels.len()
+        );
+        assert!(
+            failures.is_empty(),
+            "after a live switch to dark, the bar's labels and glyphs read at 4.5:1 or more:\n  {}",
+            failures.join("\n  ")
+        );
+    });
+}
+
+/// The bar's ground, and the ink each labelled node in its band draws, as the label reads on
+/// the ground: what a person reads the bar by.
+#[derive(Debug)]
+struct BarInks {
+    ground: [u8; 3],
+    labels: Vec<(String, String, [f64; 4], [u8; 3], f64)>,
+}
+
+/// Sample the top bar of the session's whole screen: the bar's ground, and for every node it
+/// lays out in the bar's band that says something, the pixel in its box that reads furthest
+/// from the ground and how far that is.
+fn bar_inks(session: &mut Session) -> BarInks {
+    let shot = frame(session);
+    // The bar band: every node the shell lays out at the top of the screen, above the tallest
+    // bar the person's size setting draws.
+    let scale = f64::from(shot.width) / f64::from(crate::common::WIDTH);
+    let band = 48.0 * scale;
+    let bar: Vec<Node> = laid_out(session)
+        .into_iter()
+        .filter(|node| {
+            node.bounds
+                .is_some_and(|[_, y0, _, y1]| y1 <= band && y0 < band)
+        })
+        .collect();
+
+    // The ground: the colour most of the band's pixels are.
+    let mut counts: std::collections::HashMap<[u8; 3], usize> = std::collections::HashMap::new();
+    for y in 0..shot.height.min(u32::try_from(band as i64).unwrap_or(0)) {
+        for x in 0..shot.width {
+            if let Some(pixel) = shot.pixel(x, y) {
+                *counts.entry([pixel[0], pixel[1], pixel[2]]).or_default() += 1;
+            }
+        }
+    }
+    let ground = counts
+        .into_iter()
+        .max_by_key(|(_, count)| *count)
+        .map(|(color, _)| color)
+        .expect("the bar has pixels");
+
+    let mut labels = Vec::new();
+    for node in &bar {
+        let Some(bounds) = node.bounds else { continue };
+        let [x0, y0, x1, y1] = bounds.map(|value| value * scale);
+        let mut best = 0.0f64;
+        let mut ink = ground;
+        for y in (y0.round().max(0.0) as u32)..(y1.round().max(0.0) as u32) {
+            for x in (x0.round().max(0.0) as u32)..(x1.round().max(0.0) as u32) {
+                if let Some(pixel) = shot.pixel(x, y) {
+                    let ratio = contrast(&pixel, &ground);
+                    if ratio > best {
+                        best = ratio;
+                        ink = [pixel[0], pixel[1], pixel[2]];
+                    }
+                }
+            }
+        }
+        // A node's box is not a label's: the bar's own ground fills most of it, and a control
+        // with no ink of its own reads back as its ground. What a person reads is what stands
+        // out of the ground.
+        labels.push((
+            node.role.clone(),
+            node.label.clone().unwrap_or_default(),
+            bounds,
+            ink,
+            best,
+        ));
+    }
+    BarInks { ground, labels }
 }
