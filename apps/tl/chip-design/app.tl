@@ -1084,7 +1084,7 @@ fn orientation_of(value: Text) -> Orientation {
 /// Removes a report and everything it stated.
 action remove_report(p: Project, r: Report) (
     icon: .trash_2,
-    label: "Remove report",
+    label: "Delete report",
     did: "removed an analytical storage report",
 ) {
     let digest = r.digest
@@ -1095,7 +1095,7 @@ action remove_report(p: Project, r: Report) (
 /// Removes a verification receipt and everything it stated.
 action remove_verification(p: Project, r: Receipt) (
     icon: .trash_2,
-    label: "Remove verification receipt",
+    label: "Delete verification receipt",
     did: "removed a hardware verification receipt",
 ) {
     let digest = r.digest
@@ -1315,7 +1315,7 @@ action move_operator(p: Project, op: Operator, x: Int, y: Int) (
 /// removing an operator takes only its own edges, and no other operator's ports change.
 action remove_operator(p: Project, op: Operator) (
     icon: .trash_2,
-    label: "Remove operator",
+    label: "Delete operator",
     did: "removed an operator",
 ) {
     // The device checks the design the removal leaves before any of it goes; a refusal keeps

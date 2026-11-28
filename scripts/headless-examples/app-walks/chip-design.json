@@ -57,8 +57,15 @@
             ]
           },
           {
+            "wait_for": {
+              "shown": "Input"
+            }
+          },
+          {
             "press_any": [
-              "Input"
+              {
+                "menuitem": "Input"
+              }
             ]
           },
           {

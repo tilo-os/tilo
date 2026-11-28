@@ -13,9 +13,13 @@ view graph_body(p: Project, node: Text, output_node: State<Text>, output_port: S
     state pan_x: Float = 0.0
     state pan_y: Float = 0.0
     stack(gap: .related) {
-        row(gap: .related, align: .center) {
-            ui.Dropdown(options: kind_names(), placeholder: "Add operator", caption: "Operator") {
-                on change(label): add_operator(p, label)
+        row(gap: .related, align: .center, wrap: true) {
+            ui.MenuButton("Add operator", icon: .plus) {
+                for kind in kind_names() {
+                    ui.MenuItem(kind) {
+                        on choose: add_operator(p, kind)
+                    }
+                }
             }
             ui.Button("Zoom out", icon: .minus) {
                 on press: set(zoom, if zoom > 25 { zoom - 25 } else { 25 })
@@ -66,9 +70,10 @@ view graph_body(p: Project, node: Text, output_node: State<Text>, output_port: S
                 graph_shapes(p, node, output_node, output_port, zoom, pan_x, pan_y),
                 meaning: .decoration,
                 label: .some("The structural operator design"),
-                height: .some(560.0),
+                height: .some((space.width - 32.0).max(200.0).min(560.0)),
                 motion: .calm,
             ) {
+                // A square: as wide as the window it is in leaves it, up to the room a design wants.
                 on press(i): tap_graph(p, i, output_node, output_port)
                 on drag_start(x, y): set(held_x, x)
                     .then(set(held_y, y))
