@@ -48,7 +48,8 @@ pub trait JobEffects: Send + Sync {
     fn ended(&self, record: &Value);
 
     /// The invocation `invocation` now runs a live job: never expire it as idle while it does.
-    fn hold(&self, invocation: &str);
+    /// `waited`: the run that started the job waits on it, and answers the invocation itself.
+    fn hold(&self, invocation: &str, waited: bool);
 
     /// The last live job of `invocation` ended.
     fn release(&self, invocation: &str);
@@ -68,10 +69,23 @@ impl AppBrokerState {
         }
     }
 
+    /// The invocation `invocation` runs a live job its run waits on: it is never expired as idle
+    /// while the job runs, and a cancel of it goes to its app, whose run stops the job and ends
+    /// as cancelled.
+    pub fn hold_waited_jobs(&self, invocation: &str) {
+        self.hold_jobs(invocation);
+        if let Ok(mut waited) = self.waited_invocations.lock() {
+            waited.insert(invocation.to_owned());
+        }
+    }
+
     /// The last live job of `invocation` ended.
     pub fn release_jobs(&self, invocation: &str) {
         if let Ok(mut held) = self.job_invocations.lock() {
             held.remove(invocation);
+        }
+        if let Ok(mut waited) = self.waited_invocations.lock() {
+            waited.remove(invocation);
         }
     }
 
@@ -93,6 +107,14 @@ impl AppBrokerState {
     /// was held by a job.
     pub(super) fn cancel_held_jobs(&self, invocation: &InvocationId) -> bool {
         if !self.held_by_job(invocation) {
+            return false;
+        }
+        // A run that waits on its job is stopped through its app: it stops the job and ends.
+        if self
+            .waited_invocations
+            .lock()
+            .is_ok_and(|waited| waited.contains(&invocation.to_string()))
+        {
             return false;
         }
         let cancels = self.job_canceller.lock().ok().and_then(|held| held.clone());
@@ -401,9 +423,16 @@ impl JobEffects for JobHandlers {
             return;
         };
         let inner = Arc::clone(&self.inner);
-        // A final progress runs before done, then the invocation ends with done's outcome.
+        // A final progress runs before done, then the invocation ends with done's outcome,
+        // unless the run that started the job waits on it and answers the invocation itself.
         std::thread::spawn(move || {
             let _ = inner.call(&job, "progress");
+            let waited = job.record.get(runtime_portal::process_link::JOB_WAITED)
+                == Some(&Value::Bool(true));
+            if waited {
+                let _ = inner.call(&job, "done");
+                return;
+            }
             let outcome = match inner.call(&job, "done") {
                 Some(receipt) => update_of(job.invocation, receipt),
                 None => job_outcome(job.invocation, &job.record),
@@ -412,8 +441,12 @@ impl JobEffects for JobHandlers {
         });
     }
 
-    fn hold(&self, invocation: &str) {
-        self.inner.broker.hold_jobs(invocation);
+    fn hold(&self, invocation: &str, waited: bool) {
+        if waited {
+            self.inner.broker.hold_waited_jobs(invocation);
+        } else {
+            self.inner.broker.hold_jobs(invocation);
+        }
     }
 
     fn release(&self, invocation: &str) {

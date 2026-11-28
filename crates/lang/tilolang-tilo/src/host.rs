@@ -326,6 +326,23 @@ impl HostHandle {
     pub fn published_handler(&self, app: &str, handler: &Json) -> Result<Json, String> {
         with_host(self.id, |host| published_handler(host, app, handler))
     }
+
+    /// Whether `action` of `app`, by the name it publishes or its id, waits on a job it starts
+    /// (`engine.wait`, [`tilolang::meta::ActionMeta::waits`]): its run answers the invocation once
+    /// the job ended.
+    #[must_use]
+    pub fn waits(&self, app: &str, action: &str) -> bool {
+        with_host(self.id, |host| {
+            Ok(host.package_of(app).is_ok_and(|package| {
+                package.meta.actions.iter().any(|declared| {
+                    declared.waits
+                        && (declared.id == action
+                            || crate::meta::published_name(declared) == action)
+                })
+            }))
+        })
+        .unwrap_or(false)
+    }
 }
 
 /// [`HostHandle::published_handler`] over the packages `host` runs.

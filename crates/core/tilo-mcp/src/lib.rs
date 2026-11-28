@@ -83,17 +83,6 @@ type SweptRead = Option<(String, tilo_actions::ActionDescriptor)>;
 
 pub(crate) use session::Session;
 
-/// Whose shell `terminal#run` reaches: the app's own action, which may open the device's host
-/// shell and so asks its person first, or the workspace's own shell, served by the device that
-/// keeps the workspace's machine ([`McpServer::with_device_shell`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shell {
-    /// The app's own action, asking its person first.
-    App,
-    /// The workspace's own shell, which the device this session's calls reach serves.
-    Device,
-}
-
 /// One MCP session. Its requests are answered through `&self`, so a client
 /// may overlap them: a `tilo_status`, reading or cancelling, answers while a
 /// `tilo_do` of the same session waits for its action.
@@ -114,8 +103,6 @@ pub struct McpServer<H> {
     /// The invoker this session's calls name, when another key than the caller's signs them: an
     /// agent's own key, whose changes name the agent while the admission stays its person's.
     invoker: Option<tilo_actions::ActionInvoker>,
-    /// Whose shell this session's `terminal#run` reaches ([`Shell`]).
-    shell: Shell,
     /// The person's root key and the key this session's calls are signed under, where that is
     /// another key than its caller's own: an agent's, which its device made it ([`Self::key`]).
     signed_as: Option<([u8; 32], [u8; 32])>,
@@ -629,7 +616,6 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             workspace,
             caller,
             invoker: None,
-            shell: Shell::App,
             signed_as: None,
             agent_session: std::sync::Mutex::new(None),
             invoking: InFlight::default(),
@@ -689,17 +675,6 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         self
     }
 
-    /// This session is the person's own agent on the device that serves their workspace: the
-    /// `tilo mcp` their computer hands them, whose calls reach that device's own dispatch. Its
-    /// `terminal#run` runs in the workspace's Terminal there — the shell the device serves at
-    /// `record:so.tilo.terminal:<record>` — instead of the app's own shell action, which may
-    /// run on the device's host shell and so asks its person first. A workspace's agent on a
-    /// turn is not such a session: its commands keep the app's action and the ask.
-    #[must_use]
-    pub const fn with_device_shell(mut self) -> Self {
-        self.shell = Shell::Device;
-        self
-    }
     /// Tell `watch` of each look this session makes at an invocation, and what
     /// the look found: a turn times what its tools waited for with it, where
     /// the tool's own work is counted.

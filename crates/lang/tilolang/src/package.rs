@@ -873,6 +873,7 @@ fn build_meta(
                     applies: false,
                     outside: Vec::new(),
                     notice: false,
+                    waits: false,
                     search: None,
                     opens: Vec::new(),
                     shows: Vec::new(),
@@ -987,6 +988,7 @@ fn build_meta(
                         .unwrap_or_default(),
 
                     notice: ir.funcs.get(idx).is_some_and(|f| f.facts.notice),
+                    waits: fx.waits.get(idx).copied().unwrap_or(false),
                     search: c.present.search.clone(),
                     opens: c.present.opens.clone(),
                     shows: c.present.shows.clone(),
@@ -1274,6 +1276,7 @@ pub fn compile_program_reading(
             invokes: false,
             outside: Vec::new(),
             notice: false,
+            waits: false,
             opens: Vec::new(),
             shows: Vec::new(),
             takes: Vec::new(),

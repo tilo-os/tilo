@@ -610,12 +610,17 @@ impl Core {
             return Err(format!("expected bytes, got {}", v.kind_name()));
         };
         Ok(crate::store::BytesData::of(data, || {
+            let len = u64::try_from(data.len()).unwrap_or(u64::MAX);
+            // Bytes read from a file are the store's already: the record names that content.
+            if let Some(hash) = self.content_of(data) {
+                return Some((hash, len));
+            }
             let kept = self
                 .blobs
                 .borrow()
                 .as_ref()
                 .and_then(|blobs| blobs.keep("bytes", "application/octet-stream", data).ok());
-            kept.map(|file| (file.hash, u64::try_from(data.len()).unwrap_or(u64::MAX)))
+            kept.map(|file| (file.hash, len))
         }))
     }
 

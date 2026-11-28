@@ -213,6 +213,9 @@ pub struct Core {
     /// The device's files (`Runtime::set_blobs`): the content store a file's bytes are kept in,
     /// and the chooser the person picks with. Until the host sets one, it holds no files.
     pub blobs: RefCell<Option<Box<dyn crate::blob::BlobHost>>>,
+    /// The bytes a file's content was read into (`File.bytes`), by where the store keeps them:
+    /// a record that keeps those same bytes names that content, rather than storing it again.
+    pub(crate) read_content: RefCell<Vec<(std::rc::Weak<Vec<u8>>, String)>>,
     /// The families text is set in on this device (`Runtime::set_fonts`): what a reading face's
     /// picker offers. Until the host sets one, it offers none.
     pub fonts: RefCell<Option<Box<dyn crate::fonts::FontHost>>>,
@@ -247,6 +250,9 @@ pub struct Core {
     /// ([`crate::Runtime::take_wanted_jobs`]), and those it has.
     pub jobs_wanted: RefCell<std::collections::BTreeSet<String>>,
     pub jobs_followed: RefCell<std::collections::BTreeSet<String>>,
+    /// Each followed job's record as the host last read it ([`crate::Runtime::set_job`]): what a
+    /// run waiting on a job another device's engine runs reads, where no engine here holds it.
+    pub jobs_read: RefCell<std::collections::BTreeMap<String, serde_json::Value>>,
     /// What names actors; the id itself until the host says.
     pub names: RefCell<Option<Box<dyn NameHost>>>,
     /// How a day or a time of day reads in a sentence; its stored text until the host says
@@ -600,6 +606,7 @@ impl Core {
             web: RefCell::new(None),
             page: RefCell::new(None),
             blobs: RefCell::new(None),
+            read_content: RefCell::new(Vec::new()),
             fonts: RefCell::new(None),
             files: RefCell::new(None),
             clipboard: RefCell::new(None),
@@ -612,6 +619,7 @@ impl Core {
             live_frames: std::sync::Arc::new(crate::host_work::LiveFrames::default()),
             jobs_wanted: RefCell::new(std::collections::BTreeSet::new()),
             jobs_followed: RefCell::new(std::collections::BTreeSet::new()),
+            jobs_read: RefCell::new(std::collections::BTreeMap::new()),
             names: RefCell::new(None),
             shown: RefCell::new(None),
             shown_by: RefCell::new(None),

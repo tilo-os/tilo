@@ -917,6 +917,11 @@ pub struct ActionMeta {
     /// person: what a change writing one is admitted by.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notice: bool,
+    /// Whether it waits on a job it started (`engine.wait`), itself or through what it calls:
+    /// its answer comes once the job ends, and whoever follows it reads what the job reports
+    /// until then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
     /// `search: Found`: the type this action's answers are of, where it is the app's search over
     /// a remote service: a query naming the app or its kind asks this action, and the records of
     /// this type it writes are what the search places.

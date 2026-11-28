@@ -1623,6 +1623,10 @@ impl Runtime {
     /// `devices/<device>/jobs/<job>` reads): what a view's `engine.job(path)` shows, which runs
     /// again when it moves.
     pub fn set_job(&self, path: &str, record: &serde_json::Value) {
+        self.core
+            .jobs_read
+            .borrow_mut()
+            .insert(path.to_owned(), record.clone());
         let key = crate::host_work::job_key(path);
         let value = Value::some(crate::host_work::job_value(record));
         let mut states = self.core.view_states.borrow_mut();
@@ -1636,17 +1640,19 @@ impl Runtime {
     /// here knows of has ended too: the wait says so when the run goes on.
     #[must_use]
     pub fn job_has_ended(&self, path: &str) -> bool {
-        let record = match self.core.engine_work.borrow().as_ref() {
-            Some(host) => host.job(path),
-            None => return true,
-        };
-        match record {
-            Ok(Some(record)) => record
+        self.job_record(path).is_some_and(|record| {
+            record
                 .get("state")
                 .and_then(serde_json::Value::as_str)
-                .is_none_or(|state| !matches!(state, "queued" | "running")),
-            Ok(None) | Err(_) => true,
-        }
+                .is_none_or(|state| !matches!(state, "queued" | "running"))
+        })
+    }
+
+    /// The record of the job `path` as this device's engine holds it now; `None` with no engine,
+    /// or for a job it holds no record of.
+    #[must_use]
+    pub fn job_record(&self, path: &str) -> Option<serde_json::Value> {
+        self.core.job_record(path)
     }
 
     /// Stop the job `path` this device's engine runs: what stopping the invocation a run waiting

@@ -12,7 +12,7 @@ op "inspect"
 op "open"
 op "close" leaves
 op "environments"
-op "run" changes device
+op "run"
 op "rerun_test"
 op "interrupt"
 op "send"
@@ -267,9 +267,11 @@ type FinishedItem {
     code: Text = ""
 }
 
-/// What a run's job says when it ended.
+/// What a run's job says when it ended: the run, with the end of what it printed, and where
+/// all it kept of that is when that was too long to carry.
 type RunDetail {
     run: Finished
+    printed: Text = ""
 }
 
 type RunAgain {
@@ -466,7 +468,7 @@ action close_shell(s: Session) {
 
 // ---------------------------------------------------------------- where a session runs
 /// Runs the session in another environment, and opens new windows there from now on.
-destructive action open_in(s: Session, target: Text) (
+destructive action open_in(s: Session, target: Text) uses shell (
     icon: .settings,
     label: "Open in…",
     keywords: ["environment", "target", "machine", "vm", "move"],
@@ -550,18 +552,23 @@ fn relay_fits(id: Text) -> Bool {
 }
 
 // ---------------------------------------------------------------- driving the shell
-/// Runs one command line in the session's shell, at its prompt, and answers once its shell
-/// marked it finished. With no window open the app opens the session's shell for it, so an
-/// agent's command runs and is recorded the same; one that can run no shell (a page) is answered
-/// by the device that keeps the session.
-action run(s: Session, command: Text) uses shell (
+/// Runs one command line in the session's shell, at its prompt, and answers what it did once its
+/// shell marked it finished: what it printed, where it ran and how it exited. With no window open
+/// the app opens the session's shell for it, so an agent's or a key's command runs and is
+/// recorded the same; one that can run no shell (a page) is answered by the device that keeps the
+/// session.
+action run(s: Session, command: Text) -> Finished uses shell (
     icon: .play,
     label: "Run command",
     keywords: ["execute", "command", "type", "shell"],
 ) {
     require command.trim() != "" and command.len() <= max_command_bytes() "a command line of 1 to 4096 bytes"
     require not command.contains("\n") and not command.contains("\r") "one command line"
-    require s.target != "host" or invoker.kind() != .agent "commands are not run in the device's own shell for anyone"
+    require s.target != "host" or invoker.kind() != .agent "an agent never runs commands in the device's own shell"
+    // A shell this device no longer runs (it started again since) is opened anew.
+    if s.shell != "" and s.device == here.device and not shell_lives(s.shell) {
+        s.shell = ""
+    }
     if s.shell == "" {
         // Run with no shell open and no environment named, a command line runs in the
         // workspace's own shell, as the device runs one: no environment is built for it.
@@ -573,33 +580,68 @@ action run(s: Session, command: Text) uses shell (
     run_in_shell(s, command)
 }
 
-/// Runs a command line in the session's open shell.
-action run_in_shell(s: Session, command: Text) {
+/// Whether this device still runs the shell `shell`, and it has not ended.
+fn shell_lives(shell: Text) -> Bool {
+    match engine.call("inspect", json.encode(ShellAsk(shell: shell))) {
+        .ok(text) => match json.decode<InspectAnswer>(text) {
+            .ok(seen) => not seen.ended,
+            .err(_) => false,
+        },
+        .err(_) => false,
+    }
+}
+
+/// Runs a command line in the session's open shell, and answers what it did once its shell
+/// marked it finished.
+action run_in_shell(s: Session, command: Text) -> Finished {
     require s.shell != "" or s.trouble == "" "the session's shell did not open: {s.trouble}"
     require s.shell != "" "the session's shell runs on the device that keeps it"
+    // A command in the session's shell is an effect on the workspace: the shell is the
+    // workspace's or an environment's, whose own sandbox decides what it reaches. Only the
+    // device's own shell is outside, and a session gets there only through `open_in`.
     match engine.start(
         "run",
         json.encode(
             ShellAsk(shell: s.shell, text: command.trim(), agent: invoker.kind() == .agent),
         ),
-        done: j -> ran(s, j),
     ) {
-        .ok(_) => {}
-        .err(why) => {
-            s.trouble = why
-        }
+        .ok(job) => ran(s, engine.wait(job)),
+        .err(why) => not_run(s, why),
     }
 }
 
-/// The run a command line became, recorded once its shell marked it finished.
-action ran(s: Session, j: host.Job) uses time {
-    if j.state == .failed {
-        s.trouble = j.error
-        return
-    }
+/// The run a command line became, recorded once its shell marked it finished: what the command
+/// answers. A run whose shell failed or was stopped answers why.
+action ran(s: Session, j: host.Job) -> Finished uses time {
+    require j.state == .done "{j.error}"
+    let run = finished_of(j)
+    record(s, run, "", printed: printed_of(j))
+    run
+}
+
+/// A command line the session's shell could not take, for the reason `why`.
+action not_run(s: Session, why: Text) -> Finished {
+    require why == "" "{why}"
+    Finished(command: "")
+}
+
+/// What the run's job says the command did.
+fn finished_of(j: host.Job) -> Finished {
     match json.decode<RunDetail>(j.detail) {
-        .ok(detail) => { record(s, detail.run, "") }
-        .err(_) => {}
+        .ok(detail) => detail.run,
+        .err(why) => Finished(command: "", output: "the shell's answer could not be read: {why}"),
+    }
+}
+
+/// All the run kept of what it printed, when that was too long to carry in its answer.
+fn printed_of(j: host.Job) -> Option<File> {
+    match json.decode<RunDetail>(j.detail) {
+        .ok(detail) => if detail.printed == "" {
+            .none
+        } else {
+            .some(File.at("output.txt", detail.printed))
+        },
+        .err(_) => .none,
     }
 }
 
@@ -609,7 +651,7 @@ action rerun(s: Session, prior: Command) (
     label: "Run again",
     keywords: ["repeat", "again", "retry"],
 ) {
-    run(s, prior.command)
+    let _ = run(s, prior.command)
 }
 
 /// Runs one test of an earlier run again, the way its tool runs one test.
@@ -621,7 +663,9 @@ action rerun_test(s: Session, prior: Command, test: Text) (
     require prior.items.any(i -> i.code == test) "the command reported no such test"
     match engine.call("rerun_test", json.encode(RunAgain(command: prior.command, test: test))) {
         .ok(text) => match json.decode<RunAgain>(text) {
-            .ok(again) => { run(s, again.command) }
+            .ok(again) => {
+                let _ = run(s, again.command)
+            }
             .err(why) => {
                 s.trouble = why
             }

@@ -6,9 +6,11 @@
 //!
 //! - `open-terminal` starts the session's shell on a terminal and hands its stream to the device
 //!   that asked, with the id a later open names to come back to it.
-//! - `run` runs one command line in the session's shell, records it on the session through the
-//!   record's own `record_command`, and answers what it printed.
-//! - `stop` stops the session's running commands, as Ctrl+C at its prompt does.
+//! - What is typed there is recorded on the session through the record's own `record_command`
+//!   as each command line ends.
+//!
+//! A command line an agent or a key runs is the Terminal app's own `run`, which waits on the
+//! session's shell and answers what the command did.
 //!
 //! A fresh window shows its tab's default session record, which no device wrote yet: the window's
 //! own app process opens or founds it at that id before it asks for its shell. The record actions
@@ -17,14 +19,11 @@
 //! The provider decides no grant itself: the device action service, or the embedder's own
 //! dispatch, admits each call by the workspace's ordinary grants before it arrives here.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use automerge::ReadDoc as _;
 use serde_json::{Map, Value, json};
-use tilo_action_calls::{InvocationLog, Reservation};
-use tilo_action_services::environment_commands::CommandOutput;
+use tilo_action_calls::InvocationLog;
 use tilo_action_services::environment_commands::Person;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, CatalogueRow,
@@ -35,9 +34,7 @@ use tilo_actions::{
     ActionAddress, ActionContract, ActionDescriptor, ActionOutput, ActionParam, ExecutionLocus,
     ExecutionMode, InputSpec, InvocationId, InvocationUpdate, OperationKind, ParamType, ResultSpec,
 };
-use tilo_agent_session::shell::{
-    Opened, Opening, Recorder, ShellRan, Watching, WorkspaceShell, person_of,
-};
+use tilo_agent_session::shell::{Opened, Opening, Recorder, ShellRan, WorkspaceShell, person_of};
 use tilo_lock::MutexRecover as _;
 
 use super::Workspaces;
@@ -51,12 +48,8 @@ pub const TERMINAL_APP: &str = ui::apps::TERMINAL;
 /// app, and the session by its path (`tl.so.tilo.terminal.Session/<record id>`).
 pub const PROVIDER: &str = ui::apps::TERMINAL;
 
-/// A session record's action that runs a command line.
-const RUN: &str = "run";
 /// A session record's action that opens its shell on a terminal for the caller's device.
 const OPEN: &str = "open-terminal";
-/// A session record's action that stops the command line it is running.
-const STOP: &str = "stop";
 /// The resource a session's own actions are on: the Terminal package's session record type.
 const SESSION_RESOURCE: &str = "tl.so.tilo.terminal.Session";
 /// The workspace's own Terminal session: the Terminal's root `session`, the one record its
@@ -76,22 +69,14 @@ const REMOVE_SECRET: &str = "remove_secret";
 const RECORD_COMMAND: &str = "record_command";
 /// The verbs of a session record's shell: what this device answers, and how it describes them to
 /// a caller reading the record.
-const SESSION_VERBS: [&str; 3] = [RUN, OPEN, STOP];
+const SESSION_VERBS: [&str; 1] = [OPEN];
 /// What an agent is refused when the session it asks runs in the device's own shell: a shell of
 /// its person's computer is theirs alone, as the app refuses it too.
 const HOST_SHELL_REFUSED: &str = "an agent never runs commands in the device's own shell";
-/// How long a stop waits for the command it stopped to end before it is answered: the shell
-/// notices within a tick of the flag, and one that does not is answered all the same.
-const CANCEL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// The window a terminal opens at when the caller names none.
 const DEFAULT_SIZE: (u16, u16) = (80, 24);
 /// The widest and tallest window a terminal opens at.
 const MAX_SIDE: u16 = 1000;
-/// The longest command line a session runs, as Terminal takes it.
-const MAX_COMMAND_BYTES: usize = 4096;
-/// What an answer carries of a command's output at most: its end, where a build's errors and a
-/// test summary are.
-const ANSWERED_OUTPUT: usize = 32 * 1024;
 /// How long founding a fresh tab's session record is followed before the open refuses, so a
 /// write that waits is answered with why rather than leaving the caller's window to time out.
 const FOUNDING_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -107,9 +92,6 @@ const CALLED_OUTPUT: usize = 256 * 1024;
 /// is kept for the Terminal app to read.
 pub type OutputShelf = Arc<dyn Fn() -> Option<Arc<dyn crate::content::ContentShelf>> + Send + Sync>;
 
-/// The runs going in each session this device serves, by workspace and shell session.
-type SessionStops = Arc<Mutex<HashMap<(String, String), Vec<Arc<AtomicBool>>>>>;
-
 /// The host-side Terminal: a workspace's shells, and the records of their sessions.
 #[derive(Clone)]
 pub struct TerminalService {
@@ -117,14 +99,6 @@ pub struct TerminalService {
     shells: Arc<dyn WorkspaceShell>,
     runtime: tokio::runtime::Handle,
     log: Arc<Mutex<InvocationLog<InvocationState>>>,
-    /// Moves on every change of a command this device runs, so a caller following one looks
-    /// again then.
-    moved: tokio::sync::watch::Sender<u64>,
-    /// The runs going in each session this device serves, by workspace and shell session:
-    /// what a `stop` ends.
-    stops: SessionStops,
-    /// What stops one invocation's run: what a cancel of it ends.
-    running: Arc<Mutex<HashMap<InvocationId, Arc<AtomicBool>>>>,
     /// Where a long output is kept before its record call names it.
     shelf: Option<OutputShelf>,
 }
@@ -143,9 +117,6 @@ impl TerminalService {
             shells,
             runtime,
             log: Arc::new(Mutex::new(InvocationLog::default())),
-            moved: tokio::sync::watch::Sender::new(0),
-            stops: Arc::new(Mutex::new(HashMap::new())),
-            running: Arc::new(Mutex::new(HashMap::new())),
             shelf: None,
         }
     }
@@ -316,200 +287,6 @@ impl TerminalService {
         })
     }
 
-    /// Run `command`, the command line `request` asks for, in the session's shell off this
-    /// thread; the caller follows the invocation to what it printed.
-    fn run(
-        self: &Arc<Self>,
-        caller: &Caller,
-        workspace: String,
-        record: String,
-        request: &InvokeRequest,
-    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        let command = match &request.argument {
-            InvokeArgument::Json(arguments) => arguments.get("command").and_then(Value::as_str),
-            _ => None,
-        }
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-        if command.is_empty() || command.len() > MAX_COMMAND_BYTES {
-            return Pending::ready(Err(ActionCallError::InvalidRequest {
-                reason: "a command line of 1 to 4096 bytes".into(),
-            }));
-        }
-        if command.chars().any(char::is_control) {
-            return Pending::ready(Err(ActionCallError::InvalidRequest {
-                reason: "one command line, without control characters".into(),
-            }));
-        }
-        // The shell the caller names, where it names one: an agent may not be handed the
-        // device's own shell, and is refused the same whether it names one here or asks a
-        // session whose record runs there.
-        let named = match &request.argument {
-            InvokeArgument::Json(arguments) => arguments.get("target").and_then(Value::as_str),
-            _ => None,
-        };
-        if caller.acting().is_agent() && named.is_some_and(names_the_host_shell) {
-            return Pending::ready(Err(ActionCallError::Refused {
-                reason: HOST_SHELL_REFUSED.into(),
-            }));
-        }
-        let invocation = request.invocation;
-        let caller = caller.clone();
-        let reserved = self.log.lock_recover().reserve(&caller, request);
-        match reserved {
-            Ok(Reservation::Reserved) => {}
-            // The same invocation, asked again: it is already running or ended here.
-            Ok(Reservation::Admitted) => {
-                let answered = self.log.lock_recover().get(&caller, &invocation).cloned();
-                return match answered {
-                    Some(state) => Pending::ready(Ok(state.receipt())),
-                    None => Pending::ready(Err(ActionCallError::UnknownInvocation)),
-                };
-            }
-            Err(refused) => return Pending::ready(Err(refused)),
-        }
-        let stop = Arc::new(AtomicBool::new(false));
-        self.running
-            .lock_recover()
-            .insert(invocation, Arc::clone(&stop));
-        {
-            let session = shell_session(&caller, &record);
-            self.stops
-                .lock_recover()
-                .entry((workspace.clone(), session))
-                .or_default()
-                .push(Arc::clone(&stop));
-        }
-        let started = InvocationState::new(invocation, InvocationUpdate::Accepted { invocation });
-        self.log
-            .lock_recover()
-            .complete(&invocation, started.clone());
-        let service = Arc::clone(self);
-        self.runtime.spawn(async move {
-            let update = service
-                .run_and_record(&caller, &workspace, &record, &command, &stop, invocation)
-                .await;
-            service.note(invocation, update);
-        });
-        Pending::ready(Ok(started.receipt()))
-    }
-
-    /// Run `command` in the session's shell and record it on its session record.
-    async fn run_and_record(
-        &self,
-        caller: &Caller,
-        workspace: &str,
-        record: &str,
-        command: &str,
-        stop: &Arc<AtomicBool>,
-        invocation: InvocationId,
-    ) -> InvocationUpdate {
-        if caller.acting().is_agent() && self.runs_on_host(workspace, record).await {
-            return InvocationUpdate::Failed {
-                invocation,
-                error: tilo_actions::ActionFailure {
-                    code: "terminal_host_shell".into(),
-                    message: HOST_SHELL_REFUSED.into(),
-                    details: None,
-                    retryable: false,
-                },
-            };
-        }
-        if let Err(refusal) = self.machine(workspace).await {
-            return InvocationUpdate::Failed {
-                invocation,
-                error: tilo_actions::ActionFailure {
-                    code: "unavailable".into(),
-                    message: refusal.said(),
-                    details: None,
-                    retryable: false,
-                },
-            };
-        }
-        let shells = Arc::clone(&self.shells);
-        let session = shell_session(caller, record);
-        let person = self.person(workspace, caller).await;
-        let agent = caller.agent_session().is_some();
-        let stopping = Arc::clone(stop);
-        let stop_requested = move || stopping.load(Ordering::SeqCst);
-        // What the command printed so far, as it grows: whoever follows the invocation reads
-        // it ([`tilo_action_services::environment_commands::CommandOutput`]), so a build that
-        // takes minutes is never silent.
-        let log = Arc::clone(&self.log);
-        let moved = self.moved.clone();
-        let sequence = std::sync::atomic::AtomicU64::new(0);
-        let printed = move |output: &CommandOutput| {
-            let update = InvocationUpdate::Item {
-                invocation,
-                sequence: sequence.fetch_add(1, Ordering::Relaxed),
-                value: serde_json::to_value(output).unwrap_or_default(),
-            };
-            log.lock_recover()
-                .complete(&invocation, InvocationState::new(invocation, update));
-            moved.send_modify(|moves| *moves = moves.wrapping_add(1));
-        };
-        let ran = {
-            let (workspace, command, by) =
-                (workspace.to_owned(), command.to_owned(), caller.clone());
-            self.runtime
-                .spawn_blocking(move || {
-                    shells.run(
-                        &workspace,
-                        &session,
-                        &command,
-                        &by,
-                        agent,
-                        person.as_ref(),
-                        Watching {
-                            seen: Some(&printed),
-                            stop: Some(&stop_requested),
-                        },
-                    )
-                })
-                .await
-        };
-        let ran = match ran {
-            Ok(Ok(ran)) => ran,
-            Ok(Err(reason)) => return failed(invocation, &reason),
-            Err(error) => return failed(invocation, &error.to_string()),
-        };
-        let id = self.record(workspace, record, caller, &ran);
-        if ran.cancelled {
-            return InvocationUpdate::Cancelled {
-                invocation,
-                message: Some("the command was cancelled".into()),
-            };
-        }
-        InvocationUpdate::Succeeded {
-            invocation,
-            output: ActionOutput {
-                value: Some(answer(&id, &ran)),
-                resources: Vec::new(),
-            },
-        }
-    }
-
-    /// Stop this device's commands running in the session `record` names, as Ctrl+C at its
-    /// prompt does.
-    fn stop(&self, caller: &Caller, workspace: &str, record: &str) -> ActionOutput {
-        let session = shell_session(caller, record);
-        let stops: Vec<Arc<AtomicBool>> = self
-            .stops
-            .lock_recover()
-            .get(&(workspace.to_owned(), session))
-            .cloned()
-            .unwrap_or_default();
-        let stopped = stops
-            .iter()
-            .filter(|stop| !stop.swap(true, Ordering::SeqCst))
-            .count();
-        ActionOutput {
-            value: Some(json!({ "stopped": stopped })),
-            resources: Vec::new(),
-        }
-    }
-
     /// Whether this computer is `workspace`'s machine ([`Workspaces::runs_programs_here`]).
     async fn machine(&self, workspace: &str) -> Result<(), ActionCallError> {
         self.copies
@@ -608,44 +385,6 @@ impl TerminalService {
             .collect();
         person_of(caller, &names, &format!("{}.tilo", summary.name))
     }
-
-    /// Note `update`, the end of an invocation this device ran, and wake whoever follows it.
-    fn note(&self, invocation: InvocationId, update: InvocationUpdate) {
-        self.log
-            .lock_recover()
-            .complete(&invocation, InvocationState::new(invocation, update));
-        self.moved
-            .send_modify(|moves| *moves = moves.wrapping_add(1));
-        let mut stops = self.stops.lock_recover();
-        stops.retain(|_, stops| {
-            stops.retain(|stop| !stop.load(Ordering::SeqCst));
-            !stops.is_empty()
-        });
-    }
-}
-
-/// Why a command did not run, as the invocation's failure.
-fn failed(invocation: InvocationId, reason: &str) -> InvocationUpdate {
-    InvocationUpdate::Failed {
-        invocation,
-        error: tilo_actions::ActionFailure {
-            code: "terminal_run".into(),
-            message: format!("the session's shell did not run it: {reason}"),
-            details: None,
-            retryable: true,
-        },
-    }
-}
-
-/// The shell a caller's commands run in: an agent's has a shell of its own, wherever its
-/// commands are recorded, so two agents in one workspace never share a directory or variables.
-/// A person's share the session's shell. A terminal opened on the session is the session's own
-/// shell, whichever caller opens it.
-fn shell_session(caller: &Caller, record: &str) -> String {
-    caller.agent_session().map_or_else(
-        || record.to_owned(),
-        |session| format!("run:{}", session.id),
-    )
 }
 
 /// Whether `target`, a session's recorded target, names the device's own shell: the engine
@@ -676,24 +415,6 @@ fn names_the_host_shell(target: &str) -> bool {
 /// The action `action` of the session `record` names, at the session's path.
 fn session_descriptor(record: &str, action: &str) -> Option<ActionDescriptor> {
     let (label, description, params, execution) = match action {
-        RUN => (
-            "Run command",
-            "Run a command line in the workspace's shell on this device",
-            vec![
-                ActionParam::required(
-                    "command",
-                    ParamType::Text,
-                    "The command line, as typed at the prompt",
-                ),
-                ActionParam::optional(
-                    "target",
-                    ParamType::Text,
-                    "Where the shell runs: host is this computer's own shell, which an agent is \
-                     never given",
-                ),
-            ],
-            ExecutionMode::Background { cancellable: true },
-        ),
         OPEN => (
             "Open on a terminal",
             "Open the workspace's shell on a terminal for this device",
@@ -706,12 +427,6 @@ fn session_descriptor(record: &str, action: &str) -> Option<ActionDescriptor> {
                     "The session to come back to, by the id an open answered",
                 ),
             ],
-            ExecutionMode::Immediate,
-        ),
-        STOP => (
-            "Stop command",
-            "Stop the commands running in the workspace's shell, as Ctrl+C at its prompt does",
-            Vec::new(),
             ExecutionMode::Immediate,
         ),
         _ => return None,
@@ -781,28 +496,6 @@ fn opening_of(arguments: &Map<String, Value>, device: [u8; 32]) -> Result<Openin
             "a session's id, 32 hex characters",
         )?,
     })
-}
-
-/// What `run` answers: Terminal's answer (the command's id and exit status), with the command
-/// line, where it ran and the end of what it printed.
-fn answer(id: &str, ran: &ShellRan) -> Value {
-    let (output, cut) = tail(&ran.output, ANSWERED_OUTPUT);
-    let mut answer = Map::new();
-    answer.insert("id".into(), json!(id));
-    answer.insert("exit".into(), json!(ran.exit));
-    answer.insert("command".into(), json!(ran.command));
-    answer.insert("cwd".into(), json!(ran.cwd));
-    answer.insert("output".into(), json!(output));
-    if cut || ran.truncated {
-        answer.insert("output_cut".into(), json!(true));
-    }
-    if let Some(refusal) = &ran.refusal {
-        answer.insert(
-            "refusal".into(),
-            serde_json::to_value(refusal).unwrap_or_default(),
-        );
-    }
-    Value::Object(answer)
 }
 
 /// The last `max` bytes of `output` as text, and whether any were left out.
@@ -924,13 +617,6 @@ impl ActionProvider for TerminalService {
                 });
                 answer
             }
-            RUN => service.run(caller, workspace, record, &request),
-            STOP => {
-                let output = self.stop(caller, &workspace, &record);
-                Pending::ready(Ok(
-                    self.note_and_receipt(invocation, update(output, invocation))
-                ))
-            }
             // What the workspace's machine reads: the items its programs get, changed by the
             // app's own actions on the record, which its process opens or founds.
             ADD_SECRET | REMOVE_SECRET
@@ -981,62 +667,14 @@ impl ActionProvider for TerminalService {
         self.log.lock_recover().get(caller, id).cloned()
     }
 
-    fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {
-        self.log.lock_recover().get(caller, id)?;
-        let mut moved = self.moved.subscribe();
-        let (changed, change) = pending();
-        self.runtime.spawn(async move {
-            // Bounded, as the action service's contract asks: a change missed costs a look.
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), moved.changed()).await;
-            changed.complete(());
-        });
-        Some(change)
-    }
-
     fn cancel(&self, caller: &Caller, id: &InvocationId) -> Pending<Result<(), ActionCallError>> {
-        let Some(stop) = self.running.lock_recover().get(id).cloned() else {
-            return Pending::ready(Err(ActionCallError::UnknownInvocation));
-        };
-        stop.store(true, Ordering::SeqCst);
-        // Answer once the run has ended: a caller that stops a command is answered when it
-        // stopped and what it printed is recorded, as the app's own stop answers, never before.
-        let (complete, answer) = pending();
-        let service = self.clone();
-        let caller = caller.clone();
-        let id = *id;
-        let mut moved = self.moved.subscribe();
-        self.runtime.spawn(async move {
-            let until = tilo_clock::now()
-                .checked_add(CANCEL_WAIT)
-                .unwrap_or_else(tilo_clock::now);
-            loop {
-                let ended = service
-                    .log
-                    .lock_recover()
-                    .get(&caller, &id)
-                    .is_some_and(|state| state.update.is_terminal());
-                if ended || tilo_clock::now() >= until {
-                    complete.complete(Ok(()));
-                    return;
-                }
-                let left = until.saturating_duration_since(tilo_clock::now());
-                let _ = tokio::time::timeout(left, moved.changed()).await;
-            }
-        });
-        answer
-    }
-}
-
-impl TerminalService {
-    /// Record `update` and answer its receipt.
-    fn note_and_receipt(
-        &self,
-        invocation: InvocationId,
-        update: InvocationUpdate,
-    ) -> InvocationReceipt {
-        let state = InvocationState::new(invocation, update);
-        self.log.lock_recover().complete(&invocation, state.clone());
-        state.receipt()
+        // An open answers at once: nothing of it is left to stop.
+        Pending::ready(Err(match self.log.lock_recover().get(caller, id) {
+            Some(_) => ActionCallError::NotCancellable {
+                reason: "a terminal's open has nothing left to stop".into(),
+            },
+            None => ActionCallError::UnknownInvocation,
+        }))
     }
 }
 

@@ -155,11 +155,15 @@ impl ShellSource for WithOwn {
             .map_err(|error| ActionCallError::Refused {
                 reason: format!("The workspace's shell couldn't start: {error}"),
             })?;
+        let running = Arc::new(running);
         let terminal = std::fs::File::from(master);
         let output = terminal.try_clone().map_err(|error| unavailable(&error))?;
         let window = terminal.try_clone().map_err(|error| unavailable(&error))?;
         Ok(OpenedShell {
-            input: Box::new(terminal),
+            input: Box::new(Typed {
+                terminal,
+                shell: Arc::clone(&running),
+            }),
             // Its terminal closing, as the shell exits, ends it.
             output: Box::new(output),
             resize: Box::new(move |cols, rows| resize(&window, cols, rows)),
@@ -169,6 +173,29 @@ impl ShellSource for WithOwn {
             relay_session: None,
             commands: open.commands.is_some(),
         })
+    }
+}
+
+/// What is typed at a workspace shell's terminal: Ctrl+C there stops what the shell runs
+/// itself, as on any other terminal of the session, since the key reaches no process as a
+/// signal.
+struct Typed {
+    terminal: std::fs::File,
+    shell: Arc<crate::workspace_shell::Interactive>,
+}
+
+impl std::io::Write for Typed {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if crate::environment_terminals::interrupt_key(&self.terminal)
+            .is_some_and(|key| bytes.contains(&key))
+        {
+            self.shell.interrupt();
+        }
+        self.terminal.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.terminal.flush()
     }
 }
 

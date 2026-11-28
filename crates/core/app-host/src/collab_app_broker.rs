@@ -571,6 +571,8 @@ pub struct AppBrokerState {
     /// The invocations that hold a live engine job on this device, by invocation id: never
     /// expired as idle while they do, and cancelling one cancels its jobs.
     job_invocations: Mutex<std::collections::HashSet<String>>,
+    /// Of those, the invocations whose run waits on its job: a cancel of one goes to its app.
+    waited_invocations: Mutex<std::collections::HashSet<String>>,
     /// What cancels a held invocation's jobs, once the daemon runs them.
     job_canceller: Mutex<Option<JobCanceller>>,
     #[cfg(any(test, feature = "test-support"))]

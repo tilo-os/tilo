@@ -939,6 +939,21 @@ impl AppBrokerState {
             },
         )
     }
+    /// Ask invocation `id`'s application to stop, for the caller that started it: one the
+    /// caller's own record of its invocations names, so it asks as the owner the invocation
+    /// was admitted under (an agent's session, not only the actor it acts as).
+    pub(crate) fn request_cancellation_by_starter(
+        &self,
+        id: u64,
+    ) -> Result<tilo_invocation_journal::Durable, String> {
+        let owner = self
+            .pending_invocations
+            .lock()
+            .ok()
+            .and_then(|pending| pending.get(&id).map(|job| job.owner.clone()))
+            .ok_or_else(|| NOT_RUNNING.to_string())?;
+        self.request_cancellation_for_owner(id, &owner)
+    }
     /// Ask invocation `id`'s application to stop, for `owner`. The asker is
     /// answered once the returned write resolves.
     pub(super) fn request_cancellation_for_owner<'a>(

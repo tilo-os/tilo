@@ -91,7 +91,7 @@ impl JobEffects for Effects {
         self.0.lock().unwrap().ended.push(record.clone());
     }
 
-    fn hold(&self, invocation: &str) {
+    fn hold(&self, invocation: &str, _waited: bool) {
         self.0.lock().unwrap().held.push(invocation.to_owned());
     }
 

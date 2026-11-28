@@ -243,7 +243,9 @@ impl DeviceJobs {
             }
         } else {
             if let Some(invocation) = &invocation {
-                effects.hold(invocation);
+                let waited =
+                    value.get(runtime_portal::process_link::JOB_WAITED) == Some(&Value::Bool(true));
+                effects.hold(invocation, waited);
             }
             // A job's first word is its start; every move after it is progress.
             if moved && !first {

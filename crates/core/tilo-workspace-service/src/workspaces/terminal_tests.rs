@@ -18,7 +18,7 @@ use tilo_actions::remote::{
     RemoteActionTarget,
 };
 use tilo_actions::{ActionAddress, ActionOutput, InvocationId};
-use tilo_agent_session::shell::{Opened, Opening, Recorder, ShellRan, Watching, WorkspaceShell};
+use tilo_agent_session::shell::{Opened, Opening, Recorder, WorkspaceShell};
 
 use super::Workspaces;
 use super::providers::Reach;
@@ -30,23 +30,10 @@ const DOCUMENT: &str = "derived:terminal.machine-secrets@tab:0000000000000000";
 /// The vault item the person picks for their machine.
 const ITEM: &str = "vault.item:0123456789abcdef0123456789abcdef";
 
-/// A shell no machine secrets action reaches: only a session's own verbs run here.
+/// A shell no machine secrets action reaches: only a session's own open runs here.
 struct NoShell;
 
 impl WorkspaceShell for NoShell {
-    fn run(
-        &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &Caller,
-        _: bool,
-        _: Option<&tilo_action_services::environment_commands::Person>,
-        _: Watching<'_>,
-    ) -> Result<ShellRan, String> {
-        Err("this host runs no programs in a test".into())
-    }
-
     fn open(&self, _: &Opening, _: &Caller, _: Recorder) -> Result<Opened, String> {
         Err("this host opens no terminals in a test".into())
     }
@@ -413,19 +400,6 @@ struct ReadingShell {
 }
 
 impl WorkspaceShell for ReadingShell {
-    fn run(
-        &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &Caller,
-        _: bool,
-        _: Option<&tilo_action_services::environment_commands::Person>,
-        _: Watching<'_>,
-    ) -> Result<ShellRan, String> {
-        Err("this host runs no programs in a test".into())
-    }
-
     fn open(&self, opening: &Opening, _: &Caller, _: Recorder) -> Result<Opened, String> {
         let (read, reading) = std::sync::mpsc::sync_channel(1);
         let (copies, workspace) = (self.copies.clone(), opening.workspace.clone());

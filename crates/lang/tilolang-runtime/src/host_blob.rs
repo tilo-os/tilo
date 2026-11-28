@@ -103,10 +103,11 @@ impl Core {
             }
             Imp::FileData => {
                 let file = self.file_arg(a.h(0)?)?;
-                self.result(
-                    self.file_bytes(&file)
-                        .map(|bytes| Value::Bytes(Rc::new(bytes))),
-                )
+                self.result(self.file_bytes(&file).map(|bytes| {
+                    let bytes = Rc::new(bytes);
+                    self.read_from(&bytes, &file.hash);
+                    Value::Bytes(bytes)
+                }))
             }
             Imp::SheetFile => {
                 let file = self.file_arg(a.h(0)?)?;
@@ -188,6 +189,23 @@ impl Core {
             Value::File(file) => Ok(file),
             other => trap(format!("expected a file, got {}", other.kind_name())),
         }
+    }
+
+    /// Remember that `bytes` are the content the store keeps at `hash`, for as long as they are
+    /// held: what [`Self::content_of`] answers when they are kept again.
+    fn read_from(&self, bytes: &Rc<Vec<u8>>, hash: &str) {
+        let mut read = self.read_content.borrow_mut();
+        read.retain(|(held, _)| held.strong_count() > 0);
+        read.push((Rc::downgrade(bytes), hash.to_owned()));
+    }
+
+    /// Where the store already keeps `bytes`, when they were read from it unchanged.
+    pub(crate) fn content_of(&self, bytes: &Rc<Vec<u8>>) -> Option<String> {
+        self.read_content
+            .borrow()
+            .iter()
+            .find(|(held, _)| std::ptr::eq(held.as_ptr(), Rc::as_ptr(bytes)))
+            .map(|(_, hash)| hash.clone())
     }
 
     /// The content `file` names, when this device holds it.

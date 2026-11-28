@@ -135,6 +135,45 @@ pub struct Effects {
     /// Whether each action's body invokes another action, itself included: what a run journals for,
     /// because a call can wait for a person and the run then runs again from its start.
     pub invokes: Vec<bool>,
+    /// Whether each action waits on a job, itself or through what it calls or an own action it
+    /// invokes ([`crate::meta::ActionMeta::waits`]).
+    pub waits: Vec<bool>,
+}
+
+/// Whether each function waits on a job: its body calls `engine.wait`, or a function it calls or
+/// an own action it invokes does.
+fn waits(m: &Module) -> Vec<bool> {
+    let mut out: Vec<bool> = m.funcs.iter().map(|f| f.facts.waits).collect();
+    loop {
+        let mut changed = false;
+        for (i, f) in m.funcs.iter().enumerate() {
+            if out.get(i) == Some(&true) {
+                continue;
+            }
+            let through = f
+                .facts
+                .calls
+                .iter()
+                .copied()
+                .chain(
+                    f.facts
+                        .invokes
+                        .iter()
+                        .filter(|a| a.own)
+                        .filter_map(|a| a.func),
+                )
+                .any(|g| out.get(g).copied().unwrap_or(false));
+            if through {
+                if let Some(slot) = out.get_mut(i) {
+                    *slot = true;
+                }
+                changed = true;
+            }
+        }
+        if !changed {
+            return out;
+        }
+    }
 }
 
 type ReachMap = BTreeMap<(String, String), Reach>;
@@ -253,6 +292,7 @@ pub fn analyze(m: &Module, app: &str) -> Effects {
             .map(|m| m.into_values().collect())
             .collect(),
         invokes,
+        waits: waits(m),
     }
 }
 

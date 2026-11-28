@@ -199,14 +199,15 @@ pub fn read_record(path: &str, record: &serde_json::Value) {
     read_records().insert(path.to_owned(), record.clone());
 }
 
-/// The job `path` as an action reads it: its record as last read from the device's records, or,
-/// for a job this process runs with no device, as it stands here.
+/// The job `path` as an action reads it: one this process runs as it stands here, where every
+/// move is heard first; any other as last read from the device's records.
 #[must_use]
 pub fn job(path: &str) -> Option<serde_json::Value> {
-    if recorded() {
-        return read_records().get(path).cloned();
-    }
-    engine::job(path)
+    engine::job(path).or_else(|| {
+        recorded()
+            .then(|| read_records().get(path).cloned())
+            .flatten()
+    })
 }
 
 /// Who a job is started for: the app whose engine runs it and the call that asked.
@@ -326,9 +327,8 @@ fn start_placed(
                     here().remove(&ran.job);
                 }
                 report(&link, &ran, state, detail);
-                if ended {
-                    wake();
-                }
+                // A run waiting on the job reads each move, its progress as well as its end.
+                wake();
             },
             |moved| start(&named, moved),
         );

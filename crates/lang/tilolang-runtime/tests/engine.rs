@@ -104,6 +104,12 @@ action paint_and_wait(p: Page) -> Text {
     }
 }
 
+/// Paint through the action that waits: the run waits inside it, and answers what it answered.
+action paint_through(p: Page) -> Text {
+    let said = paint_and_wait(p)
+    "through: {said}"
+}
+
 /// Keep the job's path.
 action noted(p: Page, job: Text) {
     p.job = job
@@ -492,6 +498,21 @@ action refused(p: Page) {
                 bench.device.0.borrow().len(),
                 1,
                 "the run goes on from its journal: the job started once"
+            );
+        }
+
+        phase an_action_whose_own_call_waits_answers_once_the_job_ended;
+        {
+            let bench = Bench::new(true);
+            let InvokeOutcome::WaitsJob { run, .. } = bench.call("paint_through") else {
+                panic!("the run waits while the job runs");
+            };
+            *bench.device.4.borrow_mut() =
+                Some(record("done", &serde_json::json!({"url": "tilo-blob://painted"})));
+            assert_eq!(
+                bench.rt.job_ended(&run).expect("the run goes on"),
+                tilolang_runtime::RunOutcome::Done(Value::text("through: painted")),
+                "the outer action answers what the action it called answered"
             );
         }
 

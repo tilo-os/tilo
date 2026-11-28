@@ -1106,6 +1106,38 @@ fn a_description_declares_each_action_once_for_its_resource() {
     assert!(refused.contains("`Shell/open` twice"), "{refused}");
 }
 
+/// A page painted by a job: one action waits on its job, one waits through the first, and one
+/// waits on nothing.
+const WAITING: &str = r#"app so.tilo.lang.waiting "Waiting" (icon: .hash, category: .utility)
+
+type Page {
+    painted: Text = ""
+}
+
+root Page
+
+default view painting for Page
+
+view painting(p: Page) {
+    ui.Text(p.painted)
+}
+
+action paint(p: Page) -> Text {
+    match engine.start("page.paint", "first") {
+        .ok(job) => engine.wait(job).detail,
+        .err(why) => why,
+    }
+}
+
+action paint_again(p: Page) {
+    p.painted = paint(p)
+}
+
+action clear(p: Page) {
+    p.painted = ""
+}
+"#;
+
 /// A project whose one action runs a check its host approved.
 const CHECKED: &str = r#"app so.tilo.lang.checked "Checked" (icon: .hash, category: .utility)
 
@@ -1194,5 +1226,42 @@ tilo_test_env::scenario! {
                 resources: Vec::new(),
             })
             .expect("the receipt is what the action declares");
+    }
+
+    phase an_action_that_waits_on_a_job_streams_what_it_reports;
+    {
+        let (_, packages) = Replica::new("ada", Workspace::new(), &[(WAITING, "")]);
+        let meta = packages[0].meta.clone();
+        let planner: Arc<dyn Planner> = Arc::new(Recording);
+        let resource = publish_resource(
+            &ActionTypes::new(&meta, &planner, &SourceWords),
+            "Page",
+            "p1",
+            "Page",
+        );
+        let execution = |name: &str| {
+            resource
+                .actions
+                .iter()
+                .find(|spec| spec.id == name)
+                .unwrap_or_else(|| panic!("the app publishes {name}"))
+                .contract
+                .execution
+                .clone()
+        };
+        for name in ["paint", "paint_again"] {
+            assert!(
+                matches!(
+                    execution(name),
+                    tilo_actions::ExecutionMode::Streaming { cancellable: true, .. }
+                ),
+                "{name} answers once its job ends, reports the job as it goes, and stops with it"
+            );
+        }
+        assert_eq!(
+            execution("clear"),
+            tilo_actions::ExecutionMode::Immediate,
+            "an action that waits on nothing answers at once"
+        );
     }
 }

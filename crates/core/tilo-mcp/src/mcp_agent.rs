@@ -19,8 +19,8 @@
 //! whether the first one worked.
 use super::{
     ActionProvider, Addressed, CatalogueQuery, DEFAULT_WAIT_MS, Deserialize, Failure, MAX_CALLS,
-    McpServer, OneCall, RemoteActionTarget, Shell, Value, batch_invocation, invocation_id, json,
-    page, parse,
+    McpServer, OneCall, RemoteActionTarget, Value, batch_invocation, invocation_id, json, page,
+    parse,
 };
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -85,10 +85,6 @@ const LS_PAGE_MAX: usize = 1_000;
 const LABEL_CHARS: usize = 60;
 /// Longest first sentence of an action's description in an action's page.
 const DESCRIPTION_CHARS: usize = 200;
-
-/// The verbs of the workspace's own shell: what the device that keeps the workspace's machine
-/// runs on a session record, at `record:so.tilo.terminal:<record>`.
-const SHELL_VERBS: [&str; 3] = ["run", "stop", OPEN_TERMINAL];
 
 /// The verb that opens the workspace's shell on a terminal for the device that asks.
 const OPEN_TERMINAL: &str = "open-terminal";
@@ -1591,36 +1587,30 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         }
     }
 
-    /// Whether `action` at `parsed` is one of the workspace's own shell's verbs, which the device
-    /// that serves the workspace answers at its Terminal record rather than the app: every verb
-    /// for the person's own agent there ([`McpServer::with_device_shell`]), and for any agent a
-    /// terminal's open, which the Terminal package declares nothing of and the device judges as
-    /// reaching outside, so the person is asked first.
-    pub(super) fn on_workspace_shell(&self, parsed: &Address, action: &str) -> bool {
-        (self.shell == Shell::Device || action == OPEN_TERMINAL)
-            && below_app(parsed).is_empty()
-            && SHELL_VERBS.contains(&action)
-            && names_terminal(&app_of(parsed))
+    /// Whether `action` at `parsed` opens the workspace's shell on a terminal, which the device
+    /// that serves the workspace answers at its Terminal record rather than the app: the Terminal
+    /// package declares nothing of it, and the device judges it as reaching outside, so the
+    /// person is asked first.
+    pub(super) fn on_workspace_shell(parsed: &Address, action: &str) -> bool {
+        action == OPEN_TERMINAL && below_app(parsed).is_empty() && names_terminal(&app_of(parsed))
     }
 
     /// The app `parsed` names and the provider its `action` runs in, and
     /// whether the path pinned it; `None` for starting the app itself
     /// ([`Self::launch`]). One of an installed app's own actions
     /// (`terminal#run`) starts the app first and runs in what it opened, so
-    /// the caller asks once — except the workspace's own shell, which the
-    /// device that serves the workspace answers at its Terminal record for the
-    /// person's own agent there ([`McpServer::with_device_shell`]).
+    /// the caller asks once — except opening the workspace's shell on a
+    /// terminal, which the device that serves the workspace answers at its
+    /// Terminal record ([`Self::on_workspace_shell`]).
     async fn acting_in(
         &self,
         parsed: &Address,
         action: &str,
         wait_ms: Option<u64>,
     ) -> Result<Option<(String, String, bool)>, String> {
-        // The person's own agent on the computer that serves their workspace runs a command in
-        // the workspace's own shell, which that device serves as its Terminal record: not in a
-        // windowless copy of the app, whose `run` may reach the device's host shell and so asks
-        // its person first. The app need not be installed here: the shell is the device's.
-        if self.on_workspace_shell(parsed, action) {
+        // A terminal on the workspace's shell is the device's to open: the app need not be
+        // installed here.
+        if Self::on_workspace_shell(parsed, action) {
             return Ok(Some((
                 tilo_app_id::apps::TERMINAL.to_owned(),
                 tilo_app_id::apps::TERMINAL.to_owned(),

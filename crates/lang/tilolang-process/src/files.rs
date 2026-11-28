@@ -157,23 +157,19 @@ fn read_opened(
 }
 
 /// Keep `bytes` in the content store as a file called `name`: what a program that holds bytes
-/// makes of them, such as the files an archive a person chose holds.
+/// makes of them, such as the files an archive a person chose holds, or a record's large value.
+/// How large each may be is the runtime's to decide where it makes it (a file an action makes, an
+/// archive it writes); the store keeps what it is handed.
 ///
 /// # Errors
 ///
-/// Why the bytes were not kept: too large a file, or the store's failure.
+/// The store's failure.
 pub fn keep(
     store: &ContentStore,
     name: &str,
     media: &str,
     bytes: &[u8],
 ) -> Result<FileValue, String> {
-    if bytes.len() > MAX_CHOSEN {
-        return Err(format!(
-            "`{name}` is {} bytes: more than the {MAX_CHOSEN} a file may be",
-            bytes.len()
-        ));
-    }
     let hash = store
         .put(bytes)
         .map_err(|error| format!("`{name}` could not be kept: {error}"))?;
@@ -1808,7 +1804,10 @@ mod tests {
         let store = ContentStore::memory();
         let kept = keep(&store, "note.md", "text/markdown", b"hello").expect("kept");
         assert_eq!(store.read(&kept.hash).as_deref(), Some(&b"hello"[..]));
-        let oversized = vec![0_u8; MAX_CHOSEN + 1];
-        assert!(keep(&store, "big.zip", "application/zip", &oversized).is_err());
+        // A record's value or an archive an action writes is larger than a file a person hands
+        // an app, and is kept whole.
+        let large = vec![7_u8; MAX_CHOSEN * 4];
+        let kept = keep(&store, "output", "application/octet-stream", &large).expect("kept");
+        assert_eq!(store.read(&kept.hash).map(|b| b.len()), Some(large.len()));
     }
 }

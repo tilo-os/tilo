@@ -372,18 +372,19 @@ impl Core {
                 return Ok(answer);
             }
         }
-        let record = match self.engine_work.borrow().as_ref() {
-            Some(host) => host.job(path).map_err(HostFail::Trap)?,
-            None => return trap(no_engine()),
-        };
-        let Some(record) = record else {
-            return trap(format!("this device runs no job `{path}` to wait on"));
-        };
-        let ended = record
-            .get("state")
-            .and_then(serde_json::Value::as_str)
-            .is_none_or(|state| !matches!(state, "queued" | "running"));
-        if !ended {
+        if self.engine_work.borrow().is_none() {
+            return trap(no_engine());
+        }
+        // A job the device records is read where the host follows it; until its first record
+        // arrives, the run waits as it does for one still running.
+        let record = self.job_record(path);
+        let ended = record.as_ref().is_some_and(|record| {
+            record
+                .get("state")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(|state| !matches!(state, "queued" | "running"))
+        });
+        let Some(record) = record.filter(|_| ended) else {
             let mut frames = self.frames.borrow_mut();
             if let Some(run) = frames.run_mut() {
                 run.journal.pending = Some(crate::run::Pending::Job {
@@ -391,7 +392,7 @@ impl Core {
                 });
             }
             return Err(HostFail::Suspend);
-        }
+        };
         let ended = job_value(&record);
         self.journal_push(JournalEntry::Engine {
             kind: "wait".to_owned(),
@@ -400,6 +401,17 @@ impl Core {
             answer: ended.clone(),
         })?;
         Ok(ended)
+    }
+
+    /// The job `path`'s record as it stands now: as this device's engine holds it, or as the
+    /// host last read it where the device records it.
+    pub(crate) fn job_record(&self, path: &str) -> Option<serde_json::Value> {
+        let held = self
+            .engine_work
+            .borrow()
+            .as_ref()
+            .and_then(|host| host.job(path).ok().flatten());
+        held.or_else(|| self.jobs_read.borrow().get(path).cloned())
     }
 
     fn engine_stop(&self, job: &str) -> bool {

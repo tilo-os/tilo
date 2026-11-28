@@ -3575,7 +3575,10 @@ impl Checker<'_> {
             // The run stops until the job ends and goes on with its last record: the action that
             // waits answers what its job did, as one that calls another app answers once that
             // app has.
-            "wait" => Ex::host(Imp::EngineWait, vec![work], super::platform::host_ty("Job")),
+            "wait" => {
+                self.st.facts.waits = true;
+                Ex::host(Imp::EngineWait, vec![work], super::platform::host_ty("Job"))
+            }
             "job" => Ex::host(
                 Imp::EngineJob,
                 vec![work],

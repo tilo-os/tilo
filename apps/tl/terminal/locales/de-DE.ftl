@@ -396,6 +396,8 @@ d-lubynk22 = Laufdetail
 
 d-634jnzsu = Lauf
 
+d-xbuwlqgd = Ausgabe
+
 d-lubynk22-filter-run = Lauf
 
 d-hlztbqvn = Erneut ausführen
@@ -585,7 +587,7 @@ d-amqrsyv5 = Befehl ausführen
     .keywords = ausführen, befehl, tippen, shell
     .w-a-command-line-of-1-to = eine Befehlszeile von 1 bis 4096 Bytes
     .w-one-command-line = eine einzige Befehlszeile
-    .w-commands-are-not-run-in-the = in der eigenen Shell des Geräts werden für niemanden Befehle ausgeführt
+    .w-an-agent-never-runs-commands-in = ein Agent führt nie Befehle in der eigenen Shell des Geräts aus
 
 d-amqrsyv5-command = Befehl
 
@@ -597,9 +599,18 @@ d-wenubu3w = In der Shell ausführen
 d-wenubu3w-command = Befehl
 
 d-r5gk4tnw = Gelaufen
-    .doc = Der Lauf, der aus einer Befehlszeile wurde, aufgezeichnet, sobald ihre Shell ihn als beendet markiert hat.
+    .doc = Der Lauf, der aus einer Befehlszeile wurde, aufgezeichnet, sobald ihre Shell ihn als beendet markiert hat: was der Befehl antwortet. Ein Lauf, dessen Shell fehlschlug oder angehalten wurde, nennt den Grund.
 
 d-r5gk4tnw-j = Auftrag
+
+d-ykfdh3ir = Gelaufen~present
+
+d-kpziheki = Nicht ausgeführt
+    .doc = Eine Befehlszeile, die die Shell der Sitzung nicht annehmen konnte, aus dem Grund `why`.
+
+d-kpziheki-why = Grund
+
+d-eowwjvbq = Nicht ausgeführt~present
 
 d-qcpeddxu = Erneut ausführen
     .doc = Führt den Befehl eines früheren Laufs erneut aus.

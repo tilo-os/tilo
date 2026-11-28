@@ -881,7 +881,7 @@ fn serve_runs(runs: &RanQueue, mut to: impl Write) -> io::Result<Ended> {
 /// The key that interrupts on `master`'s terminal while it turns keys into signals (a
 /// command the shell runs itself, not the line editor or a program on a terminal in the VM,
 /// which take keys as they come).
-fn interrupt_key(master: &std::fs::File) -> Option<u8> {
+pub(crate) fn interrupt_key(master: &std::fs::File) -> Option<u8> {
     // SAFETY: tcgetattr writes only into the termios struct owned here.
     unsafe {
         let mut modes: libc::termios = std::mem::zeroed();

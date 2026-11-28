@@ -1,8 +1,7 @@
-//! This device's workspaces' Terminal shells, run by ush here: a session's command line, its
-//! shell opened on a terminal for the device that asked, and what it printed recorded on the
-//! session.
+//! This device's workspaces' Terminal shells, run by ush here: a session's shell opened on a
+//! terminal for the device that asked, and what it ran recorded on the session.
 //!
-//! The workspace service answers a session record's `run` and `open-terminal` with these
+//! The workspace service answers a session record's `open-terminal` with these
 //! ([`tilo_workspace_service::workspaces::terminal`]): the shells are ush's, and the workspace
 //! service knows the records. A shell its programs run on this device here; one the device
 //! takes work for runs them in the workspace's VM, through the hosted-VM service.
@@ -10,12 +9,12 @@
 use std::sync::Arc;
 use tilo_person_services::PersonServices;
 
-use tilo_action_services::environment_commands::{Person, VmSecret};
+use tilo_action_services::environment_commands::VmSecret;
 use tilo_actions::remote::Caller;
-use tilo_agent_session::shell::{Opened, Opening, Recorder, ShellRan, Watching, WorkspaceShell};
+use tilo_agent_session::shell::{Opened, Opening, Recorder, ShellRan, WorkspaceShell};
 use tilo_workspace_service::workspaces::Workspaces;
 use ush::environment_terminals::{EnvironmentTerminals, Ran, TerminalAsk};
-use ush::workspace_shell::{RunWith, WorkspaceShells};
+use ush::workspace_shell::WorkspaceShells;
 
 /// The shells of the workspaces this device holds.
 pub(crate) struct HostShells {
@@ -59,47 +58,6 @@ impl HostShells {
 }
 
 impl WorkspaceShell for HostShells {
-    fn run(
-        &self,
-        workspace: &str,
-        session: &str,
-        command: &str,
-        by: &Caller,
-        agent: bool,
-        person: Option<&Person>,
-        watching: Watching<'_>,
-    ) -> Result<ShellRan, String> {
-        let secrets = self.secrets(workspace, by)?;
-        let ran = self
-            .terminals
-            .shells()
-            .run_for(
-                workspace,
-                session,
-                command,
-                agent,
-                RunWith {
-                    payer: None,
-                    person,
-                    secrets: &secrets,
-                    stopping: watching.stop,
-                    seen: watching.seen,
-                },
-            )
-            .map_err(|error| error.to_string())?;
-        Ok(ShellRan {
-            command: ran.command,
-            cwd: ran.cwd,
-            exit: ran.exit,
-            output: ran.output,
-            truncated: ran.truncated,
-            cancelled: ran.cancelled,
-            started_ms: ran.started_ms,
-            ended_ms: ran.ended_ms,
-            refusal: ran.refusal,
-        })
-    }
-
     fn open(&self, opening: &Opening, by: &Caller, record: Recorder) -> Result<Opened, String> {
         let secrets = self.secrets(&opening.workspace, by)?;
         let opened = self.terminals.open_for(

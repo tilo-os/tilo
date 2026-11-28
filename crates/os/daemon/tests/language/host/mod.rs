@@ -822,54 +822,6 @@ impl Host {
         Caller::local_person(self.person()).in_workspace(self.workspace())
     }
 
-    /// Approve, as the person, the question `action` (`<app>#<action>`) put to them once it is
-    /// among their open asks, as they answer it from wherever it reaches them.
-    ///
-    /// # Panics
-    ///
-    /// When no such question reaches the person in time, or their answer is refused.
-    pub async fn approve_asked(&self, action: &str) {
-        use tilo_actions::remote::asked::AskedRecords as _;
-        let person: [u8; 32] = hex::decode(self.person())
-            .expect("the person is their root key")
-            .try_into()
-            .expect("a root key is 32 bytes");
-        let daemon = self.daemon();
-        let workspaces = daemon.workspaces();
-        let store = workspaces
-            .asked_store()
-            .expect("the daemon keeps the calls that wait for its person");
-        let deadline = tilo_test_env::hang_deadline();
-        let asked = loop {
-            let open = store.asked_of(&person);
-            if let Some(asked) = open.iter().find(|asked| asked.action == action) {
-                break asked.clone();
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{action} never reaches {}'s open asks: {:?}; waiting in the workspace: {:?}",
-                self.person(),
-                open.iter().map(|asked| &asked.action).collect::<Vec<_>>(),
-                store
-                    .waiting_in(self.workspace())
-                    .iter()
-                    .map(|waiting| (&waiting.person, &waiting.asked.action))
-                    .collect::<Vec<_>>()
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        };
-        let request = call(
-            tilo_action_services::workspace_invocations::PROVIDER,
-            ActionAddress::new(&asked.record.record, tilo_actions::remote::asked::RESOLVE),
-            &json!({"resolution": "approve"}),
-        );
-        workspaces
-            .resolve_asked(&self.caller(), &request)
-            .await
-            .expect("the daemon answers the resolve")
-            .expect("the person's answer is admitted");
-    }
-
     /// The person's browser as a page's link verified it, opening pages in `workspace`: the
     /// caller the link takes it as, and the certificate it proved.
     #[must_use]

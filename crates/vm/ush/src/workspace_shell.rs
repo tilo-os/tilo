@@ -36,7 +36,7 @@ use std::io;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 use tilo_action_services::environment_commands::{CommandOutput, Person, VmSecret};
 use tilo_action_services::server_account::Refusal;
@@ -400,6 +400,14 @@ impl WorkspaceShells {
         let person = person.cloned();
         let key = (workspace.to_owned(), session.to_owned());
         let shared = self.session(workspace, session, payer)?;
+        // A session's shell is on one terminal for its life: another terminal on it, a window
+        // opened beside the app that runs it, gets a shell of its own rather than waiting.
+        let busy = matches!(shared.try_lock(), Err(TryLockError::WouldBlock));
+        let shared = if busy {
+            Arc::new(Mutex::new(self.open(workspace, session, payer)?))
+        } else {
+            shared
+        };
         let stopped = Arc::clone(
             &shared
                 .lock()

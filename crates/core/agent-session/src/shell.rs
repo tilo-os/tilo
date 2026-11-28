@@ -18,27 +18,6 @@ pub struct Watching<'a> {
 
 /// Where a host's workspaces run their shells.
 pub trait WorkspaceShell: Send + Sync {
-    /// Run `command` in `workspace`'s Terminal session `session` for `by`, who asked; `agent`
-    /// when an agent asked, whose output is rendered for it and whose
-    /// refused program is not waited for. `person` is who it runs as, whose
-    /// name and address the workspace's VM programs record as the author of
-    /// what they make. `watching` shows the caller what the command prints
-    /// while it runs, and stops it when the caller asks.
-    ///
-    /// # Errors
-    ///
-    /// The session's shell could not be started.
-    fn run(
-        &self,
-        workspace: &str,
-        session: &str,
-        command: &str,
-        by: &Caller,
-        agent: bool,
-        person: Option<&Person>,
-        watching: Watching<'_>,
-    ) -> Result<ShellRan, String>;
-
     /// `caller` was let run commands in `workspace`'s session `session`: the person its
     /// programs' agents ask whether they may work in the workspace.
     fn started(&self, workspace: &str, session: &str, caller: &Caller) {

@@ -356,6 +356,7 @@ fn published() -> tilolang::PackageMeta {
             invokes: false,
             outside: Vec::new(),
             notice: false,
+            waits: false,
             opens: Vec::new(),
             shows: Vec::new(),
             takes: Vec::new(),

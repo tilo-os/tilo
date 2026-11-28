@@ -112,6 +112,12 @@ struct Prompt {
 const MAX_EVENTS: usize = 1024;
 /// The newest output `readable` answers, in bytes.
 const MAX_READ_SCREEN: usize = 64 * 1024;
+/// How much of a going run's output is kept for whoever waits on it: its end, where a build's
+/// latest step is, as much as a glance at it reads.
+const GOING_TAIL: usize = 4 * 1024;
+
+/// The most one feed takes of what the pty printed meanwhile, so a flood still shows as it goes.
+const FEED_AT_MOST: usize = 1024 * 1024;
 
 /// What wakes a window when a session's grid changed.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -120,8 +126,8 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// crosses threads.
 #[derive(Clone, Default)]
 struct Shown {
-    main: Vec<Line>,
-    alt: Vec<Line>,
+    main: Vec<Arc<Line>>,
+    alt: Vec<Arc<Line>>,
     alternate: bool,
     cursor: (u64, u64),
     links: BTreeMap<u16, String>,
@@ -145,6 +151,9 @@ struct Shared {
     /// The shell's prompt and the command lines waiting for it.
     prompt: Mutex<Prompt>,
     closed: AtomicBool,
+    /// What the run going at the prompt printed so far: how many bytes in all, and their end.
+    /// `None` while none is going.
+    going: Mutex<Option<(u64, Vec<u8>)>>,
 }
 
 impl Shared {
@@ -153,11 +162,12 @@ impl Shared {
             .shown
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if shown.alternate {
-            shown.alt.clone()
+        let lines = if shown.alternate {
+            &shown.alt
         } else {
-            shown.main.clone()
-        }
+            &shown.main
+        };
+        lines.iter().map(|line| (**line).clone()).collect()
     }
 
     fn publish(&self, shown: Shown, modes: TermModes, revision: u64) {
@@ -263,6 +273,7 @@ impl Live {
                 clear: AtomicBool::new(false),
                 closed: AtomicBool::new(false),
                 prompt: Mutex::new(Prompt::default()),
+                going: Mutex::new(None),
             }),
             content,
             allow_clipboard: AtomicBool::new(false),
@@ -295,6 +306,7 @@ impl Live {
                 clear: AtomicBool::new(false),
                 closed: AtomicBool::new(false),
                 prompt: Mutex::new(Prompt::default()),
+                going: Mutex::new(None),
             }),
             content: ContentStore::memory(),
             allow_clipboard: AtomicBool::new(false),
@@ -406,7 +418,7 @@ impl Live {
             shown.main
         };
         Screen {
-            main: active.into_iter().map(std::rc::Rc::new).collect(),
+            main: active,
             alt: Vec::new(),
             alternate: shown.alternate,
             cursor: shown.cursor,
@@ -461,16 +473,18 @@ impl Live {
     pub fn events(&self, since: u64) -> (Vec<Event>, u64) {
         let first = self.shared.dropped.load(Ordering::Acquire);
         let from = since.saturating_sub(first) as usize;
-        let events = {
-            let held = self
-                .shared
-                .events
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            held.get(from.min(held.len())..)
-                .map_or_else(Vec::new, <[Event]>::to_vec)
-        };
-        let next = first + events.len() as u64;
+        let held = self
+            .shared
+            .events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let events = held
+            .get(from.min(held.len())..)
+            .map_or_else(Vec::new, <[Event]>::to_vec);
+        // The next read starts after the newest event, whatever this one returned: a read that
+        // found nothing new keeps the reader's place.
+        let next = first + held.len() as u64;
+        drop(held);
         (events, next)
     }
 
@@ -524,6 +538,19 @@ impl Live {
             }
         }
         (reversed.chars().rev().collect(), false)
+    }
+
+    /// What the run going at the prompt printed so far: how many bytes in all, and the end of
+    /// it as plain text. `None` while no run is going.
+    #[must_use]
+    pub fn going(&self) -> Option<(u64, String)> {
+        let (total, tail) = self
+            .shared
+            .going
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()?;
+        Some((total, crate::parse::plain(&String::from_utf8_lossy(&tail))))
     }
 
     /// The words a selection covers, each row's trailing blanks cut.
@@ -767,7 +794,39 @@ impl Live {
             );
             let mut commands = Commands::default();
             let mut revision = live.revision();
-            let mut buffer = vec![0u8; 64 * 1024];
+            // The pty is read on a thread of its own, and what it read meanwhile is fed at
+            // once: a program printing megabytes costs one feed per burst, not one per read,
+            // and what one keystroke prints is still fed as it arrives.
+            let (read_out, reads) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+            let read_by = Arc::clone(&live);
+            let pty = std::thread::Builder::new()
+                .name(format!("terminal-pty-{}", live.session.id()))
+                .spawn(move || {
+                    let mut buffer = vec![0u8; 64 * 1024];
+                    loop {
+                        let read = reader.read(&mut buffer);
+                        match classify_pty_read(&read, || read_by.session.reader_lease().open()) {
+                            PtyReadDisposition::Data(read) => {
+                                let bytes = buffer.get(..read).unwrap_or_default().to_vec();
+                                if read_out.send(Some(bytes)).is_err() {
+                                    return;
+                                }
+                            }
+                            PtyReadDisposition::Retry => {}
+                            PtyReadDisposition::Closed => {
+                                let _ = read_out.send(None);
+                                return;
+                            }
+                        }
+                    }
+                });
+            if pty.is_err() {
+                live.finish(SessionEnd::Failed(
+                    "the terminal's reader did not start".to_owned(),
+                ));
+                return;
+            }
+            let mut pending = Vec::new();
             loop {
                 let resized = live
                     .shared
@@ -786,19 +845,25 @@ impl Live {
                     revision += 1;
                     live.publish(&emulator, revision);
                 }
-                let read = reader.read(&mut buffer);
-                match classify_pty_read(&read, || live.session.reader_lease().open()) {
-                    PtyReadDisposition::Data(read) => {
-                        revision = live.feed(
-                            &mut emulator,
-                            &mut marks,
-                            &mut commands,
-                            buffer.get(..read).unwrap_or_default(),
-                            revision,
-                        );
+                let Ok(Some(first)) = reads.recv() else {
+                    break;
+                };
+                pending.clear();
+                pending.extend_from_slice(&first);
+                let mut closed = false;
+                while pending.len() < FEED_AT_MOST {
+                    match reads.try_recv() {
+                        Ok(Some(more)) => pending.extend_from_slice(&more),
+                        Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            closed = true;
+                            break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
                     }
-                    PtyReadDisposition::Retry => {}
-                    PtyReadDisposition::Closed => break,
+                }
+                revision = live.feed(&mut emulator, &mut marks, &mut commands, &pending, revision);
+                if closed {
+                    break;
                 }
             }
             let end = live.session.reader_lease().end();
@@ -814,8 +879,10 @@ impl Live {
     fn publish(&self, emulator: &Emulator, revision: u64) {
         let screen = emulator.screen();
         let shown = Shown {
-            main: screen.main.iter().map(|line| (**line).clone()).collect(),
-            alt: screen.alt.iter().map(|line| (**line).clone()).collect(),
+            // The emulator's lines, shared: a feed of a long run converts only the rows it
+            // changed, and the scrollback it did not is not copied again for every read.
+            main: screen.main.clone(),
+            alt: screen.alt.clone(),
             alternate: screen.alternate,
             cursor: screen.cursor,
             links: screen.links.clone(),
@@ -864,6 +931,15 @@ impl Live {
                     finished.push(run);
                 }
             }
+            *self
+                .shared
+                .going
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                commands.going().map(|(printed, output)| {
+                    let from = output.len().saturating_sub(GOING_TAIL);
+                    (printed, output.get(from..).unwrap_or_default().to_vec())
+                });
             marks.key().clone_into(&mut prompt.key);
             prompt.reads_input = marks.reads_input();
             if let Err(error) = self.type_waiting(prompt) {
@@ -1036,10 +1112,14 @@ mod tests {
             live.push(Event::Bell);
             let (events, next) = live.events(cursor);
             assert_eq!(events, vec![Event::Title("build".to_owned()), Event::Bell]);
-            let (again, _) = live.events(next);
+            let (again, still) = live.events(next);
             assert!(again.is_empty(), "a reader sees each event once");
+            assert_eq!(still, next, "a read that found nothing keeps the reader's place");
+            live.push(Event::Bell);
+            let (newer, _) = live.events(still);
+            assert_eq!(newer, vec![Event::Bell], "the next read finds only what came after");
             let (all, _) = live.events(0);
-            assert_eq!(all.len(), 2, "a second reader sees them from the start");
+            assert_eq!(all.len(), 3, "a second reader sees them from the start");
         }
 
         phase clearing_empties_the_grid_and_ending_says_so_once;

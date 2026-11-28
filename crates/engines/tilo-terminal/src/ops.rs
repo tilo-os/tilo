@@ -608,6 +608,57 @@ fn running() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, Arc
     RUNNING.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
 }
 
+/// The most of what a run printed its answer carries: the end, where a build says how it went.
+/// All it kept is put in the app's content, and the answer names it.
+const CARRIED_OUTPUT: usize = 64 * 1024;
+
+/// What a run's job says when it ended: the run, and where all it kept of what it printed is
+/// when that is longer than its answer carries.
+fn run_detail(run: &crate::commands::FinishedCommand) -> Value {
+    let mut finished = finished_value(run);
+    let Some(output) = finished
+        .get("output")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return json!({"run": finished});
+    };
+    if output.len() <= CARRIED_OUTPUT {
+        return json!({"run": finished});
+    }
+    let mut from = output.len() - CARRIED_OUTPUT;
+    while !output.is_char_boundary(from) {
+        from += 1;
+    }
+    set(
+        &mut finished,
+        "output",
+        json!(output.get(from..).unwrap_or_default()),
+    );
+    let put = device().0.put(output.as_bytes());
+    match put {
+        Ok(hash) => {
+            json!({"run": finished, "printed": format!("{}{hash}", tilo_content::BLOB_SCHEME)})
+        }
+        // Kept nowhere, the record keeps the end the answer carries, and says it was cut.
+        Err(error) => {
+            tracing::error!(%error, "a run's long output was not kept");
+            set(&mut finished, "truncated", json!(true));
+            json!({"run": finished})
+        }
+    }
+}
+
+/// `value`'s field `name` set to `to`: a run's detail is always an object.
+fn set(value: &mut Value, name: &str, to: Value) {
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert(name.to_owned(), to);
+    }
+}
+
+/// How often a going run tells what it printed so far.
+const GOING_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Run `command` in `live` as the job `job`, telling `moved` each move it makes: running once
 /// the line is sent, done with the run the shell marked, or failed why nothing ran.
 fn begin_run_told(job: &str, live: Arc<Live>, command: String, agent: bool, moved: &JobSink) {
@@ -634,15 +685,27 @@ fn begin_run_told(job: &str, live: Arc<Live>, command: String, agent: bool, move
             }
             let started = std::time::Instant::now();
             let mut cursor = cursor;
+            let mut printed = 0;
+            let mut told = started;
             loop {
                 let (events, next) = live.events(cursor);
                 cursor = next;
                 for event in events {
                     if let Event::Finished(run) = event {
-                        moved.moved(State::Done, json!({"run": finished_value(&run)}));
-                        if let Ok(mut jobs) = running().lock() {
-                            jobs.remove(&job);
+                        // A run its job's cancel interrupted ends cancelled, with what it did.
+                        let stopped = running()
+                            .lock()
+                            .is_ok_and(|mut jobs| jobs.remove(&job).is_none());
+                        let state = if stopped {
+                            State::Cancelled
+                        } else {
+                            State::Done
+                        };
+                        let mut detail = run_detail(&run);
+                        if stopped {
+                            set(&mut detail, "why", json!("the run was stopped"));
                         }
+                        moved.moved(state, detail);
                         return;
                     }
                     if let Event::Exit(_) | Event::Lost(_) = event {
@@ -666,6 +729,16 @@ fn begin_run_told(job: &str, live: Arc<Live>, command: String, agent: bool, move
                         jobs.remove(&job);
                     }
                     return;
+                }
+                // What it printed so far, as it grows: whoever waits on the run reads it, so a
+                // build that takes minutes is never silent. Told at a reader's pace, not at the
+                // pace a program prints.
+                if told.elapsed() >= GOING_EVERY
+                    && let Some((total, tail)) = live.going().filter(|(total, _)| *total != printed)
+                {
+                    printed = total;
+                    told = std::time::Instant::now();
+                    moved.moved(State::Running, json!({"total": total, "tail": tail}));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }

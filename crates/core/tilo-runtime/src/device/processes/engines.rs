@@ -134,7 +134,8 @@ impl Processes {
                 "detail": detail,
             });
             if let Some(fields) = record.as_object_mut() {
-                for kind in ["done", "progress"] {
+                // Its handlers, and whether a run waits on it: a waited job's end runs that run on.
+                for kind in ["done", "progress", runtime_portal::process_link::JOB_WAITED] {
                     if let Some(handler) =
                         job.handlers.get(kind).filter(|handler| !handler.is_null())
                     {

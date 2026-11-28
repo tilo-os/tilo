@@ -302,6 +302,26 @@ pub fn result_schema(meta: &Meta, action: &ActionMeta) -> Option<Json> {
         Ty::List(item) if **item == Ty::File => {
             serde_json::json!({"type": "array", "items": crate::surface::file_schema()})
         }
+        // A record of the app's own answered is a resource by the reference to it, or a value
+        // built in the code: its own fields under their names, and nothing else, so a reference
+        // never reads as one ([`crate::host::argument_json`]).
+        Ty::Record(key) if key.app == meta.app => {
+            let reference = crate::surface::schema_of(meta, inner);
+            let Some(declared) = meta.type_named(&key.name) else {
+                return Some(serde_json::json!({"oneOf": [reference, {"type": "null"}]}));
+            };
+            let fields: serde_json::Map<String, Json> = declared
+                .fields
+                .iter()
+                .map(|field| (field.name.clone(), serde_json::json!({})))
+                .collect();
+            let value = serde_json::json!({
+                "type": "object",
+                "properties": fields,
+                "additionalProperties": false,
+            });
+            return Some(serde_json::json!({"oneOf": [reference, value, {"type": "null"}]}));
+        }
         other => crate::surface::schema_of(meta, other),
     };
     Some(serde_json::json!({"oneOf": [schema, {"type": "null"}]}))
@@ -486,6 +506,34 @@ fn spec_of(
 
 /// `spec` made into its type in the order a native verb's declaration is made into it: its kind,
 /// description, icon, then whether it is destructive, which settles its confirmation.
+/// Tag `contract` with what the action asks the service for: the capabilities its body's
+/// `outside(...)` calls name, so a query naming a kind of an outside service finds the app's own
+/// action that asks its origin (`outside:youtube.search`). The tag is the compiler's reading of
+/// the code, never a name a host invented. The app's search over its remote service
+/// (`search: Found`) is tagged too: a query naming its kind asks this action, and the records of
+/// the kind it writes are what the search places.
+fn tag_asks(
+    contract: &mut tilo_actions::ActionContract,
+    action: &ActionMeta,
+    search: Option<String>,
+) {
+    let search = search.into_iter().flat_map(|kind| {
+        [
+            tilo_actions::SEARCH_TAG.to_owned(),
+            format!("{}{kind}", tilo_actions::SEARCH_KIND_PREFIX),
+        ]
+    });
+    let outside = action
+        .outside
+        .iter()
+        .map(|capability| format!("{}{capability}", tilo_actions::OUTSIDE_CAPABILITY_PREFIX));
+    for tag in outside.chain(search) {
+        if !contract.tags.contains(&tag) {
+            contract.tags.push(tag);
+        }
+    }
+}
+
 fn described(
     meta: &Meta,
     spec: ActionSpec,
@@ -534,31 +582,7 @@ fn described(
     if let Some(key) = &action.key {
         spec.type_mut().state.shortcut = Some(key.clone());
     }
-    // What it asks the service for: the capabilities its body's `outside(...)` calls name, so a
-    // query naming a kind of an outside service finds the app's own action that asks its origin
-    // (`outside:youtube.search`). The tag is the compiler's reading of the code, never a name a
-    // host invented.
-    {
-        let contract = &mut spec.type_mut().contract;
-        for capability in &action.outside {
-            let tag = format!("{}{capability}", tilo_actions::OUTSIDE_CAPABILITY_PREFIX);
-            if !contract.tags.contains(&tag) {
-                contract.tags.push(tag);
-            }
-        }
-        // The app's search over its remote service (`search: Found`): a query naming its kind
-        // asks this action, and the records of the kind it writes are what the search places.
-        if let Some(kind) = search {
-            for tag in [
-                tilo_actions::SEARCH_TAG.to_owned(),
-                format!("{}{kind}", tilo_actions::SEARCH_KIND_PREFIX),
-            ] {
-                if !contract.tags.contains(&tag) {
-                    contract.tags.push(tag);
-                }
-            }
-        }
-    }
+    tag_asks(&mut spec.type_mut().contract, action, search);
     // What it returns: the shape an invocation of it is held to, so a caller reads the value as
     // the data the declaration says it returns (`-> Note` as the resource it made).
     if let Some(schema) = result_schema(meta, action) {
@@ -618,6 +642,14 @@ fn described(
             tilo_action_services::approved_checks::RESOURCE,
             tilo_action_services::approved_checks::RUN,
         ));
+    } else if action.waits {
+        // An action that waits on a job answers once the job ends; until then whoever follows
+        // it reads what the job reports as it goes (a shell's run, what it printed so far), and
+        // stopping it stops the job.
+        spec.type_mut().contract.execution = tilo_actions::ExecutionMode::Streaming {
+            cancellable: true,
+            item_schema: serde_json::json!({}),
+        };
     }
     confirmation(&mut spec.type_mut().contract, action);
     spec

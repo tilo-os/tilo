@@ -7,7 +7,7 @@
 
 use base64::Engine as _;
 
-/// The longest output one run keeps.
+/// The longest output one run keeps: its end, where a build or a test run says how it went.
 pub const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 
 /// The key a session's shell marks its runs with: 16 random bytes in hex, which a stream can
@@ -259,17 +259,28 @@ pub struct FinishedCommand {
     pub truncated: bool,
     pub job: Option<u32>,
     pub refusal: Option<Box<serde_json::Value>>,
+    /// How many bytes it printed in all, kept or not.
+    pub printed: u64,
 }
 
 impl FinishedCommand {
-    /// Keep `bytes` of its output, up to [`MAX_OUTPUT_BYTES`].
+    /// Keep `bytes` of its output: the last [`MAX_OUTPUT_BYTES`] of it once the run ends. What
+    /// came first goes in batches, so a flood moves the kept bytes now and then, not per read.
     fn keep(&mut self, bytes: &[u8]) {
-        let room = MAX_OUTPUT_BYTES.saturating_sub(self.output.len());
-        if bytes.len() > room {
+        self.printed = self.printed.saturating_add(bytes.len() as u64);
+        self.output.extend_from_slice(bytes);
+        if self.output.len() > 2 * MAX_OUTPUT_BYTES {
+            self.trim();
+        }
+    }
+
+    /// Drop what came before the last [`MAX_OUTPUT_BYTES`] of its output.
+    fn trim(&mut self) {
+        let past = self.output.len().saturating_sub(MAX_OUTPUT_BYTES);
+        if past > 0 {
+            self.output.drain(..past);
             self.truncated = true;
         }
-        self.output
-            .extend_from_slice(bytes.get(..room.min(bytes.len())).unwrap_or_default());
     }
 }
 
@@ -281,6 +292,14 @@ pub struct Commands {
 }
 
 impl Commands {
+    /// What the run going at the prompt printed so far, while one is going.
+    #[must_use]
+    pub fn going(&self) -> Option<(u64, &[u8])> {
+        self.open
+            .as_ref()
+            .map(|run| (run.printed, run.output.as_slice()))
+    }
+
     pub fn follow(&mut self, piece: &Piece, now_ms: i64) -> Option<FinishedCommand> {
         match piece {
             Piece::Output(bytes) => {
@@ -312,6 +331,7 @@ impl Commands {
                         truncated: false,
                         job: Some(*job),
                         refusal: None,
+                        printed: 0,
                     },
                 );
                 None
@@ -322,6 +342,7 @@ impl Commands {
             }
             Piece::Mark(Mark::JobEnded { number, status }) => {
                 let mut run = self.jobs.remove(number)?;
+                run.trim();
                 run.ended_ms = now_ms;
                 run.exit = *status;
                 Some(run)
@@ -345,11 +366,13 @@ impl Commands {
                     truncated: false,
                     job: None,
                     refusal: None,
+                    printed: 0,
                 });
                 None
             }
             Piece::Mark(Mark::Ended { status, number }) => {
                 let mut run = self.open.take()?;
+                run.trim();
                 run.ended_ms = now_ms;
                 run.exit = *status;
                 run.number = run.number.or(*number);
@@ -429,6 +452,7 @@ mod tests {
                 1,
             );
             commands.follow(&Piece::Output(vec![b'y'; MAX_OUTPUT_BYTES + 10]), 2);
+            commands.follow(&Piece::Output(b"the summary".to_vec()), 2);
             let run = commands
                 .follow(
                     &Piece::Mark(Mark::Ended {
@@ -439,6 +463,11 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(run.output.len(), MAX_OUTPUT_BYTES);
+            assert!(
+                run.output.ends_with(b"the summary"),
+                "the run keeps its end, where the summary is"
+            );
+            assert_eq!(run.printed, (MAX_OUTPUT_BYTES + 10 + 11) as u64);
             assert!(run.truncated);
             assert_eq!((run.started_ms, run.ended_ms, run.exit), (1, 3, 130));
         }

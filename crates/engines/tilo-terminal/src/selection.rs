@@ -128,8 +128,8 @@ pub fn nearest(rows: usize, columns: usize, row: isize, column: isize) -> GridPo
 mod tests {
     use super::*;
 
-    fn line(text: &str) -> std::rc::Rc<crate::Line> {
-        std::rc::Rc::new(crate::Line {
+    fn line(text: &str) -> std::sync::Arc<crate::Line> {
+        std::sync::Arc::new(crate::Line {
             text: text.to_owned(),
             attrs: Vec::new(),
         })

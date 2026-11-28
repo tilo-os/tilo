@@ -779,6 +779,7 @@ impl AppBrokerState {
                 journal: Mutex::new(journal),
                 committing_invocations: Mutex::new(HashSet::new()),
                 job_invocations: Mutex::new(std::collections::HashSet::new()),
+                waited_invocations: Mutex::new(std::collections::HashSet::new()),
                 job_canceller: Mutex::new(None),
                 local_report_receipts: Mutex::default(),
                 stable_invocation_subscribers: Mutex::new(std::collections::HashSet::new()),

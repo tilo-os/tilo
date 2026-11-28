@@ -321,7 +321,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     async fn undeclared_action(&self, parsed: &Address, action: &str) -> Option<Failure> {
         if !below_app(parsed).is_empty()
             || starts_app(action)
-            || self.on_workspace_shell(parsed, action)
+            || Self::on_workspace_shell(parsed, action)
         {
             return None;
         }

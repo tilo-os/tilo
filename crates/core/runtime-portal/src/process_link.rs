@@ -277,6 +277,11 @@ pub enum FromProcess {
     EngineCancel { job: String },
 }
 
+/// The field of a job's `handlers`, and then of its record, saying the run that started the job
+/// waits on it (`engine.wait`): that run answers the job's invocation once the job ended, so the
+/// job's end runs the handlers it names and answers for nothing.
+pub const JOB_WAITED: &str = "waited";
+
 /// One engine job: the work an app asked of its device (`engine.start`), as the device hands it
 /// to the process that runs it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

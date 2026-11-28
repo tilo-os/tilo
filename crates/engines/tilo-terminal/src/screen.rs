@@ -3,7 +3,7 @@
 //! hyperlinks and the image placements.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::Attr;
 use crate::graphics::TerminalImagePlacement;
@@ -16,8 +16,8 @@ pub struct Line {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Screen {
-    pub main: Vec<Rc<Line>>,
-    pub alt: Vec<Rc<Line>>,
+    pub main: Vec<Arc<Line>>,
+    pub alt: Vec<Arc<Line>>,
     pub alternate: bool,
     pub cursor: (u64, u64),
     pub links: BTreeMap<u16, String>,
@@ -26,11 +26,11 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn lines(&self, alternate: bool) -> &Vec<Rc<Line>> {
+    pub fn lines(&self, alternate: bool) -> &Vec<Arc<Line>> {
         if alternate { &self.alt } else { &self.main }
     }
 
-    pub(crate) fn lines_mut(&mut self, alternate: bool) -> &mut Vec<Rc<Line>> {
+    pub(crate) fn lines_mut(&mut self, alternate: bool) -> &mut Vec<Arc<Line>> {
         if alternate {
             &mut self.alt
         } else {
@@ -38,7 +38,7 @@ impl Screen {
         }
     }
 
-    pub fn active(&self) -> &Vec<Rc<Line>> {
+    pub fn active(&self) -> &Vec<Arc<Line>> {
         self.lines(self.alternate)
     }
 }

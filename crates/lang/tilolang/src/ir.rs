@@ -117,8 +117,8 @@ pub struct ActionRef {
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each flag is one thing the compiler read of a body on its own: whether it changes \
-              anything, reaches outside, tells a person, reads an earlier build, or invokes an \
-              action"
+              anything, reaches outside, tells a person, waits on a job, reads an earlier build, \
+              or invokes an action"
 )]
 pub struct Facts {
     pub mutates: bool,
@@ -132,6 +132,8 @@ pub struct Facts {
     /// The body calls `notify(...)`: it tells a person something, writing the host's `Notice`
     /// ([`crate::meta::ActionMeta::notice`]).
     pub notice: bool,
+    /// The body waits on a job it started (`engine.wait`): its run stops until the job ends.
+    pub waits: bool,
     pub invokes: BTreeSet<ActionRef>,
     pub action_values: BTreeSet<ActionRef>,
     pub views: BTreeSet<usize>,

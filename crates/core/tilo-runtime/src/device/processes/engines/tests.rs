@@ -102,7 +102,7 @@ impl JobEffects for Effects {
         self.moved.notify_all();
     }
 
-    fn hold(&self, _invocation: &str) {}
+    fn hold(&self, _invocation: &str, _waited: bool) {}
 
     fn release(&self, _invocation: &str) {}
 }

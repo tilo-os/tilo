@@ -5,9 +5,15 @@
 //! by the host and named there.
 
 use serde_json::{Value, json};
+use tilo_action_policy::agent_answers::{self, AnswerScope};
+use tilo_action_policy::{Answer, Change, Grantee};
+use tilo_action_types::ActionKind;
+use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
 use tilo_workspace_service::workspaces::terminal::RECORDED_OUTPUT;
 
-use crate::language::agent_fixture::{act, open_terminal_allowed, read_json, said};
+use crate::language::agent_fixture::{
+    act, allow, mcp_agent, open_terminal_allowed, read_json, said,
+};
 use crate::language::host;
 
 /// The agent names a command: the host opens its session, runs it in the workspace's shell, and
@@ -36,25 +42,103 @@ fn an_agent_runs_a_command_in_its_workspace_in_one_step() {
     });
 }
 
-/// An agent never runs in the device's own shell: it names this computer's own shell as where
-/// its command runs, and the command is refused in words and nothing runs.
+/// An agent never runs in the device's own shell: it asks to move the workspace's session to
+/// this computer's own shell, and even with its person's yes the move is refused in words; its
+/// next command still runs in the workspace's shell.
 #[test]
 fn an_agent_is_refused_the_devices_own_shell() {
     host::run_with(&["terminal"], |host| async move {
         let agent = host.agent();
+        let invocation = "3f6b8c0e-0000-4000-8000-00000000000c";
+        let (asked, _) = said(
+            &agent
+                .tool(
+                    "tilo_do",
+                    &json!({"path": "terminal#open_in", "args": {"target": "host"},
+                            "invocation_id": invocation}),
+                )
+                .await,
+        );
+        assert!(
+            asked.contains("asked"),
+            "a move that closes the session's shell asks its person: {asked}"
+        );
+        allow(&host, &asked).await;
+        let deadline = tilo_test_env::hang_deadline();
+        let moved = loop {
+            let (status, failed) = said(
+                &agent
+                    .tool("tilo_status", &json!({"invocation_id": invocation}))
+                    .await,
+            );
+            if failed && status.contains("failed") {
+                break status;
+            }
+            assert!(
+                !status.starts_with("ok"),
+                "an agent's move to the device's own shell never succeeds: {status}"
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the move is refused once its person answered: {status}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        assert!(
+            moved.contains("an agent never opens the device's own shell"),
+            "the refusal says why: {moved}"
+        );
         let (ran, failed) = act(
             &agent,
             "terminal#run",
-            json!({"command": "echo never", "target": "host"}),
+            json!({"command": "echo still here"}),
         )
         .await;
         assert!(
-            failed,
-            "an agent's command in the device's own shell is refused: {ran}"
+            !failed && ran.contains("still here") && ran.contains("\"exit\":0"),
+            "the agent's command runs in the workspace's shell: {ran}"
         );
+    });
+}
+
+/// A command in the workspace's shell is decided by what the agent may do there, never asked
+/// per command: an agent its person refused the Terminal is refused its command, and nothing
+/// runs. An agent with answers of its own reads only what they give it, so the refused agent no
+/// longer reads the session either.
+#[test]
+fn an_agent_refused_the_terminal_runs_nothing_there() {
+    host::run_with(&["terminal"], |host| async move {
+        let agent = host.agent();
+        for kind in [ActionKind::Undoable, ActionKind::Outside] {
+            let grant = agent_answers::grant(
+                host.workspace(),
+                (&mcp_agent(host.person()), host.person()),
+                (&AnswerScope::app(ui::apps::TERMINAL), kind),
+                Answer::Deny,
+                Grantee::person(host.person().to_owned()),
+            );
+            host.daemon()
+                .workspaces()
+                .commit_own_change(
+                    host.workspace(),
+                    WorkspaceMembershipCommand::Member {
+                        change: Change::Grant(grant),
+                    },
+                    None,
+                )
+                .await
+                .expect("the workspace takes the person's answer for their agent");
+        }
+        let (ran, failed) = act(
+            &agent,
+            "terminal#run",
+            json!({"command": "echo refused-run"}),
+        )
+        .await;
+        assert!(failed, "the refused agent's command is refused: {ran}");
         assert!(
-            ran.contains("an agent never runs commands in the device's own shell"),
-            "the refusal says why: {ran}"
+            !ran.contains("refused-run\n") && !ran.contains("\"exit\""),
+            "nothing ran: {ran}"
         );
     });
 }
@@ -142,11 +226,23 @@ fn an_agents_long_run_shows_its_output_and_its_cancel_ends_it() {
                 )
                 .await,
         );
-        let (status, _) = said(
-            &agent
-                .tool("tilo_status", &json!({"invocation_id": invocation}))
-                .await,
-        );
+        // The cancel stops the run's job, and the run ends with it.
+        let deadline = tilo_test_env::hang_deadline();
+        let status = loop {
+            let (status, _) = said(
+                &agent
+                    .tool("tilo_status", &json!({"invocation_id": invocation}))
+                    .await,
+            );
+            if !status.starts_with("pending") {
+                break status;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the agent's cancel ends the run: {status}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
         assert_eq!(
             status.trim(),
             "cancelled",

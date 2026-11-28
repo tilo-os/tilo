@@ -3557,8 +3557,9 @@ impl AppBrokerState {
         if self.stop_host_step(job) {
             return Pending::ready(Ok(()));
         }
+        // The caller's own record names the invocation, so it is the caller that started it.
         answered_when_durable(
-            self.request_cancellation(job, BrokerActor::for_caller(caller).actor())
+            self.request_cancellation_by_starter(job)
                 .map_err(|reason| ActionCallError::NotCancellable { reason }),
         )
     }

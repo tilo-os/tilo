@@ -2420,7 +2420,6 @@ impl Daemon {
                 .with_agent_session(session)
                 .with_invoker(tilo_actions::ActionInvoker::admitted(agent.acting()))
                 .with_task_hosts(tasks)
-                .with_device_shell()
                 .signed_as(cert.user_public_key, cert.device_public_key)
         })
     }
@@ -6944,8 +6943,7 @@ impl RuntimeActionProvider {
             }
             Ok(tilo_mcp::McpServer::admitted(session_host, caller)?
                 .with_agent_session(session)
-                .with_invoker(tilo_actions::ActionInvoker::admitted(agent.acting()))
-                .with_device_shell())
+                .with_invoker(tilo_actions::ActionInvoker::admitted(agent.acting())))
         })
     }
 

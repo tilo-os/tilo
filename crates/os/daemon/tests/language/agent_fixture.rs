@@ -82,7 +82,7 @@ pub async fn open_terminal_allowed(
 }
 
 /// The person allows the call `asked` says waits for them, on their own connection.
-async fn allow(host: &host::Host, asked: &str) {
+pub async fn allow(host: &host::Host, asked: &str) {
     use tilo_actions::remote::ActionProvider as _;
     let record = asked
         .split("It waits in ")

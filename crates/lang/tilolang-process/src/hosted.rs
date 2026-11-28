@@ -97,8 +97,8 @@ struct Serving {
     invocation: tilo_actions::InvocationId,
     /// The person the served invocation acts for, when the broker named one.
     person: Option<String>,
-    /// The action it names, as the app publishes it; empty for a run that goes on after a call
-    /// it waited on.
+    /// The action it names, as the app publishes it or by its id; empty for a run that goes on
+    /// with no action named.
     action: String,
 }
 
@@ -906,6 +906,17 @@ impl HostPlatform {
     /// A handler that is no action the app publishes on one of its resources, in words the app
     /// shows.
     #[cfg(feature = "app-launch")]
+    /// Whether `action` of `app`, by the name it publishes or its id, waits on a job it starts.
+    fn waits(&self, app: &str, action: &str) -> bool {
+        if action.is_empty() {
+            return false;
+        }
+        self.host
+            .borrow()
+            .as_ref()
+            .is_some_and(|host| host.waits(app, action))
+    }
+
     fn published_handlers(
         &self,
         app: &str,
@@ -1135,10 +1146,26 @@ impl Platform for HostPlatform {
             .as_ref()
             .map(|served| served.invocation.to_string())
             .unwrap_or_default();
+        // A run of an action that waits on its job answers the invocation itself once the job
+        // ended: the job's record says so, so the device's end of it does not answer for it.
+        let waited = served
+            .as_ref()
+            .is_some_and(|served| self.waits(app, &served.action));
         let by = served
             .and_then(|served| served.person)
             .unwrap_or_else(|| self.person.clone());
-        let handlers = self.published_handlers(app, handlers)?;
+        let mut handlers = self.published_handlers(app, handlers)?;
+        if waited {
+            if !handlers.is_object() {
+                handlers = serde_json::json!({});
+            }
+            if let Some(fields) = handlers.as_object_mut() {
+                fields.insert(
+                    runtime_portal::process_link::JOB_WAITED.to_owned(),
+                    serde_json::Value::Bool(true),
+                );
+            }
+        }
         let caller = crate::engines::Caller {
             app,
             workspace: &self.workspace,
@@ -1980,6 +2007,9 @@ pub struct Hosted {
     children: Rc<RefCell<BTreeMap<String, Child>>>,
     /// The runs that wait for a job they started to end (`engine.wait`), by the job's path.
     awaited_jobs: RefCell<BTreeMap<String, Child>>,
+    /// What each awaited job said of itself last, as its served invocation was told, and how
+    /// many times it was told: a job's move is told once.
+    jobs_told: RefCell<BTreeMap<String, (u64, serde_json::Value)>>,
     /// The person's presses on their way through the dispatch, each a call of its own.
     presses: Rc<RefCell<Presses>>,
     /// The invocations whose cancel was passed on to the calls their runs wait on: a run that
@@ -2507,6 +2537,7 @@ impl Hosted {
             presses,
             stopping: RefCell::default(),
             awaited_jobs: RefCell::default(),
+            jobs_told: RefCell::default(),
             sending: false,
             left_runs_ended: false,
             platform: platform_roots,
@@ -2985,7 +3016,50 @@ impl Hosted {
             .filter(|job| host.runtime().job_has_ended(job))
             .cloned()
             .collect();
+        // A job still running says how far it got, as a run in a shell says what it printed:
+        // the invocation the waiting run serves is told, so a caller following it sees it move.
+        for job in awaited.iter().filter(|job| !ended.contains(job)) {
+            let detail = host
+                .runtime()
+                .job_record(job)
+                .and_then(|record| record.get("detail").cloned())
+                .filter(|detail| detail.as_object().is_some_and(|fields| !fields.is_empty()));
+            let Some(detail) = detail else {
+                continue;
+            };
+            let delivered =
+                self.awaited_jobs
+                    .borrow()
+                    .get(job)
+                    .and_then(|child| match child.served {
+                        Some(Served::Delivered(id, invocation)) => Some((id, invocation)),
+                        _ => None,
+                    });
+            let Some((id, invocation)) = delivered else {
+                continue;
+            };
+            let sequence = {
+                let mut told = self.jobs_told.borrow_mut();
+                let last = told.get(job);
+                if last.is_some_and(|(_, said)| *said == detail) {
+                    continue;
+                }
+                // The broker takes a stream's items in rising order, the first above 0.
+                let sequence = last.map_or(1, |(sequence, _)| sequence.saturating_add(1));
+                told.insert(job.clone(), (sequence, detail.clone()));
+                sequence
+            };
+            self.answer_invocation(
+                id,
+                InvocationUpdate::Item {
+                    invocation,
+                    sequence,
+                    value: detail,
+                },
+            );
+        }
         for job in ended {
+            self.jobs_told.borrow_mut().remove(&job);
             let Some(child) = self.awaited_jobs.borrow_mut().remove(&job) else {
                 continue;
             };
@@ -4302,13 +4376,18 @@ impl Hosted {
             })
         };
         // A job a run of it waits on stops: the run goes on with the job cancelled.
-        let jobs: Vec<String> = self
+        let jobs: Vec<(String, Served)> = self
             .awaited_jobs
             .borrow()
             .iter()
             .filter(|(_, child)| of_this(child))
-            .map(|(job, _)| job.clone())
+            .filter_map(|(job, child)| Some((job.clone(), child.served?)))
             .collect();
+        // The run then ends on its stopped job, cancelled rather than failed.
+        self.stopping
+            .borrow_mut()
+            .extend(jobs.iter().map(|(_, of)| of.invocation()));
+        let jobs: Vec<String> = jobs.into_iter().map(|(job, _)| job).collect();
         if let Some(host) = self.instance.host() {
             for job in &jobs {
                 if !host.runtime().cancel_job(job) {
@@ -4631,7 +4710,10 @@ impl Hosted {
                 *slot.borrow_mut() = Some(Serving {
                     invocation,
                     person: person.clone(),
-                    action: String::new(),
+                    action: action
+                        .as_ref()
+                        .map(|action| action.action.clone())
+                        .unwrap_or_default(),
                 });
             });
         }

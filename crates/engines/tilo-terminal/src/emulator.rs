@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -282,8 +283,8 @@ impl Emulator {
             let row = &grid[top + index];
             let line = convert(&row[..], &mut self.link_ids, &mut self.screen.links);
             match tail.get(index - keep) {
-                Some(shown) if **shown == line => lines.push(Rc::clone(shown)),
-                _ => lines.push(Rc::new(line)),
+                Some(shown) if **shown == line => lines.push(Arc::clone(shown)),
+                _ => lines.push(Arc::new(line)),
             }
         }
         *self.screen.lines_mut(alternate) = lines;
@@ -505,10 +506,10 @@ mod tests {
         let mut emulator = Emulator::with_history(20, 5, TEST_HISTORY);
         emulator.feed(b"one\r\ntwo\r\n", &content, false);
         let before: Vec<*const crate::screen::Line> =
-            emulator.screen().main.iter().map(Rc::as_ptr).collect();
+            emulator.screen().main.iter().map(Arc::as_ptr).collect();
         emulator.feed(b"three\r\n", &content, false);
         let after: Vec<*const crate::screen::Line> =
-            emulator.screen().main.iter().map(Rc::as_ptr).collect();
+            emulator.screen().main.iter().map(Arc::as_ptr).collect();
         assert_eq!(
             before[0], after[0],
             "a line above the new output stays the line it was"
@@ -518,7 +519,7 @@ mod tests {
         // Rewriting one row in place leaves the lines above it as they were.
         emulator.feed(b"\rdone", &content, false);
         let rewritten: Vec<*const crate::screen::Line> =
-            emulator.screen().main.iter().map(Rc::as_ptr).collect();
+            emulator.screen().main.iter().map(Arc::as_ptr).collect();
         for row in 0..3 {
             assert_eq!(after[row], rewritten[row], "row {row} did not change");
         }
