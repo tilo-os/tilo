@@ -108,8 +108,6 @@ enum Command {
     Ui(UiArgs),
     /// Build, assemble, sign, and verify an installable Tilo package.
     Package(PackageArgs),
-    /// Build the model module an app's package carries: the `model.wasm` every
-    /// device holding a workspace's keys applies the app's actions with.
     /// Capture and seal a reusable compiler interface for an exact native SDK.
     #[cfg(target_os = "linux")]
     Sdk(SdkArgs),
