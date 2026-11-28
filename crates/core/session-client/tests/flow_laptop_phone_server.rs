@@ -939,11 +939,11 @@ async fn a_file_written_after_it_is_out_of_his_reach(
     );
 }
 
-/// Every device manages every other: from the phone, the laptop and the server are listed,
-/// renamed, updated and configured.
+/// Every device manages every other: from the phone, the laptop and the server are renamed in
+/// the person's record of their devices, and every list shows the new name.
 ///
-/// A device of the person's manages another's name; its update and settings are the server's
-/// alone (the owner of the identity lane takes the rest).
+/// Updating another device is a call from one daemon to the other's, so it is asserted where
+/// both run one: tilo-runtime's `device::flow_laptop_phone_server`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn flow_every_device_manages_every_other() {
     let f = Box::pin(rig()).await;
@@ -998,24 +998,6 @@ async fn flow_every_device_manages_every_other() {
         },
     )
     .await;
-
-    // From the phone, the laptop is updated and its settings changed.
-    let managed = flow::ask(
-        &phone,
-        f.work_id(),
-        "so.tilo.devices",
-        "devices",
-        "update-device",
-        json!({"device": laptop_key, "update": "now"}),
-    )
-    .await;
-    let managed = managed.unwrap_or_else(|error| {
-        panic!("the phone updates the laptop as it would the server: {error:?}")
-    });
-    assert!(
-        managed.get("updating").is_some(),
-        "the phone's update of the laptop is carried out by the laptop: {managed}"
-    );
 }
 
 /// The offer of a window the laptop has, made to the phone, as the record of the person's devices
