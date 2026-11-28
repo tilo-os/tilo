@@ -76,6 +76,9 @@ if [[ -z ${T_RUN_ID:-}${T_COMMIT:-} && -z $env_runtime_trees && -z ${TILO_NESTED
     mkdir -p "$(dirname "$out")"
     mv "$built" "$out"
     rm -rf "$fetched"
+    # t built it from this tree as it stands, so it is this tree's build: recorded here, as t's
+    # job records none (below).
+    "$repo_root/dist/dev/build-provenance.sh" write "$out" "$out/thin-app"
     echo "==> the session build is in $out" >&2
     exit 0
 fi
@@ -423,5 +426,13 @@ printf 'staged the nested session in %s\n' "$out"
 # session runs apps from are recorded, and so are the build directories they came from, which a
 # session of the same tree also reads directly (`shell-run.sh` runs `target/thin-dev` beside
 # `target/debug`).
-"$repo_root/dist/dev/build-provenance.sh" write \
-    "$out" "$out/thin-app" "$target/$thin_profile" "$target/$host_profile"
+#
+# On t (TILO_NESTED_SESSION_ON_T) nothing is recorded: the check's key, every file its job read,
+# says which tree made it, and the record's digest is a hash of every file of the tree, which
+# made each of them one of the build's inputs: a change to a walk's steps, a CI script or an
+# interpreted app missed the build and made the session again for an hour. Whoever takes the
+# build from t records it then (above).
+if [[ -z ${TILO_NESTED_SESSION_ON_T:-} ]]; then
+    "$repo_root/dist/dev/build-provenance.sh" write \
+        "$out" "$out/thin-app" "$target/$thin_profile" "$target/$host_profile"
+fi

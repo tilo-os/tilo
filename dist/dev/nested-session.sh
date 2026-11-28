@@ -280,7 +280,13 @@ fi
 # target/, or made before a source change — is refused by name: running it would run that
 # tree's code as this one's (dist/dev/build-provenance.sh, and the session that read another
 # tree's build as this tree's fixes failing).
-"$repo_root/dist/dev/build-provenance.sh" verify "$build_out" "$thin"
+#
+# A check on t is handed its build by a need (TILO_NESTED_SESSION_ON_T, which its t.toml sets),
+# whose key says which tree made it, so the build records none (nested-session-build.sh) and
+# the tree is not hashed again here.
+if [[ -z ${TILO_NESTED_SESSION_ON_T:-} ]]; then
+    "$repo_root/dist/dev/build-provenance.sh" verify "$build_out" "$thin"
+fi
 for name in tilo-session tilo-runtime tilo-launcher tilo-install tilo-app-package tilo-runtime-bundle \
             tilo-model-gateway tilo-ush tilo-control fs; do
     [[ -f $bin/$name ]] || die "missing $bin/$name (run without --no-build)"

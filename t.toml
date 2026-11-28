@@ -4009,7 +4009,7 @@ needs = ["image-env-runtime-dev-tree-x86_64", "chromium-engine", "nested-session
 # build carries. The paths are those checks' outputs: the engine runtime and product fonts this
 # build stages, the pinned font artifacts and test assets its build scripts read instead of
 # fetching.
-env = { TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees", TILO_CHROMIUM_ENGINE = "/target/chromium-engine", TILO_NESTED_FONTS = "/target/nested-session-fonts", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_TEST_ASSET_CACHE = "/target/test-assets" }
+env = { TILO_NESTED_SESSION_ON_T = "1", TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees", TILO_CHROMIUM_ENGINE = "/target/chromium-engine", TILO_NESTED_FONTS = "/target/nested-session-fonts", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_TEST_ASSET_CACHE = "/target/test-assets" }
 requires = ["arch=x86_64"]
 outputs = ["/target/nested-session/**"]
 timeout_secs = 5400
@@ -4198,7 +4198,7 @@ name = "nested-session-arm64"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash dist/dev/nested-session-build.sh /target/nested-session"
 needs = ["image-env-runtime-dev-tree-aarch64"]
-env = { TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees" }
+env = { TILO_NESTED_SESSION_ON_T = "1", TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees" }
 requires = ["arch=arm64"]
 outputs = ["/target/nested-session/**"]
 timeout_secs = 5400
@@ -8096,7 +8096,7 @@ name = "e2e/{proof}"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/test-env.sh bash tools/ci/session-proofs.sh {proof}"
 needs = ["font-seed", "nested-session", "collab-probe-binary"]
-env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_COLLAB_PROBE = "/target/debug/tilo-collab-probe" }
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_COLLAB_PROBE = "/target/debug/tilo-collab-probe", TILO_NESTED_SESSION_ON_T = "1" }
 requires = ["arch=x86_64"]
 isolation = "vm"
 outputs = ["/target/e2e/{proof}/**"]
@@ -8128,8 +8128,10 @@ proof = ["tilolang", "two-people", "mail-two-members", "agent-sessions", "sessio
 [[check]]
 name = "app-walk/{app}"
 run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/{app} {app} ${T_INPUT_WALK:+--only-walk \"$T_INPUT_WALK\"}"
-needs = ["font-seed", "nested-session", "tilolang-cli-binary"]
-env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_TILOLANG = "/target/debug/tilolang" }
+# The apps it walks are built from the tree with the session build's own `tilolang`, the one that
+# build's runtime runs.
+needs = ["font-seed", "nested-session"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1" }
 requires = ["arch=x86_64"]
 isolation = "vm"
 outputs = ["/target/app-walk/{app}/**"]
@@ -8165,7 +8167,7 @@ walk = ["activity", "browser", "calculator", "calendar", "camera", "canvas", "ch
 name = "key-latency/notes"
 run = "bash tools/test-env.sh bash tools/ci/key-latency.sh /target/key-latency/notes notes 'New note'"
 needs = ["font-seed", "nested-session", "tilolang-cli-binary"]
-env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_TILOLANG = "/target/debug/tilolang" }
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_TILOLANG = "/target/debug/tilolang", TILO_NESTED_SESSION_ON_T = "1" }
 requires = ["arch=x86_64"]
 isolation = "vm"
 outputs = ["/target/key-latency/notes/**"]
@@ -8213,7 +8215,7 @@ name = "run-headless"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/test-env.sh /target/debug/tilo-local headless --check --no-build --apps activity"
 needs = ["font-seed", "nested-session", "tilo-local-binaries"]
-env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session" }
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1" }
 requires = ["arch=x86_64"]
 isolation = "vm"
 timeout_secs = 1200
@@ -8224,7 +8226,7 @@ name = "run-desktop"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/test-env.sh /target/debug/tilo-local desktop --check --no-build --apps activity"
 needs = ["font-seed", "nested-session", "tilo-local-binaries"]
-env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session" }
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1" }
 requires = ["arch=x86_64"]
 isolation = "vm"
 timeout_secs = 1200
@@ -8865,7 +8867,7 @@ setup = { run = "dnf install -y --setopt=install_weak_deps=False podman ffmpeg-f
 # A story's people run
 # the `tilo` command against their own desktop, at the socket it serves its person's programs on
 # (the desktop API): it is the release the page stories drive, built once for them.
-env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo" }
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_NESTED_SESSION_ON_T = "1" }
 # The account folders a cloud story's person sees are FUSE mounts.
 requires = ["/dev/fuse", "arch=x86_64"]
 isolation = "vm"
