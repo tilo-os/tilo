@@ -365,12 +365,17 @@ impl Nearby {
             if !valid_hash(&item.hash) {
                 return Err("an offered file's content address is not one".to_owned());
             }
-            let Some(size) = content_shelf.size(&scope, &item.hash) else {
-                return Err("an offered file is not on this device's shelf".to_owned());
+            // The bytes need not be on this device: the receiver reads them through the
+            // workspace's one content path, from whichever device holds them. The size the
+            // offer states stands where this device keeps none of them.
+            let size = match content_shelf.size(&scope, &item.hash) {
+                Some(size) if item.size == 0 || item.size == size => size,
+                Some(_) => {
+                    return Err("an offered file's size is not what the shelf keeps".to_owned());
+                }
+                None if item.size != 0 => item.size,
+                None => return Err("an offered file is not on this device's shelf".to_owned()),
             };
-            if item.size != 0 && item.size != size {
-                return Err("an offered file's size is not what the shelf keeps".to_owned());
-            }
             carried.push((item, size));
         }
         for (item, size) in carried {
