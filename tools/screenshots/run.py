@@ -564,8 +564,7 @@ def reference_arguments(session: Session, plan: Plan, args: dict) -> dict:
 
 def invoke(session: Session, plan: Plan, step: dict, bindings: dict) -> dict:
     """Run one `invoke` step through the session's dispatch, as the person: what the action
-    answered, bound for the steps after it. A store that has not yet learned the app's record
-    kinds refuses the change; the action is asked again, where nothing was written."""
+    answered, bound for the steps after it."""
     resource = substitute(step["resource"], bindings)
     action = step["action"]
     args = substitute(step.get("args"), bindings) if step.get("args") is not None else None
@@ -573,25 +572,20 @@ def invoke(session: Session, plan: Plan, step: dict, bindings: dict) -> dict:
         raise Failed(f"invoke names a resource as text, got {resource!r}")
     if isinstance(args, dict):
         args = reference_arguments(session, plan, args)
-    answer = None
-    for attempt in range(2):
-        rows = until_actions(session, plan.app_id)
-        began = time.monotonic()
+    rows = until_actions(session, plan.app_id)
+    began = time.monotonic()
+    row = action_row(rows, resource, action)
+    while row is None:
+        if time.monotonic() - began >= 30:
+            offered = sorted({address(row)[0] for row in rows if address(row)})
+            raise Failed(f"{plan.app_id} offers no {action} of {resource}; it offers {offered}")
+        time.sleep(0.1)
+        rows = session.actions(app=plan.app_id)
         row = action_row(rows, resource, action)
-        while row is None:
-            if time.monotonic() - began >= 30:
-                offered = sorted({address(row)[0] for row in rows if address(row)})
-                raise Failed(f"{plan.app_id} offers no {action} of {resource}; it offers {offered}")
-            time.sleep(0.1)
-            rows = session.actions(app=plan.app_id)
-            row = action_row(rows, resource, action)
-        answer = session.invoke_row(row, args)
-        refused = refusal(answer)
-        if refused is None:
-            break
-        if "claims no kind" not in refused or attempt == 1:
-            raise Failed(f"{plan.app_id}'s {action} of {resource} was refused: {refused}")
-        time.sleep(0.5)
+    answer = session.invoke_row(row, args)
+    refused = refusal(answer)
+    if refused is not None:
+        raise Failed(f"{plan.app_id}'s {action} of {resource} was refused: {refused}")
     if step.get("bind"):
         bindings[step["bind"]] = bound(answer)
     return answer if isinstance(answer, dict) else {"answer": answer}
@@ -611,7 +605,7 @@ def press(session: Session, step) -> None:
         names=[name] if name else [],
         identities=[identity] if identity else [],
     ))
-    until(offered, f"the control {name or identity!r}", 120, 0.05)
+    until(offered, f"the control {name or identity!r}", 30, 0.05)
     if name:
         session.click_named(name, verb)
     else:
@@ -734,19 +728,28 @@ def launch(session: Session, plan: Plan) -> None:
     the answer is a control the shell offers ("Allow"). The app's window comes after it."""
     session.open(plan.app_id)
     began = time.monotonic()
+    answered = False
     while time.monotonic() - began < 120:
         allow = next(iter(session.targets(prefixes=["Allow"])), None)
         if allow is not None and (allow.get("name") or "").startswith("Allow"):
             try:
                 session.click_named(allow["name"])
             except Failed:
-                # The question may have been taken down between the listing and the press.
+                # The question may have been taken down between the listing and the press; the
+                # check below says whether it is answered.
                 pass
+            answered = True
             break
         # An app that asks nothing starts as it opens.
         if window_of(session, plan.app_id) is not None:
-            break
+            return
         time.sleep(0.05)
+    if answered:
+        # The person's yes is the question taken down: one still offered is no answer.
+        until(lambda: not any(
+            (target.get("name") or "").startswith("Allow")
+            for target in session.targets(prefixes=["Allow"])),
+            "the question to be answered", 10, 0.05)
 
 
 def run_situation(session: Session, plan: Plan, situation: Situation, size: str,
@@ -758,12 +761,8 @@ def run_situation(session: Session, plan: Plan, situation: Situation, size: str,
     try:
         launch(session, plan)
         # The window's process drew before its instance answers actions: a step that arrived
-        # earlier would reach a store that does not know the app's records yet. A window that
-        # does not draw its own frame still takes the plan's steps.
-        try:
-            session.answering(plan.app_id, deadline=120)
-        except Failed:
-            pass
+        # earlier would reach a store that does not know the app's records yet.
+        session.answering(plan.app_id)
         fit_window(session, plan, viewport)
         drive(session, plan, situation)
         shots = capture(session, plan, situation, size, app_dir, viewport)
