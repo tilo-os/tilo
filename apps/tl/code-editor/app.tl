@@ -2596,7 +2596,7 @@ view file_view(e: Entry) {
     let p = project
     ui.NavShell(content_kind: .page, title: e.name) {
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 file_code(p, e)
             }
         }
@@ -2661,7 +2661,7 @@ view command_view(c: Command) {
     let p = project
     ui.NavShell(content_kind: .document, title: c.command) {
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 page {
                     stack(gap: .group) {
                         ui.Facts {

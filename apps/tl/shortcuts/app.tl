@@ -3599,7 +3599,7 @@ view window(w: Workbench) {
             }
         }
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 page {
                     stack(gap: .group) {
                         if w.failure != "" {

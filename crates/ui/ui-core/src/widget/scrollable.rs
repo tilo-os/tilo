@@ -1675,7 +1675,15 @@ impl Widget for Scrollable {
             } else {
                 Dimension::auto()
             },
-            align_self: self.fill_parent_height.then_some(taffy::AlignSelf::Stretch),
+            // A scroller that holds its content is never stretched by the box around it: it
+            // stands as tall as what it holds, as every box does. One that fills the room takes it.
+            align_self: if self.fill_parent_height {
+                Some(taffy::AlignSelf::Stretch)
+            } else if self.max_height == Some(f32::INFINITY) {
+                Some(taffy::AlignSelf::FlexStart)
+            } else {
+                None
+            },
             // Vertical content must keep its intrinsic height so overflow is
             // measurable. Scope the flex-row cross-axis opt-out to this
             // parent; child `align_self` remains available to normal Row and

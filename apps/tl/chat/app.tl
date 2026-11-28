@@ -2533,7 +2533,7 @@ view person_card_of(who: Actor) {
 view people(all: Conversations) {
     ui.NavShell(content_kind: .page, title: "People") {
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 page {
                     for p in workspace.members.people {
                         row(gap: .related, align: .center) {
@@ -2564,7 +2564,7 @@ view people(all: Conversations) {
 view reports(all: Conversations) {
     ui.NavShell(content_kind: .page, title: "Reports") {
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 page {
                     if not moderates(invoker) {
                         ui.EmptyState("Only moderators read reports", icon: .shield)

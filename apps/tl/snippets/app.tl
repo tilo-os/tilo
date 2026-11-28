@@ -770,7 +770,7 @@ view snippets_window(lib: Library) {
                 } else if let snippet = open_now {
                     // One view in the column, scrolling: where it is filed, above its page, which
                     // a narrow window carries past the edge rather than squeezing.
-                    ui.Scroll {
+                    ui.Scroll(fill_height: true) {
                         stack(gap: .group) {
                             filed_under(snippet, place, opened)
                             snippet_page(snippet)

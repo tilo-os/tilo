@@ -1283,7 +1283,7 @@ view tester(w: Workspace) {
         content: {
             // The column scrolls as one: on a phone the editor, the answer and its controls
             // stand longer than the window.
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 stack(gap: .tight) {
                     url_bar(w)
                     let hint = variable_hint(w)

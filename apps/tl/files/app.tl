@@ -3252,7 +3252,7 @@ view entry_list(
 /// A folder as cards, each opening what it stands for: a picture shows the preview the device
 /// made of it, and everything else its kind's glyph.
 view entry_grid(f: Files, s: Session, entries: List<Entry>) {
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         page(full) {
             // A card stands for a resource, and an entry of this device's disk is no resource:
             // the card carries the entry's own words and a press names its path.

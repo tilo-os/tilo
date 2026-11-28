@@ -1770,10 +1770,10 @@ view board(t: Tasks) {
             places_side(t, chosen)
         }
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 page(full, fill: true) {
                     stack(gap: .group, fill: true) {
-                        ui.Scroll(across: true) {
+                        ui.Scroll(across: true, fill_height: true) {
                             ui.Board(name: "Tasks") {
                                 for s in cases(Status) {
                                     // A step under a task of the same place stands with it, never
@@ -1836,7 +1836,7 @@ view threads(t: Tasks) {
                     icon: .message_square,
                 )
             } else {
-                ui.Scroll {
+                ui.Scroll(fill_height: true) {
                     page {
                         stack(gap: .tight) {
                             for c in spoken {
@@ -2014,7 +2014,7 @@ view project_list(p: Project) {
 /// A project's board: a list per column of its statuses, each open task a card.
 view project_board(p: Project) {
     std.page(p, canvas: true, fill: true) {
-        ui.Scroll(across: true) {
+        ui.Scroll(across: true, fill_height: true) {
             ui.Board(name: p.name) {
                 for s in cases(Status) {
                     let cards = column(.some(p), s)

@@ -1744,7 +1744,7 @@ view commit_box(g: Repository, s: Session, message: State<Text>) {
 }
 
 view change_detail(g: Repository, s: Session, c: Change) {
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         stack(padding: .section, gap: .related) {
             row(gap: .related, align: .center, wrap: true) {
                 ui.Text(file_name(c.path), role: .label)
@@ -1847,7 +1847,7 @@ view change_code(s: Session, c: Change) {
             } else if language_of(s, c.language) == "typst" { .typst } else { .plain_text },
         )
     } else {
-        ui.Scroll(across: true) {
+        ui.Scroll(across: true, fill_height: true) {
             stack(min: 160rem) {
                 ui.CodeEditor(
                     bind: c.unified,
@@ -1902,13 +1902,13 @@ view code_column(s: Session, c: Change, old: Bool) {
             )
         }
     } else if old {
-        ui.Scroll(across: true) {
+        ui.Scroll(across: true, fill_height: true) {
             stack(min: 80rem) {
                 ui.CodeEditor(bind: c.left, read_only: true, gutter: false, language: .plain_text)
             }
         }
     } else {
-        ui.Scroll(across: true) {
+        ui.Scroll(across: true, fill_height: true) {
             stack(min: 80rem) {
                 ui.CodeEditor(bind: c.right, read_only: true, gutter: false, language: .plain_text)
             }
@@ -2021,7 +2021,7 @@ view commit_row(c: WireCommit) {
 }
 
 view commit_page(c: WireCommit, read: Bool, files: List<CommitFile>) {
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         stack(padding: .group, gap: .section, max: 60rem) {
             ui.Text(c.summary, role: .title)
             row(gap: .related, align: .center) {
@@ -2111,7 +2111,7 @@ view branches(g: Repository) {
     state wt_start: Text = "HEAD"
     ui.NavShell(content_kind: .page, title: "Branches", sidebar_title: "Git") {
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 stack(padding: .group, gap: .group, max: 64rem) {
                     ui.Section("Branches") {
                         ui.VirtualList(name: "Branches", selection_follows_focus: true) {

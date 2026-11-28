@@ -3192,7 +3192,7 @@ view inspect(m: Message) {
     let subject = if m.subject.trim() == "" { "No subject" } else { m.subject }
     ui.NavShell(content_kind: .page, title: subject) {
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 page {
                     stack(gap: .section) {
                         if m.unread {

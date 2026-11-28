@@ -1559,7 +1559,7 @@ view review_page(v: Vault) {
     let weak = checked.filter(i -> i.concerns.contains("weak")).len()
     let old = checked.filter(i -> i.concerns.contains("stale")).len()
     let troubled = checked.filter(i -> not i.concerns.is_empty())
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
                 text("Password review", role: .title)
@@ -1622,7 +1622,7 @@ view review_page(v: Vault) {
 view transfer_page(v: Vault) {
     // A file no password protects is exported only once its person has said they know that.
     state acknowledged: Bool = false
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
                 text("Import and export", role: .title)

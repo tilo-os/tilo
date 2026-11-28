@@ -524,7 +524,7 @@ view page_sheet(
             if p.picture == "" {
                 ui.Skeleton(.media, aspect: .portrait)
             } else {
-                ui.Scroll(across: true) {
+                ui.Scroll(across: true, fill_height: true) {
                     ui.Image(
                         p.picture,
                         alt: "Page {index} of {d.pages.len()}",

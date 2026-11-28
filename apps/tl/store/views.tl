@@ -326,7 +326,7 @@ view app_page(a: App) {
     let verb = verb_of(a, s.flatpak)
     let why = refusal(a, s.flatpak)
     let report = s.reports.find(r -> r.identity == a.identity)
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         stack(gap: .section) {
             ui.ObjectHeader(
                 a.name,
@@ -437,7 +437,7 @@ view app_page(a: App) {
             }
             if not a.screenshots.is_empty() {
                 ui.Section("Screenshots") {
-                    ui.Scroll(across: true) {
+                    ui.Scroll(across: true, fill_height: true) {
                         row(gap: .related) {
                             for shot in a.screenshots {
                                 ui.Image(shot, alt: "Screenshot of {a.name}", fit: .cover)

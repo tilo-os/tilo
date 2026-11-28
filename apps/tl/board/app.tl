@@ -74,7 +74,7 @@ action rename_column(col: Column, title: Text) {
 /// holds its actions, and opens in a page of its own.
 view board(b: Board) {
     std.page(b, canvas: true, fill: true, empty: b.columns.is_empty()) {
-        ui.Scroll(across: true) {
+        ui.Scroll(across: true, fill_height: true) {
             ui.Board {
                 for col in b.columns {
                     // A column adds at its foot, in its own place: typing there puts the card

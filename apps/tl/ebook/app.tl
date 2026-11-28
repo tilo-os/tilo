@@ -1126,7 +1126,7 @@ view library(lib: Library) {
                     message: "Open an EPUB file and it stands here, keeping your place as you read.",
                 )
             } else {
-                ui.Scroll {
+                ui.Scroll(fill_height: true) {
                     page(full) {
                         ui.MediaGrid(size: .regular) {
                             for b in shelf(lib, invoker) {
@@ -1153,7 +1153,7 @@ view library_settings(lib: Library) {
     // The face a person is renaming, and what they typed: one face's row is edited at a time.
     state renaming: Text = ""
     state draft: Text = ""
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
                 text("Reading settings", role: .title)
@@ -1319,7 +1319,7 @@ view found_books(lib: Library, found: Collection<Found>) {
     // The book a download made opens as its own page: the window's answer to what the press
     // made.
     on show(b: Book): open(b)
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
                 text("Find a book online", role: .title)
@@ -1516,7 +1516,7 @@ view book_page(b: Book) {
             }
         }
         sidebar: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 stack(gap: .group) {
                     ui.NavList(selected: "{chapter}") {
                         for c in b.chapters {
@@ -1808,7 +1808,7 @@ view chapter_page(c: Chapter) {
             }
         }
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 page {
                     ui.Reading(
                         value: c.body,
@@ -1830,7 +1830,7 @@ view chapter_page(c: Chapter) {
 /// A mark's own page: the passage, what it says, the comments on it, and the way into the book.
 view mark_page(m: Mark) {
     let lib = root Library
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
                 text(m.excerpt, role: .title)

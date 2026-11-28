@@ -195,7 +195,7 @@ view setup(a: Assistant, p: models.Models) {
     state key: Text = ""
     state note: Text = ""
     let keyless = p.providers.find(x -> not x.signs_in and not x.configured)
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         stack(gap: .group, padding: .group, align: .center) {
             ui.EmptyState(
                 "Choose the AI your assistant uses",

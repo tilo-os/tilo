@@ -3166,6 +3166,11 @@
           "type": "bool"
         },
         {
+          "name": "fill_height",
+          "doc": "Fill the height of the room it is given rather than standing as tall as its content: a page whose scroller takes the window, where a row of cards stands as tall as its cards.",
+          "type": "bool"
+        },
+        {
           "name": "label",
           "doc": "What the region holds, for assistive technology: Tab stops on a region whose content overflows and announces it (\"Identity setup, step 2 of 4: Protect\").",
           "type": {

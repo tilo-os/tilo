@@ -1392,7 +1392,7 @@ view place_page(place: Place) {
     let w = root Locations
     let imperial = settings.locale.measurement == .Imperial
     let here = reading_of(readings, place)
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
                 update_bar(w)

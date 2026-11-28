@@ -102,7 +102,7 @@ view writer(d: Document) {
                         on dismiss: dismiss_notice(d)
                     }
                 }
-                ui.Scroll {
+                ui.Scroll(fill_height: true) {
                     page {
                         stack(gap: .group) {
                             ui.TextInput(
@@ -526,7 +526,7 @@ template view side_panel(
     comment_start: Int,
     comment_end: Int,
 ) {
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         stack(gap: .group, padding: .related) {
             row(gap: .tight, align: .center) {
                 text(panel_name(panel), role: .heading)

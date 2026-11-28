@@ -21,6 +21,9 @@ pub struct ScrollProps {
     /// Show the bar for as long as the content overflows, not only while it is scrolled: a card
     /// held to a height whose words go on below it, so the person sees there is more.
     pub shows_bar: bool,
+    /// Fill the height of the room it is given rather than standing as tall as its content: a page
+    /// whose scroller takes the window, where a row of cards stands as tall as its cards.
+    pub fill_height: bool,
     /// What the region holds, for assistive technology: Tab stops on a region whose content
     /// overflows and announces it ("Identity setup, step 2 of 4: Protect").
     pub label: Option<String>,
@@ -55,6 +58,7 @@ impl Described for Scrollable {
             across,
             both,
             shows_bar,
+            fill_height,
             label,
             reveals_focus,
             keep,
@@ -79,6 +83,11 @@ impl Described for Scrollable {
         if shows_bar {
             scroll = scroll.always_visible();
         }
+        if !fill_height {
+            // The rule every box follows: it stands as tall as what it holds unless it is asked to
+            // fill the room. A scroller that fills is the exception, not the first shape.
+            scroll = scroll.fit_content_height();
+        }
         if let Some(label) = label {
             scroll = scroll.with_label(label);
         }
@@ -96,6 +105,12 @@ impl Described for Scrollable {
     }
 
     fn set_props(&mut self, props: ScrollProps) -> bool {
+        // How tall the scroller stands is part of how the view is built, not something one already
+        // standing changes: a view that changes it is built again.
+        let content_sized = !props.fill_height;
+        if content_sized != (self.max_height == Some(f32::INFINITY)) {
+            return false;
+        }
         let same_axis = if props.both {
             matches!(self.axis, super::ScrollAxis::Both)
         } else {
@@ -201,6 +216,70 @@ mod tests {
             name(&scroll),
             None,
             "a region left unnamed is unnamed again"
+        );
+    }
+
+    /// A scroller follows the rule every box follows: it stands as tall as what it holds. Only a
+    /// page that takes the window says it fills the room. How tall it stands is how it is built,
+    /// so a view that changes it is built again.
+    #[test]
+    fn a_scroller_stands_as_tall_as_its_content_unless_it_is_asked_to_fill() {
+        use crate::widget::arrange::Stack;
+        use crate::widget::scrollable::test_support::host_solve;
+        use tilo_ui_controls::widget::Container;
+        use tilo_ui_controls::widget::Text;
+
+        fn find(widget: &dyn Widget, name: &str, out: &mut Vec<f64>) {
+            if widget.name() == name {
+                out.push(widget.get_rect().height());
+            }
+            widget.for_each_child(&mut |child| find(child, name, out));
+        }
+
+        fn height(fill_height: bool) -> f64 {
+            let content = Stack::stack()
+                .push(Box::new(Text::new("one line")))
+                .push(Box::new(Text::new("another")));
+            let scroll = Scrollable::from_props(
+                "body",
+                ScrollProps {
+                    content: Some(Box::new(content)),
+                    fill_height,
+                    ..ScrollProps::default()
+                },
+            );
+            let mut host = Container::new()
+                .with_no_padding()
+                .with_size(200.0, 300.0)
+                .with_child(Box::new(scroll));
+            host_solve(&mut host, 200.0, 300.0);
+            let mut found = Vec::new();
+            find(&host, "Scrollable", &mut found);
+            *found.first().expect("the scroller stands")
+        }
+
+        let held = height(false);
+        assert!(
+            held < 150.0,
+            "a 300-tall room holding two lines leaves the scroller their height: {held}"
+        );
+        let filling = height(true);
+        assert!(
+            (filling - 300.0).abs() < 1.0,
+            "asked to fill, it takes the room: {filling}"
+        );
+
+        let mut scroll = Scrollable::from_props("body", ScrollProps::default());
+        assert!(
+            !scroll.set_props(ScrollProps {
+                fill_height: true,
+                ..ScrollProps::default()
+            }),
+            "a view that changes how tall it stands is built again"
+        );
+        assert!(
+            scroll.set_props(ScrollProps::default()),
+            "the same height is no rebuild"
         );
     }
 }

@@ -3078,7 +3078,7 @@ view timeline(
         std.add_entry(std.say("New event, such as Lunch with Sam Friday at 1pm"), new_event(c))
         // The timeline draws the hours, the all-day lane, the month's bars and the now line; in a
         // window too short for all its hours it scrolls under the bar that keeps it there.
-        ui.Scroll(fill: 1.0) {
+        ui.Scroll(fill: 1.0, fill_height: true) {
             ui.Timeline(
                 label: std.say("Calendar"),
                 range: if place == "day" {

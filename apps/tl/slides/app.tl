@@ -1685,7 +1685,7 @@ view slide_page(s: Slide) {
     let d = root Deck
     ui.NavShell(content_kind: .page, title: slide_title(s, d.slides.index_of(s) ?? 0)) {
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 stack(gap: .group, padding: .related) {
                     slide_picture(d, s, "Slide")
                     ui.Text("Speaker notes", role: .caption, secondary: true)
@@ -1704,7 +1704,7 @@ view box_page(e: Element) {
     if let s = box_slide(e) {
         ui.NavShell(content_kind: .page, title: slide_title(s, d.slides.index_of(s) ?? 0)) {
             content: {
-                ui.Scroll {
+                ui.Scroll(fill_height: true) {
                     stack(gap: .group, padding: .related) {
                         slide_picture(d, s, "Slide")
                         ui.Text("The box's words", role: .caption, secondary: true)

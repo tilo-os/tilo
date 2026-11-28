@@ -1553,7 +1553,7 @@ view merge_source(s: Session, which: Text, name: Text, label: Text) {
     let word = language_word(label)
     stack(gap: .tight, fill: 1.0, min: 16rem, height: 16rem) {
         source_head(name, label)
-        ui.Scroll(fill: 1.0) {
+        ui.Scroll(fill: 1.0, fill_height: true) {
             if which == "base" {
                 ui.CodeEditor(
                     bind: s.base,

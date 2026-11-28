@@ -707,7 +707,7 @@ template view tree<R, T>(
         content: {
             if opened != .none {
                 // Another item opens at its top, not where the last one was left.
-                ui.Scroll(shows: if let x = opened { path(x) }) {
+                ui.Scroll(shows: if let x = opened { path(x) }, fill_height: true) {
                     // The page is the view's: `doc` gives its blocks as one stack at the page's
                     // own rhythm, so a heading keeps its content a step under it and more room
                     // under the block over it.
@@ -759,7 +759,7 @@ view document<R>(of: R, content: View) {
 /// beside it gives it the content column of its own shell, so the list stays beside the page
 /// instead of the page growing out of the row it was opened from.
 template view document_page(content: View) {
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         page {
             // A document's blocks are groups of their own: the gutter between groups stands
             // over each section's heading, which keeps its content a step under it, so a
@@ -820,7 +820,7 @@ view page<R>(
             if empty {
                 ui.EmptyState(phrase("tilolang-empty"), icon: meta(of).icon)
             } else {
-                ui.Scroll {
+                ui.Scroll(fill_height: true) {
                     if canvas {
                         page(full, fill: fill) {
                             stack(gap: .group, fill: fill) {
@@ -1146,7 +1146,7 @@ view call<R>(of: R, join: Option<Action> = .none, hearing: (host.CallMember) -> 
                         message: phrase("tilolang-call-empty-message"),
                     )
                 } else {
-                    ui.Scroll {
+                    ui.Scroll(fill_height: true) {
                         page {
                             stack(gap: .related) {
                                 if not pictured.is_empty() {
@@ -1435,7 +1435,7 @@ view history<R>(of: R) {
         // It stands where the page did, so it keeps the page's gutters.
         let titled = meta(of).title
         let name = if titled.trim() == "" { phrase("tilolang-untitled") } else { titled }
-        ui.Scroll {
+        ui.Scroll(fill_height: true) {
             page {
                 section(phrase("tilolang-history-of", title: name)) {
                     for s in steps {

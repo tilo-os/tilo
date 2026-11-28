@@ -283,7 +283,7 @@ view gallery(g: Gallery) {
             } else {
                 // The scroller stays as the sidebar picks another page, so it is told which page
                 // it shows: each opens at its top.
-                ui.Scroll(shows: showing) {
+                ui.Scroll(shows: showing, fill_height: true) {
                     stack(padding: .group, max: 72rem) {
                         if showing == "basics" {
                             basics(g)
@@ -608,7 +608,7 @@ view release_board(g: Gallery) {
                 secondary: true,
             )
         }
-        ui.Scroll(across: true) {
+        ui.Scroll(across: true, fill_height: true) {
             ui.Board(name: "Release") {
                 for stage in ["To do", "Doing", "Done"] {
                     let cards = g.release_items.filter(x -> x.stage == stage)

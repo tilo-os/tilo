@@ -92,7 +92,7 @@ view reader(d: Document) {
             }
         }
         content: {
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 page(full, fill: true) {
                     stack(gap: .group, fill: true) {
                         if d.trouble != "" {
@@ -1025,7 +1025,7 @@ view review_panel(d: Document, tab: State<Int>) {
                 ui.Segment("Signing")
                 on change(i): set(tab, i)
             }
-            ui.Scroll {
+            ui.Scroll(fill_height: true) {
                 review_body(d, tab)
             }
         }

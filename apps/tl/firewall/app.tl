@@ -937,7 +937,7 @@ view window(f: Firewall) {
         // What firewalld said when it refused what the configuration asked, so a rule the person
         // changed never looks in force when it is not. The page scrolls under the bar, and a
         // place that is one of its sections brings that section into view.
-        ui.Scroll(shows: shown_kind, keep: section) {
+        ui.Scroll(shows: shown_kind, keep: section, fill_height: true) {
             stack {
                 // The workspace's configuration is this device's: when it changed somewhere else,
                 // or an undo took it back, the window at this device hands it to firewalld. The

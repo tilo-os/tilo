@@ -4126,7 +4126,7 @@ view bookmarks_list(b: Browser, query: Text) {
     if found.is_empty() {
         ui.EmptyState("No bookmarks yet", icon: .star)
     } else {
-        ui.Scroll {
+        ui.Scroll(fill_height: true) {
             stack {
                 for folder in folders {
                     ui.Section(if folder == "" { "Top of the bookmarks" } else { folder }) {
@@ -4286,7 +4286,7 @@ view history_list(b: Browser, query: Text) {
     if visits.is_empty() and imported.is_empty() {
         ui.EmptyState("No pages visited yet", icon: .clock)
     } else {
-        ui.Scroll {
+        ui.Scroll(fill_height: true) {
             stack {
                 for v in visits {
                     visit_row(v)

@@ -119,7 +119,7 @@ view reading_page(n: device.Notice) {
             body: {
                 // Another notice is another page: it opens at its own top, not where the last was
                 // left.
-                ui.Scroll(shows: "{n.number}") {
+                ui.Scroll(shows: "{n.number}", fill_height: true) {
                     stack(gap: .section) {
                         ui.Text(n.title, role: .heading)
                         if n.from != "" {

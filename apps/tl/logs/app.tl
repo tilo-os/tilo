@@ -423,7 +423,7 @@ view journal_page(l: Logs, now: device.Journal, entries: List<device.JournalEntr
                     role: .caption,
                     secondary: true,
                 )
-                ui.Scroll(label: "Journal entries") {
+                ui.Scroll(label: "Journal entries", fill_height: true) {
                     stack(gap: .none) {
                         for entry in entries {
                             let key = entry_key(entry)

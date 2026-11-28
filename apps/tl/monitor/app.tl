@@ -534,7 +534,7 @@ view processes_pane(
             if rows.is_empty() {
                 ui.EmptyState("No processes match the search", icon: .activity)
             } else {
-                ui.Scroll(label: "Processes") {
+                ui.Scroll(label: "Processes", fill_height: true) {
                     stack(gap: .none) {
                         for line in rows {
                             process_row(line, chosen, closed)

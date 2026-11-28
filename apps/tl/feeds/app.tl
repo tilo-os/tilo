@@ -1132,7 +1132,7 @@ view article_page(a: Article) {
     let lib = root Library
     let reader = lib.readers.first() ?? Reader()
     // The article scrolls in the column it is read in, as a page longer than the window is.
-    ui.Scroll {
+    ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
                 row(gap: .related, wrap: true) {
