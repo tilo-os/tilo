@@ -204,24 +204,44 @@ mod tests {
     }
 
     /// The banner a person reads: the title names the device on one line and the body says what
-    /// happens here in one sentence. Both are painted whole at the banner's own width, never cut
-    /// with an ellipsis.
+    /// happens here in one sentence. The shell's banner, the toolkit's own, paints both whole at a
+    /// banner's width, never cut with an ellipsis.
     #[test]
     fn a_version_notice_reads_whole_on_its_banner() {
         let ours = neighbour_wire::PEER_PROTOCOL_VERSION;
         for theirs in [ours.wrapping_add(2), ours.wrapping_sub(2)] {
             for device in [Some("Framework 16"), None] {
                 let (title, body) = text(theirs, device);
-                let mut text = ui::TextRenderer::new();
-                let theme = ui::Theme::dark();
-                let words = |text: &mut ui::TextRenderer, width| {
-                    ui::widget::toast::painted_words(text, &theme, &title, &body, "Updates", width)
-                };
+                let content =
+                    ui::widget::BannerContent::new(ui::widget::BannerKind::Warning, &title)
+                        .with_message(Some(body.clone()))
+                        .with_source(Some("Updates"));
                 // A banner card is 360 points wide; at 2000 points nothing needs eliding or
                 // clamping. A line break may drop the space that ended it, so the banner may paint
                 // exactly one glyph fewer per extra line and not one more.
-                let (banner_glyphs, banner_lines) = words(&mut text, 360.0);
-                let (whole_glyphs, whole_lines) = words(&mut text, 2000.0);
+                let painted = |width: f64| {
+                    let theme = ui::Theme::dark();
+                    let mut text = ui::TextRenderer::new();
+                    let height = ui::widget::Banner::height(&content, width, &mut text, &theme);
+                    let rect = ui::vello::kurbo::Rect::new(0.0, 0.0, width, height);
+                    let mut scene = ui::vello::Scene::new();
+                    ui::widget::Banner::paint(
+                        &mut ui::paint::PaintCtx::new(
+                            &mut scene,
+                            ui::vello::kurbo::Affine::IDENTITY,
+                            &mut text,
+                            &theme,
+                        ),
+                        rect,
+                        &content,
+                        ui::vello::kurbo::Point::new(-1.0, -1.0),
+                    );
+                    let runs = &scene.encoding().resources.glyph_runs;
+                    let glyphs = runs.iter().map(|run| run.glyphs.len()).sum::<usize>();
+                    (glyphs, runs.len())
+                };
+                let (banner_glyphs, banner_lines) = painted(360.0);
+                let (whole_glyphs, whole_lines) = painted(2000.0);
                 assert_eq!(
                     banner_glyphs + (banner_lines - whole_lines),
                     whole_glyphs,

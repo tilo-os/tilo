@@ -153,8 +153,6 @@ mod scrollbar_render_test;
 mod tab_strip_test;
 #[path = "text_scaled_once.rs"]
 mod text_scaled_once;
-#[path = "toast_test.rs"]
-mod toast_test;
 #[path = "tooltip_render_test.rs"]
 mod tooltip_render_test;
 #[path = "touch_gestures_test.rs"]
