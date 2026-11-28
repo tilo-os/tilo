@@ -3,13 +3,15 @@
 /// read from the workspace's own governance (`workspace.access`, the session's reading), and every
 /// choice is that resource's own verb: a change here is the change an agent, a script and another
 /// device make, decided by the workspace's rules whatever this page offered.
-view workspace_pane() {
+view workspace_pane(s: Settings) {
     state name: Text = ""
     state new_role: Text = ""
     state new_agent: Text = ""
     state limit_agent: Text = ""
     state limit_dollars: Text = ""
     state confirming_delete: Bool = false
+    state invite_role: Text = "Editor"
+    state invite_name: Text = ""
     let access = workspace.access
     if let gov = access.governance {
         ui.Section("This workspace") {
@@ -33,6 +35,50 @@ view workspace_pane() {
                     } else { "Shared with the people below" },
                 )
                 ui.Property("Its agents", "{access.agent_answers.len()} answered")
+            }
+            if gov.can_invite {
+                ui.Section("Invite someone") {
+                    ui.Text(
+                        "An invitation is a link into this workspace at the part you choose. Hand it to them however you like; their device joins with it.",
+                        role: .caption,
+                        secondary: true,
+                    )
+                    row(gap: .related, align: .center, wrap: true) {
+                        ui.TextInput(
+                            bind: invite_name,
+                            placeholder: "What the invitation calls them",
+                            fill,
+                        )
+                        ui.Dropdown(
+                            bind: invite_role,
+                            options: [
+                                "Viewer",
+                                "Commenter",
+                                "Editor",
+                                "Moderator",
+                                "Administrator",
+                            ],
+                            caption: "The part it brings them in at",
+                        )
+                        ui.Button(
+                            "Make an invitation",
+                            icon: .user_plus,
+                            role: .primary,
+                            size: .small,
+                        ) {
+                            on press: make_invite(s, invite_role, invite_name, gov.workspace)
+                        }
+                    }
+                    if s.invite_link != "" {
+                        ui.ListRow("The invitation", secondary: s.invite_link, icon: .link) {
+                            trailing: {
+                                ui.Button("Copy the link", size: .small) {
+                                    on press: copy_invite(s.invite_link)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             row(gap: .related, align: .center, wrap: true) {
                 if gov.leavable {
@@ -538,4 +584,68 @@ fn agent_name(id: Text) -> Text {
     if let found = roster.agents.filter(a -> a.id == id).first() {
         found.name
     } else { short_id(id) }
+}
+
+/// What asking the session to make an invitation takes: the part it brings the person in at,
+/// what the invitation calls them, and the workspace.
+type InviteAsk {
+    role: Option<Text>
+    invitee_name: Option<Text>
+    workspace: Option<Text>
+}
+
+/// Make an invitation into the workspace in front, as the person at this desktop: the link the
+/// workspace's holder signed, which their device joins with.
+action make_invite(s: Settings, role: Text, name: Text, workspace: Text) (
+    icon: .user_plus,
+    label: "Invite someone",
+) {
+    let text = json.encode(
+        InviteAsk(
+            role: .some(role),
+            invitee_name: if name == "" { .none } else { .some(name) },
+            workspace: .some(workspace),
+        ),
+    )
+    match json.parse(text) {
+        .ok(ask) => {
+            let answer = actions.call(address: "session:invite#issue-invitation", arguments: ask)
+            if answer.status == .ended {
+                if let out = answer.output {
+                    let link = invitation_link(out)
+                    if link != "" {
+                        s.invite_link = link
+                    }
+                }
+            }
+        }
+        .err(why) => {}
+    }
+}
+
+/// The link an invitation answer carries.
+fn invitation_link(value: json.Value) -> Text {
+    match value {
+        .object(fields) => match fields.get("link") {
+            .some(found) => match found {
+                .string(text) => text,
+                .object(inner) => "",
+                .array(items) => "",
+                .number(number) => "",
+                .bool(flag) => "",
+                .null => "",
+            },
+            .none => "",
+        },
+        .string(text) => "",
+        .array(items) => "",
+        .number(number) => "",
+        .bool(flag) => "",
+        .null => "",
+    }
+}
+
+/// Put an invitation's link on the clipboard, to hand to whoever is being invited.
+action copy_invite(link: Text) uses clipboard (icon: .copy, label: "Copy the invitation link") {
+    clipboard.copy(link)
 }

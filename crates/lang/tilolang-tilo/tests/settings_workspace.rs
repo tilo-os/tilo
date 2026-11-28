@@ -574,3 +574,29 @@ fn agents_are_added_managed_and_limited_from_the_page() {
         Some(Value::Opt(Some(Box::new(Value::Int(5_000_000)))))
     );
 }
+
+/// An invitation is made through the session's own invite: the link the workspace's holder
+/// signed, to hand to whoever is invited.
+#[test]
+fn an_invitation_is_made_through_the_sessions_invite() {
+    let (host, view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Make an invitation"),
+    )
+    .expect("the invitation is asked for");
+    let asked: Vec<String> = sent
+        .all()
+        .iter()
+        .map(|invocation| format!("{invocation:?}"))
+        .collect();
+    assert!(
+        asked
+            .iter()
+            .any(|invocation| invocation.contains("session:invite")),
+        "the session's invite is asked: {asked:?}"
+    );
+}

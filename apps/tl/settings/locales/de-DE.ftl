@@ -2987,6 +2987,17 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-everyone-2 = Alle
     .w-mine = Meine
     .w-the-workspace-s-access-can-t = Der Zugriff des Arbeitsbereichs kann hier noch nicht gelesen werden; öffne den Arbeitsbereich, und er erscheint.
+    .w-invite-someone = Jemanden einladen
+    .w-an-invitation-is-a-link-into = Eine Einladung ist ein Link in diesen Arbeitsbereich, in dem Teil, den du wählst. Gib ihn weiter, wie du willst; ihr Gerät tritt damit bei.
+    .w-what-the-invitation-calls-them = Wie die Einladung sie nennt
+    .w-viewer = Betrachter
+    .w-commenter = Kommentator
+    .w-editor = Bearbeiter
+    .w-moderator = Moderator
+    .w-the-part-it-brings-them-in = Der Teil, in den sie sie bringt
+    .w-make-an-invitation = Eine Einladung machen
+    .w-the-invitation = Die Einladung
+    .w-copy-the-link = Den Link kopieren
 
 
 d-x5mccl3q = Personenwörter II
@@ -3014,3 +3025,33 @@ d-gueg4qbq = Antwortmenü
     .w-allow = Erlauben
     .w-ask-first = Erst fragen
     .w-not-allowed = Nicht erlauben
+
+d-2s2ow5sz = Einladungslink
+    .doc = Der Link, den die letzte hier gemachte Einladung trägt, bis eine andere gemacht wird.
+
+d-xe2nwf2d = Einladungsanfrage
+    .doc = Was es braucht, die Sitzung um eine Einladung zu bitten: der Teil, in den sie die Person bringt, wie die Einladung sie nennt, und der Arbeitsbereich.
+    .noun = { $count ->
+        [one] Einladungsanfrage
+       *[other] Einladungsanfragen
+    }
+
+d-2by6lbya = Rolle
+
+d-trnzgagk = Name der eingeladenen Person
+
+d-j5civxc7 = Arbeitsbereich
+
+d-uu5e3dnp = Jemanden einladen
+    .doc = Eine Einladung in den Arbeitsbereich im Vordergrund machen, als die Person an diesem Desktop: der Link, den der Halter des Arbeitsbereichs signiert hat und mit dem ihr Gerät beitritt.
+
+d-uu5e3dnp-role = Rolle
+
+d-uu5e3dnp-name = Name
+
+d-uu5e3dnp-workspace = Arbeitsbereich
+
+d-y6o7yd4n = Den Einladungslink kopieren
+    .doc = Den Link einer Einladung in die Zwischenablage legen, um ihn der eingeladenen Person zu geben.
+
+d-y6o7yd4n-link = Link
