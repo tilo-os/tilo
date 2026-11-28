@@ -379,6 +379,14 @@ pub struct PartView {
 }
 
 impl PartView {
+    /// The person's language or formats moved: the view runs again in the words and dates it
+    /// reads now when it next draws, so a language chosen while it runs reaches what it says.
+    pub(crate) fn person_changed(&mut self) {
+        if let Some(open) = self.open.as_mut() {
+            open.instance.person_changed();
+        }
+    }
+
     /// The host of `part`'s tilolang views at `scale`, taking the pointer and the keys while
     /// `focused` says the part's surface is the one over the desktop.
     #[must_use]

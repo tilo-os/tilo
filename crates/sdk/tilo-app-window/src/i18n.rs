@@ -117,6 +117,27 @@ pub fn phrase(id: &str, args: &[(String, String)]) -> String {
     word(id, args, id)
 }
 
+/// The platform's phrase `id` with `args` in `language` (a BCP 47 tag), or the word as the
+/// package wrote it ([`word_in`]): what a host that draws several windows in one process says
+/// when it reads one window's words in the language that window speaks.
+#[must_use]
+pub fn phrase_in(language: &str, id: &str, args: &[(String, String)]) -> String {
+    word_in(language, id, args, id)
+}
+
+/// [`word`] in `language` (a BCP 47 tag) instead of the language this thread's window speaks: the
+/// catalogue's words in it, or `source` when no catalogue of the thread's holds the key in it.
+#[must_use]
+pub fn word_in(language: &str, key: &str, args: &[(String, String)], source: &str) -> String {
+    ensure();
+    let args: Vec<(&str, tilo_ui_base::i18n::ArgValue)> = args
+        .iter()
+        .map(|(name, value)| (name.as_str(), value_of(value)))
+        .collect();
+    let said = tilo_ui_base::i18n::I18nManager::format_in(language, key, &args);
+    if said == key { source.to_owned() } else { said }
+}
+
 /// The language the person prefers (`de`, `en`), from the single [`tilo_ui_base::i18n::person_locale`]
 /// source, even when the window speaks an English-only package's source language: what typed
 /// dates and times are parsed in.

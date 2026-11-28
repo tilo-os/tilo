@@ -959,7 +959,7 @@ d-7nsn4srj = Arbeitsbereichskarte
 d-xzb2gybw = Stilumschalter
 
 d-kssxjs7v = Stilmenü
-    .w-showing = Zeigt { $style_title }
+    .w-showing = Ansicht: { $style_title }
     .w-settings-for = Einstellungen für { $style_title }
 
 d-qrahog47 = Leistenansicht

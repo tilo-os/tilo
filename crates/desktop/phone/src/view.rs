@@ -526,6 +526,10 @@ impl Platform for PhonePlatform {
         self.packages.phrase(id, args)
     }
 
+    fn phrase_in(&self, language: &str, id: &str, args: &[(String, String)]) -> String {
+        self.packages.phrase_in(language, id, args)
+    }
+
     fn now(&self) -> String {
         self.packages.now()
     }

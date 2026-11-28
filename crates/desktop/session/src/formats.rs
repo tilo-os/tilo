@@ -44,11 +44,8 @@ impl Session {
     /// the session's own surface re-renders its dates in them, and every tilolang instance writes
     /// its dates, clocks and weeks again.
     pub(crate) fn follow_formats(&self) {
-        if !self.formats.follow() {
-            return;
-        }
-        if let Some(apps) = self.shared.launch.clone() {
-            apps.locale_changed();
+        if self.formats.follow() {
+            self.person_changed();
         }
     }
 }

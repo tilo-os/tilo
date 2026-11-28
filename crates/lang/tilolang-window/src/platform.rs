@@ -138,6 +138,12 @@ impl Platform for Packages {
         tilo_app_window::i18n::phrase(id, args)
     }
 
+    /// The words of the window that speaks `language`: a workspace's page draws several windows
+    /// on one thread, each in the language its own package ships.
+    fn phrase_in(&self, language: &str, id: &str, args: &[(String, String)]) -> String {
+        tilo_app_window::i18n::phrase_in(language, id, args)
+    }
+
     fn now(&self) -> String {
         tilolang_tilo::instance::wall_now()
     }

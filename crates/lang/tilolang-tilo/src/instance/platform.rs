@@ -4,6 +4,7 @@
 //! An instance runs the same way in a window of the app host, in a browser worker and in a test;
 //! what differs is what runs it, and this is the whole of what it may ask.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use tilolang_runtime::blob::{BlobHost, FileRequest, FileValue, SaveRequest, Saved};
@@ -183,6 +184,15 @@ pub trait Platform {
     /// The platform's phrase `id` with `args`, in the person's language: what the standard
     /// library's frames say.
     fn phrase(&self, id: &str, args: &[(String, String)]) -> String;
+
+    /// [`Self::phrase`] in `language` (a BCP 47 tag): what a host that draws several windows in
+    /// one process says for the words of the window that speaks it, while the words of the other
+    /// windows it draws stay theirs. A host that draws one window reads the phrases it has, which
+    /// are already in that window's language.
+    fn phrase_in(&self, language: &str, id: &str, args: &[(String, String)]) -> String {
+        let _ = language;
+        self.phrase(id, args)
+    }
 
     /// Takes in a package's catalogues, `(locale, Fluent text)`, so [`Self::phrase`] says its
     /// messages too (i18n.md). `window` is the package the window shows, whose languages choose
@@ -1067,28 +1077,86 @@ impl tilolang_runtime::files::FilesHost for PlatformFiles {
 /// The words an instance shows, in the person's language: every package's catalogues go to
 /// the platform, and a key says what the platform's phrases say of it, or the source words where
 /// no catalogue holds it (a phrase no catalogue holds is its own key) (i18n.md).
-pub struct PlatformWords(pub(super) Rc<dyn Platform>);
+///
+/// The window speaks one language, chosen from the person's preference among the languages the
+/// package it shows ships ([`tilo_history::window_language`]) — the same choice an app's own
+/// process makes ([`crate::instance::Platform::phrase_in`]) — so a host that draws several
+/// windows on one thread reads each window's words in that window's language, and a package's
+/// English source is never displaced by the desktop's German.
+pub struct PlatformWords {
+    platform: Rc<dyn Platform>,
+    /// The languages the package the window shows ships, in its catalogue order: empty until its
+    /// catalogues are taken in.
+    shipped: RefCell<Vec<String>>,
+    /// The language the window speaks now, the person language it was chosen for, and the words
+    /// revision it was chosen at: chosen again when either moves, so a language chosen while the
+    /// window runs reaches it.
+    speaking: RefCell<Option<(String, String, u64)>>,
+}
+
+impl PlatformWords {
+    pub(super) fn new(platform: Rc<dyn Platform>) -> Self {
+        Self {
+            platform,
+            shipped: RefCell::new(Vec::new()),
+            speaking: RefCell::new(None),
+        }
+    }
+
+    /// The language the window speaks now: the person's preference among the languages its
+    /// package ships, chosen again when the person's language or the platform's words moved.
+    fn speaking(&self) -> Option<String> {
+        let person = self.platform.language();
+        let revision = self.platform.words_revision();
+        if let Some((language, chosen_for, chosen_at)) = self.speaking.borrow().as_ref()
+            && *chosen_for == person
+            && *chosen_at == revision
+            && !self.shipped.borrow().is_empty()
+        {
+            return Some(language.clone());
+        }
+        let shipped = self.shipped.borrow();
+        if shipped.is_empty() && person.is_empty() {
+            return None;
+        }
+        let tags: Vec<&str> = shipped.iter().map(String::as_str).collect();
+        let language =
+            tilo_history::window_language((!person.is_empty()).then_some(person.as_str()), &tags);
+        *self.speaking.borrow_mut() = Some((language.clone(), person, revision));
+        Some(language)
+    }
+}
 
 impl Words for PlatformWords {
     fn add(&self, catalogues: &[(String, String)]) {
-        self.0.add_words(true, catalogues);
+        self.platform.add_words(true, catalogues);
+        if !catalogues.is_empty() {
+            *self.shipped.borrow_mut() = catalogues
+                .iter()
+                .map(|(locale, _)| locale.clone())
+                .collect();
+            *self.speaking.borrow_mut() = None;
+        }
     }
 
     fn add_used(&self, catalogues: &[(String, String)]) {
-        self.0.add_words(false, catalogues);
+        self.platform.add_words(false, catalogues);
     }
 
     fn word(&self, key: &str, args: &[(String, String)], source: &str) -> String {
-        let said = self.0.phrase(key, args);
+        let said = match self.speaking() {
+            Some(language) => self.platform.phrase_in(&language, key, args),
+            None => self.platform.phrase(key, args),
+        };
         if said == key { source.to_owned() } else { said }
     }
 
     fn language(&self) -> String {
-        self.0.language()
+        self.platform.language()
     }
 
     fn revision(&self) -> u64 {
-        self.0.words_revision()
+        self.platform.words_revision()
     }
 }
 

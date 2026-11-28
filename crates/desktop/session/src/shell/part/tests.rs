@@ -2799,3 +2799,77 @@ fn the_bar_says_where_a_session_in_another_desktop_runs() {
         "the bar says which desktop hosts the session: {labels:?}"
     );
 }
+
+/// The person's language and the thread's selected one, restored when the guard is dropped.
+struct Speaking {
+    person: Option<String>,
+    locale: String,
+}
+
+impl Drop for Speaking {
+    fn drop(&mut self) {
+        let _ = tilo_ui_base::i18n::set_person_locale(self.person.as_deref());
+        tilo_ui_base::i18n::I18nManager::set_locale(&self.locale);
+    }
+}
+
+/// The person's language reaches the shell's own words: their bar and start surface read German
+/// although this thread's own selection is still the source's, as a session's is before its first
+/// pass has read their settings. Choosing English while the shell runs brings the same words back
+/// in English, in the next frames, with no part made again.
+#[test]
+fn the_shell_speaks_the_persons_language_and_follows_it_live() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    tilo_app_window::i18n::ensure();
+    let _speaking = Speaking {
+        person: tilo_ui_base::i18n::set_person_locale(Some("de-DE")),
+        locale: tilo_ui_base::i18n::I18nManager::current_locale(),
+    };
+    // The person reads German; the selection this thread draws its own chrome in is not German
+    // yet: the shell's words are its package's, chosen from the person's language.
+    tilo_ui_base::i18n::I18nManager::set_locale("en-US");
+
+    let (mut part, _link) = part();
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    // The start surface an empty shell draws: the shell package's own words.
+    for german in [
+        "Etwas anfangen",
+        "Nur du siehst, was du hier machst, bis du jemanden einlädst.",
+    ] {
+        assert!(
+            part.says(german),
+            "a German person's shell says `{german}`: {:?}",
+            part.accessible_labels()
+        );
+    }
+    for english in ["Start something", "Only you see what you make here"] {
+        assert!(
+            !part.says(english),
+            "a German person's shell says no `{english}`: {:?}",
+            part.accessible_labels()
+        );
+    }
+
+    // They choose English while the shell runs: the session sets their language, selects it, and
+    // tells the windows, as a pass that followed their settings does.
+    let _ = tilo_ui_base::i18n::set_person_locale(Some("en-US"));
+    tilo_ui_base::i18n::I18nManager::set_locale("en-US");
+    part.person_changed();
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    for english in ["Start something", "Only you see what you make here"] {
+        assert!(
+            part.says(english),
+            "the shell now says `{english}`: {:?}",
+            part.accessible_labels()
+        );
+    }
+    assert!(
+        !part.says("Etwas anfangen"),
+        "the shell says no German now: {:?}",
+        part.accessible_labels()
+    );
+}

@@ -1506,7 +1506,7 @@ impl Instance {
         host.runtime().set_zone_name(move || platform.zone_name());
         let platform = Rc::clone(&self.platform);
         host.runtime().set_week_start(move || platform.week_start());
-        host.set_words(PlatformWords(Rc::clone(&self.platform)));
+        host.set_words(PlatformWords::new(Rc::clone(&self.platform)));
         self.hand_outside(&host);
         self.generation = self.platform.load(&host);
         if let Some(builds) = self.platform.builds()

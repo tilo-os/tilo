@@ -1765,6 +1765,14 @@ impl ShellPart {
         &self.refusals
     }
 
+    /// The person's language or formats moved: the views run again in the words and dates they
+    /// read now, on this part's next frame, so a language chosen while the shell runs reaches
+    /// what it says without a restart.
+    pub fn person_changed(&mut self) {
+        self.instance.person_changed();
+        self.again = true;
+    }
+
     /// Whether the window holds something for the instance it has not sent: the space a layout
     /// gave a view, or what the person did. The part turns to hand it over, so a view is told
     /// the space it has without anything being touched, rather than at the person's next press.

@@ -1293,13 +1293,14 @@ fn a_window_beside_a_place_on_the_canvas_takes_the_press_and_the_keys() {
 }
 
 /// The shell's own words are its package's, in the person's language: a German session reads
-/// the bar, the dock and the styles' surfaces in German, and the launcher keeps its name now that
+/// the start surface and the bar's controls in German, and the launcher keeps its name now that
 /// no record holds it.
 #[test]
 fn a_german_shell_reads_its_own_words_in_german() {
     let _settled = tilo_ui_base::motion::testing::settled();
     // Chosen on a device whose session is not running yet, as the CLI chooses it there: the
     // session that follows reads it in the person's language.
+    settings_store::register_outside();
     settings_store::outside::set_on_this_device(
         "settings/appearance",
         &settings_store::workspace::verb("language"),
@@ -1311,21 +1312,20 @@ fn a_german_shell_reads_its_own_words_in_german() {
         Some("de-DE"),
         "the person's language is the one every window reads"
     );
-    tilo_ui_base::i18n::I18nManager::set_locale("de-DE");
     let (mut session, _notes) = session_at(WIDTH, HEIGHT);
     until(&mut session, "the shell's words in German", |session| {
-        session.shell_says("Zeigt Strips")
+        session.shell_says("Etwas anfangen")
     });
-    // The style switch and the start surface an empty shell draws: the shell package's own
+    // The start surface an empty shell draws and the bar's own controls: the shell package's
     // words.
-    for german in ["Zeigt Strips", "Etwas anfangen"] {
+    for german in ["Etwas anfangen", "Benachrichtigungen"] {
         assert!(
             session.shell_says(german),
             "a German shell says `{german}`: {:?}",
             session.accessible_labels()
         );
     }
-    for english in ["Showing Strips", "No window here yet"] {
+    for english in ["Start something", "Notifications"] {
         assert!(
             !session.shell_says(english),
             "a German shell says no `{english}`: {:?}",
@@ -1336,6 +1336,101 @@ fn a_german_shell_reads_its_own_words_in_german() {
     assert!(
         session.shell_says("Launcher"),
         "the dock names the launcher: {:?}",
+        session.accessible_labels()
+    );
+    settings_store::outside::set_on_this_device(
+        "settings/appearance",
+        &settings_store::workspace::verb("language"),
+        &Value::Null,
+    )
+    .expect("the language is the system's again");
+    tilo_ui_base::i18n::I18nManager::set_locale("en-US");
+}
+
+/// The person chooses another language while the shell runs: the same words the shell shows read
+/// in the language they chose on the next frames, with no session restarted and no window made
+/// again.
+#[test]
+fn choosing_another_language_relabels_the_shell_where_it_stands() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    settings_store::register_outside();
+    settings_store::outside::set_on_this_device(
+        "settings/appearance",
+        &settings_store::workspace::verb("language"),
+        &json!("de-DE"),
+    )
+    .expect("the person's language is saved");
+    // The person's settings service beside the shell: what their choice of language writes
+    // through, as the session runs it in the desktop.
+    let (notebook, _notes) = notebook();
+    let services: Vec<Box<dyn tilo_service::Service>> = vec![
+        Box::new(settings_sections::service::SettingsService::new()),
+        Box::new(notebook),
+    ];
+    let mut session = crate::common::headless_on(
+        &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+        Options {
+            person: PERSON.to_owned(),
+            collab: false,
+            services,
+            ..Options::default()
+        },
+    );
+    until(&mut session, "the shell's words in German", |session| {
+        session.shell_says("Etwas anfangen")
+    });
+    // The German shell as a person sees it, in both themes (written where `TL_SHELL_SHOTS` says).
+    // The session starts in the dark look, so that frame is the theme's own rather than one the
+    // person switched to.
+    crate::common::shot(&mut session, "shell-german-dark");
+    let mut light = Map::new();
+    light.insert("value".to_owned(), json!("light"));
+    session
+        .invoke("settings/appearance", "set-mode", &light)
+        .expect("the person chooses the light theme");
+    until(&mut session, "the light theme", |session| {
+        session
+            .read("settings/appearance")
+            .is_some_and(|appearance| appearance.get("mode") == Some(&json!("light")))
+    });
+    for _ in 0..30 {
+        session.step(Duration::from_millis(1)).expect("a turn");
+    }
+    crate::common::shot(&mut session, "shell-german-light");
+    // The launcher open over the shell: the German words a person reads there, longer than the
+    // bar's.
+    session
+        .invoke(SHELL_RESOURCE, "search", &Map::new())
+        .expect("the launcher opens");
+    until(&mut session, "the launcher", |session| {
+        here(session) == "launcher"
+    });
+    for _ in 0..30 {
+        session.step(Duration::from_millis(1)).expect("a turn");
+    }
+    crate::common::shot(&mut session, "shell-german-launcher");
+    session
+        .invoke(
+            "desktop:overlays",
+            "close-surface",
+            &Map::from_iter([("part".to_owned(), Value::String("launcher".to_owned()))]),
+        )
+        .expect("the launcher closes");
+    until(&mut session, "the shell at rest", |session| {
+        here(session) == "none"
+    });
+
+    let mut chosen = Map::new();
+    chosen.insert("value".to_owned(), json!("en-US"));
+    session
+        .invoke("settings/appearance", "set-language", &chosen)
+        .expect("the person chooses English");
+    until(&mut session, "the shell's words in English", |session| {
+        session.shell_says("Start something")
+    });
+    assert!(
+        !session.shell_says("Etwas anfangen"),
+        "the shell says no German now: {:?}",
         session.accessible_labels()
     );
     settings_store::outside::set_on_this_device(

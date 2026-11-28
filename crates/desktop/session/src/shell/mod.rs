@@ -1134,6 +1134,15 @@ impl Shell {
         }
     }
 
+    /// The person's language or formats moved: every part's views run again in the words and
+    /// dates they read now, so the shell says what it shows in the person's language as soon as
+    /// their settings name it, and says it again when they choose another.
+    pub(crate) fn person_changed(&self) {
+        for (_, part) in &self.parts {
+            part.borrow_mut().person_changed();
+        }
+    }
+
     /// The views that could not be shown since the last call, each an app, a view and why: what
     /// the parts reported (`shell.md` §6, "Nothing can lock a person out").
     pub(crate) fn take_view_failures(&self) -> Vec<tilolang_tilo::runtime::error::ViewFailure> {

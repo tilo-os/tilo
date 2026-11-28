@@ -83,6 +83,14 @@ impl PartViews {
         }
     }
 
+    /// The person's language or formats moved: every view the session runs itself runs again in
+    /// the words and dates it reads now, as the windows in other processes are told.
+    pub(crate) fn person_changed(&self) {
+        for host in self.hosts.values() {
+            host.borrow_mut().person_changed();
+        }
+    }
+
     /// The host of `part` 's tilolang views, put in the compositor the first time the session runs
     /// one.
     fn host(&mut self, part: &'static str, compositor: &mut Compositor) -> Rc<RefCell<PartView>> {

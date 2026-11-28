@@ -228,6 +228,25 @@ impl LoadedBundle {
     }
 }
 
+/// Add `locale`'s catalogues to `bundles`, the ones it has not read yet: what a window that
+/// speaks `locale` resolves in ([`I18nManager::parse_shown`], [`I18nManager::parse_language`]).
+fn parse_catalogues(
+    bundles: &mut HashMap<LanguageIdentifier, LoadedBundle>,
+    locale: &LanguageIdentifier,
+    texts: &[CatalogText],
+) {
+    let loaded = bundles
+        .entry(locale.clone())
+        .or_insert_with(|| LoadedBundle::new(locale));
+    for text in texts.iter().skip(loaded.read) {
+        if let Some(resource) = text.resource() {
+            let _ = loaded.bundle.add_resource(Arc::clone(&resource));
+            loaded.resources.push(resource);
+        }
+    }
+    loaded.read = texts.len();
+}
+
 /// Every parsed catalogue in the process, by a hash of its text.
 static PARSED: std::sync::Mutex<Vec<(u64, std::sync::Weak<FluentResource>)>> =
     std::sync::Mutex::new(Vec::new());
@@ -917,19 +936,23 @@ impl I18nManager {
         };
         bundles.retain(|locale, _| shows(locale));
         for (locale, texts) in catalogs.iter() {
-            if !shows(locale) {
-                continue;
+            if shows(locale) {
+                parse_catalogues(bundles, locale, texts);
             }
-            let loaded = bundles
-                .entry(locale.clone())
-                .or_insert_with(|| LoadedBundle::new(locale));
-            for text in texts.iter().skip(loaded.read) {
-                if let Some(resource) = text.resource() {
-                    let _ = loaded.bundle.add_resource(Arc::clone(&resource));
-                    loaded.resources.push(resource);
-                }
+        }
+    }
+
+    /// Parse the catalogues of `language` that are not parsed yet, keeping the ones the thread
+    /// shows: what a window in a language other than the thread's own reads
+    /// ([`Self::lookup_in`]).
+    fn parse_language(&mut self, language: &LanguageIdentifier) {
+        let Self {
+            catalogs, bundles, ..
+        } = self;
+        for (locale, texts) in catalogs.iter() {
+            if locale.language == language.language {
+                parse_catalogues(bundles, locale, texts);
             }
-            loaded.read = texts.len();
         }
     }
 
@@ -1190,6 +1213,49 @@ impl I18nManager {
         text
     }
 
+    /// Resolve `key` in `locale` (`de-DE`) through the catalogues this thread holds, whatever
+    /// language the window speaks: a host that draws several windows in one process reads each
+    /// window's words in the language that window speaks, without narrowing the others.
+    ///
+    /// `locale`'s own catalogue is tried first, then the source language, so a word the locale
+    /// lacks reads in the package's source, never in another of its translations.
+    pub fn lookup_in(locale: &str, key: &str, args: Option<&FluentArgs>) -> String {
+        let current = parse_locale_or_default(locale);
+        let mut resolution = Resolution {
+            key,
+            args,
+            partial: None,
+        };
+        let (resolved, pseudo_language) = MANAGER.with(|m| {
+            let mut m = m.borrow_mut();
+            let Some(manager) = m.as_mut() else {
+                return (None, false);
+            };
+            let pseudo_language = manager.current_locale.language.as_str() == PSEUDO_LANGUAGE;
+            // What this thread's own selection does not show is not parsed yet: a window that
+            // speaks another language reads the catalogues of its own language, parsed here.
+            manager.parse_language(&current);
+            (
+                manager.resolve_in(&current, &mut resolution),
+                pseudo_language,
+            )
+        });
+        Self::finish(resolution, resolved, args, pseudo_language)
+    }
+
+    /// Resolve `key` in `locale` ([`Self::lookup_in`]), interpolating named variables.
+    #[must_use]
+    pub fn format_in(locale: &str, key: &str, args: &[(&str, ArgValue)]) -> String {
+        if args.is_empty() {
+            return Self::lookup_in(locale, key, None);
+        }
+        let mut fluent_args = FluentArgs::new();
+        for (name, value) in args {
+            fluent_args.set(*name, value.to_fluent());
+        }
+        Self::lookup_in(locale, key, Some(&fluent_args))
+    }
+
     fn resolve_lookup(key: &str, args: Option<&FluentArgs>) -> String {
         let mut resolution = Resolution {
             key,
@@ -1204,6 +1270,17 @@ impl I18nManager {
             let pseudo_language = manager.current_locale.language.as_str() == PSEUDO_LANGUAGE;
             (manager.resolve(&mut resolution), pseudo_language)
         });
+        Self::finish(resolution, resolved, args, pseudo_language)
+    }
+
+    /// What a lookup answers when the thread's catalogues did or did not hold it: the toolkit's
+    /// own source, the best a message formats to, or the key itself.
+    fn finish(
+        mut resolution: Resolution<'_, '_>,
+        resolved: Option<String>,
+        args: Option<&FluentArgs>,
+        pseudo_language: bool,
+    ) -> String {
         let resolved = resolved
             .or_else(|| {
                 TOOLKIT_SOURCE.with(|source| {
@@ -1218,10 +1295,10 @@ impl I18nManager {
                 // the caller did not pass, or a reference to no message.
                 // Shown as best it can be, and said once per message.
                 let partial = resolution.partial.take()?;
-                report_unformatted(key);
+                report_unformatted(resolution.key);
                 Some(partial)
             })
-            .unwrap_or_else(|| key.to_string());
+            .unwrap_or_else(|| resolution.key.to_string());
         apply_pseudo_locale(resolved, args, pseudo_language)
     }
 
@@ -1239,7 +1316,17 @@ impl I18nManager {
     }
 
     fn resolve(&self, resolution: &mut Resolution<'_, '_>) -> Option<String> {
-        let current = self.speaking_locale();
+        let current = self.speaking_locale().clone();
+        self.resolve_in(&current, resolution)
+    }
+
+    /// [`Self::resolve`] in `current`, the language one window of this process speaks
+    /// ([`Self::lookup_in`]).
+    fn resolve_in(
+        &self,
+        current: &LanguageIdentifier,
+        resolution: &mut Resolution<'_, '_>,
+    ) -> Option<String> {
         let same_language = |locale: &&LanguageIdentifier| locale.language == current.language;
         let order = || self.catalogs.iter().map(|(locale, _)| locale);
         let generic = order()

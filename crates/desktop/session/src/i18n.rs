@@ -127,14 +127,27 @@ impl Language {
 #[cfg(target_os = "linux")]
 impl crate::Session {
     /// Speak the person's language in the session's own surfaces: the manager's selection follows
-    /// their settings (see [`Language`]). Every tilolang host running the person's apps is told
-    /// too, so the windows it draws relabel where they stand.
+    /// their settings (see [`Language`]). Every tilolang host the session runs is told too, so the
+    /// windows it draws relabel where they stand.
     pub(crate) fn follow_language(&self) {
-        if self.language.follow()
-            && let Some(apps) = self.shared.launch.clone()
-        {
+        if self.language.follow() {
+            self.person_changed();
+        }
+    }
+
+    /// The person's language or formats moved: every tilolang window this process draws runs its
+    /// views again in the words and dates the person reads now — the shell's parts and the part
+    /// views here, the instances the device's daemon runs through the session's own notification.
+    /// A window is never made again for it, so the change reaches what the person looks at without
+    /// a restart.
+    pub(crate) fn person_changed(&self) {
+        if let Some(apps) = self.shared.launch.clone() {
             apps.locale_changed();
         }
+        if let Some(shell) = self.shell.as_ref() {
+            shell.person_changed();
+        }
+        self.part_views.person_changed();
     }
 }
 

@@ -40,6 +40,13 @@ impl<L: Loads> Platform for OnSession<L> {
         tilo_app_window::i18n::phrase(id, args)
     }
 
+    /// The words of the window that speaks `language`: the session draws several windows on this
+    /// thread (the shell's parts and the part views), each in the language its own package
+    /// ships, so one window's English source never displaces another's German.
+    fn phrase_in(&self, language: &str, id: &str, args: &[(String, String)]) -> String {
+        tilo_app_window::i18n::phrase_in(language, id, args)
+    }
+
     /// The families this device sets text in: the toolkit's catalog, which a session running a
     /// window has.
     fn fonts(&self) -> Vec<String> {
