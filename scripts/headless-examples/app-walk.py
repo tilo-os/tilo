@@ -53,6 +53,7 @@ import base64
 import contextlib
 import fnmatch
 import functools
+import itertools
 import json
 import os
 import re
@@ -626,6 +627,9 @@ class MachineDaemon:
         self.log = None
         #: Why the machine's daemon, or the login, did not come up, for the walk's report.
         self.trouble: str | None = None
+        #: The device's app host's socket, and the hosts it started, one a launch.
+        self.app_host: socket.socket | None = None
+        self.hosts: list[subprocess.Popen] = []
 
     def env(self) -> dict:
         """What the session is told so it starts no daemon of its own, and the store both it and
@@ -687,6 +691,7 @@ class MachineDaemon:
         }
         env.pop("XDG_DATA_HOME", None)
         self.log = (logs / "machine-daemon.log").open("w")
+        self._host_apps(logs)
         self.proc = subprocess.Popen([str(BUILD / "bin/tilo-runtime"),
                                       "--profile", str(self.PROFILE)],
                                      stdout=self.log, stderr=subprocess.STDOUT,
@@ -699,6 +704,51 @@ class MachineDaemon:
         until("the machine's device daemon",
               lambda: self.NATIVE.exists()
               or (self.proc.poll() is not None and self._died()), self.START_WITHIN, 0.1)
+
+    #: The device's app host (`tilo-app-host.socket`, `tilo-app-host@.service`), which systemd
+    #: serves on a device: the daemon, which runs as the device's account, has every app it starts
+    #: with no person's session (a held connection, an origin connector) started there, as the
+    #: account `tilo-app` (seat.sh makes it), never as its own.
+    APP_HOST = Path("/run/tilo-app-host.sock")
+    APP_HOST_RUNTIME = Path("/run/tilo-app-host")
+    APP_ACCOUNT = "tilo-app"
+
+    def _host_apps(self, logs: Path) -> None:
+        """Serve the app host's socket as its units do on a device, which the walk's VM runs no
+        systemd for: one `tilo-launcher host` a connection, as `tilo-app`, the connection its
+        standard input, in a runtime directory of its own (`RuntimeDirectory=`)."""
+        import pwd
+        account = pwd.getpwnam(self.APP_ACCOUNT)
+        self.APP_HOST.unlink(missing_ok=True)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        listener.bind(str(self.APP_HOST))
+        # `SocketUser=tilo`, `SocketMode=0600`: only the daemon's account connects. The walk's
+        # daemon is root's.
+        self.APP_HOST.chmod(0o600)
+        listener.listen(16)
+        self.APP_HOST_RUNTIME.mkdir(mode=0o755, exist_ok=True)
+        log = (logs / "app-host.log").open("a")
+        launcher = BUILD / "bin/tilo-launcher"
+
+        def serve() -> None:
+            for launch in itertools.count(1):
+                try:
+                    link, _ = listener.accept()
+                except OSError:
+                    return
+                runtime = self.APP_HOST_RUNTIME / str(launch)
+                runtime.mkdir(mode=0o700)
+                os.chown(runtime, account.pw_uid, account.pw_gid)
+                with link:
+                    self.hosts.append(subprocess.Popen(
+                        [str(launcher), "host"], stdin=link.fileno(), stdout=log, stderr=log,
+                        env={"HOME": account.pw_dir, "PATH": os.environ.get("PATH", ""),
+                             "RUNTIME_DIRECTORY": str(runtime)},
+                        user=account.pw_uid, group=account.pw_gid, extra_groups=[],
+                        umask=0o077, start_new_session=True))
+
+        threading.Thread(target=serve, name="app-host", daemon=True).start()
+        self.app_host = listener
 
     #: Where the daemon keeps what a device's image ships beside it: the user and system stores
     #: (the image's /usr/share/tilo-apps) and the publishers it trusts, outside its profile, which
@@ -828,6 +878,16 @@ class MachineDaemon:
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait(10)
         self.proc = None
+        # Each host ends with the daemon's side of its connection; one that did not is ended
+        # with what it ran (`KillMode=control-group`).
+        if self.app_host is not None:
+            self.app_host.close()
+            self.app_host = None
+        for host in self.hosts:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(host.pid, signal.SIGKILL)
+            host.wait()
+        self.hosts.clear()
         if self.log is not None:
             self.log.close()
             self.log = None

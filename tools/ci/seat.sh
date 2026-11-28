@@ -54,6 +54,17 @@ seat_up() {
     install -D -m 0644 "$repo_root/os/usr/lib/systemd/system/tilo-runtime.service" \
         /usr/lib/systemd/system/tilo-runtime.service
     install -d -m 0755 -o root -g root /run/tilo-runtime
+    # The device's app host, which starts the apps the daemon runs with no person's session as an
+    # account of their own (scripts/headless-examples/app-walk.py serves its socket, as the units
+    # do on a device): its units and its account, from the image's own files.
+    for unit in tilo-app-host.socket tilo-app-host@.service; do
+        install -D -m 0644 "$repo_root/os/usr/lib/systemd/system/$unit" "/usr/lib/systemd/system/$unit"
+    done
+    install -D -m 0644 "$repo_root/os/usr/lib/sysusers.d/tilo-app.conf" /usr/lib/sysusers.d/tilo-app.conf
+    getent passwd tilo-app >/dev/null 2>&1 \
+        || useradd --system --user-group --home-dir /var/lib/tilo-app --no-create-home \
+            --shell /usr/sbin/nologin tilo-app
+    install -d -m 0700 -o tilo-app -g tilo-app /var/lib/tilo-app
     # A device node is the kernel's, and a device's is open to every account; the image's fuse3
     # package installs fusermount3 setuid. A job sandbox that copies neither leaves a person's
     # FUSE mount with "failed to open /dev/fuse: Permission denied".
