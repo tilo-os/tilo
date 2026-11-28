@@ -324,6 +324,104 @@ pub const fn default_answer(kind: ActionKind, consequential: bool) -> Answer {
     }
 }
 
+/// How a person admits one of their agents to a workspace, as one plain choice: what it may
+/// read, change and reach outside of. Each answer is kept on the whole workspace for the agent
+/// ([`grant`]), as any answer the person gives, so every device and the workspace's host decide
+/// by it and history and undo show the change like any other.
+///
+/// An `Operator`'s outside answer is the one way a person gives outside effects ahead of the
+/// action: they chose it by name on the card that says what it allows. An action whose contract
+/// asks for confirmation still asks under it ([`held_to_contract`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    /// Reads what the workspace holds and nothing else.
+    Observer,
+    /// Reads and makes undoable changes; reaching outside asks first.
+    Contributor,
+    /// Reads, changes and reaches outside; anything it must confirm still asks.
+    Operator,
+}
+
+impl Preset {
+    /// Every preset, as a person is offered them.
+    pub const ALL: [Self; 3] = [Self::Observer, Self::Contributor, Self::Operator];
+
+    /// The preset's key, which [`Self::parse`] reads back.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Observer => "observer",
+            Self::Contributor => "contributor",
+            Self::Operator => "operator",
+        }
+    }
+
+    /// The preset a [`Self::key`] names, if it names one.
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|preset| preset.key() == key)
+    }
+
+    /// What it answers for an action of `kind`.
+    #[must_use]
+    pub const fn answer(self, kind: ActionKind) -> Answer {
+        if matches!(self, Self::Observer) {
+            return match kind {
+                ActionKind::Read => Answer::Allow,
+                ActionKind::Undoable | ActionKind::Outside => Answer::Deny,
+            };
+        }
+        match kind {
+            ActionKind::Read | ActionKind::Undoable => Answer::Allow,
+            // An operator reaches outside too; a contributor is asked first.
+            ActionKind::Outside if matches!(self, Self::Operator) => Answer::Allow,
+            ActionKind::Outside => Answer::Ask,
+        }
+    }
+
+    /// Its answers for reading, changing and reaching outside, in that order.
+    #[must_use]
+    pub const fn answers(self) -> [Answer; 3] {
+        [
+            self.answer(ActionKind::Read),
+            self.answer(ActionKind::Undoable),
+            self.answer(ActionKind::Outside),
+        ]
+    }
+
+    /// The preset whose [`Self::answers`] these are, where they are one's: an agent admitted with
+    /// one still holds it where nobody answered more.
+    #[must_use]
+    pub fn matching(answers: [Answer; 3]) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|preset| preset.answers() == answers)
+    }
+
+    /// The grants admitting `agent` acting for `person` to `workspace` as this preset, given by
+    /// `granted_by`: one answer on the whole workspace per kind of action.
+    #[must_use]
+    pub fn grants(
+        self,
+        workspace: &str,
+        (agent, person): (&str, &str),
+        granted_by: &Grantee,
+    ) -> Vec<Grant> {
+        [ActionKind::Read, ActionKind::Undoable, ActionKind::Outside]
+            .into_iter()
+            .map(|kind| {
+                grant(
+                    workspace,
+                    (agent, person),
+                    (&AnswerScope::Workspace, kind),
+                    self.answer(kind),
+                    granted_by.clone(),
+                )
+            })
+            .collect()
+    }
+}
+
 /// The app a workspace's own actions are published under: its members, roles,
 /// invitations and settings.
 pub const WORKSPACE_APP: &str = "tilo.workspace";

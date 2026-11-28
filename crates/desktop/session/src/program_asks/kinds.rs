@@ -780,18 +780,29 @@ fn admitted(who: &str, details: Value) -> Kind {
             "mcp-server-admission",
             &[("workspace", &asked.workspace), ("agent", &asked.agent)],
         ),
-        Some(words(
-            "mcp-server-admission-detail",
-            &[("agent", &asked.agent)],
-        )),
+        Some(if asked.now.is_some() {
+            words("mcp-server-admission-known", &[("agent", &asked.agent)])
+        } else {
+            word("mcp-server-admission-detail")
+        }),
     );
     facts.by = AskedBy::Program {
         name: who.to_owned(),
         app_id: None,
     };
-    let (choices, reply) = durations(true);
-    facts.choices = choices;
-    Some((facts, reply))
+    // A client the workspace already keeps an agent for works here again for a time, keeping the
+    // answers its person gave it; one it does not know joins as the preset the person chooses.
+    if let Some(now) = &asked.now {
+        facts
+            .facts
+            .push(fact(word("mcp-server-admission-now"), now.clone()));
+        let (choices, reply) = durations(true);
+        facts.choices = choices;
+        return Some((facts, reply));
+    }
+    let choices = (0..asked.presets.len()).collect();
+    facts.choices = asked.presets;
+    Some((facts, Reply::Choose(choices)))
 }
 
 /// A program of this login asks to act as the person through Tilo's API.

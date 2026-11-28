@@ -15,7 +15,7 @@ use tilo_session_core::desktop::host::chrome::ChromeIntent;
 use tilo_session_core::desktop::i18n::{t, t_args};
 use tilo_session_core::desktop::people::PeopleNames;
 use tilo_session_core::desktop::state::DesktopHandle;
-use tilo_session_core::desktop::workspace_settings as domain;
+use tilo_session_core::desktop::workspace_settings::{self as domain, agent_access};
 use tilo_sheets::SheetState as _;
 use tilo_sheets::workspace_settings as sheet;
 
@@ -611,7 +611,9 @@ impl Feeding<'_> {
 
     /// The person's agent for the MCP client `client` in the workspace `workspace_id` names: the
     /// one the workspace's record lists, else a new one, with the name the record keeps for it. A
-    /// client the person approved is one agent member, whichever connection it comes in on.
+    /// client the person approved is one agent member, whichever connection it comes in on. Where
+    /// `preset` names what the person chose on the card admitting it, the workspace keeps those
+    /// answers for the agent from its first call on.
     ///
     /// # Errors
     /// The workspace is not open here, or Chat's grants refuse the record.
@@ -619,18 +621,83 @@ impl Feeding<'_> {
         &self,
         workspace_id: &str,
         client: &str,
+        preset: Option<agent_access::Preset>,
     ) -> Result<(String, String), String> {
         let workspace = self.workspace(Some(workspace_id))?;
-        if let Some(agent) = self
+        let (agent, name) = match self
             .tabs
             .agents
             .of_client(Some(&workspace), self.person, client)
         {
-            return Ok(agent);
+            Some(agent) => agent,
+            None => self.tabs.agents.create(
+                Some(&workspace),
+                self.person,
+                (client, Some(client)),
+                "",
+            )?,
+        };
+        if let Some(preset) = preset {
+            self.admit_as(&workspace, &agent, preset);
         }
-        self.tabs
+        Ok((agent, name))
+    }
+
+    /// The agent the person already keeps in the workspace `workspace_id` names for the MCP
+    /// client `client`, and the answers the workspace holds for it, one per kind of action: what
+    /// a card shown to them says it may do now. `None` for a client the workspace has not
+    /// admitted, which is asked what it joins as instead.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn mcp_known(
+        &self,
+        workspace_id: &str,
+        client: &str,
+    ) -> Option<(String, [tilo_action_policy::Answer; 3])> {
+        let workspace = self.workspace(Some(workspace_id)).ok()?;
+        let (agent, _name) = self
+            .tabs
             .agents
-            .create(Some(&workspace), self.person, (client, Some(client)), "")
+            .of_client(Some(&workspace), self.person, client)?;
+        let admission = tilo_action_policy::roles::certified_agent(
+            &workspace.policy.workspace,
+            (agent.as_str(), self.person),
+            self.person,
+        );
+        let held = agent_access::answers_at(&workspace, (agent.as_str(), self.person), &admission);
+        Some((agent, held.map(|cell| cell.answer)))
+    }
+
+    /// Write `preset`'s answers for the agent `agent` into `workspace` as the person's own answer,
+    /// through the workspace's governance, so every device and its host decide by them and history
+    /// and undo show the change like any other answer.
+    fn admit_as(&self, workspace: &Workspace, agent: &str, preset: agent_access::Preset) {
+        let at = crate::governance::Governing {
+            handle: self.handle,
+            person: self.person,
+            view: self.view,
+            landings: self.landings,
+        };
+        let pair = (agent.to_owned(), self.person.to_owned());
+        let applied = crate::governance::govern(
+            &at,
+            workspace.id(),
+            move |ws, actor| {
+                Ok(agent_access::preset_set(
+                    ws,
+                    (&pair.0, &pair.1),
+                    actor,
+                    preset,
+                ))
+            },
+            |landed| {
+                if let Err(reason) = landed {
+                    tracing::warn!(%reason, "an admitted agent's answers were not kept");
+                }
+            },
+        );
+        if let Err(refusal) = applied {
+            tracing::warn!(%refusal, "an admitted agent's answers were not kept");
+        }
     }
 
     fn workspace(&self, workspace_id: Option<&str>) -> Result<Workspace, String> {

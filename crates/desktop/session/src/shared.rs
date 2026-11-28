@@ -507,7 +507,8 @@ impl Shared {
             server.follow(
                 &self.handle,
                 &self.person,
-                &|workspace: &str, client: &str| self.mcp_member(workspace, client),
+                &|workspace: &str, client: &str, preset| self.mcp_member(workspace, client, preset),
+                &|workspace: &str, client: &str| self.mcp_known(workspace, client),
             );
         }
         self.tell_agent_bindings_lost();

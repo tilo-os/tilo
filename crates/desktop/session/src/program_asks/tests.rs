@@ -709,3 +709,61 @@ async fn a_files_question_opens_in_the_workspaces_folder() {
         .await
         .unwrap();
 }
+
+/// A client the workspace does not know is asked what it may do here, each choice saying what it
+/// allows in one line; one the workspace already keeps an agent for is asked to work again for a
+/// time, with the answers it holds said plainly beside it. What the answer means is the session's
+/// (`crates/desktop/session/src/mcp_server.rs`), which reads the same details back.
+#[test]
+fn the_card_admitting_an_agent_offers_presets_or_the_answers_it_already_holds() {
+    use tilo_action_policy::agent_answers::Preset;
+    let ask = |details: serde_json::Value| {
+        let question = tilo_service::Question {
+            handle: "mcp-server:1".into(),
+            kind: crate::mcp_server::KIND.into(),
+            app_id: None,
+            label: "Claude Code".into(),
+            details,
+        };
+        match super::kinds::put(&question, None, Some("Studio")) {
+            Some(super::kinds::Put::Ask(raised)) => raised.facts,
+            _ => panic!("an admission is a question the person answers"),
+        }
+    };
+    let lines: Vec<String> = Preset::ALL
+        .into_iter()
+        .map(crate::mcp_admission::preset_line)
+        .collect();
+    let fresh = ask(serde_json::json!({
+        "workspace": "Studio",
+        "agent": "Claude Code",
+        "presets": lines,
+    }));
+    assert_eq!(
+        fresh.choices, lines,
+        "a client new here joins as the preset the person chooses, each said plainly"
+    );
+    assert!(
+        fresh.facts.iter().all(|fact| fact.label.is_empty()),
+        "nothing else is set above the choices: {:?}",
+        fresh.facts
+    );
+
+    let known = ask(serde_json::json!({
+        "workspace": "Studio",
+        "agent": "Claude Code",
+        "now": lines[0],
+    }));
+    assert_eq!(
+        known.choices.len(),
+        3,
+        "an agent the workspace knows works here again for a time: {:?}",
+        known.choices
+    );
+    let now = known
+        .facts
+        .iter()
+        .find(|fact| fact.label == tilo_sheets::word("mcp-server-admission-now"))
+        .expect("what it may do now is said");
+    assert_eq!(now.value, lines[0], "and says exactly what it holds");
+}

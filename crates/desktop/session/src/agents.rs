@@ -22,6 +22,7 @@ use tilo_actions::{ActionAddress, ActionInvoker, ApiError, ResourceSpec};
 use tilo_app::tilo_workspace_agent::{KIND, OWNER, WorkspaceAgents as Record};
 use tilo_service::{Service, Started};
 use tilo_session_core::desktop::state::DesktopHandle;
+use tilo_session_core::desktop::workspace_settings::agent_access;
 
 use crate::followed_resource::FollowedResource;
 
@@ -331,9 +332,12 @@ impl crate::Shared {
     /// the workspace calls it, as the MCP server
     /// admits a connection ([`crate::mcp_server::Members`]): the one the workspace's record of its
     /// agents lists, else a new one ([`crate::workspace_settings::Feeding::mcp_agent`]), listed
-    /// for the broker as the record names it. The server tells the connection it may join on this
-    /// answer, and the connection joins the broker on a thread of its own, at once — before any
-    /// pass reads the record again — so the member is listed here, from what the record said.
+    /// for the broker as the record names it. A `preset` the person chose on the card admitting a
+    /// client the workspace did not know is written into the workspace for the agent, as their own
+    /// answers, so its calls are decided by them from its first one. The server tells the
+    /// connection it may join on this answer, and the connection joins the broker on a thread of
+    /// its own, at once — before any pass reads the record again — so the member is listed here,
+    /// from what the record said.
     ///
     /// # Errors
     /// The member could not be found or added: the client is refused here, told so, and not at its
@@ -342,10 +346,11 @@ impl crate::Shared {
         &self,
         workspace: &str,
         client: &str,
+        preset: Option<agent_access::Preset>,
     ) -> Result<(String, String), String> {
         let (agent, name) = self
             .workspace_settings_feed()
-            .mcp_agent(workspace, client)?;
+            .mcp_agent(workspace, client, preset)?;
         self.agents.roster().list(
             workspace,
             tilo_broker_core::services::ListedAgent {
@@ -356,6 +361,19 @@ impl crate::Shared {
             },
         );
         Ok((agent, name))
+    }
+
+    /// The agent the person already keeps for the MCP client `client` in `workspace`, with the
+    /// answers the workspace holds for it, one per kind of action: what the card admitting it
+    /// again says it may do now. `None` for a client the workspace has not admitted, which is
+    /// asked what it joins as.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn mcp_known(
+        &self,
+        workspace: &str,
+        client: &str,
+    ) -> Option<(String, [tilo_action_policy::Answer; 3])> {
+        self.workspace_settings_feed().mcp_known(workspace, client)
     }
 }
 
@@ -629,7 +647,7 @@ mod tests {
         // joins.
         let (member, name) = session
             .shared
-            .mcp_member(STUDIO, CLIENT)
+            .mcp_member(STUDIO, CLIENT, None)
             .expect("the person's agent member for the client is added");
         let listed = roster.listed(STUDIO);
         assert_eq!(listed.len(), 1, "one member for the client: {listed:?}");
@@ -646,7 +664,7 @@ mod tests {
 
         // The same client again is the same member, found and still listed: no second one.
         assert_eq!(
-            session.shared.mcp_member(STUDIO, CLIENT),
+            session.shared.mcp_member(STUDIO, CLIENT, None),
             Ok((member.clone(), name))
         );
         assert_eq!(
@@ -678,6 +696,76 @@ mod tests {
             1,
             "and one agent in the workspace's list"
         );
+    }
+
+    /// A client the workspace does not know joins as the preset the person chose on the card: the
+    /// workspace keeps those answers for the agent through its governance, a card admitting it
+    /// again says what they are, and the calls it decides are the person's — an Observer's write is
+    /// refused. What each preset's answers decide is proven in `crates/core/action-policy`.
+    #[test]
+    fn a_client_the_workspace_does_not_know_joins_as_the_preset_the_person_chose() {
+        use tilo_action_policy::agent_answers::Preset;
+        use tilo_action_policy::{Answer, Authority, Context, TreePath};
+        use tilo_action_types::ActionKind;
+
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let _home = tilo_test_env::TestHome::new().expect("a home");
+        let state = tempfile::tempdir().expect("a state directory");
+        let daemon = TestDaemon::start();
+        daemon.found(
+            WorkspaceId::parse(STUDIO).expect("a workspace id"),
+            "Studio",
+        );
+        let person = hex::encode(daemon.certificate().user_public_key);
+        let session = session(state.path(), &daemon);
+        assert!(
+            session.shared.mcp_known(STUDIO, CLIENT).is_none(),
+            "the workspace keeps no agent for this client yet, so the card asks what it joins as"
+        );
+
+        let (member, _name) = session
+            .shared
+            .mcp_member(STUDIO, CLIENT, Some(Preset::Observer))
+            .expect("the client is admitted as its own agent");
+        // The person's answers are the workspace's own, written through its governance: they land
+        // on a pass after the workspace took them.
+        tilo_test_env::wait_until("the person's answers land in the workspace", || {
+            session.shared.landings.land();
+            session
+                .shared
+                .mcp_known(STUDIO, CLIENT)
+                .is_some_and(|(known, answers)| {
+                    known == member && answers == Preset::Observer.answers()
+                })
+        });
+
+        // What the workspace decides its agent's calls by, from the policy it holds now.
+        let workspace = session
+            .shared
+            .handle
+            .read(|tree| {
+                tree.workspaces
+                    .iter()
+                    .find(|held| held.id().to_string() == STUDIO)
+                    .cloned()
+            })
+            .expect("the workspace is on the shell");
+        let authority = Authority::person(workspace.policy.party_of_agent(&member, &person));
+        let call = |action: &str, kind: ActionKind| {
+            let node = TreePath::workspace(&workspace.policy.workspace)
+                .app("so.tilo.mail")
+                .kind("mail.mailbox")
+                .resource("inbox")
+                .action(action);
+            authority.decide(&node, kind, &Context::at(1_000)).answer
+        };
+        assert_eq!(call("list", ActionKind::Read), Answer::Allow);
+        assert_eq!(
+            call("archive", ActionKind::Undoable),
+            Answer::Deny,
+            "an observer's write is refused"
+        );
+        assert_eq!(call("send_message", ActionKind::Outside), Answer::Deny);
     }
 
     /// An agent's persona, made and pictured through the record's own actions, reaches the

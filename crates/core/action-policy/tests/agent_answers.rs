@@ -350,6 +350,85 @@ fn allowing_an_outside_effect_takes_one_action_outside_the_persons_account() {
     assert!(may_give(None, ActionKind::Undoable, Answer::Allow));
 }
 
+/// Each preset the person admits an agent with decides a real call as they chose it: an
+/// Observer's write is refused, a Contributor's changes run and its sends ask first, and an
+/// Operator's sends without asking except where the action must be confirmed.
+#[test]
+fn each_preset_admits_an_agent_to_what_it_names() {
+    use tilo_action_policy::agent_answers::Preset;
+    let admitted =
+        |preset: Preset| preset.grants(WORKSPACE, (AGENT, PERSON), &Grantee::person(PERSON));
+    let call = |preset: Preset, action: &str, kind: ActionKind, consequential: bool| {
+        decide_at(&admitted(preset), &mail_action(action), kind, consequential)
+    };
+    assert_eq!(
+        [
+            call(Preset::Observer, "list", ActionKind::Read, false),
+            call(Preset::Observer, "archive", ActionKind::Undoable, false),
+            call(Preset::Observer, "sync", ActionKind::Outside, false),
+            call(Preset::Observer, "send_message", ActionKind::Outside, true),
+        ],
+        [Answer::Allow, Answer::Deny, Answer::Deny, Answer::Deny],
+        "an observer reads, and its write is refused"
+    );
+    assert_eq!(
+        [
+            call(Preset::Contributor, "list", ActionKind::Read, false),
+            call(Preset::Contributor, "archive", ActionKind::Undoable, false),
+            call(Preset::Contributor, "purge", ActionKind::Undoable, true),
+            call(Preset::Contributor, "sync", ActionKind::Outside, false),
+            call(
+                Preset::Contributor,
+                "send_message",
+                ActionKind::Outside,
+                true
+            ),
+        ],
+        [
+            Answer::Allow,
+            Answer::Allow,
+            Answer::Ask,
+            Answer::Ask,
+            Answer::Ask
+        ],
+        "a contributor changes without asking, and reaching outside asks"
+    );
+    assert_eq!(
+        [
+            call(Preset::Operator, "list", ActionKind::Read, false),
+            call(Preset::Operator, "archive", ActionKind::Undoable, false),
+            call(Preset::Operator, "sync", ActionKind::Outside, false),
+            call(Preset::Operator, "send_message", ActionKind::Outside, true),
+            call(Preset::Operator, "pay", ActionKind::Outside, true),
+        ],
+        [
+            Answer::Allow,
+            Answer::Allow,
+            Answer::Allow,
+            Answer::Ask,
+            Answer::Ask
+        ],
+        "an operator reaches outside, and what must be confirmed still asks"
+    );
+}
+
+/// A preset is offered by its key, and what an agent holds reads back as the preset it was
+/// admitted with.
+#[test]
+fn every_preset_is_its_key_and_reads_back_from_its_answers() {
+    use tilo_action_policy::agent_answers::Preset;
+    for preset in Preset::ALL {
+        assert_eq!(Preset::parse(preset.key()), Some(preset));
+        assert_eq!(Preset::matching(preset.answers()), Some(preset));
+    }
+    assert_eq!(Preset::parse("owner"), None);
+    // A person who answered kinds one by one holds no preset.
+    assert_eq!(
+        Preset::matching([Answer::Allow, Answer::Ask, Answer::Allow]),
+        None
+    );
+}
+
 /// A workspace with `grants`, and no other state to decide by.
 fn policy_with(grants: Vec<Grant>) -> WorkspacePolicy {
     WorkspacePolicy {

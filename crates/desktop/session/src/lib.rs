@@ -312,6 +312,8 @@ mod look;
 #[cfg(target_os = "linux")]
 mod machine_steps;
 #[cfg(target_os = "linux")]
+mod mcp_admission;
+#[cfg(target_os = "linux")]
 pub mod mcp_server;
 pub mod mentions;
 #[cfg(target_os = "linux")]

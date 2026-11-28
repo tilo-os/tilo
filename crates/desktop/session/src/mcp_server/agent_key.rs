@@ -141,6 +141,7 @@ impl super::Loop {
             &facts,
             (&workspace, person),
             session_name.as_deref(),
+            None,
         );
         self.sessions.admit(&session, &consent, &agent, &name);
         let _ = decide.send(consent);

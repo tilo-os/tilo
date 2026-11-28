@@ -7,6 +7,7 @@
 //! Allow; only an Allow on the action itself lifts that, and those exceptions are listed here to
 //! take back.
 
+pub use tilo_action_policy::agent_answers::Preset;
 use tilo_action_policy::agent_answers::{self, AnswerScope};
 use tilo_action_policy::{Answer, Grant, Grantee, PolicyEdit};
 use tilo_action_types::ActionKind;
@@ -306,6 +307,31 @@ pub fn answers_set(
     edit
 }
 
+/// The answers the workspace holds for `agent` on the whole workspace, one per kind of action in
+/// [`KINDS`] order: what a card says an agent the workspace already knows may do, and what its
+/// person last chose for it.
+#[must_use]
+pub fn answers_at(ws: &Workspace, agent: (&str, &str), admission: &[Grant]) -> [AnswerCell; 3] {
+    KINDS.map(|kind| answer_at(ws, agent, admission, &AnswerScope::Workspace, kind))
+}
+
+/// Set `preset`'s answers for `agent` in `ws`, as `writer` gives them: one on the whole workspace
+/// per kind of action, written like any answer the person gives ([`answers_set`]), so history,
+/// undo and every device's decisions read them the same. Setting another preset later replaces
+/// these, for they are the same answers at the same scopes.
+pub fn preset_set(
+    ws: &mut Workspace,
+    agent: (&str, &str),
+    writer: &str,
+    preset: Preset,
+) -> PolicyEdit {
+    let answers: Vec<(AnswerScope, ActionKind, Option<Answer>)> = KINDS
+        .into_iter()
+        .map(|kind| (AnswerScope::Workspace, kind, Some(preset.answer(kind))))
+        .collect();
+    answers_set(ws, agent, writer, &answers)
+}
+
 /// Whether `grant` is an answer for `agent` for actions of `kind` at `node`.
 fn answers_kind(
     grant: &Grant,
@@ -517,6 +543,33 @@ mod tests {
                 ActionKind::Undoable,
             );
             assert_eq!((cell.answer, cell.explicit), (Answer::Allow, false));
+        }
+
+        phase a_preset_is_the_workspaces_answers_on_the_whole_workspace;
+        {
+            let mut ws = ws();
+            let first = preset_set(&mut ws, (AGENT, OWNER), OWNER, Preset::Observer);
+            assert_eq!(
+                first.granted.len(),
+                KINDS.len(),
+                "an agent new here is given an answer for each kind"
+            );
+            assert_eq!(kept(&ws).len(), KINDS.len());
+            for preset in Preset::ALL {
+                preset_set(&mut ws, (AGENT, OWNER), OWNER, preset);
+                assert_eq!(
+                    kept(&ws).len(),
+                    KINDS.len(),
+                    "one answer per kind, the next preset replacing the one before"
+                );
+                let held = answers_at(&ws, (AGENT, OWNER), &admission(&ws));
+                assert_eq!(held.map(|cell| cell.answer), preset.answers(), "{preset:?}");
+                assert!(
+                    held.iter().all(|cell| cell.explicit),
+                    "the workspace keeps them, rather than following the admission"
+                );
+                assert_eq!(Preset::matching(held.map(|cell| cell.answer)), Some(preset));
+            }
         }
 
         phase rows_list_the_apps_an_answer_names_and_exceptions_only_action_allows;

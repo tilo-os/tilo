@@ -36,6 +36,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
+use tilo_action_policy::agent_answers::Preset;
 use tilo_action_types::Lifetime;
 
 use peer_facts::PeerFacts;
@@ -90,6 +91,16 @@ pub(crate) struct Admission {
     pub(crate) workspace: String,
     /// The agent it is admitted as.
     pub(crate) agent: String,
+    /// What the workspace already lets this client's agent do, in one line, where it is one of
+    /// the workspace's agents already: the card offers to admit it as that same agent, keeping
+    /// these answers. `None` for a client the workspace has not admitted, which is asked what it
+    /// joins as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) now: Option<String>,
+    /// What each preset allows, in one line, in the order [`Preset::ALL`]: the choices a client
+    /// new here is admitted by, and none for one the workspace already knows.
+    #[serde(default)]
+    pub(crate) presets: Vec<String>,
 }
 
 /// What the kernel and the client's own `initialize` say about a connection.
@@ -166,7 +177,7 @@ struct Request {
     decide: tokio::sync::oneshot::Sender<Consent>,
 }
 
-/// A connection the person is being asked about.
+/// What the person is being asked about a connection.
 struct Waiting {
     facts: Facts,
     workspace: String,
@@ -177,9 +188,21 @@ struct Waiting {
     agent: String,
     /// What the client calls its session, when it named one: what the shell shows it by.
     session_name: Option<String>,
+    /// What the card's choices mean for a client the workspace does not know yet.
+    menu: Menu,
     /// The question up for it; dropping it withdraws the question.
     asked: Option<Asked>,
     decide: tokio::sync::oneshot::Sender<Consent>,
+}
+
+/// What the person chooses with on the card that admits a client.
+enum Menu {
+    /// A client new here joins as one of these, in the order the card offers them: what it may do
+    /// from its first call on, kept by the workspace as the person's answers for it.
+    Presets(Vec<Preset>),
+    /// A client the workspace already knows works here again for one of these times, keeping the
+    /// answers its person gave it.
+    Times,
 }
 
 /// What the person's answer remembers: this client, as this agent.
@@ -515,9 +538,16 @@ impl Loop {
     }
 
     /// Take the connections waiting, ask the person about each, and settle those they answered: the
-    /// person's agent member for the client (`members` finds or adds it), and the client is served
-    /// as that agent.
-    pub(crate) fn follow(&mut self, handle: &DesktopHandle, person: &str, members: &Members<'_>) {
+    /// person's agent member for the client (`members` finds or adds it, with what the card chose),
+    /// and the client is served as that agent. `known` answers what an agent the workspace already
+    /// keeps may do, so the card admitting it again says so.
+    pub(crate) fn follow(
+        &mut self,
+        handle: &DesktopHandle,
+        person: &str,
+        members: &Members<'_>,
+        known: &KnownAgent<'_>,
+    ) {
         self.accept();
         self.environments.follow(handle, person);
         if let Some(key) = self.agent_key.as_mut() {
@@ -527,7 +557,7 @@ impl Loop {
             if request.key.is_some() {
                 self.admit_by_key(handle, request, person, members);
             } else {
-                self.request(handle, request, person, members);
+                self.request(handle, request, person, members, known);
             }
         }
         self.settle_waiting(person, members);
@@ -591,6 +621,7 @@ impl Loop {
         request: Request,
         person: &str,
         members: &Members<'_>,
+        known: &KnownAgent<'_>,
     ) {
         let Request {
             facts,
@@ -627,15 +658,36 @@ impl Loop {
                 &facts,
                 (&workspace, person),
                 session_name.as_deref(),
+                None,
             );
             self.sessions.admit(&session, &consent, &agent, &name);
             let _ = decide.send(consent);
             return;
         }
         let agent = remembered.unwrap_or_else(|| facts.proposed());
+        // Whether the workspace already keeps an agent for this client decides the card: what it
+        // may do now, or which preset it first joins as.
+        let known = known(&workspace, &facts.client);
+        let (now, presets, menu) = match known {
+            Some((_, answers)) => (
+                Some(crate::mcp_admission::answers_line(answers)),
+                Vec::new(),
+                Menu::Times,
+            ),
+            None => (
+                None,
+                Preset::ALL
+                    .into_iter()
+                    .map(crate::mcp_admission::preset_line)
+                    .collect(),
+                Menu::Presets(Preset::ALL.to_vec()),
+            ),
+        };
         let details = serde_json::to_value(Admission {
             workspace: name.clone(),
             agent: facts.client.clone(),
+            now,
+            presets,
         })
         .unwrap_or_default();
         let label = facts.subject();
@@ -660,6 +712,7 @@ impl Loop {
             session,
             agent,
             session_name,
+            menu,
             asked: Some(asked),
             decide,
         });
@@ -694,8 +747,9 @@ impl Loop {
         self.waiting = still;
     }
 
-    /// What the person's answer means for `waiting` : admitted as the agent it proposed, or refused
-    /// with the reason.
+    /// What the person's answer means for `waiting` : admitted as the agent it proposed — with the
+    /// answers the preset they chose gives it, for a client the workspace did not know — or
+    /// refused with the reason.
     fn settle(
         &mut self,
         waiting: &Waiting,
@@ -706,7 +760,18 @@ impl Loop {
         let Some(choice) = answer.and_then(|answer| answer.choice) else {
             return Consent::Refuse(word("mcp-server-declined"));
         };
-        let Some(remembered) = Lifetime::chosen(choice, tilo_clock::unix_now_ms()) else {
+        let preset = match &waiting.menu {
+            Menu::Presets(presets) => match presets.get(choice).copied() {
+                Some(preset) => Some(preset),
+                None => return Consent::Refuse(word("mcp-server-declined")),
+            },
+            Menu::Times => None,
+        };
+        let remembered = match &waiting.menu {
+            Menu::Times => Lifetime::chosen(choice, tilo_clock::unix_now_ms()),
+            Menu::Presets(_) => Some(Lifetime::Session),
+        };
+        let Some(remembered) = remembered else {
             return Consent::Refuse(word("mcp-server-declined"));
         };
         let consent = as_member(
@@ -714,6 +779,7 @@ impl Loop {
             &waiting.facts,
             (&waiting.workspace, person),
             waiting.session_name.as_deref(),
+            preset,
         );
         self.sessions.admit(
             &waiting.session,
@@ -725,7 +791,9 @@ impl Loop {
             return consent;
         }
         // What is remembered is the agent, at its place: each later connection the answer admits
-        // is an instance of its own.
+        // is an instance of its own. The card a client new here shows offers no time to keep the
+        // answer until, so choosing what it may do admits it for this session; the next one it
+        // makes is offered the times, with the answers it already has.
         if let Some(key) = waiting.facts.key() {
             match remembered {
                 // This sheet offers no time to keep the answer until: one admits this connection.
@@ -798,25 +866,36 @@ impl Loop {
 }
 
 /// How the session finds or adds the person's agent member for an MCP client in a workspace: by
-/// workspace id and client name, answering the agent's id and the name the workspace calls it by
-/// once the roster the broker reads lists it ([`Shared::mcp_member`]). A connection admitted on this answer joins the broker at once, on
-/// its own thread, so the answer never names an agent the broker would not find.
-pub(crate) type Members<'a> = dyn Fn(&str, &str) -> Result<(String, String), String> + 'a;
+/// workspace id, client name and, where the person chose one on the card admitting it, the preset
+/// its answers are written with, answering the agent's id and the name the workspace calls it by
+/// once the roster the broker reads lists it ([`Shared::mcp_member`]). A connection admitted on
+/// this answer joins the broker at once, on its own thread, so the answer never names an agent the
+/// broker would not find.
+pub(crate) type Members<'a> =
+    dyn Fn(&str, &str, Option<Preset>) -> Result<(String, String), String> + 'a;
+
+/// The agent the person already keeps for an MCP client in a workspace, and the answers the
+/// workspace holds for it, one per kind of action: what the card admitting it again says it may
+/// do now. `None` for a client the workspace has not admitted ([`Shared::mcp_known`]).
+pub(crate) type KnownAgent<'a> =
+    dyn Fn(&str, &str) -> Option<(String, [tilo_action_policy::Answer; 3])> + 'a;
 
 /// Admit the client `facts` describes, in `workspace` for `person`, as the person's agent member
 /// for its client, under the name the workspace calls that member by — or the session the client
 /// itself named, when its harness names one ("Office Hours"), which is what presence, notices and
 /// history show it by: every connection of it reads as the member, and the shell tells two of them
-/// apart by where each works from, beside the name. Refused where that member cannot be found,
-/// added or listed.
+/// apart by where each works from, beside the name. A `preset` the person chose on the card is
+/// written into the workspace as their answers for the agent. Refused where that member cannot be
+/// found, added or listed.
 fn as_member(
     members: &Members<'_>,
     facts: &Facts,
     (workspace, person): (&str, &str),
     session_name: Option<&str>,
+    preset: Option<Preset>,
 ) -> Consent {
     let named = session_name.map(str::trim).filter(|name| !name.is_empty());
-    match members(workspace, &facts.client) {
+    match members(workspace, &facts.client, preset) {
         Ok((agent, name)) => Consent::Admit {
             workspace: workspace.to_owned(),
             agent,
@@ -2633,13 +2712,15 @@ mod sessions_in_the_shells_words {
             app: None,
             entrance: Origin::Host,
         };
-        let member =
-            |_: &str, _: &str| Ok(("agent:claude-code".to_owned(), "Claude Code".to_owned()));
+        let member = |_: &str, _: &str, _: Option<super::Preset>| {
+            Ok(("agent:claude-code".to_owned(), "Claude Code".to_owned()))
+        };
         let admitted = |named: Option<&str>| match as_member(
             &member,
             &facts,
             ("workspace", "person"),
             named,
+            None,
         ) {
             Consent::Admit { name, .. } => name,
             Consent::Refuse(why) => panic!("refused: {why}"),
