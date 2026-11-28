@@ -15,6 +15,12 @@ use crate::format::CodecError;
 
 pub const TABLE_SOURCE: &str = tilo_doc::table_source::ATTR;
 
+/// The attribute a table's paragraph keeps its cells' marks under, as JSON: one list of
+/// [`MarkSpan`] a cell, in the order the cells stand in the paragraph's Markdown source. The
+/// source says the cells' words; this says what a file put over those words (a comment, a
+/// tracked change), so a table written back into a file keeps both.
+const TABLE_CELL_MARKS: &str = "table-cell-marks";
+
 /// The line a table of contents is written as, in Markdown: what a person types and what a
 /// document written out carries, in the one form every Markdown reader keeps as text.
 pub use tilo_doc::schema::TOC_LINE;
@@ -56,7 +62,12 @@ pub fn blocks_of_html(html: &str) -> Result<Vec<BlockView>, CodecError> {
 pub fn blocks_of_document(ext: &str, bytes: &[u8]) -> Result<Vec<BlockView>, CodecError> {
     let (document, _) = crate::convert::import(ext, bytes)?;
     let snapshot = document.as_ref().materialize();
-    let mut blocks = editor_blocks(&snapshot.blocks);
+    // The file's comments and changes are stamped on its blocks before a table's cells are
+    // gathered into the paragraph the editor keeps a table as, so a comment or a change inside a
+    // cell is carried into that paragraph with the cell's words.
+    let mut blocks = snapshot.blocks.clone();
+    stamp_marks(&mut blocks, &snapshot);
+    let mut blocks = editor_blocks(&blocks);
     if crate::convert::reading(ext) == crate::convert::Reading::Text {
         // Plain text is one paragraph a line, as a word processor reads one: a blank line ends
         // a paragraph rather than standing as an empty one.
@@ -67,7 +78,6 @@ pub fn blocks_of_document(ext: &str, bytes: &[u8]) -> Result<Vec<BlockView>, Cod
                 && block.children.is_empty())
         });
     }
-    stamp_marks(&mut blocks, &snapshot);
     Ok(blocks)
 }
 
@@ -403,11 +413,19 @@ fn expand_tables(blocks: &[BlockView]) -> Result<Vec<BlockView>, CodecError> {
             block.id.clone()
         };
         let table_id = format!("{stem}.table");
+        // What the file put over the cells' words, kept with the paragraph when it was read:
+        // the cells' Markdown is written back into the file with them.
+        let kept: Option<Vec<Vec<MarkSpan>>> = block
+            .str_attr(TABLE_CELL_MARKS)
+            .and_then(|json| serde_json::from_str(json).ok());
         for (index, mut cell) in cells.into_iter().enumerate() {
             cell.id = format!("{stem}.{index}");
             if cell.attrs.contains_key("table") {
                 cell.attrs
                     .insert("table".to_owned(), AttrVal::Str(table_id.clone()));
+            }
+            if let Some(marks) = kept.as_ref().and_then(|kept| kept.get(index)) {
+                cell.marks = marks_within(marks, cell.text.len());
             }
             out.push(cell);
         }
@@ -507,12 +525,20 @@ fn table_of(block: &BlockView) -> Option<String> {
 }
 
 /// `cells`, one table's cells in order, as the paragraph a table is kept as: its first cell names
-/// the block, so the table keeps the identity the document gave it.
+/// the block, so the table keeps the identity the document gave it, and the cells' marks are kept
+/// beside the Markdown their words are written as.
 fn table_paragraph(cells: &[BlockView]) -> BlockView {
     let source =
         String::from_utf8_lossy(&crate::markdown::export_views(&BTreeMap::new(), cells, &[]))
             .trim_end()
             .to_owned();
+    let mut attrs = BTreeMap::from([(TABLE_SOURCE.to_owned(), AttrVal::Bool(true))]);
+    if cells.iter().any(|cell| !cell.marks.is_empty()) {
+        let kept: Vec<&[MarkSpan]> = cells.iter().map(|cell| cell.marks.as_slice()).collect();
+        if let Ok(json) = serde_json::to_string(&kept) {
+            attrs.insert(TABLE_CELL_MARKS.to_owned(), AttrVal::Str(json));
+        }
+    }
     BlockView {
         id: cells
             .first()
@@ -521,9 +547,27 @@ fn table_paragraph(cells: &[BlockView]) -> BlockView {
         kind: "paragraph".to_owned(),
         text: source,
         marks: Vec::new(),
-        attrs: BTreeMap::from([(TABLE_SOURCE.to_owned(), AttrVal::Bool(true))]),
+        attrs,
         children: Vec::new(),
     }
+}
+
+/// `marks` as they stand over a cell whose words are now `len` characters: a mark that reached
+/// past the words' end stops at it, and one whose words are gone goes. A cell a person edited
+/// keeps the comment or change over the words that remain, as the document does when its
+/// paragraphs are edited.
+fn marks_within(marks: &[MarkSpan], len: usize) -> Vec<MarkSpan> {
+    marks
+        .iter()
+        .filter_map(|mark| {
+            if mark.start >= len {
+                return None;
+            }
+            let mut mark = mark.clone();
+            mark.end = mark.end.min(len);
+            (mark.end > mark.start).then_some(mark)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -726,9 +770,117 @@ mod tests {
         );
     }
 
+    /// A Word file whose table holds a comment and a tracked change in one of its cells, as one a
+    /// colleague sends back: the editor keeps a table as the Markdown its cells are written as.
+    fn commented_table_docx() -> Vec<u8> {
+        let (document, _) =
+            crate::convert::import("md", b"| a | b |\n| --- | --- |\n| one | two |\n")
+                .expect("Markdown reads");
+        let cells: Vec<String> = document
+            .as_ref()
+            .materialize()
+            .blocks
+            .iter()
+            .filter(|block| block.kind == "cell")
+            .map(|block| block.id.clone())
+            .collect();
+        assert_eq!(cells.len(), 4, "a head row and a body row: {cells:?}");
+        let mut document = document;
+        {
+            let mut dm = document.as_mut();
+            let comment = dm.insert_comment("Ada Lovelace", "2026-03-02T10:00:00Z");
+            if let Some(words) = dm.insert_comment_block(&comment, None, "paragraph") {
+                dm.splice_comment_text(&comment, &words, 0, 0, "Two is the wrong figure.");
+            }
+            dm.add_comment_mark(&cells[3], 0, 3, &comment);
+            let inserted = dm.insert_change(
+                tilo_doc::snapshot::ChangeKind::Ins,
+                "Grace Hopper",
+                "2026-03-02T11:00:00Z",
+            );
+            dm.add_change_mark(
+                tilo_doc::snapshot::ChangeKind::Ins,
+                &cells[3],
+                0,
+                3,
+                &inserted,
+            );
+        }
+        crate::convert::export(&document, &tilo_content::NoContent, "docx").expect("a Word file")
+    }
+
+    #[test]
+    fn a_comments_words_inside_a_table_cell_survive_save() {
+        let bytes = commented_table_docx();
+        let blocks = blocks_of_document("docx", &bytes).expect("the Word file reads");
+        let table = blocks
+            .iter()
+            .find(|block| block.flag(TABLE_SOURCE))
+            .expect("a table is one paragraph");
+        let kept: Vec<Vec<MarkSpan>> = serde_json::from_str(
+            table
+                .str_attr(TABLE_CELL_MARKS)
+                .expect("the cells' marks are kept beside their words"),
+        )
+        .expect("the cells' marks are JSON");
+        assert!(
+            kept.iter()
+                .flatten()
+                .any(|mark| mark.name == tilo_doc::schema::MARK_COMMENT
+                    && mark
+                        .value
+                        .as_str()
+                        .and_then(comment_stamp)
+                        .is_some_and(|stamp| stamp.author == "Ada Lovelace")),
+            "the comment is kept in its cell: {kept:?}"
+        );
+        assert!(
+            kept.iter()
+                .flatten()
+                .any(|mark| mark.name == tilo_doc::schema::MARK_INS),
+            "the change is kept in its cell: {kept:?}"
+        );
+
+        // Written back, the comment and the change stand over the words of a cell again.
+        let written = document_of_blocks(&blocks, "docx").expect("a Word file");
+        let reopened = blocks_of_document("docx", &written).expect("the saved file reads");
+        let table = reopened
+            .iter()
+            .find(|block| block.flag(TABLE_SOURCE))
+            .expect("the table came back");
+        let kept: Vec<Vec<MarkSpan>> = serde_json::from_str(
+            table
+                .str_attr(TABLE_CELL_MARKS)
+                .expect("the cells' marks came back"),
+        )
+        .expect("the cells' marks are JSON");
+        assert!(
+            kept.iter()
+                .flatten()
+                .any(|mark| mark.name == tilo_doc::schema::MARK_COMMENT
+                    && mark
+                        .value
+                        .as_str()
+                        .and_then(comment_stamp)
+                        .is_some_and(|stamp| stamp.author == "Ada Lovelace")),
+            "the comment came back in its cell: {kept:?}"
+        );
+        assert!(
+            kept.iter().flatten().any(|mark| {
+                mark.name == tilo_doc::schema::MARK_INS
+                    && mark
+                        .value
+                        .as_str()
+                        .and_then(change_stamp)
+                        .is_some_and(|stamp| stamp.author == "Grace Hopper")
+            }),
+            "the change came back in its cell: {kept:?}"
+        );
+    }
+
     #[test]
     fn a_document_reads_as_blocks_and_writes_back_as_its_markdown() {
-        let cases: [(&str, fn()); 3] = [
+        let cases: [(&str, fn()); 4] = [
             (
                 "a document reads as the blocks an editor draws",
                 a_document_reads_as_the_blocks_an_editor_draws,
@@ -740,6 +892,10 @@ mod tests {
             (
                 "a word files comments and changes round trip through the editors blocks",
                 a_word_files_comments_and_changes_round_trip_through_the_editors_blocks,
+            ),
+            (
+                "a comment's words inside a table cell survive save",
+                a_comments_words_inside_a_table_cell_survive_save,
             ),
         ];
         for (case, run) in cases {
