@@ -17,6 +17,16 @@
 # temporary: it is the sessions' installed apps, not what a person reads the walk by.
 set -euo pipefail
 
+# Every line the walk says is stamped with the seconds since the job began, so a slow walk says
+# where its time went: the seat, the packages it builds, the session's start, each step.
+began=${EPOCHREALTIME/./}
+stamped() {
+    local line
+    while IFS= read -r line; do
+        printf '[%4ds] %s\n' $(( (${EPOCHREALTIME/./} - began) / 1000000 )) "$line"
+    done
+}
+
 out=${1:?usage: $0 OUT_DIR APP [args...]}
 app=${2:?usage: $0 OUT_DIR APP [args...]}
 shift 2
@@ -41,6 +51,7 @@ export PYTHONDONTWRITEBYTECODE=1
 # shellcheck source=tools/ci/seat.sh
 source "$repo_root/tools/ci/seat.sh"
 seat_up
+echo "app-walk: the seat is up" | stamped >&2
 
 out=$(realpath -m "$out")
 # The walk's scratch, on a tree the session account can read all the way up:
@@ -92,4 +103,4 @@ args=()
 # Each walk is held to its baseline from main where it has one.
 args+=(--compare)
 python3 scripts/headless-examples/app-walk.py "$app" --out "$run/walk" --state "$states" \
-    ${args[@]+"${args[@]}"} "$@"
+    ${args[@]+"${args[@]}"} "$@" 2> >(stamped >&2)
