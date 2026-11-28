@@ -3201,21 +3201,21 @@ impl Workspaces {
     }
 
     /// Replay what the server retains for `workspace` into the host's
-    /// copy now: [`Self::replay_soon`] in the caller's own time. Answers whether a replayed write
-    /// is sealed under an epoch whose key this device does not hold yet.
-    async fn replay(&self, workspace: &str) -> bool {
+    /// copy now: [`Self::replay_soon`] in the caller's own time. Answers a replayed write sealed
+    /// under an epoch whose key this device does not hold yet, by the metadata naming that epoch.
+    async fn replay(&self, workspace: &str) -> Option<collab_types::EncryptionMetadata> {
         self.inner
             .replays
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Ok(state) = self.workspace(workspace).await else {
-            return false;
+            return None;
         };
         let workspace_id = state.lock().await.workspace_id();
         let retained = match self.inner.records.retained_settled(workspace_id).await {
             Ok(retained) => retained,
             Err(error) => {
                 tracing::warn!(%workspace, %error, "hosted workspace did not replay what its members wrote");
-                return false;
+                return None;
             }
         };
         #[cfg(feature = "device-keys")]

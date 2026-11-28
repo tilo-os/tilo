@@ -2491,26 +2491,52 @@ impl Workspaces {
             if !super::sealed_documents::wait_for_group_keys(&keys, &workspace).await {
                 return;
             }
-            // Where the keys stood at the last look: a pass waits for a change after it, never for
-            // one that already happened.
+            // Where the keys stood at the last look, and what the last replay left waiting: a pass
+            // waits for a change after it, never for one that already happened, and replays again
+            // only once the keys hold the epoch the waiting write names. A key change that is not
+            // that epoch is no news for it.
             let mut seen = 0;
+            let mut waiting: Option<collab_types::EncryptionMetadata> = None;
             loop {
+                let ready = match &waiting {
+                    None => true,
+                    Some(metadata) => match metadata.scheme {
+                        // A store's records are sealed under the workspace's own group: the keys
+                        // that open the epoch it names are the ones that end the wait.
+                        collab_types::EncryptionScheme::ContentKey { .. } => matches!(
+                            keys.group_keys(&workspace, collab_types::EVERY_MEMBER, false)
+                                .await,
+                            Some(Ok(group)) if group.holds_key_for(metadata)
+                        ),
+                        // The rest is no key of the workspace's: a change of them runs the
+                        // replay as it did.
+                        _ => true,
+                    },
+                };
+                if !ready {
+                    match keys.keys_changed(&workspace, seen).await {
+                        Some(next) => seen = next,
+                        None => return,
+                    }
+                    continue;
+                }
                 let (Some(workspaces), 1..) = (workspaces.upgrade(), held.strong_count()) else {
                     return;
                 };
                 // Read each pass: a copy held here may come to host the workspace, or the reverse.
                 // What a kept write waits for is decided as it arrives; a pass takes the kept
                 // writes in again only once the group's keys advance.
-                match workspaces.read_now(&workspace, |_| ()) {
+                let replayed = match workspaces.read_now(&workspace, |_| ()) {
                     Some((Held::MemberCopy, ())) => {
-                        workspaces.take_in_what_keys_open(&workspace).await;
+                        workspaces.take_in_what_keys_open(&workspace).await
                     }
-                    Some((Held::Hosts, ())) => {
-                        workspaces.replay(&workspace).await;
-                    }
+                    Some((Held::Hosts, ())) => workspaces.replay(&workspace).await,
                     None => return,
-                }
+                };
                 drop(workspaces);
+                // What the replay left waiting names the epoch the next look is due for: only the
+                // keys that open it run the replay again, which the top of this loop decides.
+                waiting = replayed;
                 match keys.keys_changed(&workspace, seen).await {
                     Some(next) => seen = next,
                     None => return,
@@ -2526,27 +2552,30 @@ impl Workspaces {
     /// copy would hold the record without them for good, and so would everything reading it
     /// here. What it takes in reaches whoever follows the record as the history it is.
     ///
-    /// Answers whether a write it took in left waiting for the key of the epoch it was sealed
-    /// under, so the copy waits for the group's keys to advance and runs this again
+    /// Answers the oldest epoch a write it took in still waits for the key of, if one does: the
+    /// copy waits for the group's keys to hold that epoch and runs this again
     /// ([`Self::take_part_in_keys`]).
     #[expect(
         clippy::significant_drop_tightening,
         reason = "the copy stays held until every kept write is in, so a write that comes meanwhile is judged after them"
     )]
-    async fn take_in_what_keys_open(&self, workspace: &str) -> bool {
+    async fn take_in_what_keys_open(
+        &self,
+        workspace: &str,
+    ) -> Option<collab_types::EncryptionMetadata> {
         let Ok(state) = self.workspace(workspace).await else {
-            return false;
+            return None;
         };
         let mut hosted = state.lock().await;
         let retained = match self.inner.records.retained(hosted.workspace_id()).await {
             Ok(retained) => retained,
             Err(error) => {
                 tracing::warn!(%workspace, %error, "a member copy did not read the writes it kept");
-                return false;
+                return None;
             }
         };
         let mut took = false;
-        let mut waiting = false;
+        let mut waiting: Option<collab_types::EncryptionMetadata> = None;
         for frame in retained {
             // A copy keeps every write it was sent, and taking each in again is work for this
             // thread alone, none of it waiting: a copy of a large workspace takes minutes. The
@@ -2573,7 +2602,16 @@ impl Workspaces {
                     .await
                 {
                     Restored::Taken | Restored::Held => took = true,
-                    Restored::Waiting => waiting = true,
+                    Restored::Waiting(metadata) => {
+                        // The oldest epoch kept waiting is the one to wait for.
+                        waiting = Some(waiting.map_or(metadata, |oldest| {
+                            if metadata.epoch < oldest.epoch {
+                                metadata
+                            } else {
+                                oldest
+                            }
+                        }));
+                    }
                     Restored::NotOurs => {}
                 }
             } else if hosted.take_served(frame.author, &message)

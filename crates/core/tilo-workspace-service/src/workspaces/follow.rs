@@ -1403,9 +1403,9 @@ impl Workspaces {
         &self,
         workspace: &mut HostedWorkspace,
         retained: Vec<crate::workspace_documents::RetainedBody>,
-    ) -> bool {
+    ) -> Option<collab_types::EncryptionMetadata> {
         let (mut changed, mut again) = (false, false);
-        let mut waiting = false;
+        let mut waiting: Option<collab_types::EncryptionMetadata> = None;
         // The documents this replay changed: whoever follows them is told, as a write taken in
         // as it is made tells them, since a replay runs again whenever something a write waited
         // for lands, long after those followers first read the copy.
@@ -1437,7 +1437,17 @@ impl Workspaces {
             let restored = self
                 .replay_resource_write(workspace, retained.author, &message)
                 .await;
-            waiting |= restored == super::resources::Restored::Waiting;
+            if let super::resources::Restored::Waiting(metadata) = restored {
+                // The oldest epoch kept waiting is the one to wait for: a key history arrives
+                // from the oldest epoch outward, so the newer waits open after it.
+                waiting = Some(waiting.map_or(metadata, |oldest| {
+                    if metadata.epoch < oldest.epoch {
+                        metadata
+                    } else {
+                        oldest
+                    }
+                }));
+            }
             let Followed {
                 changed: took,
                 replay_wanted,

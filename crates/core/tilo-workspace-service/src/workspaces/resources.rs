@@ -1616,8 +1616,9 @@ pub(super) enum Restored {
     /// The store's projection held it already.
     Held,
     /// A sealed resource write this device may read, kept until the key of the epoch it was
-    /// sealed under, or the rest of a change it is a segment of, arrives.
-    Waiting,
+    /// sealed under, or the rest of a change it is a segment of, arrives: the metadata names the
+    /// epoch whose key it waits for.
+    Waiting(collab_types::EncryptionMetadata),
     /// Nothing the store places: not a resource document, written in the clear, a write peer
     /// admission does not hold, or one it refused.
     NotOurs,
@@ -1668,7 +1669,10 @@ impl Workspaces {
             Ok(true) => Restored::Taken,
             // Not placed yet: the epoch's key or the rest of a segmented change is still on its
             // way, and the write is taken in when it lands.
-            Ok(false) => Restored::Waiting,
+            Ok(false) => match envelope.encryption {
+                Some(metadata) => Restored::Waiting(metadata),
+                None => Restored::NotOurs,
+            },
             Err(error) => {
                 tracing::warn!(workspace = %hosted.workspace(), %document_id, %error, "a retained resource write was not restored");
                 Restored::NotOurs
