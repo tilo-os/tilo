@@ -568,7 +568,22 @@ impl Worker {
     }
 
     fn open(&self) -> Result<Session, String> {
-        let session = take_session()?;
+        // The channel the process opened as it started may be gone by the time its window opens:
+        // the broker moves an app whose workspace changed hands to the service that draws it
+        // now, and closes the channel it had. A channel asked for now reaches that service, and
+        // drawing in this process (seconds of setting a device up) is left for a broker that
+        // answers none.
+        match self.surface_on(take_session()?) {
+            Ok(session) => Ok(session),
+            Err(gone) => {
+                tracing::info!(%gone, "the render channel opened at start is gone; asking again");
+                self.surface_on(Session::connect()?)
+            }
+        }
+    }
+
+    /// Ask `session`'s service for the window's surface.
+    fn surface_on(&self, session: Session) -> Result<Session, String> {
         let formats = self
             .window
             .client_buffer_formats()
