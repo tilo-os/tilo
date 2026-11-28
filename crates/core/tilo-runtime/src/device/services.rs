@@ -3101,39 +3101,7 @@ impl Daemon {
             vpn,
             speakers: speakers.as_ref(),
         });
-        // A founding call that asked for the person's first tickets is answered them from here
-        // on, once their own workspace is kept in this device's workspace service: the first
-        // call of theirs in it reaches that service, and one it does not hold yet is refused
-        // rather than waited for. Founding waits on the service saying it kept the workspace;
-        // one that cannot happen ends the call with why instead of as done.
         let founding_for_unlock = founding;
-        if let Some(founding) = founding {
-            let admittance = match founded {
-                Some(workspace) => {
-                    let copies = Arc::clone(&workspaces);
-                    let named = workspace.to_string();
-                    block_on_owned(async move {
-                        match tokio::time::timeout(BINDING, copies.copies().workspace_kept(&named))
-                            .await
-                        {
-                            Ok(held) => held,
-                            Err(_) => Err(format!(
-                                "this device's workspace service did not keep your own workspace \
-                                 within {} seconds",
-                                BINDING.as_secs()
-                            )),
-                        }
-                    })
-                }
-                None => Ok(()),
-            };
-            match admittance {
-                Ok(()) => founding.serving(identity.cert.user_public_key, Arc::clone(&tickets)),
-                Err(why) => founding.failed(format!(
-                    "your own workspace is not bound on this computer, so it is not founded: {why}"
-                )),
-            }
-        }
         // Only the devices that record still certifies are heard, and a device the person takes
         // back leaves the local network's answer at once.
         lan.admitting(person_devices.clone());
@@ -3472,6 +3440,38 @@ impl Daemon {
                 ROOTS_MADE_HERE
                     .lock_recover()
                     .retain(|made| *made != person);
+            }
+        }
+        // A founding call that asked for the person's first tickets is answered them from here
+        // on, once their own workspace is kept in this device's workspace service: the first
+        // call of theirs in it reaches that service, and one it does not hold yet is refused
+        // rather than waited for. Founding waits on the service saying it kept the workspace;
+        // one that cannot happen ends the call with why instead of as done.
+        if let Some(founding) = founding {
+            let admittance = match founded {
+                Some(workspace) => {
+                    let copies = Arc::clone(&workspaces);
+                    let named = workspace.to_string();
+                    block_on_owned(async move {
+                        match tokio::time::timeout(BINDING, copies.copies().workspace_kept(&named))
+                            .await
+                        {
+                            Ok(held) => held,
+                            Err(_) => Err(format!(
+                                "this device's workspace service did not keep your own workspace \
+                                 within {} seconds",
+                                BINDING.as_secs()
+                            )),
+                        }
+                    })
+                }
+                None => Ok(()),
+            };
+            match admittance {
+                Ok(()) => founding.serving(identity.cert.user_public_key, Arc::clone(&tickets)),
+                Err(why) => founding.failed(format!(
+                    "your own workspace is not bound on this computer, so it is not founded: {why}"
+                )),
             }
         }
         // A read an app's join asks the person about waits here as its asked record.
