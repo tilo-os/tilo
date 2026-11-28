@@ -1256,6 +1256,9 @@ impl AppHandler {
                     !self.app.root_widget.paints_ground(),
                     self.a11y_proxy.clone(),
                 )?);
+                if tilo_ui_render::render_thread::remote::DRAWS_ON_CPU.load(Ordering::Relaxed) {
+                    self.app.draw_without_backdrops();
+                }
                 return Ok(());
             }
             #[cfg(feature = "host")]

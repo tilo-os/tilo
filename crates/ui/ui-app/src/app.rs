@@ -1690,6 +1690,7 @@ impl App {
                 .with_reduce_motion(self.accessibility.a11y.reduce_motion)
             }
         };
+        self.theme.reduce_transparency |= self.accessibility.without_backdrops;
         if crate::window_toolbar::floats() {
             self.theme = self.theme.clone().as_card();
         }

@@ -789,6 +789,8 @@ pub(super) struct AccessibilityRuntime {
     /// them.
     pub(super) window: tilo_ui_base::theme::WindowAppearance,
     pub(super) a11y: tilo_ui_base::a11y::A11ySettings,
+    /// [`App::draw_without_backdrops`].
+    pub(super) without_backdrops: bool,
     pub(super) text_scale: f32,
     pub(super) ui_scale: f32,
     /// The window's content zoom, multiplied into [`Self::ui_scale`] when
@@ -839,6 +841,7 @@ impl AccessibilityRuntime {
             base_theme,
             window: tilo_ui_base::theme::WindowAppearance::default(),
             a11y: tilo_ui_base::a11y::A11ySettings::default(),
+            without_backdrops: false,
             text_scale: 1.0,
             ui_scale: 1.0,
             zoom: crate::window_zoom::WindowZoom::default(),

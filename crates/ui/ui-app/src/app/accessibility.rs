@@ -156,6 +156,13 @@ impl App {
         self.layout.request_rebuild();
     }
 
+    /// Its frames are drawn on the CPU, where blurring what lies below floating material costs
+    /// seconds a frame: the window draws as under Reduce transparency from now on.
+    pub fn draw_without_backdrops(&mut self) {
+        self.accessibility.without_backdrops = true;
+        self.set_theme(self.accessibility.base_theme.clone());
+    }
+
     /// Take `theme` as the window's whole appearance: its scales and comforts are the window's
     /// from here on, not ones the person's settings put over another base theme. A host hands a
     /// window the theme it composed, as [`Self::displayless`] does when it opens one.
