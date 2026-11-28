@@ -139,6 +139,19 @@ impl Workspaces {
         .await
     }
 
+    /// Whether `app`'s `resource` of `workspace` is on its way here: this device holds part of
+    /// it and cannot read it whole yet. One it holds none of, or holds whole, is not arriving.
+    pub(crate) async fn record_arriving(
+        &self,
+        workspace: &str,
+        (app, resource): (&str, &str),
+    ) -> bool {
+        let holds = self
+            .replica(workspace)
+            .is_some_and(|(peer, _)| crate::documents::holds(&peer, app, resource));
+        holds && !self.own_readable(workspace, (app, resource)).await
+    }
+
     /// `workspace`'s policy as this device reads it, off the replica its own reads answer from:
     /// what a record opened for a person is read by ([`Self::own_read`]).
     pub fn policy_now(&self, workspace: &str) -> Option<tilo_action_policy::WorkspacePolicy> {

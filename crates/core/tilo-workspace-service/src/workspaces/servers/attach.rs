@@ -164,6 +164,16 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 /// The longest [`Workspaces::follow_servers`] waits to apply the servers' document again.
 const LAST_RETRY: Duration = Duration::from_secs(300);
 
+/// The wait before the pass after one that failed, which is none when the servers' document is
+/// still arriving: a pass that could not read it runs again when its last write lands.
+fn retry_wait(failed: Duration, arriving: bool) -> Duration {
+    if arriving {
+        Duration::ZERO
+    } else {
+        failed.saturating_mul(2).clamp(FIRST_RETRY, LAST_RETRY)
+    }
+}
+
 impl Workspaces {
     /// Apply the servers' document to the workspaces this device hosts now
     /// and again after each change to it or to a workspace's keeping devices,
@@ -190,6 +200,7 @@ impl Workspaces {
                     return;
                 };
                 let this = Self { inner };
+                let arriving = this.record_arriving(&admin, super::SERVERS).await;
                 match attach_named(&this).await {
                     Ok(attached) => {
                         failed = Duration::ZERO;
@@ -198,8 +209,12 @@ impl Workspaces {
                         }
                     }
                     Err(error) => {
-                        failed = failed.saturating_mul(2).clamp(FIRST_RETRY, LAST_RETRY);
-                        tracing::warn!(%error, retry_in_s = failed.as_secs(), "the servers' document was not applied");
+                        failed = retry_wait(failed, arriving);
+                        if failed.is_zero() {
+                            tracing::debug!(%error, "the servers' document is still arriving; the next pass waits for it");
+                        } else {
+                            tracing::warn!(%error, retry_in_s = failed.as_secs(), "the servers' document was not applied");
+                        }
                     }
                 }
                 drop(this);
@@ -227,5 +242,26 @@ impl Workspaces {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::{FIRST_RETRY, LAST_RETRY, retry_wait};
+    use std::time::Duration;
+
+    /// A pass that could not read a servers document still arriving waits for its last write,
+    /// not a timer; a pass that failed for anything else waits one second, twice as long each
+    /// time after, up to five minutes.
+    #[test]
+    fn a_document_still_arriving_is_waited_for_not_a_timer() {
+        assert_eq!(
+            retry_wait(FIRST_RETRY, true),
+            Duration::ZERO,
+            "a document still arriving is no failure to wait out"
+        );
+        assert_eq!(retry_wait(Duration::ZERO, false), FIRST_RETRY);
+        assert_eq!(retry_wait(FIRST_RETRY, false), Duration::from_secs(2));
+        assert_eq!(retry_wait(LAST_RETRY, false), LAST_RETRY);
     }
 }
