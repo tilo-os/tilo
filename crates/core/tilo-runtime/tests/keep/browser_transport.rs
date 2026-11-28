@@ -8,10 +8,9 @@
     clippy::too_many_lines,
     reason = "each test spells out one end-to-end scenario"
 )]
-use crate::keep::common::{Linked, TestUser, hold_workspace, server_identity};
+use crate::keep::common::{Linked, TestUser, hold_workspace, server_identity, start_server};
 use automerge::{ROOT, transaction::Transactable as _};
 use std::net::Ipv4Addr;
-use tilo_runtime::device::keep::server::KeptServer;
 use tilo_server_protocol::config::ServerConfig;
 use tilo_user_identity::DeviceCapabilities;
 
@@ -39,7 +38,7 @@ async fn certified_devices_use_only_the_injected_packet_relay() {
         ..Default::default()
     };
     let identity = server_identity(&user, &host);
-    let server = KeptServer::start(config, tmp.path().to_owned(), identity)
+    let server = start_server(config, tmp.path().to_owned(), identity)
         .await
         .unwrap();
     // The host answers through its own packet relay from the start: what

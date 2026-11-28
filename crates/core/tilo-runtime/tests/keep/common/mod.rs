@@ -272,7 +272,8 @@ async fn start_host(state_root: PathBuf, options: ServerOptions<'_>) -> KeptServ
 }
 
 /// A host under test on this machine's loopback packet relay: the one way these tests start a
-/// host, so none of them relays through number 0's relays or publishes to its directory.
+/// host, so none of them relays through number 0's relays or publishes to its directory. A host
+/// whose config names a packet relay of its own keeps it.
 ///
 /// Boxed: a test's setup future carries its host's config and identity, and a whole scenario's
 /// would grow past what the lint allows without this on the heap.
@@ -312,13 +313,14 @@ fn start_server_serving(
     >,
 > {
     Box::pin(async move {
-        KeptServer::serving_apps(
-            test_server::on_loopback_relay(cfg),
-            state_root,
-            identity,
-            server,
-        )
-        .await
+        // A config that names its own packet relay keeps it; every other host is lent the
+        // harness's, on this machine's loopback, so no test reaches number 0's relays.
+        let cfg = if cfg.packet_relay.is_some() || cfg.packet_relay_url.is_some() {
+            cfg.on_loopback()
+        } else {
+            test_server::on_loopback_relay(cfg)
+        };
+        KeptServer::serving_apps(cfg, state_root, identity, server).await
     })
 }
 
