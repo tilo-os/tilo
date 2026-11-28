@@ -334,10 +334,12 @@ impl Core {
     /// run read already, else the store's.
     pub(crate) fn coll_listing(&self, coll: &Rc<CollRef>) -> Result<Rc<Listing>, String> {
         if let Some(pin) = &coll.pinned.0 {
-            if let Some(listing) = pin.get() {
+            if let Some(listing) = pin.get()
+                && listing.serves_all()
+            {
                 return Ok(Rc::clone(listing));
             }
-            // An action that writes the collection while it walks it walks what it read.
+            // A write froze this listing before the read read its items: read the collection now.
             let listing = if self.frames.borrow().run().is_some_and(|run| run.journaled) {
                 self.journaled_listing(coll)?
             } else {
@@ -822,6 +824,9 @@ impl Core {
     pub(crate) fn coll_get(&self, coll: &Rc<CollRef>, index: usize) -> HResult<Value> {
         let listing = self.coll_listing(coll)?;
         let Some(id) = listing.get(index) else {
+            if index < listing.len() {
+                return trap("the collection's items could not be read".to_owned());
+            }
             return trap(format!(
                 "list index {index} out of range for length {}",
                 listing.len()

@@ -2,6 +2,9 @@
 //! once, lists, moves and removals land where they should, and a view follows them.
 
 use crate::fixtures::solo;
+use std::cell::Cell;
+use std::rc::Rc;
+use tilolang_runtime::RuntimeError;
 use tilolang_runtime::{InvokeOutcome, ResourceRef, Runtime, UiNode, Value, ViewInstance};
 use tilolang_tilo::resources::ResourceStore;
 
@@ -94,6 +97,10 @@ impl Todo {
     }
 
     fn call(&self, action: &str, args: Vec<Value>) -> InvokeOutcome {
+        self.try_call(action, args).unwrap()
+    }
+
+    fn try_call(&self, action: &str, args: Vec<Value>) -> Result<InvokeOutcome, RuntimeError> {
         let id = &self
             .meta
             .actions
@@ -101,7 +108,7 @@ impl Todo {
             .find(|held| held.name == action)
             .unwrap()
             .id;
-        self.rt.invoke_action(&me(), (id.as_str(), args)).unwrap()
+        self.rt.invoke_action(&me(), (id.as_str(), args))
     }
 
     fn add(&self, title: &str) -> ResourceRef {
@@ -991,4 +998,75 @@ fn a_write_elsewhere_reads_again_only_what_it_moved() {
         let bottom = view.tree().of_kind("ui.Text").last().unwrap().props["value"].clone();
         assert!(matches!(bottom, Value::Text(shown) if shown.starts_with(said)));
     }
+}
+
+const WALKING: &str = concat!(
+    include_str!("../../tilolang/tests/fixtures/todo.tl"),
+    r#"
+action add_then_walk(list: TodoList) -> Int {
+    let items = list.items
+    list.items.insert(Todo(title: "walked"))
+    let seen = 0
+    for item in items { seen = seen + 1 }
+    return seen
+}
+
+action walk(list: TodoList) -> Int {
+    let seen = 0
+    for item in list.items { seen = seen + 1 }
+    return seen
+}
+"#
+);
+
+fn compile_walking() -> tilolang::Compiled {
+    tilolang::compile_package(WALKING, &tilolang::IdsLock::new(), &[])
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+struct Unreadable(Rc<dyn tilo_resource_store::Port>, Cell<bool>);
+
+impl tilo_resource_store::Port for Unreadable {
+    fn command(
+        &self,
+        command: collab_types::store::wire::Command,
+    ) -> Result<collab_types::store::wire::Reply, String> {
+        if self.1.get() && matches!(command, collab_types::store::wire::Command::Query(_)) {
+            return Err("the person's workspace could not be read here".to_owned());
+        }
+        self.0.command(command)
+    }
+}
+
+#[test]
+fn a_listing_counts_only_places_it_can_show() {
+    let port = std::rc::Rc::new(Unreadable(
+        std::rc::Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        std::cell::Cell::new(false),
+    ));
+    let t = Todo::over(ResourceStore::new(port.clone()), compile_walking());
+    // More than a page, so the write freezes the listing before the read read all its items.
+    for at in 0..201 {
+        t.add(&format!("item {at}"));
+    }
+    let seen = match t
+        .try_call("add_then_walk", vec![Value::resource(&t.list)])
+        .unwrap()
+    {
+        InvokeOutcome::Done(Value::Int(seen)) => seen,
+        other => panic!("add_then_walk answered {other:?}"),
+    };
+    assert_eq!(seen, 202, "the 201 it read and the one it added");
+    assert_eq!(titles(t.view().tree()).len(), 202);
+
+    t.add("another");
+    port.1.set(true);
+    let seen = match t
+        .try_call("walk", vec![Value::resource(&t.list)])
+        .expect("a page the store cannot answer is not a place out of range")
+    {
+        InvokeOutcome::Done(Value::Int(seen)) => seen,
+        other => panic!("walk answered {other:?}"),
+    };
+    assert_eq!(seen, 0, "the listing counts no place it could not show");
 }

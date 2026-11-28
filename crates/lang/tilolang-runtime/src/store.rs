@@ -1142,6 +1142,12 @@ impl Listing {
             .map_or(self.held.len(), |paged| paged.len())
     }
 
+    /// Whether every place before [`Self::len`] answers [`Self::get`]: a frozen listing counts
+    /// places it cannot show.
+    pub fn serves_all(&self) -> bool {
+        self.count() == self.len()
+    }
+
     /// Whether [`Self::len`] is the listing's length. A paged listing that checks its items as
     /// it reads them knows only how many it can have at most until it has read them all:
     /// showing that as the length says it is up to that many.

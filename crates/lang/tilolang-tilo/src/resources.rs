@@ -5566,8 +5566,8 @@ impl Pages {
         };
         let mut query = self.query.clone();
         query.after.clone_from(&self.next.borrow());
+        // A page the store cannot answer is not the listing's end: it is asked for again.
         let Ok(Reply::Page(page)) = inner.port.command(Command::Query(query)) else {
-            self.done.set(true);
             return false;
         };
         let mut cache = inner.cache.borrow_mut();
@@ -5600,10 +5600,16 @@ impl PagedItems for Pages {
                 _ => None,
             }
         });
-        let len = counted.unwrap_or_else(|| {
-            while self.more() {}
-            self.ids.borrow().len()
-        });
+        let read = self.ids.borrow().len();
+        let len = match counted {
+            // The count is the length only where the first place it counts answers.
+            Some(count) if read >= count || self.more() => count,
+            Some(_) => return read,
+            None => {
+                while self.more() {}
+                self.ids.borrow().len()
+            }
+        };
         self.len.set(Some(len));
         len
     }
@@ -5628,6 +5634,11 @@ impl PagedItems for Pages {
         }
         self.page_at(index);
         self.far.borrow().get(&index).cloned()
+    }
+
+    /// Whether it counts places it can show: a write froze it before its reader read the items.
+    fn len_is_exact(&self) -> bool {
+        !self.frozen()
     }
 
     /// Where the item is: among the pages read so far, or as the store's index has it. What a
