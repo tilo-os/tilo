@@ -171,8 +171,12 @@ type Event (origin: caldav.event, title: title, untitled: "New event") {
     cancelled: Bool merge register = false
     /// The calendar it belongs to: the workspace's own while none.
     calendar: Option<Calendar> = .none
-    /// When to tell the people coming that it starts, if anyone is to be told: 1970 for none.
+    /// When to tell the people coming that its next date starts, as the instant the trigger
+    /// fires at: 1970 for none. Each date of a series is told of, one after another.
     remind: Time = Time("1970-01-01T00:00:00Z")
+    /// How long before each date it starts the people coming are told, in minutes: 0 for when
+    /// it starts, and -1 for no reminder. What a date's moment is worked out from.
+    remind_min: Int = -1
     /// The event this one stands apart from, when it is one date of a series changed on its
     /// own; none for an event of its own and for the series itself.
     recurrence_of: Option<Event> = .none
@@ -690,26 +694,34 @@ action organize(e: Event, who: Text) (
     e.organizer = who
 }
 
-/// Reminds the people coming when the event starts.
-action remind_at_start(e: Event) (label: "At the start", icon: .bell, group: "Remind") {
+/// Reminds the people coming when each date of the event starts. A whole-day event is told of
+/// at nine that morning.
+action remind_at_start(e: Event) uses time (label: "At the start", icon: .bell, group: "Remind") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    e.remind = starts(e)
+    e.remind_min = 0
+    e.remind = reminder_at(e, 0, now) ?? Time("1970-01-01T00:00:00Z")
 }
 
-/// Reminds them a given number of minutes before it starts.
-action remind_before(e: Event, minutes: Int) (label: "Before", icon: .bell, group: "Remind") {
+/// Reminds them a given number of minutes before each date of it starts.
+action remind_before(e: Event, minutes: Int) uses time (
+    label: "Before",
+    icon: .bell,
+    group: "Remind",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require minutes >= 0 "A reminder is before the start"
-    e.remind = starts(e) - Duration(minutes * 60)
+    e.remind_min = minutes
+    e.remind = reminder_at(e, minutes, now) ?? Time("1970-01-01T00:00:00Z")
 }
 
 /// Tells nobody, once more.
 action remind_off(e: Event) (label: "No reminder", icon: .bell_off, group: "Remind") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    require e.remind != Time("1970-01-01T00:00:00Z") "It has no reminder"
+    require e.remind_min >= 0 "It has no reminder"
+    e.remind_min = -1
     e.remind = Time("1970-01-01T00:00:00Z")
 }
 
@@ -1055,17 +1067,90 @@ action next_day(c: Calendars) (icon: .chevron_right, label: "Next day", group: "
     c.anchor_at = c.anchor_at + 1d
 }
 
-/// Shows today.
-action this_day(c: Calendars) uses time (icon: .calendar, label: "Today", group: "Window") {
+/// Shows today, in whichever view the window shows: the day, the week and the month it stands in.
+action show_today(c: Calendars) uses time (
+    icon: .calendar,
+    label: "Today",
+    group: "Window",
+    key: "T",
+) {
     c.anchor_at = midnight(today, now)
 }
 
+/// Renames an event: what a person types in its title, and what an agent calls to write it.
+action rename_event(e: Event, title: Text) (
+    icon: .pencil,
+    label: "Rename",
+    did: "renamed an event",
+) {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    require title.trim() != "" "An event is called something"
+    e.title = title.trim()
+}
+
+/// Changes where an event happens.
+action relocate(e: Event, location: Text) (
+    icon: .map_pin,
+    label: "Change place",
+    did: "changed where an event is",
+) {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    e.location = location.trim()
+}
+
+/// Makes an event take whole days rather than hours: it runs from the midnight of its first day
+/// to the midnight after its last. What the All day switch on its page does, and what an agent
+/// calls to do the same.
+action make_all_day(e: Event) uses time (
+    icon: .sun,
+    label: "Make it all day",
+    did: "made an event all day",
+) {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    require not e.all_day "It takes whole days already"
+    let last = Date.parse(e.end, near: now) ?? e.day
+    let end_day = if last < e.day { e.day } else { last }
+    e.start = "{e.day}T00:00:00"
+    e.end = "{end_day + 1d}T00:00:00"
+    e.end_day = end_day
+    e.all_day = true
+}
+
+/// Gives an all-day event its hours back: it starts at nine and ends at ten on its first day,
+/// where the person sets them again.
+action give_hours(e: Event) uses time (
+    icon: .clock,
+    label: "Give it its hours",
+    did: "gave an event its times",
+) {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    require e.all_day "It has its hours already"
+    let last = if e.end_day < e.day { e.day } else { e.end_day }
+    e.start = "{e.day}T09:00:00"
+    e.end = "{last}T10:00:00"
+    e.end_day = last
+    e.all_day = false
+}
+
 /// Asks each account's server for its calendars now, so what it holds comes in as it does when
-/// the server is heard from.
+/// the server is heard from. A workspace with no account says where one is added.
 action sync(c: Calendars) (icon: .refresh, label: "Sync calendars") {
-    for k in c.calendars {
-        if k.account != "" { outside("caldav.check", k.account) }
+    if c.accounts.is_empty() {
+        notice(std.say("No calendar accounts yet. Add one in Settings."), kind: .warning)
+        return
     }
+    for k in c.calendars {
+        sync_calendar(k)
+    }
+}
+
+/// Asks the account whose server holds a calendar for what it holds now.
+action sync_calendar(k: Calendar) (icon: .refresh, label: "Sync this calendar") {
+    if k.account != "" { outside("caldav.check", k.account) }
 }
 
 /// Asks one account's server for its calendars now: what "Sync again" over its notice does.
@@ -1127,14 +1212,15 @@ action move_to_day(e: Event, day: Date) uses time (settles: e.day) {
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.day != day "It is on that day already"
     let zone = zone_of(e)
-    let by = day - starts(e).day()
-    if e.remind != Time("1970-01-01T00:00:00Z") {
-        e.remind = e.remind + by
-    }
     e.start = wall_moved(e.start, zone, day)
     e.end = wall_moved(e.end, zone, day)
     e.day = day
     e.end_day = end_day_of(e.all_day, Date.parse(e.end, near: now) ?? today)
+    // The reminder follows the date it is of, so one moved into the future rings where it now
+    // stands.
+    if e.remind_min >= 0 {
+        e.remind = reminder_at(e, e.remind_min, now) ?? Time("1970-01-01T00:00:00Z")
+    }
 }
 
 /// Moves an event to the day a moment names, keeping the time of day it starts.
@@ -1151,14 +1237,15 @@ action change_start(e: Event, at: Time) uses time {
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     let zone = zone_of(e)
     let length = ends(e) - starts(e)
-    if e.remind == starts(e) {
-        e.remind = at
-    }
     e.start = at.wall(zone) ?? e.start
     e.end = (at + length).wall(zone) ?? e.end
     // The day is the wall's own, where the event's zone reads it.
     e.day = Date.parse(e.start, near: now) ?? today
     e.end_day = end_day_of(e.all_day, Date.parse(e.end, near: now) ?? today)
+    // The telling moves with the moment it is of.
+    if e.remind_min >= 0 {
+        e.remind = reminder_at(e, e.remind_min, now) ?? Time("1970-01-01T00:00:00Z")
+    }
 }
 
 /// Sets when an event ends.
@@ -1297,21 +1384,72 @@ action invite_by_mail(e: Event, g: Attendee) (icon: .mail, label: "Invite by mai
     )
 }
 
-/// Tells the people coming that an event starts, once.
+/// Tells the people coming that a date of an event starts, once for each date of it.
 trigger ring(e: Event) at e.remind: ring_due(e)
 
-/// Rings an event's reminder when its moment comes, and nothing for an event that has none.
-action ring_due(e: Event) uses notify {
-    if e.remind != Time("1970-01-01T00:00:00Z") { remind_now(e) }
+/// Rings an event's reminder when its moment comes: the people it concerns are told of the date
+/// it names, and the reminder moves on to the next date of the series. Nothing for an event that
+/// has none.
+action ring_due(e: Event) uses notify, time {
+    if e.remind != Time("1970-01-01T00:00:00Z") {
+        let at = e.remind + Duration(if e.remind_min > 0 { e.remind_min } else { 0 } * 60)
+        tell(e, at)
+        e.remind = reminder_at(e, e.remind_min, now) ?? Time("1970-01-01T00:00:00Z")
+    }
 }
 
-/// Tells the people coming that an event starts, once, and clears its reminder.
-action remind_now(e: Event) uses notify {
+/// Tells the people coming that a date of an event starts, once, and clears its reminder.
+action remind_now(e: Event) uses notify, time {
     require e.remind != Time("1970-01-01T00:00:00Z") "It has no reminder"
+    tell(e, e.remind + Duration(if e.remind_min > 0 { e.remind_min } else { 0 } * 60))
     e.remind = Time("1970-01-01T00:00:00Z")
-    for who in workspace.members.people {
-        notify(to: who, title: e.title, body: std.say("Starts {e.start}"), opens: e)
+    e.remind_min = -1
+}
+
+/// Tells the people an event concerns that the date starting at `at` begins: what it is called,
+/// its hours or that it takes the whole day, and where it is.
+action tell(e: Event, at: Time) uses notify, time (icon: .bell, label: "Tell the people coming") {
+    let when = if e.all_day {
+        std.say("All day")
+    } else {
+        "{at.clock()} – {(at + (ends(e) - starts(e))).clock()}"
     }
+    let body = if e.location.trim() == "" { when } else { "{when}\n{e.location.trim()}" }
+    for who in reminded(e) {
+        notify(to: who, title: e.title, body: body, opens: e)
+    }
+}
+
+/// Who a reminder tells: the person whose entry it is, and for an entry no person made — one a
+/// server holds, or an agent wrote — the workspace's people, since the calendar is theirs.
+fn reminded(e: Event) -> List<Actor> {
+    if let made = created(e) {
+        if made.who.kind() == .person {
+            return [made.who]
+        }
+    }
+    workspace.members.people.filter(p -> p.kind() == .person)
+}
+
+/// The instant the reminder of an event's next date falls after `after`: the first date of it
+/// that starts later than the telling, less `minutes`. Nothing for an event whose dates are all
+/// behind it.
+fn reminder_at(e: Event, minutes: Int, since: Time) -> Option<Time> {
+    let dates: List<Time> = if e.recurrence == "" {
+        [starts(e)]
+    } else {
+        meets(e, since.day(), since.day() + 400d)
+    }
+    dates.map(at -> telling_at(e, at) - Duration(minutes * 60)).find(ring -> ring > since)
+}
+
+/// When the people coming are told that the date starting at `at` begins: the moment it starts,
+/// and nine in the morning of the day itself for a date that takes the whole day.
+fn telling_at(e: Event, at: Time) -> Time {
+    if e.all_day {
+        let day = at.day_in(zone_of(e))
+        Time.from_wall(zone_of(e), "{day.iso()}T09:00:00") ?? at
+    } else { at }
 }
 
 /// Goes to the week an event is on.
@@ -1347,11 +1485,6 @@ action next_month(c: Calendars) uses time (
 ) {
     let next = first_of_month(first_of_month(c.anchor_at.day()) + 32d)
     c.anchor_at = midnight(next, now)
-}
-
-/// The window shows this week.
-action this_week(c: Calendars) uses time (icon: .calendar, label: "Today", group: "Window") {
-    c.anchor_at = midnight(today.start_of_week(), now)
 }
 
 /// How an event repeats: every day, week, month or year, or on chosen days of the week.
@@ -1797,6 +1930,23 @@ fn task_named(t: Task, q: Text) -> Bool {
     q.is_empty() or t.title.lower().contains(q.lower())
 }
 
+/// How many of a project's tasks are open, not counting the steps under them: the count its
+/// place in the sidebar shows.
+fn open_in(c: Calendars, p: Project) -> Int {
+    c.tasks.matching(Task.project(p)).count(t -> not t.done and t.parent == .none)
+}
+
+/// How many of a task's steps are done, of how many, on the row of the task they are steps of:
+/// "1/3", and nothing for a task with no steps.
+fn steps_progress(c: Calendars, t: Task) -> Option<Text> {
+    let steps = c.tasks.filter(x -> x.parent == .some(t))
+    if steps.is_empty() {
+        .none
+    } else {
+        "{steps.count(x -> x.done)}/{steps.len()}"
+    }
+}
+
 /// A task's priority in the person's words.
 fn priority_name(p: Priority) -> Text {
     if p == .high {
@@ -1873,7 +2023,9 @@ action repeat_count_text(e: Event, typed: Text) (icon: .hash, label: "Times") {
 /// An event's invitation as a calendar server writes one: the event, who it is for, and no line
 /// that would have a server write to anyone.
 fn invitation(e: Event, g: Attendee) -> Text {
-    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Tilo//Calendar//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:{e.id()}\r\nDTSTAMP:{stamp(starts(e))}\r\nDTSTART:{stamp(starts(e))}\r\nDTEND:{stamp(ends(e))}\r\nSUMMARY:{e.title}\r\nLOCATION:{e.location}\r\nATTENDEE;CN={g.name};PARTSTAT=NEEDS-ACTION;RSVP=TRUE;SCHEDULE-AGENT=CLIENT:mailto:{g.email}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    folded(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Tilo//Calendar//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:{if e.key == "" { e.id() } else { e.key }}\r\nDTSTAMP:{stamp(starts(e))}\r\nDTSTART:{stamp(starts(e))}\r\nDTEND:{stamp(ends(e))}\r\nSUMMARY:{ics_escaped(e.title)}\r\nLOCATION:{ics_escaped(e.location)}\r\nATTENDEE;CN={ics_escaped(g.name)};PARTSTAT=NEEDS-ACTION;RSVP=TRUE;SCHEDULE-AGENT=CLIENT:mailto:{g.email}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    )
 }
 
 /// What an event says, as a calendar writes it: the person's own words, else the server's.
@@ -1893,12 +2045,13 @@ fn ics_event(e: Event) -> Text {
     } else {
         [e.exdates.sort_by(d -> d).map(d -> "EXDATE;VALUE=DATE:{d.replace("-", "")}").join("\r\n")]
     }
-    let alarm: List<Text> = if e.remind != Time("1970-01-01T00:00:00Z") {
+    let alarm: List<Text> = if e.remind_min >= 0 {
         [
             [
                 "BEGIN:VALARM",
                 "ACTION:DISPLAY",
-                "TRIGGER:-PT{(starts(e) - e.remind).seconds() / 60}M",
+                "DESCRIPTION:{ics_escaped(e.title)}",
+                "TRIGGER:-PT{e.remind_min}M",
                 "END:VALARM",
             ]
                 .join("\r\n"),
@@ -1907,12 +2060,12 @@ fn ics_event(e: Event) -> Text {
     let groups: List<Text> = [
         [
             "BEGIN:VEVENT",
-            "UID:{e.id()}",
+            "UID:{if e.key == "" { e.id() } else { e.key }}",
             "X-TILO-ID:{e.id()}",
             "DTSTAMP:{stamp(starts(e))}",
-            "SUMMARY:{e.title}",
-            "LOCATION:{e.location}",
-            "DESCRIPTION:{describe(e)}",
+            "SUMMARY:{ics_escaped(e.title)}",
+            "LOCATION:{ics_escaped(e.location)}",
+            "DESCRIPTION:{ics_escaped(describe(e))}",
             if e.color == "" { "" } else { "X-TILO-COLOR:{e.color}" },
             if e.organizer == "" { "" } else { "ORGANIZER:mailto:{e.organizer}" },
         ]
@@ -1923,10 +2076,10 @@ fn ics_event(e: Event) -> Text {
         skipped.join("\r\n"),
         e.attendees
             .map(
-                g -> "ATTENDEE;CN={g.name};ROLE={g.role};PARTSTAT={status_ical(g.status)};RSVP=TRUE;SCHEDULE-AGENT=CLIENT:mailto:{g.email}",
+                g -> "ATTENDEE;CN={ics_escaped(g.name)};ROLE={g.role};PARTSTAT={status_ical(g.status)};RSVP=TRUE;SCHEDULE-AGENT=CLIENT:mailto:{g.email}",
             )
             .join("\r\n"),
-        e.categories.map(c -> "CATEGORIES:{c}").join("\r\n"),
+        e.categories.map(c -> "CATEGORIES:{ics_escaped(c)}").join("\r\n"),
         alarm.join("\r\n"),
         "END:VEVENT",
     ]
@@ -1939,8 +2092,8 @@ fn ics_task(t: Task) -> Text {
         [
             "BEGIN:VTODO",
             "UID:{t.id()}",
-            "SUMMARY:{t.title}",
-            "DESCRIPTION:{t.notes.text}",
+            "SUMMARY:{ics_escaped(t.title)}",
+            "DESCRIPTION:{ics_escaped(t.notes.text)}",
             "PRIORITY:{priority_ical(t.priority)}",
             "STATUS:{task_status(t.done)}",
         ]
@@ -1971,7 +2124,7 @@ action export_calendar(c: Calendars, e: Option<Event> = .none) -> File (
     ]
         .filter(x -> x != "")
         .join("\r\n")
-    File.of_text("calendar.ics", text)
+    File.of_text("calendar.ics", folded(text))
 }
 
 /// Takes an invitation into the calendar: the event it asks for is kept by the account's server
@@ -2093,9 +2246,8 @@ action import_ics(c: Calendars, file: File) -> Text uses time (
                 if let g = ics_guest(line) { made.attendees.insert(g) }
             }
             if let told = ics_remind(field(lines, "TRIGGER")) {
-                if let start = Time.from_wall(zone, start_wall) {
-                    made.remind = start - Duration(told * 60)
-                }
+                made.remind_min = told
+                made.remind = reminder_at(made, told, now) ?? Time("1970-01-01T00:00:00Z")
             }
         }
     }
@@ -2105,10 +2257,10 @@ action import_ics(c: Calendars, file: File) -> Text uses time (
         let lines = chunk.split("\n")
         let task = c.tasks.insert(
             Task(
-                title: field(lines, "SUMMARY"),
+                title: ics_text(field(lines, "SUMMARY")),
                 done: field(lines, "STATUS") == "COMPLETED",
                 due: Date.parse(wall_text(field(lines, "DUE")), near: now),
-                notes: RichText(field(lines, "DESCRIPTION")),
+                notes: RichText(ics_text(field(lines, "DESCRIPTION"))),
             ),
         )
         task.priority = priority_of(field(lines, "PRIORITY"))
@@ -2142,15 +2294,55 @@ fn ics_zone(lines: List<Text>, name: Text) -> Text {
 }
 
 /// Whether the calendar holds the event a file's block describes already: one with its `UID`.
+/// A file this calendar exported names the entry's resource id as its `UID` where no server
+/// gave it one, so the file it wrote reads back as the entries it came from.
 fn ics_held(c: Calendars, block: Text) -> Bool {
     let uid = field(block.split("\n"), "UID")
-    uid != "" and c.events.find(e -> e.key == uid) != .none
+    uid != ""
+        and (c.events.find(e -> e.key == uid) != .none or c.events.find(e -> e.id() == uid) != .none)
 }
 
 /// A calendar file's text with each long line whole again: a line it folded goes on in the
 /// next one, which starts with a space or a tab.
 fn unfolded(text: Text) -> Text {
     text.replace("\r\n ", "").replace("\r\n\t", "").replace("\n ", "").replace("\n\t", "")
+}
+
+/// A calendar file's text with its long lines folded as iCalendar writes them: no line longer
+/// than 75 octets, and a longer one continued on the next line after a space.
+fn folded(text: Text) -> Text {
+    text.split("\r\n").map(line -> fold_line(line)).join("\r\n")
+}
+
+/// One line folded at 75 octets, a continuation line holding one octet less for its leading
+/// space.
+fn fold_line(line: Text) -> Text {
+    let out = ""
+    let used = 0
+    let continuation = false
+    for ch in line.split("") {
+        let width = Bytes.from_text(ch).len()
+        let budget = if continuation { 74 } else { 75 }
+        if used > 0 and used + width > budget {
+            out = out + "\r\n "
+            continuation = true
+            used = 0
+        }
+        out = out + ch
+        used = used + width
+    }
+    out
+}
+
+/// A text value as a calendar file writes it: its backslashes, commas, semicolons and line
+/// breaks escaped, so a reader reads the words the person wrote.
+fn ics_escaped(value: Text) -> Text {
+    value
+        .replace("\r", "")
+        .replace("\\", "\\\\")
+        .replace("\n", "\\n")
+        .replace(",", "\\,")
+        .replace(";", "\\;")
 }
 
 /// A text value as a calendar file escapes it (`\,`, `\;`, `\n`), as it reads.
@@ -2302,11 +2494,11 @@ view window(c: Calendars) {
     // A window asked to show one calendar shows its events alone, as choosing it in the sidebar does.
     on show(k: Calendar): set(chosen, .some(k))
     // The places the launcher, the palette, an agent or a script opens the window at.
-    on show week: set(place, "week")
-    on show month: set(place, "month")
-    on show day: set(place, "day")
-    on show agenda: set(place, "agenda")
-    on show tasks: set(place, "tasks")
+    on show week "Week" (key: "W", icon: .columns_2): set(place, "week")
+    on show month "Month" (key: "M", icon: .calendar): set(place, "month")
+    on show day "Day" (key: "D", icon: .calendar): set(place, "day")
+    on show agenda "Agenda" (key: "A", icon: .list): set(place, "agenda")
+    on show tasks "Tasks" (icon: .list_checks): set(place, "tasks")
     on show calendars "All calendars": set(chosen, .none)
     on show inbox "Task inbox": set(place, "tasks")
         .then(set(smart, "inbox"))
@@ -2387,13 +2579,28 @@ view window(c: Calendars) {
                 }
                 if place == "tasks" {
                     ui.NavSection(std.say("Task lists")) {
-                        ui.NavItem("inbox", std.say("Inbox"), icon: .inbox) {
+                        ui.NavItem(
+                            "inbox",
+                            std.say("Inbox"),
+                            icon: .inbox,
+                            count: c.tasks.matching(Task.inbox).len(),
+                        ) {
                             on select: set(smart, "inbox").then(set(task_project, .none))
                         }
-                        ui.NavItem("today", std.say("Today"), icon: .star) {
+                        ui.NavItem(
+                            "today",
+                            std.say("Today"),
+                            icon: .star,
+                            count: c.tasks.matching(Task.today).len(),
+                        ) {
                             on select: set(smart, "today").then(set(task_project, .none))
                         }
-                        ui.NavItem("upcoming", std.say("Upcoming"), icon: .calendar) {
+                        ui.NavItem(
+                            "upcoming",
+                            std.say("Upcoming"),
+                            icon: .calendar,
+                            count: c.tasks.matching(Task.upcoming).len(),
+                        ) {
                             on select: set(smart, "upcoming").then(set(task_project, .none))
                         }
                         ui.NavItem("done", std.say("Done"), icon: .circle_check) {
@@ -2402,28 +2609,34 @@ view window(c: Calendars) {
                     }
                     ui.NavSection(std.say("Projects"), add: new_project(c)) {
                         for p in c.projects.sort_by(x -> x.order) {
-                            ui.NavItem(p.id(), p.name, icon: .folder, item: p) {
+                            ui.NavItem(
+                                p.id(),
+                                p.name,
+                                icon: .folder,
+                                item: p,
+                                count: open_in(c, p),
+                            ) {
                                 on select: set(task_project, .some(p))
                             }
                         }
                     }
                 }
+                // The calendars: the workspace's own under their own heading, each account's
+                // under the account it comes from, so a window of several accounts says which
+                // calendar is whose. A calendar kept out of the window says so under its name,
+                // and its menu shows it again.
                 ui.NavSection(std.say("Calendars"), add: new_calendar(c)) {
                     ui.NavItem("all", std.say("All calendars"), icon: .calendar) {
                         on select: set(chosen, .none)
                     }
-                    for k in c.calendars {
-                        ui.NavItem(k.id(), k.name, icon: .calendar, item: k) {
-                            on select: set(chosen, .some(k))
-                        }
-                        if hidden_ids(hidden).contains(k.id()) {
-                            ui.NavItem("{k.id()}-show", std.say("Show {k.name}"), icon: .eye) {
-                                on select: set(hidden, shown_again(hidden, k.id()))
-                            }
-                        } else {
-                            ui.NavItem("{k.id()}-hide", std.say("Hide {k.name}"), icon: .eye_off) {
-                                on select: set(hidden, kept_out(hidden, k.id()))
-                            }
+                    for k in c.calendars.filter(k -> k.account == "") {
+                        calendar_place(k, chosen, hidden)
+                    }
+                }
+                for a in c.accounts {
+                    ui.NavSection(account_name(a)) {
+                        for k in c.calendars.filter(k -> k.account == a.key) {
+                            calendar_place(k, chosen, hidden)
                         }
                     }
                 }
@@ -2450,6 +2663,36 @@ view window(c: Calendars) {
     }
 }
 
+/// One calendar in the sidebar: choosing it shows its events alone, and its menu keeps it out
+/// of the window or shows it again, and asks its account's server for what it holds.
+template view calendar_place(k: Calendar, chosen: State<Option<Calendar>>, hidden: State<Text>) {
+    ui.NavItem(
+        k.id(),
+        k.name,
+        icon: .calendar,
+        item: k,
+        secondary: if hidden_ids(hidden).contains(k.id()) { std.say("Hidden") } else { "" },
+    ) {
+        on select: set(chosen, .some(k))
+        menu: {
+            if hidden_ids(hidden).contains(k.id()) {
+                ui.MenuItem(std.say("Show"), icon: .eye) {
+                    on choose: set(hidden, shown_again(hidden, k.id()))
+                }
+            } else {
+                ui.MenuItem(std.say("Hide"), icon: .eye_off) {
+                    on choose: set(hidden, kept_out(hidden, k.id()))
+                }
+            }
+            if k.account != "" {
+                ui.MenuItem(std.say("Sync this calendar"), icon: .refresh) {
+                    on choose: sync_calendar(k)
+                }
+            }
+        }
+    }
+}
+
 /// The keyboard reference: what a press does in the calendar window.
 view shortcuts_sheet(open: State<Bool>) {
     ui.ModalDialog(
@@ -2462,12 +2705,19 @@ view shortcuts_sheet(open: State<Bool>) {
         on dismiss: set(open, false)
         stack(gap: .related, padding: .related) {
             ui.KeyHints {
-                ui.KeyHint(["N"], "New event")
-                ui.KeyHint(["Shift+N"], "Quick add")
+                ui.KeyHint(["M"], "Month view")
+                ui.KeyHint(["W"], "Week view")
+                ui.KeyHint(["D"], "Day view")
+                ui.KeyHint(["A"], "Agenda view")
+                ui.KeyHint(["T"], "Today")
+                ui.KeyHint(["[", "]"], "Previous or next period")
                 ui.KeyHint(["Left, Right"], "Previous or next day")
                 ui.KeyHint(["Up, Down"], "Previous or next week")
+                ui.KeyHint(["N"], "New event")
+                ui.KeyHint(["Shift+N"], "Quick add")
                 ui.KeyHint(["Delete"], "Delete the event on its page")
-                ui.KeyHint(["?", "Esc"], "Show or close this reference")
+                ui.KeyHint(["Esc"], "Close a sheet or a menu")
+                ui.KeyHint(["?"], "Show this reference")
             }
         }
     }
@@ -2510,6 +2760,9 @@ view account_notices(c: Calendars) {
                     fetched: fetched_clock(a),
                     retry_label: std.say("Sync again"),
                 )
+                // What a server refuses is changed where the account is: its address, its
+                // password, or the calendars it offers.
+                ui.Link("settings://external_accounts", label: std.say("Open account settings"))
             }
         } else if a.checking {
             stack(padding: .group, gap: .tight) {
@@ -2530,6 +2783,7 @@ view account_notices(c: Calendars) {
                     kind: .neutral,
                     icon: .calendar,
                 )
+                ui.Link("settings://external_accounts", label: std.say("Open account settings"))
             }
         }
     }
@@ -2548,8 +2802,8 @@ fn account_name(a: Account) -> Text {
 /// When an account's calendars were last taken in, as the clock the person reads: empty while
 /// they never were.
 fn fetched_clock(a: Account) -> Text {
-    let never = Time("1970-01-01T00:00:00Z")
-    if a.fetched <= never {
+    let not_told = Time("1970-01-01T00:00:00Z")
+    if a.fetched <= not_told {
         return ""
     }
     a.fetched.clock()
@@ -2594,19 +2848,19 @@ view timeline(
                     icon: .chevron_left,
                     icon_only: true,
                     accessible_name: std.say("Previous day"),
-                    keys: ["ArrowLeft"],
+                    keys: ["ArrowLeft", "["],
                 ) {
                     on press: previous_day(c)
                 }
                 ui.Button(std.say("Today"), icon: .calendar) {
-                    on press: this_day(c)
+                    on press: show_today(c)
                 }
                 ui.Button(
                     "",
                     icon: .chevron_right,
                     icon_only: true,
                     accessible_name: std.say("Next day"),
-                    keys: ["ArrowRight"],
+                    keys: ["ArrowRight", "]"],
                 ) {
                     on press: next_day(c)
                 }
@@ -2616,19 +2870,19 @@ view timeline(
                     icon: .chevron_left,
                     icon_only: true,
                     accessible_name: std.say("Previous month"),
-                    keys: ["ArrowLeft"],
+                    keys: ["ArrowLeft", "["],
                 ) {
                     on press: previous_month(c)
                 }
                 ui.Button(std.say("Today"), icon: .calendar) {
-                    on press: this_week(c)
+                    on press: show_today(c)
                 }
                 ui.Button(
                     "",
                     icon: .chevron_right,
                     icon_only: true,
                     accessible_name: std.say("Next month"),
-                    keys: ["ArrowRight"],
+                    keys: ["ArrowRight", "]"],
                 ) {
                     on press: next_month(c)
                 }
@@ -2638,19 +2892,19 @@ view timeline(
                     icon: .chevron_left,
                     icon_only: true,
                     accessible_name: std.say("Previous week"),
-                    keys: ["ArrowLeft"],
+                    keys: ["ArrowLeft", "["],
                 ) {
                     on press: previous_week(c)
                 }
                 ui.Button(std.say("Today"), icon: .calendar) {
-                    on press: this_week(c)
+                    on press: show_today(c)
                 }
                 ui.Button(
                     "",
                     icon: .chevron_right,
                     icon_only: true,
                     accessible_name: std.say("Next week"),
-                    keys: ["ArrowRight"],
+                    keys: ["ArrowRight", "]"],
                 ) {
                     on press: next_week(c)
                 }
@@ -2831,19 +3085,19 @@ view agenda(c: Calendars, chosen: Option<Calendar>, searched: Text, hidden: Text
                     icon: .chevron_left,
                     icon_only: true,
                     accessible_name: std.say("Previous week"),
-                    keys: ["ArrowLeft"],
+                    keys: ["ArrowLeft", "["],
                 ) {
                     on press: previous_week(c)
                 }
                 ui.Button(std.say("Today"), icon: .calendar) {
-                    on press: this_week(c)
+                    on press: show_today(c)
                 }
                 ui.Button(
                     "",
                     icon: .chevron_right,
                     icon_only: true,
                     accessible_name: std.say("Next week"),
-                    keys: ["ArrowRight"],
+                    keys: ["ArrowRight", "]"],
                 ) {
                     on press: next_week(c)
                 }
@@ -2908,8 +3162,18 @@ view tasks(c: Calendars, smart: Text, project: Option<Project>, searched: Text) 
             if listed.is_empty() {
                 ui.EmptyState(std.say("Nothing in {title}"), icon: .list_checks)
             } else {
-                std.list(listed.sort_by(.due)) { (t, who) ->
-                    ui.ListItem(item: t, presence: who, done: t.done, opens: false) {
+                // The steps stand nested under the task they belong to, and a task's row says
+                // how many of them are done.
+                std.list(listed.sort_by(.due), tree: true) { (t, who) ->
+                    ui.ListItem(
+                        item: t,
+                        presence: who,
+                        done: t.done,
+                        opens: false,
+                        parent: t.parent,
+                        parent_title: t.parent?.title,
+                        progress: steps_progress(c, t),
+                    ) {
                         task_row(t, project)
                         detail: {
                             task_body(c, t)
@@ -2971,6 +3235,9 @@ template view task_body(c: Calendars, t: Task) {
             }
         }
         std.body() {
+            // The day it is due on, how much it matters and the person it is for stand as the
+            // row's own facts, each picked where it is read; the project it is filed under is
+            // the one fact a page chooses from the workspace's projects.
             facts(t) {
                 ui.MenuButton(t.project?.name ?? std.say("Inbox"), icon: .folder) {
                     ui.MenuItem(std.say("Inbox"), icon: .inbox, checked: t.project == .none) {
@@ -2980,34 +3247,6 @@ template view task_body(c: Calendars, t: Task) {
                         ui.MenuItem(p.name, icon: .folder, checked: t.project == .some(p)) {
                             on choose: file_task(t, .some(p))
                         }
-                    }
-                }
-                ui.MenuButton(std.say("Due"), icon: .calendar) {
-                    ui.MenuItem(std.say("Today"), icon: .star) {
-                        on choose: due_task_today(t)
-                    }
-                    ui.MenuItem(std.say("Tomorrow"), icon: .calendar) {
-                        on choose: due_task_tomorrow(t)
-                    }
-                    ui.MenuItem(std.say("Next week"), icon: .calendar) {
-                        on choose: due_task_next_week(t)
-                    }
-                    ui.MenuItem(std.say("No date"), icon: .x) {
-                        on choose: due_task_clear(t)
-                    }
-                }
-                ui.MenuButton(std.say("Priority"), icon: .flag) {
-                    ui.MenuItem(std.say("No priority"), icon: .flag, checked: t.priority == .none) {
-                        on choose: set_task_priority(t, .none)
-                    }
-                    ui.MenuItem(std.say("Low"), icon: .flag, checked: t.priority == .low) {
-                        on choose: set_task_priority(t, .low)
-                    }
-                    ui.MenuItem(std.say("Medium"), icon: .flag, checked: t.priority == .medium) {
-                        on choose: set_task_priority(t, .medium)
-                    }
-                    ui.MenuItem(std.say("High"), icon: .flag, checked: t.priority == .high) {
-                        on choose: set_task_priority(t, .high)
                     }
                 }
             }
@@ -3119,7 +3358,9 @@ template view event_body(e: Event) {
                 ui.TextInput(bind: zone, placeholder: "{e.timezone}", lines: 1) {
                     on submit: set_zone(e, zone).then(set(zone, ""))
                 }
-                ui.Toggle(bind: e.all_day, label: std.say("All day"))
+                ui.Toggle(bind: e.all_day, label: std.say("All day")) {
+                    on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
+                }
                 if let other = clashing(calendar, e).first() {
                     ui.Text(std.say("Overlaps {other}"), role: .caption, secondary: true)
                 }
@@ -3193,16 +3434,10 @@ template view event_body(e: Event) {
                     }
                 }
                 ui.MenuButton(
-                    if e.remind == Time("1970-01-01T00:00:00Z") {
-                        std.say("Remind")
-                    } else { std.say("Reminder set") },
+                    if e.remind_min < 0 { std.say("Remind") } else { std.say("Reminder set") },
                     icon: .bell,
                 ) {
-                    ui.MenuItem(
-                        std.say("At the start"),
-                        icon: .bell,
-                        checked: e.remind == starts(e),
-                    ) {
+                    ui.MenuItem(std.say("At the start"), icon: .bell, checked: e.remind_min == 0) {
                         on choose: remind_at_start(e)
                     }
                     ui.MenuItem(std.say("5 minutes before"), icon: .bell) {
@@ -3226,7 +3461,7 @@ template view event_body(e: Event) {
                     ui.MenuItem(
                         std.say("No reminder"),
                         icon: .bell_off,
-                        checked: e.remind == Time("1970-01-01T00:00:00Z"),
+                        checked: e.remind_min < 0,
                     ) {
                         on choose: remind_off(e)
                     }
@@ -3419,4 +3654,96 @@ template view event_body(e: Event) {
             }
         }
     }
+}
+
+/// A week of work: a standup that repeats, a review with a guest, a whole day out and the
+/// tasks around them, so a capture shows the calendar as a person keeps it.
+scenario "a week of work" {
+    let work = calendar.calendars.insert(Calendar(name: "Work", color: "emerald"))
+    let standup = calendar.events.insert(
+        Event(
+            title: "Standup",
+            start: "2026-11-24T09:00:00",
+            end: "2026-11-24T09:15:00",
+            day: Date("2026-11-24"),
+            end_day: Date("2026-11-24"),
+            calendar: .some(work),
+            recurrence: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+            repeat: .weekdays,
+        ),
+    )
+    for day in ["MO", "TU", "WE", "TH", "FR"] {
+        standup.recurrence_weekdays.add(day)
+    }
+    let review = calendar.events.insert(
+        Event(
+            title: "Design review",
+            start: "2026-11-25T14:00:00",
+            end: "2026-11-25T15:00:00",
+            day: Date("2026-11-25"),
+            end_day: Date("2026-11-25"),
+            timezone: "Europe/Berlin",
+            location: "Room 2",
+            calendar: .some(work),
+        ),
+    )
+    review.attendees.insert(Attendee(name: "Sam Rivera", email: "sam@example.org"))
+    calendar.events.insert(
+        Event(
+            title: "Offsite",
+            start: "2026-11-26T00:00:00",
+            end: "2026-11-27T00:00:00",
+            all_day: true,
+            day: Date("2026-11-26"),
+            end_day: Date("2026-11-26"),
+            location: "Riverside",
+            calendar: .some(work),
+        ),
+    )
+    let website = calendar.projects.insert(Project(name: "Website", color: .amber))
+    let notes = calendar.tasks.insert(
+        Task(
+            title: "Draft the release notes",
+            due: .some(Date("2026-11-25")),
+            priority: .high,
+            project: .some(website),
+        ),
+    )
+    calendar.tasks.insert(
+        Task(title: "Book the room", project: .some(website), parent: .some(notes)),
+    )
+    calendar.tasks.insert(Task(title: "Send the invite", due: .some(Date("2026-11-24"))))
+    // The window stands on the week the review is in.
+    calendar.anchor_at = Time("2026-11-24T00:00:00Z")
+}
+
+/// One event on its own, open: the page a person reads of it.
+scenario "an event" -> Event {
+    let e = calendar.events.insert(
+        Event(
+            title: "Design review",
+            start: "2026-11-25T14:00:00",
+            end: "2026-11-25T15:00:00",
+            day: Date("2026-11-25"),
+            end_day: Date("2026-11-25"),
+            location: "Room 2",
+        ),
+    )
+    e.attendees.insert(Attendee(name: "Sam Rivera", email: "sam@example.org"))
+    e
+}
+
+/// One task on its own, open: the page a person reads of it, its step beside it.
+scenario "a task" -> Task {
+    let website = calendar.projects.insert(Project(name: "Website", color: .amber))
+    let t = calendar.tasks.insert(
+        Task(
+            title: "Draft the release notes",
+            due: .some(Date("2026-11-25")),
+            priority: .high,
+            project: .some(website),
+        ),
+    )
+    calendar.tasks.insert(Task(title: "Book the room", project: .some(website), parent: .some(t)))
+    t
 }

@@ -679,12 +679,10 @@ d-5uzhjzk5 = Previous day
 d-ewzzoi2n = Next day
     .doc = Shows the day after.
 
-d-tsbzrzd5 = Today
-    .doc = Shows today.
 
 d-6src2gs5 = Sync calendars
     .doc = Asks each account's server for its calendars now, so what it holds comes in as it does when the server is heard from.
-
+    .w-no-calendar-accounts-yet-add-one = Noch kein Kalenderkonto. Füge eins in den Einstellungen hinzu.
 d-hi3fbhxf = Erneut synchronisieren
     .doc = Asks one account's server for its calendars now: what "Sync again" over its notice does.
 
@@ -850,7 +848,6 @@ d-ndflsrl3 = Ring due
 d-nzbj5co5 = Remind now
     .doc = Tells the people coming that an event starts, once, and clears its reminder.
     .w-it-has-no-reminder = It has no reminder
-    .w-starts = Starts { $start }
 
 d-7zsx6jhg = Show in calendar
     .doc = Goes to the week an event is on.
@@ -867,8 +864,6 @@ d-xcvv34ug = Previous month
 d-46ixi6nl = Next month
     .doc = The window shows the month after.
 
-d-uvs7cpof = Today
-    .doc = The window shows this week.
 
 d-ldaioj6y = How often
     .doc = Repeats an event how often the person typed, in the unit it repeats in: 2 for every other.
@@ -1064,8 +1059,20 @@ d-nd2mftjh = Window
     .w-delete = Delete
     .w-delete-the-event-on-its-page = Delete the event on its page
     .w-esc = Esc
-    .w-show-or-close-this-reference = Show or close this reference
-
+    .w-hidden = Ausgeblendet
+    .w-sync-this-calendar = Diesen Kalender abgleichen
+    .w-m = M
+    .w-month-view = Monatsansicht
+    .w-w = W
+    .w-week-view = Wochenansicht
+    .w-d = D
+    .w-day-view = Tagesansicht
+    .w-a = A
+    .w-agenda-view = Agenda
+    .w-t = T
+    .w-previous-or-next-period = Vorheriger oder nächster Zeitraum
+    .w-close-a-sheet-or-a-menu = Ein Blatt oder ein Menü schließen
+    .w-show-this-reference = Diese Übersicht zeigen
 d-li3ayrd7 = Woche
 
 d-dykpzvq6 = Monat
@@ -1094,7 +1101,7 @@ d-kergju7m = Account notices
     .w-syncing = Synchronisiere { $who } …
     .w-is-no-longer-kept = { $name } wird nicht mehr geführt
     .w-its-account-is-not-configured-any = Ihr Konto ist nicht mehr eingerichtet. Richte es in den Einstellungen wieder ein, sonst bleiben die Termine, wie sie sind.
-
+    .w-open-account-settings = Kontoeinstellungen öffnen
 d-uc6iwdpn = Agenda
     .w-new-event = Neuer Termin
     .w-previous-week = Vorherige Woche
@@ -1110,16 +1117,6 @@ d-nx5lspqo = Tasks
     .w-what-to-do = What to do
     .w-anything-worth-remembering-about-it = Alles, was dazu zu merken ist.
     .w-inbox = Eingang
-    .w-due = Fällig
-    .w-today = Heute
-    .w-tomorrow = Verschieben
-    .w-next-week = Next week
-    .w-no-date = No date
-    .w-priority = Priorität
-    .w-no-priority = Jeden Tag
-    .w-low = Jede Woche
-    .w-medium = Jeden Monat
-    .w-high = Jedes Jahr
     .w-steps = Steps
     .w-add-a-step = Add a step
 
@@ -1134,16 +1131,6 @@ d-jy3d3ql4 = Task page
     .w-what-to-do = What to do
     .w-anything-worth-remembering-about-it = Anything worth remembering about it.
     .w-inbox = Inbox
-    .w-due = Due
-    .w-today = Today
-    .w-tomorrow = Tomorrow
-    .w-next-week = Next week
-    .w-no-date = No date
-    .w-priority = Priority
-    .w-no-priority = No priority
-    .w-low = Low
-    .w-medium = Medium
-    .w-high = High
     .w-steps = Steps
     .w-add-a-step = Add a step
 
@@ -1284,3 +1271,58 @@ d-h6y3yzla-line = Line
 
 d-rbpe5fsh = Quick said
     .w-new-event = New event
+
+d-pwvyxryi = Erinnerung
+    .doc = Wie lange vor jedem Datum die Kommenden erfahren, dass es beginnt, in Minuten: 0 für den Anfang und -1 für keine Erinnerung.
+
+d-olgqt6yp = Heute
+    .doc = Zeigt heute, in welcher Ansicht das Fenster auch steht: den Tag, die Woche und den Monat, in denen heute liegt.
+
+d-pjka2vmi = Umbenennen
+    .doc = Benennt einen Termin um: was eine Person in seinen Titel schreibt und was ein Agent aufruft, um das zu tun.
+    .did = hat einen Termin umbenannt
+    .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
+    .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
+    .w-an-event-is-called-something = Ein Termin hat einen Namen
+
+d-pjka2vmi-title = Titel
+
+d-lgognxui = Ort
+    .doc = Ändert, wo ein Termin stattfindet.
+    .did = hat geändert, wo ein Termin stattfindet
+    .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
+    .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
+
+d-lgognxui-location = Ort
+
+
+d-n6ekez6z = Diesen Kalender abgleichen
+    .doc = Fragt das Konto, dessen Server einen Kalender hält, was er jetzt hält.
+
+d-kgtghb5q = Die Kommenden benachrichtigen
+    .doc = Sagt den Menschen, um die es bei einem Termin geht, dass das beginnende Datum anfängt: wie er heißt, seine Stunden oder dass er den ganzen Tag dauert, und wo er ist.
+    .w-all-day = Ganztägig
+
+d-kgtghb5q-at = Um
+
+d-kzv6bzfq = Rename event~present
+
+d-ind7cjiv = Relocate~present
+
+d-xvtt3ytr = Ganztägig machen
+    .doc = Macht aus einem Termin ganze Tage statt Stunden: er läuft von Mitternacht seines ersten Tages bis Mitternacht nach seinem letzten.
+    .did = hat einen Termin ganztägig gemacht
+    .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
+    .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
+    .w-it-takes-whole-days-already = Er dauert schon ganze Tage
+
+d-xw3xflwt = Stunden zurückgeben
+    .doc = Gibt einem ganztägigen Termin seine Stunden zurück: er beginnt um neun und endet um zehn an seinem ersten Tag, wo die Person sie dann setzt.
+    .did = hat einem Termin seine Zeiten gegeben
+    .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
+    .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
+    .w-it-has-its-hours-already = Er hat schon seine Stunden
+
+d-7swl2djk = Make all day~present
+
+d-ghposjss = Give hours~present

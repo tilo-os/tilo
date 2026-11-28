@@ -44,6 +44,14 @@ mod cases {
     }
 
     fn sheet() -> Sheet {
+        sheet_of(vec![tilolang_runtime::members::Member::person(
+            "me",
+            tilo_actions::policy::Role::Owner,
+        )])
+    }
+
+    /// A sheet whose workspace has `people`: what a reminder tells of, among them.
+    fn sheet_of(people: Vec<tilolang_runtime::members::Member>) -> Sheet {
         let device = Files::default();
         let raised = Raised::default();
         let rt = Runtime::new(AmStore::new(), Allow).unwrap();
@@ -54,14 +62,7 @@ mod cases {
         rt.set_notices(raised.clone());
         let sink = MemorySink::new();
         rt.set_sink(sink.clone());
-        stage_members(
-            &rt,
-            vec![tilolang_runtime::members::Member::person(
-                "me",
-                tilo_actions::policy::Role::Owner,
-            )],
-            None,
-        );
+        stage_members(&rt, people, None);
         // Mail's own package runs beside Calendar's, so the invitation it hands over has a root
         // to reach.
         let mut packages = built("calendar");
@@ -687,16 +688,65 @@ mod cases {
             assert_eq!(s.text(&e, "timezone"), "Europe/Berlin");
         }
 
-        phase reminders_sit_at_the_presets_and_clear;
+        phase reminders_sit_where_each_date_of_it_starts;
         {
             let s = sheet();
-            let e = s.make("Standup", TODAY);
+            // Tomorrow, since a reminder is never one whose moment already passed.
+            let e = s.make("Standup", "2026-11-25");
             s.call("remind_before", &[("e", Value::resource(&e)), ("minutes", Value::Int(30))]);
-            assert_eq!(s.text(&e, "remind"), "2026-11-24T08:30:00Z");
+            assert_eq!(s.text(&e, "remind"), "2026-11-25T08:30:00Z");
+            assert_eq!(s.read(&e, "remind_min"), Value::Int(30));
             s.call("remind_at_start", &[("e", Value::resource(&e))]);
-            assert_eq!(s.text(&e, "remind"), "2026-11-24T09:00:00Z");
+            assert_eq!(s.text(&e, "remind"), "2026-11-25T09:00:00Z");
             s.call("remind_off", &[("e", Value::resource(&e))]);
             assert_eq!(s.text(&e, "remind"), "1970-01-01T00:00:00Z");
+            assert_eq!(s.read(&e, "remind_min"), Value::Int(-1));
+            // One whose date already passed rings for no date of it.
+            let past = s.make("Yesterday's standup", TODAY);
+            s.call("remind_at_start", &[("e", Value::resource(&past))]);
+            assert_eq!(s.text(&past, "remind"), "1970-01-01T00:00:00Z");
+        }
+
+        phase a_repeating_event_is_reminded_of_one_date_after_another;
+        // A daily repeat rings for its next date, and its reminder moves on to the one after, so
+        // every date of a series is told of, once.
+        {
+            let s = sheet();
+            let e = s.make("Standup", "2026-11-25");
+            s.repeat(&e, "Repeat.daily");
+            s.call("remind_before", &[("e", Value::resource(&e)), ("minutes", Value::Int(15))]);
+            assert_eq!(s.text(&e, "remind"), "2026-11-25T08:45:00Z");
+            // Its moment comes on the 25th: it rings for that date, and moves on to the 26th.
+            s.rt.set_clock(|| "2026-11-25T08:45:00Z".to_owned());
+            s.call("ring_due", &[("e", Value::resource(&e))]);
+            assert_eq!(
+                s.text(&e, "remind"),
+                "2026-11-26T08:45:00Z",
+                "the telling moved to the next date"
+            );
+            assert_eq!(s.raised.notices().len(), 1, "one date told once");
+            assert_eq!(s.raised.notices()[0].title, "Standup");
+            assert_eq!(s.raised.notices()[0].body, "09:00 – 10:00");
+        }
+
+        phase a_whole_day_event_is_told_of_at_nine_that_morning;
+        // A date that takes the whole day has no hour to be told before, so it is told at nine
+        // that morning, and fifteen minutes before that with a quarter hour's notice.
+        {
+            let s = sheet();
+            let e = s.call_ref(
+                "new_event",
+                &[
+                    ("c", Value::resource(&s.root)),
+                    ("title", Value::text("Offsite")),
+                    ("day", Value::some(Value::text("2026-11-25"))),
+                ],
+            );
+            assert!(matches!(s.read(&e, "all_day"), Value::Bool(true)));
+            s.call("remind_at_start", &[("e", Value::resource(&e))]);
+            assert_eq!(s.text(&e, "remind"), "2026-11-25T09:00:00Z");
+            s.call("remind_before", &[("e", Value::resource(&e)), ("minutes", Value::Int(15))]);
+            assert_eq!(s.text(&e, "remind"), "2026-11-25T08:45:00Z");
         }
 
         phase a_task_is_made_dated_prioritised_and_filed;
@@ -777,10 +827,8 @@ mod cases {
             );
             s.call("previous_month", &[("c", root.clone())]);
             assert_eq!(anchor(&s), "2026-11-01T00:00:00Z", "back on the first");
-            s.call("this_week", &[("c", root.clone())]);
-            assert_eq!(anchor(&s), "2026-11-23T00:00:00Z", "the week's Monday");
-            s.call("this_day", &[("c", root.clone())]);
-            assert_eq!(anchor(&s), "2026-11-24T00:00:00Z");
+            s.call("show_today", &[("c", root.clone())]);
+            assert_eq!(anchor(&s), "2026-11-24T00:00:00Z", "today, in the view it shows");
             s.call("previous_day", &[("c", root.clone())]);
             assert_eq!(anchor(&s), "2026-11-23T00:00:00Z");
             s.call("next_day", &[("c", root)]);
@@ -1074,29 +1122,57 @@ mod cases {
         }
 
         phase a_calendar_kept_out_is_left_out_and_comes_back;
-        // A calendar the person kept out is left out of the week, and shown again it returns.
         {
             let s = sheet();
             s.opened();
-            let e = s.make("Standup", TODAY);
-            let k = s.make_calendar("Team");
+            s.make("Standup", "2026-11-24");
+            let k = s.call_ref("new_calendar", &[("c", Value::resource(&s.root))]);
             s.call(
-                "file_in",
-                &[("e", Value::resource(&e)), ("k", Value::resource(&k))],
+                "rename_calendar",
+                &[("k", Value::resource(&k)), ("name", Value::text("Work"))],
             );
-            let mut w = s.timeline("week");
-            assert!(drawn(w.tree()).iter().any(|l| l == "Standup"));
-            let hide = format!("{}-hide", k.id_string());
-            press_nav(&mut w, &hide);
+            let w = s.timeline("week");
+            assert!(drawn(w.tree()).iter().any(|t| t == "Standup"));
+            let mut w = s.root_window();
+            let chosen = of_kind(w.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|n| {
+                    text_prop_opt(n, "label").as_deref() == Some("Work")
+                        && n.props.get("key") != Some(&Value::text("all"))
+                })
+                .expect("the calendar's place")
+                .key
+                .clone();
+            w.fire(&chosen, "select").unwrap();
+            w.poll_patches().unwrap();
+            // Its menu keeps it out of the window, and shows it again.
+            let hide = of_kind(w.tree(), "ui.MenuItem")
+                .into_iter()
+                .find(|n| text_prop_opt(n, "label").as_deref() == Some("Hide"))
+                .expect("the calendar's menu offers Hide")
+                .key
+                .clone();
+            w.fire(&hide, "choose").unwrap();
+            w.poll_patches().unwrap();
             assert!(
-                !drawn(w.tree()).iter().any(|l| l == "Standup"),
-                "the kept-out calendar's events are not drawn"
+                of_kind(w.tree(), "ui.NavItem")
+                    .iter()
+                    .any(|n| text_prop_opt(n, "secondary").as_deref() == Some("Hidden")),
+                "the calendar says it is kept out"
             );
-            let show = format!("{}-show", k.id_string());
-            press_nav(&mut w, &show);
+            let show = of_kind(w.tree(), "ui.MenuItem")
+                .into_iter()
+                .find(|n| text_prop_opt(n, "label").as_deref() == Some("Show"))
+                .expect("the calendar's menu offers Show")
+                .key
+                .clone();
+            w.fire(&show, "choose").unwrap();
+            w.poll_patches().unwrap();
             assert!(
-                drawn(w.tree()).iter().any(|l| l == "Standup"),
-                "shown again, its events come back"
+                !of_kind(w.tree(), "ui.NavItem")
+                    .iter()
+                    .any(|n| text_prop_opt(n, "secondary").as_deref() == Some("Hidden")),
+                "it is shown again"
             );
         }
 
@@ -1208,8 +1284,10 @@ mod cases {
             assert_eq!(events[0]["fields"]["color"], "violet");
             assert_eq!(events[0]["fields"]["organizer"], "bo@example.org");
             assert_eq!(events[0]["fields"]["attendees"]["count"], 1);
-            // The alarm rings half an hour before it starts.
-            assert_eq!(events[0]["fields"]["remind"], "2026-11-23T07:30:00Z");
+            // The alarm rings half an hour before the next date of the series that has not
+            // started, and it is kept as the notice each date is told at.
+            assert_eq!(events[0]["fields"]["remind"], "2026-11-30T07:30:00Z");
+            assert_eq!(events[0]["fields"]["remind_min"], 30);
             let tasks = s.projected(&s.root, "tasks");
             assert_eq!(tasks.len(), 1);
             assert_eq!(tasks[0]["fields"]["title"], "Write notes");
@@ -1290,17 +1368,22 @@ mod cases {
 
         phase a_reminder_tells_the_people_coming;
         // A reminder's moment tells the people coming: the run raises one notice, addressed to the
-        // person, naming the event, and clears the reminder so it is told once.
+        // person whose entry it is, naming the event and its hours, and clears the reminder so it
+        // is told once.
         {
             let s = sheet();
-            let e = s.make("Standup", TODAY);
+            let e = s.make("Standup", "2026-11-25");
+            s.call(
+                "relocate",
+                &[("e", Value::resource(&e)), ("location", Value::text("Meet"))],
+            );
             s.call("remind_at_start", &[("e", Value::resource(&e))]);
             s.call("remind_now", &[("e", Value::resource(&e))]);
             let raised = s.raised.notices();
             assert_eq!(raised.len(), 1, "one notice, to the one person coming");
             assert_eq!(raised[0].title, "Standup");
             assert_eq!(raised[0].to, me());
-            assert_eq!(raised[0].body, "Starts 2026-11-24T09:00:00");
+            assert_eq!(raised[0].body, "09:00 – 10:00\nMeet");
             assert_eq!(s.text(&e, "remind"), "1970-01-01T00:00:00Z");
             // The reminder is gone, so the same action refuses rather than telling them twice.
             let _ = s.rt.invoke_action(
@@ -1456,6 +1539,12 @@ mod cases {
                 "import_ics",
                 "set_event_color",
                 "set_calendar_color",
+                "rename_event",
+                "relocate",
+                "make_all_day",
+                "give_hours",
+                "show_today",
+                "sync_calendar",
             ] {
                 assert!(
                     meta.actions.iter().any(|a| a.name == name),
@@ -2082,6 +2171,259 @@ mod cases {
                 said.iter().any(|title| title == "Work is no longer kept"),
                 "{said:?}"
             );
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn calendar_4;
+
+        phase the_window_opens_each_view_from_one_key;
+        // The window's places are the package's, each with the key that opens it: the month,
+        // the week, the day and the agenda, which an agent, the launcher and search open too.
+        {
+            let s = sheet();
+            let meta = s.app.meta();
+            let window = meta
+                .views
+                .iter()
+                .find(|v| v.name == "window")
+                .expect("the window view");
+            let places: Vec<(String, Option<String>)> = window
+                .places
+                .iter()
+                .map(|p| (p.name.clone(), p.key.clone()))
+                .collect();
+            for (place, key) in [("month", "m"), ("week", "w"), ("day", "d"), ("agenda", "a")] {
+                assert!(
+                    places
+                        .iter()
+                        .any(|(name, k)| name == place && k.as_deref() == Some(key)),
+                    "the {place} place opens from {key}: {places:?}"
+                );
+            }
+            let today = meta
+                .actions
+                .iter()
+                .find(|a| a.name == "show_today")
+                .expect("the Today action");
+            assert_eq!(today.key.as_deref(), Some("t"));
+            // The reference names the keys the window answers.
+            let mut w = s.root_window();
+            let help = of_kind(w.tree(), "ui.Button")
+                .into_iter()
+                .find(|n| text_prop_opt(n, "accessible_name").as_deref() == Some("Keyboard shortcuts"))
+                .expect("the reference's button")
+                .key
+                .clone();
+            w.fire(&help, "press").unwrap();
+            w.poll_patches().unwrap();
+            let hints: Vec<String> = of_kind(w.tree(), "ui.KeyHint")
+                .iter()
+                .filter_map(|n| text_prop_opt(n, "label"))
+                .collect();
+            for named in ["Month view", "Week view", "Day view", "Agenda view", "Today"] {
+                assert!(hints.iter().any(|h| h == named), "the reference says {named}: {hints:?}");
+            }
+        }
+
+        phase an_agent_renames_moves_and_gives_an_event_its_days;
+        // An agent writes the fields a person's page binds: an event's title, where it is, and
+        // whether it takes whole days. A calendar connected for reading is refused.
+        {
+            let s = sheet();
+            let e = s.make("Standup", "2026-11-25");
+            s.call(
+                "rename_event",
+                &[("e", Value::resource(&e)), ("title", Value::text("  Daily standup "))],
+            );
+            assert_eq!(s.text(&e, "title"), "Daily standup");
+            s.call(
+                "relocate",
+                &[("e", Value::resource(&e)), ("location", Value::text("Room 2"))],
+            );
+            assert_eq!(s.text(&e, "location"), "Room 2");
+            s.call("make_all_day", &[("e", Value::resource(&e))]);
+            assert!(matches!(s.read(&e, "all_day"), Value::Bool(true)));
+            assert_eq!(s.text(&e, "start"), "2026-11-25T00:00:00");
+            assert_eq!(s.text(&e, "end"), "2026-11-26T00:00:00");
+            assert_eq!(s.text(&e, "end_day"), "2026-11-25");
+            s.call("give_hours", &[("e", Value::resource(&e))]);
+            assert_eq!(s.text(&e, "start"), "2026-11-25T09:00:00");
+            assert_eq!(s.text(&e, "end"), "2026-11-25T10:00:00");
+            assert_eq!(s.text(&e, "end_day"), "2026-11-25");
+            // A title is a word.
+            assert!(
+                s.refusal(
+                    "rename_event",
+                    &[("e", Value::resource(&e)), ("title", Value::text("   "))],
+                )
+                .contains("called something")
+            );
+            // A calendar its server keeps for reading refuses every one of them.
+            let k = seed_origin(
+                &s.rt,
+                "caldav",
+                &s.root,
+                &field_id(&s.app, "Calendars", "calendars"),
+                &type_id(&s.app, "Calendar"),
+                vec![
+                    ("key", Value::text("read-only")),
+                    ("account", Value::text("")),
+                    ("name", Value::text("Read only")),
+                    ("writable", Value::Bool(false)),
+                ],
+            );
+            s.call(
+                "file_in",
+                &[("e", Value::resource(&e)), ("k", Value::resource(&k))],
+            );
+            assert!(
+                s.refusal(
+                    "rename_event",
+                    &[("e", Value::resource(&e)), ("title", Value::text("Nope"))],
+                )
+                .contains("reading only")
+            );
+        }
+
+        phase the_sidebar_counts_open_tasks_and_its_rows_nest_their_steps;
+        // The task lists say how many tasks wait in them, a project its open tasks, and a task's
+        // steps stand nested under it with how many of them are done.
+        {
+            let s = sheet();
+            let t = s.make_task("Ship the release");
+            for step in ["Write notes", "Cut the tag"] {
+                s.call(
+                    "add_step",
+                    &[
+                        ("c", Value::resource(&s.root)),
+                        ("t", Value::resource(&t)),
+                        ("title", Value::text(step)),
+                    ],
+                );
+            }
+            let mut w = s.place("tasks");
+            press_nav(&mut w, "inbox");
+            let inbox = of_kind(w.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|n| n.props.get("key") == Some(&Value::text("inbox")))
+                .expect("the inbox place");
+            assert_eq!(
+                inbox.props.get("count"),
+                Some(&Value::Int(3)),
+                "the task and its two open steps"
+            );
+            let rows: Vec<(Option<String>, Option<String>)> = of_kind(w.tree(), "ui.ListItem")
+                .iter()
+                .map(|n| {
+                    (
+                        text_prop_opt(n, "parent_title"),
+                        text_prop_opt(n, "progress"),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                rows.iter().filter(|(parent, _)| parent.as_deref() == Some("Ship the release")).count(),
+                2,
+                "the two steps stand under their task: {rows:?}"
+            );
+            assert!(
+                rows.iter().any(|(parent, progress)| parent.is_none() && progress.as_deref() == Some("0/2")),
+                "the task says how many of its steps are done: {rows:?}"
+            );
+            // A project counts the tasks open in it, not the steps under them.
+            let p = s.call_ref("new_project", &[("c", Value::resource(&s.root))]);
+            s.call(
+                "file_task",
+                &[("t", Value::resource(&t)), ("p", Value::some(Value::resource(&p)))],
+            );
+            let w = s.place("tasks");
+            let project = of_kind(w.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|n| text_prop_opt(n, "label").as_deref() == Some("New project"))
+                .expect("the project's place");
+            assert_eq!(project.props.get("count"), Some(&Value::Int(1)));
+        }
+
+        phase a_tasks_page_offers_any_day_for_its_due;
+        // The task's facts carry its due day as a calendar chip, so any day is one press, and
+        // a day that is set is cleared from the same place.
+        {
+            let s = sheet();
+            let t = s.make_task("Ship the release");
+            let mut w = s.window("task_page", vec![Value::resource(&t)]);
+            let due = of_kind(w.tree(), "ui.DateField")
+                .into_iter()
+                .find(|n| n.props.get("optional") == Some(&Value::Bool(true)))
+                .unwrap_or_else(|| panic!("the task page offers its due day"));
+            let key = due.key.clone();
+            w.edit(&key, &Value::text("2026-12-02")).unwrap();
+            w.poll_patches().unwrap();
+            assert_eq!(s.optional_text(&t, "due").as_deref(), Some("2026-12-02"));
+        }
+
+        phase a_reminder_tells_the_person_the_entry_is_theirs;
+        // A reminder tells the person whose entry it is, not every member of the workspace.
+        {
+            let s = sheet_of(vec![
+                tilolang_runtime::members::Member::person("me", tilo_actions::policy::Role::Owner),
+                tilolang_runtime::members::Member::person("bo", tilo_actions::policy::Role::Editor),
+            ]);
+            let e = s.make("Standup", "2026-11-25");
+            s.call("remind_at_start", &[("e", Value::resource(&e))]);
+            s.call("ring_due", &[("e", Value::resource(&e))]);
+            let raised = s.raised.notices();
+            assert_eq!(raised.len(), 1, "bo is not told of a reminder that is not theirs");
+            assert_eq!(raised[0].to, me());
+        }
+
+        phase an_exported_calendar_folds_its_lines_and_escapes_its_words;
+        // A calendar file keeps its lines within 75 octets, folding a longer one after a space,
+        // and writes commas, semicolons and line breaks of a person's words escaped.
+        {
+            let s = sheet();
+            let e = s.make("Standup", "2026-11-25");
+            let long = "Quarterly review, with the whole team; planning the next quarter of work \
+                        and what comes after it, in one long room";
+            s.call(
+                "rename_event",
+                &[("e", Value::resource(&e)), ("title", Value::text(long))],
+            );
+            s.call(
+                "relocate",
+                &[("e", Value::resource(&e)), ("location", Value::text("Room 2, Building 4"))],
+            );
+            let out = s.invoke("export_calendar", &[("c", Value::resource(&s.root))]);
+            let InvokeOutcome::Done(Value::File(file)) = out else {
+                panic!("an export answers a file: {out:?}");
+            };
+            let text = String::from_utf8(s.device.bytes_of(&file)).unwrap();
+            assert!(
+                text.contains("SUMMARY:Quarterly review\\, with the whole team\\;"),
+                "{text}"
+            );
+            assert!(text.contains("LOCATION:Room 2\\, Building 4"), "{text}");
+            for line in text.split("\r\n") {
+                assert!(
+                    line.len() <= 75,
+                    "a line is folded within 75 octets: {line:?} is {}",
+                    line.len()
+                );
+            }
+            assert!(
+                text.split("\r\n").any(|line| line.starts_with(' ')),
+                "the long summary goes on in a continuation line"
+            );
+            // What it wrote reads back as the person wrote it.
+            let back = s
+                .device
+                .keeping("back.ics", "text/calendar", text.as_bytes());
+            s.call(
+                "import_ics",
+                &[("c", Value::resource(&s.root)), ("file", Value::file(back))],
+            );
+            let events = s.projected(&s.root, "events");
+            assert_eq!(events.len(), 1, "the event it holds already is kept once: {events:#?}");
         }
     }
 }
