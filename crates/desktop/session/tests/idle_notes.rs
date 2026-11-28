@@ -122,12 +122,10 @@ fn session(
             })
         },
     );
-    // The shell shows its workspace, and the session's sockets and services are up with it.
+    // The shell shows its workspace, once the device holds it, and the session's sockets and
+    // services are up with it.
     crate::common::wait_for(&mut session, "the workspace the shell shows", |session| {
-        session.handle().read(|tree| {
-            tree.active_workspace()
-                .map(|workspace| workspace.id().to_string())
-        })
+        session.workspace_in_front()
     });
     // The apps' records stand in the workspace the daemon serves before an app reads them.
     crate::common::kept_in_workspace(&mut session);

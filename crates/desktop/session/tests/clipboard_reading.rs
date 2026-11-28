@@ -42,12 +42,11 @@ fn session(socket: &std::path::Path, app: &str) -> (Session, String) {
         },
     );
     // The app runs in the workspace the session opened its shell on, which is the workspace it reads
-    // the session's resources in.
-    let workspace = session.handle().read(|tree| {
-        tree.active_workspace()
-            .map(|workspace| workspace.id().to_string())
-            .expect("a workspace")
-    });
+    // the session's resources in, once the device holds it.
+    let workspace =
+        crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
+            session.workspace_in_front()
+        });
     // The app speaks from this test's own process, so the launch the session would have recorded
     // for it names that process: what the broker admits the connection by. The panel is the
     // session's own program, as Quick Settings is a session's surface; the app of its own is a

@@ -161,14 +161,16 @@ fn until(session: &mut Session, what: &str, done: impl FnMut(&mut Session) -> bo
 
 /// The workspace in front, as the session holds it.
 fn front(session: &Session) -> Workspace {
+    let front = session.workspace_in_front().expect("a workspace in front");
     session
-        .desktop()
-        .with_policy(|policy| {
-            policy
-                .handle()
-                .read(|tree| tree.active_workspace().cloned())
+        .handle()
+        .read(|tree| {
+            tree.workspaces
+                .iter()
+                .find(|workspace| workspace.id().to_string() == front)
+                .cloned()
         })
-        .expect("a workspace in front")
+        .expect("the workspace in front stands on the shell")
 }
 
 /// The window groups of the workspace in front, each with its tabs' titles in order: the tabs a

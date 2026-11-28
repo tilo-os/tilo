@@ -168,10 +168,7 @@ impl Builder {
             "the workspace the person's daemon holds",
             |session| {
                 session.step(Duration::from_millis(1)).expect("step");
-                session.handle().read(|tree| {
-                    tree.active_workspace()
-                        .map(|workspace| workspace.id().to_string())
-                })
+                session.workspace_in_front()
             },
         );
         let shell = DaemonShell::new(

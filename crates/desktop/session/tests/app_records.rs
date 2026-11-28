@@ -82,10 +82,7 @@ fn session(
         },
     );
     let workspace = wait_for(&mut session, "the workspace the shell shows", |session| {
-        session.handle().read(|tree| {
-            tree.active_workspace()
-                .map(|workspace| workspace.id().to_string())
-        })
+        session.workspace_in_front()
     });
     crate::common::kept_in_workspace(&mut session);
     (session, workspace, played)

@@ -1593,10 +1593,7 @@ impl Api {
     /// front.
     pub fn open(session: &mut Session, root: &Path) -> Self {
         let workspace = wait_for(session, "the workspace in front", |session| {
-            session.handle().read(|tree| {
-                tree.active_workspace()
-                    .map(|workspace| workspace.id().to_string())
-            })
+            session.workspace_in_front()
         });
         Self {
             socket: root.join("api.sock"),

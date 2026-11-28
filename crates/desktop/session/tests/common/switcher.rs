@@ -152,10 +152,7 @@ pub(crate) fn panel(session: &Session) -> Option<Panel> {
         return None;
     }
     let app_scope = overlays.get("switcher_scope")?.as_str()? == "app";
-    let workspace = session.handle().read(|tree| {
-        tree.active_workspace()
-            .map(|workspace| workspace.id().to_string())
-    })?;
+    let workspace = session.workspace_in_front()?;
     let windows: Vec<_> = crate::common::windows(session)
         .into_iter()
         .filter(|window| window.workspace_key == workspace)

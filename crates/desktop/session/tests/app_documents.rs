@@ -243,10 +243,7 @@ fn install_in_workspace(
 
 /// The workspace the shell shows.
 fn front_workspace(session: &mut Session) -> Option<String> {
-    session.handle().read(|tree| {
-        tree.active_workspace()
-            .map(|workspace| workspace.id().to_string())
-    })
+    session.workspace_in_front()
 }
 
 /// A process's port onto its workspace: the store over its connection, held while the connection
