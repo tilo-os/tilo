@@ -8,6 +8,8 @@
 
 use std::path::Path;
 
+use agent_provider_config::local::ModelArtifactFormat;
+use agent_provider_config::local::hub::{Gated, HubModelOffer as ConfigOffer, HubSearchResult};
 use agent_provider_config::local::snapshot::{
     AcceleratorSetupState, HardwareFit, InProcessLocalModel, InstalledLocalModel,
     LocalModelPackage, LocalModelPhase, LocalModelSnapshot,
@@ -17,7 +19,8 @@ use agent_provider_config::{EndpointLocation, ProviderConfig, ProviderProfile};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tilo_workspace_records::models::{
-    LocalHardware, LocalModel, LocalModels, LocalPhase, ModelsAction,
+    HubModel, HubModelOffer, HubModelShown, HubSearch, HubVariant, LocalHardware, LocalModel,
+    LocalModels, LocalPhase, ModelsAction,
 };
 
 use crate::person_settings::{ProviderKeys, provider_config};
@@ -120,6 +123,170 @@ fn local_body(wanted: &ModelsAction) -> Value {
         _ => {}
     }
     json!({ "version": RPC_VERSION, "action": action })
+}
+
+/// What Hugging Face lists for `query`, as a page reads it: the models, or why none were found.
+pub(super) async fn search(
+    (keys, root): (ProviderKeys<'_>, &Path),
+    query: &str,
+    format: Option<&str>,
+) -> HubSearch {
+    search_at(
+        &tilo_paths::xdg::service_socket("models"),
+        (keys, root),
+        query,
+        format,
+    )
+    .await
+}
+
+/// [`search`], asked of the manager at `socket`.
+pub(super) async fn search_at(
+    socket: &Path,
+    (keys, root): (ProviderKeys<'_>, &Path),
+    query: &str,
+    format: Option<&str>,
+) -> HubSearch {
+    let asked = ModelsAction::SearchHubModels {
+        query: query.to_owned(),
+        format: format.map(str::to_owned),
+    };
+    match ask_at((keys, root), socket, asked).await {
+        Ok(answer) => match serde_json::from_value::<Vec<HubSearchResult>>(answer) {
+            Ok(hits) => HubSearch {
+                models: hits.iter().map(hub_model_of).collect(),
+                problem: None,
+            },
+            Err(error) => HubSearch {
+                models: Vec::new(),
+                problem: Some(format!(
+                    "Hugging Face answered something that does not read: {error}"
+                )),
+            },
+        },
+        Err(problem) => HubSearch {
+            models: Vec::new(),
+            problem: Some(problem),
+        },
+    }
+}
+
+/// The model `reference` names at its commit, as a page reads it: what a person picks a
+/// variant from, or why it could not be shown.
+pub(super) async fn show(
+    (keys, root): (ProviderKeys<'_>, &Path),
+    reference: &str,
+) -> HubModelShown {
+    show_at(
+        &tilo_paths::xdg::service_socket("models"),
+        (keys, root),
+        reference,
+    )
+    .await
+}
+
+/// [`show`], asked of the manager at `socket`.
+pub(super) async fn show_at(
+    socket: &Path,
+    (keys, root): (ProviderKeys<'_>, &Path),
+    reference: &str,
+) -> HubModelShown {
+    let asked = ModelsAction::ShowHubModel {
+        model: reference.to_owned(),
+    };
+    match ask_at((keys, root), socket, asked).await {
+        Ok(answer) => match serde_json::from_value::<ConfigOffer>(answer) {
+            Ok(offer) => HubModelShown {
+                offer: Some(offer_of(&offer)),
+                problem: None,
+            },
+            Err(error) => HubModelShown {
+                offer: None,
+                problem: Some(format!(
+                    "Hugging Face answered something that does not read: {error}"
+                )),
+            },
+        },
+        Err(problem) => HubModelShown {
+            offer: None,
+            problem: Some(problem),
+        },
+    }
+}
+
+/// One search hit as a page reads it.
+fn hub_model_of(hit: &HubSearchResult) -> HubModel {
+    HubModel {
+        repo: hit.repo.clone(),
+        downloads: i64::try_from(hit.downloads).unwrap_or(i64::MAX),
+        likes: i64::try_from(hit.likes).unwrap_or(i64::MAX),
+        gated: hit.gated,
+        pipeline: hit.pipeline.clone(),
+        license: hit.license.clone(),
+        formats: hit
+            .formats
+            .iter()
+            .map(|format| format_word(*format))
+            .collect(),
+    }
+}
+
+/// A model at its commit as a page reads it.
+fn offer_of(offer: &ConfigOffer) -> HubModelOffer {
+    HubModelOffer {
+        repo: offer.repo.clone(),
+        revision: offer.revision.clone(),
+        license: offer.license.id.clone(),
+        license_url: offer.license.url.clone(),
+        gated: gated_word(offer.gated),
+        signed_in: offer.signed_in,
+        context_window: i64::from(offer.context_window),
+        variants: offer
+            .variants
+            .iter()
+            .map(|variant| HubVariant {
+                variant: variant.variant.name.clone(),
+                format: artifact_word(variant.variant.format),
+                size_bytes: i64::try_from(variant.variant.download_bytes()).unwrap_or(i64::MAX),
+                fit: fit_name(variant.fit.fit).to_owned(),
+                runtime_available: variant.runtime_available,
+            })
+            .collect(),
+    }
+}
+
+/// The file family `format` is, in the words a person reads.
+fn format_word(format: agent_provider_config::local::hub::HubFormat) -> String {
+    match format {
+        agent_provider_config::local::hub::HubFormat::Gguf => "gguf".to_owned(),
+        agent_provider_config::local::hub::HubFormat::Safetensors => "safetensors".to_owned(),
+    }
+}
+
+/// The family a variant's files are, in the words a person reads.
+fn artifact_word(format: ModelArtifactFormat) -> String {
+    match format {
+        ModelArtifactFormat::VllmGguf
+        | ModelArtifactFormat::LlamaCppGguf
+        | ModelArtifactFormat::LlamaCppGgufShards => "gguf".to_owned(),
+        ModelArtifactFormat::HfSnapshotTarZst | ModelArtifactFormat::HfSnapshotFiles => {
+            "safetensors".to_owned()
+        }
+        other => serde_json::to_value(other)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default(),
+    }
+}
+
+/// What a model's terms ask before it is downloaded.
+fn gated_word(gated: Gated) -> String {
+    match gated {
+        Gated::Open => "open",
+        Gated::Auto => "auto",
+        Gated::Manual => "manual",
+    }
+    .to_owned()
 }
 
 /// What this computer's model manager has installed and offers, as a page reads it. A computer
@@ -404,6 +571,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::model_providers::tests::at;
 
     /// A model package, as the signed catalogue names one.
     fn package(id: &str, in_process: bool) -> LocalModelPackage {
@@ -469,6 +637,57 @@ mod tests {
         assert_eq!(shown.in_process[0].id, "eyes");
         assert_eq!(shown.in_process[0].phase.state, "");
         assert_eq!(shown.accelerator, "available");
+    }
+
+    /// What the manager answers of a search and of one model reads as a page shows it: the
+    /// hit's downloads and families, and the offer's licence, gate and variants.
+    #[tokio::test]
+    async fn a_search_and_a_model_read_as_the_page_shows_them() {
+        let root = tempfile::tempdir().unwrap();
+        let socket = root.path().join("models.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let search = r#"[{"repo":"acme/Chat-GGUF","downloads":1200,"likes":12,"gated":true,"pipeline":"text-generation","license":"apache-2.0","formats":["gguf"]}]"#;
+        let offer = r#"{"repo":"acme/Chat-GGUF","revision":"abc","license":{"id":"apache-2.0","url":"https://example.org/l"},"gated":"auto","signed_in":true,"context_window":4096,"variants":[{"variant":{"name":"Q4_K_M","format":"vllm_gguf","files":[{"path":"chat.gguf","size_bytes":1024,"digest":{"kind":"sha256","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}]},"fit":{"fit":"good","reason":"memory","needs_memory_mib":1024},"runtime_available":true}]}"#;
+        let serving = std::thread::spawn(move || {
+            for output in [search, offer] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut size = [0_u8; 4];
+                stream.read_exact(&mut size).unwrap();
+                let mut body = vec![0_u8; usize::try_from(u32::from_be_bytes(size)).unwrap()];
+                stream.read_exact(&mut body).unwrap();
+                let answer = format!(
+                    r#"{{"ok":true,"output":{}}}"#,
+                    serde_json::to_string(output).unwrap()
+                );
+                stream
+                    .write_all(&u32::try_from(answer.len()).unwrap().to_be_bytes())
+                    .and_then(|()| stream.write_all(answer.as_bytes()))
+                    .unwrap();
+            }
+        });
+        let (keys, path) = at(root.path());
+        let found = search_at(&socket, (keys, path), "chat", Some("gguf")).await;
+        assert!(found.problem.is_none(), "{found:?}");
+        assert_eq!(found.models[0].repo, "acme/Chat-GGUF");
+        assert_eq!(found.models[0].downloads, 1200);
+        assert!(found.models[0].gated);
+        assert_eq!(found.models[0].formats, ["gguf"]);
+        assert_eq!(found.models[0].license.as_deref(), Some("apache-2.0"));
+
+        let (keys, path) = at(root.path());
+        let shown = show_at(&socket, (keys, path), "acme/Chat-GGUF").await;
+        serving.join().unwrap();
+        assert!(shown.problem.is_none(), "{shown:?}");
+        let offer = shown.offer.unwrap();
+        assert_eq!(offer.revision, "abc");
+        assert_eq!(offer.gated, "auto");
+        assert!(offer.signed_in);
+        assert_eq!(offer.license_url, "https://example.org/l");
+        assert_eq!(offer.variants[0].variant, "Q4_K_M");
+        assert_eq!(offer.variants[0].format, "gguf");
+        assert_eq!(offer.variants[0].size_bytes, 1024);
+        assert_eq!(offer.variants[0].fit, "good");
+        assert!(offer.variants[0].runtime_available);
     }
 
     /// A computer running no manager says so, instead of failing the page's read.

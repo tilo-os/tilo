@@ -142,9 +142,16 @@ impl crate::PersonServices {
         match asked {
             // Hugging Face searches and downloads go to this computer's model manager, which
             // holds no key of its own: the workspace's local model provider key goes with each.
-            ModelsAction::SearchHubModels { .. }
-            | ModelsAction::ShowHubModel { .. }
-            | ModelsAction::InstallHubModel { .. } => {
+            ModelsAction::SearchHubModels { query, format } => answer(&Ok(local_hub::search(
+                (keys, &root),
+                &query,
+                format.as_deref(),
+            )
+            .await)),
+            ModelsAction::ShowHubModel { model } => {
+                answer(&Ok(local_hub::show((keys, &root), &model).await))
+            }
+            ModelsAction::InstallHubModel { .. } => {
                 answer(&local_hub::ask((keys, &root), asked).await)
             }
             // What this computer's model manager keeps, and the changes to it: the manager is
@@ -1019,7 +1026,7 @@ fn set_assignments(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(
         clippy::unwrap_used,
         clippy::expect_used,
@@ -1097,7 +1104,7 @@ mod tests {
 
     /// The workspace at `root` with the vault it keeps: one for each root, as each workspace
     /// keeps one of its own.
-    fn at(root: &Path) -> (ProviderKeys<'static>, &Path) {
+    pub(crate) fn at(root: &Path) -> (ProviderKeys<'static>, &Path) {
         type Vaults = BTreeMap<PathBuf, &'static crate::vault_at::TestStores>;
         static VAULTS: Mutex<Vaults> = Mutex::new(BTreeMap::new());
         let vault = *VAULTS

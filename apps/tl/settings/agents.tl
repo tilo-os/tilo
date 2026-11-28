@@ -19,6 +19,11 @@ view agent_models_pane() {
     state providers_before: Int = 0
     state vertex_project: Text = ""
     state vertex_model: Text = ""
+    state hub_query: Text = ""
+    state hub_format: Text = "gguf"
+    state hub_models: List<models.HubModel> = []
+    state hub_offer: Option<models.HubModelOffer> = .none
+    state hub_note: Text = ""
     let m = settings.agent_models
     let p = models.models
     ui.Section("Agents answer with") {
@@ -627,6 +632,98 @@ view agent_models_pane() {
             ui.Text("Looking for the models this computer runs…", role: .caption, secondary: true)
         }
     }
+    ui.Section("Find a model on Hugging Face") {
+        ui.Text(
+            "Models downloaded here run on this computer. A gated model's terms are accepted on its own page, and with a Hugging Face sign-in kept.",
+            role: .caption,
+            secondary: true,
+        )
+        row(gap: .related, align: .center, wrap: true) {
+            ui.TextInput(bind: hub_query, placeholder: "qwen, llama, a model's name", fill)
+            ui.MenuButton(
+                if hub_format == "gguf" {
+                    "GGUF, for llama.cpp"
+                } else { "safetensors, for vLLM" },
+                icon: .download,
+            ) {
+                ui.MenuItem("GGUF, for llama.cpp") {
+                    on choose: set(hub_format, "gguf")
+                }
+                ui.MenuItem("safetensors, for vLLM") {
+                    on choose: set(hub_format, "safetensors")
+                }
+            }
+            ui.Button("Search", size: .small) {
+                on press: {
+                    let found = models.search_hub_models(
+                        models.models,
+                        query: hub_query,
+                        format: hub_format,
+                    )
+                    set(hub_models, found.models).then(set(hub_note, found.problem ?? ""))
+                }
+            }
+        }
+        if hub_note != "" {
+            ui.Text(hub_note, role: .caption, secondary: true)
+        }
+        for found in hub_models {
+            ui.ListRow(found.repo, secondary: hub_words(found), icon: .download) {
+                trailing: {
+                    ui.Button("Choose", size: .small) {
+                        on press: {
+                            let shown = models.show_hub_model(models.models, model: found.repo)
+                            set(hub_offer, shown.offer).then(set(hub_note, shown.problem ?? ""))
+                        }
+                    }
+                }
+            }
+        }
+        if let offer = hub_offer {
+            ui.ListRow(
+                offer.repo,
+                secondary: "{offer.license} · commit {offer.revision}",
+                icon: .download,
+            )
+            if offer.gated != "open" {
+                ui.Text(
+                    if offer.signed_in {
+                        "Its terms are accepted on its Hugging Face page."
+                    } else {
+                        "This model needs a Hugging Face sign-in: sign in above first."
+                    },
+                    role: .caption,
+                    secondary: true,
+                )
+            }
+            if offer.license_url != "" {
+                ui.Link(offer.license_url, label: "The model's licence")
+            }
+            for variant in offer.variants {
+                ui.ListRow(
+                    variant.variant,
+                    secondary: "{variant.format} · {local_size_words(variant.size_bytes)} · {local_fit_words(variant.fit)}",
+                    icon: .download,
+                ) {
+                    trailing: {
+                        if variant.runtime_available {
+                            ui.Button("Download", size: .small) {
+                                on press: models.install_hub_model(
+                                    models.models,
+                                    repo: offer.repo,
+                                    revision: offer.revision,
+                                    variant: variant.variant,
+                                    acceptLicense: true,
+                                )
+                            }
+                        } else {
+                            ui.Chip("No runtime here")
+                        }
+                    }
+                }
+            }
+        }
+    }
     ui.Section("Add a provider") {
         ui.Text(
             "A provider where models answer directly: a hosted API with a key, or a server on this device or your network. The key is kept in this workspace's vault, never in this window.",
@@ -664,6 +761,12 @@ fn sign_in_words(state: models.SignInState) -> Text {
         .done(provider) => "Signed in: {provider.name} is ready to answer.",
         .failed(reason) => "The sign-in did not finish: {reason}",
     }
+}
+
+/// A Hugging Face hit in the words a person reads: its downloads, licence and file families.
+fn hub_words(model: models.HubModel) -> Text {
+    let license = model.license ?? "no licence stated"
+    "{model.downloads} downloads · {license} · {model.formats.join(", ")}"
 }
 
 /// What a provider speaks, in the words a person reads.

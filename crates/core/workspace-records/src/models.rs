@@ -242,7 +242,7 @@ pub enum ModelsAction {
         sign_in: String,
     },
     /// Search Hugging Face for models this computer runs
-    #[effect(kind = "read")]
+    #[effect(kind = "read", returns = HubSearch)]
     SearchHubModels {
         #[param("What to look for, as Hugging Face searches it.")]
         query: String,
@@ -250,7 +250,7 @@ pub enum ModelsAction {
         format: Option<String>,
     },
     /// Describe a Hugging Face model this computer runs
-    #[effect(kind = "read")]
+    #[effect(kind = "read", returns = HubModelShown)]
     ShowHubModel {
         #[param("The model's id or page on Hugging Face.")]
         model: String,
@@ -660,6 +660,83 @@ pub enum SignInState {
     Done { provider: ProviderView },
     /// It ended without a grant, for the reason a person reads.
     Failed { reason: String },
+}
+
+/// A model Hugging Face lists, as a search answers it.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubModel {
+    /// Its repository, `owner/name`.
+    pub repo: String,
+    pub downloads: i64,
+    pub likes: i64,
+    /// Whether its files need its terms accepted, or its owner's answer.
+    pub gated: bool,
+    /// The Hub's task tag, `text-generation` for chat models.
+    pub pipeline: Option<String>,
+    /// The licence the repository is tagged with.
+    pub license: Option<String>,
+    /// The file families it is tagged with: `gguf`, `safetensors`.
+    pub formats: Vec<String>,
+}
+
+/// What a search found, and why it found nothing.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubSearch {
+    pub models: Vec<HubModel>,
+    /// Why Hugging Face could not be searched; absent when it was.
+    pub problem: Option<String>,
+}
+
+/// One file family of a model at its pinned commit: what a person picks to download.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubVariant {
+    /// Its name within the repository, `Q4_K_M` or `BF16`.
+    pub variant: String,
+    /// `gguf` or `safetensors`.
+    pub format: String,
+    pub size_bytes: i64,
+    /// `excellent`, `good`, `tight` or `unsupported`.
+    pub fit: String,
+    /// Whether a runtime on this computer serves its format.
+    pub runtime_available: bool,
+}
+
+/// A model at a pinned commit, as a person sees it before a download.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubModelOffer {
+    pub repo: String,
+    /// The commit every file is pinned to.
+    pub revision: String,
+    pub license: String,
+    pub license_url: String,
+    /// `open`, `auto` or `manual`: what its terms ask before a download.
+    pub gated: String,
+    /// Whether a Hugging Face sign-in is kept, which a gated model needs.
+    pub signed_in: bool,
+    pub context_window: i64,
+    pub variants: Vec<HubVariant>,
+}
+
+/// A model as [`SHOW_HUB_MODEL`] answers it: the offer, or why there is none.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubModelShown {
+    pub offer: Option<HubModelOffer>,
+    pub problem: Option<String>,
 }
 
 /// A model this computer's model manager runs, or offers to run.
