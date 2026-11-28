@@ -308,9 +308,40 @@ tilo_test_env::scenario! {
         }
     }
 
-
-
-
+    phase a_sideways_view_reports_the_width_its_cards_span;
+    {
+        use tilo_ui_base::component::Described;
+        use tilo_ui_base::surface::ContentEdge;
+        use tilo_ui_controls::widget::Row;
+        // `ui.Scroll(across: true, shows_bar: true)` over a strip of cards, as the overview
+        // holds them: an 826-wide column, and cards that run to 1144.
+        let mut cards = Row::new().no_wrap();
+        for _ in 0..10 {
+            cards = cards.push(Box::new(TestLeaf::sized(103.6, 40.0)));
+        }
+        let mut scroll = Scrollable::from_props(
+            "strip",
+            super::ScrollProps {
+                across: true,
+                shows_bar: true,
+                content: Some(Box::new(cards)),
+                ..super::ScrollProps::default()
+            },
+        );
+        host_solve(&mut scroll, 826.0, 200.0);
+        assert!(scroll.horizontal_overflows(), "the cards run past 826");
+        assert!(
+            (scroll.content_w - 1144.0).abs() < 1.5,
+            "its content is the cards' width, not the view's: {}",
+            scroll.content_w
+        );
+        assert!(scroll.horizontal_track().is_some(), "the bar draws");
+        assert_eq!(
+            scroll.faded_edges(),
+            vec![ContentEdge::Trailing],
+            "the cut edge says the rest is past it"
+        );
+    }
 }
 
 tilo_test_env::scenario! {
@@ -880,6 +911,68 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_hugging_body_shows_every_tile_and_keeps_no_gutter;
+    {
+        use crate::widget::arrange::{Align, Distribute, Row as ArrangeRow, Stack as ArrangeStack};
+        use tilo_ui_base::tokens::Rhythm;
+        use tilo_ui_controls::widget::{Container, Row};
+        fn leaves(w: &dyn Widget, out: &mut Vec<Rect>) {
+            out.extend((w.name() == "TestLeaf").then(|| w.get_rect()));
+            for child in w.children() {
+                leaves(child, out);
+            }
+        }
+        // The floating dock on a 1440 display: a rounded body hugging what it holds, a sideways
+        // view inside it, six tiles that fit across the display. The body takes its width from
+        // the tiles, so the view is as wide as them and keeps no bar for an overflow its own
+        // short box made.
+        let tiles = (0..6).fold(Row::new().no_wrap(), |row, _| {
+            row.push(Box::new(TestLeaf::sized(44.0, 40.0)))
+        });
+        let scroll = Scrollable::new_horizontal()
+            .with_child(Box::new(ArrangeStack::stack().fill_width().push(Box::new(tiles))));
+        let body = Container::new()
+            .hug()
+            .with_inset(Rhythm::Related)
+            .narrows()
+            .with_child(Box::new(scroll));
+        let mut footer = ArrangeRow::row()
+            .fill_width()
+            .align(Align::Center)
+            .distribute(Distribute::Center)
+            .padding(Rhythm::Related)
+            .push(Box::new(body));
+        host_solve(&mut footer, 1440.0, 400.0);
+        let body = &footer.children()[0];
+        let view = &body.children()[0];
+        let scroll = view
+            .as_any()
+            .and_then(|any| any.downcast_ref::<Scrollable>())
+            .expect("the body shows the sideways view");
+        let gap = f64::from(Theme::dark().tokens.spacing.rhythm.get(Rhythm::Related));
+        let mut shown = Vec::new();
+        leaves(&**view, &mut shown);
+        assert_eq!(shown.len(), 6, "the dock holds its six tiles: {shown:?}");
+        for tile in &shown {
+            assert!(
+                tile.x1 <= scroll.rect.x1 + 0.5,
+                "a tile runs past the body: {tile:?} in {:?}",
+                scroll.rect
+            );
+        }
+        assert!(
+            body.get_rect().width() >= 6.0 * 44.0 + 5.0 * gap + 2.0 * gap - 0.5,
+            "the body hugs all six tiles: {:?}",
+            body.get_rect()
+        );
+        assert!(
+            !scroll.horizontal_overflows() && !scroll.reserve_horizontal,
+            "six tiles fit, so no gutter and no thumb: content {} in {}",
+            scroll.content_w,
+            scroll.viewport_w
+        );
+        assert!(scroll.horizontal_thumb().is_none(), "no thumb");
+    }
 
 
 }

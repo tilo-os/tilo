@@ -87,9 +87,13 @@ pub struct Scrollable {
     content_w: f32,
     content_h: f32,
     /// How far below the content's top its deepest widget reached when the
-    /// layout last solved it (`layout::max_bottom_edge`), kept while it
+    /// layout last solved it (`layout::max_edges`), kept while it
     /// only moves.
     walked_h: f32,
+    /// How far past the content's start its furthest widget reached, when the view scrolls
+    /// sideways: taffy's `content_size` can stop at the box a wrapper was laid out in while the
+    /// boxes inside it run on.
+    walked_w: f32,
     viewport_w: f32,
     viewport_h: f32,
     /// The glide after a flick: the lists' decay
@@ -345,6 +349,7 @@ impl Scrollable {
             content_w: 0.0,
             content_h: 0.0,
             walked_h: 0.0,
+            walked_w: 0.0,
             viewport_w: 0.0,
             viewport_h: 0.0,
             glide: tilo_ui_base::virtual_viewport::ScrollGlide::new(),
@@ -1719,6 +1724,30 @@ impl Widget for Scrollable {
         node: NodeId,
         _text: &mut TextRenderer,
     ) {
+        // A sideways view takes exactly the width it is given, and as wide as what it holds where
+        // nothing gives it one: a dock's body hugs its tiles, while a page hands its view a
+        // column. A percentage width alone cannot say that — inside a body that hugs its content
+        // it leaves the view narrower than the tiles it holds, cutting them and keeping a bar's
+        // gutter for an overflow its own short box made. The root of a window is handed the
+        // window's width, and no parent to say it with.
+        if self.axis_has_horizontal()
+            && let Ok(mut style) = taffy.style(node).cloned()
+        {
+            let (width, edge) = if taffy.parent(node).is_none() {
+                (Dimension::percent(1.0), Dimension::auto())
+            } else {
+                (Dimension::auto(), Dimension::percent(1.0))
+            };
+            if style.size.width != width
+                || style.min_size.width != edge
+                || style.max_size.width != edge
+            {
+                style.size.width = width;
+                style.min_size.width = edge;
+                style.max_size.width = edge;
+                let _ = taffy.set_style(node, style);
+            }
+        }
         if !self.height_limit_dirty {
             return;
         }
@@ -1831,11 +1860,18 @@ impl Widget for Scrollable {
                 // always reaches the real last pixel; placed again, the
                 // content only moved and the walk would find the same.
                 if !placing_again {
-                    let max_y = tilo_ui_base::widget::layout::max_bottom_edge(c.as_ref());
+                    let (max_x, max_y) = tilo_ui_base::widget::layout::max_edges(c.as_ref());
                     self.walked_h = f32_of_f64((max_y - origin.y).max(0.0));
+                    self.walked_w = f32_of_f64((max_x - origin.x).max(0.0));
                 }
                 if self.walked_h > self.content_h {
                     self.content_h = self.walked_h;
+                }
+                // A sideways view's content is as wide as the furthest box it holds, even where
+                // the wrapper around it is exactly the viewport's width and reports no overflow
+                // of its own.
+                if self.axis_has_horizontal() && self.walked_w > self.content_w {
+                    self.content_w = self.walked_w;
                 }
             }
         }

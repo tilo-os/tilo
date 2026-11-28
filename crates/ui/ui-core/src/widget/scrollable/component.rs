@@ -64,6 +64,10 @@ impl Described for Scrollable {
         } else {
             Self::new_vertical()
         };
+        // Sideways, the edge that shows the view cuts it while more stands past: the fade says so.
+        if across {
+            scroll = scroll.with_edge_fade();
+        }
         if follow_end {
             scroll = scroll.following_end();
         }

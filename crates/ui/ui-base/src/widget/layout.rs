@@ -370,17 +370,20 @@ pub fn placing_again_in<T>(tree: TreeId, place: impl FnOnce() -> T) -> T {
     place()
 }
 
-/// Maximum `rect.y1` across a widget subtree, for finding the true bottom edge when taffy's
-/// `content_size` under-reports.
-pub fn max_bottom_edge(w: &dyn super::Widget) -> f64 {
-    let mut deepest = w.get_rect().y1;
+/// Maximum `rect.x1` and `rect.y1` across a widget subtree, for finding the true extent when
+/// taffy's `content_size` under-reports: a node that clips what it holds stands for its own box,
+/// and what runs past it belongs to the view that placed it, not to this one.
+pub fn max_edges(w: &dyn super::Widget) -> (f64, f64) {
+    let rect = w.get_rect();
+    let mut edges = (rect.x1, rect.y1);
     if w.child_clip_rect().is_some() {
-        return deepest;
+        return edges;
     }
     for c in w.children() {
-        deepest = deepest.max(max_bottom_edge(c));
+        let (x, y) = max_edges(c);
+        edges = (edges.0.max(x), edges.1.max(y));
     }
-    deepest
+    edges
 }
 
 /// Whether `event` happens at a place in the window (a pointer, a touch),

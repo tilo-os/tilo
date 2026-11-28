@@ -1693,7 +1693,12 @@ impl Reconciler {
         } else {
             scroll
         };
-        let mut scroll = scroll;
+        // Sideways, the edge that shows the row cuts it while more stands past: the fade says so.
+        let mut scroll = if across == Some("horizontal") {
+            scroll.with_edge_fade()
+        } else {
+            scroll
+        };
         if let Some(keep) = token(node, "keep") {
             scroll.keep_in_view(keep);
         }
