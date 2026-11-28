@@ -438,7 +438,7 @@ fn a_plain_hover_plate_is_a_visible_step_on_chrome() {
                 if state == "hovered" && role != ButtonRole::Key {
                     let step = contrast_ratio(face, ground);
                     assert!(
-                        step >= 1.2,
+                        step >= tilo_ui_base::tokens::colors::VISIBLE_STEP_MIN_CONTRAST,
                         "{} {role:?}: the hover plate is a {step:.2}:1 step on the chrome",
                         theme.name
                     );

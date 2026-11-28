@@ -148,7 +148,6 @@ tilo_test_env::scenario! {
         let rest = Interaction::default();
         for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
             let colors = &theme.tokens.colors;
-            let raised = colors.surfaces.raised;
 
             // Primary is inverted: primary ink as the fill, never a hue.
             let (fill, edge, ink) = face_colors(&theme, ButtonRole::Primary, rest);
@@ -175,8 +174,18 @@ tilo_test_env::scenario! {
             assert_eq!(press_ink, ink);
             assert!(contrast_ratio(press_ink, press_fill) >= ON_FILL_MIN_CONTRAST);
 
+            // The face is a visible step off its ground, or, in high contrast, keeps its ground's
+            // black and is bounded by its edge.
             let (fill, edge, ink) = face_colors(&theme, ButtonRole::Secondary, rest);
-            assert_eq!(fill, raised);
+            let ground = colors.surfaces.content;
+            assert!(
+                colors.palette.high_contrast
+                    || contrast_ratio(fill, ground)
+                        >= tilo_ui_base::tokens::colors::VISIBLE_STEP_MIN_CONTRAST,
+                "{}: a secondary face is a {:.2}:1 step",
+                theme.name,
+                contrast_ratio(fill, ground)
+            );
             // High contrast keeps every control's boundary: its face is its ground's black.
             if colors.palette.high_contrast {
                 let edge = edge.expect("a high-contrast face keeps its boundary");
@@ -185,14 +194,12 @@ tilo_test_env::scenario! {
                 assert_eq!(edge, None, "{}", theme.name);
             }
             assert!(contrast_ratio(ink, fill) >= ON_FILL_MIN_CONTRAST);
-            assert_eq!(
-                face_colors(&theme, ButtonRole::Secondary, hover).0,
-                colors.lift_on(raised, 0.5)
-            );
-            assert_eq!(
-                face_colors(&theme, ButtonRole::Secondary, press).0,
-                colors.lift_on(raised, 1.0)
-            );
+            // Hover and press each step further off the ground, under the same label.
+            let hovered = face_colors(&theme, ButtonRole::Secondary, hover);
+            let pressed = face_colors(&theme, ButtonRole::Secondary, press);
+            assert!(contrast_ratio(hovered.0, ground) > contrast_ratio(fill, ground));
+            assert!(contrast_ratio(pressed.0, ground) > contrast_ratio(hovered.0, ground));
+            assert_eq!((hovered.2, pressed.2), (ink, ink), "{}", theme.name);
 
             for interact in [rest, hover, press] {
                 let (fill, edge, ink) = face_colors(&theme, ButtonRole::Destructive, interact);
@@ -231,7 +238,8 @@ tilo_test_env::scenario! {
             // own floor on it.
             let plate = face_colors(&theme, ButtonRole::Plain, hover).0;
             assert!(
-                contrast_ratio(plate, colors.surfaces.content) >= 1.2,
+                contrast_ratio(plate, colors.surfaces.content)
+                    >= tilo_ui_base::tokens::colors::VISIBLE_STEP_MIN_CONTRAST,
                 "{}: a plain control's hover plate is a {:.2}:1 step",
                 theme.name,
                 contrast_ratio(plate, colors.surfaces.content)

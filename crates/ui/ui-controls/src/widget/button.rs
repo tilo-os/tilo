@@ -7,7 +7,7 @@ use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::num::f32_of_f64;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
-use tilo_ui_base::tokens::colors::ON_FILL_MIN_CONTRAST;
+use tilo_ui_base::tokens::colors::{ON_FILL_MIN_CONTRAST, VISIBLE_STEP_MIN_CONTRAST};
 use tilo_ui_base::widget::ActionEmitter;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
@@ -1070,7 +1070,27 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             // A destructive action wears a wash of the danger hue at the raised surface's
             // lightness, so the roles read as one family: the raised neutral, a tone's wash, the
             // accent's fill. Built in OKLCH, so a cool or warm neutral never bends its hue.
-            let raised = colors.surfaces.raised;
+            // The face is the raised tier while that is a visible step off the ground it
+            // stands on (a card re-points both), and a lift step of that ground where not.
+            // The face is the raised tier while that is a visible step off the ground it
+            // stands on (a card re-points both), and a lift step of that ground where not. High
+            // contrast keeps its face on the ground: its boundary is the hairline edge below.
+            let ground = colors.surfaces.content;
+            let raised = if colors.palette.high_contrast
+                || tilo_ui_base::a11y::contrast_ratio(colors.surfaces.raised, ground)
+                    >= VISIBLE_STEP_MIN_CONTRAST
+            {
+                colors.surfaces.raised
+            } else {
+                colors.lift_on(ground, 1.0)
+            };
+            let wanted = if role == ButtonRole::Destructive {
+                colors.semantic.danger
+            } else {
+                colors.text_primary
+            };
+            let ([raised, hover, active], ink) =
+                lifts_under_label(colors, raised, wanted, [0.0, 0.5, 1.0]);
             let wash = |neutral: Color| {
                 if role == ButtonRole::Destructive {
                     let l = tilo_ui_paint::color::Oklch::from_color(neutral).l;
@@ -1080,11 +1100,8 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
                     neutral
                 }
             };
-            let (rest, hover, active) = (
-                wash(raised),
-                wash(colors.lift_on(raised, 0.5)),
-                wash(colors.lift_on(raised, 1.0)),
-            );
+            let (rest, hover, active) = (wash(raised), wash(hover), wash(active));
+            let ink = colors.ink_on_any(&[rest, hover, active], ink, ON_FILL_MIN_CONTRAST);
             let fill = if interact.pressed {
                 active
             } else if interact.hovered {
@@ -1092,12 +1109,6 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             } else {
                 rest
             };
-            let wanted = if role == ButtonRole::Destructive {
-                colors.semantic.danger
-            } else {
-                colors.text_primary
-            };
-            let ink = colors.ink_on_any(&[rest, hover, active], wanted, ON_FILL_MIN_CONTRAST);
             // High contrast raises nothing off its black ground, so the face keeps its boundary
             // as the theme's hairline (`chrome::panel_border`), as every panel does.
             let edge = colors

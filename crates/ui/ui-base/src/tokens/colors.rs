@@ -255,6 +255,11 @@ pub const NON_TEXT_MIN_CONTRAST: f64 = 3.0;
 /// the surface behind it).
 pub const ON_FILL_MIN_CONTRAST: f64 = 4.5;
 
+/// The least a state cue or a face stands off its ground (a hover plate, a secondary
+/// button's face): not a boundary WCAG holds to 3:1, since its label or glyph identifies
+/// the control, but a step still seen on a laptop panel in daylight.
+pub const VISIBLE_STEP_MIN_CONTRAST: f64 = 1.2;
+
 /// The opaque colour an opaque `wash` painted at `alpha` over `ground` leaves behind —
 /// contrast is a property of what reaches the screen, so a caller checking legibility on
 /// a washed row has to composite first.
