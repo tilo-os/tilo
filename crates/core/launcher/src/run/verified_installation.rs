@@ -27,16 +27,36 @@ pub(crate) fn verified_launch_publisher_against(
 ) -> Result<(ManifestView, [u8; 32]), LaunchError> {
     let refusal =
         || LaunchError::InvalidServiceLaunch("original signed package launch changed".into());
-    if installed.package_id_hex != expected
-        || installed.manifest_path != manifest_path
-        || installed.payload_root != payload_root
-    {
-        return Err(refusal());
+    // Name the fact that changed: a launch is refused by the installation this device holds, and
+    // which of its fields differs is what says why.
+    let path = |path: &Path| path.display().to_string();
+    if installed.package_id_hex != expected {
+        return Err(LaunchError::InvalidServiceLaunch(format!(
+            "the signed package root changed: the launch was decided for {expected}, this device \
+             holds {}",
+            installed.package_id_hex
+        )));
+    }
+    if installed.manifest_path != manifest_path {
+        return Err(LaunchError::InvalidServiceLaunch(format!(
+            "the manifest changed: the launch names {}, this device holds {}",
+            path(manifest_path),
+            path(&installed.manifest_path)
+        )));
+    }
+    if installed.payload_root != payload_root {
+        return Err(LaunchError::InvalidServiceLaunch(format!(
+            "the payload changed: the launch names {}, this device holds {}",
+            path(payload_root),
+            path(&installed.payload_root)
+        )));
     }
     let report =
         package_store::integrity::verify(installed, payload_root).map_err(|_| refusal())?;
     if !report.is_intact() {
-        return Err(refusal());
+        return Err(LaunchError::InvalidServiceLaunch(
+            "the payload is not the one the package was signed with".into(),
+        ));
     }
     let record = package_store::integrity::read_record(
         &package_store::integrity::record_dir(installed),

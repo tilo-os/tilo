@@ -1474,7 +1474,11 @@ pub(crate) fn verified_original_manifest(
     let installed = original_catalog(opts)?
         .find(app)
         .map_err(|_| refusal())?
-        .ok_or_else(refusal)?;
+        .ok_or_else(|| {
+            LaunchError::InvalidServiceLaunch(format!(
+                "{app} is not installed in this device's store"
+            ))
+        })?;
     verified_launch_installation(&installed, manifest_path, payload_root, expected)
 }
 
