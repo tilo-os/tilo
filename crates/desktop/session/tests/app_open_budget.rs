@@ -694,6 +694,38 @@ fn an_apps_first_frame_is_mapped_without_waiting_a_second_one() {
     device.stop();
 }
 
+/// The frame that shows a window comes within the bar a person does not notice: from asking for
+/// an app already on the device to the first frame its window is presented, 656 ms — the time the
+/// Rust launcher took for the same open — and the bound only goes down as the open's causes are
+/// removed.
+#[test]
+fn an_apps_open_reaches_its_first_frame_within_the_bar() {
+    const APP: &str = "so.tilo.notes";
+    const BAR_MS: f64 = 656.0;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let ada = Person::new("Ada");
+    let mut device = ada.device("Ada's laptop");
+    let (_programs, session) = session_beside_launcher();
+    device.run_session(session);
+    install_tl(&device);
+    let trusted = install_runtimes(&device);
+    device.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
+    device.start();
+    tilo_test_env::wait_for(format!("{} showing a workspace", device.label), || {
+        device.showing().filter(|showing| !showing.is_empty())
+    });
+    let open = open_and_time(&device, APP);
+    assert!(
+        open.total_ms <= BAR_MS,
+        "{APP}'s first frame was presented {:.0} ms after it was asked for; the bar is \
+         {BAR_MS:.0} ms:\n  {}\n  {}",
+        open.total_ms,
+        open.summary(),
+        open.phases(),
+    );
+    device.stop();
+}
+
 /// The lines of `segment` that say where an open's time went, indented for a failure's message.
 fn open_phase_lines(segment: &str) -> String {
     segment

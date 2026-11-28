@@ -89,7 +89,11 @@ the session's start (`session_start_ms`).
 
 **Writing a walk.** One file per walk under `app-walks/`, named in t.toml's
 `app-walk/{app}` matrix (a test holds the two together). A step is
-`{"id", "said", "ops", "dark"?, "budget_ms"?}`; ops are the methods `op_*` of
+`{"id", "said", "ops", "dark"?, "budget_ms"?, "open_budget_ms"?}`; a step that
+opens an app also says `open_budget_ms`, the longest a person may wait from the
+press that opens it to the frame that first shows its window, read from the
+session's own launch timings rather than from the step's time (its reads and
+snapshots are not part of what a person waits for). Ops are the methods `op_*` of
 `app-walk.py`'s `Walk` — `must` (what has to be drawn: a name, an identity, or a
 list of alternatives), `must_not`, `press`, `click`, `type`, `key`, `chord`,
 `open` (another app, by directory name), `do` (an action by its address, red when

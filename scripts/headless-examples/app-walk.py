@@ -1897,6 +1897,60 @@ class Walk:
             found.append({"open": "cold", "never_shown": True, "unlogged": True})
         return found
 
+    def hold_open(self, record: dict, budget: int) -> None:
+        """Hold the step's open to `budget`: how long a person waited, from the press the step
+        begins with to the frame that first showed the app's window, read from the session's
+        own launch timings on the same clock as the walk (`record["open_ms"]`, and where the
+        time went in `record["open_where"]`). A step whose open the timings record not at all,
+        or one slower than its budget, did not walk."""
+        pressed = next((op["epoch"] for op in record["ops"] if "epoch" in op), None)
+        ident = next((op["window_of"] for op in record["ops"] if "window_of" in op), None)
+        if pressed is None or ident is None:
+            raise Failed("a step with a budget opens no app this walk presses for")
+        app = ident if "." in ident else real_apps.app_id(ident)
+        # The window maps before the frame that shows it is presented: what a person waits for
+        # is that frame, so the open is read once it is there.
+        opened = until_value(f"the session to present {app}'s first frame",
+                             lambda: self.opened_since(app, pressed), 15)
+        record["open_ms"] = opened["ms"]
+        record["open_where"] = opened["where"]
+        if opened["ms"] > budget:
+            raise Failed(
+                f"the open took {opened['ms']} ms from the press to the frame that showed its "
+                f"window, over its budget of {budget} ms ({opened['where']})")
+
+    def opened_since(self, app: str, pressed: float) -> dict | None:
+        """The last open of `app` the session's launch timings record from `pressed` on: how
+        long from the press to the frame that first showed its window (`ms`), and where that
+        went (`where`): the press to the session's request, then the launcher's start, the
+        window's mapping and the frame that showed it."""
+        by_launch: dict[tuple[str, str], dict] = {}
+        for line in real_apps.launch_lines(self.session.log()):
+            if line.get("package_id") != app or line["epoch"] < pressed - 0.05:
+                continue
+            key = (line.get("launch_generation", ""), line.get("launch_id", ""))
+            by_launch.setdefault(key, {})[line["stage"]] = line
+        opens = []
+        for stages in by_launch.values():
+            if "presented" not in stages or "spawned" not in stages:
+                continue
+            presented = stages["presented"]
+            # The session logs the instant it presented the frame; a session built before it did
+            # is read by the line's own clock, which is the same moment.
+            shown = float(presented["epoch"])
+            if "presented_epoch_us" in presented:
+                shown = int(presented["presented_epoch_us"]) / 1_000_000
+            said = []
+            if "requested" in stages:
+                said.append(f"press to request "
+                            f"{round((float(stages['requested']['epoch']) - pressed) * 1000)} ms")
+            said.append(f"spawn {int(stages['spawned']['request_to_spawn_us']) / 1000:.0f}")
+            if "mapped" in stages:
+                said.append(f"map {int(stages['mapped']['spawn_to_map_us']) / 1000:.0f}")
+            said.append(f"present {int(presented['map_to_first_present_us']) / 1000:.0f}")
+            opens.append({"ms": round((shown - pressed) * 1000), "where": ", ".join(said)})
+        return max(opens, key=lambda found: found["ms"]) if opens else None
+
     def targets(self) -> list[dict]:
         """The controls the desktop offers now, as the walk records them where a
         step could not be walked: a name or an identity, and where it is."""
@@ -3883,7 +3937,8 @@ class Walk:
     def step(self, index: int, step: dict) -> dict:
         began = time.monotonic()
         theme_waited_before = self.theme_waited_ms
-        record = {"id": step["id"], "said": step["said"], "ops": [], "found": []}
+        record = {"id": step["id"], "said": step["said"], "ops": [], "found": [],
+                  "epoch": round(time.time(), 3)}
         dark = step.get("dark", False)
         ops = step.get("ops") or []
         if isinstance(ops, dict):
@@ -3897,11 +3952,22 @@ class Walk:
         self.step_on = step.get("on")
         try:
             for op in ops:
-                # Each op's own time, so a step over its budget says where the time went.
+                # Each op's own time, so a step over its budget says where the time went, and
+                # the instant it began by the session log's clock, so what the session and its
+                # processes logged of it is read from the same moment.
                 op_began = time.monotonic()
+                op_epoch = time.time()
                 found = self.op(op)
                 record["ops"].append({**op, "found": found,
+                                      "epoch": round(op_epoch, 3),
                                       "took_ms": round((time.monotonic() - op_began) * 1000)})
+            # How long the person waited for the app the step opened, from their press to the
+            # frame that first showed its window, on the session's own clock: what a person
+            # feels, without the walk's reads and shots. A step that opens an app says how long
+            # that may take.
+            budget = step.get("open_budget_ms")
+            if budget is not None:
+                self.hold_open(record, budget)
             # Whatever this step waited for, the window it leaves open says the app: a window
             # that drew nothing of the app is a blank window, and no wait on a word catches one
             # whose words the shell draws itself. The step looks at the surface once: the blank
@@ -4305,6 +4371,8 @@ def step_found(record: dict) -> str:
             said.append(f"rested on {found['rested_on']}")
         elif "pressed_ms_after_launch" in found:
             said.append(f"pressed {found['pressed_ms_after_launch']} ms after launch")
+    if "open_ms" in record:
+        said.append(f"opened in {record['open_ms']} ms ({record.get('open_where', '')})")
     if "failed" in record:
         said.append(f"stopped: {record['failed']}")
     return ", ".join(said)
