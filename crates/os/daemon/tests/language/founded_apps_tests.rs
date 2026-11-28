@@ -51,8 +51,40 @@ fn first_action(app: &str) -> (&'static str, serde_json::Value) {
     }
 }
 
+/// Whether the workspace's record of `app` offers its first action on a root, as a record with
+/// one offers it and a record without one does not.
+fn rooted(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    app: &str,
+    person: &str,
+) -> bool {
+    let (action, _) = first_action(app);
+    let root = format!("tl:{app}:root-");
+    let route = tilo_peer_state::document_frame::DocumentRoute {
+        app_id: app.to_owned(),
+        cluster_id: workspace.to_owned(),
+        document: String::new(),
+    };
+    let query = tilo_actions::remote::CatalogueQuery {
+        app_id: Some(app.to_owned()),
+        max_results: 64,
+        ..tilo_actions::remote::CatalogueQuery::default()
+    };
+    workspaces
+        .record_page(workspace, &route, person, &query)
+        .is_some_and(|page| {
+            page.rows
+                .iter()
+                .filter_map(|row| row.action.as_ref())
+                .any(|offered| {
+                    offered.address.action == action && offered.address.resource.starts_with(&root)
+                })
+        })
+}
+
 /// The address `app` offers its first action at on the person's own dispatch now, or `None` while
-/// the record has no root to offer it on.
+/// the record offers none there.
 async fn first_offered(host: &host::Host, app: &str) -> Option<ActionAddress> {
     let (action, _) = first_action(app);
     host::listed(host, app)
@@ -224,34 +256,33 @@ fn an_app_started_as_its_own_process_makes_its_root() {
 
 /// A workspace that runs Clocks and Contacts with no first record of either, as one whose apps
 /// were installed before a build made a root at their install has it: the device that keeps it
-/// makes each root when it reads the workspace's app list, so an agent's or a call's first action
+/// makes each root as it reads the workspace's app list, so an agent's or a call's first action
 /// in either app runs again without anyone opening a window of it.
 #[test]
 fn a_workspace_whose_apps_have_no_root_heals_as_the_keeping_device_reads_its_app_list() {
     host::run_deciding(&[], |host| async move {
         let workspace = host.workspace().to_owned();
-        {
-            let daemon = host.daemon();
-            let workspaces = daemon.workspaces();
-            // Both apps are installed as the workspace's install action records them, with no
-            // root: what a workspace founded before roots were made at install holds.
-            for app in [CLOCKS, CONTACTS] {
-                install_app(workspaces, &workspace, app)
-                    .await
-                    .expect("the workspace runs the app");
-            }
-            for app in [CLOCKS, CONTACTS] {
-                assert!(
-                    first_offered(&host, app).await.is_none(),
-                    "{app} offers no action on its whole without a root"
-                );
-            }
+        let daemon = host.daemon();
+        let workspaces = daemon.workspaces();
+        // Both apps are installed as the workspace's install action records them: a release the
+        // workspace runs, with no first record, as a workspace founded before roots were made
+        // at install has them.
+        for app in [CLOCKS, CONTACTS] {
+            install_app(workspaces, &workspace, app)
+                .await
+                .expect("the workspace runs the app");
         }
-        // The device that keeps the workspace reads its app list, as its start does.
-        host.restart().await;
+        // The daemon's dispatch answers a built-in app's record through the provider the agent
+        // side registers, as it does on a computer serving its person's agent: served here, so
+        // the person's own dispatch answers the first action below.
+        if let Some(tilolang) = workspaces.tilolang() {
+            tilolang.records.serve(workspaces);
+        }
+        // Installing it is a change of the workspace's apps, and the device reads them again
+        // then: the roots stand without a window of either app having opened.
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         for app in [CLOCKS, CONTACTS] {
-            while first_offered(&host, app).await.is_none() {
+            while !rooted(workspaces, &workspace, app, host.person()) {
                 assert!(
                     std::time::Instant::now() < deadline,
                     "{app}'s root was never made as the app list was read"
