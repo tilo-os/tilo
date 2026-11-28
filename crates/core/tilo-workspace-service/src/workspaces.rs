@@ -184,6 +184,8 @@ pub use crate::documents::device_keys::{
 #[cfg(test)]
 mod copy_now_tests;
 #[cfg(test)]
+mod creating_tests;
+#[cfg(test)]
 mod durability_tests;
 #[cfg(test)]
 mod kept_record_tests;

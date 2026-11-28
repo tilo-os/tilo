@@ -72,9 +72,13 @@ impl super::Workspaces {
     /// a person's device does when they make a workspace, so their other devices find it at the
     /// server. Where no server of theirs holds their own workspace yet, it is kept here alone.
     ///
+    /// The make answers once the workspace is founded here: placing it at their server and
+    /// listing it there go on after, so a server that is slow, away or refusing costs the person
+    /// nothing of the workspace they now have ([`Self::place_after_answering`]).
+    ///
     /// # Errors
     ///
-    /// As [`Self::create_for`], or their server did not take the workspace in: it stays here.
+    /// As [`Self::create_for`].
     pub async fn found(
         &self,
         name: &str,
@@ -91,8 +95,13 @@ impl super::Workspaces {
     }
 
     /// [`Self::found`], placing the workspace at the device `at` names, at its address: their
-    /// server, or another site that keeps their workspaces. Kept here alone with none. Answers
-    /// the address that device signed for the workspace, where it took it.
+    /// server, or another site that keeps their workspaces. Kept here alone with none.
+    ///
+    /// Answers as soon as the workspace is founded and in the person's own list, where they read
+    /// it on this device at once: the placement at `at` and the listing there follow, and one
+    /// that does not finish is a notice the person reads ([`Self::tell_after_answering`]), never
+    /// a workspace that went nowhere. A caller that must know the address the device signed for
+    /// the workspace before it answers uses [`Self::found_placed`].
     ///
     /// # Errors
     ///
@@ -114,25 +123,177 @@ impl super::Workspaces {
         let Some((device, addr)) = at else {
             return Ok((summary, None));
         };
-        let hint = self
-            .attach_server(
-                &summary.workspace,
-                device,
-                addr,
-                tilo_peer_state::CopyRole::KeyHolder,
-            )
-            .await?;
-        let kept = tilo_server_protocol::workspaces::KeptWorkspace {
-            workspace: summary.workspace.clone(),
-            name: summary.name.clone(),
-            host_hint: hex::encode(
-                postcard::to_allocvec(&hint).map_err(|error| error.to_string())?,
-            ),
+        self.place_after_answering(summary.clone(), person, device, addr);
+        Ok((summary, None))
+    }
+
+    /// [`Self::found_at`] that places the workspace before it answers, and answers the address
+    /// `device` signed for it where it took it: a make that also lets an agent in names that
+    /// address in the invitation it answers, so it is had before the answer rather than after.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::found_at`], or their server did not take the workspace in: it stays here.
+    pub(super) async fn found_placed(
+        &self,
+        name: &str,
+        workspace: Option<&str>,
+        at: Option<([u8; 32], iroh_base::EndpointAddr)>,
+    ) -> Result<
+        (
+            WorkspaceSummary,
+            Option<tilo_peer_state::join::TransportHint>,
+        ),
+        String,
+    > {
+        let person = self.device_cert().user_public_key;
+        let summary = self.create_for(name, workspace, person).await?;
+        let Some((device, addr)) = at else {
+            return Ok((summary, None));
         };
-        if !self.list_kept_by(&person, device, &[kept]).await {
+        let hint = self.place(&summary, device, addr).await?;
+        if !self.list_placed(&summary, person, device, &hint).await {
             tracing::warn!(workspace = %summary.workspace, "a workspace placed for the person was not listed as kept there");
         }
         Ok((summary, Some(hint)))
+    }
+
+    /// Place `summary`'s workspace at `device`, and answer the address `device` signed for the
+    /// workspace where it took it in.
+    ///
+    /// # Errors
+    ///
+    /// `device` did not take the workspace in.
+    async fn place(
+        &self,
+        summary: &WorkspaceSummary,
+        device: [u8; 32],
+        addr: iroh_base::EndpointAddr,
+    ) -> Result<tilo_peer_state::join::TransportHint, String> {
+        self.attach_server(
+            &summary.workspace,
+            device,
+            addr,
+            tilo_peer_state::CopyRole::KeyHolder,
+        )
+        .await
+    }
+
+    /// List `summary`'s workspace in `person`'s own list as kept at `device`, reached at `hint`:
+    /// whether the list wrote. What a device of theirs that holds none of the workspace yet
+    /// enters it through.
+    async fn list_placed(
+        &self,
+        summary: &WorkspaceSummary,
+        person: [u8; 32],
+        device: [u8; 32],
+        hint: &tilo_peer_state::join::TransportHint,
+    ) -> bool {
+        let Ok(host_hint) = postcard::to_allocvec(hint) else {
+            return false;
+        };
+        let kept = tilo_server_protocol::workspaces::KeptWorkspace {
+            workspace: summary.workspace.clone(),
+            name: summary.name.clone(),
+            host_hint: hex::encode(host_hint),
+        };
+        self.list_kept_by(&person, device, &[kept]).await
+    }
+
+    /// Place `summary`'s workspace at `device` and list it there, once the make that founded it
+    /// has answered ([`Self::found_at`]): the workspace is the person's on the device that made
+    /// it either way, and a slow or absent server is no reason to hold that back.
+    ///
+    /// A placement or listing that does not finish is written into the person's own record as a
+    /// notice they read ([`Self::tell_after_answering`]): a state of theirs, never a drop
+    /// nobody hears of.
+    fn place_after_answering(
+        &self,
+        summary: WorkspaceSummary,
+        person: [u8; 32],
+        device: [u8; 32],
+        addr: iroh_base::EndpointAddr,
+    ) {
+        let workspaces = self.downgrade();
+        tokio::spawn(async move {
+            let Some(workspaces) = workspaces.upgrade() else {
+                return;
+            };
+            let unfinished = match workspaces.place(&summary, device, addr).await {
+                Ok(hint) => {
+                    if workspaces
+                        .list_placed(&summary, person, device, &hint)
+                        .await
+                    {
+                        return;
+                    }
+                    AfterAnswer::NotListed
+                }
+                Err(why) => AfterAnswer::NotPlaced(why),
+            };
+            workspaces
+                .tell_after_answering(&summary, person, device, &unfinished)
+                .await;
+        });
+    }
+
+    /// Tell `person`, in their own record, what the make of `summary`'s workspace left undone
+    /// after it answered: the notice they read beside their other ones, saying where the
+    /// workspace is kept now and what is missing.
+    async fn tell_after_answering(
+        &self,
+        summary: &WorkspaceSummary,
+        person: [u8; 32],
+        device: [u8; 32],
+        unfinished: &AfterAnswer,
+    ) {
+        use crate::workspaces::person_workspace::devices::{
+            DEVICES, Devices, MAX_NOTICE_SHOWN_MS, SharedNotice,
+        };
+        let (title, body) = unfinished.words(&summary.name);
+        match unfinished {
+            AfterAnswer::NotPlaced(why) => {
+                tracing::warn!(workspace = %summary.workspace, server = %hex::encode(device), %why, "a workspace was founded here and not placed at its server");
+            }
+            AfterAnswer::NotListed => {
+                tracing::warn!(workspace = %summary.workspace, server = %hex::encode(device), "a workspace placed at its server was not listed there for its person");
+            }
+        }
+        let now = i64::try_from(tilo_clock::unix_now_ms()).unwrap_or(i64::MAX);
+        let notice = SharedNotice {
+            from: hex::encode(self.device_cert().device_public_key),
+            app_id: tilo_app_id::apps::SHELL.to_owned(),
+            app_name: crate::i18n::message(
+                None,
+                "shell-app-name",
+                &tilo_history::FluentArgs::new(),
+            ),
+            title,
+            body,
+            redacted: false,
+            actions: Vec::new(),
+            // What the person must act on: the workspace is not where they asked for it.
+            urgency: 2,
+            shown_ms: now,
+            until_ms: now.saturating_add(MAX_NOTICE_SHOWN_MS),
+            ..SharedNotice::default()
+        };
+        // One notice for a workspace at one server, replaced as it is told again, never one
+        // more for every try.
+        let id = blake3::hash(format!("{}@{}", summary.workspace, hex::encode(device)).as_bytes())
+            .to_hex()
+            .to_string();
+        let own = tilo_server_protocol::servers::person_workspace_id(&person);
+        if let Err(error) = crate::workspaces::person_workspace::apply_on(
+            self,
+            &own,
+            DEVICES,
+            Devices::showing_notice(&id, &notice),
+        )
+        .await
+        {
+            tracing::warn!(%error, workspace = %summary.workspace, "the notice of what a make left undone did not reach the person's record");
+        }
     }
 
     /// Create a hosted workspace named `name`, under the identity `workspace` when
@@ -341,5 +502,36 @@ impl super::Workspaces {
             }
         }
         Ok(())
+    }
+}
+
+/// What a make that answered did not finish afterwards: placing its workspace at the person's
+/// server, or telling their list where it is.
+enum AfterAnswer {
+    /// The server did not take the workspace in: it stays on the device that made it.
+    NotPlaced(String),
+    /// The server has it, and the person's list does not say where: their other devices will
+    /// not find it there.
+    NotListed,
+}
+
+impl AfterAnswer {
+    /// The title and the body the person reads of it, `name` being the workspace's.
+    fn words(&self, name: &str) -> (String, String) {
+        let mut args = tilo_history::FluentArgs::new();
+        args.set("name", name.to_owned());
+        match self {
+            Self::NotPlaced(why) => {
+                args.set("why", why.clone());
+                (
+                    crate::i18n::message(None, "workspace-not-placed-title", &args),
+                    crate::i18n::message(None, "workspace-not-placed-body", &args),
+                )
+            }
+            Self::NotListed => (
+                crate::i18n::message(None, "workspace-not-listed-title", &args),
+                crate::i18n::message(None, "workspace-not-listed-body", &args),
+            ),
+        }
     }
 }

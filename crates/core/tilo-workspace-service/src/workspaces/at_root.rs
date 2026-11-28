@@ -757,6 +757,14 @@ impl AtRoot {
                         .clone()
                         .unwrap_or_else(|| crate::i18n::workspace_name(None));
                     let founded = match placed_at {
+                        // A make that lets an agent in names where the workspace is in the
+                        // invitation it answers, so it places the workspace before answering;
+                        // any other answers once it is founded, placing it after.
+                        Some(at) if asked.enters() => {
+                            workspaces
+                                .found_placed(&name, Some(&workspace), Some(at))
+                                .await
+                        }
                         Some(at) => workspaces.found_at(&name, Some(&workspace), Some(at)).await,
                         None => workspaces
                             .found(&name, Some(&workspace))

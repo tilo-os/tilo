@@ -35,6 +35,17 @@ tilo-servers-ask-retirement = Ask a server to retire
 # The name a person's own workspace gets when they do not name it, read in
 # their language when they found it.
 workspace-default-name = My workspace
+# The app a notice the host itself raises is shown under.
+shell-app-name = Tilo
+# The notice a person reads when a workspace they made is kept on the device
+# that made it and did not reach their server: what they have, and why it is
+# not there yet.
+workspace-not-placed-title = { $name } is only on this device
+workspace-not-placed-body = Placing it at your server did not finish: { $why }. The workspace is here, with everything in it.
+# The notice a person reads when their workspace did reach their server and their list of
+# workspaces does not say so: their other devices cannot find it there yet.
+workspace-not-listed-title = Your list does not say where { $name } is
+workspace-not-listed-body = It is on your server, and your other devices will not find it there until your list names it.
 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the
