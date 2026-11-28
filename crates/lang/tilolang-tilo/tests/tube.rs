@@ -1550,7 +1550,14 @@ fn the_video_page_lists_what_youtube_plays_next() {
         sections.iter().any(|title| title == "Up next"),
         "the page names what comes after: {sections:?}"
     );
-    let titles = named(&mut page, "ui.MediaCard", "title");
+    // A grid's bands are read once beside the cards the tree already holds, so each card is seen
+    // twice: what the list says is the order it first names them in.
+    let mut titles: Vec<String> = Vec::new();
+    for title in named(&mut page, "ui.MediaCard", "title") {
+        if !titles.contains(&title) {
+            titles.push(title);
+        }
+    }
     assert_eq!(
         titles,
         [
