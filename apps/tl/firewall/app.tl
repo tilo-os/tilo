@@ -860,7 +860,12 @@ view window(f: Firewall) {
     state sort_by: Text = "action"
     state descending: Bool = false
     let now = device.firewall
+    // The section of the zone's page a place brings into view.
+    state section: Text = ""
     on show(zone: Zone): set(chosen, zone.kind)
+    on show rules "Rules" (icon: .list): set(section, "rules")
+    on show services "Services" (icon: .server): set(section, "services")
+    on show dropped "Dropped traffic" (icon: .shield_alert): set(section, "dropped")
     let shown_kind = if let zone = zone_shown(f, chosen) { zone.kind } else { "" }
     let title = if shown_kind == "" { "Firewall" } else { zone_title(shown_kind) }
     ui.NavShell(content_kind: .page, title: title, sidebar_title: "Firewall") {
@@ -930,56 +935,59 @@ view window(f: Firewall) {
             }
         }
         // What firewalld said when it refused what the configuration asked, so a rule the person
-        // changed never looks in force when it is not.
-        stack {
-            // The workspace's configuration is this device's: when it changed somewhere else,
-            // or an undo took it back, the window at this device hands it to firewalld. The
-            // device's own answer arrives first, so a change this window made is not applied
-            // twice.
-            if now.serving
-                and not f.zones.is_empty()
-                and now.pending.is_empty()
-                and not device_holds(f, now) {
-                every 2s: apply_stored(f)
-            }
-            if f.panic_mode {
-                ui.Banner(
-                    "Panic mode is on",
-                    message: "All incoming and outgoing network traffic is dropped.",
-                    kind: .error,
-                    icon: .shield_alert,
-                )
-            }
-            if not f.enabled and not f.zones.is_empty() {
-                ui.Banner(
-                    "The firewall is stopped",
-                    message: "No rules are enforced until you turn it on.",
-                    kind: .warning,
-                    icon: .power,
-                )
-            }
-            if let problem = now.problem {
-                ui.Banner(problem, kind: .error, icon: .triangle_alert)
-            }
-            if f.zones.is_empty() {
-                unavailable(f, now)
-            } else if let zone = zone_shown(f, chosen) {
-                zone_page(
-                    f,
-                    now,
-                    zone,
-                    adding,
-                    editing,
-                    as_service,
-                    draft_service,
-                    draft_port,
-                    draft_proto,
-                    draft_verdict,
-                    draft_source,
-                    draft_interface,
-                    sort_by,
-                    descending,
-                )
+        // changed never looks in force when it is not. The page scrolls under the bar, and a
+        // place that is one of its sections brings that section into view.
+        ui.Scroll(shows: shown_kind, keep: section) {
+            stack {
+                // The workspace's configuration is this device's: when it changed somewhere else,
+                // or an undo took it back, the window at this device hands it to firewalld. The
+                // device's own answer arrives first, so a change this window made is not applied
+                // twice.
+                if now.serving
+                    and not f.zones.is_empty()
+                    and now.pending.is_empty()
+                    and not device_holds(f, now) {
+                    every 2s: apply_stored(f)
+                }
+                if f.panic_mode {
+                    ui.Banner(
+                        "Panic mode is on",
+                        message: "All incoming and outgoing network traffic is dropped.",
+                        kind: .error,
+                        icon: .shield_alert,
+                    )
+                }
+                if not f.enabled and not f.zones.is_empty() {
+                    ui.Banner(
+                        "The firewall is stopped",
+                        message: "No rules are enforced until you turn it on.",
+                        kind: .warning,
+                        icon: .power,
+                    )
+                }
+                if let problem = now.problem {
+                    ui.Banner(problem, kind: .error, icon: .triangle_alert)
+                }
+                if f.zones.is_empty() {
+                    unavailable(f, now)
+                } else if let zone = zone_shown(f, chosen) {
+                    zone_page(
+                        f,
+                        now,
+                        zone,
+                        adding,
+                        editing,
+                        as_service,
+                        draft_service,
+                        draft_port,
+                        draft_proto,
+                        draft_verdict,
+                        draft_source,
+                        draft_interface,
+                        sort_by,
+                        descending,
+                    )
+                }
             }
         }
     }
@@ -1098,7 +1106,7 @@ view zone_page(
                 }
             }
         }
-        ui.Section("Rules") {
+        ui.Section("Rules", name: "rules") {
             rules_page(
                 f,
                 zone,
@@ -1114,10 +1122,10 @@ view zone_page(
                 descending,
             )
         }
-        ui.Section("Services") {
+        ui.Section("Services", name: "services") {
             services_page(f, zone)
         }
-        ui.Section("Dropped traffic") {
+        ui.Section("Dropped traffic", name: "dropped") {
             blocked_page(now)
         }
         if now.pending.contains("apply") {

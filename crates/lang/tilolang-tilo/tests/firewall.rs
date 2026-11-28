@@ -190,6 +190,49 @@ fn a_zone_opens_on_its_page_in_the_window() {
     );
 }
 
+/// The zone page's rules, services and dropped traffic are places of the window: opening one
+/// asks the page's scroll for the section of that name, which the toolkit brings into view.
+#[test]
+fn the_zone_pages_sections_are_places_its_scroll_brings_into_view() {
+    fn kept(node: &UiNode) -> Option<Value> {
+        if node.kind == "ui.Scroll" {
+            return node.props.get("keep").cloned();
+        }
+        node.children.iter().find_map(kept)
+    }
+    fn named(node: &UiNode, out: &mut Vec<String>) {
+        if node.kind == "ui.Section"
+            && let Some(Value::Text(name)) = node.props.get("name")
+        {
+            out.push(name.clone());
+        }
+        for child in &node.children {
+            named(child, out);
+        }
+    }
+    let app = installed(READING);
+    let mut window = app.window();
+    let mut sections = Vec::new();
+    named(window.tree(), &mut sections);
+    assert_eq!(
+        sections,
+        ["rules", "services", "dropped"],
+        "the page names its sections"
+    );
+    for place in ["services", "dropped", "rules"] {
+        assert!(
+            window.show_place(place).expect("the place opens"),
+            "{place} is a place of the window"
+        );
+        window.poll_patches().unwrap();
+        assert_eq!(
+            kept(window.tree()),
+            Some(Value::text(place)),
+            "the page's scroll is asked for {place}"
+        );
+    }
+}
+
 #[test]
 fn the_zone_page_reads_the_active_zone_and_its_details() {
     let app = installed(READING);

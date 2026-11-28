@@ -906,6 +906,15 @@ fn sections_are_offered_as_places_with_their_icons() {
         [place("show-directions", "Directions", "route")],
         "Maps' directions"
     );
+    assert_eq!(
+        places_offered("firewall", "so.tilo.firewall"),
+        [
+            place("show-rules", "Rules", "list"),
+            place("show-services", "Services", "server"),
+            place("show-dropped", "Dropped traffic", "shield-alert"),
+        ],
+        "the sections of the firewall's zone page"
+    );
 }
 
 /// A check builds what is committed: `--locked` refuses a package whose ids lock its sources have

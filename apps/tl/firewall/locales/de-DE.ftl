@@ -453,3 +453,9 @@ d-qehgteth = Blockiert-Seite
 
 d-2p2n3yku = Gespeicherte Konfiguration anwenden
     .doc = Wendet die Konfiguration des Arbeitsbereichs auf die firewalld dieses Geräts an, wenn sie sie nicht führt: Eine Änderung, die ein anderes Gerät gemacht oder jemand zurückgenommen hat, erreicht auch die Firewall dieses Geräts.
+
+d-4exxonck = Regeln
+
+d-dkmlzdmk = Dienste
+
+d-jmx3nw6q = Verworfener Datenverkehr
