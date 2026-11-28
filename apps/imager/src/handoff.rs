@@ -3,8 +3,8 @@
 //! The profile records the network name and whether to enroll; the passphrase, the
 //! login keys and the human root secret never enter it.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Seek, SeekFrom, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -144,6 +144,275 @@ pub fn stage_account_home_file(root: &Path, name: &str, contents: &[u8]) -> Resu
     file.write_all(contents)
         .map_err(|error| error.to_string())?;
     set_mode(&path, 0o644).map_err(|error| error.to_string())
+}
+
+/// The staged folder naming what a person brings from this computer on the installer medium:
+/// the system it runs (`system`), their account's name on it (`person`) and the folders
+/// (`folders`, one path a line). It is read as the medium is written and never packed into the
+/// handoff itself: the folders go onto the medium as one stream of their own.
+pub const BROUGHT_STAGE: &str = "account-brought";
+/// The handoff's note of where on the medium the brought folders lie: `offset length sha256`.
+pub const BROUGHT_NOTE: &str = "etc/tilo/brought-folders";
+/// What the note takes in the handoff at most, its record's path and length included.
+const BROUGHT_NOTE_ROOM: u64 = 512;
+/// Where on the medium the stream of brought folders starts: the first boundary of this size
+/// past the image.
+const BROUGHT_ALIGN: u64 = 1 << 20;
+
+/// What the stream of brought folders says when it does not fit.
+const BROUGHT_TOO_BIG: &str =
+    "The folders to bring along do not fit on this drive: choose fewer, or a larger drive.";
+
+/// Stage `folders` of `person`'s home on `system` (`Windows`, `macOS` or `Linux`) under `root`
+/// to be brought on the installer medium. Each is a folder, under its own plain name, and no two
+/// share one.
+///
+/// # Errors
+/// A system Tilo does not bring folders from, a name that is no plain name, a folder that is
+/// not one, or the stage cannot be written.
+pub fn stage_brought_folders(
+    root: &Path,
+    system: &str,
+    person: &str,
+    folders: &[PathBuf],
+) -> Result<(), String> {
+    if !matches!(system, "Windows" | "macOS" | "Linux") {
+        return Err(format!("{system} is no system Tilo brings folders from"));
+    }
+    if !home_file_name_is_safe(person) {
+        return Err(format!("{person:?} is not a plain account name"));
+    }
+    let mut names = std::collections::BTreeSet::new();
+    let mut listed = String::new();
+    for folder in folders {
+        let name = folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty() && !name.starts_with('.'))
+            .ok_or_else(|| format!("{} has no plain folder name", folder.display()))?;
+        if !folder.is_dir() {
+            return Err(format!("{} is not a folder", folder.display()));
+        }
+        if !names.insert(name.to_owned()) {
+            return Err(format!("Two folders are called {name}: bring one of them"));
+        }
+        let path = folder
+            .to_str()
+            .filter(|path| !path.contains('\n'))
+            .ok_or_else(|| format!("{} has no plain path", folder.display()))?;
+        listed.push_str(path);
+        listed.push('\n');
+    }
+    let dir = root.join(BROUGHT_STAGE);
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    for (file, text) in [
+        ("system", format!("{system}\n")),
+        ("person", format!("{person}\n")),
+        ("folders", listed),
+    ] {
+        fs::write(dir.join(file), text).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// What a stage brings along, as [`stage_brought_folders`] staged it.
+struct Brought {
+    system: String,
+    person: String,
+    folders: Vec<PathBuf>,
+}
+
+impl Brought {
+    fn read(dir: &Path) -> io::Result<Self> {
+        let line = |file: &str| -> io::Result<String> {
+            Ok(fs::read_to_string(dir.join(file))?.trim().to_owned())
+        };
+        Ok(Self {
+            system: line("system")?,
+            person: line("person")?,
+            folders: fs::read_to_string(dir.join("folders"))?
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(PathBuf::from)
+                .collect(),
+        })
+    }
+
+    /// The folder of the old system's top its people's homes are in.
+    fn homes(&self) -> &'static str {
+        if self.system == "Linux" {
+            "home"
+        } else {
+            "Users"
+        }
+    }
+}
+
+/// Where the stream of brought folders goes on the medium: from `at`, at most `limit` bytes,
+/// each hashed as it is written.
+struct BroughtStream<'a> {
+    file: &'a mut File,
+    written: u64,
+    limit: u64,
+    digest: Sha256,
+}
+
+impl Write for BroughtStream<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if self.written.saturating_add(len) > self.limit {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, BROUGHT_TOO_BIG));
+        }
+        self.file.write_all(bytes)?;
+        self.digest.update(bytes);
+        self.written = self.written.saturating_add(len);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+/// Write the folders `brought` names onto `file` from `at` as one tar stream, at most `limit`
+/// bytes, laid out as their system keeps them (`Users/<person>/<folder>`) beside the file
+/// `brought-from` naming it, and answer its length and SHA-256. Only folders and regular files
+/// are taken; a link could point anywhere. Run with more rights than its person (as the
+/// write helper is), it takes only what `owner` owns, so a path cannot reach what its person
+/// could not read.
+fn stream_brought(
+    file: &mut File,
+    at: u64,
+    limit: u64,
+    brought: &Brought,
+    owner: Option<u32>,
+) -> io::Result<(u64, String)> {
+    file.seek(SeekFrom::Start(at))?;
+    let mut builder = tar::Builder::new(BroughtStream {
+        file,
+        written: 0,
+        limit,
+        digest: Sha256::new(),
+    });
+    let named = format!("{}\n", brought.system);
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_mode(0o644);
+    header.set_size(u64::try_from(named.len()).unwrap_or(0));
+    builder.append_data(&mut header, "brought-from", named.as_bytes())?;
+    let home = PathBuf::from(brought.homes()).join(&brought.person);
+    for dir in [PathBuf::from(brought.homes()), home.clone()] {
+        append_folder(&mut builder, &dir, None)?;
+    }
+    for folder in &brought.folders {
+        let name = folder.file_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "a brought folder has no name")
+        })?;
+        let mut stack = vec![(folder.clone(), home.join(name))];
+        while let Some((from, to)) = stack.pop() {
+            let meta = fs::symlink_metadata(&from)?;
+            if !meta.is_dir() || !owned(&meta, owner) {
+                continue;
+            }
+            append_folder(&mut builder, &to, Some(&meta))?;
+            let mut entries: Vec<_> = fs::read_dir(&from)?.collect::<Result<_, _>>()?;
+            entries.sort_by_key(fs::DirEntry::file_name);
+            for entry in entries.into_iter().rev() {
+                let path = entry.path();
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
+                    stack.push((path, to.join(entry.file_name())));
+                } else if kind.is_file() {
+                    append_file(&mut builder, &path, &to.join(entry.file_name()), owner)?;
+                }
+            }
+        }
+    }
+    let stream = builder.into_inner()?;
+    Ok((stream.written, hex::encode(stream.digest.finalize())))
+}
+
+fn append_folder<W: Write>(
+    builder: &mut tar::Builder<W>,
+    path: &Path,
+    meta: Option<&fs::Metadata>,
+) -> io::Result<()> {
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Directory);
+    header.set_mode(0o755);
+    header.set_size(0);
+    if let Some(mtime) = meta.and_then(modified) {
+        header.set_mtime(mtime);
+    }
+    builder.append_data(&mut header, path, io::empty())
+}
+
+/// Append the regular file `from` as `to`, opened without following a link and checked again
+/// once open, so one swapped in after it was listed is not read either.
+fn append_file<W: Write>(
+    builder: &mut tar::Builder<W>,
+    from: &Path,
+    to: &Path,
+    owner: Option<u32>,
+) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let Ok(file) = options.open(from) else {
+        return Ok(());
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || !owned(&meta, owner) {
+        return Ok(());
+    }
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_mode(0o644);
+    header.set_size(meta.len());
+    if let Some(mtime) = modified(&meta) {
+        header.set_mtime(mtime);
+    }
+    builder.append_data(&mut header, to, file.take(meta.len()))
+}
+
+fn modified(meta: &fs::Metadata) -> Option<u64> {
+    meta.modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_secs())
+}
+
+/// Whether `meta` is of something `owner` owns; anything, with no owner to check.
+fn owned(meta: &fs::Metadata, owner: Option<u32>) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        owner.is_none_or(|owner| meta.uid() == owner)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (meta, owner);
+        true
+    }
+}
+
+/// Whose files a write may bring along: with more rights than the person whose stage it writes
+/// (the write helper runs as root), only theirs, the stage's owner's.
+fn brought_owner(staged: &Path) -> io::Result<Option<u32>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if rustix::process::geteuid().is_root() {
+            return Ok(Some(fs::metadata(staged)?.uid()));
+        }
+    }
+    let _ = staged;
+    Ok(None)
 }
 
 pub fn install_bringup_ssh_key(root: &Path, ssh_public_keys: &str) -> Result<(), String> {
@@ -315,6 +584,12 @@ fn write_install_purpose(root: &Path, profile: &InstallProfile) -> Result<(), St
 }
 
 pub fn install_staged_onto_mounted_root(mnt: &Path, staged: &Path) -> io::Result<()> {
+    if staged.join(BROUGHT_STAGE).exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Folders are brought along on an installer drive: write the installer to bring them",
+        ));
+    }
     let etc = first_existing(&[
         glob_one(mnt, "state/deploy/*/etc")?,
         glob_one(mnt, "ostree/deploy/*/deploy/*/etc")?,
@@ -365,7 +640,6 @@ pub fn embed_setup_handoff(
     device_len: u64,
     staged: &Path,
 ) -> io::Result<()> {
-    let payload = pack_setup_handoff(staged)?;
     let header_at = device_len
         .checked_sub(PROFILE_BLOCK_SIZE as u64)
         .and_then(|offset| offset.checked_sub(SETUP_HANDOFF_HEADER_SIZE))
@@ -375,6 +649,30 @@ pub fn embed_setup_handoff(
                 "drive is too small for a setup handoff",
             )
         })?;
+    let mut file = OpenOptions::new().write(true).open(device)?;
+    // The folders brought along go first, right past the image, and the handoff's note says
+    // where: the live installer reads them from there straight onto the disk it installs.
+    let brought_dir = staged.join(BROUGHT_STAGE);
+    if brought_dir.is_dir() {
+        let brought = Brought::read(&brought_dir)?;
+        let without_note = u64::try_from(pack_setup_handoff(staged)?.len()).unwrap_or(u64::MAX);
+        let at = image_len
+            .div_ceil(BROUGHT_ALIGN)
+            .saturating_mul(BROUGHT_ALIGN);
+        let limit = header_at
+            .checked_sub(without_note.saturating_add(BROUGHT_NOTE_ROOM))
+            .and_then(|end| end.checked_sub(at))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::StorageFull, BROUGHT_TOO_BIG))?;
+        let (length, digest) =
+            stream_brought(&mut file, at, limit, &brought, brought_owner(staged)?)?;
+        let note = staged.join(BROUGHT_NOTE);
+        if let Some(parent) = note.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&note, format!("{at} {length} {digest}\n"))?;
+        set_mode(&note, 0o644)?;
+    }
+    let payload = pack_setup_handoff(staged)?;
     let payload_at = header_at
         .checked_sub(u64::try_from(payload.len()).unwrap_or(u64::MAX))
         .ok_or_else(|| {
@@ -399,7 +697,6 @@ pub fn embed_setup_handoff(
     }
     let mut header = vec![0_u8; SETUP_HANDOFF_HEADER_SIZE as usize];
     header[..text.len()].copy_from_slice(text.as_bytes());
-    let mut file = OpenOptions::new().write(true).open(device)?;
     file.seek(SeekFrom::Start(payload_at))?;
     file.write_all(&payload)?;
     file.seek(SeekFrom::Start(header_at))?;
@@ -412,6 +709,9 @@ fn pack_setup_handoff(staged: &Path) -> io::Result<Vec<u8>> {
     refuse_human_root_secret(&staged.join("var"))?;
     let mut files = Vec::new();
     collect_files(staged, &mut files)?;
+    // What is brought along goes as a stream of its own; the stage only names it.
+    let brought = staged.join(BROUGHT_STAGE);
+    files.retain(|path| !path.starts_with(&brought));
     files.sort();
     let mut payload = Vec::new();
     for path in files {
@@ -641,6 +941,107 @@ pub fn local_identity_from_env() -> Result<LocalIdentity<'static>, String> {
 
 fn dirs_fallback() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+
+#[cfg(test)]
+mod brought_tests {
+    use super::*;
+
+    /// A medium's tail as the handoff fills it: the image, room, the handoff and the profile.
+    fn medium(dir: &Path, len: u64) -> PathBuf {
+        let path = dir.join("medium");
+        let file = File::create(&path).unwrap();
+        file.set_len(len).unwrap();
+        path
+    }
+
+    /// Folders brought along go onto the medium as one stream past the image, laid out as their
+    /// system keeps them; the handoff's note says where it lies, how long it is and its SHA-256,
+    /// and the handoff itself does not carry them. A link among them stays behind.
+    #[cfg(unix)]
+    #[test]
+    fn brought_folders_stream_onto_the_medium_past_the_image() {
+        let home = tempfile::tempdir().unwrap();
+        let documents = home.path().join("Documents");
+        fs::create_dir_all(documents.join("Taxes")).unwrap();
+        fs::write(documents.join("Taxes/2025.pdf"), b"%PDF-1.7").unwrap();
+        fs::write(documents.join("notes.txt"), b"notes").unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", documents.join("passwd")).unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        stage_brought_folders(stage.path(), "Windows", "ada", &[documents]).unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let image_len = 3 << 20;
+        let device_len = 64 << 20;
+        let device = medium(drive.path(), device_len);
+
+        embed_setup_handoff(&device, image_len, device_len, stage.path()).unwrap();
+
+        let note = fs::read_to_string(stage.path().join(BROUGHT_NOTE)).unwrap();
+        let [at, length, digest] = note.split_whitespace().collect::<Vec<_>>()[..] else {
+            panic!("the note is `offset length sha256`: {note:?}");
+        };
+        let (at, length): (u64, u64) = (at.parse().unwrap(), length.parse().unwrap());
+        assert_eq!(
+            at, image_len,
+            "the stream starts at the first boundary past the image"
+        );
+        let bytes = fs::read(&device).unwrap();
+        let stream = &bytes[usize::try_from(at).unwrap()..usize::try_from(at + length).unwrap()];
+        assert_eq!(hex::encode(Sha256::digest(stream)), digest);
+        let mut archive = tar::Archive::new(stream);
+        let mut found = std::collections::BTreeMap::new();
+        for entry in archive.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let path = entry.path().unwrap().display().to_string();
+            let mut text = String::new();
+            entry.read_to_string(&mut text).unwrap();
+            found.insert(path.trim_end_matches('/').to_owned(), text);
+        }
+        assert_eq!(found["brought-from"], "Windows\n");
+        assert_eq!(found["Users/ada/Documents/Taxes/2025.pdf"], "%PDF-1.7");
+        assert_eq!(found["Users/ada/Documents/notes.txt"], "notes");
+        assert!(
+            !found.contains_key("Users/ada/Documents/passwd"),
+            "{found:?}"
+        );
+        let payload = pack_setup_handoff(stage.path()).unwrap();
+        let packed = String::from_utf8_lossy(&payload);
+        assert!(packed.contains(BROUGHT_NOTE) && !packed.contains(BROUGHT_STAGE));
+    }
+
+    /// Folders that do not fit between the image and the handoff are refused in so many words.
+    #[test]
+    fn brought_folders_that_do_not_fit_are_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let big = home.path().join("Videos");
+        fs::create_dir_all(&big).unwrap();
+        fs::write(big.join("film.mkv"), vec![7_u8; 5 << 20]).unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        stage_brought_folders(stage.path(), "macOS", "ada", &[big]).unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let device_len = 6 << 20;
+        let device = medium(drive.path(), device_len);
+
+        let refused = embed_setup_handoff(&device, 2 << 20, device_len, stage.path()).unwrap_err();
+        assert_eq!(refused.to_string(), BROUGHT_TOO_BIG);
+        assert!(!stage.path().join(BROUGHT_NOTE).exists());
+    }
+
+    /// Only a folder under a plain name is staged, once, from a system Tilo brings folders from.
+    #[test]
+    fn only_plain_folders_are_staged() {
+        let home = tempfile::tempdir().unwrap();
+        let one = home.path().join("a/Photos");
+        let two = home.path().join("b/Photos");
+        fs::create_dir_all(&one).unwrap();
+        fs::create_dir_all(&two).unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        let twice =
+            stage_brought_folders(stage.path(), "Linux", "ada", &[one.clone(), two]).unwrap_err();
+        assert!(twice.contains("Two folders are called Photos"), "{twice}");
+        let elsewhere = stage_brought_folders(stage.path(), "BeOS", "ada", &[one]).unwrap_err();
+        assert!(elsewhere.contains("BeOS"), "{elsewhere}");
+    }
 }
 
 #[cfg(test)]

@@ -116,6 +116,8 @@ serde_json.workspace = true
 zeroize.workspace = true
 hex.workspace = true
 sha2.workspace = true
+# The folders a person brings along go onto the installer medium as one tar stream.
+tar.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 tilo-net = { path = "../../crates/platform/tilo-net", features = ["blocking"] }
 # Pure Rust, so no C decoder has to link.
