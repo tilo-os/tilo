@@ -177,8 +177,6 @@ tilo-person-services = { path = "../person-services", features = ["test-support"
 tilo-surface-compile = { version = "0.1.0", path = "../../core/tilo-surface-compile" }
 # The committed package a provider's actions are described by, which its test reads.
 toml.workspace = true
-# The document app whose record the broker's fixture seeds and drives.
-test-document-app = { path = "../../../tools/test-document-app" }
 # The launcher end of the handoffs the broker tests drive.
 launcher = { path = "../launcher" }
 # The MCP tools a device's session takes for an agent whose turn is in its own process, taken as its session's

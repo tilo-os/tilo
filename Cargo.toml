@@ -195,7 +195,6 @@ members = [
     "tools/test-env",
     "tools/test-relay",
     "tools/test-app-registry",
-    "tools/test-document-app",
     "tools/test-http",
     "tools/test-server",
     "tools/layout-check",

@@ -14511,19 +14511,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "test-document-app"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tilo-app",
- "tilo-automerge-fork",
- "tilo-content",
- "tilo-document",
- "workspace-hack",
-]
-
-[[package]]
 name = "test-server"
 version = "0.1.0"
 dependencies = [
@@ -15138,7 +15125,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "tempfile",
- "test-document-app",
  "tilo-accounts",
  "tilo-action-calls",
  "tilo-action-policy",
@@ -28386,7 +28372,6 @@ dependencies = [
  "target-lexicon",
  "tempfile",
  "termcolor",
- "test-document-app",
  "test-server",
  "thin-vec",
  "thiserror 1.0.69",

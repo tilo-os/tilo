@@ -21,14 +21,12 @@ use std::{
 };
 use tilo_broker_core::workspace_commits::{EffectFuture, WorkspaceCommits};
 use tilo_desktop_model::WorkspaceId;
-use tilo_peer_state::{SeedDocument, SeedState, StatePeer, TransportOrigin};
+use tilo_peer_state::{SeedState, StatePeer, TransportOrigin};
 use tilo_user_identity::{DeviceCert, RevocationList};
 use tokio::sync::{mpsc, oneshot};
 
 use tilo_peer_state::fixture::{member_cert, primary_cert};
 const STATE: &str = "session.bin";
-/// The seeded document record.
-pub const WRITER: (&str, &str) = (test_document_app::APP_ID, "tab:0000000000000001");
 
 #[derive(Serialize, Deserialize)]
 struct Stored {
@@ -60,55 +58,13 @@ pub struct SessionOwner {
     outgoing: Vec<Vec<u8>>,
 }
 
-/// The Writer record as a record store reserves it, carrying its identity.
-fn writer_seed(workspace: &str) -> Result<Vec<u8>, String> {
-    use tilo_ui_model::resource::{DocumentCheckout, DocumentId, ResourceOwners};
-    let definition = test_document_app::definition();
-    let checkout = DocumentCheckout::new(DocumentId::for_tab(1), definition.resource_type.clone());
-    let mut owners = ResourceOwners::in_memory();
-    let records = owners
-        .open(definition.app_id(), workspace)
-        .map_err(|e| e.to_string())?;
-    // The record's type is declared by the app that holds it: what founds the containers its
-    // first value fills, alike on every device.
-    records.declare_type(
-        <test_document_app::Document as tilo_resource::Resource>::KIND,
-        <test_document_app::Document as tilo_resource::Resource>::surface,
-    );
-    records
-        .reserve_resource(&checkout)
-        .map_err(|e| e.to_string())?
-        .initialize(test_document_app::initialize_empty_document)
-        .map_err(|e| e.to_string())?;
-    records
-        .read(&checkout.id, |doc| doc.clone().save())
-        .ok_or_else(|| "writer seed missing".to_string())
-}
-
 #[allow(
     dead_code,
     reason = "the fixture's surface is what the broker's tests need of it"
 )]
 impl SessionOwner {
-    /// A new workspace under `dir`, hosted by a fresh device with a Writer record.
+    /// A new workspace under `dir`, hosted by a fresh device.
     pub fn initialize(dir: &Path) -> Result<Self, String> {
-        Self::initialize_with_documents(dir, |_| Ok(Vec::new()))
-    }
-
-    /// Add real typed record genesis to the same durable owner fixture.
-    pub fn initialize_with_documents(
-        dir: &Path,
-        documents: impl FnOnce(&str) -> Result<Vec<SeedDocument>, String>,
-    ) -> Result<Self, String> {
-        Self::initialize_in_workspace(dir, &uuid::Uuid::new_v4().to_string(), documents)
-    }
-
-    /// Keep multiple real owners in the same authenticated fixture workspace.
-    pub fn initialize_in_workspace(
-        dir: &Path,
-        workspace: &str,
-        documents: impl FnOnce(&str) -> Result<Vec<SeedDocument>, String>,
-    ) -> Result<Self, String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let seed: Vec<u8> = (0..4)
             .flat_map(|_| *uuid::Uuid::new_v4().as_bytes())
@@ -116,7 +72,7 @@ impl SessionOwner {
         let person = SigningKey::from_bytes(seed[..32].try_into().unwrap());
         let key = SigningKey::from_bytes(seed[32..].try_into().unwrap());
         let authority = primary_cert(&person, &key, "Governing device");
-        let workspace = workspace.to_owned();
+        let workspace = uuid::Uuid::new_v4().to_string();
         let now = tilo_clock::wall();
         let mut peer = StatePeer::new(
             &workspace,
@@ -125,17 +81,6 @@ impl SessionOwner {
             RevocationList::new(),
             now,
         )?;
-        let writer = writer_seed(&workspace)?;
-        let mut seeded = documents(&workspace)?;
-        seeded.push(SeedDocument {
-            app_id: WRITER.0.into(),
-            document_id: WRITER.1.into(),
-            kind: test_document_app::definition()
-                .resource_type
-                .as_str()
-                .into(),
-            bytes: writer,
-        });
         peer.install_seed(
             SeedState {
                 workspace_changes: tilo_peer_state::seed_workspace(
@@ -143,7 +88,7 @@ impl SessionOwner {
                     &authority,
                     std::slice::from_ref(&authority),
                 )?,
-                documents: seeded,
+                documents: Vec::new(),
             },
             &key,
             now,
