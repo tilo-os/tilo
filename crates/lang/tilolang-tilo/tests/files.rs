@@ -1195,15 +1195,40 @@ fn a_picture_shows_the_preview_the_device_made_and_the_entries_draw_larger_or_sm
         pictures[0].props.get("src")
     );
 
-    // Smaller draws a row as one quiet line, and larger again gives it its height.
+    // The same preview leads the picture's row in the list, so a folder of photographs reads as
+    // photographs whichever way it is drawn.
     app.call("choose_view", vec![app.root_value(), Value::Int(0)]);
+    let mut window = app.window();
+    let row = nodes_of(&mut window, "ui.ListRow")
+        .into_iter()
+        .find(|row| row.props.get("title") == Some(&Value::text("beach.png")))
+        .expect("the picture's row");
+    assert!(
+        matches!(
+            row.props.get("picture"),
+            Some(Value::Picture(url)) if url.starts_with("tilo-blob://")
+        ),
+        "the row leads with the preview the device made: {:?}",
+        row.props.get("picture")
+    );
+
+    // Smaller draws a row as one quiet line, and its glyph leads again.
     app.call("zoom_out", vec![app.root_value()]);
     let mut window = app.window();
     let row = nodes_of(&mut window, "ui.ListRow")
         .into_iter()
-        .next()
+        .find(|row| row.props.get("title") == Some(&Value::text("beach.png")))
         .expect("the picture's row");
     assert_eq!(row.props.get("dense"), Some(&Value::Bool(true)));
+    let nothing = match row.props.get("picture") {
+        Some(Value::Picture(url)) => url.is_empty(),
+        _ => true,
+    };
+    assert!(
+        nothing,
+        "a quiet line keeps its glyph: {:?}",
+        row.props.get("picture")
+    );
 
     app.call("zoom_in", vec![app.root_value()]);
     let mut window = app.window();

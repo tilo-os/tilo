@@ -61,6 +61,10 @@ pub struct ListRowProps {
     pub tone: Tone,
     /// A glyph in the leading column: what kind of item it is.
     pub icon: Option<Icon>,
+    /// A preview of the item in the leading column, where its picture's bytes are: a photo's
+    /// thumbnail, a document's cover. A row given one leads with the picture; without one it
+    /// leads with its kind's glyph.
+    pub picture: Option<crate::widget::PictureSource>,
     /// Whether the row is selected in its list.
     pub selected: bool,
     /// Who the item is: their face among its facts, between when it is due and how far it
@@ -127,6 +131,7 @@ impl ListRowProps {
             mark: self.mark,
             tone: self.tone,
             icon: self.icon,
+            picture: self.picture.clone(),
             selected: self.selected,
             avatar: self.avatar.clone(),
             leading: self.leading.clone(),
@@ -178,6 +183,8 @@ enum Kind {
     Badge,
     Checkbox,
     Face,
+    /// A picture the window loads, as a media tile.
+    Picture,
     Other,
 }
 
@@ -188,6 +195,7 @@ fn leading_kind(leading: Option<&Leading>) -> Kind {
         Some(Leading::Badge(_)) => Kind::Badge,
         Some(Leading::Checkbox { .. }) => Kind::Checkbox,
         Some(Leading::Face { .. }) => Kind::Face,
+        Some(Leading::Media { .. }) => Kind::Picture,
         Some(_) => Kind::Other,
     }
 }
@@ -195,6 +203,12 @@ fn leading_kind(leading: Option<&Leading>) -> Kind {
 fn props_kind(props: &ListRowProps) -> Kind {
     if props.leading.is_some() {
         Kind::Face
+    } else if props
+        .picture
+        .as_ref()
+        .is_some_and(|picture| !picture.is_empty())
+    {
+        Kind::Picture
     } else if props.checkbox.is_some() {
         Kind::Checkbox
     } else if props
@@ -233,6 +247,7 @@ impl ListRow {
             mark,
             tone,
             icon,
+            picture,
             selected,
             avatar,
             leading,
@@ -331,6 +346,17 @@ impl ListRow {
                     agent,
                 }),
             }
+        } else if let Some(picture) = picture.filter(|picture| !picture.is_empty()) {
+            // The item's preview leads the row, where its bytes are: the window's pictures load
+            // it, and its place stands as the row arrives.
+            Some(Leading::Media {
+                source: crate::widget::MediaSource::Url {
+                    store: crate::pictures::Pictures::window().store().clone(),
+                    url: picture.src,
+                },
+                aspect: tilo_ui_base::widget::MediaAspect::Square,
+                loaded: None,
+            })
         } else if let Some(bound) = checkbox {
             // The box follows the value it is bound to: one set elsewhere (another device, an
             // agent, an undo) shows in the row rather than only in the state behind it.
@@ -412,6 +438,42 @@ mod tests {
             disclosure,
             ..ListRowProps::default()
         }
+    }
+
+    #[test]
+    fn a_row_given_a_picture_leads_with_it_and_one_without_keeps_its_glyph() {
+        let picture = crate::widget::PictureSource {
+            src: "tilo-blob://preview".to_owned(),
+        };
+        let with = |picture| ListRowProps {
+            key: "beach".to_owned(),
+            title: "beach.png".to_owned(),
+            picture,
+            icon: Some(tilo_ui_base::icons::Icon::FileImage),
+            ..ListRowProps::default()
+        };
+        let row = ListRow::from_props("beach", with(Some(picture)));
+        match row.leading.as_ref() {
+            Some(super::Leading::Media {
+                source: crate::widget::MediaSource::Url { url, .. },
+                ..
+            }) => assert_eq!(url, "tilo-blob://preview"),
+            other => panic!(
+                "the picture should lead the row, not {}",
+                match other {
+                    Some(super::Leading::Icon(_)) => "a glyph",
+                    Some(_) => "another column",
+                    None => "nothing",
+                }
+            ),
+        }
+
+        // No picture yet: the row leads with its kind's glyph, as it did before previews.
+        let row = ListRow::from_props("beach", with(None));
+        assert!(
+            matches!(row.leading.as_ref(), Some(super::Leading::Icon(_))),
+            "the glyph leads a row without a preview"
+        );
     }
 
     #[test]

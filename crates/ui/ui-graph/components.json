@@ -1722,6 +1722,13 @@
           }
         },
         {
+          "name": "picture",
+          "doc": "A preview of the item in the leading column, where its picture's bytes are: a photo's thumbnail, a document's cover. A row given one leads with the picture; without one it leads with its kind's glyph.",
+          "type": {
+            "option": "picture"
+          }
+        },
+        {
           "name": "selected",
           "doc": "Whether the row is selected in its list.",
           "type": "bool"

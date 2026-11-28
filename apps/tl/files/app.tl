@@ -394,14 +394,14 @@ action changed(f: Files) uses files, time {
     read_listing(f, s.here)
 }
 
-/// Makes the previews of a few pictures in the folder shown that have none yet, as the window
+/// Makes the previews of a few entries in the folder shown that have none yet, as the window
 /// shows it: a folder of photographs fills with their pictures while the person looks at it,
 /// without the window waiting for every one when the folder is read.
 action preview_step(f: Files) uses files, image {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if let l = place_listing(s) {
         let waiting = l.entries.filter(
-            e -> not e.folder and is_picture(e.name) and not preview_fresh(s, e),
+            e -> not e.folder and is_previewable(e.name) and not preview_fresh(s, e),
         )
         for e in waiting.take(6) {
             let made = File.preview(e.path, 512)
@@ -434,15 +434,28 @@ fn preview_of(s: Session, path: Text) -> Option<Preview> {
     s.previews.find(p -> p.path == path)
 }
 
+/// Where the preview of `e` stands, when the window has one made from the entry as it stands:
+/// the picture a list row leads with, from the same preview the grid's card draws; empty when
+/// there is none, so the row keeps its kind's glyph.
+fn picture_url(s: Session, e: Entry) -> Text {
+    if e.folder {
+        ""
+    } else if let held = preview_of(s, e.path) {
+        if held.modified == e.modified {
+            if let made = held.file { made.url } else { "" }
+        } else { "" }
+    } else { "" }
+}
+
 /// Whether the preview drawn for the entry `e` was made from the picture as it stands now.
 fn preview_fresh(s: Session, e: Entry) -> Bool {
     if let p = preview_of(s, e.path) { p.modified == e.modified } else { false }
 }
 
-/// Whether the folder shown holds a picture with no preview of it as it stands now.
+/// Whether the folder shown holds an entry with no preview of it as it stands now.
 fn previews_waiting(s: Session) -> Bool {
     if let l = place_listing(s) {
-        l.entries.any(e -> not e.folder and is_picture(e.name) and not preview_fresh(s, e))
+        l.entries.any(e -> not e.folder and is_previewable(e.name) and not preview_fresh(s, e))
     } else { false }
 }
 
@@ -1864,6 +1877,30 @@ fn is_picture(name: Text) -> Bool {
         .any(x -> x)
 }
 
+/// Whether the device makes a preview of `name`: a picture, a PDF, an ebook or a video, the kinds
+/// the system's shared preview service draws. A name it draws nothing for is left with its
+/// kind's glyph, so the window never asks the device for a preview that cannot be made.
+fn is_previewable(name: Text) -> Bool {
+    if is_picture(name) {
+        return true
+    }
+    let ext = extension(name)
+    [
+        ext == "pdf",
+        ext == "epub",
+        ext == "mp4",
+        ext == "m4v",
+        ext == "mov",
+        ext == "webm",
+        ext == "mkv",
+        ext == "avi",
+        ext == "mpg",
+        ext == "mpeg",
+        ext == "ogv",
+    ]
+        .any(x -> x)
+}
+
 /// The archive extension `name` ends with, longest first, or empty for a file that is none.
 fn archive_extension(name: Text) -> Text {
     let lower = name.lower()
@@ -2851,10 +2888,10 @@ view entry_list(
                             // Held over the row, the folder opens under the hand carrying the
                             // file, so it can be let go among what is inside.
                             on hover: go(f, e.path, carrying: true)
-                            entry_row(f, e, s.zoom == 0)
+                            entry_row(f, s, e, s.zoom == 0)
                         }
                     } else {
-                        entry_row(f, e, s.zoom == 0)
+                        entry_row(f, s, e, s.zoom == 0)
                     }
                 }
                 menu: {
@@ -3065,7 +3102,7 @@ view entry_card(s: Session, e: Entry) {
 
 /// One entry's row: what it is called, what it holds and when it changed, opening it when pressed.
 /// `smaller` draws it as one quiet line, as the smaller zoom step does.
-view entry_row(f: Files, e: Entry, smaller: Bool) {
+view entry_row(f: Files, s: Session, e: Entry, smaller: Bool) {
     ui.ListRow(
         title: e.name,
         icon: if e.folder {
@@ -3073,10 +3110,14 @@ view entry_row(f: Files, e: Entry, smaller: Bool) {
         } else if is_picture(e.name) {
             .file_image
         } else if is_text(e.name) { .file_text } else { .file },
+        picture: if smaller { "" } else { picture_url(s, e) },
         meta: e.modified,
         value: if e.folder { "" } else { size_of(e.size) },
         dense: smaller,
     ) {
+        // A preview of what it is, where the device made one from the entry as it stands: the row
+        // leads with it, so a folder of photographs reads as photographs, as the grid does. The
+        // smaller step draws one quiet line, so it keeps its glyph.
         on activate: open_entry(f, e.path)
     }
 }
