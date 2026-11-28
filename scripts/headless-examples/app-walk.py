@@ -4050,7 +4050,10 @@ class Walk:
                     if self.v.get("id") is None:
                         self.switch_shell_theme(False)
                     else:
-                        self.set_dark(False)
+                        # The next step shoots the light theme: the switch stands on the
+                        # display before the walk goes on, as a dark shot's does.
+                        before = (self.window_of() or {}).get("frames") or 0
+                        self.settle_theme(False, self.set_dark(False), before)
                     spent("back_to_light", part_began)
             record["shots_ms"] = round((time.monotonic() - shots_began) * 1000)
             record["shots_held"] = self.shots_held
