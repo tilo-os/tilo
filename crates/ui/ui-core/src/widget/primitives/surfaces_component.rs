@@ -387,6 +387,7 @@ impl DeclaredPanel {
     #[must_use]
     pub fn new(mut props: FloatingPanelProps) -> Self {
         let mut panel = FloatingPanel::new(Box::new(column(std::mem::take(&mut props.body))));
+        let dismissing = !props.dismiss.is_none();
         if let Some(header) = props.header.take() {
             panel = panel.header(header);
         }
@@ -402,7 +403,8 @@ impl DeclaredPanel {
         panel = panel
             .named(props.label, props.description)
             .modal(props.modal)
-            .slide(props.slide);
+            .slide(props.slide)
+            .holding_keyboard(dismissing);
         if props.fill {
             panel = panel.fill_width();
         }

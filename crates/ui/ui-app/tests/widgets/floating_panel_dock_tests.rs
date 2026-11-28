@@ -364,3 +364,28 @@ fn a_filling_panel_in_a_scroll_still_scrolls_its_body() {
         "the page shows under the body's scroller"
     );
 }
+
+/// A panel a press off it dismisses holds the keyboard while it shows, so Tab moves through its
+/// own controls; a panel nothing dismisses stays a card beside what it covers.
+#[test]
+fn a_dismissing_panel_holds_the_keyboard_and_a_beside_card_does_not() {
+    let queue = tilo_ui_base::Intents::default();
+    let props = |dismiss: Event| FloatingPanelProps {
+        dismiss,
+        body: vec![Box::new(Text::new("Notifications"))],
+        ..FloatingPanelProps::default()
+    };
+    let mut dismissing = DeclaredPanel::from_props(
+        "notices",
+        props(Event::View(Intent::new(&queue, "notices", "dismissed"))),
+    );
+    assert!(
+        dismissing.panel().traps_focus(),
+        "a panel a press off it dismisses holds the keyboard"
+    );
+    let mut beside = DeclaredPanel::from_props("beside", props(Event::None));
+    assert!(
+        !beside.panel().traps_focus(),
+        "a panel nothing dismisses leaves the keyboard where it was"
+    );
+}

@@ -207,6 +207,9 @@ pub struct FloatingPanel {
     /// It holds the screen while it shows: what it covers is dimmed, and it reads as a modal
     /// dialog rather than a group.
     modal: bool,
+    /// It keeps the keyboard while it shows though it dims nothing: a surface a press off it
+    /// dismisses, whose controls Tab must still reach.
+    holds_keyboard: bool,
     /// It comes in from its trailing edge on the panel slide, as a banner rises in the corner,
     /// rather than growing from its own centre.
     slide: bool,
@@ -342,6 +345,7 @@ impl FloatingPanel {
             label: None,
             description: None,
             modal: false,
+            holds_keyboard: false,
             slide: false,
             fit: None,
             rect: Rect::ZERO,
@@ -585,6 +589,14 @@ impl FloatingPanel {
     /// [`Self::modal`] after construction.
     pub fn set_modal(&mut self, modal: bool) {
         self.modal = modal;
+    }
+
+    /// It keeps the keyboard while it shows, without dimming what it covers: what a surface a
+    /// press off it dismisses needs, so Tab reaches its controls.
+    #[must_use]
+    pub fn holding_keyboard(mut self, holds: bool) -> Self {
+        self.holds_keyboard = holds;
+        self
     }
 
     /// It arrives from its trailing edge on the panel slide, as a banner rises in the corner.
@@ -1370,9 +1382,10 @@ impl Widget for FloatingPanel {
     }
 
     /// A modal panel holds the keyboard while it shows: Tab moves through what it holds, and the
-    /// focus the person had before comes back when it closes.
+    /// focus the person had before comes back when it closes. One that a press off it dismisses
+    /// holds it too, without dimming what it covers.
     fn traps_focus(&self) -> bool {
-        self.modal
+        self.modal || (self.shown && self.holds_keyboard)
     }
 
     fn name(&self) -> &'static str {
