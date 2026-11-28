@@ -566,6 +566,15 @@ impl StatePeer {
         Ok(self.durable_layout()?.parts().cloned().collect())
     }
 
+    /// [`Self::durable_parts`] as they lie: what a store that keeps them apart tells what changed
+    /// by since it kept an earlier state's ([`DurableLayout::since`]).
+    ///
+    /// # Errors
+    /// As [`Self::durable_parts`].
+    pub fn durable_stretches(&self) -> Result<DurableLayout, String> {
+        self.durable_layout().map(DurableLayout)
+    }
+
     /// [`Self::durable`] as its stretches before the documents, each
     /// document's, and those after them.
     ///
@@ -1218,6 +1227,169 @@ impl DurableParts {
             documents,
             tail: std::sync::Arc::from([tail]),
         })
+    }
+}
+
+/// A replica's durable parts ([`StatePeer::durable_stretches`]) as they lie: before its
+/// documents, each document's, after them, and each document's sealed history. Copies share what
+/// neither changed, so telling what changed between two of them costs what changed.
+#[derive(Clone, Default)]
+pub struct DurableLayout(DurableParts);
+
+/// A run of a [`DurableLayout`]'s parts, against an earlier layout's: `len` of that layout's
+/// parts from `from` on, or a part of its own.
+#[derive(Debug)]
+pub enum PartRun {
+    Same { from: usize, len: usize },
+    Part(std::sync::Arc<[u8]>),
+}
+
+/// What changed from one [`DurableLayout`] to another: the later one's parts in order, as runs,
+/// and the earlier one's parts the later one holds no more.
+#[derive(Debug, Default)]
+pub struct LayoutChange {
+    pub runs: Vec<PartRun>,
+    pub gone: Vec<std::sync::Arc<[u8]>>,
+}
+
+impl LayoutChange {
+    /// `len` parts of the earlier layout from `from` on, joined to the run before when it ends
+    /// there.
+    fn same(&mut self, from: usize, len: usize) {
+        if len == 0 {
+            return;
+        }
+        if let Some(PartRun::Same {
+            from: was,
+            len: held,
+        }) = self.runs.last_mut()
+            && was.saturating_add(*held) == from
+        {
+            *held = held.saturating_add(len);
+            return;
+        }
+        self.runs.push(PartRun::Same { from, len });
+    }
+
+    /// `after`, the parts that stand where `before` stood from `at` on in the earlier layout: a
+    /// part that is the allocation it was is a run of the earlier layout, any other its own.
+    fn replaced(
+        &mut self,
+        at: usize,
+        before: &[std::sync::Arc<[u8]>],
+        after: &[std::sync::Arc<[u8]>],
+    ) {
+        for (n, part) in after.iter().enumerate() {
+            if before
+                .get(n)
+                .is_some_and(|was| std::sync::Arc::ptr_eq(was, part))
+            {
+                self.same(at.saturating_add(n), 1);
+            } else {
+                self.runs.push(PartRun::Part(std::sync::Arc::clone(part)));
+            }
+        }
+        self.gone.extend(
+            before
+                .iter()
+                .filter(|was| !after.iter().any(|part| std::sync::Arc::ptr_eq(was, part)))
+                .cloned(),
+        );
+    }
+}
+
+/// How many parts `parts` holds, its sealed history's with them.
+fn part_count(parts: &DocumentParts) -> (usize, usize) {
+    (
+        parts.document.len(),
+        parts.sealed.as_ref().map_or(0, |sealed| sealed.len()),
+    )
+}
+
+/// The parts of `parts`' sealed history, none for a document without one or none at all.
+fn sealed_parts(parts: Option<&DocumentParts>) -> &[std::sync::Arc<[u8]>] {
+    parts
+        .and_then(|parts| parts.sealed.as_deref())
+        .unwrap_or_default()
+}
+
+impl DurableLayout {
+    /// The parts, in the order of the bytes.
+    pub fn parts(&self) -> impl Iterator<Item = &std::sync::Arc<[u8]>> + '_ {
+        self.0.parts()
+    }
+
+    /// How many parts there are.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        let documents: usize = self
+            .0
+            .documents
+            .values()
+            .map(|parts| {
+                let (document, sealed) = part_count(parts);
+                document.saturating_add(sealed)
+            })
+            .sum();
+        self.0
+            .head
+            .len()
+            .saturating_add(self.0.tail.len())
+            .saturating_add(documents)
+    }
+
+    /// This layout's parts as runs of `before`'s and parts of their own. The documents neither
+    /// changed are skipped whole: what this costs is the documents that changed, and a count of
+    /// the parts of the others.
+    #[must_use]
+    pub fn since(&self, before: &Self) -> LayoutChange {
+        let (old, new) = (&before.0, &self.0);
+        let mut change = LayoutChange::default();
+        change.replaced(0, &old.head, &new.head);
+        let changed =
+            crate::ordered::Ordered::changes(&old.documents, &new.documents, DocumentParts::same);
+        // Where each changed document's parts lie in the earlier layout, or would: among its
+        // documents, and among their sealed histories.
+        let mut at = Vec::with_capacity(changed.len());
+        let (mut document_at, mut sealed_at) = (old.head.len(), 0usize);
+        let mut keys = changed.iter().map(|change| change.key).peekable();
+        for (key, parts) in old.documents.iter() {
+            while keys.next_if(|next| *next <= key).is_some() {
+                at.push((document_at, sealed_at));
+            }
+            let (document, sealed) = part_count(parts);
+            document_at = document_at.saturating_add(document);
+            sealed_at = sealed_at.saturating_add(sealed);
+        }
+        at.extend(keys.map(|_| (document_at, sealed_at)));
+        let (documents_end, sealed_count) = (document_at, sealed_at);
+        let none: &[std::sync::Arc<[u8]>] = &[];
+        let mut cursor = old.head.len();
+        for (moved, (document_at, _)) in changed.iter().zip(&at) {
+            change.same(cursor, document_at.saturating_sub(cursor));
+            let was = moved.before.map_or(none, |parts| &parts.document[..]);
+            let now = moved.after.map_or(none, |parts| &parts.document[..]);
+            change.replaced(*document_at, was, now);
+            cursor = document_at.saturating_add(was.len());
+        }
+        change.same(cursor, documents_end.saturating_sub(cursor));
+        change.replaced(documents_end, &old.tail, &new.tail);
+        let sealed_from = documents_end.saturating_add(old.tail.len());
+        let mut cursor = sealed_from;
+        for (moved, (_, sealed_at)) in changed.iter().zip(&at) {
+            let sealed_at = sealed_from.saturating_add(*sealed_at);
+            change.same(cursor, sealed_at.saturating_sub(cursor));
+            let was = sealed_parts(moved.before);
+            change.replaced(sealed_at, was, sealed_parts(moved.after));
+            cursor = sealed_at.saturating_add(was.len());
+        }
+        change.same(
+            cursor,
+            sealed_from
+                .saturating_add(sealed_count)
+                .saturating_sub(cursor),
+        );
+        change
     }
 }
 

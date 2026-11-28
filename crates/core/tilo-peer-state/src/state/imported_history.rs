@@ -111,34 +111,49 @@ fn signing_bytes(
     bytes
 }
 
+/// The import steps `doc`, the governance of `workspace`, keeps, each signed by its importing
+/// device. Whether that device is one of the person's is the caller's to ask: it depends on the
+/// certificates the workspace holds, not on this document alone.
+pub(crate) fn signed_steps(doc: &automerge::AutoCommit, workspace: &str) -> Vec<ImportedHistory> {
+    doc.keys(ROOT)
+        .filter(|key| key.starts_with(IMPORTED_HISTORY_PREFIX))
+        .filter_map(|key| {
+            let (automerge::Value::Scalar(value), _) = doc.get(ROOT, key.as_str()).ok()?? else {
+                return None;
+            };
+            let automerge::ScalarValue::Str(json) = value.as_ref() else {
+                return None;
+            };
+            tilo_failure::ignored!(
+                "a step that does not parse is none, as one whose signature fails",
+                serde_json::from_str::<ImportedHistory>(json).ok()
+            )
+        })
+        .filter(|step| step.signed_by_its_device(workspace))
+        .collect()
+}
+
 impl PeerGovernance<'_> {
     /// The import steps the workspace's governance keeps: each signed by its importing device,
     /// which is a device of the person it names. Any other is left out.
     #[must_use]
     pub fn imported_histories(self) -> Vec<ImportedHistory> {
-        let Some(doc) = self.peer.core.workspace_doc.as_deref() else {
-            return Vec::new();
-        };
-        doc.keys(ROOT)
-            .filter(|key| key.starts_with(IMPORTED_HISTORY_PREFIX))
-            .filter_map(|key| {
-                let (automerge::Value::Scalar(value), _) = doc.get(ROOT, key.as_str()).ok()??
-                else {
-                    return None;
-                };
-                let automerge::ScalarValue::Str(json) = value.as_ref() else {
-                    return None;
-                };
-                tilo_failure::ignored!(
-                    "a step that does not parse is none, as one whose signature fails",
-                    serde_json::from_str::<ImportedHistory>(json).ok()
-                )
-            })
-            .filter(|step| {
-                step.signed_by_its_device(&self.peer.core.workspace)
-                    && self.person_of(&step.by) == Some(step.person)
-            })
+        self.held_steps()
+            .iter()
+            .filter(|step| self.person_of(&step.by) == Some(step.person))
+            .cloned()
             .collect()
+    }
+
+    /// The import steps the governance keeps signed by their importing device, read once per
+    /// state of it whose import steps changed.
+    fn held_steps(self) -> std::sync::Arc<Vec<ImportedHistory>> {
+        self.peer
+            .core
+            .workspace_doc
+            .as_ref()
+            .map(|doc| doc.imported_histories(&self.peer.core.workspace))
+            .unwrap_or_default()
     }
 
     /// The person a write of `author`'s on `record` ([`neighbour_wire::app_document_group`]) at
@@ -147,8 +162,8 @@ impl PeerGovernance<'_> {
     #[must_use]
     pub fn imported_as(self, author: &[u8; 32], record: &[u8; 32], seq: u64) -> Option<[u8; 32]> {
         let person = self.person_of(author)?;
-        self.imported_histories()
-            .into_iter()
+        self.held_steps()
+            .iter()
             .filter(|step| step.person == person)
             .any(|step| {
                 step.through.iter().any(|imported| {

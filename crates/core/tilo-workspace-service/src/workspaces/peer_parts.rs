@@ -43,10 +43,6 @@ use tilo_peer_state::StatePeer;
 /// Parts at least this large get a file of their own.
 const STORED_PART: usize = 16 * 1024;
 
-/// How far ahead of the last part it found a change's diff looks for the next part nothing
-/// changed, before it indexes the whole list.
-const LOOKAHEAD: usize = 32;
-
 /// The fewest bytes of changes the log holds before the workspace file is written whole again:
 /// below this, a write of the file costs more than reading the changes back at a start.
 const LOGGED_BEFORE_WHOLE: u64 = 1024 * 1024;
@@ -80,9 +76,9 @@ pub(super) struct PeerParts {
     /// their addresses from being reused, and keeps every part the workspace
     /// file names at hand until it is written.
     staged: HashMap<usize, (Arc<[u8]>, [u8; 32])>,
-    /// Every part of the last state named or logged, in order: what the next change is told
-    /// apart from, by allocation.
-    last: Vec<Arc<[u8]>>,
+    /// The parts of the last state named or logged, as they lie: what the next change is told
+    /// apart from, by what the two no longer share.
+    last: tilo_peer_state::DurableLayout,
     /// Whether the record's list of parts names [`Self::last`], position for position: a
     /// change is logged against that list, and only then.
     based: bool,
@@ -407,7 +403,7 @@ impl PeerParts {
                 opened: None,
             },
             staged: HashMap::new(),
-            last: Vec::new(),
+            last: tilo_peer_state::DurableLayout::default(),
             based: false,
             ordered: 0,
         }
@@ -447,14 +443,14 @@ impl PeerParts {
     /// `peer`'s durable state as parts for the workspace file, in memory: what
     /// [`Self::stage`] writes, or a [`FileWrite`] made of them later.
     pub(super) fn name(&mut self, peer: &StatePeer) -> Result<Vec<PeerPart>, String> {
-        let parts = peer.durable_parts()?;
+        let layout = peer.durable_stretches()?;
         let mut staged = HashMap::new();
-        let mut named = Vec::with_capacity(parts.len());
-        for part in &parts {
+        let mut named = Vec::with_capacity(layout.count());
+        for part in layout.parts() {
             named.push(self.name_part(part, &mut staged));
         }
         self.staged = staged;
-        self.last = parts;
+        self.last = layout;
         self.based = false;
         Ok(named)
     }
@@ -482,10 +478,10 @@ impl PeerParts {
     /// Note whether `parts`, the list just written, names the state last named position for
     /// position: changes are logged against it from then on only if it does.
     pub(super) fn written(&mut self, parts: &[PeerPart]) {
-        self.based = parts.len() == self.last.len()
+        self.based = parts.len() == self.last.count()
             && parts
                 .iter()
-                .zip(&self.last)
+                .zip(self.last.parts())
                 .all(|(named, part)| match named {
                     PeerPart::Inline(bytes) => bytes.as_slice() == &part[..],
                     PeerPart::Stored { digest, len } => {
@@ -513,74 +509,35 @@ impl PeerParts {
         if !self.based {
             return Err("the workspace file does not name the state its changes follow".into());
         }
-        let parts = peer.durable_parts()?;
-        // The parts nothing changed come in the order they stood in, each the allocation it was:
-        // each is looked for a few places ahead of the last one found, and the whole list is
-        // indexed only once that missed many times running, as after a large record went.
-        let mut next = 0usize;
-        let mut misses = 0usize;
-        let mut index: Option<HashMap<usize, usize>> = None;
-        let mut staged = HashMap::new();
-        let mut change: Vec<Step> = Vec::new();
-        let mut added = Vec::new();
-        for part in &parts {
-            let ahead = self
-                .last
-                .get(next..)
-                .unwrap_or_default()
-                .iter()
-                .take(LOOKAHEAD)
-                .position(|last| Arc::ptr_eq(last, part))
-                .map(|skipped| next.saturating_add(skipped));
-            let held = ahead.or_else(|| {
-                if misses < LOOKAHEAD {
-                    return None;
-                }
-                let index = index.get_or_insert_with(|| {
-                    self.last
-                        .iter()
-                        .enumerate()
-                        .map(|(at, part)| (address(part), at))
-                        .collect()
-                });
-                index.get(&address(part)).copied().filter(|&at| {
-                    at >= next
-                        && self
-                            .last
-                            .get(at)
-                            .is_some_and(|last| Arc::ptr_eq(last, part))
-                })
-            });
-            if let Some(at) = held {
-                misses = 0;
-                next = at.saturating_add(1);
-                if part.len() >= STORED_PART
-                    && let Some(known) = self.staged.get(&address(part))
-                {
-                    staged.insert(address(part), known.clone());
-                }
-                match change.last_mut() {
-                    Some(Step::Same { from, len }) if from.saturating_add(*len) == at as u64 => {
-                        *len = len.saturating_add(1);
-                    }
-                    _ => change.push(Step::Same {
-                        from: at as u64,
-                        len: 1,
-                    }),
-                }
-            } else {
-                misses = misses.saturating_add(1);
-                let named = self.name_part(part, &mut staged);
-                if let PeerPart::Stored { digest, .. } = &named {
-                    added.push((*digest, Some(Arc::clone(part))));
-                }
-                change.push(Step::Part(named));
-            }
-        }
-        let unchanged = parts.len() == self.last.len()
-            && matches!(change.as_slice(), [Step::Same { from: 0, .. }] | []);
+        let layout = peer.durable_stretches()?;
+        // What changed is told by what the two states no longer share: the documents neither
+        // changed are skipped whole, so a change costs the documents it wrote.
+        let tilo_peer_state::LayoutChange { runs, gone } = layout.since(&self.last);
+        let unchanged = layout.count() == self.last.count()
+            && matches!(
+                runs.as_slice(),
+                [tilo_peer_state::PartRun::Same { from: 0, .. }] | []
+            );
         if unchanged {
             return Ok(None);
+        }
+        let mut staged = HashMap::new();
+        let mut change: Vec<Step> = Vec::with_capacity(runs.len());
+        let mut added = Vec::new();
+        for run in runs {
+            match run {
+                tilo_peer_state::PartRun::Same { from, len } => change.push(Step::Same {
+                    from: from as u64,
+                    len: len as u64,
+                }),
+                tilo_peer_state::PartRun::Part(part) => {
+                    let named = self.name_part(&part, &mut staged);
+                    if let PeerPart::Stored { digest, .. } = &named {
+                        added.push((*digest, Some(Arc::clone(&part))));
+                    }
+                    change.push(Step::Part(named));
+                }
+            }
         }
         self.based = false;
         let framed = frame(&change)?;
@@ -592,8 +549,18 @@ impl PeerParts {
             self.files.append(&framed)?
         };
         *list = apply(std::mem::take(list), change)?;
-        self.staged = staged;
-        self.last = parts;
+        // The large parts the state holds: those it held but the ones it let go, and its own.
+        for part in &gone {
+            if self
+                .staged
+                .get(&address(part))
+                .is_some_and(|(held, _)| Arc::ptr_eq(held, part))
+            {
+                self.staged.remove(&address(part));
+            }
+        }
+        self.staged.extend(staged);
+        self.last = layout;
         self.based = true;
         Ok(Some(appended))
     }

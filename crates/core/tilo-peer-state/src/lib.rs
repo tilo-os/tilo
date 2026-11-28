@@ -87,8 +87,6 @@ pub mod workspace;
 pub use device_answers::{AnswersRecord, DeviceAnswer, DeviceGrants, Kept, Refusal};
 pub use state::CallGate;
 pub use state::ChangeRefused;
-/// The durable layout a replica's state is written in ([`StatePeer::durable`]).
-pub use state::DURABLE_VERSION;
 pub use state::DocumentKeysBasis;
 /// A state of a workspace's governance, kept to ask which heads it holds.
 pub use state::GovernanceHeads;
@@ -114,6 +112,8 @@ pub use state::{
 pub use state::{CHANNELS as REGISTRY_CHANNELS, PackageRegistry, RevokedPublisher, TrustAttestor};
 pub use state::{CHECKPOINT_CHECKS_KEY, CheckpointCheck};
 pub use state::{Captured, changes_since, saved_whole};
+/// The durable layout a replica's state is written in ([`StatePeer::durable`]).
+pub use state::{DURABLE_VERSION, DurableLayout, LayoutChange, PartRun};
 pub use state::{IMPORTED_HISTORY_PREFIX, Imported, ImportedHistory};
 pub use state::{vm_lease, vm_rank};
 pub mod coverage;

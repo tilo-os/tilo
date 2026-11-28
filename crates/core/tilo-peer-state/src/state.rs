@@ -98,7 +98,7 @@ mod joined;
 mod publication;
 pub(crate) mod workspace_grants;
 pub use workspace_grants::workspace_grants_of;
-mod imported_history;
+pub(crate) mod imported_history;
 pub use imported_history::{IMPORTED_HISTORY_PREFIX, Imported, ImportedHistory};
 mod keeping_devices;
 pub use keeping_devices::{WORKSPACE_KEEPING_DEVICES_KEY, holder_role, keeping_devices_of};
@@ -138,11 +138,11 @@ pub(crate) use durable_before_call::frame_before_call;
 mod durable_before_own_removal;
 pub(crate) use durable_before_own_removal::frame_before_own_removal;
 mod written_under;
-pub use durable::DURABLE_VERSION;
 #[cfg(test)]
 pub(crate) use durable::Durable;
 #[cfg(test)]
 use durable::brought_up;
+pub use durable::{DURABLE_VERSION, DurableLayout, LayoutChange, PartRun};
 pub(crate) use durable::{DocumentParts, DurableParts};
 mod copied;
 mod receiving;

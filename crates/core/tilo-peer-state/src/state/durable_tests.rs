@@ -991,3 +991,71 @@ tilo_test_env::scenario! {
         assert_eq!(restored.workspace_heads(), peer.workspace_heads());
     }
 }
+
+/// The bytes `change`'s runs make of `before`'s parts.
+fn rebuilt(before: &DurableLayout, change: &LayoutChange) -> Vec<u8> {
+    let parts: Vec<&std::sync::Arc<[u8]>> = before.parts().collect();
+    let mut bytes = Vec::new();
+    for run in &change.runs {
+        match run {
+            PartRun::Same { from, len } => {
+                for part in parts.iter().skip(*from).take(*len) {
+                    bytes.extend_from_slice(part);
+                }
+            }
+            PartRun::Part(part) => bytes.extend_from_slice(part),
+        }
+    }
+    bytes
+}
+
+/// What a store keeping the parts apart reads of a write is the documents it changed: the runs
+/// of the earlier parts and the parts of its own make the later state's bytes, and documents
+/// added among many, or let go, name their own parts alone.
+#[test]
+fn a_layouts_change_is_the_documents_a_write_changed() {
+    let (mut peer, key, _, _, now) = crate::admission_tests::seeded();
+    let publish = |peer: &mut StatePeer, record: &str| {
+        let mut doc = automerge::AutoCommit::new();
+        doc.put(automerge::ROOT, "value", record).unwrap();
+        peer.publication_mut()
+            .publish_document("test.app", record, doc.save(), &key, now)
+            .unwrap();
+    };
+    for n in 0..40 {
+        publish(&mut peer, &format!("r{n:02}"));
+    }
+    let before = peer.durable_stretches().unwrap();
+    // Two documents, one between those held and one after them all.
+    publish(&mut peer, "r07a");
+    publish(&mut peer, "r99");
+    let after = peer.durable_stretches().unwrap();
+    let whole = |layout: &DurableLayout| -> Vec<u8> {
+        layout
+            .parts()
+            .flat_map(|part| part.iter().copied())
+            .collect()
+    };
+    for (from, to) in [(&before, &after), (&after, &before)] {
+        let change = to.since(from);
+        assert_eq!(
+            rebuilt(from, &change),
+            whole(to),
+            "the runs make the later bytes"
+        );
+        let own = change
+            .runs
+            .iter()
+            .filter(|run| matches!(run, PartRun::Part(_)))
+            .count();
+        // The head, the tail, and the document and sealed parts of the two documents.
+        assert!(
+            own <= 12 && own * 4 < from.count(),
+            "a change names the parts of what it changed, not of the 40 documents it kept: {own}"
+        );
+    }
+    assert!(
+        after.since(&after).runs.len() <= 1,
+        "a state against itself is one run of its parts"
+    );
+}

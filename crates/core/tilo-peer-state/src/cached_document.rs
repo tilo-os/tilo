@@ -47,6 +47,9 @@ pub(crate) struct CachedDocument {
     /// ([`crate::state::workspace_grants::key_grants_of`]), once read.
     grants:
         Carried<std::collections::BTreeMap<String, collab_types::workspace_grant::WorkspaceGrant>>,
+    /// The import steps the document keeps, each signed by its importing device
+    /// ([`crate::state::imported_history::signed_steps`]), once read.
+    imported: Carried<Vec<crate::state::ImportedHistory>>,
     /// The views of the state this one was changed from, when they were
     /// read: a change to a workspace of hundreds touches a row or two, so the
     /// rows whose bytes are as they were keep what reading them took
@@ -95,20 +98,30 @@ impl<T> Carried<T> {
     /// What `doc` holds under `key`: what an earlier state read when no change since wrote
     /// under it, else `read` of it.
     fn read(&self, doc: &AutoCommit, key: &str, read: impl FnOnce() -> T) -> Arc<T> {
-        Arc::clone(
-            self.held
-                .get_or_init(|| self.unchanged(doc, key).unwrap_or_else(|| Arc::new(read()))),
-        )
+        self.read_where(doc, |written| written == key, read)
     }
-    /// What an earlier state read, when nothing `doc` holds since wrote under `key`: read back
-    /// along the few changes since ([`crate::workspace::rows::written_since`]).
-    fn unchanged(&self, doc: &AutoCommit, key: &str) -> Option<Arc<T>> {
+    /// What `doc` holds under the keys `reads` names: what an earlier state read when no change
+    /// since wrote under any of them, else `read` of it.
+    fn read_where(
+        &self,
+        doc: &AutoCommit,
+        reads: impl Fn(&str) -> bool,
+        read: impl FnOnce() -> T,
+    ) -> Arc<T> {
+        Arc::clone(self.held.get_or_init(|| {
+            self.unchanged(doc, &reads)
+                .unwrap_or_else(|| Arc::new(read()))
+        }))
+    }
+    /// What an earlier state read, when nothing `doc` holds since wrote under a key `reads`
+    /// names: read back along the few changes since ([`crate::workspace::rows::written_since`]).
+    fn unchanged(&self, doc: &AutoCommit, reads: &impl Fn(&str) -> bool) -> Option<Arc<T>> {
         let (heads, read) = self.before.as_ref()?;
         if automerge::transaction::Transactable::pending_ops(doc) > 0 {
             return None;
         }
         let touched = crate::workspace::rows::written_since(doc, heads)?;
-        (!touched.contains_key(key)).then(|| Arc::clone(read))
+        (!touched.keys().any(|key| reads(key))).then(|| Arc::clone(read))
     }
     /// This, for a state changed from `doc`, the state it was read of: what was read goes with
     /// the heads it was read at, or what an earlier state read when this one read nothing.
@@ -271,6 +284,7 @@ impl From<AutoCommit> for CachedDocument {
             map_apps: Carried::default(),
             keeping: Carried::default(),
             grants: Carried::default(),
+            imported: Carried::default(),
             redemptions: Arc::default(),
             earlier: None,
             stored: Arc::default(),
@@ -311,6 +325,7 @@ impl DerefMut for CachedDocument {
         self.map_apps = self.map_apps.passed_on(&self.doc);
         self.keeping = self.keeping.passed_on(&self.doc);
         self.grants = self.grants.passed_on(&self.doc);
+        self.imported = self.imported.passed_on(&self.doc);
         self.redemptions = Arc::default();
         self.security_basis = Arc::default();
         self.named = Arc::default();
@@ -406,6 +421,17 @@ impl CachedDocument {
             &self.doc,
             collab_types::workspace_grant::WORKSPACE_GRANTS_KEY,
             || crate::state::workspace_grants::key_grants_of(&self.doc),
+        )
+    }
+    /// The import steps this state keeps for `workspace`, each signed by its importing device.
+    pub(crate) fn imported_histories(
+        &self,
+        workspace: &str,
+    ) -> Arc<Vec<crate::state::ImportedHistory>> {
+        self.imported.read_where(
+            &self.doc,
+            |key| key.starts_with(crate::state::IMPORTED_HISTORY_PREFIX),
+            || crate::state::imported_history::signed_steps(&self.doc, workspace),
         )
     }
     /// The apps the copy holding this state read, if it read any.
@@ -535,6 +561,7 @@ impl CachedDocument {
             map_apps: self.map_apps.passed_on(&self.doc),
             keeping: self.keeping.passed_on(&self.doc),
             grants: self.grants.passed_on(&self.doc),
+            imported: self.imported.passed_on(&self.doc),
             ..Self::from(doc)
         }
     }
