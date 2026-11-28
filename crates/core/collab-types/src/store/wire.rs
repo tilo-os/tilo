@@ -225,6 +225,17 @@ pub enum Command {
     /// what a reader holding an id alone (a published address, a reference in a text) reads it
     /// by, in one read however many kinds it knows. Answered as [`Reply::Kind`].
     KindOf { id: String },
+    /// Drop the fields `retired` names from every record still holding them, once the workspace
+    /// runs the build whose surface is `surface`. Answered as [`Reply::Retire`].
+    Retire {
+        app: String,
+        active_ids: Vec<String>,
+        active_names: Vec<String>,
+        retired: Vec<(String, String)>,
+        surface: Option<[u8; 32]>,
+        /// The invoker the drop is stamped with, as a stamp names one.
+        invoker: String,
+    },
 }
 
 /// One edit of a resource's content.
@@ -325,6 +336,12 @@ pub enum Reply {
     /// The kind of a resource ([`Command::KindOf`]), `None` where the store holds none the
     /// person may read, now or in its history.
     Kind(Option<String>),
+    /// How many records a [`Command::Retire`] dropped fields or items of, and whether a version
+    /// gate holds it: the workspace runs a version whose surface is not the build's.
+    Retire {
+        dropped: usize,
+        waiting: bool,
+    },
 }
 
 impl Reply {
@@ -500,6 +517,7 @@ impl Command {
                 | Self::Checkpoint { .. }
                 | Self::Restore { .. }
                 | Self::UndoMany { .. }
+                | Self::Retire { .. }
         )
     }
 

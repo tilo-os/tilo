@@ -74,8 +74,13 @@ Approving runs it once, as the call it was; declining changes nothing.
 - A workspace pins its apps' versions; updating is the workspace's decision.
 - On update, the compiler re-checks everything that depends on what changed (views, calls
   between actions, kept answers, other apps) and lists what broke.
-- Schema changes migrate. A migration never deletes data or changes an id; what can't be read
-  is set aside, never dropped.
+- Schema changes migrate. A migration never deletes data or changes an id: what it can't read it
+  leaves where it stands. A field the type no longer declares is no migration's: the platform
+  retires it and drops what it held, as below.
+- A field a package no longer declares is dropped once the workspace runs the version that
+  retired it. The store deletes what earlier versions wrote under it, and a collection field's
+  items, one marked change per record, waiting for the workspace's version; an older step's
+  undo leaves the field out. A field the lock still declares was renamed.
 - A package migrates its own documents with a `migration action` on the type whose resources
   change. A field the type no longer uses stays declared as an ordinary field: its values stay
   in the resources, and migrations read them. The platform runs the migration once on each

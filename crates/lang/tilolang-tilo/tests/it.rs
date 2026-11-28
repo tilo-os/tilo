@@ -117,6 +117,7 @@ mod reflection;
 mod relatives;
 mod removed;
 mod resource_store;
+mod retired_fields;
 mod rich_text;
 mod save_status;
 mod scenarios;

@@ -256,6 +256,12 @@ impl Workspace {
         changed
     }
 
+    /// Say which surface this workspace's store holds it running `app` with, or that it runs no
+    /// version of it: what an app's host reads to decide whether to drop a retired field yet.
+    pub fn set_running_surface(&self, app: &str, surface: Option<[u8; 32]>) {
+        self.0.set_running_surface(app, surface);
+    }
+
     /// The store answering `command` as this device's person reads it.
     pub fn command(
         &self,

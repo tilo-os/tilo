@@ -54,6 +54,9 @@ pub struct LocalPort {
     documents: RefCell<BTreeMap<(String, String), automerge::Automerge>>,
     /// The runs of each record's write still to come.
     runs: RefCell<BTreeMap<String, Vec<u8>>>,
+    /// The surface this store holds the workspace running each app with, as a workspace's
+    /// service says: what an app's host reads to know whether the workspace runs its version.
+    running: RefCell<BTreeMap<String, [u8; 32]>>,
     dir: Option<PathBuf>,
 }
 
@@ -93,6 +96,7 @@ impl LocalPort {
             store: RefCell::new(Store::new(Self::WORKSPACE)),
             documents: RefCell::default(),
             runs: RefCell::default(),
+            running: RefCell::default(),
             dir: None,
         }
     }
@@ -144,8 +148,21 @@ impl LocalPort {
             store: RefCell::new(store),
             documents: RefCell::new(documents),
             runs: RefCell::default(),
+            running: RefCell::default(),
             dir: Some(dir),
         })
+    }
+
+    /// Say which surface this store holds the workspace running `app` with.
+    pub fn set_running_surface(&self, app: &str, surface: Option<[u8; 32]>) {
+        match surface {
+            Some(surface) => {
+                self.running.borrow_mut().insert(app.to_owned(), surface);
+            }
+            None => {
+                self.running.borrow_mut().remove(app);
+            }
+        }
     }
 
     /// The documents the store holds.
@@ -420,6 +437,34 @@ impl Port for LocalPort {
         match command {
             // A workspace on this device alone: every turn is this device's.
             Command::Turn { answer, .. } => Ok(Reply::Turn(answer.map_or(Turn::Take, Turn::Done))),
+            Command::Retire {
+                app,
+                active_ids,
+                active_names,
+                retired,
+                surface,
+                invoker,
+            } => {
+                let running = self.running.borrow().get(&app).copied();
+                let (writes, dropped, waiting) = crate::wire::retire(
+                    &mut self.store.borrow_mut(),
+                    &app,
+                    (
+                        active_ids.as_slice(),
+                        active_names.as_slice(),
+                        retired.as_slice(),
+                    ),
+                    running,
+                    surface,
+                    &invoker,
+                )?;
+                self.store
+                    .borrow_mut()
+                    .apply_writes(&writes)
+                    .map_err(|error| error.to_string())?;
+                self.keep(&writes)?;
+                Ok(Reply::Retire { dropped, waiting })
+            }
             Command::RecordChanges {
                 record: Some(id),
                 after,

@@ -48,7 +48,7 @@ pub use kinds::{Kinds, TypeEntry, kind_of};
 pub use tilo_resource_store::{LocalPort, Port};
 
 /// The content field holding the migrations that ran on a resource, by action id.
-const MIGRATED: &str = "$migrated";
+const MIGRATED: &str = collab_types::touch::MIGRATED;
 
 /// The content field holding what each trigger last ran for a resource, by trigger id: the
 /// period it ran in, or the instant it fired at.
@@ -67,7 +67,7 @@ const PLATFORM_WRITES: &[&str] = &[
 /// The collection an item stands in, by its field's id, where its holder has another
 /// collection that could hold it too (a notebook's notes and the notes it set aside): the
 /// parent alone does not say which.
-const STANDS_IN: &str = "$in";
+const STANDS_IN: &str = collab_types::touch::STANDS_IN;
 
 /// The kind an outside effect waiting in the workspace is kept as: one resource per entry,
 /// nested in the resource whose action queued it so it leaves with that resource, and read by
@@ -3893,6 +3893,33 @@ impl ResourceStore {
                 Ok(Some(Applied::Done))
             }
             _ => Ok(None),
+        }
+    }
+
+    /// Drop the fields this build's ids lock `ids` retires from the workspace's records, once
+    /// the workspace runs the build whose surface is `surface` (or runs no version of the app):
+    /// what an earlier version wrote, and the items a collection field held. Answers how many
+    /// records it dropped from, and whether a version gate waits.
+    ///
+    /// # Errors
+    /// When the store refused the drop.
+    pub fn retire(
+        &self,
+        app: &str,
+        (active_ids, active_names, retired): (&[String], &[String], &[(String, String)]),
+        surface: Option<[u8; 32]>,
+        invoker: &str,
+    ) -> Result<(usize, bool), StoreError> {
+        match self.command(Command::Retire {
+            app: app.to_owned(),
+            active_ids: active_ids.to_vec(),
+            active_names: active_names.to_vec(),
+            retired: retired.to_vec(),
+            surface,
+            invoker: invoker.to_owned(),
+        })? {
+            Reply::Retire { dropped, waiting } => Ok((dropped, waiting)),
+            other => Err(backend(format!("a retire answered {other:?}"))),
         }
     }
 

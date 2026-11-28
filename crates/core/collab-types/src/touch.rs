@@ -13,6 +13,15 @@ use automerge::{Automerge, Change as AmChange, ObjId as ExId, Prop, ReadDoc, Sca
 /// The key at a document's root that names who reads it: fixed when the document is placed.
 pub const READERS: &str = "w";
 
+/// The key naming the fields a document held and its type retired, whose values were dropped.
+pub const RETIRED: &str = "$retired";
+
+/// The content key naming the migrations that ran on a resource, by migration id.
+pub const MIGRATED: &str = "$migrated";
+
+/// The field naming the collection an item stands in.
+pub const STANDS_IN: &str = "$in";
+
 /// What one change does to one resource.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[expect(

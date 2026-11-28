@@ -742,25 +742,27 @@ pub fn revert_changes(
     changes: &[(ChangeHash, String)],
     authors: &dyn ResolveAuthor,
 ) -> Result<Vec<RevertOutcome>, RevertError> {
-    revert_changes_keeping(doc, changes, authors, &[])
+    revert_changes_keeping(doc, changes, authors, &|_| true)
 }
 
-/// [`revert_changes`], leaving the keys `kept` of the document's root as they are.
+/// Whether `patch` writes the readers of a document, which a revert leaves as it finds them.
+fn writes_readers(patch: &Patch) -> bool {
+    patch.obj == automerge::ROOT
+        && match &patch.action {
+            PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } => {
+                key == crate::touch::READERS
+            }
+            _ => false,
+        }
+}
+
+/// [`revert_changes`], keeping every patch `keep` admits.
 fn revert_changes_keeping(
     doc: &mut AutoCommit,
     changes: &[(ChangeHash, String)],
     authors: &dyn ResolveAuthor,
-    kept: &[&str],
+    keep: &dyn Fn(&Patch) -> bool,
 ) -> Result<Vec<RevertOutcome>, RevertError> {
-    let at_kept_root_key = |patch: &Patch| {
-        patch.obj == automerge::ROOT
-            && match &patch.action {
-                PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } => {
-                    kept.contains(&key.as_str())
-                }
-                _ => false,
-            }
-    };
     let mut plans = Vec::with_capacity(changes.len());
     for (hash, actor) in changes {
         let run = ChangeRange::single(entry_id_from_hash(&hash.to_string()));
@@ -774,7 +776,7 @@ fn revert_changes_keeping(
             (Some(actor), invoker.as_ref()),
             authors,
         );
-        patches.retain(|(patch, _)| !at_kept_root_key(patch));
+        patches.retain(|(patch, _)| keep(patch));
         plans.push((outcome, patches, before, after));
     }
     Ok(plans
@@ -795,12 +797,17 @@ fn revert_changes_keeping(
 /// verb it takes back and the invocation in `undoes`. The change, written and not yet applied to `doc`; `None` where the invocation changed nothing of
 /// it, or what it changed is taken back already.
 ///
+/// Every patch `keep` refuses is left as it stands: a step that touched a field the document's
+/// type no longer declares is taken back for everything else, and that field is no-op, so an
+/// undo never fails over a value nothing can read.
+///
 /// # Errors
 /// When the document cannot be written.
-pub fn revert_stamped(
+pub fn revert_changes_stamped(
     doc: &automerge::Automerge,
     invocation: &str,
     stamp: &tilo_actions::stamp::Stamp,
+    keep: &dyn Fn(&Patch) -> bool,
 ) -> Result<Option<automerge::Change>, automerge::AutomergeError> {
     // The verb the invocation was made as, which the undo names: a holder admits the undo as
     // that verb, since what it writes is what that verb wrote, taken back.
@@ -829,13 +836,11 @@ pub fn revert_stamped(
     let mut working = AutoCommit::from(doc.clone());
     // Who reads a document is fixed when it is placed: taking back the change that placed it
     // takes back what it wrote there, never its readers.
-    let outcomes = revert_changes_keeping(
-        &mut working,
-        &changes,
-        &super::authors::Unnamed,
-        &[crate::touch::READERS],
-    )
-    .map_err(|_| automerge::AutomergeError::Fail)?;
+    let outcomes =
+        revert_changes_keeping(&mut working, &changes, &super::authors::Unnamed, &|patch| {
+            !writes_readers(patch) && keep(patch)
+        })
+        .map_err(|_| automerge::AutomergeError::Fail)?;
     if !outcomes.iter().any(|outcome| outcome.wrote) {
         return Ok(None);
     }

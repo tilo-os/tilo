@@ -112,6 +112,7 @@ pub(crate) fn declared(
     writes: &[(String, String, Option<ScalarValue>)],
     kind_of: &dyn Fn(&str) -> Option<String>,
     ruled: &dyn Fn(&str, &str) -> bool,
+    stamp: Option<&Stamp>,
 ) -> Result<(), String> {
     if schema.types.is_empty() {
         return Ok(());
@@ -154,10 +155,18 @@ pub(crate) fn declared(
             return Err(format!("no type `{missing}` is declared"));
         }
     }
+    // The platform's own verbs write any field of a declared kind, including a field the surface
+    // no longer declares: dropping what a retired field held is one such write.
+    let names = stamp.map(named_verbs).unwrap_or_default();
+    // The platform's own verbs write any field of a declared kind, including a field the surface
+    // no longer declares: dropping what a retired field held is one such write.
+    let platform = names
+        .iter()
+        .any(|name| crate::schema::PLATFORM_VERBS.contains(name));
     for (id, field, value) in writes {
         // The platform's own fields, which no declared type has: what a resource stands in, and
         // the times and fields a version reflects (`$created`, `$updated`, `$changed.<field>`).
-        if field.starts_with('$') {
+        if field.starts_with('$') || platform {
             continue;
         }
         let Some(kind) = touched

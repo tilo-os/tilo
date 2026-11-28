@@ -2848,6 +2848,43 @@ impl Workspaces {
         if app_records::names_no_one(&command) {
             return Err(app_records::nameless(app).into());
         }
+        if let collab_types::store::wire::Command::Retire {
+            app: retiring,
+            active_ids,
+            active_names,
+            retired,
+            surface,
+            invoker,
+        } = &command
+        {
+            let running = hosted.peer().running_surface(retiring);
+            let (writes, dropped, waiting) = {
+                let mut store = self.store_of(&mut hosted);
+                tilo_resource_store::wire::retire(
+                    &mut store,
+                    retiring,
+                    (
+                        active_ids.as_slice(),
+                        active_names.as_slice(),
+                        retired.as_slice(),
+                    ),
+                    running,
+                    *surface,
+                    invoker,
+                )?
+            };
+            if waiting {
+                return Ok(collab_types::store::wire::Reply::Retire {
+                    dropped: 0,
+                    waiting: true,
+                });
+            }
+            self.keep_writes(hosted, device, app, writes, None).await?;
+            return Ok(collab_types::store::wire::Reply::Retire {
+                dropped,
+                waiting: false,
+            });
+        }
         // The store's types and verbs are declared before the first write, not by a read that
         // came before it: a store nobody read yet places a write by what its surfaces name.
         drop(self.store_of(&mut hosted));

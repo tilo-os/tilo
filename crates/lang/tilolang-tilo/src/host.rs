@@ -11,7 +11,7 @@
 //! that built it. A call from another thread is refused with a message.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1897,17 +1897,25 @@ impl Host {
     pub fn load_module(&self, wasm: &[u8], meta: Meta, ids: String) -> Result<Package, HostError> {
         let id = self.inner.runtime.reload_package(wasm, meta.clone())?;
         meta.register_schemas();
-        // The ids the package's lock retired are declarations this build carries the same id as
-        // under another name: what an earlier version wrote under them is read as this one.
-        let former: Vec<(String, String)> = tilo_failure::ignored!(
+        let lock = tilo_failure::ignored!(
             "a package with no readable ids lock retired no ids",
-            IdsLock::parse(&ids).map(|lock| {
+            IdsLock::parse(&ids).ok()
+        );
+        let active: BTreeSet<&str> = lock
+            .as_ref()
+            .map(|lock| lock.entries().map(|(_, id)| id).collect())
+            .unwrap_or_default();
+        // The retired names a live declaration still holds are renames: what an earlier version
+        // wrote under them is read as this one. A removed field's names are not carried.
+        let former: Vec<(String, String)> = lock
+            .as_ref()
+            .map(|lock| {
                 lock.retired()
+                    .filter(|(_, id)| active.contains(*id))
                     .map(|(name, id)| (name.to_owned(), id.to_owned()))
                     .collect()
             })
-        )
-        .unwrap_or_default();
+            .unwrap_or_default();
         self.inner.store.declare_with(&meta, &former);
         // The package's own table too: an action applied or described outside this store (a
         // receiver replaying it, a task's api) resolves its record's type by this version.
@@ -2130,6 +2138,9 @@ impl Host {
     /// may run yet, waits ([`Self::migrations_wait`]). Returns how many migrations ran here. A
     /// migration that is refused or fails leaves its resource as it was, to be tried again the
     /// next time.
+    ///
+    /// Also drops the fields each build's ids lock retired ([`Self::retire_dropped_fields`]),
+    /// once the workspace runs the build that retired them.
     pub fn migrate(&self) -> usize {
         self.inner.migrations_wait.set(false);
         let mut ran: usize = 0;
@@ -2146,8 +2157,51 @@ impl Host {
                     ran = ran.saturating_add(self.migrate_doc(&package, &ty.id, &doc));
                 }
             }
+            ran = ran.saturating_add(self.retire_fields(&package));
         }
         ran
+    }
+
+    /// Drop the fields this build's ids lock retired, once the workspace runs this build.
+    fn retire_fields(&self, package: &Package) -> usize {
+        let app = package.meta.app.as_str();
+        let Some(lock) = tilo_failure::ignored!(
+            "a package with no readable ids lock retired no ids",
+            IdsLock::parse(&package.ids).ok()
+        ) else {
+            return 0;
+        };
+        let active_ids: Vec<String> = lock.entries().map(|(_, id)| id.to_owned()).collect();
+        let active_names: Vec<String> = lock.entries().map(|(name, _)| name.to_owned()).collect();
+        let retired: Vec<(String, String)> = lock
+            .retired()
+            .map(|(name, id)| (name.to_owned(), id.to_owned()))
+            .collect();
+        if retired.is_empty() {
+            return 0;
+        }
+        let invoker = tilo_actions::stamp::Stamp::by(&self.inner.viewer);
+        match self.inner.store.retire(
+            app,
+            (
+                active_ids.as_slice(),
+                active_names.as_slice(),
+                retired.as_slice(),
+            ),
+            collab_types::app_surface::hash_of(app),
+            &invoker,
+        ) {
+            Ok((dropped, waiting)) => {
+                if waiting {
+                    self.inner.migrations_wait.set(true);
+                }
+                dropped
+            }
+            Err(error) => {
+                tracing::warn!(app, %error, "retired fields were not dropped");
+                0
+            }
+        }
     }
 
     /// Do each of `package`'s migrations of the type `ty` (a type id) that has not happened on

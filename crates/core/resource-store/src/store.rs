@@ -42,8 +42,8 @@ use std::sync::Arc;
 
 use automerge::transaction::{CommitOptions, Transactable as _};
 use automerge::{
-    Automerge, Change as AmChange, ChangeHash, ObjId, ObjType, PatchLog, Prop, ROOT, ReadDoc,
-    ScalarValue, Value as AmValue,
+    Automerge, Change as AmChange, ChangeHash, ObjId, ObjType, Patch, PatchAction, PatchLog, Prop,
+    ROOT, ReadDoc, ScalarValue, Value as AmValue,
 };
 
 use collab_types::store::{Cell, Filter, Indexed, Page, Query, Resource, Value};
@@ -1413,12 +1413,277 @@ impl Store {
         })
     }
 
+    /// Drop the fields `ids` retires from every record that holds them: one marked change each.
+    pub(crate) fn retire_writes(
+        &mut self,
+        app: &str,
+        active_ids: &[String],
+        active_names: &[String],
+        retired: &[(String, String)],
+        invoker: &str,
+    ) -> Result<(Vec<Written>, usize), String> {
+        let mut writes = Vec::new();
+        let mut dropped: usize = 0;
+        let active_ids: BTreeSet<&str> = active_ids.iter().map(String::as_str).collect();
+        let active_names: BTreeSet<&str> = active_names.iter().map(String::as_str).collect();
+        let kinds: BTreeMap<&str, &str> = self
+            .schema
+            .owners
+            .iter()
+            .filter(|(_, apps)| apps.iter().any(|owner| owner == app))
+            .filter_map(|(kind, _)| Some((kind.rsplit('.').next()?, kind.as_str())))
+            .collect();
+        let mut by_kind: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
+        for (name, id) in retired {
+            if active_ids.contains(id.as_str()) || active_names.contains(name.as_str()) {
+                continue;
+            }
+            let Some((ty, field)) = name.split_once('.') else {
+                continue;
+            };
+            if field.is_empty() || field.contains('.') {
+                continue;
+            }
+            let Some(kind) = kinds.get(ty) else {
+                continue;
+            };
+            let entry = by_kind.entry((*kind).to_owned()).or_default();
+            entry.0.push(id.to_owned());
+            entry.1.push(field.to_owned());
+        }
+        for (kind, (retired_ids, names)) in by_kind {
+            let mark = format!("retire:{}", retired_ids.join("+"));
+            let stamp = Stamp {
+                verb: tilo_actions::stamp::Stamp::PLATFORM_VERBS[0].to_owned(),
+                invoker: invoker.to_owned(),
+                invocation: format!("{app}:{kind}:{mark}"),
+                ..Stamp::default()
+            };
+            let live: BTreeSet<String> = self
+                .schema
+                .get(kind.rsplit('.').next().unwrap_or(kind.as_str()))
+                .map(|ty| ty.nested.iter().map(|(_, nested)| nested.clone()).collect())
+                .unwrap_or_default();
+            let records: Vec<String> = self.index.ids(&kind);
+            for id in records {
+                let (record, hit) = self.retire_record(&kind, &id, &names, &mark, &live, &stamp)?;
+                if hit {
+                    dropped = dropped.saturating_add(1);
+                }
+                writes.extend(record);
+            }
+        }
+        Ok((writes, dropped))
+    }
+
+    fn retire_record(
+        &mut self,
+        kind: &str,
+        id: &str,
+        names: &[String],
+        mark: &str,
+        live: &BTreeSet<String>,
+        stamp: &Stamp,
+    ) -> Result<(Vec<Written>, bool), String> {
+        let Some(indexed) = self.index.get(kind, id).cloned() else {
+            return Ok((Vec::new(), false));
+        };
+        let (items, present) = self.retired_values(kind, &indexed, id, names, live, mark);
+        if !present {
+            return Ok((Vec::new(), false));
+        }
+        let mut writes = Vec::new();
+        let mut fields = indexed.fields.clone();
+        let mut lost = false;
+        for name in names {
+            lost |= fields.remove(name).is_some();
+        }
+        if lost {
+            let readers = self
+                .index
+                .filed(kind, id)
+                .unwrap_or(collab_types::EVERY_MEMBER)
+                .to_owned();
+            let resource = Resource {
+                readers,
+                parent: indexed.parent,
+                order: indexed.order,
+                fields,
+            };
+            writes.extend(
+                self.put(kind, id, resource, stamp)
+                    .map_err(|e| e.to_string())?,
+            );
+        }
+        let ((), change) = self
+            .edit_content(kind, id, stamp, |tx, root| {
+                for name in names {
+                    if tx.get(root, name.as_str())?.is_some() {
+                        tx.delete(root, name.as_str())?;
+                    }
+                }
+                let retired = tx.put_object(root, collab_types::touch::RETIRED, ObjType::Map)?;
+                for name in names {
+                    tx.put(&retired, name.as_str(), true)?;
+                }
+                let migrated = tx.put_object(root, collab_types::touch::MIGRATED, ObjType::Map)?;
+                tx.put(&migrated, mark, true)?;
+                Ok::<(), automerge::AutomergeError>(())
+            })
+            .map_err(|e| e.to_string())?;
+        writes.extend(change);
+        for (child_kind, child_id) in items {
+            writes.push(
+                self.remove(&child_kind, &child_id, stamp)
+                    .map_err(|e| e.to_string())?,
+            );
+        }
+        Ok((writes, true))
+    }
+
+    /// The items the retired collections of `id` held, and whether it holds any retired name:
+    /// what the drop deletes.
+    fn retired_values(
+        &mut self,
+        kind: &str,
+        indexed: &Indexed,
+        id: &str,
+        names: &[String],
+        live: &BTreeSet<String>,
+        mark: &str,
+    ) -> (Vec<(String, String)>, bool) {
+        let done = self
+            .content(kind, id)
+            .ok()
+            .flatten()
+            .and_then(|(doc, root)| {
+                let (value, marks) = doc
+                    .get(root, collab_types::touch::MIGRATED)
+                    .ok()
+                    .flatten()?;
+                matches!(value, AmValue::Object(ObjType::Map))
+                    .then(|| doc.get(&marks, mark).ok().flatten().is_some())
+            })
+            .unwrap_or(false);
+        if done {
+            return (Vec::new(), false);
+        }
+        let mut items: Vec<(String, String)> = Vec::new();
+        let mut stack: Vec<(String, String)> = Vec::new();
+        for (child_kind, child_id) in self.children_of(id) {
+            let Some(child) = self.index.get(&child_kind, &child_id) else {
+                continue;
+            };
+            let stands = match child.fields.get(collab_types::touch::STANDS_IN) {
+                Some(Cell::One(Value::Text(stands))) => Some(stands.as_str()),
+                _ => None,
+            };
+            let retired = match stands {
+                Some(stands) => names.iter().any(|name| name == stands),
+                None => !live.contains(&child_kind),
+            };
+            if retired {
+                stack.push((child_kind, child_id));
+            }
+        }
+        while let Some((child_kind, child_id)) = stack.pop() {
+            self.subtree(&child_kind, &child_id, &mut items);
+            items.push((child_kind, child_id));
+        }
+        let mut present = !items.is_empty();
+        for name in names {
+            if indexed.fields.contains_key(name) {
+                present = true;
+            }
+        }
+        if let Ok(Some((doc, root))) = self.content(kind, id) {
+            for name in names {
+                if doc.get(&root, name.as_str()).ok().flatten().is_some() {
+                    present = true;
+                }
+            }
+        }
+        (items, present)
+    }
+
+    fn subtree(&self, kind: &str, id: &str, out: &mut Vec<(String, String)>) {
+        if self.index.get(kind, id).is_none() {
+            return;
+        }
+        for (child_kind, child_id) in self.children_of(id) {
+            self.subtree(&child_kind, &child_id, out);
+            out.push((child_kind, child_id));
+        }
+    }
+
+    fn children_of(&self, id: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let docs: Vec<String> = self.index.documents().map(str::to_owned).collect();
+        for doc in docs {
+            for (kind, child) in self.index.held(&doc) {
+                let Some(row) = self.index.get(kind, child) else {
+                    continue;
+                };
+                if row.parent.as_deref().is_some_and(|parent| {
+                    parent == id || crate::id::item_of(parent) == crate::id::item_of(id)
+                }) {
+                    out.push((kind.to_owned(), child.to_owned()));
+                }
+            }
+        }
+        out
+    }
+
+    /// What an undo of a step that touched `doc_id` leaves out: a dropped field's write.
+    fn gone_fields(&mut self, doc_id: &str) -> impl Fn(&Patch) -> bool + 'static {
+        let held: BTreeSet<String> = match collab_types::touch::content_of(doc_id) {
+            Some((_, resource)) => BTreeSet::from([resource]),
+            None => self
+                .index
+                .held(doc_id)
+                .map(|(_, id)| id.to_owned())
+                .collect(),
+        };
+        let contents: Vec<String> = self
+            .index
+            .documents()
+            .filter(|doc| collab_types::touch::content_of(doc).is_some())
+            .map(str::to_owned)
+            .collect();
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        for content in contents {
+            let Some((_, resource)) = collab_types::touch::content_of(&content) else {
+                continue;
+            };
+            if held.contains(&resource)
+                && let Ok(Some(doc)) = self.existing(&content)
+            {
+                names.extend(retired_in(doc));
+            }
+        }
+        move |patch: &Patch| {
+            let last = match &patch.action {
+                PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } => key.as_str(),
+                _ => match patch.path.last().and_then(|(_, prop)| match prop {
+                    Prop::Map(key) => Some(key.as_str()),
+                    Prop::Seq(_) => None,
+                }) {
+                    Some(key) => key,
+                    None => return false,
+                },
+            };
+            names.contains(last)
+        }
+    }
+
     /// Takes back the invocation `invocation`, in every document it changed: what its changes
     /// did, and nothing a later change did besides. A resource it made is removed, one it removed
     /// is put back, a field or place it changed holds what it held before, and a part of a
     /// content it changed holds what it held before. Written as `stamp`: an invocation of its
     /// own, which names the verb it takes back and the invocation in `undoes`, so a holder
     /// admits it as that verb and undoing it takes this back.
+    ///
+    /// A field the type no longer declares is left as the undo finds it.
     ///
     /// # Errors
     /// When a document cannot be read, or refuses the change.
@@ -1432,11 +1697,17 @@ impl Store {
             let readers = self.index.readers(&doc_id).unwrap_or_default().to_owned();
             // A step through history says what it takes back in arguments of its own.
             let called = self.stamp_for(&doc_id, stamp, &Kept::mark());
+            // A field the type no longer declares is no-op of the undo: it was dropped when the
+            // version that retired it began running, and taking an older step back must not put
+            // it back, nor fail the rest of the step over it.
+            let gone = self.gone_fields(&doc_id);
+            let kept = |patch: &Patch| !gone(patch);
             let Some(doc) = self.existing(&doc_id)? else {
                 continue;
             };
-            let Some(change) =
-                collab_types::history::revert::revert_stamped(doc, invocation, &called)?
+            let Some(change) = collab_types::history::revert::revert_changes_stamped(
+                doc, invocation, &called, &kept,
+            )?
             else {
                 continue;
             };
@@ -3243,6 +3514,7 @@ impl Store {
                 &writes,
                 &|id| index.kind_anywhere(id),
                 &|kind, id| self.rule_places_apart(kind, id, &writes),
+                stamp.as_ref(),
             )
             .map_err(Refusal::Undeclared)?;
             if migration.is_none() {
@@ -3283,6 +3555,13 @@ impl Store {
     ) -> Result<(), Refusal> {
         let schemas: Vec<&Schema> = std::iter::once(&*self.schema).chain(schema).collect();
         crate::admit::owned_by_its_app(&schemas, touched, stamp).map_err(Refusal::Undeclared)
+    }
+
+    pub(crate) fn apply_writes(&mut self, writes: &[Written]) -> Result<(), StoreError> {
+        for write in writes {
+            self.apply(&write.doc, &write.readers, write.change.clone())?;
+        }
+        Ok(())
     }
 
     /// Applies `change`, admitted, to `doc_id`, and indexes the resources it touched.
@@ -3792,6 +4071,15 @@ fn text_at(doc: &impl ReadDoc, obj: &ObjId, key: &str) -> Option<String> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// The field names a content document's root says were dropped as retired
+/// ([`collab_types::touch::RETIRED`]).
+fn retired_in(doc: &Automerge) -> BTreeSet<String> {
+    match doc.get(ROOT, collab_types::touch::RETIRED) {
+        Ok(Some((AmValue::Object(ObjType::Map), retired))) => doc.keys(&retired).collect(),
+        _ => BTreeSet::new(),
     }
 }
 

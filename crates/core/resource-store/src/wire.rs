@@ -71,6 +71,35 @@ fn placed_by_rules(store: &Store, command: Command) -> Result<Command, Box<Refus
     })
 }
 
+/// Draft the writes the fields `app`'s ids lock `ids` retires make, when the workspace runs the
+/// build whose surface is `own` (or `running` names no version of the app): the writes to keep,
+/// and whether the workspace runs a version that is not this build's yet.
+///
+/// # Errors
+/// When the store cannot make a write.
+pub fn retire(
+    store: &mut Store,
+    app: &str,
+    (active_ids, active_names, retired): (&[String], &[String], &[(String, String)]),
+    running: Option<[u8; 32]>,
+    own: Option<[u8; 32]>,
+    invoker: &str,
+) -> Result<(Vec<Written>, usize, bool), String> {
+    if let Some(running) = running
+        && Some(running) != own
+    {
+        return Ok((Vec::new(), 0, true));
+    }
+    let scope = DraftScope {
+        undo: true,
+        ..DraftScope::default()
+    };
+    let (writes, dropped) = store.stage(&scope, |staged| {
+        staged.retire_writes(app, active_ids, active_names, retired, invoker)
+    })?;
+    Ok((writes, dropped, false))
+}
+
 /// Draft the writes a command makes, keeping the live store untouched.
 ///
 /// # Errors

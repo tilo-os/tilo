@@ -8,8 +8,9 @@
 //! line.
 //!
 //! Declarations are matched by id (the ids lock keeps an id across a rename), so renaming a type,
-//! a field or a variant keeps state. A declaration the new build no longer has keeps its stored
-//! values in the document: nothing reads them, and nothing deletes them.
+//! a field or a variant keeps state. A field the new build no longer has is not a declaration the
+//! new build reads: what an earlier version wrote under it is dropped once the workspace runs the
+//! version that retired it ([`crate::host::Host::migrate`]).
 
 use tilolang_runtime::meta::{EnumMeta, FieldMeta, Meta, TypeMeta};
 
