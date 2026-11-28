@@ -2528,7 +2528,7 @@ impl Task {
                     }
                     if let tilo_peer_state::InputDisposition::RetryLater(waiting) = report.primary()
                     {
-                        self.held(&route, waiting, surface);
+                        self.held(&route, waiting, surface, report.lacks_history);
                     }
                     if report.replay_wanted {
                         self.replays.insert(route.clone());
@@ -2543,7 +2543,7 @@ impl Task {
                     }
                     let why = error.to_string();
                     if compaction {
-                        self.fell_behind(&route, &why, tilo_clock::unix_now_ms());
+                        self.fell_behind(&route, &why, tilo_clock::unix_now_ms(), true);
                     }
                     self.refused = (self.refused.0.saturating_add(1), why);
                 }
@@ -3256,7 +3256,9 @@ impl Task {
                 let surface = (envelope.kind == collab_types::OpKind::Change)
                     .then_some(envelope.surface)
                     .flatten();
-                self.held(&route, &still.waiting_for, surface);
+                // A write that still waits was asked for the history it lacks when it first
+                // came: only a write arriving asks for it.
+                self.held(&route, &still.waiting_for, surface, false);
             }
         }
         for dropped in &report.summary().dropped {
@@ -3290,38 +3292,43 @@ impl Task {
         }
     }
 
-    /// The replica refused a compaction of `route`, saying `why`.
-    fn fell_behind(&mut self, route: &DocumentRoute, why: &str, now_ms: u64) {
+    /// `route` is behind history its workspace holds, `why`: a compaction of it this device's copy
+    /// refused, or a write that copy has undecided for the changes that write builds on, `refused`
+    /// saying which. Its sender keeps what is missing, and is asked for it: the document is asked
+    /// of its workspace again at `now_ms`, and on the backoff after, until something of it lands.
+    /// A compaction refused is asked for after [`BEHIND_ASKED_AFTER_MS`]; a write undecided, at
+    /// once.
+    fn fell_behind(&mut self, route: &DocumentRoute, why: &str, now_ms: u64, refused: bool) {
         if !self.behind.contains_key(route) {
             tracing::warn!(
                 app = %route.app_id,
                 document = %route.document,
                 %why,
-                "this device holds less of a document than its workspace compacted; it asks for the document again"
+                "this device holds less of a document than its workspace has; it asks for the document again"
             );
         }
         let behind = self.behind.entry(route.clone()).or_insert_with(|| Behind {
             why: String::new(),
             asked: 0,
-            next_ms: now_ms.saturating_add(BEHIND_ASKED_AFTER_MS),
-            refused_since: true,
+            next_ms: now_ms.saturating_add(if refused { BEHIND_ASKED_AFTER_MS } else { 0 }),
+            refused_since: false,
         });
         why.clone_into(&mut behind.why);
-        behind.refused_since = true;
-        self.held_inbound.insert(
-            route.clone(),
-            format!("behind a compaction it could not take: {why}"),
-        );
+        behind.refused_since |= refused;
+        self.held_inbound
+            .entry(route.clone())
+            .or_insert_with(|| format!("behind history its workspace holds: {why}"));
     }
 
-    /// A compaction of `route` was taken: this device is behind in it no more.
+    /// `route` is behind its workspace no more: a compaction of it was taken, or the history a
+    /// write waited for landed. It is asked for no more.
     fn caught_up(&mut self, route: &DocumentRoute) {
         if self.behind.remove(route).is_some() {
             self.held_inbound.remove(route);
             tracing::info!(
                 app = %route.app_id,
                 document = %route.document,
-                "the compaction this device was behind was taken"
+                "the history this device was behind in is here"
             );
         }
     }
@@ -3373,13 +3380,19 @@ impl Task {
         }
     }
 
-    /// Say that the replica holds a write of `route` undecided until `waiting` arrives: an app
-    /// surface the write names (`surface`) is asked of its workspace.
+    /// Say that this device's copy has a write of `route` undecided until `waiting` arrives: an app
+    /// version the write names (`surface`) is asked of its workspace, and the record is one this
+    /// page takes part in all the same. A record's keys are its channel's to hand out, never one
+    /// write's: a page that joined no channel of it never decides what it receives, so the page
+    /// joins the channel here as it does on a first read. A write that just arrived and is left
+    /// waiting for history this device lacks (`lacks_history`) is asked for again
+    /// ([`Self::fell_behind`]).
     fn held(
         &mut self,
         route: &DocumentRoute,
         waiting: &tilo_peer_state::MissingPrerequisite,
         surface: Option<[u8; 32]>,
+        lacks_history: bool,
     ) {
         let reason = match (waiting, surface, route.workspace_id()) {
             (tilo_peer_state::MissingPrerequisite::AppSurface, Some(surface), Ok(workspace_id)) => {
@@ -3390,6 +3403,12 @@ impl Task {
             (waiting, ..) => format!("for {waiting}"),
         };
         tracing::debug!(app = %route.app_id, record = %route.document, %reason, "a write waits here");
+        if let Ok(workspace_id) = route.workspace_id() {
+            self.open_record_once(workspace_id, route);
+        }
+        if lacks_history {
+            self.fell_behind(route, &reason, tilo_clock::unix_now_ms(), false);
+        }
         self.held_inbound.insert(route.clone(), reason);
     }
 
