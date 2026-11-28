@@ -340,6 +340,16 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     }
 
     async fn declares_action(&self, app_id: &str, action: &str) -> Option<bool> {
+        // What every app's window publishes beside the app's own actions (`outline`, `open`,
+        // `open-link`, `activate-window`) no package declares, and every app answers.
+        let hosted = collab_types::app_actions::surface();
+        if hosted.verbs.iter().any(|verb| {
+            [&verb.id, &verb.name]
+                .iter()
+                .any(|said| !said.is_empty() && said.eq_ignore_ascii_case(action))
+        }) {
+            return Some(true);
+        }
         let surface = crate::offered::installed_surface(&self.tree, app_id).await?;
         let text = String::from_utf8_lossy(&surface);
         let file = collab_types::surface::SurfaceFile::from_json(text.as_ref()).ok()?;

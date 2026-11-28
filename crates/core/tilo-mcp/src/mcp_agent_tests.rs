@@ -1273,6 +1273,10 @@ tilo_test_env::scenario! {
                 stopped.invoked.lock().unwrap().is_empty(),
                 "nothing was started for it"
             );
+            // What every app's window answers (`outline`) no package declares: it is no unknown
+            // action of a stopped app, which is started for it.
+            let (text, _) = tool(&agent(&stopped), "tilo_do", json!({"path": "notes#outline"})).await;
+            assert!(*stopped.running.lock().unwrap(), "started for it: {text}");
             let (text, failed) = tool(&agent(&host), "tilo_do", json!({"path": "notes/Todo"})).await;
             assert!(failed && text.contains("name the action"), "{text}");
             // An action its permissions deny the agent is refused as not allowed, with where
