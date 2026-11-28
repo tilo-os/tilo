@@ -122,6 +122,7 @@ impl Source for SignedIn {
             handle: cx.home.display().to_string(),
             items: scan.found.iter().map(item).collect(),
             unreadable: scan.unreadable,
+            live: Vec::new(),
         };
         super::keep_chosen(&mut review, cx.place.review(row.key)?.as_ref());
         Ok(review)

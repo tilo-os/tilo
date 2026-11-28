@@ -791,6 +791,7 @@ fn empty(named: &'static Source) -> Review {
         handle: named.key.to_owned(),
         items: Vec::new(),
         unreadable: Vec::new(),
+        live: Vec::new(),
     }
 }
 

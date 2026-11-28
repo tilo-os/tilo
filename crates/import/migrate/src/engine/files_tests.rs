@@ -72,6 +72,7 @@ fn chosen(source: &str, keys: &[&str], count: usize) -> Review {
             })
             .collect(),
         unreadable: Vec::new(),
+        live: Vec::new(),
     }
 }
 

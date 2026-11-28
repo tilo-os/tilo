@@ -217,14 +217,29 @@ impl Location {
 
     /// The system that seals a Chromium-family browser's saved passwords here to its own sign-in,
     /// when it is not Linux: Windows (DPAPI) and macOS (its keychain) open them only for the
-    /// account signed in to them, so a home read from its disk cannot.
+    /// account signed in to them, so a home read from its disk cannot; that system, running,
+    /// reads them ([`runs_here`]).
     #[must_use]
     pub const fn sealed_by(&self) -> Option<&'static str> {
         match (self.engine, self.root) {
-            (Engine::Chromium, Root::WindowsLocal) => Some("Windows"),
-            (Engine::Chromium, Root::MacSupport) => Some("macOS"),
+            (Engine::Chromium, Root::WindowsLocal) => Some(WINDOWS),
+            (Engine::Chromium, Root::MacSupport) => Some(MACOS),
             _ => None,
         }
+    }
+}
+
+const WINDOWS: &str = "Windows";
+const MACOS: &str = "macOS";
+
+/// Whether `system`, as [`Location::sealed_by`] names it, is the one this runs on: the migration
+/// that runs on it while the person is signed in opens what it seals.
+#[must_use]
+pub const fn runs_here(system: &str) -> bool {
+    match system.as_bytes() {
+        b"Windows" => cfg!(windows),
+        b"macOS" => cfg!(target_os = "macos"),
+        _ => false,
     }
 }
 
@@ -413,8 +428,85 @@ fn bounded_read(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
 }
 
 /// A Chromium-family profile's `Login Data`, each password decrypted with its `OSCrypt` key:
-/// `v10` with Chromium's fixed one, `v11` with the one the system keyring keeps for the brand.
+/// on Linux, `v10` with Chromium's fixed one and `v11` with the one the system keyring keeps for
+/// the brand; on Windows, with the key `Local State` keeps sealed to the account; on macOS, with
+/// the one the keychain keeps for the brand. A browser that seals its passwords to itself as
+/// well (Chrome's `v20`, on Windows) keeps them from every other program.
 fn chromium_logins(profile: &BrowserProfile) -> Result<Vec<SavedLogin>, LoginsError> {
+    let v10 = tilo_seal::compat::chromium_oscrypt_key(b"peanuts");
+    let mut v11: Option<Option<Zeroizing<[u8; 16]>>> = None;
+    let mut system_key: Option<Option<SystemKey>> = None;
+    let mut found = Vec::new();
+    let mut locked = false;
+    let mut to_itself = false;
+    for (origin, username, sealed) in chromium_login_rows(profile)? {
+        let Some((prefix, ciphertext)) = sealed.split_at_checked(3) else {
+            continue;
+        };
+        let opened = match (prefix, profile.sealed_by) {
+            (b"v20", _) => {
+                to_itself = true;
+                continue;
+            }
+            (b"v10" | b"v11", Some(_)) => {
+                let key = system_key.get_or_insert_with(|| system_key_of(profile));
+                match key {
+                    Some(SystemKey::Windows(key)) => {
+                        tilo_seal::compat::chromium_windows_plaintext(key, ciphertext)
+                    }
+                    Some(SystemKey::Mac(key)) => {
+                        tilo_seal::compat::chromium_oscrypt_plaintext(key, ciphertext)
+                    }
+                    None => {
+                        locked = true;
+                        continue;
+                    }
+                }
+            }
+            (b"v10", None) => tilo_seal::compat::chromium_oscrypt_plaintext(&v10, ciphertext),
+            (b"v11", None) => {
+                let key = v11.get_or_insert_with(|| keyring_key(profile));
+                let Some(key) = key.as_ref() else {
+                    locked = true;
+                    continue;
+                };
+                tilo_seal::compat::chromium_oscrypt_plaintext(key, ciphertext)
+            }
+            _ => continue,
+        };
+        let Ok(plaintext) = opened else {
+            continue;
+        };
+        let Ok(password) = String::from_utf8(plaintext.to_vec()) else {
+            continue;
+        };
+        found.push(SavedLogin {
+            origin,
+            username,
+            password: Zeroizing::new(password),
+        });
+    }
+    if found.is_empty() {
+        return Err(if to_itself {
+            LoginsError::Unreadable(format!(
+                "{} keeps its saved passwords to itself; export them from its password settings \
+                 and import the file in Passwords",
+                profile.browser
+            ))
+        } else if locked {
+            LoginsError::Locked
+        } else {
+            LoginsError::NoneSaved
+        });
+    }
+    Ok(found)
+}
+
+/// Each sign-in a Chromium-family profile's `Login Data` keeps: its site, its user name and its
+/// password as the browser sealed it.
+fn chromium_login_rows(
+    profile: &BrowserProfile,
+) -> Result<Vec<(String, String, Vec<u8>)>, LoginsError> {
     use std::io::Write as _;
     let unreadable = |what: &str| LoginsError::Unreadable(format!("Login Data: {what}"));
     let bytes = match bounded_read(
@@ -452,46 +544,119 @@ fn chromium_logins(profile: &BrowserProfile) -> Result<Vec<SavedLogin>, LoginsEr
             ))
         })
         .map_err(|_| unreadable("no logins table"))?;
-    let v10 = tilo_seal::compat::chromium_oscrypt_key(b"peanuts");
-    let mut v11: Option<Option<Zeroizing<[u8; 16]>>> = None;
-    let mut found = Vec::new();
-    let mut locked = false;
-    for (origin, username, sealed) in rows.filter_map(Result::ok).take(MAX_LOGINS) {
-        let Some((prefix, ciphertext)) = sealed.split_at_checked(3) else {
-            continue;
-        };
-        let key = match prefix {
-            b"v10" => v10.clone(),
-            b"v11" => {
-                let key = v11.get_or_insert_with(|| keyring_key(profile));
-                let Some(key) = key.clone() else {
-                    locked = true;
-                    continue;
-                };
-                key
-            }
-            _ => continue,
-        };
-        let Ok(plaintext) = tilo_seal::compat::chromium_oscrypt_plaintext(&key, ciphertext) else {
-            continue;
-        };
-        let Ok(password) = String::from_utf8(plaintext.to_vec()) else {
-            continue;
-        };
-        found.push(SavedLogin {
-            origin,
-            username,
-            password: Zeroizing::new(password),
-        });
+    Ok(rows.filter_map(Result::ok).take(MAX_LOGINS).collect())
+}
+
+/// The key the system a browser runs on keeps its passwords under, opened for the account
+/// signed in to it.
+enum SystemKey {
+    /// The AES-256-GCM key `Local State` keeps, which DPAPI unsealed.
+    Windows(Zeroizing<[u8; tilo_seal::compat::CHROMIUM_WINDOWS_KEY_LEN]>),
+    /// The AES-128-CBC key made from the password the keychain keeps for the browser.
+    Mac(Zeroizing<[u8; 16]>),
+}
+
+/// The key `profile`'s browser keeps its passwords under on the system this runs on, when that
+/// is the system that seals them and it opens them for the account running this.
+fn system_key_of(profile: &BrowserProfile) -> Option<SystemKey> {
+    match profile.sealed_by {
+        Some(system) if runs_here(system) && system == WINDOWS => {
+            windows_key(profile).map(SystemKey::Windows)
+        }
+        Some(system) if runs_here(system) && system == MACOS => {
+            mac_key(profile).map(SystemKey::Mac)
+        }
+        _ => None,
     }
-    if found.is_empty() {
-        return Err(if locked {
-            LoginsError::Locked
-        } else {
-            LoginsError::NoneSaved
-        });
+}
+
+/// The key the browser's `Local State`, beside its profiles, keeps sealed to the account.
+fn windows_key(
+    profile: &BrowserProfile,
+) -> Option<Zeroizing<[u8; tilo_seal::compat::CHROMIUM_WINDOWS_KEY_LEN]>> {
+    use base64::Engine as _;
+    let state = bounded_read(&profile.directory.parent()?.join("Local State"), 16 << 20).ok()?;
+    let state: serde_json::Value = serde_json::from_slice(&state).ok()?;
+    let encoded = state.pointer("/os_crypt/encrypted_key")?.as_str()?;
+    let sealed = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let unsealed = dpapi_unseal(sealed.strip_prefix(b"DPAPI")?)?;
+    let mut key = Zeroizing::new([0_u8; tilo_seal::compat::CHROMIUM_WINDOWS_KEY_LEN]);
+    (unsealed.len() == key.len()).then(|| key.copy_from_slice(&unsealed))?;
+    Some(key)
+}
+
+/// `sealed` opened by DPAPI for the account running this, through Windows' own `ProtectedData`.
+#[cfg(windows)]
+fn dpapi_unseal(sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    use base64::Engine as _;
+    let mut command = std::process::Command::new("powershell.exe");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", DPAPI_UNSEAL]);
+    let input = base64::engine::general_purpose::STANDARD.encode(sealed);
+    let output = bounded_command::run_prepared(
+        command,
+        Some(input.as_bytes()),
+        4096,
+        std::time::Duration::from_secs(20),
+    )
+    .ok()?;
+    let printed = Zeroizing::new(output.stdout);
+    if !output.status.success() {
+        return None;
     }
-    Ok(found)
+    base64::engine::general_purpose::STANDARD
+        .decode(std::str::from_utf8(&printed).ok()?.trim())
+        .ok()
+        .map(Zeroizing::new)
+}
+
+#[cfg(not(windows))]
+fn dpapi_unseal(_: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    None
+}
+
+/// Windows' own unsealing of the value on standard input, for the account signed in.
+#[cfg(windows)]
+const DPAPI_UNSEAL: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Security
+$sealed = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())
+$open = [System.Security.Cryptography.ProtectedData]::Unprotect($sealed, $null, 'CurrentUser')
+[Console]::Out.Write([Convert]::ToBase64String($open))
+"#;
+
+/// The key made from the password the keychain keeps for `profile`'s browser (`Chrome Safe
+/// Storage`), which macOS hands over once the person allows it.
+#[cfg(target_os = "macos")]
+fn mac_key(profile: &BrowserProfile) -> Option<Zeroizing<[u8; 16]>> {
+    let service = match profile.browser {
+        "Google Chrome" => "Chrome Safe Storage",
+        "Chromium" => "Chromium Safe Storage",
+        "Brave" => "Brave Safe Storage",
+        "Microsoft Edge" => "Microsoft Edge Safe Storage",
+        "Vivaldi" => "Vivaldi Safe Storage",
+        "Opera" => "Opera Safe Storage",
+        _ => return None,
+    };
+    let mut command = std::process::Command::new("/usr/bin/security");
+    command.args(["find-generic-password", "-w", "-s", service]);
+    let output =
+        bounded_command::run_prepared(command, None, 4096, std::time::Duration::from_secs(120))
+            .ok()?;
+    let printed = Zeroizing::new(output.stdout);
+    if !output.status.success() {
+        return None;
+    }
+    let password = std::str::from_utf8(&printed).ok()?.trim_end_matches('\n');
+    Some(tilo_seal::compat::chromium_mac_oscrypt_key(
+        password.as_bytes(),
+    ))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mac_key(_: &BrowserProfile) -> Option<Zeroizing<[u8; 16]>> {
+    None
 }
 
 /// The `v11` key the system keyring keeps for `profile`'s browser, when it keeps one and the

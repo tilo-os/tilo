@@ -145,6 +145,7 @@ pub fn review(home: &Path, profile: Option<&str>) -> Result<Review> {
             .map(ToString::to_string)
             .collect(),
         items,
+        live: Vec::new(),
     })
 }
 

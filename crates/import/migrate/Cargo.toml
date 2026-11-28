@@ -70,8 +70,9 @@ url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
-[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
-# The system's own lookup of the familiar folders (`xdg-user-dir`, the Windows shell).
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+# The system's own lookup of the familiar folders (`xdg-user-dir`, the Windows shell), and the
+# keys a browser's passwords are sealed with on Windows and macOS.
 bounded-command = { package = "tilo-bounded-command", path = "../../platform/bounded-command" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -422,6 +422,7 @@ pub fn review_answer(review: &Review, journal: &Journal) -> Value {
         "title": review.title,
         "items": review.items,
         "unreadable": review.unreadable,
+        "live": review.live,
         "chosen": chosen.iter().map(|item| item.key.as_str()).collect::<Vec<_>>(),
         "already_here": journal.landed.len(),
         "state": journal.state,

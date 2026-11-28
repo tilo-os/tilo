@@ -124,6 +124,9 @@ impl<'a> Records<'a> {
         for what in &review.unreadable {
             self.ask(&path, "unreadable", json!({ "what": what }))?;
         }
+        for what in &review.live {
+            self.ask(&path, "while_it_runs", json!({ "what": what }))?;
+        }
         Ok(path)
     }
 

@@ -50,6 +50,10 @@ pub struct Review {
     /// why. A review with any of these lists only part of the source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable: Vec<String>,
+    /// What the source holds that only the system it is from opens, while it runs, each in a
+    /// sentence: the migration started there brings it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<String>,
 }
 
 impl Review {

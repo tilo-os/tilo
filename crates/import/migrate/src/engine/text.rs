@@ -131,6 +131,11 @@ fn review_sentences(answer: &Value, items: &[Value], out: &mut String) {
             let _ = writeln!(out, "  incomplete: {problem}");
         }
     }
+    if let Some(lines) = answer.get("live").and_then(Value::as_array) {
+        for line in lines.iter().filter_map(Value::as_str) {
+            let _ = writeln!(out, "  while it runs: {line}");
+        }
+    }
     if let Some(next) = answer.get("next").and_then(Value::as_str) {
         let _ = writeln!(out, "next: {next}");
     }

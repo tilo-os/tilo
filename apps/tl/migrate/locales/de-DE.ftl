@@ -91,6 +91,9 @@ d-5nrd34wr = Einträge
 d-dwktqelj = Nicht lesbar
     .doc = Was die Durchsicht nicht lesen konnte, jeweils in einem Satz.
 
+d-3xv5xdav = Nur während es läuft
+    .doc = Was nur das System, von dem die Quelle stammt, öffnet, während es läuft, jeweils in einem Satz: der dort gestartete Umzug bringt es mit.
+
 d-cbtpcpsr = Stand
 
 d-4tzslsk2 = Lauf
@@ -116,6 +119,8 @@ d-45kagnwx = Läufe
     .doc = Was jeder Lauf übernommen hat.
 
 d-rj2svje3-filter-unreadable = Nicht lesbar
+
+d-rj2svje3-filter-while_it_runs = Nur während es läuft
 
 d-rj2svje3-filter-state = Stand
 
@@ -191,6 +196,11 @@ d-54ygmmcv = Nicht lesbar
     .doc = Die Durchsicht konnte `what` nicht lesen.
 
 d-54ygmmcv-what = Was
+
+d-75bnkfpo = Nur während es läuft
+    .doc = Nur das System, von dem die Quelle stammt, öffnet `what`, während es läuft.
+
+d-75bnkfpo-what = Was
 
 d-vnfd46in = Übernehmen
     .doc = Wählt einen Eintrag zur Übernahme aus oder lässt ihn weg.
@@ -294,6 +304,7 @@ d-ppjrgkrc = Quelle beginnen
 
 d-zezhz2t3 = Umzugsinhalt
     .w-accounts-to-connect = Zu verbindende Konten
+    .w-start-it-there = Dort starten
     .w-could-not-be-read = Nicht lesbar
     .w-what-to-bring-in = Was übernommen wird
     .w-the-review-found-nothing-to-bring = Die Durchsicht hat nichts zum Übernehmen gefunden

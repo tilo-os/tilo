@@ -417,6 +417,7 @@ fn of(source: &str, review: &ServiceReview) -> Review {
         title: review.title.clone(),
         handle: review.account.clone(),
         unreadable: Vec::new(),
+        live: Vec::new(),
         items: review
             .groups
             .iter()

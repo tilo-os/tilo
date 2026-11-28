@@ -3,6 +3,10 @@
 //! - Chromium's Linux `OSCrypt` cookie format uses `PBKDF2-HMAC-SHA1` with
 //!   the fixed salt `saltysalt` and one iteration for its `v10`/`v11` keys,
 //!   then AES-128-CBC with sixteen space bytes as the IV and PKCS#7 padding.
+//!   On macOS the same, with 1003 iterations over the password the keychain
+//!   keeps for the browser. On Windows a random 256-bit key, which `Local
+//!   State` keeps sealed by the account's DPAPI, encrypts each value with
+//!   AES-256-GCM: a 12-byte nonce, then the ciphertext and its tag.
 //! - Rclone's `obscure` password format is AES-256-CTR under a published
 //!   constant key, with a random 16-byte IV before the ciphertext and
 //!   URL-safe base64 around both. Rclone documents it as obfuscation, not
@@ -27,6 +31,9 @@ pub const CHROMIUM_KEY_LEN: usize = 16;
 pub const MAX_CHROMIUM_CIPHERTEXT: usize = 32 * 1024;
 pub const MAX_RCLONE_OBSCURED: usize = 16 * 1024;
 const CHROMIUM_SALT: &[u8] = b"saltysalt";
+const CHROMIUM_MAC_ITERATIONS: u32 = 1003;
+pub const CHROMIUM_WINDOWS_KEY_LEN: usize = 32;
+const CHROMIUM_WINDOWS_NONCE_LEN: usize = 12;
 const CHROMIUM_IV: [u8; 16] = [b' '; 16];
 const RCLONE_KEY: [u8; 32] = [
     0x9c, 0x93, 0x5b, 0x48, 0x73, 0x0a, 0x55, 0x4d, 0x6b, 0xfd, 0x7c, 0x63, 0xc8, 0x86, 0xa9, 0x2b,
@@ -44,6 +51,60 @@ pub fn chromium_oscrypt_key(password: &[u8]) -> Zeroizing<[u8; CHROMIUM_KEY_LEN]
     let mut key = Zeroizing::new([0_u8; CHROMIUM_KEY_LEN]);
     pbkdf2::pbkdf2_hmac::<Sha1>(password, CHROMIUM_SALT, 1, key.as_mut_slice());
     key
+}
+
+/// The Chromium macOS `OSCrypt` key for the `password` the keychain keeps for the browser
+/// (`Chrome Safe Storage`); it decrypts as [`chromium_oscrypt_plaintext`] does.
+#[must_use]
+pub fn chromium_mac_oscrypt_key(password: &[u8]) -> Zeroizing<[u8; CHROMIUM_KEY_LEN]> {
+    let mut key = Zeroizing::new([0_u8; CHROMIUM_KEY_LEN]);
+    pbkdf2::pbkdf2_hmac::<Sha1>(
+        password,
+        CHROMIUM_SALT,
+        CHROMIUM_MAC_ITERATIONS,
+        key.as_mut_slice(),
+    );
+    key
+}
+
+/// Decrypt a Chromium Windows `OSCrypt` value, without its `v10` prefix, with the key `Local
+/// State` keeps once DPAPI unsealed it.
+///
+/// # Errors
+/// [`Error::Malformed`] for a value too short or too long, [`Error::Authentication`] when the
+/// key is not the one it was sealed with or the value was changed.
+pub fn chromium_windows_plaintext(
+    key: &[u8; CHROMIUM_WINDOWS_KEY_LEN],
+    sealed: &[u8],
+) -> Result<Zeroizing<Vec<u8>>> {
+    use aes_gcm::aead::{Aead as _, KeyInit as _};
+    if sealed.len() <= CHROMIUM_WINDOWS_NONCE_LEN || sealed.len() > MAX_CHROMIUM_CIPHERTEXT {
+        return Err(Error::Malformed("chromium windows value length"));
+    }
+    let (nonce, ciphertext) = sealed.split_at(CHROMIUM_WINDOWS_NONCE_LEN);
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(key).map_err(|_| Error::InvalidKey)?;
+    cipher
+        .decrypt(aes_gcm::Nonce::from_slice(nonce), ciphertext)
+        .map(Zeroizing::new)
+        .map_err(|_| Error::Authentication)
+}
+
+/// Encrypt `plaintext` as Windows `OSCrypt` does one value under `nonce`, without its `v10`
+/// prefix: what writes a sample browser profile for tests and proofs, never Tilo's own ownership.
+///
+/// # Errors
+/// [`Error::Seal`] when the cipher refuses.
+pub fn chromium_windows_ciphertext(
+    key: &[u8; CHROMIUM_WINDOWS_KEY_LEN],
+    nonce: &[u8; CHROMIUM_WINDOWS_NONCE_LEN],
+    plaintext: &[u8],
+) -> Result<Vec<u8>> {
+    use aes_gcm::aead::{Aead as _, KeyInit as _};
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(key).map_err(|_| Error::InvalidKey)?;
+    let sealed = cipher
+        .encrypt(aes_gcm::Nonce::from_slice(nonce), plaintext)
+        .map_err(|_| Error::Seal)?;
+    Ok([nonce.as_slice(), &sealed].concat())
 }
 
 /// Decrypt a Chromium `OSCrypt` AES-128-CBC ciphertext with `key`.
@@ -283,6 +344,31 @@ mod tests {
     const NSS_KEY_VECTOR: &str = "c7b1bc993ce39982060cbccad7fcd870e6cdaa14ba59bc98610484677a2a8794";
 
     const CHROMIUM_V11: &str = "ee96ec8095b1bf04a8f9fa1c5a7d45308ea6eb722925cccd5f79ba1ba5f754d71a47efde835ff2fd5375a1c507ea6a313def214c97d1c7f3a16e8eb9119fbd19";
+
+    /// The macOS key, generated independently with `hashlib.pbkdf2_hmac('sha1', password,
+    /// b'saltysalt', 1003, 16)`.
+    #[test]
+    fn chromium_mac_key_matches_an_independent_vector() {
+        let key = chromium_mac_oscrypt_key(b"synthetic-keychain-password");
+        assert_eq!(hex::encode(*key), "cebc1f1bc55cdcd6606d6e0903088eb0");
+    }
+
+    #[test]
+    fn a_windows_value_opens_with_its_key_alone() {
+        let key = [7_u8; CHROMIUM_WINDOWS_KEY_LEN];
+        let sealed = chromium_windows_ciphertext(&key, &[1; 12], b"hunter2").unwrap();
+        assert_eq!(
+            chromium_windows_plaintext(&key, &sealed)
+                .unwrap()
+                .as_slice(),
+            b"hunter2"
+        );
+        assert_eq!(
+            chromium_windows_plaintext(&[8; CHROMIUM_WINDOWS_KEY_LEN], &sealed),
+            Err(Error::Authentication)
+        );
+        assert!(chromium_windows_plaintext(&key, &sealed[..12]).is_err());
+    }
 
     #[test]
     fn chromium_oscrypt_matches_an_independent_vector() {

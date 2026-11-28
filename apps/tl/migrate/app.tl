@@ -6,6 +6,7 @@ app so.tilo.migrate "Migrations" (
 )
 
 use so.tilo.migrate.engine as engine
+use so.tilo.device as device
 use so.tilo.session as session
 use tilo.accounts as accounts
 
@@ -82,6 +83,9 @@ type Migration (title: title) {
     items: Collection<Item>
     /// What the review could not read, each in a sentence.
     unreadable: Set<Text>
+    /// What only the system the source is from opens, while it runs, each in a sentence: the
+    /// migration started on that system brings it.
+    while_it_runs: Set<Text>
     state: RunState = .reviewed
     /// The id of the current or last run.
     run: Text = ""
@@ -142,6 +146,9 @@ action reviewed(m: Migrations, source: Text, title: Text, device: Text, handle: 
         }
         for what in g.unreadable {
             g.unreadable.remove(what)
+        }
+        for what in g.while_it_runs {
+            g.while_it_runs.remove(what)
         }
         g
     } else {
@@ -266,6 +273,11 @@ action forget_items(g: Migration, keep: List<Text>) {
 /// The review could not read `what`.
 action unreadable(g: Migration, what: Text) {
     g.unreadable.add(what)
+}
+
+/// Only the system the source is from opens `what`, while it runs.
+action while_it_runs(g: Migration, what: Text) {
+    g.while_it_runs.add(what)
 }
 
 /// Chooses an item of `g` to be brought in, or leaves it out: the device that holds the data
@@ -552,6 +564,16 @@ view migration_body(g: Migration) {
     let signed_in = g.items.filter(x -> x.kind == "account-to-connect")
     stack(gap: .group) {
         run_status(g)
+        // The migration on the old system is started there with a code from this one: what this
+        // device adds, as Devices does.
+        for what in g.while_it_runs {
+            row(gap: .related, align: .center, wrap: true) {
+                text(what, secondary: true)
+                ui.Button("Start it there", icon: .monitor_smartphone, size: .small) {
+                    on press: device.show_pair_device(device.invite)
+                }
+            }
+        }
         if g.state == .complete and not signed_in.is_empty() {
             section("Accounts to connect") {
                 accounts_to_connect(g)

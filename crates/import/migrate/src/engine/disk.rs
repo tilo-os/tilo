@@ -101,6 +101,7 @@ fn under(review: &Review, prefix: &str) -> Review {
             })
             .collect(),
         unreadable: Vec::new(),
+        live: Vec::new(),
     }
 }
 
@@ -157,6 +158,7 @@ pub fn review_of(old: &OldHome, source: &str) -> (Review, Option<String>) {
     }
     let browsers = super::browsers::review(&old.home, &old.home.join(".config"));
     unreadable.extend(browsers.unreadable);
+    let live = browsers.live;
     items.extend(prefixed(browsers.items, BROWSERS));
     let mut thunderbird = None;
     if !crate::thunderbird::scan(&old.home).reviewed.is_empty() {
@@ -175,6 +177,7 @@ pub fn review_of(old: &OldHome, source: &str) -> (Review, Option<String>) {
         handle: old.home.display().to_string(),
         items,
         unreadable,
+        live,
     };
     (review, thunderbird)
 }

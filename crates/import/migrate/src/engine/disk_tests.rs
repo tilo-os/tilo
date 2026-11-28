@@ -108,11 +108,21 @@ fn a_windows_disk_brings_its_folders_and_browser_data_over_offline() {
         !review.items.iter().any(|item| item.key.contains("AppData")),
         "the system's own folders are not the person's: {review:#?}"
     );
+    // Chrome's passwords are Windows' to open: the review says so in one line, which the
+    // migration started on Windows answers.
+    assert_eq!(
+        review.live,
+        [
+            "Windows keeps Google Chrome's saved passwords locked to its own sign-in: start the \
+          migration on Windows while it runs to bring them"
+        ],
+        "{review:#?}"
+    );
     assert!(
-        review
+        !review
             .unreadable
             .iter()
-            .any(|why| why.contains("Windows keeps Google Chrome's saved passwords locked")),
+            .any(|why| why.contains("passwords")),
         "{:?}",
         review.unreadable
     );

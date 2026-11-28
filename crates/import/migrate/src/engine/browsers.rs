@@ -72,8 +72,28 @@ const PARTS: [&str; 4] = ["bookmarks", "history", "passwords", "sign-ins"];
 struct Read {
     bookmarks: Option<ImportBundle>,
     history: Option<ImportBundle>,
-    logins: Result<Vec<crate::thunderbird::SavedLogin>, String>,
+    logins: Result<Vec<crate::thunderbird::SavedLogin>, Sealed>,
     sign_ins: Result<Vec<Cookie>, crate::thunderbird::LoginsError>,
+}
+
+/// Why a profile's passwords were not read: sealed by a system other than this one, which opens
+/// them only while it runs, or for a reason of their own.
+enum Sealed {
+    On(&'static str),
+    Not(String),
+}
+
+impl std::fmt::Display for Sealed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::On(system) => write!(
+                f,
+                "{system} keeps them locked to its own sign-in; the migration on {system} \
+                 brings them while it runs"
+            ),
+            Self::Not(why) => f.write_str(why),
+        }
+    }
 }
 
 /// Now, in Unix seconds: what a cookie's expiry is measured against.
@@ -126,12 +146,8 @@ fn read(profile: &BrowserProfile) -> Read {
         bookmarks: bookmarks.map(|bundle| bundle.bookmark_bundle()),
         history: history.map(|bundle| bundle.history_bundle()),
         logins: match profile.sealed_by {
-            Some(system) => Err(format!(
-                "{system} keeps {}'s saved passwords locked to its own sign-in, so they are read \
-                 only there: export them from {} while {system} runs, or sign in to its sync",
-                profile.browser, profile.browser
-            )),
-            None => browsers::saved_logins(profile).map_err(|error| error.to_string()),
+            Some(system) if !browsers::runs_here(system) => Err(Sealed::On(system)),
+            _ => browsers::saved_logins(profile).map_err(|error| Sealed::Not(error.to_string())),
         },
         sign_ins: match profile.sealed_by {
             Some(system) => Err(crate::thunderbird::LoginsError::Unreadable(format!(
@@ -275,6 +291,7 @@ pub fn review(home: &Path, config: &Path) -> Review {
     use crate::thunderbird::LoginsError;
     let mut items = Vec::new();
     let mut unreadable = Vec::new();
+    let mut live = Vec::new();
     for profile in browsers::profiles(home, config) {
         let key = key_of(&profile);
         let held = read(&profile);
@@ -287,8 +304,20 @@ pub fn review(home: &Path, config: &Path) -> Review {
         }
         match &held.logins {
             Ok(logins) => parts.push(("passwords", logins.len(), None)),
-            Err(why) if why.contains("saved no") || why.contains("no passwords") => {}
-            Err(why) => unreadable.push(format!("{}: passwords: {why}", profile.label)),
+            Err(Sealed::Not(why)) if why.contains("saved no") || why.contains("no passwords") => {}
+            Err(Sealed::Not(why)) => {
+                unreadable.push(format!("{}: passwords: {why}", profile.label));
+            }
+            // Whether it saved any is the sealed database's to say: the line stands for a
+            // profile that has one.
+            Err(Sealed::On(system)) if profile.directory.join("Login Data").is_file() => {
+                live.push(format!(
+                    "{system} keeps {}'s saved passwords locked to its own sign-in: start the \
+                     migration on {system} while it runs to bring them",
+                    profile.browser
+                ));
+            }
+            Err(Sealed::On(_)) => {}
         }
         match &held.sign_ins {
             Ok(cookies) => parts.push((
@@ -337,6 +366,7 @@ pub fn review(home: &Path, config: &Path) -> Review {
         handle: home.display().to_string(),
         items,
         unreadable,
+        live,
     }
 }
 

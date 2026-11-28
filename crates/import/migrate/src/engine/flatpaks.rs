@@ -72,6 +72,7 @@ impl Source for Flatpaks {
             handle: String::new(),
             items,
             unreadable,
+            live: Vec::new(),
         };
         super::keep_chosen(&mut review, cx.place.review(row.key)?.as_ref());
         Ok(review)

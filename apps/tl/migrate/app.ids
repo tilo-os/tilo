@@ -32,6 +32,7 @@ Migration.state = cbtpcpsr
 Migration.title = d66kqgv4
 Migration.unavailable = xtrjfeho
 Migration.unreadable = dwktqelj
+Migration.while_it_runs = 3xv5xdav
 Migrations = uqkltwh2
 Migrations.migrations = l7nahbny
 Offered = qzokqqj2
@@ -99,6 +100,7 @@ start@Migration = z7l36mcv
 stop@Migration = b6a4nblx
 undo@Migration = x6sqvfbn
 unreadable@Migration = 54ygmmcv
+while_it_runs@Migration = 75bnkfpo
 
 # retired
 SourcesAnswer = 4drqbquz

@@ -140,6 +140,7 @@ fn review(home: &Path, source: &str) -> Result<Review> {
         handle: home.display().to_string(),
         items,
         unreadable,
+        live: Vec::new(),
     })
 }
 

@@ -217,6 +217,7 @@ pub fn review(home: &Path, kept: Option<&Review>, folders: &BTreeMap<String, Pat
         handle: home.display().to_string(),
         items,
         unreadable: Vec::new(),
+        live: Vec::new(),
     }
 }
 
