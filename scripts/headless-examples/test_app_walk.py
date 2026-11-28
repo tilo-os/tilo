@@ -122,18 +122,31 @@ class TheStepFiles(unittest.TestCase):
                         self.assertLessEqual(set(v), {"source", "session_args"})
 
     def test_every_walk_is_a_check_t_runs(self):
-        """A walk t does not run guards nothing: each family, and each walk in
-        no family, is in the `app-walk/{app}` matrix; each baseline belongs to a
-        walk; and the walks of one family start their sessions the same way, so
-        one session per version can walk them all."""
+        """A walk t does not run guards nothing: each walk is run by exactly one check — a walk
+        in no family under its own name in the `app-walk/{app}` matrix, a member of a family
+        under that family's check, and the apps family split into one check per walk in
+        `app-walk/apps/{walk}` — each baseline belongs to a walk, and the walks of one family
+        start their sessions the same way, so one session per version can walk them all."""
         import re
         toml = (HERE.parents[1] / "t.toml").read_text()
         block = toml[toml.index('name = "app-walk/{app}"'):]
         listed = set(re.findall(r'"([a-z0-9-]+)"',
                                 re.search(r"^app = \[(.*?)\]", block, re.M).group(1)))
-        self.assertEqual(listed, set(walk.checks()))
+        split = toml[toml.index('name = "app-walk/apps/{walk}"'):]
+        walked = set(re.findall(r'"([a-z0-9-]+)"',
+                                re.search(r"^walk = \[(.*?)\]", split, re.M).group(1)))
+        self.assertEqual(listed, set(walk.checks()) - {"apps"})
+        self.assertEqual(walked, {path.stem for path, _spec in walk.family_of("apps")})
         files = {path.stem for path, _spec in steps()}
-        self.assertFalse(listed & files - set(walk.checks()))
+        for path, spec in steps():
+            with self.subTest(walk=path.stem):
+                family = spec.get("family")
+                if family is None:
+                    self.assertIn(path.stem, listed)
+                elif family == "apps":
+                    self.assertIn(path.stem, walked)
+                else:
+                    self.assertIn(family, listed)
         for baseline in (HERE / "app-walks" / "baseline").glob("*.json"):
             self.assertIn(baseline.stem, files)
         for family in walk.checks():

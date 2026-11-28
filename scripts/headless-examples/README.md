@@ -80,15 +80,17 @@ file's `live`). A native app replaced by a tilolang one of the same name is
 walked before and after unchanged: after, only the tilolang app is walked, and
 it is held to the native one's baseline.
 
-**Families share a session.** Walks that name the same `family` (`shell`, `apps`,
-`settings`) run in one session per version, one after another, with a reset between
-them (windows closed, nothing over the desktop, notifications cleared, the light
+**Families group walks.** Walks that name the same `family` (`shell`, `apps`,
+`settings`) start their sessions the same way, one session per version, with a reset
+between them (windows closed, nothing over the desktop, notifications cleared, the light
 theme); `order` puts a walk that locks the screen last. t runs one check per family
-and one per walk in none, and each walk reports how long it took (`walk_ms`) beside
-the session's start (`session_start_ms`).
+and one per walk in none, except the `apps` family: each of its walks is its own check
+(`app-walk/apps/WALK`), so one app's slow walk holds no other, and each walk reports
+how long it took (`walk_ms`) beside the session's start (`session_start_ms`).
 
 **Writing a walk.** One file per walk under `app-walks/`, named in t.toml's
-`app-walk/{app}` matrix (a test holds the two together). A step is
+`app-walk/{app}` matrix, or, for a member of the split `apps` family, in
+`app-walk/apps/{walk}` (a test holds the files and the checks together). A step is
 `{"id", "said", "ops", "dark"?, "budget_ms"?, "open_budget_ms"?}`; a step that
 opens an app also says `open_budget_ms`, the longest a person may wait from the
 press that opens it to the frame that first shows its window, read from the

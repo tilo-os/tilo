@@ -4900,18 +4900,33 @@ def main() -> int:
 
     try:
         name = options.app
-        family = [] if options.file else family_of(name)
-        if family:
-            walked = family
-            if options.only_walk:
-                walked = [(path, spec) for path, spec in walked
-                          if path.stem == options.only_walk]
-                if not walked:
-                    raise Failed(f"the {name} family has no walk {options.only_walk!r}")
+        one = None
+        if options.only_walk and not options.file:
+            # One walk of a family, by its own step file: a job that read every walk in the family
+            # would rerun when any other app's walk changed, so each walk is a check of its own
+            # (t.toml's app-walk/apps/{walk}) and reads only what it walks.
+            path = WALKS / f"{options.only_walk}.json"
+            if path.is_file() and path != MOVED:
+                spec = json.loads(path.read_text())
+                if spec.get("family") == name:
+                    one = (path, spec)
+        if one is not None:
+            # The family stands as this walk: its sessions start as a family's do, and its report
+            # goes under the walk's own name.
+            family = walked = [one]
         else:
-            path, spec = load_walk(options.app, options.file)
-            name = name or path.stem
-            walked = [(path, spec)]
+            family = [] if options.file else family_of(name)
+            if family:
+                walked = family
+                if options.only_walk:
+                    walked = [(path, spec) for path, spec in walked
+                              if path.stem == options.only_walk]
+                    if not walked:
+                        raise Failed(f"the {name} family has no walk {options.only_walk!r}")
+            else:
+                path, spec = load_walk(options.app, options.file)
+                name = name or path.stem
+                walked = [(path, spec)]
         out = (options.out or HERE.parents[1] / "target" / "app-walk" / name).resolve()
         out.mkdir(parents=True, exist_ok=True)
         if options.build:

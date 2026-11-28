@@ -23,9 +23,14 @@ fi
 walk=$1
 shift
 if [[ -f $walks/$walk.json ]]; then
-    # A walk's check is the family it names, else the walk's own.
-    check=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("family") or sys.argv[2])' \
-        "$walks/$walk.json" "$walk")
+    # A walk's check is the family it names, else the walk's own; a family split into one check
+    # per walk (t.toml's `app-walk/FAMILY/{walk}`) is reached by the walk under the family.
+    family=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("family") or "")' \
+        "$walks/$walk.json")
+    check=${family:-$walk}
+    if [[ -n $family ]] && grep -Fq "name = \"app-walk/$family/{walk}\"" "$repo_root/t.toml"; then
+        check="$family/$walk"
+    fi
 else
     # A family: the check that walks every walk naming it, in their order.
     python3 -c 'import json,pathlib,sys
@@ -34,6 +39,10 @@ if not any(json.loads(path.read_text()).get("family") == name
            for path in walks.glob("*.json")):
     raise SystemExit(1)' "$walks" "$walk" \
         || { echo "no walk or family named $walk (scripts/headless-examples/walk.sh --list)" >&2; exit 2; }
+    if grep -Fq "name = \"app-walk/$walk/{walk}\"" "$repo_root/t.toml"; then
+        echo "$walk is split into one check per walk: name one of its walks (walk.sh --list)" >&2
+        exit 2
+    fi
     check=$walk
 fi
 

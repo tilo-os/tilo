@@ -8083,7 +8083,8 @@ proof = ["tilolang", "two-people", "mail-two-members", "agent-sessions", "sessio
 # display snapshot the compositor publishes there (tools/ci/app-walk.sh). The device it starts
 # relays through nothing (`nested-session.sh --headless`, `app-walk.py`'s `OFFLINE`), so the walk
 # needs no `egress`: it resolves no name and probes no gateway, and a run whose sandbox refused a
-# packet is the walk reaching out where it should not.
+# packet is the walk reaching out where it should not. The apps family's walks are one check each
+# (below), so one app's slow walk costs no other app's.
 [[check]]
 name = "app-walk/{app}"
 run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/{app} {app} ${T_INPUT_WALK:+--only-walk \"$T_INPUT_WALK\"}"
@@ -8097,7 +8098,26 @@ timeout_secs = 2400
 on = ["dispatch", "idle", "stable"]
 dispatch_inputs = { only = "", discover = "", walk = "" }
 [check.matrix]
-app = ["access-view", "api-tester", "apps", "backups", "capabilities", "capabilities-unused", "capabilities-unused-agent", "capabilities-unused-styles", "capture", "clocks", "code-editor", "devices", "displays-across-devices", "file-explorer", "git-client", "maps", "music", "notes", "osk", "passwords", "remote", "scratchpad", "settings", "shell", "shortcuts", "store", "tl-apps", "totp", "tube", "video-player"]
+app = ["access-view", "api-tester", "backups", "capabilities", "capabilities-unused", "capabilities-unused-agent", "capabilities-unused-styles", "capture", "clocks", "code-editor", "devices", "displays-across-devices", "file-explorer", "git-client", "maps", "music", "notes", "osk", "passwords", "remote", "scratchpad", "settings", "shell", "shortcuts", "store", "tl-apps", "totp", "tube", "video-player"]
+
+# The apps family's walks, one t job each: a slow or failing app costs its own job and no other
+# walk, and a change to one app's walk or package reruns that app alone (t keys each job by what
+# it read). The family's walk input still names one walk; the check's own walk is the input's
+# default, so `--input walk=NAME` runs NAME alone as it did on the family check.
+[[check]]
+name = "app-walk/apps/{walk}"
+run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/apps/{walk} apps --only-walk {walk} ${T_INPUT_WALK:+--only-walk \"$T_INPUT_WALK\"}"
+needs = ["font-seed", "nested-session", "tilolang-cli-binary"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_TILOLANG = "/target/debug/tilolang" }
+requires = ["arch=x86_64"]
+isolation = "vm"
+outputs = ["/target/app-walk/apps/{walk}/**"]
+evidence = ["/target/app-walk/apps/{walk}/**"]
+timeout_secs = 2400
+on = ["dispatch", "idle", "stable"]
+dispatch_inputs = { only = "", discover = "", walk = "" }
+[check.matrix]
+walk = ["activity", "browser", "calculator", "calendar", "camera", "canvas", "chat", "chip-design", "console", "contacts", "containers", "db-client", "diffmerge", "disk-usage", "disks", "docs", "ebook", "feeds", "files", "firewall", "gallery", "hex-editor", "logs", "mail", "messages", "monitor", "pdf-viewer", "photos", "poker", "print-centre", "publisher", "sheets", "slides", "snippets", "speed-test", "tasks", "terminal", "typst-editor", "weather", "windows"]
 # Typing in a tilolang app on the headless session, key to the frame that shows it
 # (tools/ci/key-latency.sh): Notes' package built from the tree, a note opened, keys typed into it.
 # The distribution: `t outputs key-latency/notes --to DIR` (table.md, notes.json).
@@ -8122,7 +8142,22 @@ on = ["dispatch"]
 [[check]]
 name = "app-walk/open"
 run = "python3 -I -B scripts/headless-examples/app-walk.py --opens /target/app-walk --out /target/app-walk/open"
-needs = ["app-walk/apps", "app-walk/notes", "app-walk/tube"]
+needs = [
+    "app-walk/apps/activity", "app-walk/apps/browser", "app-walk/apps/calculator",
+    "app-walk/apps/calendar", "app-walk/apps/camera", "app-walk/apps/canvas",
+    "app-walk/apps/chat", "app-walk/apps/chip-design", "app-walk/apps/console",
+    "app-walk/apps/contacts", "app-walk/apps/containers", "app-walk/apps/db-client",
+    "app-walk/apps/diffmerge", "app-walk/apps/disk-usage", "app-walk/apps/disks",
+    "app-walk/apps/docs", "app-walk/apps/ebook", "app-walk/apps/feeds",
+    "app-walk/apps/files", "app-walk/apps/firewall", "app-walk/apps/gallery",
+    "app-walk/apps/hex-editor", "app-walk/apps/logs", "app-walk/apps/mail",
+    "app-walk/apps/messages", "app-walk/apps/monitor", "app-walk/apps/pdf-viewer",
+    "app-walk/apps/photos", "app-walk/apps/poker", "app-walk/apps/print-centre",
+    "app-walk/apps/publisher", "app-walk/apps/sheets", "app-walk/apps/slides",
+    "app-walk/apps/snippets", "app-walk/apps/speed-test", "app-walk/apps/tasks",
+    "app-walk/apps/terminal", "app-walk/apps/typst-editor", "app-walk/apps/weather",
+    "app-walk/apps/windows", "app-walk/notes", "app-walk/tube",
+]
 outputs = ["/target/app-walk/open/**"]
 timeout_secs = 300
 on = ["dispatch", "idle", "stable"]
