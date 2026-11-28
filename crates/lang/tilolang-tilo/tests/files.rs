@@ -621,7 +621,7 @@ impl Files {
     /// The device's record of its `n`th transfer (counting from 0) moves to `state` with
     /// `detail`, as the device runs the handlers its start named.
     fn transfer_n_moves(&self, n: usize, state: &str, detail: serde_json::Value) {
-        let id = format!("devices/ab/jobs/transfer-{}", n + 1);
+        let id = format!("devices/ab/jobs/transfer-{}", n.saturating_add(1));
         let record = serde_json::json!({
             "id": id, "op": "transfer", "state": state, "detail": detail,
         });
