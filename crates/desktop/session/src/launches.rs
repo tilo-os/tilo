@@ -485,21 +485,36 @@ impl Launches {
     /// with the launch's ticket. The session's loop never waits for that answer.
     pub(crate) fn adopt(
         self: &std::sync::Arc<Self>,
-        mut adopt: runtime_collab::wire::shell::Adopt,
+        adopt: runtime_collab::wire::shell::Adopt,
         pid: u32,
     ) {
+        self.adopt_holding(adopt, pid, None);
+    }
+
+    /// [`Self::adopt`] for a process the session started and still holds: `hold` is released only
+    /// once the daemon bound the process to its launch, and a refusal ends it. A surface that
+    /// would reach no session never draws as one, so the session's own view stands in its place.
+    pub(crate) fn adopt_holding(
+        self: &std::sync::Arc<Self>,
+        mut adopt: runtime_collab::wire::shell::Adopt,
+        pid: u32,
+        hold: Option<launcher::launch_hold::LaunchHold>,
+    ) {
         let Some(shell) = self.shell.get().cloned() else {
+            release_held(hold);
             return;
         };
         let runtime = match tilo_rt::try_app() {
             Ok(runtime) => runtime,
             Err(error) => {
                 tracing::warn!(pid, app = %adopt.app, %error, "a kept app is not adopted");
+                release_held(hold);
                 return;
             }
         };
         let Some(pinned) = tilo_app_launch::kept::pidfd(pid) else {
             tracing::warn!(pid, app = %adopt.app, "a process to adopt cannot be pinned");
+            release_held(hold);
             return;
         };
         adopt.pid = pid;
@@ -511,9 +526,15 @@ impl Launches {
                     if let Some(launches) = launches.upgrade() {
                         launches.tickets.lock_recover().insert(pid, ticket);
                     }
+                    release_held(hold);
                 }
                 Err(error) => {
                     tracing::warn!(pid, %app, %error, "the daemon did not adopt a launch");
+                    if hold.is_some() {
+                        // The app the session held reaches no session: it ends, rather than
+                        // drawing a surface that can never take what the person does on it.
+                        end_unrecorded(tilo_app_launch::kept::pidfd(pid).as_ref());
+                    }
                 }
             }
         });
@@ -1103,6 +1124,16 @@ fn start_time(pid: u32) -> Option<u64> {
         "a stat field that is no number names no process start",
         fields.get(19)?.parse().ok()
     )
+}
+
+/// Let a program the session held go on, once the launch it runs is recorded.
+fn release_held(hold: Option<launcher::launch_hold::LaunchHold>) {
+    let Some(hold) = hold else {
+        return;
+    };
+    if let Err(error) = hold.release() {
+        tracing::warn!(%error, "a held program was not released to its session");
+    }
 }
 
 /// End the process `pinned` pins, a launch the daemon did not record: the launch ends as one that

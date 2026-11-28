@@ -89,6 +89,8 @@ impl SeatOrders {
 pub(crate) enum Kind {
     Package,
     Host(HostKind),
+    /// One of the system image's own apps, which its shell runs as a surface of its own.
+    Session,
 }
 
 /// Where a recorded launch's process stands.
@@ -320,6 +322,10 @@ impl super::Apps {
                 host_may_launch(self, ask, entry)?;
                 Kind::Host(*kind)
             }
+            LaunchKind::Session => {
+                session_may_launch(&ask.app)?;
+                Kind::Session
+            }
         };
         Ok(self.tickets.decide(
             &ask.app,
@@ -392,6 +398,14 @@ impl super::Apps {
                 },
                 ask.app.clone(),
             ),
+            // A session's own surface is a process its shell already holds: it is adopted, never
+            // ordered as one the daemon starts.
+            LaunchKind::Session => {
+                return Err(format!(
+                    "{} is a surface of its own session, which only its shell starts",
+                    ask.app
+                ));
+            }
         };
         Ok(LaunchOrder {
             ticket,
@@ -587,6 +601,20 @@ fn host_may_launch(apps: &super::Apps, ask: &LaunchAsk, entry: &HostEntry) -> Re
         ));
     }
     Ok(())
+}
+
+/// Whether `app` is one the system image ships, as the daemon checks it itself against records
+/// compiled from that image: its app collection's catalogue, and the apps its shell runs as
+/// surfaces of its own (a part's program). A session's surface is an app of the image's, never one
+/// the session named of its own.
+fn session_may_launch(app: &str) -> Result<(), String> {
+    if fleet_catalogue::default_apps().contains(&app)
+        || tilo_app_host::shell::SURFACE_APPS.contains(&app)
+    {
+        Ok(())
+    } else {
+        Err(format!("{app} is no app the system image ships"))
+    }
 }
 
 /// Forget the launch `ticket` once the process `pinned` pins ends, and the record `started`, the

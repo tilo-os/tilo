@@ -371,4 +371,38 @@ tilo_test_env::scenario! {
             .unwrap();
         assert_eq!(apps.tickets.kind(never), None);
     }
+
+    // A session's own surface is an app the system image ships, by the records compiled from that
+    // image: its app collection, and the apps its shell runs as surfaces of its own. An app the
+    // person installed is refused, and the window menu's surface is recorded as the surface it is.
+    phase a_sessions_surface_is_an_app_the_system_image_ships;
+    {
+        use runtime_collab::wire::shell::{Adopt, LaunchKind};
+        let (_temp, root) = canonical_temp();
+        let store = Store::new(&root);
+        let apps = Arc::new(
+            apps(&store, &root, vec![root.join("missing/tilo-launcher")]).ordering_of_the_seat(),
+        );
+        let launcher = DeviceLauncher(Arc::clone(&apps));
+        let mut child = std::process::Command::new("sleep").arg("30").spawn_locked().unwrap();
+        let surface = |app: &str| Adopt {
+            app: app.to_owned(),
+            workspace: String::new(),
+            kind: LaunchKind::Session,
+            window: None,
+            windowless: false,
+            pid: child.id(),
+            process: 0,
+        };
+        let refusal = launcher
+            .adopt(surface("so.tilo.persons-app"), pinned(&child))
+            .unwrap_err();
+        assert!(refusal.contains("is no app the system image ships"), "{refusal}");
+        let ticket = launcher
+            .adopt(surface("so.tilo.window-menu"), pinned(&child))
+            .unwrap();
+        assert_eq!(apps.tickets.kind(ticket), Some(executor::Kind::Session));
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
 }

@@ -189,7 +189,14 @@ impl HostEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LaunchKind {
     Package,
-    Host { kind: HostKind, entry: HostEntry },
+    Host {
+        kind: HostKind,
+        entry: HostEntry,
+    },
+    /// One of the system image's own apps, run by the person's shell as a surface of its own (the
+    /// lock screen, a part the person bound to a program's view): the daemon records it only where
+    /// the app is one the image ships, never one the session named of its own.
+    Session,
 }
 
 /// A launch the shell asks the daemon for ([`ShellCall::Launch`]): the daemon checks the app is

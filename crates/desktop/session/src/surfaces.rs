@@ -906,6 +906,20 @@ pub struct Surfaces {
     unpublished: Vec<Rc<RefCell<SurfaceWindow>>>,
 }
 
+/// The launch the device's daemon decides for the surface `surface` in `workspace`: the image's
+/// own app it is, which its shell runs as a surface of its own.
+fn surface_launch(surface: &Surface, workspace: &str) -> runtime_collab::wire::shell::Adopt {
+    runtime_collab::wire::shell::Adopt {
+        app: surface.app_id.clone(),
+        workspace: workspace.to_owned(),
+        kind: runtime_collab::wire::shell::LaunchKind::Session,
+        window: None,
+        windowless: false,
+        pid: 0,
+        process: 0,
+    }
+}
+
 impl Surfaces {
     /// The windows of the surface apps started since the last call, which the session's API
     /// publishes from now on beside every other surface's ([`SurfaceWindow`]).
@@ -1040,13 +1054,22 @@ impl Surfaces {
         });
         // The process that will connect the session's services is the one started here: its launch
         // is written before the app has anything to say, as it is for any app the session starts.
+        let mut held = Some(registration);
         if let Some(launches) = &self.launches {
             // A surface app is the session's own program, run in its own place: it is no package
             // in the launcher's sandbox.
             launches.started(child.id(), &surface.app_id, workspace, false);
+            // The daemon decides every launch this session starts, a surface's too: it records
+            // the surface as the system image's app it is, and the app stays held until then.
+            if self.services.is_some() && launches.decided_by_the_daemon() {
+                launches.adopt_holding(surface_launch(surface, workspace), child.id(), held.take());
+            }
         }
-        // The record exists: the app may reach what it published.
-        if let Err(error) = registration.release() {
+        // No daemon decided this one: the session's record alone admits the app, and it may reach
+        // what it published now.
+        if let Some(registration) = held
+            && let Err(error) = registration.release()
+        {
             tracing::warn!(
                 surface = %surface.name,
                 %error,
