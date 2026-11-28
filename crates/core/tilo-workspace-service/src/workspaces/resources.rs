@@ -887,7 +887,7 @@ impl HostedWorkspace {
         {
             return;
         }
-        let Some(bytes) = crate::surfaces::read(&hex::encode(named)) else {
+        let Some(bytes) = crate::surfaces::kept(app, &hex::encode(named)) else {
             return;
         };
         let surfaces = collab_types::app_surface::Surfaces::process();
