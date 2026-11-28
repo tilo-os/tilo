@@ -127,28 +127,6 @@ fn capability(id: &str) -> tilo_permissions::caps::CapOverride {
     .with_id(id)
 }
 
-fn import(proposal: u8) -> crate::document_import::ImportEntry {
-    use collab_types::document_import::{DocumentImportProposalV1, DocumentImportTerms};
-    let key = ed25519_dalek::SigningKey::from_bytes(&[proposal; 32]);
-    crate::document_import::ImportEntry {
-        proposal: DocumentImportProposalV1::new(
-            &DocumentImportTerms {
-                workspace: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),
-                proposal_id: [proposal; 32],
-                app: "so.tilo.notes".into(),
-                document_id: "uuid:0f2b1c00-0000-4000-8000-000000000001".into(),
-                title: "Groceries".into(),
-                document: b"doc".to_vec(),
-                issued_unix: 1,
-                expires_unix: 100,
-            },
-            &key,
-        )
-        .expect("a signed proposal"),
-        decision: None,
-    }
-}
-
 #[test]
 fn two_devices_first_effect_receipts_both_survive_a_merge() {
     let (mut a, _, cert_a, mut b, _, cert_b, now) = pair();
@@ -257,21 +235,6 @@ fn two_devices_first_sandbox_capabilities_both_survive_a_merge() {
     let held = tilo_desktop_model::projection::workspace_sandbox_of(&both);
     let ids: Vec<&str> = held.iter().map(|cap| cap.id.as_str()).collect();
     assert_eq!(ids, ["one", "two"], "both capabilities are kept");
-}
-
-#[test]
-fn two_devices_first_import_proposals_both_survive_a_merge() {
-    let (mut a, mut b) = founded_pair();
-    crate::document_import::put_entry(&mut a, &import(1)).unwrap();
-    crate::document_import::put_entry(&mut b, &import(2)).unwrap();
-    a.commit();
-    b.commit();
-    let both = merged(&a, &b);
-    assert_eq!(
-        crate::document_import::entries(&both).len(),
-        2,
-        "both proposals are kept"
-    );
 }
 
 #[test]

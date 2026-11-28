@@ -139,7 +139,6 @@ pub mod workspace_view;
 
 pub mod durability;
 
-pub mod document_import;
 /// A workspace's membership: the signed operations it is made of, and the
 /// membership every device derives from them.
 pub mod members;

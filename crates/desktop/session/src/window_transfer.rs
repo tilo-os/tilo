@@ -126,6 +126,59 @@ pub(crate) fn withdraw_copy(
     )
 }
 
+/// Ask `to`'s workspace to take in the record `id` of `from`, as the person `daemon` answers,
+/// under the ask id `offer`: titled `title`, with `from`'s workspace named `from_name`, and as a
+/// copy when `keep`. The person may not write it there themselves, so whoever may answers.
+pub(crate) fn offer(
+    daemon: &DaemonShell,
+    (from, to): (&Profile, &Profile),
+    id: &DocumentId,
+    (offer, keep): (&str, bool),
+    (title, from_name): (&str, &str),
+) -> Result<(), Fault> {
+    let mut arguments = serde_json::Map::new();
+    arguments.insert("to".to_owned(), to.workspace.clone().into());
+    arguments.insert("offer".to_owned(), offer.into());
+    arguments.insert("keep".to_owned(), keep.into());
+    arguments.insert("title".to_owned(), title.into());
+    arguments.insert("from_name".to_owned(), from_name.into());
+    invoke(
+        daemon,
+        from,
+        id,
+        tilo_resource_store::OFFER_ACTION,
+        arguments,
+    )
+}
+
+/// `action` of `workspace`'s record of asks with `arguments`, as the person `daemon` answers.
+pub(crate) fn on_asks(
+    daemon: &DaemonShell,
+    workspace: &str,
+    action: &str,
+    arguments: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), Fault> {
+    use tilo_workspace_service::workspaces::record_offers::{APP, KIND, record};
+    // The store's own steps on the record name it by its path under its app; its typed actions
+    // by its kind, the record being the kind's only one.
+    let resource = if action.starts_with('$') {
+        record_path(APP, &record())
+    } else {
+        KIND.to_owned()
+    };
+    let request = InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: APP.to_owned(),
+            address: tilo_actions::ActionAddress::new(resource, action),
+        },
+        arguments,
+    );
+    daemon
+        .invoke_blocking(workspace, request)
+        .map(drop)
+        .map_err(Fault::Refused)
+}
+
 /// `action` of the record `id` of `from`, taking it to `to`'s workspace as `target`.
 fn across(
     daemon: &DaemonShell,

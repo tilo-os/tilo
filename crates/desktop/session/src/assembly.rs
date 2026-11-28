@@ -345,6 +345,9 @@ pub(crate) struct Shared {
     /// The windows carried to another workspace, asked about first.
     #[cfg(target_os = "linux")]
     pub(crate) moves: crate::window_move::Moves,
+    /// The records the person's workspaces were asked to take in, and the person's own asks.
+    #[cfg(target_os = "linux")]
+    pub(crate) record_offers: crate::record_offers::Offers,
     /// The workspaces being branched, put on the shell once what they hold is copied.
     #[cfg(target_os = "linux")]
     pub(crate) branches: crate::workspace_branch::Branches,

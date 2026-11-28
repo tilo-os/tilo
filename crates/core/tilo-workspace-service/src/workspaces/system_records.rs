@@ -172,6 +172,14 @@ pub fn records() -> &'static [SystemRecord] {
                 None,
                 true
             ),
+            // What a workspace's members ask it to take in, which any of them asks and whoever may
+            // write there answers.
+            kept!(
+                super::record_offers::RecordOffers,
+                super::record_offers::APP,
+                None,
+                true
+            ),
         ];
         #[cfg(not(target_arch = "wasm32"))]
         {

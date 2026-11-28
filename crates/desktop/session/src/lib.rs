@@ -372,6 +372,8 @@ mod ready;
 #[cfg(target_os = "linux")]
 mod record_content;
 #[cfg(target_os = "linux")]
+mod record_offers;
+#[cfg(target_os = "linux")]
 pub mod recovery;
 #[cfg(target_os = "linux")]
 mod references;

@@ -502,6 +502,17 @@ impl ResourceActions {
                 .map_err(|error| failed("refused", error))?;
             return Ok(ActionOutput::default());
         }
+        if [
+            tilo_resource_store::ACCEPT_OFFER_ACTION,
+            tilo_resource_store::SETTLE_OFFER_ACTION,
+        ]
+        .contains(&action)
+        {
+            return self.answered(workspace, caller, request).await;
+        }
+        if action == tilo_resource_store::OFFER_ACTION {
+            return self.offered(workspace, (app, id), caller, request).await;
+        }
         let (Some(to), Some(target)) = (argument("to"), argument("target")) else {
             return Err(ReceiptStatus::Rejected {
                 error: ActionCallError::InvalidRequest {
@@ -524,6 +535,85 @@ impl ResourceActions {
         };
         carried.map_err(|error| failed("refused", error))?;
         Ok(ActionOutput::default())
+    }
+
+    /// `caller`'s ask that the workspace `request` names `to` take in the record (`app`, `id`) of
+    /// `workspace`, under the ask id `offer`, as a copy when it says `keep`.
+    async fn offered(
+        &self,
+        workspace: &str,
+        (app, id): (&str, &str),
+        caller: &Caller,
+        request: &InvokeRequest,
+    ) -> Result<ActionOutput, ReceiptStatus> {
+        let arguments = named_arguments(&request.argument).map_err(|status| *status)?;
+        let text = |name: &str| {
+            arguments
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        let (Some(to), Some(offer), Some(title), Some(from_name)) =
+            (text("to"), text("offer"), text("title"), text("from_name"))
+        else {
+            return Err(rejected(ActionCallError::InvalidRequest {
+                reason: "an ask names the workspace it goes `to`, its `offer` id, the record's \
+                         `title` and its workspace's name (`from_name`)"
+                    .to_owned(),
+            }));
+        };
+        let keep = arguments
+            .get("keep")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let workspaces = self
+            .here()
+            .ok_or_else(|| rejected(ActionCallError::UnknownAction))?;
+        workspaces
+            .offer_record(
+                (workspace, &to),
+                (app, id),
+                (&offer, keep),
+                (&title, &from_name),
+                caller,
+            )
+            .await
+            .map_err(|error| failed("refused", error))?;
+        Ok(ActionOutput::default())
+    }
+
+    /// `caller`'s answer to, or settling of, the ask `request` names in `workspace`'s record of
+    /// asks: what an ask taken in founded is the answer's output.
+    async fn answered(
+        &self,
+        workspace: &str,
+        caller: &Caller,
+        request: &InvokeRequest,
+    ) -> Result<ActionOutput, ReceiptStatus> {
+        let arguments = named_arguments(&request.argument).map_err(|status| *status)?;
+        let Some(offer) = arguments.get("offer").and_then(serde_json::Value::as_str) else {
+            return Err(rejected(ActionCallError::InvalidRequest {
+                reason: "an answer names the ask it answers (`offer`)".to_owned(),
+            }));
+        };
+        let workspaces = self
+            .here()
+            .ok_or_else(|| rejected(ActionCallError::UnknownAction))?;
+        if request.target.address.action == tilo_resource_store::SETTLE_OFFER_ACTION {
+            workspaces
+                .settle_offer(workspace, offer, caller)
+                .await
+                .map_err(|error| failed("refused", error))?;
+            return Ok(ActionOutput::default());
+        }
+        let founded = workspaces
+            .accept_offer(workspace, offer, caller)
+            .await
+            .map_err(|error| failed("refused", error))?;
+        Ok(ActionOutput {
+            value: Some(serde_json::json!({ "founded": founded })),
+            ..ActionOutput::default()
+        })
     }
 }
 

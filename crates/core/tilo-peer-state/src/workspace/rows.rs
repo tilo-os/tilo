@@ -25,8 +25,7 @@ const TRUST_KEYS: [&str; 2] = ["package_attestors_v1", "package_revoked_v1"];
 const REGISTRIES_KEY: &str = "package_registries_v1";
 /// The document keys holding what a workspace vouches for the record history it
 /// published and the checkpoint it rests on.
-const CHECKPOINT_KEYS: [&str; 4] = [
-    "document_imports_v1",
+const CHECKPOINT_KEYS: [&str; 3] = [
     "document_checkpoint_coverage_v2",
     "document_durability_receipts_v2",
     "native_checkpoint_root_v1",

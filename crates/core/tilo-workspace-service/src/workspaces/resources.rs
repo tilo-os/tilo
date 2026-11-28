@@ -4052,6 +4052,7 @@ pub(super) fn may_read_in(
 
 #[cfg(any(feature = "apps", feature = "agents"))]
 mod app_records;
+mod offering;
 mod record_changes;
 pub(super) use record_changes::NOT_HELD_YET;
 mod verb_grants;

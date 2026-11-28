@@ -375,6 +375,8 @@ pub(crate) fn put(
         #[cfg(target_os = "linux")]
         crate::call_move::KIND => take_call(details)?,
         #[cfg(target_os = "linux")]
+        crate::record_offers::KIND => take_offered(details)?,
+        #[cfg(target_os = "linux")]
         crate::app_sheets::ADD_KIND => add_app(details)?,
         #[cfg(target_os = "linux")]
         crate::app_sheets::UNINSTALL_KIND => uninstall(details)?,
@@ -640,6 +642,40 @@ fn take_call(details: Value) -> Kind {
     );
     facts.verb = crate::i18n::t("call-move-ask-take");
     facts.decline = Some(crate::i18n::t("call-move-ask-decline"));
+    facts.by = desktop();
+    Some((facts, Reply::Confirm))
+}
+
+/// "Take in “Plan” from Bo?": someone who may only read this workspace offers it a record, which
+/// arrives as the person's own change, with its history and undo, on their yes.
+#[cfg(target_os = "linux")]
+fn take_offered(details: Value) -> Kind {
+    use crate::i18n::{t, t_args};
+    use tilo_ui_base::i18n::ArgValue::Text;
+    let asked: crate::record_offers::TakeQuestion = serde_json::from_value(details).ok()?;
+    let mut facts = asking(
+        t_args(
+            "record-offer-ask-title",
+            &[
+                ("title", Text(asked.title)),
+                ("who", Text(asked.who.clone())),
+            ],
+        ),
+        Some(t_args(
+            if asked.keep {
+                "record-offer-ask-copy"
+            } else {
+                "record-offer-ask-move"
+            },
+            &[
+                ("who", Text(asked.who)),
+                ("from", Text(asked.from)),
+                ("workspace", Text(asked.workspace)),
+            ],
+        )),
+    );
+    facts.verb = t("record-offer-ask-accept");
+    facts.decline = Some(t("record-offer-ask-decline"));
     facts.by = desktop();
     Some((facts, Reply::Confirm))
 }

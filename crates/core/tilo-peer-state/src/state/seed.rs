@@ -140,7 +140,6 @@ fn founding_rows(
         tilo_desktop_model::projection::WORKSPACE_WRITE_REFUSALS_KEY,
         super::CHECKPOINT_CHECKS_KEY,
         super::invitation_receipts::PARTS_KEY,
-        crate::document_import::WORKSPACE_KEY,
         crate::removals::FIELD_V1,
         crate::standing::FIELD_V1,
         crate::coverage::FIELD_V2,

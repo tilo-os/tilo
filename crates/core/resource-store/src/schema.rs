@@ -33,6 +33,19 @@ pub const COPY_ACTION: &str = "$copy";
 /// removal, under the move verb, judged as the caller's removal there.
 pub const WITHDRAW_COPY_ACTION: &str = "$withdraw-copy";
 
+/// The action that asks another workspace to take a resource in, where its caller may not write
+/// it there: the resource as it stands goes into that workspace's record of asks, judged as the
+/// caller taking it out of its own (a move's source side), and nothing is founded yet.
+pub const OFFER_ACTION: &str = "$offer";
+
+/// The action that takes in what an ask offers ([`OFFER_ACTION`]): the resource's founding in the
+/// workspace that keeps the ask, under the move verb, judged as the caller's write there.
+pub const ACCEPT_OFFER_ACTION: &str = "$accept-offer";
+
+/// The action that takes an answered ask out, as its asker: a move taken in leaves the workspace
+/// it came from then, as the asker's removal there.
+pub const SETTLE_OFFER_ACTION: &str = "$settle-offer";
+
 /// The verb that founds an empty resource of a declared kind: an app's record its first write
 /// names no verb of, which the app opens empty. It writes nothing in it. Every schema has it, as
 /// it has the move, and no app declares it.
@@ -75,16 +88,32 @@ pub const MIGRATE_VERB: &str = tilo_actions::stamp::Stamp::MIGRATE_VERB;
 /// recorded step of them. `None` for every other verb, which an app declares or no call names.
 #[must_use]
 pub fn platform_kind(verb: &str) -> Option<tilo_actions::ActionKind> {
-    [MOVE_VERB, MIGRATE_VERB, COPY_ACTION, WITHDRAW_COPY_ACTION]
-        .contains(&verb)
-        .then_some(tilo_actions::ActionKind::Undoable)
+    [
+        MOVE_VERB,
+        MIGRATE_VERB,
+        COPY_ACTION,
+        WITHDRAW_COPY_ACTION,
+        OFFER_ACTION,
+        ACCEPT_OFFER_ACTION,
+        SETTLE_OFFER_ACTION,
+    ]
+    .contains(&verb)
+    .then_some(tilo_actions::ActionKind::Undoable)
 }
 
 /// Whether `action` takes a record of any app's across workspaces, as the store does it and no
-/// app declares: its move, a copy, or a copy taken back.
+/// app declares: its move, a copy, a copy taken back, or an ask to take one in and its answer.
 #[must_use]
 pub fn moves_record(action: &str) -> bool {
-    [MOVE_VERB, COPY_ACTION, WITHDRAW_COPY_ACTION].contains(&action)
+    [
+        MOVE_VERB,
+        COPY_ACTION,
+        WITHDRAW_COPY_ACTION,
+        OFFER_ACTION,
+        ACCEPT_OFFER_ACTION,
+        SETTLE_OFFER_ACTION,
+    ]
+    .contains(&action)
 }
 
 /// The most bytes the arguments of a history verb's change take, as JSON.

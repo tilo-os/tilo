@@ -193,6 +193,7 @@ pub mod membership;
 mod naming_tests;
 pub mod person_list;
 pub mod person_workspace;
+pub mod record_offers;
 #[cfg(test)]
 mod surfaces_tests;
 /// The record kinds the system itself keeps, as one declaration: what judges each, what search

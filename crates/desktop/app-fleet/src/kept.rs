@@ -136,6 +136,9 @@ pub const WORKSPACE_DOCUMENTS: &[WorkspaceDocument] = &[
     // What the person answered about the devices of their machines, kept once for all of them
     // (`tilo-peer-state`'s device answers).
     WorkspaceDocument::kept("so.tilo.identity", "identity.device-answers"),
+    // What members who may not write a record here asked the workspace to take in, until whoever
+    // may answers (`tilo-workspace-service`'s `record_offers`).
+    WorkspaceDocument::kept("so.tilo.offers", "tilo.workspace.offers"),
     // What a workspace's owner alone keeps of it: the labels they gave it and whether keys
     // reaching it alone run commands in its machine unasked (`tilo-server-protocol`'s
     // `workspaces::OWNERSHIP`).

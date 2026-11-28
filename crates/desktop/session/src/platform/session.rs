@@ -2016,6 +2016,10 @@ impl Session {
                 crate::notifications::RoleNotices::of(&notifications),
                 options.wake.handle(),
             ),
+            record_offers: crate::record_offers::Offers::new(
+                crate::notifications::RoleNotices::of(&notifications),
+                options.wake.handle(),
+            ),
             branches: crate::workspace_branch::Branches::default(),
             activities,
             live,
@@ -3192,6 +3196,7 @@ impl Session {
             self.shared.follow_tab_menus();
             self.shared.follow_window_share_asks();
             self.follow_window_moves();
+            self.follow_record_offers();
             self.shared.follow_branches();
             let locked = self.compositor.locked();
             let ran = {

@@ -51,6 +51,13 @@ const COPY: &str = "window-move-copy";
 /// destination on nothing of the window's.
 const FRESH: &str = "window-move-fresh";
 
+/// The action a move's notice offers where the person may not write: ask whoever may to take
+/// what the window shows in.
+const ASK: &str = "window-move-ask-owner";
+
+/// The action the notice of a sent ask offers: take it back while nobody answered it.
+const WITHDRAW: &str = "window-move-withdraw";
+
 /// What the person asked of a window and a workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -106,6 +113,20 @@ struct Asked {
     /// Another window in the workspace it is in shows the same record, which a move would take
     /// from under it: a copy and a fresh window are offered instead.
     blocked: bool,
+    /// Whom the person asks to take the record in, by what they are called, when the person may
+    /// not write it in the destination themselves.
+    whom: Option<String>,
+}
+
+/// An ask that whoever may write in the destination take in the record the window shows.
+struct Offering {
+    /// The ask's id there.
+    id: String,
+    /// Whether the record stays where it is (a copy) or leaves once taken in (a move).
+    keep: bool,
+    /// What the record is called, and whom it asks.
+    title: String,
+    whom: String,
 }
 
 /// The record a window shows, on its way to the workspace the person carried it to.
@@ -143,6 +164,8 @@ struct Crossing {
     /// The tab a copy or a fresh window leaves as it is, when this is one: `tab` is then the tab
     /// made for the window there, which goes again if the app opens nothing in it.
     copying: Option<TabId>,
+    /// The ask that someone else take the record in, when this is one: the window stays as it is.
+    offering: Option<Offering>,
     phase: Phase,
 }
 
@@ -153,6 +176,8 @@ enum Phase {
     Checkpointing(Receiver<Option<HandoffReport>>),
     /// The workspaces' store is moving the record to where the tab went.
     Moving(Receiver<Result<DocumentId, Fault>>),
+    /// The workspaces' store is writing the ask that someone take the record in.
+    Offering(Receiver<Result<(), Fault>>),
     /// The tab waits for the window of the app started in the destination, or the device the
     /// window was offered to says it opened it.
     Opening { since: Instant },
@@ -164,6 +189,9 @@ enum Phase {
 pub(crate) struct Moves {
     /// The moves the person was asked about, by the tag of the notice that asked.
     asking: RefCell<BTreeMap<String, Asked>>,
+    /// The asks the person sent, by the tag of the notice that offers taking each back: the
+    /// workspace it was sent to and its id there.
+    offered: RefCell<BTreeMap<String, (String, String)>>,
     crossing: RefCell<Vec<Crossing>>,
     /// What the person's notices are shown on, where the question and its answer go.
     notices: Rc<dyn Notices>,
@@ -181,6 +209,7 @@ impl Moves {
     pub(crate) fn new(notices: Rc<dyn Notices>, wake: tilo_service::Wake) -> Self {
         Self {
             asking: RefCell::new(BTreeMap::new()),
+            offered: RefCell::new(BTreeMap::new()),
             crossing: RefCell::new(Vec::new()),
             notices,
             wake,
@@ -197,10 +226,17 @@ impl Moves {
         handoff: Option<&WindowFollow>,
     ) {
         for (tag, key) in self.notices.take_chosen_actions() {
+            if let Some(sent) = self.offered.borrow_mut().remove(&tag) {
+                if key == WITHDRAW {
+                    Self::withdraw(shared, sent);
+                }
+                continue;
+            }
             let Some(asked) = self.asking.borrow_mut().remove(&tag) else {
                 continue;
             };
             match key.as_str() {
+                ASK if asked.whom.is_some() => self.offer(shared, handoff, asked),
                 CARRY if !asked.blocked => self.carry(shared, handoff, asked),
                 COPY if asked.carries => self.open_again(shared, handoff, asked, Mode::Copy),
                 FRESH => self.open_again(shared, handoff, asked, Mode::Fresh),
@@ -260,6 +296,16 @@ impl Moves {
             Self::shown_beside(shared, tab, here.workspace.id).contains(&id.as_str().to_owned())
         });
         let carries = shown.is_some();
+        // What the person may not write there themselves, whoever may takes in when asked.
+        let whom = (carries && mode != Mode::Fresh)
+            .then(|| {
+                shared.desktop.with_policy(|policy| {
+                    policy
+                        .handle()
+                        .read(|tree| whom_to_ask(tree, to, &shared.person, &app))
+                })
+            })
+            .flatten();
         let asked = Asked {
             tab,
             from: here.workspace.id,
@@ -273,7 +319,12 @@ impl Moves {
             carries,
             mode,
             blocked,
+            whom,
         };
+        if asked.whom.is_some() {
+            self.ask_owner(asked);
+            return;
+        }
         // A move touches whoever is in either workspace, and one that would take the record from
         // under another window is no move at all; a copy touches only whoever sees it arrive.
         let asks = match mode {
@@ -373,6 +424,214 @@ impl Moves {
         self.notices.show(&notice);
     }
 
+    /// The person may not write what the window shows where they put it: ask them whether to ask
+    /// whoever may to take it in instead, the window staying where it is meanwhile.
+    fn ask_owner(&self, asked: Asked) {
+        let whom = asked.whom.clone().unwrap_or_default();
+        let title = t_args(
+            "window-move-offer-title",
+            &[
+                ("app", asked.app_name.clone().into()),
+                ("workspace", asked.to_name.clone().into()),
+            ],
+        );
+        let lines = [
+            t_args(
+                "window-move-offer-reader",
+                &[
+                    ("workspace", asked.to_name.clone().into()),
+                    ("owner", whom.clone().into()),
+                ],
+            ),
+            t_args(
+                if asked.mode == Mode::Copy {
+                    "window-move-offer-copies"
+                } else {
+                    "window-move-offer-moves"
+                },
+                &[("workspace", asked.from_name.clone().into())],
+            ),
+            t("window-move-offer-withdraw"),
+        ];
+        let choices = vec![
+            (
+                ASK.to_owned(),
+                t_args("window-move-offer-ask", &[("owner", whom.into())]),
+            ),
+            (STAY.to_owned(), t("window-move-ask-stay")),
+        ];
+        let notice =
+            Notice::new(t("window-move-app-name"), 1, title, lines.join("\n")).choosing(choices);
+        self.asking.borrow_mut().insert(notice.tag.clone(), asked);
+        self.notices.show(&notice);
+    }
+
+    /// Ask whoever may write in the destination to take in what the window shows, once its app
+    /// saved it: the window and its record stay where they are until they accept.
+    fn offer(&self, shared: &Shared, handoff: Option<&WindowFollow>, asked: Asked) {
+        let title = shared
+            .desktop
+            .with_policy(|policy| {
+                policy
+                    .handle()
+                    .read(|tree| tab_of(tree, asked.tab).map(|tab| tab.title.clone()))
+            })
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| asked.app_name.clone());
+        let Asked {
+            tab,
+            from,
+            from_name,
+            to_name,
+            to_id,
+            app,
+            app_name,
+            window,
+            mode,
+            whom,
+            ..
+        } = asked;
+        let Some(from_id) = shared.desktop.with_policy(|policy| {
+            policy
+                .handle()
+                .read(|tree| workspace_at(tree, from, &shared.person, &shared.earlier))
+        }) else {
+            self.stayed(
+                &app_name,
+                &to_name,
+                &from_name,
+                &t("window-move-reason-storage"),
+            );
+            return;
+        };
+        let from_id = from_id.id.to_string();
+        let mut crossing = Crossing {
+            tab,
+            from,
+            from_name,
+            from_id: from_id.clone(),
+            to_name,
+            to_id,
+            app,
+            app_name,
+            window,
+            record: None,
+            handing: None,
+            copying: None,
+            offering: Some(Offering {
+                id: uuid::Uuid::new_v4().to_string(),
+                keep: mode == Mode::Copy,
+                title,
+                whom: whom.unwrap_or_default(),
+            }),
+            phase: Phase::Finished,
+        };
+        let Some(id) = Self::travelling(shared, tab) else {
+            return;
+        };
+        let Some(record) = Self::record(shared, &crossing, &from_id, id) else {
+            self.give_up(shared, &crossing, &t("window-move-reason-storage"));
+            return;
+        };
+        crossing.record = Some(record);
+        match handoff {
+            Some(handoff) => {
+                let phase = self.save_first(handoff, &crossing);
+                self.waiting(crossing, phase);
+            }
+            None => self.send_offer(shared, crossing),
+        }
+    }
+
+    /// Write the ask, as the person, into the record of asks of the workspace it goes to.
+    fn send_offer(&self, shared: &Shared, crossing: Crossing) {
+        let (Some(record), Some(offering)) = (crossing.record.as_ref(), crossing.offering.as_ref())
+        else {
+            return;
+        };
+        let (daemon, source, destination, id) = (
+            record.daemon.clone(),
+            record.source.clone(),
+            record.destination.clone(),
+            record.id.clone(),
+        );
+        let (offer, keep, title, from_name) = (
+            offering.id.clone(),
+            offering.keep,
+            offering.title.clone(),
+            crossing.from_name.clone(),
+        );
+        let Some(answers) = window_transfer::off_loop(move || {
+            window_transfer::offer(
+                &daemon,
+                (&source, &destination),
+                &id,
+                (&offer, keep),
+                (&title, &from_name),
+            )
+        }) else {
+            self.give_up(shared, &crossing, &t("window-move-reason-storage"));
+            return;
+        };
+        self.waiting(crossing, Phase::Offering(answers));
+    }
+
+    /// What writing the ask came to: once it is there, the person is told whom it waits for, with
+    /// taking it back on the notice.
+    fn offering(&self, shared: &Shared, crossing: Crossing, answers: Receiver<Result<(), Fault>>) {
+        match answers.try_recv() {
+            Err(TryRecvError::Empty) => self.waiting(crossing, Phase::Offering(answers)),
+            Ok(Ok(())) => {
+                let Some(offering) = crossing.offering else {
+                    return;
+                };
+                let notice = Notice::new(
+                    t("window-move-app-name"),
+                    1,
+                    t_args(
+                        "window-move-offered-title",
+                        &[
+                            ("owner", offering.whom.into()),
+                            ("title", offering.title.into()),
+                        ],
+                    ),
+                    t_args(
+                        "window-move-offered-body",
+                        &[("workspace", crossing.to_name.into())],
+                    ),
+                )
+                .choosing(vec![(
+                    WITHDRAW.to_owned(),
+                    t("window-move-offered-withdraw"),
+                )]);
+                self.offered
+                    .borrow_mut()
+                    .insert(notice.tag.clone(), (crossing.to_id, offering.id));
+                self.notices.show(&notice);
+            }
+            Ok(Err(fault)) => self.give_up(shared, &crossing, &reason(&fault)),
+            Err(TryRecvError::Disconnected) => {
+                self.give_up(shared, &crossing, &t("window-move-reason-storage"));
+            }
+        }
+    }
+
+    /// Take back the ask `offer` the person sent to `workspace`, while nobody answered it.
+    fn withdraw(shared: &Shared, (workspace, offer): (String, String)) {
+        let daemon = shared.daemon.clone();
+        if let Err(error) = window_transfer::off_loop_detached(move || {
+            let mut arguments = serde_json::Map::new();
+            arguments.insert("id".to_owned(), offer.into());
+            if let Err(fault) =
+                window_transfer::on_asks(&daemon, &workspace, "withdraw-offer", arguments)
+            {
+                tracing::warn!(?fault, "an ask answered meanwhile was not taken back");
+            }
+        }) {
+            tracing::warn!(%error, "an ask was not taken back");
+        }
+    }
+
     /// Leave the window where it is and open its app in the workspace the person chose, in a tab of
     /// its own: on a copy of the record the window shows, made once the app saved what it holds,
     /// or on nothing of the window's. A copy whose window never comes is taken back, and the tab
@@ -439,6 +698,7 @@ impl Moves {
             record: None,
             handing: None,
             copying: Some(tab),
+            offering: None,
             phase: Phase::Finished,
         };
         let shown = (mode == Mode::Copy)
@@ -520,6 +780,7 @@ impl Moves {
             record: None,
             handing: None,
             copying: None,
+            offering: None,
             phase: Phase::Finished,
         };
         let Some(id) = Self::travelling(shared, crossing.tab) else {
@@ -613,6 +874,7 @@ impl Moves {
             record: None,
             handing: Some(offer),
             copying: None,
+            offering: None,
             phase: Phase::Finished,
         };
         if !screen.online {
@@ -691,6 +953,7 @@ impl Moves {
         match std::mem::replace(&mut crossing.phase, Phase::Finished) {
             Phase::Checkpointing(answers) => self.checkpointing(shared, crossing, answers),
             Phase::Moving(answers) => self.moving(shared, crossing, answers),
+            Phase::Offering(answers) => self.offering(shared, crossing, answers),
             Phase::Opening { since } => self.opening(shared, compositor, crossing, since),
             Phase::Finished => {}
         }
@@ -710,6 +973,9 @@ impl Moves {
             Err(TryRecvError::Empty) => self.waiting(crossing, Phase::Checkpointing(answers)),
             Ok(Some(HandoffReport::Done { .. })) if crossing.handing.is_some() => {
                 self.hand(shared, crossing);
+            }
+            Ok(Some(HandoffReport::Done { .. })) if crossing.offering.is_some() => {
+                self.send_offer(shared, crossing);
             }
             Ok(Some(HandoffReport::Done { .. })) => self.carry_record(shared, crossing),
             Ok(Some(HandoffReport::Failed { reason, .. })) => {
@@ -907,6 +1173,16 @@ impl Moves {
     /// The move cannot be made: the record goes back where it was, the tab goes back too, and the
     /// person is told why.
     fn give_up(&self, shared: &Shared, crossing: &Crossing, why: &str) {
+        // An ask left everything where it was, and nothing of it was written.
+        if crossing.offering.is_some() {
+            self.stayed(
+                &crossing.app_name,
+                &crossing.to_name,
+                &crossing.from_name,
+                why,
+            );
+            return;
+        }
         // A copy or a fresh window left its window as it was: the copy and the tab made for it go.
         if crossing.copying.is_some() {
             Self::bring_back(crossing);
@@ -1085,15 +1361,47 @@ struct TabWindow {
     workspace: WorkspaceRead,
 }
 
-/// The tile `tab` holds, as the shell has it.
-fn tab_tile(tree: &Layout, tab: TabId) -> Option<&TileContent> {
+/// The tab `tab`, as the shell has it.
+fn tab_of(tree: &Layout, tab: TabId) -> Option<&tilo_desktop_model::Tab> {
     tree.workspaces
         .iter()
         .flat_map(|workspace| &workspace.strips)
         .flat_map(|strip| &strip.window_groups)
         .flat_map(|group| &group.tabs)
         .find(|held| held.id == tab)
-        .map(|held| &held.tile)
+}
+
+/// The tile `tab` holds, as the shell has it.
+fn tab_tile(tree: &Layout, tab: TabId) -> Option<&TileContent> {
+    tab_of(tree, tab).map(|held| &held.tile)
+}
+
+/// Whom `person` asks to take in `app`'s records in the workspace at `to`, by what they are
+/// called: `None` when they may write them there themselves. The workspace decides what is
+/// written in it again when the record arrives; this only says what to offer.
+fn whom_to_ask(tree: &Layout, to: WorkspaceId, person: &str, app: &str) -> Option<String> {
+    let workspace = tree.workspaces.iter().find(|held| held.id() == to)?;
+    let policy = &workspace.policy;
+    // A workspace this shell knows no owner of yet says nothing of who writes there: the move is
+    // tried, and the store decides it.
+    let owner = policy.owner()?;
+    // Only a member is asked about: anyone else has no part of it to ask in.
+    policy.role_of(person)?;
+    let writes = owner == person
+        || policy.answer_at(
+            person,
+            &policy.node().app(app),
+            tilo_action_types::ActionKind::Undoable,
+            tilo_clock::unix_now(),
+        ) == tilo_action_policy::Answer::Allow;
+    if writes {
+        return None;
+    }
+    Some(
+        workspace
+            .person_name(owner)
+            .map_or_else(|| t("window-move-offer-the-owner"), str::to_owned),
+    )
 }
 
 /// The workspace the tab `tab` stands in.
@@ -2300,6 +2608,128 @@ verbs = [
             shell.notes(&shell.to_id).is_empty(),
             "nothing of it went there"
         );
+    }
+
+    /// The person may only read the workspace behind, which someone else owns: a move there asks
+    /// whether to ask its owner instead, and nothing more. Asking writes the note, as the app saved
+    /// it, into that workspace's record of asks, leaves the window and the note where they are,
+    /// and tells the person whom it waits for; taking it back there leaves it taken back.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test's whole flow, from the move to taking the ask back"
+    )]
+    fn a_move_into_a_workspace_the_person_only_reads_asks_its_owner_and_the_ask_can_be_withdrawn() {
+        use tilo_workspace_service::workspaces::record_offers::{
+            APP, RecordOffers, WITHDRAWN, record,
+        };
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut shell = Shell::new_elsewhere(Some(WorkspaceId::from_u128(2)));
+        shell.grant(&shell.from.clone(), tilo_action_policy::Answer::Allow);
+        let showing = shell.showing("first draft");
+        // The person as this shell names them, a reader of the workspace behind.
+        let person = shell.session.shared.person.clone();
+        let mut layout = shell.session.handle().read(Clone::clone);
+        if let Some(away) = layout
+            .workspaces
+            .iter_mut()
+            .find(|held| held.id() == shell.to)
+        {
+            away.policy.set_owner(hex::encode(ANOTHER));
+            away.policy.add_member(person, Role::Viewer);
+        }
+        shell.session.handle().replace_tree(layout);
+        let (workspaces, to) = (shell.device.workspaces().clone(), shell.to_id.clone());
+        let asks = || {
+            let (workspaces, to) = (workspaces.clone(), to.clone());
+            tilo_rt::app()
+                .block_on(async move {
+                    tilo_workspace_service::workspaces::person_workspace::read_on::<RecordOffers>(
+                        &workspaces,
+                        &to,
+                        (APP, &record()),
+                    )
+                    .await
+                })
+                .expect("the runtime runs")
+                .map(|asks| asks.offers)
+                .unwrap_or_default()
+        };
+
+        shell
+            .session
+            .handle()
+            .choose_window_menu(shell.tab, &move_to_workspace_id(shell.to), None)
+            .expect("the person moves the window");
+        let sheet = shell.sheet();
+        assert_eq!(offered(&sheet), [ASK, STAY], "only asking and staying");
+        let reader = t_args(
+            "window-move-offer-reader",
+            &[
+                ("workspace", "Away".into()),
+                ("owner", t("window-move-offer-the-owner").into()),
+            ],
+        );
+        assert!(
+            sheet.notification.body.contains(&reader),
+            "the sheet says why: {:?}",
+            sheet.notification.body
+        );
+        shell
+            .session
+            .notifications()
+            .invoke_action(sheet.notification.id, ASK);
+        let tab = shell.tab;
+        wait(
+            &mut shell.session,
+            "the ask waits for the app to save",
+            |session| session.shared.moves.checkpoint_asked(tab).then_some(()),
+        );
+        shell.typed(&showing, " and more");
+        shell.saved();
+        let sent = wait(&mut shell.session, "the person is told", |session| {
+            session
+                .notifications()
+                .feed()
+                .banners
+                .into_iter()
+                .find(|banner| banner.actions.iter().any(|(key, _)| key == WITHDRAW))
+        });
+        let held = asks();
+        let (id, ask) = held
+            .iter()
+            .next()
+            .expect("the ask is in the workspace behind");
+        assert_eq!(
+            (ask.record.0.as_str(), ask.keep, ask.state.0.as_str()),
+            (showing.as_str(), false, "asked"),
+            "a move of the note, waiting"
+        );
+        assert!(!ask.content.0.is_empty(), "with what the app saved");
+        shell.stays();
+        assert_eq!(
+            shell.note(&shell.from, &showing).as_deref(),
+            Some("first draft and more"),
+            "the note stays where it was"
+        );
+        assert!(
+            shell.notes(&shell.to_id).is_empty(),
+            "nothing is written there"
+        );
+        assert_eq!(starts(&shell.started), 1, "no app starts there");
+
+        let id = id.clone();
+        shell
+            .session
+            .notifications()
+            .invoke_action(sent.notification.id, WITHDRAW);
+        // Taken back, and then taken out by the person's own device once it reads it so.
+        wait(&mut shell.session, "the ask is taken back", |_| {
+            asks()
+                .get(&id)
+                .is_none_or(|ask| ask.state.0 == WITHDRAWN)
+                .then_some(())
+        });
     }
 
     /// A second window on the same record blocks a move, which would take the record from under

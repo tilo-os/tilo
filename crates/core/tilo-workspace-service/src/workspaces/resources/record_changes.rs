@@ -11,6 +11,30 @@ use tilo_resource_store::Stamp;
 use super::super::wanted_keys::{KeyWaits, Unkept, write_with_keys};
 use super::super::{HostedWorkspace, Workspaces};
 
+/// What `held` (a record's saved content document) holds now, written afresh as one change under
+/// `stamp`, when one is given: the history it had stays where it was. Nothing held writes an
+/// empty document.
+///
+/// # Errors
+/// `held` does not read as a document, or its content does not copy.
+pub(super) fn written_afresh(
+    held: Option<&[u8]>,
+    stamp: Option<&Stamp>,
+) -> Result<automerge::AutoCommit, String> {
+    let mut moved = automerge::AutoCommit::new();
+    if let Some(held) = held {
+        let held = automerge::AutoCommit::load(held).map_err(|error| error.to_string())?;
+        tilo_resource::evolution::copy_into(&held, &mut moved)
+            .map_err(|error| error.to_string())?;
+    }
+    let options = automerge::transaction::CommitOptions::default();
+    moved.commit_with(match stamp {
+        Some(stamp) => options.with_message(stamp.message()),
+        None => options,
+    });
+    Ok(moved)
+}
+
 /// The kind `app`'s record `record` is in `store`: `kind` when the route named one the app
 /// declares, else whichever of the app's kinds holds it. `None` for a record the store holds
 /// none of, or one of another app's kinds.
@@ -638,51 +662,14 @@ impl Workspaces {
         }
         let device = self.member_identity()?;
         let author = device.device();
-        let stamp = Stamp {
-            verb: tilo_resource_store::MOVE_VERB.to_owned(),
-            invoker: Stamp::by(&caller.acting().by),
-            invocation: uuid::Uuid::new_v4().to_string(),
-            device: hex::encode(author),
-            device_name: device.cert.device_label.clone(),
-            ..Stamp::default()
-        };
-        let source = self
-            .workspace(from)
-            .await
-            .map_err(|error| error.to_string())?;
-        let (kind, held, removal) = {
-            let mut hosted = source.lock().await;
-            let mut store = self.store_of(&mut hosted);
-            let kind = kind_of(&self.inner.host.surfaces, &store, app, None, record)
-                .ok_or_else(|| format!("{app} keeps no record {record} in {from}"))?;
-            let held = store
-                .content_document(&kind, record)
-                .map_err(|error| error.to_string())?
-                .map(automerge::Automerge::save);
-            let removal = Command::Remove {
-                kind: kind.clone(),
-                id: record.to_owned(),
-                stamp: stamp.clone(),
-            };
-            let removal = tilo_resource_store::wire::draft(&mut store, removal)
-                .map_err(|refused| refused.error.to_string())?;
-            drop(store);
-            self.would_keep(&mut hosted, (caller, author), (app, &kind), &removal)
-                .map_err(|refused| format!("{from} refuses the record leaving: {refused}"))?;
-            (kind, held, removal)
-        };
-        // What it holds now, written afresh as the move's own change: the history it had stays
-        // with the workspace it leaves.
-        let mut moved = automerge::AutoCommit::new();
-        if let Some(held) = held {
-            let held = automerge::AutoCommit::load(&held).map_err(|error| error.to_string())?;
-            tilo_resource::evolution::copy_into(&held, &mut moved)
-                .map_err(|error| error.to_string())?;
-        }
-        moved.commit_with(
-            automerge::transaction::CommitOptions::default().with_message(stamp.message()),
-        );
-        let content: Vec<AmChange> = moved.get_changes(&[]).into_iter().collect();
+        let stamp = Self::move_stamp(&device, caller);
+        let (kind, held) = self
+            .taken_out(from, (app, record), (caller, author), &stamp)
+            .await?;
+        let content = written_afresh(held.as_deref(), Some(&stamp))?
+            .get_changes(&[])
+            .into_iter()
+            .collect();
 
         let destination = self
             .workspace(to)
@@ -697,17 +684,91 @@ impl Workspaces {
             (caller, author),
         )
         .await?;
-        // Drafted again under the hold that keeps it, as the source stands then: a wait for keys
-        // lets the hold go before the removal is kept.
-        drop(removal);
         if keep {
             return Ok(());
         }
-        let (device, kind, stamp) = (&device, &kind, &stamp);
+        self.remove_moved(from, (app, &kind, record), (caller, &device), &stamp)
+            .await
+    }
+
+    /// The stamp of a move `caller` makes on this device: the move verb, them as its invoker.
+    pub(super) fn move_stamp(
+        device: &super::super::MemberDevice,
+        caller: &tilo_actions::remote::Caller,
+    ) -> Stamp {
+        Stamp {
+            verb: tilo_resource_store::MOVE_VERB.to_owned(),
+            invoker: Stamp::by(&caller.acting().by),
+            invocation: uuid::Uuid::new_v4().to_string(),
+            device: hex::encode(device.device()),
+            device_name: device.cert.device_label.clone(),
+            ..Stamp::default()
+        }
+    }
+
+    /// `app`'s record `record` of `from`, as a move takes it out: its kind and what it holds
+    /// now, judged first as `caller`'s removal there under `stamp`, so whoever may not take it
+    /// out of `from` reads nothing of it here.
+    ///
+    /// # Errors
+    /// The record is not here, or `from` refuses it leaving.
+    pub(super) async fn taken_out(
+        &self,
+        from: &str,
+        (app, record): (&str, &str),
+        (caller, author): (&tilo_actions::remote::Caller, [u8; 32]),
+        stamp: &Stamp,
+    ) -> Result<(String, Option<Vec<u8>>), String> {
+        let source = self
+            .workspace(from)
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut hosted = source.lock().await;
+        let mut store = self.store_of(&mut hosted);
+        let kind = kind_of(&self.inner.host.surfaces, &store, app, None, record)
+            .ok_or_else(|| format!("{app} keeps no record {record} in {from}"))?;
+        let held = store
+            .content_document(&kind, record)
+            .map_err(|error| error.to_string())?
+            .map(automerge::Automerge::save);
+        let removal = Command::Remove {
+            kind: kind.clone(),
+            id: record.to_owned(),
+            stamp: stamp.clone(),
+        };
+        let removal = tilo_resource_store::wire::draft(&mut store, removal)
+            .map_err(|refused| refused.error.to_string())?;
+        drop(store);
+        self.would_keep(&mut hosted, (caller, author), (app, &kind), &removal)
+            .map_err(|refused| format!("{from} refuses the record leaving: {refused}"))?;
+        Ok((kind, held))
+    }
+
+    /// Remove `app`'s record `record` of `kind` from `from` as the departure of a move `caller`
+    /// made under `stamp`, judged as their removal there, drafted under the hold that keeps it:
+    /// a wait for keys lets the hold go before the removal is kept.
+    ///
+    /// # Errors
+    /// `from` refuses the record leaving, or the removal could not be kept.
+    pub(super) async fn remove_moved(
+        &self,
+        from: &str,
+        (app, kind, record): (&str, &str, &str),
+        (caller, device): (
+            &tilo_actions::remote::Caller,
+            &std::sync::Arc<super::super::MemberDevice>,
+        ),
+        stamp: &Stamp,
+    ) -> Result<(), String> {
+        let source = self
+            .workspace(from)
+            .await
+            .map_err(|error| error.to_string())?;
+        let author = device.device();
         write_with_keys(&source, move |mut hosted| {
             let device = std::sync::Arc::clone(device);
             let removal = Command::Remove {
-                kind: kind.clone(),
+                kind: kind.to_owned(),
                 id: record.to_owned(),
                 stamp: stamp.clone(),
             };
@@ -715,13 +776,8 @@ impl Workspaces {
                 let removal =
                     tilo_resource_store::wire::draft(&mut self.store_of(&mut hosted), removal)
                         .map_err(|refused| refused.error.to_string())?;
-                self.would_keep(
-                    &mut hosted,
-                    (caller, author),
-                    (app, kind.as_str()),
-                    &removal,
-                )
-                .map_err(|refused| format!("{from} refuses the record leaving: {refused}"))?;
+                self.would_keep(&mut hosted, (caller, author), (app, kind), &removal)
+                    .map_err(|refused| format!("{from} refuses the record leaving: {refused}"))?;
                 self.keep_writes(hosted, device, app, removal, None)
                     .await
                     .map(drop)
@@ -733,7 +789,7 @@ impl Workspaces {
     /// Found `app`'s record `target` in `to`'s store as `destination` holds it, a moved record's
     /// arrival under the move verb: `stamp` and `content` as the move wrote them, kept as
     /// `device`'s write for `caller`, under `destination`'s lock.
-    async fn found_moved(
+    pub(super) async fn found_moved(
         &self,
         (destination, device): (
             std::sync::Arc<tokio::sync::Mutex<HostedWorkspace>>,
@@ -1145,7 +1201,7 @@ impl Workspaces {
     /// Whether `writes` of a move of `app`'s record of `kind`, drafted against `hosted`'s
     /// store, would be kept there as the device `author`'s writes for `caller`, judged without
     /// keeping any of them.
-    fn would_keep(
+    pub(super) fn would_keep(
         &self,
         hosted: &mut HostedWorkspace,
         (caller, author): (&tilo_actions::remote::Caller, [u8; 32]),
@@ -2295,6 +2351,356 @@ mod tests {
         assert!(refused.is_err(), "{refused:?}");
         assert_eq!(title_in(workspaces, &garage, "plan").await, None);
     }
+
+    /// The owner's device holding Kitchen, with the note "plan" in it, and Garage; and the
+    /// device of Bo, who edits Kitchen and may only read Garage, holding both. Each device writes
+    /// as its own person, as every device does.
+    async fn bo_and_two_rooms(
+        dirs: (&std::path::Path, &std::path::Path),
+    ) -> (TestHost, TestHost, String, String) {
+        use crate::workspaces::fixtures::{group_keys, invitation_as, laptop, member_service};
+        use tilo_server_protocol::workspaces::Role;
+        let (key, cert) = hosting_device_with(tilo_user_identity::DeviceCapabilities::member());
+        let owner = started(dirs.0, &(key, cert.clone(), group_keys())).await;
+        let workspaces = owner.workspaces();
+        workspaces
+            .offer_own_workspaces(OwnWorkspaceOffer::free("tilo.test"))
+            .unwrap();
+        let kitchen = room(workspaces, "Kitchen").await;
+        let garage = room(workspaces, "Garage").await;
+        let me = caller_of(workspaces, &kitchen).acting().by.clone();
+        let mut note = automerge::AutoCommit::new();
+        note.put(automerge::ROOT, "title", "Plan").unwrap();
+        commit(&mut note, &typed_by(&me));
+        write(workspaces, &kitchen, "plan", note.save())
+            .await
+            .expect("the owner writes the note");
+        crate::resource_actions::register(workspaces);
+
+        let device = laptop(61);
+        let invitations = [
+            invitation_as(&owner, &cert, &kitchen, 61, &device.1, Role::Editor).await,
+            invitation_as(&owner, &cert, &garage, 62, &device.1, Role::Viewer).await,
+        ];
+        let bo = member_service(dirs.1, device).await;
+        crate::workspaces::keep_surface(
+            &bo.workspaces().inner.host.surfaces,
+            NOTES,
+            SURFACE.as_bytes(),
+        )
+        .unwrap();
+        crate::resource_actions::register(bo.workspaces());
+        for invitation in invitations {
+            let joined = bo
+                .workspaces()
+                .join_member(&invitation)
+                .await
+                .expect("Bo takes the workspace in");
+            let mut caught_up = bo
+                .workspaces()
+                .member_caught_up(joined)
+                .expect("the copy is linked to the owner's device");
+            tilo_test_env::within("Bo's copy catches up", async {
+                caught_up
+                    .wait_for(|caught_up| *caught_up)
+                    .await
+                    .expect("the copy's link stays open");
+            })
+            .await;
+        }
+        reaches(bo.workspaces(), "Bo's device holds the note", |held| {
+            let kitchen = kitchen.clone();
+            async move { title_in(&held, &kitchen, "plan").await.is_some() }
+        })
+        .await;
+        (owner, bo, kitchen, garage)
+    }
+
+    /// Wait until `done` says `workspaces` reads what it waits for.
+    async fn reaches<F, D>(workspaces: &Workspaces, what: &str, done: D)
+    where
+        D: Fn(Workspaces) -> F + Send + Sync,
+        F: std::future::Future<Output = bool> + Send,
+    {
+        tilo_test_env::within(what, async {
+            while !done(workspaces.clone()).await {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+    }
+
+    /// The ask `offer` in `workspace`'s record of asks, as `workspaces` holds it.
+    async fn ask_in(
+        workspaces: &Workspaces,
+        workspace: &str,
+        offer: &str,
+    ) -> Option<crate::workspaces::record_offers::RecordOffer> {
+        use crate::workspaces::record_offers::{APP, RecordOffers, record};
+        crate::workspaces::person_workspace::read_on::<RecordOffers>(
+            workspaces,
+            workspace,
+            (APP, &record()),
+        )
+        .await
+        .ok()?
+        .offers
+        .get(offer)
+        .cloned()
+    }
+
+    /// Wait until `workspaces` reads the ask `offer` of `workspace` as `done` says.
+    async fn ask_reaches(
+        workspaces: &Workspaces,
+        (workspace, offer): (&str, &str),
+        what: &str,
+        done: fn(Option<&crate::workspaces::record_offers::RecordOffer>) -> bool,
+    ) {
+        reaches(workspaces, what, |held| {
+            let (workspace, offer) = (workspace.to_owned(), offer.to_owned());
+            async move { done(ask_in(&held, &workspace, &offer).await.as_ref()) }
+        })
+        .await;
+    }
+
+    /// How the device's own person's call of the record of asks' action `action` with
+    /// `arguments` ended in `workspace`.
+    async fn on_asks(
+        workspaces: &Workspaces,
+        workspace: &str,
+        action: &str,
+        arguments: &serde_json::Value,
+    ) -> tilo_actions::remote::ReceiptStatus {
+        use crate::workspaces::record_offers::{APP, KIND};
+        let request = tilo_actions::remote::InvokeRequest::plain(
+            tilo_actions::remote::RemoteActionTarget {
+                provider: APP.to_owned(),
+                address: tilo_actions::ActionAddress::new(KIND, action),
+            },
+            arguments.as_object().cloned().unwrap(),
+        );
+        workspaces
+            .providers()
+            .invoke(&caller_of(workspaces, workspace), request)
+            .expect("the device applies the record of asks' actions")
+            .await
+            .expect("the action answers")
+            .expect("the action was taken")
+            .status
+    }
+
+    /// Bo may only read Garage, so a move of Kitchen's note there is refused him; he asks
+    /// instead, from his own device. He cannot take his own ask in; the owner does, on theirs, as
+    /// their own write, and the note leaves Kitchen once Bo's device holds what was taken in and
+    /// he takes the answered ask out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ask's whole way, across both devices"
+    )]
+    async fn an_ask_a_reader_makes_is_taken_in_by_a_writer_and_the_move_leaves_once_settled() {
+        use crate::workspaces::record_offers::{ACCEPTED, ASKED};
+        let dirs = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (owner, bo, kitchen, garage) =
+            Box::pin(bo_and_two_rooms((dirs.0.path(), dirs.1.path()))).await;
+        let (mine, his) = (owner.workspaces(), bo.workspaces());
+
+        let refused = his
+            .move_record(
+                (&kitchen, &garage),
+                (NOTES, "plan", "plan"),
+                &caller_of(his, &kitchen),
+            )
+            .await;
+        assert!(refused.is_err(), "a reader moves nothing in: {refused:?}");
+        his.offer_record(
+            (&kitchen, &garage),
+            (NOTES, "plan"),
+            ("ask-1", false),
+            ("Plan", "Kitchen"),
+            &caller_of(his, &kitchen),
+        )
+        .await
+        .expect("a reader asks");
+        ask_reaches(
+            mine,
+            (&garage, "ask-1"),
+            "the ask reaches the owner",
+            |ask| ask.is_some(),
+        )
+        .await;
+        let asked = ask_in(mine, &garage, "ask-1").await.unwrap();
+        assert_eq!(
+            (asked.state.0.as_str(), asked.title.0.as_str(), asked.keep),
+            (ASKED, "Plan", false)
+        );
+
+        let own = his
+            .accept_offer(&garage, "ask-1", &caller_of(his, &garage))
+            .await;
+        assert!(
+            own.as_ref()
+                .is_err_and(|error| error.contains("does not let you answer")),
+            "a reader takes nothing in: {own:?}"
+        );
+        assert!(ask_in(his, &garage, "ask-1").await.unwrap().waits());
+
+        let founded = mine
+            .accept_offer(&garage, "ask-1", &caller_of(mine, &garage))
+            .await
+            .expect("the owner takes it in");
+        assert_eq!(
+            title_in(mine, &garage, &founded).await.as_deref(),
+            Some("Plan"),
+            "the note arrives whole"
+        );
+        let answered = ask_in(mine, &garage, "ask-1").await.unwrap();
+        assert_eq!(
+            (answered.state.0.as_str(), answered.founded.0.as_str()),
+            (ACCEPTED, founded.as_str())
+        );
+        assert!(answered.content.0.is_empty(), "the answer keeps no copy");
+        assert_eq!(
+            title_in(mine, &kitchen, "plan").await.as_deref(),
+            Some("Plan"),
+            "it leaves Kitchen only once Bo takes the answer"
+        );
+
+        let theirs = mine
+            .settle_offer(&garage, "ask-1", &caller_of(mine, &garage))
+            .await;
+        assert!(theirs.is_err(), "only Bo takes his ask out: {theirs:?}");
+        ask_reaches(his, (&garage, "ask-1"), "Bo reads the answer", |ask| {
+            ask.is_some_and(|ask| ask.state.0 == ACCEPTED)
+        })
+        .await;
+        let settled =
+            tilo_test_env::within("Bo takes the answer once the note reached him", async {
+                loop {
+                    match his
+                        .settle_offer(&garage, "ask-1", &caller_of(his, &garage))
+                        .await
+                    {
+                        Ok(()) => return,
+                        Err(error) if error.contains("has not reached this device") => {
+                            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                        }
+                        Err(error) => panic!("Bo takes the answered ask out: {error}"),
+                    }
+                }
+            });
+        settled.await;
+        assert_eq!(title_in(his, &kitchen, "plan").await, None);
+        reaches(mine, "the note leaves Kitchen", |held| {
+            let kitchen = kitchen.clone();
+            async move { title_in(&held, &kitchen, "plan").await.is_none() }
+        })
+        .await;
+        assert_eq!(
+            title_in(mine, &garage, &founded).await.as_deref(),
+            Some("Plan")
+        );
+        ask_reaches(mine, (&garage, "ask-1"), "the ask is taken out", |ask| {
+            ask.is_none()
+        })
+        .await;
+    }
+
+    /// An ask the owner turns down says why to whoever made it and leaves the note where it was;
+    /// one taken back is taken back by its asker alone, and nobody takes it in after.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_ask_turned_down_says_why_and_one_taken_back_is_taken_in_by_nobody() {
+        use crate::workspaces::record_offers::{DECLINED, WITHDRAWN};
+        use tilo_actions::remote::ReceiptStatus;
+        let dirs = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (owner, bo, kitchen, garage) =
+            Box::pin(bo_and_two_rooms((dirs.0.path(), dirs.1.path()))).await;
+        let (mine, his) = (owner.workspaces(), bo.workspaces());
+        let ask = |offer: &'static str| {
+            let (kitchen, garage) = (kitchen.clone(), garage.clone());
+            async move {
+                his.offer_record(
+                    (&kitchen, &garage),
+                    (NOTES, "plan"),
+                    (offer, true),
+                    ("Plan", "Kitchen"),
+                    &caller_of(his, &kitchen),
+                )
+                .await
+                .expect("a reader asks");
+                ask_reaches(mine, (&garage, offer), "the ask reaches the owner", |ask| {
+                    ask.is_some()
+                })
+                .await;
+            }
+        };
+
+        ask("ask-2").await;
+        let declined = on_asks(
+            mine,
+            &garage,
+            "answer-offer",
+            &serde_json::json!({"id": "ask-2", "accepted": false, "founded": "", "reason": "Not here"}),
+        )
+        .await;
+        assert!(
+            matches!(declined, ReceiptStatus::Completed { .. }),
+            "{declined:?}"
+        );
+        ask_reaches(his, (&garage, "ask-2"), "Bo reads the answer", |ask| {
+            ask.is_some_and(|ask| ask.state.0 == DECLINED && ask.reason.0 == "Not here")
+        })
+        .await;
+        his.settle_offer(&garage, "ask-2", &caller_of(his, &garage))
+            .await
+            .expect("Bo takes the answer");
+        assert!(ask_in(his, &garage, "ask-2").await.is_none());
+        assert_eq!(
+            title_in(his, &kitchen, "plan").await.as_deref(),
+            Some("Plan"),
+            "a note turned down stays where it was"
+        );
+
+        ask("ask-3").await;
+        let theirs = on_asks(
+            mine,
+            &garage,
+            "withdraw-offer",
+            &serde_json::json!({"id": "ask-3"}),
+        )
+        .await;
+        assert!(
+            !matches!(theirs, ReceiptStatus::Completed { .. }),
+            "only Bo takes his ask back: {theirs:?}"
+        );
+        let withdrawn = on_asks(
+            his,
+            &garage,
+            "withdraw-offer",
+            &serde_json::json!({"id": "ask-3"}),
+        )
+        .await;
+        assert!(
+            matches!(withdrawn, ReceiptStatus::Completed { .. }),
+            "{withdrawn:?}"
+        );
+        ask_reaches(
+            mine,
+            (&garage, "ask-3"),
+            "the owner reads it taken back",
+            |ask| ask.is_some_and(|ask| ask.state.0 == WITHDRAWN),
+        )
+        .await;
+        let late = mine
+            .accept_offer(&garage, "ask-3", &caller_of(mine, &garage))
+            .await;
+        assert!(
+            late.as_ref()
+                .is_err_and(|error| error.contains("taken back")),
+            "{late:?}"
+        );
+    }
+
     /// The items `record` of the notes app keeps in `workspace`'s store, in order.
     async fn items_in(workspaces: &Workspaces, workspace: &str, record: &str) -> Vec<String> {
         use automerge::ReadDoc as _;

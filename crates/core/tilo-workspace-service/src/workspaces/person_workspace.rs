@@ -391,8 +391,24 @@ pub(super) fn invoke<R: Resource>(
     action: Invoke<R>,
     keeps: &str,
 ) -> Result<(), String> {
+    let person = tilo_actions::Acting::person(hex::encode(cert.user_public_key).as_str());
+    invoke_acting(doc, (cert, person), app, action, keeps)
+}
+
+/// [`invoke`], as `acting` invokes it on `cert`'s device: what this device writes for whoever
+/// asked it, which every holder decides as that invoker.
+///
+/// # Errors
+/// The action was refused.
+pub(super) fn invoke_acting<R: Resource>(
+    doc: &mut automerge::AutoCommit,
+    (cert, acting): (&tilo_user_identity::DeviceCert, tilo_actions::Acting),
+    app: &str,
+    action: Invoke<R>,
+    keeps: &str,
+) -> Result<(), String> {
     let replica = Replica::<R>::from_doc(std::mem::take(doc))
-        .as_invoker(&hex::encode(cert.user_public_key))
+        .as_invoker_acting(acting)
         .at_record(keeps);
     // The record is the app's: every device decides the change against that app's surface, and
     // a change naming no app has one guessed from the kind's id, which the record's app does

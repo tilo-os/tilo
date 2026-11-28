@@ -118,6 +118,32 @@ pub const COMMENTS_FIELD: &str = "comments";
 /// (only its author).
 pub const DISCUSSION_APP: &str = "so.tilo.lang.discussion";
 
+/// The system's record of what a workspace's members ask it to take in: a record of another
+/// workspace someone who may not write it here offers, for whoever may write its kind to take in
+/// or turn down.
+pub const OFFERS_APP: &str = "so.tilo.offers";
+
+/// The kind of [`OFFERS_APP`]'s one record in each workspace.
+pub const OFFERS_KIND: &str = "tilo.workspace.offers";
+
+/// The verb that answers an offer in [`OFFERS_APP`]'s record: taking it in or turning it down,
+/// which only whoever may write the workspace does. Every other write there (offering, taking
+/// one's own offer back or out, which the record checks is theirs) is every member's.
+pub const ANSWER_OFFER_VERB: &str = "answer-offer";
+
+/// Where offering a workspace a record is judged: [`OFFERS_APP`]'s record, and below it.
+#[must_use]
+pub fn offering(workspace: &str) -> TreePath {
+    TreePath::workspace(workspace).app(OFFERS_APP)
+}
+
+/// Where answering an offer is judged: [`ANSWER_OFFER_VERB`] on [`OFFERS_APP`]'s record, at
+/// whatever depth a call names it.
+#[must_use]
+pub fn answering_offers(workspace: &str) -> TreePath {
+    offering(workspace).rest().action(ANSWER_OFFER_VERB)
+}
+
 /// The field holding reactions, wherever a model keeps them
 /// (`tilo_resource::Reactions`). Reacting is commenting's smallest form, so
 /// the Commenter preset covers it at any depth too.
@@ -857,8 +883,8 @@ impl Preset {
 ///
 /// | Role | Grants on the workspace |
 /// |---|---|
-/// | Viewer | Read: Allow |
-/// | Commenter | Read: Allow; comments, reactions, the discussion app: Allow (Undoable) |
+/// | Viewer | Read: Allow; asking the workspace to take a record in ([`offering`]): Allow |
+/// | Commenter | as Viewer; comments, reactions, the discussion app: Allow (Undoable) |
 /// | Editor | Read, Undoable: Allow; Outside: Ask; governance, moderation, people's views of the layout: Deny |
 /// | Moderator | as Editor; moderation: Allow; `remove-member`, `ban`, `unban`, `restrict`, `unrestrict`, `rename`: Allow |
 /// | Owner | everything: Allow |
@@ -886,13 +912,21 @@ pub fn role_rules(role: Role, workspace: &str) -> Vec<Rule> {
 fn shown_role_rules(role: Role, workspace: &str) -> Vec<Rule> {
     let workspace_node = TreePath::workspace(workspace);
     match role {
-        Role::Viewer => vec![Rule::new(workspace_node, KindSet::READ, Answer::Allow)],
-        Role::Commenter => vec![
-            Rule::new(workspace_node, KindSet::READ, Answer::Allow),
-            Rule::new(comments(workspace), KindSet::UNDOABLE, Answer::Allow),
-            Rule::new(reactions(workspace), KindSet::UNDOABLE, Answer::Allow),
-            Rule::new(discussion(workspace), KindSet::UNDOABLE, Answer::Allow),
-        ],
+        Role::Viewer => {
+            let mut rules = vec![Rule::new(workspace_node, KindSet::READ, Answer::Allow)];
+            rules.extend(asking(workspace));
+            rules
+        }
+        Role::Commenter => {
+            let mut rules = vec![
+                Rule::new(workspace_node, KindSet::READ, Answer::Allow),
+                Rule::new(comments(workspace), KindSet::UNDOABLE, Answer::Allow),
+                Rule::new(reactions(workspace), KindSet::UNDOABLE, Answer::Allow),
+                Rule::new(discussion(workspace), KindSet::UNDOABLE, Answer::Allow),
+            ];
+            rules.extend(asking(workspace));
+            rules
+        }
         Role::Editor => editor_rules(workspace, Answer::Deny),
         Role::Moderator => {
             let mut rules = editor_rules(workspace, Answer::Allow);
@@ -907,6 +941,15 @@ fn shown_role_rules(role: Role, workspace: &str) -> Vec<Rule> {
         }
         Role::Owner => vec![Rule::new(workspace_node, KindSet::ALL, Answer::Allow)],
     }
+}
+
+/// The rules that let a member who may not write the workspace offer it a record
+/// ([`offering`]), and leave the answer to whoever may ([`answering_offers`]).
+fn asking(workspace: &str) -> [Rule; 2] {
+    [
+        Rule::new(offering(workspace), KindSet::UNDOABLE, Answer::Allow),
+        Rule::new(answering_offers(workspace), KindSet::UNDOABLE, Answer::Deny),
+    ]
 }
 
 fn editor_rules(workspace: &str, moderation_answer: Answer) -> Vec<Rule> {

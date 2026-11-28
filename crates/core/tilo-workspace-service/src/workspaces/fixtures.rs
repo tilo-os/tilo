@@ -1609,8 +1609,49 @@ pub async fn invitation_by(
     seed: u8,
     recipient: &DeviceCert,
 ) -> String {
+    invitation_by_as(
+        owner,
+        (serving, serving_cert),
+        workspace,
+        seed,
+        recipient,
+        tilo_server_protocol::workspaces::Role::Editor,
+    )
+    .await
+}
+
+/// [`invitation`], admitting its person as `role`.
+pub async fn invitation_as(
+    serving: &TestHost,
+    serving_cert: &DeviceCert,
+    workspace: &str,
+    seed: u8,
+    recipient: &DeviceCert,
+    role: tilo_server_protocol::workspaces::Role,
+) -> String {
+    let owner = SigningKey::from_bytes(&[1; 32]);
+    invitation_by_as(
+        &owner,
+        (serving, serving_cert),
+        workspace,
+        seed,
+        recipient,
+        role,
+    )
+    .await
+}
+
+/// [`invitation_by`], admitting its person as `role`.
+async fn invitation_by_as(
+    owner: &SigningKey,
+    (serving, serving_cert): (&TestHost, &DeviceCert),
+    workspace: &str,
+    seed: u8,
+    recipient: &DeviceCert,
+    role: tilo_server_protocol::workspaces::Role,
+) -> String {
     use ed25519_dalek::Signer as _;
-    let mut grant = signed_pre_admission(workspace, &[seed; 8]);
+    let mut grant = signed_pre_admission_as(workspace, &[seed; 8], role);
     grant.owner_user_public_key = owner.verifying_key().to_bytes();
     grant.signature = owner.sign(&grant.digest().unwrap()).to_bytes();
     let issued = serving
