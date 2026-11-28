@@ -203,6 +203,13 @@
           "press": "Stopwatch"
         },
         {
+          "must": {
+            "see": [
+              "Lap"
+            ]
+          }
+        },
+        {
           "press": "Start"
         },
         {
