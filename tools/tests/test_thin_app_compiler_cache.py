@@ -117,12 +117,13 @@ class ThinAppCompilerCacheTests(unittest.TestCase):
 
     def test_under_t_the_job_wrapper_is_left_alone(self):
         # A t job's cache already wraps every compile, and t refuses a
-        # build.rustc-wrapper of ours: only the workspace wrapper is named.
+        # build.rustc-wrapper of ours: the workspace wrapper is named where
+        # t's wrapper was, and t's wrapper becomes the cache it runs.
         seen = self.invocation(under_t=True)
-        self.assertEqual(seen['wrapper'], '/run/t/wrapper')
-        self.assertIsNone(seen['cache'])
-        self.assertNotIn('build.rustc-wrapper', ' '.join(seen['args']))
-        self.assertIn(f'build.rustc-workspace-wrapper="{WRAPPER}"', seen['args'])
+        self.assertIsNone(seen['wrapper'])
+        self.assertEqual(seen['cache'], '/run/t/wrapper')
+        self.assertIn('build.rustc-wrapper="tools/ci/rustc-thin-app-wrapper.sh"', seen['args'])
+        self.assertNotIn('build.rustc-workspace-wrapper', ' '.join(seen['args']))
 
     def test_no_cache_still_runs_the_dispatcher(self):
         # An empty RUSTC_WRAPPER asks for no cache; the dispatcher still maps the paths.
