@@ -17,8 +17,9 @@ pub const MIN_THUMB_LEN: f64 = 24.0;
 /// derived tier, so the track reads as a groove and not a second thumb.
 pub const TRACK_ALPHA: u8 = 13;
 
-/// The thumb's fill: the secondary ink while hovered, dragged or focused, stepped out until it
-/// clears the non-text floor (3:1) against the ground it scrolls over.
+/// The thumb's fill: the secondary ink while hovered, dragged or focused, the tertiary at rest,
+/// each stepped out until it clears the non-text floor (3:1) against the ground it scrolls over.
+/// It shows where the view stands and how much is left while nobody touches it too.
 #[must_use]
 pub fn thumb_color(theme: &Theme, active: bool) -> Color {
     let colors = &theme.tokens.colors;
@@ -30,20 +31,12 @@ pub fn thumb_color(theme: &Theme, active: bool) -> Color {
             tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
         );
     }
-    let rest = colors.ink_on(
+    colors.ink_on(
         ground,
         colors.text_tertiary,
         tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
-    );
-    if tilo_ui_paint::color::relative_luminance(ground) >= LIGHT_GROUND_LUMINANCE {
-        tilo_ui_base::tokens::colors::over(rest, ground, LIGHT_REST_TOWARD_GROUND)
-    } else {
-        rest
-    }
+    )
 }
-
-const LIGHT_GROUND_LUMINANCE: f64 = 0.179;
-const LIGHT_REST_TOWARD_GROUND: f32 = 0.35;
 
 pub const BAR_HOLD_MS: u64 = 900;
 
@@ -542,25 +535,6 @@ mod tests {
         /// Each phase was a test of its own and builds its own fixture.
         fn thumbs_and_tracks_are_placed_painted_and_pressed;
 
-        phase a_resting_thumb_is_lighter_on_a_light_ground_and_reads_once_active;
-        {
-            use tilo_ui_base::a11y::contrast_ratio;
-            let light = Theme::light();
-            let ground = light.tokens.colors.surfaces.content;
-            let rest = thumb_color(&light, false);
-            let active = thumb_color(&light, true);
-            assert!(contrast_ratio(rest, ground) < contrast_ratio(active, ground));
-            assert!(contrast_ratio(active, ground) >= 3.0);
-            assert!(contrast_ratio(rest, ground) >= 1.5, "still visible at rest");
-            let dark = Theme::dark();
-            assert!(
-                contrast_ratio(
-                    thumb_color(&dark, false),
-                    dark.tokens.colors.surfaces.content
-                ) >= 3.0
-            );
-        }
-
         phase a_track_in_a_gutter_is_the_thumb_centred_with_equal_margins;
         {
             let theme = Theme::dark();
@@ -615,24 +589,23 @@ mod tests {
         }
 
         phase the_thumb_clears_the_non_text_floor_on_every_material;
-        // The thumb clears the non-text floor against the ground it scrolls over once the pointer
-        // is on it, on every material, and at rest on a dark one; a resting thumb on a light
-        // ground is lighter but still shows.
+        // The thumb shows where the view stands and how much is left, at rest as much as under the
+        // pointer, so it clears the non-text floor against the ground it scrolls over in every theme
+        // and state, and reads stronger once the pointer is on it.
         {
             use tilo_ui_base::a11y::contrast_ratio;
+            use tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST;
             for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
                 let ground = theme.tokens.colors.surfaces.content;
                 let idle = contrast_ratio(thumb_color(&theme, false), ground);
                 let active = contrast_ratio(thumb_color(&theme, true), ground);
-                let light = tilo_ui_paint::color::relative_luminance(ground) >= LIGHT_GROUND_LUMINANCE;
-                let floor = if light {
-                    1.5
-                } else {
-                    tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST
-                };
-                assert!(idle >= floor, "{}: idle thumb {idle:.2}:1", theme.name);
                 assert!(
-                    active >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+                    idle >= NON_TEXT_MIN_CONTRAST,
+                    "{}: resting thumb {idle:.2}:1",
+                    theme.name
+                );
+                assert!(
+                    active >= NON_TEXT_MIN_CONTRAST,
                     "{}: active thumb {active:.2}:1",
                     theme.name
                 );
