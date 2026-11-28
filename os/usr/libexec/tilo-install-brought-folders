@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# tilo-install-brought-folders NOTE DEVICE HOME INSTALLED_HOME
+#
+# Folders a person brought from their old computer ride on the installer medium
+# as one tar stream before the setup handoff. NOTE, the handoff's
+# `etc/tilo/brought-folders`, names the stream's place on DEVICE, its length and
+# its SHA-256. It is unpacked into HOME (the installed disk's view of the
+# person's home, INSTALLED_HOME once it runs) at `.local/share/tilo/brought`,
+# where Tilo's first start finds the folders and offers to copy them in, with no
+# network. The stream is read once, hashed as it is unpacked, and kept only when
+# it is what was written: a medium pulled out while it was written leaves
+# nothing behind, and the person is told to bring the folders over from the old
+# computer instead. The first start gives the home to its account.
+set -uo pipefail
+
+note="${1:?usage: tilo-install-brought-folders NOTE DEVICE HOME INSTALLED_HOME}"
+device="${2-}"
+home="${3:?missing the home}"
+installed_home="${4:?missing the installed home}"
+
+say() { printf '  %s\n' "$*"; }
+later() {
+  say "$1"
+  say "Nothing of them was kept. Bring them over from the old computer after the install, with the migration."
+  exit 0
+}
+
+at="" length="" digest=""
+read -r at length digest < "$note" || true
+if ! [[ "$at" =~ ^[0-9]+$ && "$length" =~ ^[0-9]+$ && "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+  later "The note of the folders brought from the old computer is damaged."
+fi
+if [ -z "$device" ] || { [ ! -b "$device" ] && [ ! -f "$device" ]; }; then
+  later "The folders brought from the old computer are not on an attached medium."
+fi
+
+into="$home/.local/share/tilo"
+install -d -m 0755 "$home" "$home/.local" "$home/.local/share" "$into" || exit 1
+work="$(mktemp -d "$into/.brought.XXXXXX")" || exit 1
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/tree"
+mkfifo -m 0600 "$work/stream"
+sha256sum < "$work/stream" > "$work/sum" &
+summer=$!
+unpacked=0
+dd if="$device" iflag=skip_bytes,count_bytes skip="$at" count="$length" bs=4M status=none \
+  | tee "$work/stream" \
+  | tar -x -C "$work/tree" --no-same-owner --no-same-permissions --no-overwrite-dir \
+  && unpacked=1
+wait "$summer"
+actual="$(awk '{print $1}' "$work/sum")"
+if [ "$unpacked" -ne 1 ] || [ "$actual" != "$digest" ]; then
+  later "The folders brought from the old computer were not written whole to this medium."
+fi
+# Only folders and files: a link could point anywhere on the installed disk.
+find "$work/tree" -mindepth 1 ! -type d ! -type f -delete
+chmod -R u+rwX,go+rX,go-w -- "$work/tree"
+rm -rf -- "$into/brought"
+mv -- "$work/tree" "$into/brought"
+if command -v matchpathcon >/dev/null 2>&1 && command -v chcon >/dev/null 2>&1; then
+  context="$(matchpathcon -n -- "$installed_home/.local/share/tilo/brought" 2>/dev/null || true)"
+  [ -z "$context" ] || chcon -R --no-dereference -- "$context" "$into/brought" 2>/dev/null || true
+fi
+say "Brought $(du -sh -- "$into/brought" | cut -f1) of folders from the old computer; the first start offers them."

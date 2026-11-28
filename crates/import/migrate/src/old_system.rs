@@ -7,8 +7,20 @@
 //! A system is found by its layout: Windows by `Windows/System32` and `Users`, macOS by `Users`
 //! beside `Library`, Linux by `etc/os-release` beside `home`. A home is told apart the same way
 //! ([`OldHome::at`]), so a home handed over by its path is read as what it is.
+//!
+//! The installer can bring a person's folders along on the medium it writes: it lays them out
+//! as their system kept them, under [`BROUGHT`] in the home of the account that signs in first,
+//! and names that system in the file [`BROUGHT_FROM`] beside them. They are found as a disk's
+//! are, so the first start offers them and the migration copies them in, with no network.
 
 use std::path::{Path, PathBuf};
+
+/// Where, in the home of the account that signs in first, the installer leaves the folders a
+/// person brought on its medium, laid out as their system kept them.
+pub const BROUGHT: &str = ".local/share/tilo/brought";
+/// The file beside brought folders that names the system they come from, as [`Os::label`] says
+/// it.
+pub const BROUGHT_FROM: &str = "brought-from";
 
 /// Which system a home was kept by: it decides where its things are inside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +38,23 @@ impl Os {
             Self::Windows => "Windows",
             Self::MacOs => "macOS",
             Self::Linux => "Linux",
+        }
+    }
+
+    /// The system `label` names, as [`Self::label`] says it.
+    #[must_use]
+    pub fn named(label: &str) -> Option<Self> {
+        [Self::Windows, Self::MacOs, Self::Linux]
+            .into_iter()
+            .find(|os| os.label() == label.trim())
+    }
+
+    /// The folder of a system's top its people's homes are in.
+    #[must_use]
+    pub const fn homes(self) -> &'static str {
+        match self {
+            Self::Windows | Self::MacOs => "Users",
+            Self::Linux => "home",
         }
     }
 
@@ -159,6 +188,9 @@ impl OldHome {
 /// Which system the folder `root` is the top of, when it is the top of one.
 #[must_use]
 pub fn system_at(root: &Path) -> Option<Os> {
+    if let Ok(named) = std::fs::read_to_string(root.join(BROUGHT_FROM)) {
+        return Os::named(&named).filter(|os| root.join(os.homes()).is_dir());
+    }
     if root.join("Windows/System32").is_dir() && root.join("Users").is_dir() {
         Some(Os::Windows)
     } else if root.join("Users").is_dir() && root.join("Library").is_dir() {
@@ -174,10 +206,7 @@ pub fn system_at(root: &Path) -> Option<Os> {
 /// system's own (`Public`, `Default`, `Shared`) are not a person's.
 #[must_use]
 pub fn homes_of(root: &Path, os: Os) -> Vec<OldHome> {
-    let homes = match os {
-        Os::Windows | Os::MacOs => root.join("Users"),
-        Os::Linux => root.join("home"),
-    };
+    let homes = root.join(os.homes());
     let Ok(entries) = std::fs::read_dir(&homes) else {
         return Vec::new();
     };
@@ -250,10 +279,13 @@ pub fn find(roots: &[PathBuf]) -> Vec<OldHome> {
 
 /// The folders this computer mounts other disks' volumes under, for the person running this:
 /// where the drives service and the desktop open a drive (`/run/media/<account>`), and the
-/// traditional `/media` and `/mnt`.
+/// traditional `/media` and `/mnt`; and the folders the installer brought along ([`BROUGHT`]).
 #[must_use]
 pub fn mounted() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) {
+        roots.push(PathBuf::from(home).join(BROUGHT));
+    }
     #[cfg(unix)]
     {
         let account = std::env::var("USER")
@@ -383,6 +415,30 @@ mod tests {
         assert_eq!(OldHome::at(&mac.join("Users/bea")).unwrap().os, Os::MacOs);
         assert_eq!(OldHome::at(&linux.join("home/cy")).unwrap().os, Os::Linux);
         assert!(OldHome::at(&media.path().join("nothing")).is_err());
+    }
+
+    #[test]
+    fn folders_the_installer_brought_are_found_as_the_system_they_come_from() {
+        let home = tempfile::tempdir().unwrap();
+        let brought = home.path().join(BROUGHT);
+        dirs(&brought, &["Users/ada/Documents", "Users/ada/Pictures"]);
+        std::fs::write(brought.join(BROUGHT_FROM), "Windows\n").unwrap();
+
+        let found = find(std::slice::from_ref(&brought));
+        let [ada] = found.as_slice() else {
+            panic!("one home: {found:?}");
+        };
+        assert_eq!((ada.os, ada.person.as_str()), (Os::Windows, "ada"));
+        let folders: Vec<PathBuf> = ada.folders().into_iter().map(|(path, _)| path).collect();
+        assert_eq!(
+            folders,
+            [
+                brought.join("Users/ada/Documents"),
+                brought.join("Users/ada/Pictures")
+            ]
+        );
+        std::fs::write(brought.join(BROUGHT_FROM), "BeOS").unwrap();
+        assert!(find(&[brought]).is_empty(), "a system it does not know");
     }
 
     #[test]

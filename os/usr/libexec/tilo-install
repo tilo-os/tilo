@@ -2088,6 +2088,14 @@ if [ -d /run/tilo-installer/setup-handoff ]; then
     fi
   fi
   log "  applied the setup handoff"
+  if [ -f "$HANDOFF_SRC/etc/tilo/brought-folders" ]; then
+    rm -f -- "$DEPLOY_ETC/tilo/brought-folders"
+    step "Copying the folders brought from the old computer"
+    [ -n "$USERNAME" ] || die "brought folders need the account they are for"
+    /usr/libexec/tilo-install-brought-folders "$HANDOFF_SRC/etc/tilo/brought-folders" \
+      "$(cat /run/tilo-installer/brought-device 2>/dev/null || true)" \
+      "$HANDOFF_VAR/home/$USERNAME" "/var/home/$USERNAME"
+  fi
   SSH_REQUEST="$HANDOFF_SRC/etc/tilo/bringup-ssh.pub"
   if [ -e "$SSH_REQUEST" ] || [ -L "$SSH_REQUEST" ]; then
     # A separately selected dev target was checked before disk mutation and

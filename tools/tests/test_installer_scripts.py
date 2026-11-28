@@ -26,6 +26,7 @@ SCRIPTS = tuple(
         "tilo-install-boot-menu",
         "tilo-install-efi-artifacts",
         "tilo-installer-profile-extract",
+        "tilo-install-brought-folders",
         "tilo-disk-encrypt",
         "tilo-store-volume",
         "tilo-boot-mount-contract",

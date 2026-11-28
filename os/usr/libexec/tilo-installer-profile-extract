@@ -189,6 +189,14 @@ for disk in "${candidates[@]}"; do
     chmod 0600 "$key"
   fi
   find "$handoff_dir" -type f -name '*.nmconnection' -exec chmod 0600 {} +
+  # Folders the person brought from their old computer lie on this same medium, before the
+  # handoff, which says where. The installer reads them from here straight onto the disk it
+  # installs, so they never pass through memory.
+  if [ -f "$handoff_dir/etc/tilo/brought-folders" ]; then
+    printf '%s\n' "$disk" > "$out_dir/brought-device"
+  else
+    rm -f "$out_dir/brought-device"
+  fi
 done
 if [ "$handoffs" -gt 1 ]; then
   rm -rf "$handoff_dir"
