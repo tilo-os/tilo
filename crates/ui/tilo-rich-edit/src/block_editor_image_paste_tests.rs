@@ -238,3 +238,38 @@ fn a_pasted_picture_names_itself_as_one_gesture_with_its_edit() {
         "the body's change is the same act as the naming"
     );
 }
+
+/// A picture the editor cannot keep is never lost in silence: the window says why in the editor's
+/// own words, the same for every app, and the document is as it was.
+#[test]
+fn a_picture_the_editor_refuses_is_said_why() {
+    fn refused(
+        _: PictureIn<'_>,
+    ) -> Result<ui::pictures::KeptPicture, ui::pictures::PictureRefusal> {
+        Err(ui::pictures::PictureRefusal::TooLarge)
+    }
+
+    let (services, recorder) = ui::process::ProcessServices::recording();
+    let _host = ui::process::enter(&services);
+    recorder.copy_image_elsewhere(screenshot());
+    let mut editor = BlockEditor::new();
+    editor.set_blocks(vec![Block::paragraph("caption")]);
+    editor.focus_block(0, CursorPlacement::End);
+    editor.set_image_inserter(Some(Box::new(refused)));
+    ui::window_toolbar::notify(None);
+    let mut doc = AutoCommit::new();
+    assert!(ctrl_v(&mut editor, &mut doc), "the paste is the editor's");
+    assert_eq!(
+        ui::window_toolbar::notice(),
+        Some(ui::window_toolbar::ToolbarNotice::new(
+            "That picture is too large to add",
+            ui::widget::toast::ToastKind::Error,
+        )),
+        "the window says why in the editor's own words, not the app's"
+    );
+    assert_eq!(editor.blocks()[0].text(), "caption", "nothing was written");
+    assert!(
+        editor.take_pasted_images().is_empty(),
+        "nothing was left to place"
+    );
+}
