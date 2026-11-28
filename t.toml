@@ -7863,6 +7863,8 @@ fix = "python3 tools/ci/workspace_unify.py --write"
 name = "tilo-local-binaries"
 run = "cargo build --locked -p tilo-local"
 outputs = ["/target/debug/tilo-local"]
+# A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
+requires = ["arch=x86_64"]
 default = false
 
 # The probe `e2e/tilolang` installs as an app to try the broker's routes, built where cargo has its
@@ -7871,6 +7873,8 @@ default = false
 name = "collab-probe-binary"
 run = "cargo build --locked -p collab-probe --bin tilo-collab-probe"
 outputs = ["/target/debug/tilo-collab-probe"]
+# A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
+requires = ["arch=x86_64"]
 default = false
 
 # The `tilolang` tool, which builds an app's package into the signed Tilo app a session installs:
@@ -7880,6 +7884,8 @@ name = "tilolang-cli-binary"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "cargo build --locked -p tilolang-cli --bin tilolang"
 outputs = ["/target/debug/tilolang"]
+# A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
+requires = ["arch=x86_64"]
 default = false
 
 # The session's end-to-end proofs (scripts/headless-examples/README.md), on the session the
