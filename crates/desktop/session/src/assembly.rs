@@ -74,6 +74,10 @@ pub(crate) struct Shared {
     /// The apps the person opens, when this session starts them.
     #[cfg(target_os = "linux")]
     pub(crate) launch: Option<Rc<crate::apps::Apps>>,
+    /// The refusals of calls the person caused that an app answered with a no, filed from the
+    /// dispatch's thread: the pass says each as the notice a failed press gets.
+    #[cfg(target_os = "linux")]
+    pub(crate) refusals: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// This device's app lists, as last read: what the session offers a card for, and what opening
     /// one of its verbs finds.
     #[cfg(target_os = "linux")]

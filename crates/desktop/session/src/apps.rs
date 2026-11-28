@@ -218,6 +218,9 @@ struct State {
     /// an app publishes is delivered through, so a row or a card that names one reaches the app
     /// whether it runs or has to start for it.
     dispatch: Option<runtime_collab::ShellDispatch>,
+    /// The refusals of calls the person caused, filed from the dispatch's thread: the session's
+    /// loop says each as the notice a failed press gets.
+    refusals: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
     /// What wakes the session's loop: an answer arrives on the dispatch's own runtime, and the
     /// loop shows it on its next pass.
     wake: Option<tilo_service::Wake>,
@@ -444,6 +447,7 @@ impl Apps {
                 left_deciding: None,
                 decided_order: None,
                 dispatch: None,
+                refusals: None,
                 wake,
                 processes: None,
                 tools: None,
@@ -600,6 +604,12 @@ impl Apps {
         self.state.borrow_mut().dispatch = dispatch;
     }
 
+    /// The queue a refused call the person caused is filed on, from the dispatch's thread: the
+    /// session's loop says each as a notice.
+    pub fn lend_refusals(&self, refusals: std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        self.state.borrow_mut().refusals = Some(refusals);
+    }
+
     /// Hand the app action `target` to the app that publishes it, as the person at this device: the
     /// device's dispatch starts the app when it is closed, waits for it to publish the action and
     /// delivers the call.
@@ -620,13 +630,16 @@ impl Apps {
         workspace: &str,
         answered: Option<crate::search::Answered>,
     ) -> Result<(), ApiError> {
-        let (dispatch, wake) = {
+        let (dispatch, wake, refusals) = {
             let state = self.state.borrow();
             let Some(dispatch) = &state.dispatch else {
+                tracing::debug!("a call has no dispatch to reach its app on");
                 return Err(no_action_provider());
             };
-            (dispatch.clone(), state.wake.clone())
+            (dispatch.clone(), state.wake.clone(), state.refusals.clone())
         };
+        // A call the person caused has no other ear: the app's no is filed for the loop to say.
+        let report = answered.is_none();
         let request = InvokeRequest {
             asks: false,
             invocation: InvocationId::new(),
@@ -651,6 +664,12 @@ impl Apps {
                     answer.unwrap_or_else(|| Err("the action host never answered".to_owned()));
                 if let Err(error) = &answer {
                     tracing::warn!(%error, %resource, %action, "an app action was not delivered");
+                    if report
+                        && let Some(refusals) = &refusals
+                        && let Ok(mut refused) = refusals.lock()
+                    {
+                        refused.push(error.clone());
+                    }
                 }
                 if let Some(answered) = answered {
                     answered(answer);

@@ -1319,12 +1319,19 @@ impl Session {
         // person's card, is delivered through the device's dispatch: the app
         // starts for it when it is closed, and the action reaches it wherever
         // it runs.
+        // A call the app refuses lands here as a notice the person reads: the
+        // dispatch answers on its own thread, so the refusal is filed for the
+        // pass to say it.
+        #[cfg(target_os = "linux")]
+        let refusals: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
         if let Some(launch) = &options.launch {
             launch.lend_dispatch(
                 app_wire
                     .as_ref()
                     .and_then(|app_wire| app_wire.dispatch.as_deref().cloned()),
             );
+            #[cfg(target_os = "linux")]
+            launch.lend_refusals(std::sync::Arc::clone(&refusals));
         }
         // A session in a workspace's VM is started for one workspace, and everything it does
         // of what a person's session does is the window it holds: it is told here what wakes its
@@ -1945,6 +1952,8 @@ impl Session {
             content: std::sync::Arc::clone(&record_content),
             search,
             launch: options.launch,
+            #[cfg(target_os = "linux")]
+            refusals,
             #[cfg(target_os = "linux")]
             lists: options.lists.clone(),
             apps: action_apps,

@@ -457,3 +457,39 @@ fn the_launcher_lists_apps_filters_and_opens_notes_on_enter() {
         close(&mut session, "launcher");
     }
 }
+
+// ---- Refusals --------------------------------------------------------------------------------
+
+/// A link the person follows to an app this device does not have is refused by the device's
+/// dispatch, and the person hears it as the notice a failed press gets.
+#[test]
+fn a_link_the_person_follows_that_is_refused_says_why() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut fixture = crate::common::linked::Builder::without_an_app().start();
+    fixture
+        .session
+        .invoke(
+            "session:invite",
+            "open-link",
+            &Map::from_iter([(
+                "link".to_owned(),
+                Value::String("tilo://open#/me/so.tilo.notes".to_owned()),
+            )]),
+        )
+        .expect("the link is followed");
+    until(&mut fixture.session, |session| {
+        centre(session)
+            .notices
+            .iter()
+            .any(|notice| notice.title == "Opening that app did not work")
+    });
+    let notice = centre(&fixture.session)
+        .notices
+        .into_iter()
+        .find(|notice| notice.title == "Opening that app did not work")
+        .expect("the refusal is said");
+    assert!(
+        !notice.body.is_empty(),
+        "the notice names why the link opened nothing: {notice:?}"
+    );
+}

@@ -92,6 +92,16 @@ impl Shared {
 
     /// Carry out what the desktop asked since the last frame.
     pub(crate) fn follow_asks(&self, look: &mut tilo_session_core::surfaces::Look<'_>) {
+        // A call the person caused that the app refused was filed from the dispatch's thread:
+        // the person hears it as the notice a failed press gets.
+        let refused: Vec<String> = self
+            .refusals
+            .lock()
+            .map(|mut refused| std::mem::take(&mut *refused))
+            .unwrap_or_default();
+        for why in refused {
+            self.answer_failed(&t("action-failed-that-app"), &why);
+        }
         // A press on one of the person's devices is one of the session's own verbs: the queue it
         // lands in is carried out here, with the asks.
         self.carry_out_presses();
@@ -224,7 +234,12 @@ impl Shared {
     /// it, started first when no window of it does. What could not be opened is said to the person
     /// in the shell, as a link that lands nowhere is.
     fn open_link(&self, link: &str) {
-        let refused = |why: String| self.handle.acknowledge(why);
+        // What a link cannot open is said where a failed press is said, so a refusal before the
+        // dispatch and one from the app reach the person in the same place.
+        let refused = |why: String| {
+            tracing::debug!(link, %why, "a link was refused");
+            self.answer_failed(&t("action-failed-that-app"), &why);
+        };
         let Some(apps) = &self.launch else {
             return refused("No app of this desktop keeps what the link names.".to_owned());
         };
