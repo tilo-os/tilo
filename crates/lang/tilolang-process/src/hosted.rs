@@ -2587,12 +2587,64 @@ impl Hosted {
         self.opening = Some(runtime_portal::process_link::OpenRequest::Uri(link));
     }
 
-    /// Show `anchor` in the window, as a search hit or an agent's `open` of it does.
+    /// Show `anchor` where a person sees it: in this instance's window when it has one, as a search
+    /// hit or an agent's `open` of it does, else in a window the system opens for the place.
     pub fn reveal(&mut self, anchor: String) {
-        self.instance
-            .open_requests()
-            .borrow_mut()
-            .push(OpenEffect::Open { anchor });
+        if self.spec.shows == Shows::View {
+            self.instance
+                .open_requests()
+                .borrow_mut()
+                .push(OpenEffect::Open { anchor });
+            return;
+        }
+        self.ask_to_show(&anchor);
+    }
+
+    /// Ask the system to show `anchor` in a window of this app, for an instance that has none of
+    /// its own: the resource's `open`, the one act search hits and a chip's reference open places
+    /// with, as this app's own call on its connection. The dispatch delivers it to a window of the
+    /// app, or starts one on the place when no window shows it, never to this instance, which has
+    /// nothing to show it in.
+    fn ask_to_show(&self, anchor: &str) {
+        use tilo_actions::remote::{InvokeArgument, InvokeRequest, RemoteActionMessage};
+        // The place's own app shows it: an answer naming one of this app's records is this
+        // window's to open, and one naming another app's is that app's. The place is named as the
+        // answer names it, by the id the app publishes it under.
+        let app = tilolang_tilo::publish::split_published(anchor)
+            .map_or(self.spec.app.as_str(), |(app, _)| app);
+        let request = InvokeRequest {
+            asks: false,
+            invocation: tilo_actions::InvocationId::new(),
+            target: tilo_actions::remote::application_action_target(
+                &self.spec.workspace,
+                app,
+                anchor,
+                collab_types::app_actions::OPEN,
+            ),
+            argument: InvokeArgument::None,
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        if !self.connection.manager().send(CollabRequest::RemoteAction {
+            message: RemoteActionMessage::Invoke(request),
+            press: tilo_ui_base::press::current(),
+        }) {
+            tracing::warn!(%anchor, "a window was not asked to show a place");
+        }
+    }
+
+    /// Show what a call delivered from outside made or opened where a person sees it: the first
+    /// resource its answer names. A window shows one page, so an action answering several (a bulk
+    /// import) opens no pile of them, and one answering none opens nothing.
+    fn show_what_it_opened(&mut self, output: &tilo_actions::ActionOutput) {
+        if let Some(anchor) = output.resources.first() {
+            self.reveal(anchor.clone());
+        }
     }
 
     /// What the broker was last handed of the instance's actions.
@@ -2685,7 +2737,12 @@ impl Hosted {
         // outside them on its next frame, as it does what a person's own action queues.
         self.instance.commit_planned();
         match outcome {
-            Ok(Ran::Done(output)) => Ok(output),
+            // What the call made or opened shows in the window, as it does for a call the
+            // broker delivers to the instance's own connection.
+            Ok(Ran::Done(output)) => {
+                self.show_what_it_opened(&output);
+                Ok(output)
+            }
             // The run waits on a call it made: its answer comes to the broker that served it,
             // which a window running the instance itself is not.
             Ok(Ran::Waits { .. }) => Err(
@@ -4195,14 +4252,7 @@ impl Hosted {
             // work: it stays open until the check ends, and is answered then.
             Ok(Ran::Done(output)) if self.checks.continues(id, invocation, &output) => None,
             Ok(Ran::Done(output)) => {
-                // What a call delivered from outside made or revealed shows in the window, as a
-                // person's own press of it shows what it made: the conversation an outside
-                // Message asked for, the call a roster's Join asked to join. The first alone: a
-                // window shows one page, and an action that names several (a bulk import) opens
-                // no pile of them. One that names no resource opens nothing.
-                if let Some(anchor) = output.resources.first() {
-                    self.reveal(anchor.clone());
-                }
+                self.show_what_it_opened(&output);
                 Some(InvocationUpdate::Succeeded { invocation, output })
             }
             // What it calls answers later: the invocation ends with the run, not now.

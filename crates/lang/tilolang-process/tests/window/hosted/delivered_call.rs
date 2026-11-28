@@ -93,4 +93,15 @@ fn a_delivered_call_that_answers_several_shows_the_first() {
         !shown.contains(&made.resources[1]),
         "and no page for the second: {shown:?}"
     );
+    // The window that ran the call showed the place itself: no second window was asked for.
+    assert!(
+        !session.sent.borrow().iter().any(|request| matches!(
+            request,
+            collaboration::CollabRequest::RemoteAction {
+                message: tilo_actions::remote::RemoteActionMessage::Invoke(invoke),
+                ..
+            } if invoke.target.address.action == collab_types::app_actions::OPEN
+        )),
+        "the call was shown where it ran"
+    );
 }

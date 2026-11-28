@@ -32,7 +32,6 @@
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, APPLICATION_RESOURCE_PREFIX, ActionCallError, Caller,
     InvocationReceipt, InvokeRequest, ReceiptStatus, RemoteActionMessage, application_provider,
-    provider_workspace,
 };
 
 use super::{AppBrokerState, InvocationCaller};
@@ -103,7 +102,7 @@ impl AppBrokerState {
                 },
             }))
         };
-        if opens_application(invoke) {
+        if opens_application(invoke, app_id) {
             return Some(
                 match self
                     .app_open_authority(peer_id, app_id, invoke.on_behalf_of, press)
@@ -226,7 +225,7 @@ impl AppBrokerState {
         };
         press.is_some()
             && invoke.on_behalf_of.is_none()
-            && !opens_application(invoke)
+            && !opens_application(invoke, app_id)
             && self.app_owns(person, app_id, invoke)
             && self.person_pressed(peer_id, press).await
     }
@@ -244,15 +243,60 @@ impl Continued {
     }
 }
 
-/// Whether `invoke` opens an application: another app's workspace `open`,
-/// or a resource's `open` in its app.
-fn opens_application(invoke: &InvokeRequest) -> bool {
+/// Whether `invoke` opens an application: the workspace's or an app's `open`
+/// of the application, or a resource's `open` in another app, which launches
+/// that app on the place. An app's `open` of one of its own resources opens no
+/// application and shows a place in a window of its own: it is admitted as the
+/// person it runs for, as a reference is (`resources.md` §3.5), and starts the
+/// window that shows the place.
+fn opens_application(invoke: &InvokeRequest, calling: &str) -> bool {
     let target = &invoke.target;
-    target.address.action == APPLICATION_OPEN_ACTION
-        && ((provider_workspace(&target.provider).is_some()
-            && target
-                .address
-                .resource
-                .starts_with(APPLICATION_RESOURCE_PREFIX))
-            || application_provider(&target.provider).is_some())
+    if target.address.action != APPLICATION_OPEN_ACTION {
+        return false;
+    }
+    if target
+        .address
+        .resource
+        .starts_with(APPLICATION_RESOURCE_PREFIX)
+    {
+        return true;
+    }
+    application_provider(&target.provider).is_some_and(|(_, app)| app != calling)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What asks `target` with no arguments.
+    fn asking(target: tilo_actions::remote::RemoteActionTarget) -> InvokeRequest {
+        InvokeRequest::plain(target, serde_json::Map::new())
+    }
+
+    /// An app's `open` of one of its own resources shows a place in its own window, not an
+    /// application: the host admits it as the person, and the window that shows the place opens
+    /// for it. Another app's place, and opening an application itself, are the app's to be given.
+    #[test]
+    fn an_apps_open_of_its_own_place_opens_no_application() {
+        let app = "so.tilo.settings";
+        let own = asking(tilo_actions::remote::application_action_target(
+            "ws-1",
+            app,
+            "settings-root",
+            APPLICATION_OPEN_ACTION,
+        ));
+        assert!(
+            !opens_application(&own, app),
+            "an app's own place is shown in a window of its own"
+        );
+        assert!(
+            opens_application(&own, "so.tilo.notes"),
+            "another app's place launches it"
+        );
+        let launch = asking(tilo_actions::remote::application_open_target("ws-1", app));
+        assert!(
+            opens_application(&launch, app),
+            "the workspace's open of an app launches it"
+        );
+    }
 }

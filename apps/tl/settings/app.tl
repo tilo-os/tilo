@@ -2730,16 +2730,21 @@ fn pane_of_setting(setting: Text) -> Text {
     } else if section == "sound" { "sound" } else { "appearance" }
 }
 
-/// Show the pane a search page names, as the search's own row runs it from outside the window.
-action open_pane(page: Text) (label: "Show a settings page") {
+/// Show the pane a search page names, as the search's own row runs it from outside the window. It
+/// answers the window's root, so a window that comes up for it shows the page it chose, and one
+/// already showing Settings is the window it shows it in.
+action open_pane(page: Text) -> Settings (label: "Show a settings page") {
     let s = root Settings
     s.pane = pane_of_page(page)
+    s
 }
 
-/// Show the pane a setting is on, as search's own row for a setting runs it.
-action show_setting(setting: Text) (label: "Show a setting") {
+/// Show the pane a setting is on, as search's own row for a setting runs it: it answers the
+/// window's root as [`open_pane`] does, since showing the setting is showing the page it is on.
+action show_setting(setting: Text) -> Settings (label: "Show a setting") {
     let s = root Settings
     s.pane = pane_of_setting(setting)
+    s
 }
 
 /// Give this workspace the picture `file` holds as its wallpaper, kept where the shell reads a

@@ -2123,6 +2123,111 @@ tilo_test_env::scenario! {
             "the cancelled step wrote nothing in the workspace"
         );
     }
+
+    phase a_call_that_names_a_place_asks_for_a_window;
+    {
+        // Setup's hand-off and search's pages run Settings' `open_pane` on a closed app: the
+        // instance the call starts shows nothing, so what its answer names — the window's root,
+        // holding the pane the action chose — is shown by the window the system opens on it. The
+        // call reaches the resource's `open`, the act a search hit's reference runs.
+        const SETTINGS: &str = "so.tilo.settings";
+        let (app, bundle) = shipped(&shipped_dir().join("settings"));
+        assert_eq!(app, SETTINGS);
+        let (mut host, sent, inbox, _) = running_with_no_view("ada", &app, bundle);
+        settle_with_no_view(&mut host);
+        let open_pane = published_as(&host, "Show a settings page");
+        inbox.borrow_mut().push_back(CollabEvent::Invocation {
+            id: 1,
+            invocation: tilo_actions::InvocationId::new(),
+            resource: open_pane.resource.clone(),
+            action: open_pane.action.clone(),
+            argument: Some(format!(
+                "{}{}",
+                tilo_actions::ARGUMENTS_JSON_PREFIX,
+                serde_json::json!({ "page": "external_accounts" })
+            )),
+            actor: tilo_actions::MemberId::person("ada").into(),
+            context: None,
+        });
+        settle_with_no_view(&mut host);
+        let answer = answered(&sent, 1).expect("the broker hears how the call ended");
+        let tilo_actions::InvocationUpdate::Succeeded { output, .. } = &answer else {
+            panic!("the page is shown: {answer:?}");
+        };
+        let root = output
+            .resources
+            .first()
+            .unwrap_or_else(|| panic!("the answer names the window's root: {answer:?}"));
+        let asked = sent
+            .borrow()
+            .iter()
+            .find_map(|request| match request {
+                CollabRequest::RemoteAction {
+                    message: tilo_actions::remote::RemoteActionMessage::Invoke(invoke),
+                    ..
+                } if invoke.target.address.action == collab_types::app_actions::OPEN => {
+                    Some(invoke.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the instance asked for a window: {:?}", sent.borrow()));
+        assert_eq!(
+            asked.target.address.resource, *root,
+            "it asks to open the place the answer named, so the window opens on that pane"
+        );
+        assert!(
+            asked.target.provider.ends_with(SETTINGS),
+            "as this app's own call on its connection: {}",
+            asked.target.provider
+        );
+        assert_eq!(
+            asked.argument,
+            tilo_actions::remote::InvokeArgument::None,
+            "a resource's `open` is bound to the resource it opens"
+        );
+        // The root the window opens holds the pane the call chose: a read of it says so.
+        let read = host
+            .instances()
+            .next()
+            .expect("the instance runs")
+            .published()
+            .iter()
+            .find(|action| {
+                action.address.action == "read"
+                    && action.address.resource == open_pane.resource
+            })
+            .map(|action| action.address.clone())
+            .expect("the root reads");
+        inbox.borrow_mut().push_back(CollabEvent::Invocation {
+            id: 2,
+            invocation: tilo_actions::InvocationId::new(),
+            resource: read.resource,
+            action: read.action,
+            argument: Some(format!(
+                "{}{}",
+                tilo_actions::ARGUMENTS_JSON_PREFIX,
+                serde_json::json!({ "item": open_pane.resource })
+            )),
+            actor: tilo_actions::MemberId::person("ada").into(),
+            context: None,
+        });
+        settle_with_no_view(&mut host);
+        let answer = answered(&sent, 2).expect("the broker hears the reading");
+        let tilo_actions::InvocationUpdate::Succeeded { output, .. } = &answer else {
+            panic!("the root reads: {answer:?}");
+        };
+        assert_eq!(
+            output
+                .value
+                .as_ref()
+                .and_then(|read| read.get("fields"))
+                .and_then(|fields| fields.get("pane"))
+                .and_then(serde_json::Value::as_str),
+            Some("accounts"),
+            "the root holds the pane the action chose, so the window opens on it: {:?}",
+            output.value
+        );
+    }
 }
 
 /// A package whose window writes when something was fetched, as Mail's does: the clock the
