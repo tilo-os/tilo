@@ -677,8 +677,6 @@ mod tests {
                 labels: tilo_server_protocol::workspaces::WorkspaceLabels::default(),
                 unattended: false,
                 made_at_ms: None,
-                host_device: None,
-                host_hint: None,
             }],
         };
         let listed = Peer::listed_from(&personal);

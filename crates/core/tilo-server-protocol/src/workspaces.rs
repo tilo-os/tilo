@@ -972,13 +972,6 @@ pub struct ListedWorkspace {
     /// them each time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unattended: bool,
-    /// The device the list says keeps it, by key, until the person's devices name it; only
-    /// [`PersonWorkspaces::with_hosts`] reads it.
-    #[serde(skip)]
-    pub host_device: Option<String>,
-    /// Where that device says it is reached, postcard in hex, until the reader is given its host.
-    #[serde(skip)]
-    pub host_hint: Option<String>,
 }
 
 /// What a membership record's read holds: the role and when the workspace was made.
@@ -1030,41 +1023,32 @@ impl PersonWorkspaces {
                 .map(|(workspace, listed)| ListedWorkspace {
                     workspace: workspace.to_string(),
                     name: listed.name.clone(),
-                    host: None,
+                    host: listed
+                        .address()
+                        .and_then(|hint| KeepingDeviceAddress::of_hint(&hint)),
                     role: None,
                     labels: WorkspaceLabels::default(),
                     made_at_ms: None,
                     unattended: false,
-                    host_device: Some(listed.host.clone()).filter(|host| !host.is_empty()),
-                    host_hint: listed.address().map(hex::encode),
                 })
                 .collect(),
         }))
     }
 
-    /// Name each workspace's host from the person's devices record (`names`, by device key):
-    /// the reader is answered where it is reached, and a host that is `answering`, the device
-    /// the read was asked of, is reached there and names no address.
-    pub fn with_hosts(
-        &mut self,
-        names: &std::collections::BTreeMap<String, String>,
-        answering: Option<&[u8; 32]>,
-    ) {
-        let answering = answering.map(hex::encode);
-        for entry in &mut self.workspaces {
-            let Some(device) = entry.host_device.clone() else {
-                continue;
-            };
-            let name = names
-                .get(&device)
-                .cloned()
-                .unwrap_or_else(|| device.clone());
-            let hint = if Some(&device) == answering.as_ref() {
-                None
-            } else {
-                entry.host_hint.clone()
-            };
-            entry.host = Some(KeepingDeviceAddress { name, hint });
+    /// A workspace `answering`, the device the read was asked of, keeps itself is reached there:
+    /// its host names no address.
+    pub fn answered_by(&mut self, answering: &[u8; 32]) {
+        for host in self
+            .workspaces
+            .iter_mut()
+            .filter_map(|entry| entry.host.as_mut())
+        {
+            if host
+                .address()
+                .is_ok_and(|kept| kept.device_certificate.device_public_key == *answering)
+            {
+                host.hint = None;
+            }
         }
     }
 
@@ -1201,6 +1185,17 @@ pub struct KeepingDeviceAddress {
 }
 
 impl KeepingDeviceAddress {
+    /// The address `hint` (a `TransportHint`, postcard) gives, named as its host's certificate
+    /// names it.
+    #[must_use]
+    pub fn of_hint(hint: &[u8]) -> Option<Self> {
+        let decoded: tilo_workspace_join::TransportHint = postcard::from_bytes(hint).ok()?;
+        Some(Self {
+            name: decoded.host.device_label,
+            hint: Some(hex::encode(hint)),
+        })
+    }
+
     /// The signed address this names, checked against its host's certificate.
     ///
     /// # Errors

@@ -2,9 +2,9 @@
 //! of theirs reads and changes through its typed actions.
 //!
 //! It names each workspace of theirs in their order, with the name they last saw it by, the
-//! device hosting it, where each device of theirs that holds it reaches that host, and the devices
-//! that keep it off their desktop. Whose each workspace is, and the part the person takes in it,
-//! is the workspace's own governance's to say, never this list's. A workspace taken off the list
+//! signed addresses a device of theirs first enters it at, and the devices that keep it off their
+//! desktop. Whose each workspace is, the part the person takes in it and which devices keep it
+//! are the workspace's own governance's to say, never this list's. A workspace taken off the list
 //! is remembered as gone ([`WorkspaceList::left`]), so a device that was away when it went lets it
 //! go too.
 
@@ -41,11 +41,8 @@ pub struct WorkspaceList {
 pub struct ListedWorkspace {
     /// The name the person last saw it by.
     pub name: String,
-    /// The device hosting it (its key, hex): where a device of theirs that does not hold it yet
-    /// enters it. Empty while no device said.
-    pub host: String,
-    /// Where each device of theirs that holds it reaches its host, by that device's key (hex):
-    /// the host's signed address, postcard in hex.
+    /// Where a device of theirs that has no copy yet first enters it: each keeping device's
+    /// signed address, postcard in hex, by that device's key (hex).
     pub addresses: BTreeMap<String, String>,
     /// The devices that keep it off their desktop, by key (hex). Every other device shows it,
     /// one linked later included.
@@ -53,12 +50,6 @@ pub struct ListedWorkspace {
 }
 
 impl ListedWorkspace {
-    /// The device hosting it, when the list says.
-    #[must_use]
-    pub fn host(&self) -> Option<[u8; 32]> {
-        key_of(&self.host)
-    }
-
     /// Whether it shows on `device`.
     #[must_use]
     pub fn shows_on(&self, device: &[u8; 32]) -> bool {
@@ -69,13 +60,17 @@ impl ListedWorkspace {
             .unwrap_or(false)
     }
 
-    /// Where its host is reached, as a device of the person's that holds it said: the address
-    /// its host device wrote first, then any other.
+    /// The devices it is entered at, by key.
+    pub fn keepers(&self) -> impl Iterator<Item = [u8; 32]> + '_ {
+        self.addresses.keys().filter_map(|key| key_of(key))
+    }
+
+    /// The first signed address it is entered at.
     #[must_use]
     pub fn address(&self) -> Option<Vec<u8>> {
         self.addresses
-            .get(&self.host)
-            .or_else(|| self.addresses.values().next())
+            .values()
+            .next()
             .and_then(|address| hex::decode(address).ok())
     }
 }
@@ -203,16 +198,7 @@ impl WorkspaceList {
         Ok(())
     }
 
-    /// Say that `host` hosts `workspace`: where a device of the person's that does not hold it
-    /// enters it.
-    #[action(housekeeping)]
-    pub fn host_workspace(&mut self, workspace: String, host: String) -> Result<(), Refusal> {
-        validate_key(&host)?;
-        self.entry(&workspace)?.host = host;
-        Ok(())
-    }
-
-    /// Say where `device`, which holds `workspace`, reaches its host: the host's signed address,
+    /// Say where `device`, which keeps `workspace`, is reached for it: its signed address,
     /// postcard in hex.
     #[action(housekeeping)]
     pub fn reach_workspace(

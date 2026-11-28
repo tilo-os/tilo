@@ -31,7 +31,7 @@ use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
 use tilo_resource::Invoke;
 use tilo_session_core::desktop::state::DesktopHandle;
 use tilo_startup_metrics::JOIN_FLOW_TARGET;
-use tilo_user_identity::{ListedWorkspace, WorkspaceList};
+use tilo_user_identity::WorkspaceList;
 use tilo_workspace_service::workspaces::person_list;
 use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices, KeyKind};
 
@@ -522,7 +522,7 @@ impl Personal {
     }
 
     /// Whether this device is the one that made `workspace` : it hosts it, or the person's `list`
-    /// names this device as its host, or names no host for it. A workspace another device of the
+    /// names no device but this one to enter it at. A workspace another device of the
     /// person's made is hosted there, and one this device is entering from there is not its to
     /// make: neither is founded here. The list is the one the caller holds ([`Self::read`]), as
     /// [`Self::publish_local`] takes it: a write of the session's own is in it before the copy
@@ -531,11 +531,12 @@ impl Personal {
         if self.entering.contains(&workspace) {
             return false;
         }
-        self.hosts
-            .get(&workspace)
-            .copied()
-            .or_else(|| list.and_then(|list| list.get(workspace).and_then(ListedWorkspace::host)))
-            .is_none_or(|host| host == self.device)
+        match self.hosts.get(&workspace) {
+            Some(host) => *host == self.device,
+            None => list
+                .and_then(|list| list.get(workspace))
+                .is_none_or(|listed| listed.keepers().all(|host| host == self.device)),
+        }
     }
 
     /// What changed on this shell since the last pass, as writes of `list`: new and renamed
@@ -561,11 +562,6 @@ impl Personal {
                 if !name.trim().is_empty() && listed.name != *name {
                     writes.extend(person_list::listing(&id.to_string(), name, None));
                 }
-                if let Some(host) = held_host
-                    && listed.host() != Some(host)
-                {
-                    writes.push(person_list::hosting(&id.to_string(), host));
-                }
             } else {
                 let new_here = !before.iter().any(|(was, _)| *was == id);
                 let gone_elsewhere = list.went(id) && !new_here;
@@ -573,15 +569,8 @@ impl Personal {
                 if gone_elsewhere || !(new_here || made_here) {
                     continue;
                 }
-                let host = held_host.unwrap_or(self.device);
-                writes.extend(person_list::listing(
-                    &id.to_string(),
-                    name,
-                    Some(&person_list::KeptAt {
-                        device: host,
-                        hint: None,
-                    }),
-                ));
+                // Where it is entered is said once this device keeps it ([`Self::say_hints`]).
+                writes.extend(person_list::listing(&id.to_string(), name, None));
             }
         }
         // A listed workspace this shell showed and shows no more was taken off it here.
@@ -685,8 +674,7 @@ impl Personal {
             }
             shown_here.push(workspace);
             // On this session already, or hosted nowhere else: nothing to show.
-            if present.contains(&workspace) || listed.host().is_none_or(|host| host == self.device)
-            {
+            if present.contains(&workspace) || listed.keepers().all(|host| host == self.device) {
                 continue;
             }
             adoption.show.push(ToShow {
@@ -895,18 +883,19 @@ impl Personal {
         gone
     }
 
-    /// Say where this device reaches the host of each listed workspace it holds, as each
-    /// workspace's own state names it (`hints`, by workspace id), as writes of `list`: a device of
-    /// the person's that does not hold one yet enters it there.
-    fn say_hints(&self, list: &WorkspaceList, hints: &[(String, Vec<u8>)]) -> Vec<ListWrite> {
-        let device = self.device;
+    /// Say where each device keeping a listed workspace this device keeps a copy of is reached, as
+    /// the workspace's own state names them (`hints`, by workspace id), each under its keeping
+    /// device's key, as writes of `list`: a device of the person's without a copy enters it there.
+    fn say_hints(list: &WorkspaceList, hints: &[(String, Vec<u8>)]) -> Vec<ListWrite> {
         hints
             .iter()
             .filter_map(|(workspace, hint)| {
                 let listed = list.get(WorkspaceId::parse(workspace)?)?;
-                let hint = hex::encode(hint);
-                (listed.addresses.get(&hex::encode(device)) != Some(&hint))
-                    .then(|| person_list::reaching_at(workspace, device, &hint))
+                let keeper =
+                    postcard::from_bytes::<tilo_peer_state::join::TransportHint>(hint).ok()?;
+                let (keeper, hint) = (keeper.host.writes_for(), hex::encode(hint));
+                (listed.addresses.get(&hex::encode(keeper)) != Some(&hint))
+                    .then(|| person_list::reaching_at(workspace, keeper, &hint))
             })
             .collect()
     }
@@ -1436,7 +1425,7 @@ impl crate::Shared {
                 writes.extend(Personal::take_hosted(&list, listed));
             }
             if let Some(view) = view {
-                writes.extend(personal.say_hints(&list, &view.host_hints()));
+                writes.extend(Personal::say_hints(&list, &view.host_hints()));
             }
             let Some((_, adoption)) = personal.reconcile(&self.handle, list, writes) else {
                 // The workspace the person starts in waits on the daemon's answer and its copy
@@ -1789,7 +1778,8 @@ mod tests {
             .expect("the daemon answers the record it follows");
     }
 
-    /// What `personal`'s list names: each workspace by id, with its name and host, in order.
+    /// What `personal`'s list names: each workspace by id, with its name and the first device it
+    /// is entered at, in order.
     fn listed(personal: &Personal) -> Vec<(WorkspaceId, String, Option<[u8; 32]>)> {
         personal
             .list
@@ -1801,7 +1791,7 @@ mod tests {
             .read()
             .expect("the person's list reads")
             .listed()
-            .map(|(workspace, entry)| (workspace, entry.name.clone(), entry.host()))
+            .map(|(workspace, entry)| (workspace, entry.name.clone(), entry.keepers().next()))
             .collect()
     }
 
@@ -1926,8 +1916,8 @@ mod tests {
         pass(&mut laptop, &laptop_shell);
         assert_eq!(
             listed(&laptop),
-            [(first, "Session".to_owned(), Some(key(0x21)))],
-            "the list names it, hosted by the device that made it"
+            [(first, "Session".to_owned(), None)],
+            "the list names it, and where it is entered once the device keeps it"
         );
         let list = laptop.read().expect("the list reads");
         assert!(
@@ -1951,13 +1941,19 @@ mod tests {
         assert_eq!(
             listed(&laptop),
             [
-                (second, "Second".to_owned(), Some(key(0x21))),
-                (first, "Renamed".to_owned(), Some(key(0x21))),
+                (second, "Second".to_owned(), None),
+                (first, "Renamed".to_owned(), None),
             ],
             "the person's order and names, as this device last left them"
         );
 
-        // The desktop shows them once its daemon takes them in where the laptop hosts them.
+        // The desktop shows them once the laptop's daemon keeps them and says where.
+        for workspace in [first, second] {
+            let list = laptop.read().expect("the list reads");
+            let kept = person_list::reaching_at(&workspace.to_string(), key(0x21), "00");
+            assert!(laptop.reconcile(&laptop_shell, list, vec![kept]).is_none());
+            laptop.written();
+        }
         let desktop_shell = session();
         let [own] = on_shell(&desktop_shell)
             .try_into()
@@ -1977,7 +1973,7 @@ mod tests {
         assert!(
             listed(&desktop)
                 .iter()
-                .any(|(workspace, _, host)| *workspace == own && *host == Some(key(0x22))),
+                .any(|(workspace, _, _)| *workspace == own),
             "and the desktop's own is listed beside them"
         );
         open_here(&desktop_shell, second, "Second");
@@ -2100,10 +2096,7 @@ mod tests {
             "Session",
             "the shell shows the name the list holds"
         );
-        assert_eq!(
-            listed(&laptop),
-            [(first, "Session".to_owned(), Some(key(0x21)))]
-        );
+        assert_eq!(listed(&laptop), [(first, "Session".to_owned(), None)]);
 
         let second = WorkspaceId::new();
         open_here(&laptop_shell, second, "Tab\u{9}");

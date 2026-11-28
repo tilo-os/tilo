@@ -146,23 +146,7 @@ impl Account {
         let Some(mut list) = found else {
             return Err("your list of workspaces has not reached the server yet".to_owned());
         };
-        // Each workspace's host is a device of theirs: the answer names it as their devices do.
-        let devices = self
-            .read_records(ResourceReadRequest {
-                workspace: own.clone(),
-                app: tilo_server_protocol::devices::DEVICES.0.to_owned(),
-                record: tilo_server_protocol::devices::DEVICES.1.to_owned(),
-                joined: false,
-                after: None,
-                wait_ms: None,
-                answer: tilo_actions::remote::ReadAnswer::Reading,
-            })
-            .await;
-        let names = devices.as_ref().map_or_else(
-            |_| std::collections::BTreeMap::new(),
-            tilo_server_protocol::devices::names,
-        );
-        list.with_hosts(&names, Some(&self.server.device()));
+        list.answered_by(&self.server.device());
         let member = member_record(person);
         for index in 0..list.workspaces.len() {
             let Some(entry) = list.workspaces.get(index) else {

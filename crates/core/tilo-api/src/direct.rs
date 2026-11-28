@@ -638,8 +638,6 @@ mod tests {
                 labels: ws::WorkspaceLabels::new(),
                 made_at_ms: None,
                 unattended: false,
-                host_device: None,
-                host_hint: None,
             }];
             workspaces.retain(|row| workspace.is_none_or(|only| row.workspace == only));
             Box::pin(async move { Ok(ws::PersonWorkspaces { workspaces }) })

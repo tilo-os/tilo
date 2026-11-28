@@ -30,7 +30,11 @@ async fn a_record_is_read_whole_once_however_often_it_is_written() {
             let listed = format!("{round:08x}-0000-4000-8000-000000000000");
             let actions = vec![
                 WorkspaceList::LIST_WORKSPACE.with((listed.clone(), format!("Writer {round}"))),
-                WorkspaceList::HOST_WORKSPACE.with((listed, hex::encode(cert.device_public_key))),
+                WorkspaceList::SHOW_WORKSPACE.with((
+                    listed,
+                    hex::encode(cert.device_public_key),
+                    true,
+                )),
             ];
             apply_actions_on(desk.workspaces(), &own, (app, record), actions, None)
                 .await

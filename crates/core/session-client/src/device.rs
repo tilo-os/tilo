@@ -678,26 +678,7 @@ impl Device {
                 "your list of workspaces has not reached the host yet",
             ));
         };
-        // Each workspace's host is a device of theirs: the answer names it as their devices do.
-        let devices = Self::read_fields(
-            &actions,
-            tilo_actions::remote::ResourceReadRequest {
-                workspace: own.clone(),
-                app: tilo_server_protocol::devices::DEVICES.0.to_owned(),
-                record: tilo_server_protocol::devices::DEVICES.1.to_owned(),
-                joined: false,
-                after: None,
-                wait_ms: None,
-                answer: tilo_actions::remote::ReadAnswer::Reading,
-            },
-        )
-        .await;
-        let names = devices
-            .as_ref()
-            .map_or_else(std::collections::BTreeMap::new, |value| {
-                tilo_server_protocol::devices::names(value)
-            });
-        list.with_hosts(&names, Some(&self.server_cert.device_public_key));
+        list.answered_by(&self.server_cert.device_public_key);
         let member = member_record(&person);
         for index in 0..list.workspaces.len() {
             self.join_membership(&mut list, index, &member).await;

@@ -722,8 +722,6 @@ async fn kept_here(
             labels: kept.labels,
             made_at_ms: kept.made_at_ms,
             unattended: kept.unattended,
-            host_device: None,
-            host_hint: None,
         })
         .collect())
 }

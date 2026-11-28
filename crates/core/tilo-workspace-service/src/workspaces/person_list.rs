@@ -33,27 +33,19 @@ pub struct KeptAt {
     pub hint: Option<TransportHint>,
 }
 
-/// The changes that list `workspace` as `name` in the person's list, saying where it is kept when
-/// `kept` names it.
+/// The changes that list `workspace` as `name` in the person's list, with the address it is first
+/// entered at when `kept` names one.
 #[must_use]
 pub fn listing(workspace: &str, name: &str, kept: Option<&KeptAt>) -> Vec<Invoke<WorkspaceList>> {
     let mut changes =
         vec![WorkspaceList::LIST_WORKSPACE.with((workspace.to_owned(), name.to_owned()))];
-    if let Some(kept) = kept {
-        changes.push(hosting(workspace, kept.device));
-        if let Some(hint) = &kept.hint
-            && let Some(reach) = reaching(workspace, kept.device, hint)
-        {
-            changes.push(reach);
-        }
+    if let Some(kept) = kept
+        && let Some(hint) = &kept.hint
+        && let Some(reach) = reaching(workspace, kept.device, hint)
+    {
+        changes.push(reach);
     }
     changes
-}
-
-/// The change that says `device`, one of the person's, keeps `workspace`.
-#[must_use]
-pub fn hosting(workspace: &str, device: [u8; 32]) -> Invoke<WorkspaceList> {
-    WorkspaceList::HOST_WORKSPACE.with((workspace.to_owned(), hex::encode(device)))
 }
 
 /// The change that takes `workspace` off the person's list, remembered as gone.
@@ -62,8 +54,7 @@ pub fn unlisting(workspace: &str) -> Invoke<WorkspaceList> {
     WorkspaceList::UNLIST_WORKSPACE.with(workspace.to_owned())
 }
 
-/// The change that says `device`, one of the person's that holds `workspace`, reaches its host at
-/// `hint`.
+/// The change that says `device`, which keeps `workspace`, is reached for it at `hint`.
 #[must_use]
 pub fn reaching(
     workspace: &str,

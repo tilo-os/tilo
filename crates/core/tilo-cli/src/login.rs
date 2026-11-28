@@ -668,8 +668,6 @@ mod tests {
             labels: tilo_server_protocol::workspaces::WorkspaceLabels::new(),
             made_at_ms: Some(made_at_ms),
             unattended: false,
-            host_device: None,
-            host_hint: None,
         }
     }
 
