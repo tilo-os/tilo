@@ -158,9 +158,12 @@ impl InstallerPreview {
                     choice: (*key).to_string(),
                 };
                 let commands = self.commands.clone();
-                SegmentPress::View(Box::new(move || {
-                    commands.borrow_mut().push(effect.clone());
-                }))
+                SegmentPress::View(
+                    Box::new(move || {
+                        commands.borrow_mut().push(effect.clone());
+                    }),
+                    None,
+                )
             })
             .collect();
         strip.set_presses(presses);

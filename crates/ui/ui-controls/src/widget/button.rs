@@ -106,6 +106,10 @@ pub struct Button {
     count_base: Option<BadgeMetrics>,
     on_click: Option<Box<dyn FnMut()>>,
     action: Option<ActionEmitter<()>>,
+    /// The action a view's own event runs, which the window named although it binds no control of
+    /// its own for it (the call gives the action arguments): the button is that action's place,
+    /// and pressing it reports the event.
+    names: Option<tilo_actions::ActionAddress>,
     /// Resource and handler synthesized by `on_effect` / `on_view`: ordinary Rust, reachable only
     /// through the published action API.
     presence_path: Vec<PathSegment>,
@@ -185,6 +189,7 @@ impl Button {
         Self {
             id: id.to_string(),
             label: label.to_string(),
+            names: None,
             detail: None,
             accessible_name: None,
             live: None,
@@ -258,6 +263,7 @@ impl Button {
     #[must_use]
     pub fn on_click<F: FnMut() + 'static>(mut self, f: F) -> Self {
         self.on_click = Some(Box::new(f));
+        self.names = None;
         self
     }
 
@@ -265,6 +271,7 @@ impl Button {
     pub fn on_action(mut self, binding: impl crate::Bind<()>) -> Self {
         self.action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
         self.on_click = None;
+        self.names = None;
         self
     }
 
@@ -272,6 +279,17 @@ impl Button {
     #[must_use]
     pub fn on_open<F: FnMut() + 'static>(self, f: F) -> Self {
         self.on_click(f)
+    }
+
+    /// A press that reports the view's own event, which named the action it runs: the button is
+    /// where that action stands, so a caller finds it there although the window binds no control
+    /// of its own for it.
+    #[must_use]
+    pub fn on_view(mut self, intent: tilo_ui_base::component::Intent) -> Self {
+        self.action = None;
+        self.names = intent.names().cloned();
+        self.on_click = Some(Box::new(intent.sender()));
+        self
     }
 
     /// With an empty label the icon is centred (icon-only button); with
@@ -2998,9 +3016,17 @@ impl tilo_ui_base::presence::capability::PublishesPresence for Button {
 impl tilo_ui_base::widget::controls::ActionControls for Button {
     tilo_ui_base::optional_emitter_controls!(ownership);
     fn control_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
-        self.action
-            .as_ref()
-            .map(|action| vec![action.metadata(self.id.clone())])
+        if let Some(action) = &self.action {
+            return vec![action.metadata(self.id.clone())];
+        }
+        self.names
+            .clone()
+            .map(|address| {
+                vec![tilo_ui_base::widget::ControlBindingMetadata {
+                    control_id: self.id.clone(),
+                    kind: tilo_ui_base::widget::ControlBindingKind::Action(address),
+                }]
+            })
             .unwrap_or_default()
     }
     fn has_action_control_bindings(&self) -> bool {

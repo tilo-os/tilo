@@ -31,6 +31,9 @@ view note_view(n: Note) {
             ui.MenuItem("Work", icon: .folder, checked: n.folder == "Work") {
                 on choose: file(n, "Work")
             }
+            ui.MenuItem("Home", icon: .folder, checked: n.folder == "Home") {
+                on choose: file(n, "Home")
+            }
         }
     }
 }

@@ -52,8 +52,9 @@ pub enum Press {
     Nothing,
     /// An action the app published, invoked through the API.
     Action(ActionEmitter<()>),
-    /// The view's own handler.
-    View(Box<dyn FnMut()>),
+    /// The view's own handler, and the action it named where the window could not bind one of its
+    /// own for it (the call gives the action arguments): the segment is that action's place.
+    View(Box<dyn FnMut()>, Option<crate::tilo_actions::ActionAddress>),
 }
 
 impl Press {
@@ -65,7 +66,9 @@ impl Press {
             tilo_ui_base::component::Event::Action(binding) => {
                 Self::Action(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)))
             }
-            tilo_ui_base::component::Event::View(intent) => Self::View(Box::new(intent.sender())),
+            tilo_ui_base::component::Event::View(intent) => {
+                Self::View(Box::new(intent.sender()), intent.names().cloned())
+            }
         }
     }
 
@@ -78,7 +81,7 @@ impl Press {
                     tracing::warn!(%error, "a chosen case's action refused its arguments");
                 }
             }
-            Self::View(handler) => handler(),
+            Self::View(handler, _) => handler(),
         }
     }
 }
@@ -657,7 +660,7 @@ impl ToggleGroup {
                 .map(|press| match press {
                     Press::Nothing => 0,
                     Press::Action(_) => 1,
-                    Press::View(_) => 2,
+                    Press::View(..) => 2,
                 })
                 .collect::<Vec<_>>()
         };
@@ -2601,7 +2604,7 @@ impl tilo_ui_base::widget::controls::ActionControls for ToggleGroup {
             .or_else(|| {
                 self.presses.iter_mut().find_map(|press| match press {
                     Press::Action(action) => action.take(),
-                    Press::Nothing | Press::View(_) => None,
+                    Press::Nothing | Press::View(..) => None,
                 })
             })
     }
@@ -2645,7 +2648,11 @@ impl ToggleGroup {
             .enumerate()
             .filter_map(|(index, press)| match press {
                 Press::Action(action) => Some(action.metadata(self.segment_id(index))),
-                Press::Nothing | Press::View(_) => None,
+                Press::View(_, Some(address)) => Some(ControlBindingMetadata {
+                    control_id: self.segment_id(index),
+                    kind: tilo_ui_base::widget::ControlBindingKind::Action(address.clone()),
+                }),
+                Press::Nothing | Press::View(_, None) => None,
             })
             .collect();
         if !per_segment.is_empty() {

@@ -99,7 +99,7 @@ impl Described for Chip {
         chip = match press {
             Event::None => chip,
             Event::Action(binding) => chip.on_action(binding),
-            Event::View(intent) => chip.on_open(intent.sender()),
+            Event::View(intent) => chip.on_view(intent),
         };
         if let Some(why) = description.filter(|why| !why.trim().is_empty()) {
             chip = chip.with_description(why.clone()).tooltip(why);

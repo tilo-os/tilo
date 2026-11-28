@@ -6,7 +6,9 @@ use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use crate::pointer_replay::{HeldPress, PressAt, Release};
-use tilo_ui_base::{widget::ActionEmitter, widget::ControlBindingMetadata};
+use tilo_ui_base::{
+    widget::ActionEmitter, widget::ControlBindingKind, widget::ControlBindingMetadata,
+};
 
 /// Hover, press and focus of one pressable surface. Faces take this so an
 /// immediate-mode caller and the retained widget paint the same states.
@@ -71,6 +73,10 @@ pub struct Activation {
     id: String,
     action: Option<ActionEmitter<()>>,
     on_activate: Option<Box<dyn FnMut()>>,
+    /// The action a view's own event runs, which the window named although it binds no control of
+    /// its own for it (the call gives the action arguments): the control is that action's place,
+    /// and pressing it reports the event.
+    names: Option<tilo_actions::ActionAddress>,
     pub state: Interaction,
     held: HeldPress,
     cursor: Point,
@@ -115,12 +121,14 @@ impl Activation {
     pub fn set_callback(&mut self, f: Box<dyn FnMut()>) {
         self.on_activate = Some(f);
         self.action = None;
+        self.names = None;
         self.opens = false;
     }
 
     pub fn set_action(&mut self, binding: impl crate::Bind<()>) {
         self.action = Some(ActionEmitter::new(crate::Bind::bound(binding)));
         self.on_activate = None;
+        self.names = None;
         self.opens = false;
     }
 
@@ -135,7 +143,9 @@ impl Activation {
             tilo_ui_base::component::Event::None => self.clear_event(),
             tilo_ui_base::component::Event::Action(binding) => self.set_action(binding),
             tilo_ui_base::component::Event::View(intent) => {
-                self.set_open(Box::new(intent.sender()))
+                let names = intent.names().cloned();
+                self.set_open(Box::new(intent.sender()));
+                self.names = names;
             }
         }
     }
@@ -143,6 +153,7 @@ impl Activation {
     pub fn clear_event(&mut self) {
         self.on_activate = None;
         self.action = None;
+        self.names = None;
     }
 
     pub fn is_bound(&self) -> bool {
@@ -303,7 +314,15 @@ impl Activation {
         if let Some(action) = &self.action {
             return vec![action.metadata(self.id.clone())];
         }
-        Vec::new()
+        self.names
+            .clone()
+            .map(|address| {
+                vec![ControlBindingMetadata {
+                    control_id: self.id.clone(),
+                    kind: ControlBindingKind::Action(address),
+                }]
+            })
+            .unwrap_or_default()
     }
 
     pub fn refresh_availability(

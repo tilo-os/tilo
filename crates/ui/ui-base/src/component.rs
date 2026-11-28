@@ -780,6 +780,10 @@ pub struct Fired {
 pub struct Intent {
     queue: crate::Intents<Fired>,
     fired: Fired,
+    /// The action the event runs, when the window can name it although it cannot run it as a
+    /// control of its own: the call gives the action arguments the view decided, so pressing the
+    /// control reports this event, and the control is still where that action stands.
+    names: Option<tilo_action_types::ActionAddress>,
 }
 
 impl Intent {
@@ -794,7 +798,22 @@ impl Intent {
                 value: None,
                 gesture: None,
             },
+            names: None,
         }
+    }
+
+    /// Say that the event runs `address`, so the control that fires it is the action's place even
+    /// where the window cannot bind it as one (the call gives the action arguments).
+    #[must_use]
+    pub fn naming(mut self, address: tilo_action_types::ActionAddress) -> Self {
+        self.names = Some(address);
+        self
+    }
+
+    /// The action the event runs, when the window named it ([`Self::naming`]).
+    #[must_use]
+    pub fn names(&self) -> Option<&tilo_action_types::ActionAddress> {
+        self.names.as_ref()
     }
 
     /// Queue the intent, carrying `value`.

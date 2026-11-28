@@ -111,12 +111,10 @@ pub struct Adapter {
 #[derive(Default)]
 pub struct Published {
     resources: Vec<tilo_actions::ResourceSpec>,
-    /// Where each resource stands, by the id a control names it with (the last segment of its
-    /// published id): the way to it from the window's first resource, by index.
-    stands: HashMap<String, Vec<usize>>,
-    /// Where the first resource offering each action stands, by the action's id: what a control
-    /// running an action of the window's own app on another app's record names.
-    offering: HashMap<String, Vec<usize>>,
+    /// Every action the window's catalogue publishes, by the last segment of the id a control
+    /// names it with and its own id: the address the API runs it by
+    /// ([`tilo_actions::ResourceSpec::address_of`]) and where the resource offering it stands.
+    addresses: HashMap<(String, String), (Vec<usize>, tilo_actions::ActionAddress)>,
     /// The binding of the action a control's event runs, by the resource a control names and the
     /// action on it; `None` where the published actions offer none that binds. Kept until the
     /// window offers other actions.
@@ -126,13 +124,11 @@ pub struct Published {
 impl Published {
     #[must_use]
     fn new(resources: Vec<tilo_actions::ResourceSpec>) -> Self {
-        let mut stands = HashMap::new();
-        let mut offering = HashMap::new();
-        stand(&resources, &mut Vec::new(), &mut stands, &mut offering);
+        let mut addresses = HashMap::new();
+        offer(&resources, &mut Vec::new(), &mut addresses);
         Self {
             resources,
-            stands,
-            offering,
+            addresses,
             bindings: HashMap::new(),
         }
     }
@@ -150,11 +146,17 @@ impl Published {
         same(&self.resources, resources)
     }
 
-    /// The resource a control names with `resource` — the last segment of its published id, as an
-    /// item is published under the record that holds it — the first one published. `None` when the
-    /// window publishes no such resource.
-    fn holding(&self, resource: &str) -> Option<&tilo_actions::ResourceSpec> {
-        self.at(self.stands.get(resource)?)
+    /// The address the window's catalogue publishes the action `action` at, for a control naming it
+    /// on the resource `resource` — the last segment of its id, as an item is published under the
+    /// record that holds it. `None` when the window publishes no such action there.
+    fn offered(
+        &self,
+        resource: &str,
+        action: &str,
+    ) -> Option<&(Vec<usize>, tilo_actions::ActionAddress)> {
+        let resource = resource.rsplit_once(':').map_or(resource, |(_, id)| id);
+        self.addresses
+            .get(&(resource.to_owned(), action.to_owned()))
     }
 
     /// The resource at `path` ([`stand`]).
@@ -165,13 +167,6 @@ impl Published {
             .try_fold(self.resources.get(*first)?, |held, at| {
                 held.children.get(*at)
             })
-    }
-
-    /// Whether the window publishes the action (`resource`, `action`) a control's event runs, to
-    /// bind the control to: what a press of it takes the one path through the action API.
-    pub(crate) fn holds(&self, resource: &str, action: &str) -> bool {
-        self.holding(resource)
-            .is_some_and(|held| tilo_actions::ActionBinding::unit_for(held, action).is_ok())
     }
 
     /// The binding of the action (`resource`, `action`) a control's event runs, built once and
@@ -188,7 +183,8 @@ impl Published {
         }
         let bound = {
             let _phase = tilo_resource::profiling::Phase::start("ui.bind");
-            self.holding(resource)
+            self.offered(resource, action)
+                .and_then(|(path, _)| self.at(path))
                 .and_then(|held| tilo_actions::ActionBinding::unit_for(held, action).ok())
         };
         self.bindings
@@ -207,26 +203,26 @@ impl Published {
     /// the resource that publishes the action answers instead: the action API that runs it holds
     /// that one.
     fn naming(&self, resource: &str, action: &str) -> String {
-        let offers = |spec: &tilo_actions::ResourceSpec| {
-            spec.actions
-                .iter()
-                .find(|offered| offered.id == action)
-                .map(|offered| spec.address_of(offered))
-        };
-        if let Some(named) = self.holding(resource).and_then(offers) {
-            return named.encode();
-        }
-        if let Some(named) = self
-            .offering
-            .get(action)
-            .and_then(|path| self.at(path))
-            .and_then(offers)
-        {
-            return named.encode();
+        if let Some((_, address)) = self.offered(resource, action) {
+            return address.encode();
         }
         // A reading of another app's record: the id the control names is the resource that app
         // publishes it under, and its own action API resolves it there.
         tilo_actions::ActionAddress::new(resource, action).encode()
+    }
+
+    /// Whether this window publishes the action `action` on the resource `resource`, which a
+    /// control of the view runs: no unit binding need run it (the call may give it arguments).
+    pub(crate) fn publishes(&self, resource: &str, action: &str) -> bool {
+        self.offered(resource, action).is_some()
+    }
+
+    /// The address a control's event runs the action `action` on `resource` at, when this window
+    /// publishes that action and the call gives it arguments: no unit binding runs it, so the
+    /// control presses the view's own event, and it is still where that action stands.
+    fn named(&self, resource: &str, action: &str) -> Option<tilo_actions::ActionAddress> {
+        self.offered(resource, action)
+            .map(|(_, address)| address.clone())
     }
 
     /// What the control `node` does, as the address anyone runs it by: the one record it acts on
@@ -263,26 +259,29 @@ impl Published {
     }
 }
 
-/// Note where each resource of `resources` stands at `path`, and where those it holds under it
-/// stand: the first resource of an id is the one a control naming that id finds, as the first match
-/// depth first was before the actions were indexed.
-fn stand(
+/// Note every action the catalogue's resources publish, at the address the API runs it by: the
+/// first resource of an address is the one a control naming it finds, as the first match depth
+/// first was before the actions were indexed.
+fn offer(
     resources: &[tilo_actions::ResourceSpec],
     path: &mut Vec<usize>,
-    stands: &mut HashMap<String, Vec<usize>>,
-    offering: &mut HashMap<String, Vec<usize>>,
+    addresses: &mut HashMap<(String, String), (Vec<usize>, tilo_actions::ActionAddress)>,
 ) {
     for (at, resource) in resources.iter().enumerate() {
         path.push(at);
-        if let Some((_, id)) = resource.id.as_str().rsplit_once(':') {
-            stands.entry(id.to_owned()).or_insert_with(|| path.clone());
-        }
         for action in &resource.actions {
-            offering
-                .entry(action.id.clone())
-                .or_insert_with(|| path.clone());
+            // A control names the action by the address the API runs it at, whose resource is the
+            // record it acts on, not the spec the catalogue keeps it under.
+            let address = resource.address_of(action);
+            let resource = address
+                .resource
+                .rsplit_once(':')
+                .map_or(address.resource.as_str(), |(_, id)| id);
+            addresses
+                .entry((resource.to_owned(), action.id.clone()))
+                .or_insert_with(|| (path.clone(), address));
         }
-        stand(&resource.children, path, stands, offering);
+        offer(&resource.children, path, addresses);
         path.pop();
     }
 }
@@ -306,14 +305,20 @@ impl Adapter {
         self.published.borrow_mut().binding(resource, action)
     }
 
+    /// The address a control names the action `action` on `resource` by
+    /// ([`Published::named`]).
+    fn named(&self, resource: &str, action: &str) -> Option<tilo_actions::ActionAddress> {
+        self.published.borrow().named(resource, action)
+    }
+
     /// What the control `node` does, as the identity anyone looks it up by
     /// ([`Published::identity_of`]).
     pub(crate) fn identity_of(&self, node: &UiNode) -> Option<String> {
         self.published.borrow().identity_of(node)
     }
 
-    pub(crate) fn holds(&self, resource: &str, action: &str) -> bool {
-        self.published.borrow().holds(resource, action)
+    pub(crate) fn publishes(&self, resource: &str, action: &str) -> bool {
+        self.published.borrow().publishes(resource, action)
     }
 
     /// Queue `event` of the instance `key` as the person's own, carrying `value`: what the window
@@ -812,6 +817,19 @@ impl NodeSource<'_> {
             .bind(&invoked.resource, &invoked.action)
     }
 
+    /// The address the event `name` of the node runs an action of the app's at, when the window
+    /// publishes that action and the call gives it arguments: no unit binding runs it, so the
+    /// press stays the view's own, and the control still names where the action stands.
+    fn named(&self, name: &str) -> Option<tilo_actions::ActionAddress> {
+        if !self.presses(name) {
+            return None;
+        }
+        let invoked = self.node.events.get(name)?.invokes.as_ref()?;
+        self.reconciler
+            .adapter()
+            .named(&invoked.resource, &invoked.action)
+    }
+
     /// Whether the event `name` is a press of its control: the event the description declares for
     /// it, or one of the actions the control offers by a prop (`add`, `actions`), whose event runs
     /// the action it offers.
@@ -864,15 +882,18 @@ impl Source for NodeSource<'_> {
         if given || opens {
             // An event that runs an action the app publishes runs it the one way every action runs:
             // the control is bound to it, and the window that owns the tree hands the invocation to
-            // the app. A view event, and an action the app has not published, stays the view's own.
+            // the app. A call that gives the action arguments the view decided is no unit binding:
+            // the press stays the view's own, and the control names the action it stands for, so a
+            // person, an agent or a reader finds it where that action is. A view event, and an
+            // action the app has not published, stays the view's own.
             if let Some(binding) = self.published(name) {
                 return Event::Action(ui::Bind::bound(binding));
             }
-            Event::View(Intent::new(
-                &self.reconciler.adapter().fired,
-                &self.node.key,
-                name,
-            ))
+            let intent = Intent::new(&self.reconciler.adapter().fired, &self.node.key, name);
+            Event::View(match self.named(name) {
+                Some(address) => intent.naming(address),
+                None => intent,
+            })
         } else {
             Event::None
         }

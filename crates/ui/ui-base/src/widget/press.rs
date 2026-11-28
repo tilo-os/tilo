@@ -14,6 +14,10 @@ pub struct Press {
     /// it is chosen, and the menu is built anew each time it opens).
     action: Option<Rc<RefCell<ActionEmitter<()>>>>,
     view: Option<crate::component::Intent>,
+    /// The action a view's own event runs, which the window named although it binds no control of
+    /// its own for it (the call gives the action arguments): the part is that action's place, and
+    /// pressing it reports the event.
+    names: Option<tilo_action_types::ActionAddress>,
     /// The value the view's intent carries: a menu row bound to a value edits it to this.
     edit: Option<crate::component::Value>,
     /// The address a part that runs nothing leads to, opened as a link opens it
@@ -41,11 +45,13 @@ impl Press {
             Event::Action(binding) => Self {
                 action: Some(Rc::new(RefCell::new(ActionEmitter::new(binding)))),
                 view: None,
+                names: None,
                 edit: None,
                 link: None,
             },
             Event::View(intent) => Self {
                 action: None,
+                names: intent.names().cloned(),
                 view: Some(intent),
                 edit: None,
                 link: None,
@@ -60,6 +66,7 @@ impl Press {
         Self {
             action: None,
             view: Some(edits),
+            names: None,
             edit: Some(value),
             link: None,
         }
@@ -90,12 +97,14 @@ impl Press {
     }
 
     /// The action the part runs, when it runs one: what a menu tells its placed commands from
-    /// those the system adds by.
+    /// those the system adds by. A view's own event whose action the window named is that action's
+    /// place, as a bound control is.
     #[must_use]
     pub fn address(&self) -> Option<tilo_action_types::ActionAddress> {
         self.action
             .as_ref()
             .map(|action| action.borrow().binding().address().clone())
+            .or_else(|| self.names.clone())
     }
 
     /// What the part does, as a window publishes it (`ResourceSpec::address_of` in the action model): the
@@ -106,6 +115,7 @@ impl Press {
         self.action
             .as_ref()
             .map(|action| action.borrow().binding().identity())
+            .or_else(|| self.names.clone())
     }
 
     /// Press it: run the action, or report the event to the view.

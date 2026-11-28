@@ -64,7 +64,7 @@ fn rebinds_own(
         let Some(invoked) = event.invokes.as_ref() else {
             return false;
         };
-        before.holds(&invoked.resource, &invoked.action)
-            != after.holds(&invoked.resource, &invoked.action)
+        before.publishes(&invoked.resource, &invoked.action)
+            != after.publishes(&invoked.resource, &invoked.action)
     })
 }

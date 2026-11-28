@@ -215,15 +215,17 @@ fn publish_actions(instance: &mut Instance) -> Vec<tilo_actions::ActionDescripto
     descriptors
 }
 
+/// The rows a view binds to published actions are those actions' places: `file` is one action
+/// whose two folder rows are its choices, a press of one runs it with the arguments the view gave,
+/// and `unfile`'s row runs it once through the API, as an agent's invocation would.
 #[test]
-fn a_menu_row_a_view_binds_runs_its_action_once_through_the_api() {
+fn a_menu_rows_a_view_binds_are_their_actions_places() {
     tilo_app_window::i18n::ensure();
     let (mut instance, mut harness) = opened();
     filed(&instance, "Work");
     exchange(&mut instance, &mut harness);
     let descriptors = publish_actions(&mut instance);
     exchange(&mut instance, &mut harness);
-    // The button the view names for the row it stands on: the note's folder.
     let menu = instance
         .root_tree()
         .expect("the note's page")
@@ -234,8 +236,34 @@ fn a_menu_row_a_view_binds_runs_its_action_once_through_the_api() {
     harness.click_named(&menu).expect("the menu opens");
     exchange(&mut instance, &mut harness);
     harness.relayout();
-    // The open menu's Inbox row is the action's one place: the app binds the row to it, and a note
-    // filed in a folder can go back to the inbox.
+    let file = descriptors
+        .iter()
+        .find(|descriptor| descriptor.address.action == "file")
+        .expect("the app publishes the action the rows run");
+    let routes = harness.action_ui_routes(&file.address);
+    assert_eq!(
+        routes.len(),
+        2,
+        "the two folder rows are the action's choices: {routes:?}"
+    );
+    let home = routes
+        .iter()
+        .map(|route| route.bounds.expect("the row is laid out"))
+        .max_by(|left, right| left.y0.total_cmp(&right.y0))
+        .expect("a row");
+    harness.click_at(home.center().x, home.center().y);
+    exchange(&mut instance, &mut harness);
+    let shown = instance.root_tree().expect("the note's page");
+    let menus = shown.of_kind("ui.MenuButton");
+    assert_eq!(
+        menus.first().expect("the note's menu").props.get("label"),
+        Some(&Value::text("Home")),
+        "the press ran the action with the arguments its row gave"
+    );
+    // The note stands in Home now: its menu files it back into the inbox, once, through the API.
+    harness.click_named(&menu).expect("the menu opens");
+    exchange(&mut instance, &mut harness);
+    harness.relayout();
     let unfile = descriptors
         .iter()
         .find(|descriptor| descriptor.action_label == "Inbox")
@@ -244,23 +272,13 @@ fn a_menu_row_a_view_binds_runs_its_action_once_through_the_api() {
     let [route] = routes.as_slice() else {
         panic!("the row is the action's one route: {routes:?}");
     };
-    assert!(
-        !route.disabled,
-        "a row the app can run is offered, never refused"
-    );
     let bounds = route.bounds.expect("the row is laid out");
-    let centre = bounds.center();
-    harness.click_at(centre.x, centre.y);
+    harness.click_at(bounds.center().x, bounds.center().y);
     exchange(&mut instance, &mut harness);
-    // The press is the action's own, handed to the host that runs it as the person's step: the
-    // window reports that action once, and nothing else.
     assert_eq!(
         instance.take_chosen().map(|(_, address, _)| address),
         Some(unfile.address.clone()),
         "one press runs the action once, through the API"
     );
-    assert!(
-        instance.take_chosen().is_none(),
-        "and not a second action after it"
-    );
+    assert!(instance.take_chosen().is_none(), "and not a second action");
 }

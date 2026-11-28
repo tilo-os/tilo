@@ -860,6 +860,16 @@ impl Chip {
         self
     }
 
+    /// A press that reports the view's own event, which named the action it runs: the control is
+    /// where that action stands, so a caller finds it there although the window binds no control
+    /// of its own for it.
+    #[must_use]
+    pub fn on_view(mut self, intent: tilo_ui_base::component::Intent) -> Self {
+        self.activation
+            .set_event(tilo_ui_base::component::Event::View(intent));
+        self
+    }
+
     #[must_use]
     pub fn tooltip(mut self, text: impl Into<String>) -> Self {
         self.tooltip = Some(text.into());

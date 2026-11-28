@@ -64,7 +64,7 @@ impl DropZone {
             match choose.clone() {
                 Event::None => button,
                 Event::Action(binding) => button.on_action(binding),
-                Event::View(intent) => button.on_open(intent.sender()),
+                Event::View(intent) => button.on_view(intent),
             }
         });
         if drop.is_none() {
