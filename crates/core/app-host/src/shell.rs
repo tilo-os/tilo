@@ -435,6 +435,25 @@ pub struct ShellServices {
     /// start the ones the daemon cannot start as the person. `None` where the device launches
     /// nothing, and a launch is refused.
     pub launcher: Option<Arc<dyn ShellLauncher>>,
+    /// The MCP sessions of the agents this device runs for its person, in the daemon's own
+    /// process where the agent's key and the workspace's admission are: what the person's own
+    /// session asks for the steps it carries out that land in the workspace as an agent
+    /// ([`runtime_collab::wire::shell::ShellCall::Agent`]). `None` where the device runs none, and
+    /// such a step says so.
+    pub agent_sessions: Option<Arc<dyn ShellAgentSessions>>,
+}
+
+/// The MCP sessions of the agents a device runs for its person, as the person's own session asks
+/// them: the work a step does with the workspace, under the agent's key the device keeps.
+pub trait ShellAgentSessions: Send + Sync {
+    /// One MCP request (`request`, JSON-RPC) of `agent` in `workspace`, answered with the session's
+    /// answer, or `None` for a notification.
+    fn exchange(
+        &self,
+        workspace: String,
+        agent: String,
+        request: String,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<String>, String>> + Send>>;
 }
 
 /// The device's one word in each of its workspaces' live sessions, as the person's shell tells

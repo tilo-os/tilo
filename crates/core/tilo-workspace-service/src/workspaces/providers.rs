@@ -102,6 +102,10 @@ pub struct Registered {
     /// call carries. A call that app's verified connection makes of it is the app calling its own
     /// code, admitted on the yes its invocation was given. `None` for every other registration.
     pub package: Option<Arc<str>>,
+    /// Whether the person's own shell may serve its provider in this one's place
+    /// ([`Providers::provide_replaceable`]): a device's answer for work only the person's session
+    /// can do, which its session does instead once one is signed in. Never an app's own provider.
+    pub replaceable: bool,
 }
 
 impl Registered {
@@ -246,6 +250,9 @@ impl WeakProviders {
 #[derive(Default)]
 struct Inner {
     provided: std::sync::RwLock<BTreeMap<Arc<str>, Registered>>,
+    /// The device's own answer a person's shell serves in place of, kept until its link ends:
+    /// what answers again once no session is signed in ([`Providers::provide_replaceable`]).
+    replaced: std::sync::RwLock<BTreeMap<Arc<str>, Registered>>,
     /// The application each provider answering in the workspaces is decided as
     /// ([`Providers::answer_in_workspaces`]), kept for when this device's own calls of it go back
     /// to the workspaces' governance ([`Providers::withdraw`]).
@@ -378,6 +385,35 @@ impl Providers {
                 placed_for: None,
                 in_workspace: None,
                 package: package.map(Arc::from),
+                replaceable: false,
+            },
+        );
+    }
+
+    /// [`Self::provide_own`] for a device's answer that the person's own shell serves in its place
+    /// once one is signed in ([`Registered::replaceable`]): the work only their files and their
+    /// session can do, answered by the device until then. A shell's provider replaces it
+    /// ([`Self::serve`]); an app still never takes over a provider.
+    pub fn provide_replaceable(
+        &self,
+        provider: &str,
+        package: &str,
+        reach: Reach,
+        answers: Arc<dyn ActionProvider + Send + Sync>,
+    ) {
+        let published = answers.published();
+        self.0.provided.write_recover().insert(
+            Arc::from(provider),
+            Registered {
+                provider: Arc::from(provider),
+                app: Arc::from(package),
+                reach,
+                answers,
+                published,
+                placed_for: None,
+                in_workspace: None,
+                package: Some(Arc::from(package)),
+                replaceable: true,
             },
         );
     }
@@ -429,6 +465,7 @@ impl Providers {
             placed_for: None,
             in_workspace: Some(answers),
             package: None,
+            replaceable: false,
         }
     }
 
@@ -689,6 +726,18 @@ impl Providers {
             Some(registered) if registered.in_workspace.is_some() => {
                 registered.in_workspace.clone()
             }
+            // The person's own shell serves what the device answered until one is signed in
+            // ([`Self::provide_replaceable`]): their session's answer is the one from now on,
+            // and the device's answers again once that session's link ends.
+            Some(registered) if registered.replaceable => {
+                if !Arc::ptr_eq(&registered.answers, &answers) {
+                    self.0
+                        .replaced
+                        .write_recover()
+                        .insert(Arc::from(provider), registered.clone());
+                }
+                None
+            }
             Some(registered) if !Arc::ptr_eq(&registered.answers, &answers) => {
                 return Err(format!("{provider} is served on this device already"));
             }
@@ -705,6 +754,7 @@ impl Providers {
                 placed_for,
                 in_workspace,
                 package: None,
+                replaceable: false,
             },
         );
         drop(served);
@@ -728,7 +778,10 @@ impl Providers {
             let app = self.0.answering_as.read_recover().get(provider).cloned()?;
             Some(self.reached_in_workspaces(provider, &app, in_workspace))
         });
-        match kept {
+        // What the device answered before the person's shell served this in its place
+        // ([`Self::provide_replaceable`]) answers again: no session is signed in now.
+        let replaced = self.0.replaced.write_recover().remove(provider);
+        match kept.or(replaced) {
             Some(kept) => {
                 served.insert(Arc::from(provider), kept);
             }
@@ -1765,5 +1818,46 @@ mod tests {
             assert_eq!(&*back.app, "test.models-app");
             assert!(providers.in_workspace(&target("test.models")).is_some());
         }
+    }
+
+    /// A device's own answer for work only the person's session can do is served in its place by
+    /// their session, and answers again once that session's link ends.
+    #[test]
+    fn the_persons_session_serves_what_the_device_answered_until_it_did() {
+        let providers = Providers::default();
+        let device = Arc::new(Seat) as Arc<dyn ActionProvider + Send + Sync>;
+        providers.provide_replaceable(
+            "test.migrate",
+            "test.migrate-app",
+            Reach::ThisDevice,
+            Arc::clone(&device),
+        );
+        let session = Arc::new(Seat) as Arc<dyn ActionProvider + Send + Sync>;
+        providers
+            .serve(
+                "test.migrate",
+                "test.migrate-app",
+                Reach::ThisDevice,
+                Arc::clone(&session),
+            )
+            .expect("the person's session serves it in the device's place");
+        assert!(
+            Arc::ptr_eq(
+                &providers.get("test.migrate").expect("registered").answers,
+                &session
+            ),
+            "the session's answer is the one calls reach"
+        );
+        providers.withdraw("test.migrate", &session);
+        assert!(
+            Arc::ptr_eq(
+                &providers
+                    .get("test.migrate")
+                    .expect("the device answers again")
+                    .answers,
+                &device
+            ),
+            "no session is signed in, so the device's own answer is back"
+        );
     }
 }

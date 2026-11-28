@@ -410,6 +410,7 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
                 speakers: None,
                 speaking: None,
                 launcher: Some(Arc::clone(&launched) as _),
+                agent_sessions: None,
             })),
             // A person's call an app makes is admitted with its evidence, as on a device.
             journal_root: Some(dir.path().join("invocations")),

@@ -213,6 +213,7 @@ fn daemon(runtime: &tokio::runtime::Runtime) -> Daemon {
             speakers: None,
             speaking: None,
             launcher: None,
+            agent_sessions: None,
         })),
         ..ProcessServices::default()
     };

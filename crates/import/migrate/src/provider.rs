@@ -100,6 +100,14 @@ pub fn resource(device: &[u8; 32]) -> String {
 pub trait Host: Send + Sync {
     /// The device's own workspace: where a step that names none lands.
     fn workspace(&self) -> String;
+    /// Whether this device can run a step as the person now: what the sources read are their
+    /// files, in their home, so a device acting as another account cannot answer it.
+    ///
+    /// # Errors
+    /// Why no step can run, in words the person reads.
+    fn ready(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// Whether the device is a member of `workspace`, so a migration may land there.
     fn member(&self, workspace: &str) -> bool;
     /// Where the migrations into `workspace` are kept.
@@ -443,6 +451,11 @@ impl ActionProvider for Migrations {
             Ok(admitted) => admitted,
             Err(error) => return Pending::ready(Err(error)),
         };
+        // What the sources read is the person's, in their home: the device says so before it
+        // reads anything when no session of theirs can do it.
+        if let Err(reason) = self.host.ready() {
+            return Pending::ready(Err(ActionCallError::Unavailable { reason }));
+        }
         let id = request.invocation;
         let reserved = self.log.lock_recover().reserve(caller, &request);
         match reserved {

@@ -249,6 +249,10 @@ tilo-live = { path = "../../core/tilo-live", features = ["relay", "iroh"] }
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "sync", "macros", "time"] }
 # Tilo's API, which the session serves its own person's programs on this computer.
 tilo-api = { path = "../../core/tilo-api" }
+# The device's migrations: the sources read and write the person's own home, so the steps run in
+# their session, and land in a workspace through the agent session the device keeps.
+tilo-migrate = { path = "../../import/migrate" }
+tilo-mcp = { path = "../../core/tilo-mcp" }
 # Who is on the other end of a connection: the kernel's account of the caller.
 tilo-peer-facts = { path = "../../core/peer-facts" }
 # Which app opens a file or a link: the workspace's and the person's default apps, and this
@@ -414,8 +418,7 @@ tilo-native-media = { path = "../native-media" }
 # program of this login through once the person admits it.
 tilo-runtime = { path = "../../core/tilo-runtime" }
 # Whether an old system lies on this computer's disks, which first use offers to bring things from.
-tilo-migrate = { path = "../../import/migrate" }
-tilo-mcp = { path = "../../core/tilo-mcp" }
+# (The migrations themselves are a dependency: the session runs their steps.)
 # The files daemon's link to the network: the session answers and dials for it
 # on the device's endpoint (`fs::net`).
 fs = { package = "tilo-fs", path = "../../core/fs", default-features = false, features = ["filesystem"] }

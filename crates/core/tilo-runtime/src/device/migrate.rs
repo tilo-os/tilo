@@ -204,15 +204,20 @@ impl Daemon {
             dir: self.dir(),
         };
         // The engine is the Migrations app's own code, run here for it: the app's calls of it
-        // are its own, on the yes its invocation was given.
-        self.provide_own(
-            PROVIDER,
-            tilo_app_id::apps::MIGRATE,
-            Arc::new(Migrations::new(
-                resource(&self.device_key()),
-                Arc::new(host),
-            )),
-        );
+        // are its own, on the yes its invocation was given. A daemon of the person's own account
+        // reads their home with it and answers alone. The computer's own daemon runs as its own
+        // account, so it never reads their files with it: its steps are refused saying so, and
+        // the person's session serves them in its place
+        // (`runtime_collab::wire::shell::SEAT_PROVIDERS`).
+        let answers = Arc::new(Migrations::new(
+            resource(&self.device_key()),
+            Arc::new(host),
+        ));
+        if self.apps().acts_as_the_person() {
+            self.provide_own(PROVIDER, tilo_app_id::apps::MIGRATE, answers);
+        } else {
+            self.provide_own_replaceable(PROVIDER, tilo_app_id::apps::MIGRATE, answers);
+        }
     }
 }
 
@@ -237,6 +242,21 @@ impl Host for DaemonHost {
         self.workspace.clone()
     }
 
+    fn ready(&self) -> Result<(), String> {
+        // The sources are the person's own files, in their home: a daemon that runs as the
+        // device's account never reads them with it, and says so rather than answer from its
+        // own state.
+        match self.daemon() {
+            Ok(daemon) if daemon.apps().acts_as_the_person() => Ok(()),
+            Ok(_) => Err(
+                "No one is signed in at this computer's desktop, so nothing can read your files \
+                 as you. Sign in, then bring things over from Migrations there."
+                    .to_owned(),
+            ),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     fn member(&self, workspace: &str) -> bool {
         self.daemon()
             .is_ok_and(|daemon| daemon.mcp_workspace(Some(workspace)).is_ok())
@@ -247,7 +267,13 @@ impl Host for DaemonHost {
     }
 
     fn home(&self) -> PathBuf {
-        std::env::var_os("HOME").map_or_else(|| self.dir.clone(), PathBuf::from)
+        // The person's home, which is this daemon's own only where it acts as them: no other
+        // daemon's home is ever read as a person's ([`Self::ready`]).
+        self.daemon()
+            .ok()
+            .filter(|daemon| daemon.apps().acts_as_the_person())
+            .and_then(|_| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_default()
     }
 
     fn folders(&self) -> BTreeMap<String, PathBuf> {

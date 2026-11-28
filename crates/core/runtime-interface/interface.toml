@@ -7,7 +7,7 @@
 # broker, shell-owned tools), one range for all of them: the image serves
 # every version from `oldest` to `version`.
 name = "runtime"
-version = 61
+version = 62
 version_const = "crates/core/runtime-interface/src/lib.rs:RUNTIME_INTERFACE_VERSION"
 oldest_const = "crates/core/runtime-interface/src/lib.rs:OLDEST_RUNTIME_INTERFACE_VERSION"
 encoding = "postcard"
@@ -155,6 +155,10 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "AgentKeyCall::Sign.key" = "#1 [u8; 32]"
 "AgentKeyCall::Sign.request" = "#2 Vec<u8>"
 "AgentKeyCall::Sign.workspace" = "#0 String"
+"AgentMcp" = "struct"
+"AgentMcp.agent" = "#1 String"
+"AgentMcp.request" = "#2 String"
+"AgentMcp.workspace" = "#0 String"
 "AgentSessionId" = "tuple(String) transparent"
 "Answer" = "enum external"
 "Answer::Action" = "#2 tuple(Vec<u8>)"
@@ -1513,6 +1517,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "ShellCall::Action.pressed" = "#3 Option<ShellPress>"
 "ShellCall::Action.workspace" = "#0 Option<String>"
 "ShellCall::Adopt" = "#24 tuple(Adopt)"
+"ShellCall::Agent" = "#25 tuple(AgentMcp)"
 "ShellCall::AgentKey" = "#19 tuple(AgentKeyCall)"
 "ShellCall::Authorizes" = "#12 struct"
 "ShellCall::Authorizes.app" = "#1 String"
@@ -1611,6 +1616,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "ShellReply" = "enum external"
 "ShellReply::Action" = "#4 tuple(Vec<u8>)"
 "ShellReply::Adopted" = "#22 tuple(Result<u64, String>)"
+"ShellReply::Agent" = "#23 tuple(Result<Option<String>, String>)"
 "ShellReply::AgentKey" = "#17 tuple(Result<AgentKeyAnswer, String>)"
 "ShellReply::Authorized" = "#13 tuple(Result<(), String>)"
 "ShellReply::Is" = "#0 tuple(bool)"

@@ -255,6 +255,9 @@ pub(crate) fn start_app_wire(
             settings: settings_steps,
         },
     );
+    // The device's migrations read and write the person's own files: the steps run here, in their
+    // session, where the device's daemon acts as another account.
+    crate::migrations::serve(&shell, view.as_deref());
     // The device's daemon serves this session's apps: each connection is attested here and
     // handed to it, and what only this seat answers is served to it on the shell's link.
     link.admitting(std::sync::Arc::clone(&options.launches));

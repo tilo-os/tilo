@@ -1041,3 +1041,78 @@ fn a_connect_without_its_key_says_what_it_asks_for() {
     assert!(asks.starts_with("Linear API key"), "{error:?}");
     assert!(error.message.contains("Linear API key"), "{error:?}");
 }
+
+/// A device whose daemon runs as the computer's own account has no session of the person's to
+/// read their home in: every step is refused saying so, before anything of a home is read, and
+/// the device's own directory is never taken for one.
+#[test]
+fn a_device_with_no_session_of_the_persons_refuses_a_step_without_reading_a_home() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct NoSession {
+        read: Arc<AtomicBool>,
+        opened: Arc<AtomicBool>,
+    }
+
+    impl Host for NoSession {
+        fn workspace(&self) -> String {
+            "ws".to_owned()
+        }
+
+        fn ready(&self) -> Result<(), String> {
+            Err("No one is signed in at this computer's desktop".to_owned())
+        }
+
+        fn member(&self, _: &str) -> bool {
+            false
+        }
+
+        fn place(&self, workspace: &str) -> Place {
+            Place::at(&PathBuf::from("/nonexistent").join(workspace))
+        }
+
+        fn home(&self) -> PathBuf {
+            self.read.store(true, Ordering::SeqCst);
+            PathBuf::from("/var/lib/tilo/state")
+        }
+
+        fn folders(&self) -> BTreeMap<String, PathBuf> {
+            BTreeMap::new()
+        }
+
+        fn scratch(&self, workspace: &str) -> PathBuf {
+            PathBuf::from("/nonexistent").join(workspace)
+        }
+
+        fn open(&self, _: &Caller, _: &str) -> Result<Box<dyn Workspace>> {
+            self.opened.store(true, Ordering::SeqCst);
+            Err(anyhow::anyhow!(
+                "no workspace is opened for a step that never runs"
+            ))
+        }
+    }
+
+    let read = Arc::new(AtomicBool::new(false));
+    let opened = Arc::new(AtomicBool::new(false));
+    let migrations = Migrations::new(
+        super::resource(&DEVICE),
+        Arc::new(NoSession {
+            read: Arc::clone(&read),
+            opened: Arc::clone(&opened),
+        }) as _,
+    );
+    let refused =
+        answered(migrations.invoke(&caller(), request("review", json!({"source": "browsers"}))));
+    let Err(ActionCallError::Unavailable { reason }) = refused else {
+        panic!("a device with no session of the person's refuses the step: {refused:?}")
+    };
+    assert!(reason.contains("signed in"), "{reason}");
+    assert!(
+        !read.load(Ordering::SeqCst),
+        "nothing of the device's own home is read as a person's"
+    );
+    assert!(
+        !opened.load(Ordering::SeqCst),
+        "no workspace is reached for a step that never runs"
+    );
+}

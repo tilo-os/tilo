@@ -1132,6 +1132,8 @@ fn serve_the_started(
     session.serve_programs_api();
     // Migrations run on the device that holds the data they read.
     session.serve_migrations();
+    // What their steps land in a workspace under the migration's agent's key is answered here.
+    session.offer_agent_sessions();
     // The secrets the apps the move carried over kept in this device's old keeper are the
     // person's vault items from now on: walked once per start, as the person, and taken out
     // of the keeper in the same step.

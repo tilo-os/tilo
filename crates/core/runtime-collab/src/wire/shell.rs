@@ -539,6 +539,26 @@ pub enum ShellCall {
     /// Bind a process this shell holds to a launch the daemon decides now
     /// ([`ShellReply::Adopted`]).
     Adopt(Adopt),
+    /// Ask the daemon one MCP request (`request`, JSON-RPC) of the agent `agent` it runs for its
+    /// person in `workspace`, answered with the session's answer ([`ShellReply::Agent`]). The
+    /// device holds the agent's key and the workspace's admission, so the work that lands a run
+    /// there is the daemon's; the session that does it is the person's, which is where the files
+    /// it reads are. No key leaves the daemon, and the answer is the one the same session would
+    /// give it.
+    Agent(AgentMcp),
+}
+
+/// One MCP request of an agent the device runs, asked of the daemon by the person's session
+/// ([`ShellCall::Agent`]): what a job the session carries out does where it needs the device's
+/// workspace and the agent's key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentMcp {
+    /// The workspace the agent works in.
+    pub workspace: String,
+    /// The agent's name, as the device knows it (`migrate`).
+    pub agent: String,
+    /// The request, as JSON-RPC.
+    pub request: String,
 }
 
 /// What the shell asks of the key of an agent its person admitted ([`ShellCall::AgentKey`]).
@@ -639,7 +659,8 @@ pub const SHELL_PROVIDERS: &str = "session.";
 /// application the dispatch admits its calls under (the one whose window offers them). Each needs
 /// the person's seat, so the desktop session answers it: the activity the shell shows, the person's
 /// settings and model keys on this computer, the account this computer is signed in to, the
-/// machines it plans, and the workspace's events, which read the shortcuts this session saves.
+/// machines it plans, the workspace's events, which read the shortcuts this session saves, and the
+/// device's migrations, whose steps read and write the person's own files.
 pub const SEAT_PROVIDERS: &[(&str, &str)] = {
     use tilo_actions::remote::{
         MACHINES_PROVIDER, MODELS_PROVIDER, SERVER_ACCOUNT_PROVIDER, WORKSPACE_EVENTS_PROVIDER,
@@ -653,6 +674,11 @@ pub const SEAT_PROVIDERS: &[(&str, &str)] = {
         (SERVER_ACCOUNT_PROVIDER, SETTINGS),
         (settings_resources::PROVIDER, SETTINGS),
         (WORKSPACE_EVENTS_PROVIDER, WORKSPACE_EVENTS_PROVIDER),
+        // A device's migrations (provider `so.tilo.migrate.engine`): a device whose daemon is
+        // the computer's own never reads a person's files as its own account, so the person's
+        // session runs every step, and lands each in the workspace through the agent session the
+        // device keeps ([`ShellCall::Agent`]).
+        ("so.tilo.migrate.engine", "so.tilo.migrate"),
     ]
 };
 
@@ -845,6 +871,9 @@ pub enum ShellReply {
     Noted(Result<(), String>),
     /// A [`ShellCall::Adopt`]: the launch's ticket, or why the daemon refused it.
     Adopted(Result<u64, String>),
+    /// A [`ShellCall::Agent`]: the session's answer as JSON-RPC, `None` for a notification, or why
+    /// the daemon could not ask the session.
+    Agent(Result<Option<String>, String>),
 }
 
 /// One change of a workspace's members as its governance names it: the change's hash, the

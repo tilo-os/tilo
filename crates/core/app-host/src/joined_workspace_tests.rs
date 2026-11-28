@@ -66,6 +66,7 @@ async fn shell_on_a_joined_workspace(
                 speakers: None,
                 speaking: None,
                 launcher: None,
+                agent_sessions: None,
             })),
             ..crate::services::ProcessServices::default()
         },

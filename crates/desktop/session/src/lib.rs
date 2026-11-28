@@ -316,6 +316,7 @@ mod mcp_admission;
 #[cfg(target_os = "linux")]
 pub mod mcp_server;
 pub mod mentions;
+mod migrations;
 #[cfg(target_os = "linux")]
 mod model_steps;
 #[cfg(target_os = "linux")]

@@ -1,6 +1,7 @@
 //! A shell connection's calls ([`runtime_collab::wire::shell`]), answered from the dispatch's
 //! [`ShellServices`] as the person it admitted.
 
+use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 use tilo_person_services::PersonServices;
@@ -147,6 +148,26 @@ fn hand_over(shell: &Shell) -> Result<ShellReply, String> {
         socket: shell.services.socket.clone(),
         secret: shell.services.links.processes(seat_account(seat)),
     })
+}
+
+/// One MCP request of the agent a step lands under, answered by the session the device runs it
+/// in: the key and the workspace's admission are the device's, the step and its files the
+/// person's ([`runtime_collab::wire::shell::ShellCall::Agent`]).
+fn agent_mcp(
+    shell: &Shell,
+    asked: runtime_collab::wire::shell::AgentMcp,
+) -> impl Future<Output = Result<ShellReply, String>> + Send {
+    // What answers is found here, so the future carries only what it may: the shell itself holds
+    // the broker's own handle, which no thread but its own may send.
+    let sessions = shell.services.agent_sessions.clone();
+    async move {
+        let sessions = sessions.ok_or("this device runs no agent's session")?;
+        Ok(ShellReply::Agent(
+            sessions
+                .exchange(asked.workspace, asked.agent, asked.request)
+                .await,
+        ))
+    }
 }
 
 /// The account of `seat`, which is numbered by its account and process
@@ -613,6 +634,7 @@ fn answered(shell: Option<Shell>, call: ShellCall) -> ShellAnswer {
             | ShellCall::LaunchEvent { .. }
             | ShellCall::Adopt(_)) => launching(&shell, &services, call).await?,
             ShellCall::Processes => hand_over(&shell)?,
+            ShellCall::Agent(asked) => agent_mcp(&shell, asked).await?,
             ShellCall::Action {
                 workspace,
                 frame,

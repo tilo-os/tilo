@@ -185,6 +185,9 @@ pub struct Daemon {
     api: std::sync::OnceLock<Arc<tilo_api::direct::Direct>>,
     /// What the person's shell reaches: the one dispatch, and this API for their programs.
     shell_dispatch: Arc<super::shell::Dispatching>,
+    /// The agents' sessions the person's own session asks, where it carries out the work that
+    /// lands in a workspace under an agent's key ([`super::shell::AgentSessions`]).
+    shell_agents: Arc<super::shell::AgentSessions>,
     /// What hands agents' connections on the native endpoint to the device's session.
     agents: super::serve::Agents,
     /// The connections this part of the daemon serves, closed when it ends.
@@ -266,6 +269,12 @@ impl Daemon {
     pub(crate) fn serve_programs_api(self: &Arc<Self>) {
         self.shell_dispatch
             .serve_api(self.cert.user_public_key, Arc::downgrade(self));
+    }
+
+    /// Answer the person's session's asks of the agents this device runs from now on: the work a
+    /// step it carries out does where it lands in a workspace, under the agent's own key.
+    pub(crate) fn offer_agent_sessions(self: &Arc<Self>) {
+        self.shell_agents.install(Arc::downgrade(self));
     }
 
     /// Hand each origin connector this device starts the connection to this device's one
@@ -1807,6 +1816,23 @@ impl Daemon {
         self.workspaces.copies().provide_own(provider, app, answers);
     }
 
+    /// [`Self::provide_own`] for a device's answer the person's own session serves in its place
+    /// once one is signed in (`Providers::provide_replaceable`): the work only their files and
+    /// their session can do, answered by the device's own words until then.
+    pub fn provide_own_replaceable(
+        &self,
+        provider: &'static str,
+        app: &'static str,
+        answers: Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+    ) {
+        self.workspaces.copies().providers().provide_replaceable(
+            provider,
+            app,
+            tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
+            answers,
+        );
+    }
+
     /// Open a view of the tilolang app `app` in `workspace` for `caller`, whom this device's
     /// dispatch admitted, in an instance this daemon starts with no session
     /// ([`apps::Apps::open_view`]): the device's end of its page window's link
@@ -3224,6 +3250,9 @@ impl Daemon {
         stage("starting the collaboration broker");
         let shell_links = Arc::default();
         let shell_dispatch: Arc<super::shell::Dispatching> = Arc::default();
+        // The agents' sessions the person's own session asks for the steps it carries out that
+        // land in a workspace under an agent's key: the device runs them, with the key it keeps.
+        let shell_agents: Arc<super::shell::AgentSessions> = Arc::default();
         // No record of a call keeps what its action takes secret, nor what an action whose
         // declaration says so answers.
         invocations.keep_no_secrets(workspaces.copies().secret_parameters());
@@ -3257,6 +3286,7 @@ impl Daemon {
                 workspace_sync: Arc::clone(&workspace_sync),
                 shell_links: &shell_links,
                 shell_dispatch: &shell_dispatch,
+                shell_agents: &shell_agents,
                 identity: identity_broker.handover(),
                 live: &live,
                 vpn: vpn_links,
@@ -3694,6 +3724,7 @@ impl Daemon {
             entering,
             api: std::sync::OnceLock::new(),
             shell_dispatch: Arc::clone(&shell_dispatch),
+            shell_agents,
             agents: super::serve::Agents::default(),
             connections: Arc::default(),
             place,
@@ -4105,6 +4136,8 @@ struct BrokerParts<'a> {
     key_sessions: Option<&'a Arc<crate::key_sessions::KeySessions>>,
     /// The dispatch those shells' calls reach, once the broker serves.
     shell_dispatch: &'a Arc<super::shell::Dispatching>,
+    /// The agents' sessions a shell's own steps reach, once the daemon exists.
+    shell_agents: &'a Arc<super::shell::AgentSessions>,
     /// The person's shortcuts, which the workspaces' events are saved as.
     shortcuts: Arc<dyn ShortcutLibraryServices>,
     /// The identity service, serving the connections those shells take for it from the person's
@@ -4516,6 +4549,7 @@ fn shell_services(
             speakers: parts.speakers.map(speaker_links),
             speaking: Arc::clone(parts.live) as Arc<dyn tilo_app_host::shell::ShellSpeaking>,
             launcher: Arc::new(crate::apps::DeviceLauncher(Arc::clone(parts.apps))),
+            agents: Arc::clone(parts.shell_agents),
         },
     )));
     // A workspace placed on a host has its records changed there: the person's actions on

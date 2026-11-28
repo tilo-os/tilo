@@ -371,6 +371,12 @@ impl Apps {
         self
     }
 
+    /// Whether this daemon acts as the person it serves: one of their own account reads and writes
+    /// their files itself, where the computer's own daemon runs as its own account and never does.
+    pub(crate) const fn acts_as_the_person(&self) -> bool {
+        matches!(self.executor, executor::Executor::Local)
+    }
+
     /// Have the app host listening at `socket` start every held connection, as the computer's own
     /// daemon on Tilo OS does.
     #[cfg(all(test, target_os = "linux"))]

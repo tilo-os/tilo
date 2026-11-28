@@ -55,6 +55,75 @@ pub(crate) struct Serving {
     pub speaking: Arc<dyn tilo_app_host::shell::ShellSpeaking>,
     /// The device's launcher, which decides and records the shell's launches.
     pub launcher: Arc<dyn tilo_app_host::shell::ShellLauncher>,
+    /// The MCP sessions of the agents this device runs for its person, which the person's session
+    /// asks for the steps it carries out that land in a workspace under an agent's key.
+    pub agents: Arc<AgentSessions>,
+}
+
+/// The MCP sessions of the agents this device runs for its person, as the person's own session
+/// asks them ([`tilo_app_host::shell::ShellAgentSessions`]): one session per agent and workspace,
+/// kept while it is asked, because a step's upload begun in one request is finished by another.
+///
+/// The agent's key and the workspace's admission are the device's, so the call is made here; the
+/// files the step reads are the person's, so the step runs in their session. The daemon installs
+/// itself once it exists ([`Self::install`]).
+#[derive(Default)]
+pub(crate) struct AgentSessions {
+    daemon: OnceLock<std::sync::Weak<super::services::Daemon>>,
+    held: Held,
+}
+
+/// The agents' sessions kept while a step asks them, by workspace and agent.
+type Held = Arc<tokio::sync::Mutex<HashMap<(String, String), AgentSession>>>;
+
+/// One agent's session in one workspace.
+type AgentSession = Arc<tilo_mcp::McpServer<super::services::RuntimeActionProvider>>;
+
+impl AgentSessions {
+    /// Answer the person's session's asks from `daemon` from now on.
+    pub(crate) fn install(&self, daemon: std::sync::Weak<super::services::Daemon>) {
+        let _ = self.daemon.set(daemon);
+    }
+}
+
+impl tilo_app_host::shell::ShellAgentSessions for AgentSessions {
+    fn exchange(
+        &self,
+        workspace: String,
+        agent: String,
+        request: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>, String>> + Send>>
+    {
+        let daemon = self.daemon.get().and_then(std::sync::Weak::upgrade);
+        let held = Arc::clone(&self.held);
+        Box::pin(async move {
+            let daemon = daemon.ok_or("this device's daemon is stopping")?;
+            let request: Value = serde_json::from_str(&request)
+                .map_err(|error| format!("the session's request does not read: {error}"))?;
+            let key = (workspace.clone(), agent.clone());
+            let session = {
+                let mut held = held.lock().await;
+                if let Some(session) = held.get(&key) {
+                    Arc::clone(session)
+                } else {
+                    let session = Arc::new(daemon.agent_session_in(&agent, &workspace).map_err(
+                        |error| {
+                            format!(
+                                "this device could not run {agent}'s session in \
+                                     {workspace}: {error}"
+                            )
+                        },
+                    )?);
+                    held.insert(key, Arc::clone(&session));
+                    session
+                }
+            };
+            Ok(session
+                .handle(request)
+                .await
+                .map(|answer| answer.to_string()))
+        })
+    }
 }
 
 pub(crate) fn services(
@@ -72,6 +141,7 @@ pub(crate) fn services(
         speakers,
         speaking,
         launcher,
+        agents,
     } = serving;
     let standing = Standing::new(
         workspaces.copies().clone(),
@@ -108,6 +178,7 @@ pub(crate) fn services(
         standing,
         published: Some(published),
         identity: Some(identity),
+        agent_sessions: Some(agents as Arc<dyn tilo_app_host::shell::ShellAgentSessions>),
         api: Some(Arc::new(
             move |shell: &ShellCaller,
                   seat,

@@ -348,6 +348,7 @@ impl TestDaemon {
                 speakers: Some(speakers_links(&speakers)),
                 speaking: None,
                 launcher: None,
+                agent_sessions: None,
             })),
             // The providers registered on the device, the seat a shell serves among them.
             providers: Some(workspaces.providers()),

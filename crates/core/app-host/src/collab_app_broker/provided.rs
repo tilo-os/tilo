@@ -1859,6 +1859,7 @@ mod identity_admin_tests {
                                 placed_for: None,
                                 in_workspace: None,
                                 package: None,
+                                replaceable: false,
                             };
                             state
                                 .invoke_registered(&caller, Some(&origin), None, &registered, asked)
@@ -2681,6 +2682,7 @@ mod this_device_verdict_tests {
             placed_for: None,
             in_workspace: None,
             package: None,
+            replaceable: false,
         }
     }
 
