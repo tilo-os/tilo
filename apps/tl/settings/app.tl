@@ -31,8 +31,6 @@ type Settings {
     /// say. The list is the daemon's answer, kept here so the pane shows what it answered.
     identities: Text = ""
     identities_problem: Text = ""
-    /// The link the last invitation made here carries, until another is made.
-    invite_link: Text = ""
 }
 
 /// One screen on the layout: whose it is, where it stands in the person's layout, and how
@@ -100,6 +98,9 @@ view settings_window(s: Settings) {
                     }
                     ui.NavItem("server", "This device's server", icon: .server) {
                         on select: open_pane("server")
+                    }
+                    ui.NavItem("diagnostics", "Diagnostics", icon: .activity) {
+                        on select: open_pane("diagnostics")
                     }
                     ui.NavItem("input", "Keyboard and pointing", icon: .keyboard) {
                         on select: open_pane("input")
@@ -240,6 +241,10 @@ view settings_window(s: Settings) {
                         read_pane(of: device.server, what: what) {
                             device_server_pane()
                         }
+                    } else if s.pane == "diagnostics" {
+                        read_pane(of: device.diagnostics, what: what) {
+                            device_diagnostics_pane()
+                        }
                     } else if s.pane == "input" {
                         read_pane(of: settings.input_device, what: what) {
                             input_pane()
@@ -328,7 +333,7 @@ view settings_window(s: Settings) {
                         permissions_pane()
                     } else if s.pane == "workspace" {
                         read_pane(of: workspace.access, what: what) {
-                            workspace_pane(s)
+                            workspace_pane()
                         }
                     } else if s.pane == "about" {
                         read_pane(of: device.host_info, what: what) {
@@ -364,6 +369,8 @@ fn pane_title(pane: Text) -> Text {
         "Drives"
     } else if pane == "server" {
         "This device's server"
+    } else if pane == "diagnostics" {
+        "Diagnostics"
     } else if pane == "input" {
         "Keyboard and pointing"
     } else if pane == "themes" {

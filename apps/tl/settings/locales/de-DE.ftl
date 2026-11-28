@@ -391,18 +391,6 @@ d-epn7dy5e = Agent models pane
     .w-the-model-such-as-gemini-4 = Das Modell, etwa gemini-4-argon
     .w-sign-in-to-vertex-ai = Bei Vertex AI anmelden
     .w-sign-in-to-gemini = Bei Gemini anmelden
-    .w-find-a-model-on-hugging-face = Ein Modell auf Hugging Face finden
-    .w-models-downloaded-here-run-on-this = Hier heruntergeladene Modelle laufen auf diesem Rechner. Die Bedingungen eines geschützten Modells werden auf seiner eigenen Seite akzeptiert, und mit einer hinterlegten Hugging-Face-Anmeldung.
-    .w-qwen-llama-a-model-s-name = qwen, llama, der Name eines Modells
-    .w-gguf-for-llama-cpp = GGUF, für llama.cpp
-    .w-safetensors-for-vllm = safetensors, für vLLM
-    .w-search = Suchen
-    .w-choose = Auswählen
-    .w-commit = Commit
-    .w-its-terms-are-accepted-on-its = Seine Bedingungen werden auf seiner Hugging-Face-Seite akzeptiert.
-    .w-this-model-needs-a-hugging-face = Dieses Modell braucht eine Hugging-Face-Anmeldung: melde dich oben zuerst an.
-    .w-download = Herunterladen
-    .w-no-runtime-here = Keine Laufzeit hier
     .w-the-model-each-kind-of-work = Das Modell für jede Art von Arbeit
     .w-every-kind-of-work-follows-the = Jede Art von Arbeit folgt dem Standard oben, bis sie ein eigenes Modell bekommt.
     .w-a-short-answer = Eine kurze Antwort
@@ -459,10 +447,6 @@ d-epn7dy5e = Agent models pane
     .w-add-a-provider = Anbieter hinzufügen
     .w-a-provider-where-models-answer-directly = Ein Anbieter, bei dem Modelle direkt antworten: eine gehostete API mit Schlüssel oder ein Server auf diesem Gerät oder in deinem Netz. Der Schlüssel wird im Tresor dieses Arbeitsbereichs gehalten, nie in diesem Fenster.
 
-d-hetc367a = Worte zum Hub
-    .w-downloads = { $downloads } Downloads · { $license } · { $join }
-    .w-no-licence-stated = keine Lizenz angegeben
-
 d-oorslcxx = Worte zum Protokoll
     .w-anthropic-s-api = Anthropics API
     .w-openai-compatible-api = OpenAI-kompatible API
@@ -490,6 +474,7 @@ d-6cw24ejb = Lokale Größen
     .w-gib = { $local_tenths } GiB
 
 d-i67tvpqg = Settings window
+    .w-diagnostics = Diagnose
     .w-settings = Einstellungen
     .w-connectivity = Verbindungen
     .w-network = Netzwerk
@@ -2648,6 +2633,7 @@ d-m7zme2k3 = Geltungswörter
     .w-until-it-lapses = bis es abläuft
 
 d-vjrdgx4p = Bereichstitel
+    .w-diagnostics = Diagnose
     .w-network = Netzwerk
     .w-bluetooth = Bluetooth
     .w-data-usage = Datennutzung
@@ -2986,17 +2972,6 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-everyone-2 = Alle
     .w-mine = Meine
     .w-the-workspace-s-access-can-t = Der Zugriff des Arbeitsbereichs kann hier noch nicht gelesen werden; öffne den Arbeitsbereich, und er erscheint.
-    .w-invite-someone = Jemanden einladen
-    .w-an-invitation-is-a-link-into = Eine Einladung ist ein Link in diesen Arbeitsbereich, in dem Teil, den du wählst. Gib ihn weiter, wie du willst; ihr Gerät tritt damit bei.
-    .w-what-the-invitation-calls-them = Wie die Einladung sie nennt
-    .w-viewer = Betrachter
-    .w-commenter = Kommentator
-    .w-editor = Bearbeiter
-    .w-moderator = Moderator
-    .w-the-part-it-brings-them-in = Der Teil, in den sie sie bringt
-    .w-make-an-invitation = Eine Einladung machen
-    .w-the-invitation = Die Einladung
-    .w-copy-the-link = Den Link kopieren
 
 
 d-x5mccl3q = Personenwörter II
@@ -3024,33 +2999,35 @@ d-gueg4qbq = Antwortmenü
     .w-allow = Erlauben
     .w-ask-first = Erst fragen
     .w-not-allowed = Nicht erlauben
+d-ngul26po = Zeitdiagnose
+    .w-launch-timing = Startzeitmessung
+    .w-how-long-this-device-s-apps = Wie lange die Apps dieses Geräts brauchen, um ihren ersten Frame zu zeichnen. Eine gemessene App erfährt ihre Schalter in ihrer Umgebung, und die Starts unten sagen, was gemessen wurde.
+    .w-gpu-stage-timing = GPU-Stufen messen
+    .w-records-the-time-each-stage-of = Zeichnet die Zeit jeder Stufe der GPU-Arbeit auf.
+    .w-presentation-timing = Darstellung messen
+    .w-records-what-input-and-what-drawing = Zeichnet auf, was Eingabe und Zeichnen auf dem Bildschirm kosten.
+    .w-apps-measured-on-their-own = Apps mit eigenen Schaltern
+    .w-recent-launches = Letzte Starts
+    .w-no-app-has-started-here-lately = Hier ist zuletzt keine App gestartet
+    .w-every-app-this-device-starts-is = Jede App, die dieses Gerät startet, steht hier, sobald sie läuft.
 
-d-2s2ow5sz = Einladungslink
-    .doc = Der Link, den die letzte hier gemachte Einladung trägt, bis eine andere gemacht wird.
+d-cvjewamw = Ein und aus
+    .w-on = An
+    .w-off = Aus
 
-d-xe2nwf2d = Einladungsanfrage
-    .doc = Was es braucht, die Sitzung um eine Einladung zu bitten: der Teil, in den sie die Person bringt, wie die Einladung sie nennt, und der Arbeitsbereich.
-    .noun = { $count ->
-        [one] Einladungsanfrage
-       *[other] Einladungsanfragen
-    }
+d-tvhey3ls = Gemessene Schalter
+    .w-gpu-stages-and-presentation = GPU-Stufen und Darstellung
+    .w-gpu-stages = GPU-Stufen
+    .w-presentation = Darstellung
+    .w-not-measured = Nicht gemessen
 
-d-2by6lbya = Rolle
+d-hwf5btmj = Startzeile
+    .w-first-frame-in-ms = { $when } · erster Frame in { $first } ms
+    .w-no-frame-measured = { $when } · kein Frame gemessen
 
-d-trnzgagk = Name der eingeladenen Person
+d-vmja5qna = Vor wie lange
+    .w-just-now = Gerade eben
+    .w-min-ago = vor { $minutes } Min.
+    .w-h-ago = vor { $hours } Std.
+    .w-d-ago = vor { $days } Tagen
 
-d-j5civxc7 = Arbeitsbereich
-
-d-uu5e3dnp = Jemanden einladen
-    .doc = Eine Einladung in den Arbeitsbereich im Vordergrund machen, als die Person an diesem Desktop: der Link, den der Halter des Arbeitsbereichs signiert hat und mit dem ihr Gerät beitritt.
-
-d-uu5e3dnp-role = Rolle
-
-d-uu5e3dnp-name = Name
-
-d-uu5e3dnp-workspace = Arbeitsbereich
-
-d-y6o7yd4n = Den Einladungslink kopieren
-    .doc = Den Link einer Einladung in die Zwischenablage legen, um ihn der eingeladenen Person zu geben.
-
-d-y6o7yd4n-link = Link
