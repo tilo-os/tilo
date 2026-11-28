@@ -1995,6 +1995,7 @@ impl Session {
             call_move: std::cell::RefCell::default(),
             bluetooth: crate::bluetooth_handoff::Handoffs::default(),
             tethering: crate::tethering::Tethering::new(options.wifi_sharing.clone()),
+            wifi_sharing: options.wifi_sharing.clone(),
             remote_uses: crate::remote_use::RemoteUses::new(
                 sync.as_ref().and_then(|sync| sync.own_devices()),
                 continuity_switches,

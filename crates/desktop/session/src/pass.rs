@@ -984,6 +984,9 @@ impl Session {
         // the clipboard here: the device's daemon carries both, and this session shares and reads
         // them over its link to it.
         self.shared.clipboard.sync_continuity();
+        // What became of each saved network's password the person shared with their devices, in
+        // the words the Devices section names them by.
+        self.shared.tell_wifi_notices();
         if let Some(fabric) = &self.shared.fabric {
             let media_enabled = fabric.require_media().is_ok();
             // What the person's other devices sent this one since the last pass: the clocks that

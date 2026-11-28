@@ -243,6 +243,10 @@ pub(crate) struct Shared {
     /// this device's person answers, and the hotspot work each share needs.
     #[cfg(target_os = "linux")]
     pub(crate) tethering: crate::tethering::Tethering,
+    /// How a saved network's password reaches the person's other devices, and what became of each
+    /// share, which the session tells them from the Devices section.
+    #[cfg(target_os = "linux")]
+    pub(crate) wifi_sharing: crate::wifi_continuity::WifiSharing,
     /// Using another of the person's devices' camera, microphone or scanner here, and sending this
     /// device's game controller to one: the questions this device's person answers, and the
     /// hardware and virtual devices each use needs.

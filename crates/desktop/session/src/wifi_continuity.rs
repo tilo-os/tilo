@@ -6,27 +6,45 @@
 //! with this device's key, which never leaves it: this session hands it a password to share and
 //! is answered one to join, and hands that straight to `NetworkManager`.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 use tilo_actions::remote::{InvokeArgument, InvokeRequest, RemoteActionTarget};
 use tilo_connectivity_service::device::{Change, Device, Readings};
+use tilo_lock::MutexRecover as _;
 use tilo_runtime::device::wifi::{
     LOOKUP, PROVIDER, RESOURCE, SHARE, lookup_arguments, permitted, share_arguments,
 };
 use tilo_session_client::daemon_documents::DaemonShell;
 use tilo_workspace_service::workspaces::person_workspace::wifi::Security;
 
+use crate::Shared;
+use crate::i18n::{t, t_args};
+use crate::platform::notice::Notice;
+
 /// This device's way to the person's other devices, which the session attaches once its daemon's
-/// link is up: until then, and on a computer with no identity of theirs, nothing is shared.
+/// link is up: until then, and on a computer with no identity of theirs, nothing is shared. What
+/// became of a share is told here, for the session to tell its person.
 #[derive(Clone, Default)]
-pub struct WifiSharing(Arc<OnceLock<Arc<dyn Passphrases>>>);
+pub struct WifiSharing {
+    passphrases: Arc<OnceLock<Arc<dyn Passphrases>>>,
+    told: Arc<Mutex<Vec<Told>>>,
+}
+
+/// What became of a password the person asked to share with their devices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Told {
+    /// The password of `network` reached their devices.
+    Shared { network: String },
+    /// It did not, and `why`.
+    Refused { why: String },
+}
 
 impl WifiSharing {
     /// Share through `daemon`, as this device's person.
     pub(crate) fn attach(&self, daemon: DaemonShell) {
         if let Some(wifi) = WifiContinuity::new(daemon) {
-            let _ = self.0.set(Arc::new(wifi));
+            let _ = self.passphrases.set(Arc::new(wifi));
         }
     }
 
@@ -47,12 +65,21 @@ impl WifiSharing {
         self.passphrases()?.share(ssid, Security::Wpa2, password)
     }
 
+    /// What became of the shares the person asked for since the session last told them.
+    pub(crate) fn take_told(&self) -> Vec<Told> {
+        std::mem::take(&mut *self.told.lock_recover())
+    }
+
     /// The shared passphrases this device asks.
     fn passphrases(&self) -> Result<&Arc<dyn Passphrases>, String> {
-        self.0.get().ok_or_else(|| {
+        self.passphrases.get().ok_or_else(|| {
             "this device is not signed in to Tilo, so it has no other devices to share with"
                 .to_owned()
         })
+    }
+
+    fn tell(&self, told: Told) {
+        self.told.lock_recover().push(told);
     }
 }
 
@@ -86,8 +113,19 @@ impl Device for SharingDevice {
     fn change(&self, change: &Change) -> Result<(), String> {
         match change {
             Change::ShareWifi { profile } => {
-                permitted()?;
-                share_saved_profile(self.sharing.passphrases()?.as_ref(), profile)
+                // What became of it is told to the person from the Devices section, whichever way
+                // the daemon answered: a password the person asked to share either reached their
+                // devices or it did not, and why.
+                let shared = permitted().and_then(|()| {
+                    share_saved_profile(self.sharing.passphrases()?.as_ref(), profile)
+                });
+                match &shared {
+                    Ok(network) => self.sharing.tell(Told::Shared {
+                        network: network.clone(),
+                    }),
+                    Err(why) => self.sharing.tell(Told::Refused { why: why.clone() }),
+                }
+                shared.map(drop)
             }
             // A protected network this device cannot join without its password, which another of
             // the person's devices shared, is joined with the password they shared.
@@ -222,24 +260,121 @@ impl Passphrases for WifiContinuity {
 }
 
 /// Share the password of the profile `profile_uuid` saved on this machine, reading only the parts
-/// that can travel between the person's devices.
-fn share_saved_profile(passphrases: &dyn Passphrases, profile_uuid: &str) -> Result<(), String> {
+/// that can travel between the person's devices: the network it was, once it reached them.
+fn share_saved_profile(
+    passphrases: &dyn Passphrases,
+    profile_uuid: &str,
+) -> Result<String, String> {
     let profile = passphrases.saved_profile(profile_uuid)?;
     let security = match profile.security {
         os_actions::WifiSecurity::Wpa2 => Security::Wpa2,
         os_actions::WifiSecurity::Wpa3 => Security::Wpa3,
         _ => return Err("only a network with a password is shared".to_owned()),
     };
-    passphrases.share(&profile.ssid, security, &profile.password)
+    passphrases.share(&profile.ssid, security, &profile.password)?;
+    Ok(profile.ssid)
+}
+
+/// What the person is told of a share, naming their devices as their record names them: the ones
+/// a password reached, and why when it reached none.
+pub(crate) fn told_notice(told: &Told, devices: &[String]) -> Notice {
+    let arg = |name: &'static str, value: &str| (name, value.to_owned().into());
+    match told {
+        Told::Shared { network } => Notice::new(
+            t("session-devices"),
+            0,
+            t_args(
+                "session-wifi-shared-title",
+                &[arg("network", network), arg("devices", &named(devices))],
+            ),
+            t("session-wifi-shared-body"),
+        ),
+        Told::Refused { why } => Notice::new(
+            t("session-devices"),
+            1,
+            t_args(
+                "session-wifi-refused-title",
+                &[arg("devices", &named(devices)), arg("error", why)],
+            ),
+            t("session-wifi-refused-body"),
+        ),
+    }
+}
+
+/// The person's other devices, in words: theirs when this device knows none, `<a> and <b>` for two,
+/// and a list joined as a sentence for more.
+fn named(devices: &[String]) -> String {
+    match devices {
+        [] => t("session-wifi-your-devices"),
+        [one] => one.clone(),
+        [first, second] => t_args(
+            "session-device-and",
+            &[
+                ("first", first.as_str().into()),
+                ("second", second.as_str().into()),
+            ],
+        ),
+        many => {
+            let last = many.last().map_or("", String::as_str);
+            let rest = many
+                .get(..many.len().saturating_sub(1))
+                .unwrap_or_default()
+                .join(", ");
+            t_args(
+                "session-device-and",
+                &[("first", rest.as_str().into()), ("second", last.into())],
+            )
+        }
+    }
+}
+
+impl Shared {
+    /// Tell the person what became of each password they asked to share with their devices, from
+    /// the Devices section's own name: the notice says which devices it reached, or why it reached
+    /// none.
+    pub(crate) fn tell_wifi_notices(&self) {
+        let told = self.wifi_sharing.take_told();
+        if told.is_empty() {
+            return;
+        }
+        let devices = self.other_device_labels();
+        for told in told {
+            self.notifications
+                .borrow()
+                .tell(&told_notice(&told, &devices));
+        }
+    }
+
+    /// What the person calls each of their other devices, as the record of their devices names
+    /// them: what a notice naming them says.
+    fn other_device_labels(&self) -> Vec<String> {
+        let Some(devices) = &self.owner_devices else {
+            return Vec::new();
+        };
+        let (record, local) = devices.record();
+        let kept = record.get();
+        let mut labels: Vec<String> = kept
+            .devices
+            .iter()
+            .filter(|(key, _)| key.as_str() != local)
+            .map(|(key, _)| crate::wake::label(&kept, key))
+            .collect();
+        labels.sort();
+        labels.dedup();
+        labels
+    }
 }
 
 #[cfg(test)]
 impl WifiSharing {
     /// The sharing of `passphrases`, as the daemon's link gives it in product.
     fn sharing(passphrases: Arc<dyn Passphrases>) -> Self {
-        let once = OnceLock::new();
-        let _ = once.set(passphrases);
-        Self(Arc::new(once))
+        let passphrases_slot = OnceLock::new();
+        let _ = passphrases_slot.set(passphrases);
+        Self {
+            passphrases: Arc::new(passphrases_slot),
+            told: Arc::default(),
+        }
     }
 }
 
@@ -250,7 +385,7 @@ mod tests {
 
     use tilo_connectivity_service::device::{Change, Device, Readings};
 
-    use super::{Passphrases, Security, WifiSharing};
+    use super::{Passphrases, Security, Told, WifiSharing};
 
     /// A device that records what it is asked and refuses a join without a password.
     #[derive(Default)]
@@ -416,8 +551,8 @@ mod tests {
             "correct horse",
         );
         let radio = Arc::new(Radio::default());
-        let device = WifiSharing::sharing(Arc::clone(&shared) as Arc<dyn Passphrases>)
-            .device(Arc::clone(&radio) as Arc<dyn Device>);
+        let sharing = WifiSharing::sharing(Arc::clone(&shared) as Arc<dyn Passphrases>);
+        let device = sharing.device(Arc::clone(&radio) as Arc<dyn Device>);
 
         device
             .change(&Change::ShareWifi {
@@ -432,6 +567,13 @@ mod tests {
                 "correct horse".to_owned()
             )],
             "only what travels between devices leaves: its name, security and password"
+        );
+        assert_eq!(
+            sharing.take_told(),
+            [Told::Shared {
+                network: "Home".to_owned()
+            }],
+            "the person is told which network reached which devices"
         );
         assert!(
             radio.0.lock().unwrap().is_empty(),
@@ -501,5 +643,54 @@ mod tests {
             device.change(&stranger),
             Err("the network needs a password".into())
         );
+    }
+
+    /// What the person is told of a share names the devices it reached, and why it reached none:
+    /// a list of one, of two, and of the share that failed.
+    #[test]
+    fn a_share_is_told_by_the_devices_it_reached() {
+        let notice = super::told_notice(
+            &Told::Shared {
+                network: "Home".to_owned(),
+            },
+            &["Laptop".to_owned(), "Phone".to_owned()],
+        );
+        assert_eq!(
+            notice.title,
+            "Password for Home shared with Laptop and Phone"
+        );
+        assert_eq!(notice.body, "They join it without typing the password.");
+        assert_eq!(notice.urgency, 0);
+
+        let one = super::told_notice(
+            &Told::Shared {
+                network: "Home".to_owned(),
+            },
+            &["Laptop".to_owned()],
+        );
+        assert_eq!(one.title, "Password for Home shared with Laptop");
+
+        let none = super::told_notice(
+            &Told::Shared {
+                network: "Home".to_owned(),
+            },
+            &[],
+        );
+        assert_eq!(
+            none.title,
+            "Password for Home shared with your other devices"
+        );
+
+        let refused = super::told_notice(
+            &Told::Refused {
+                why: "only a network with a password is shared".to_owned(),
+            },
+            &["Laptop".to_owned()],
+        );
+        assert_eq!(
+            refused.title,
+            "Password could not be shared with Laptop: only a network with a password is shared"
+        );
+        assert_eq!(refused.urgency, 1);
     }
 }
