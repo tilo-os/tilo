@@ -7905,6 +7905,10 @@ impl ActionProvider for RuntimeActionProvider {
         })
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one call's answer, from its admission to what it answers with"
+    )]
     fn invoke(
         &self,
         caller: &Caller,
@@ -7970,11 +7974,10 @@ impl ActionProvider for RuntimeActionProvider {
             // workspace's grants for the device, which this person's own call carries below
             // ([`Self::admitted_session`]) as one of their devices'.
             && request.target.provider != tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
-            && let Some(registered) = self
-                .workspaces
-                .copies()
-                .providers()
-                .get(&request.target.provider)
+            && let Some(registered) = self.workspaces.copies().providers().answering(
+                &request.target,
+                tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
+            )
         {
             let providers = self.workspaces.copies().providers();
             let described = providers
@@ -8005,11 +8008,13 @@ impl ActionProvider for RuntimeActionProvider {
                     return self.answered_at_the_device(&registered, caller, request, Some(*facts));
                 }
                 Some(Err(refused)) => return Pending::ready(Err(refused)),
-                // A provider that lists no row for the action — a question it raises itself,
-                // which nobody is offered — answers the person's own call, and refuses what it
-                // does not serve.
+                // A provider that lists no row answers the person's own call; a record's does too.
                 None if !described => {
                     return self.answered_at_the_device(&registered, caller, request, None);
+                }
+                None if registered.applies_records() => {
+                    let device = self.admission_caller().unwrap_or_else(|| caller.clone());
+                    return self.answered_at_the_device(&registered, &device, request, None);
                 }
                 None => {}
             }

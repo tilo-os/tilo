@@ -113,6 +113,15 @@ impl Registered {
             .as_deref()
             .is_some_and(|package| package == app)
     }
+
+    /// Whether this applies a built-in record's typed actions: its kind, for the record's app.
+    #[must_use]
+    pub fn applies_records(&self) -> bool {
+        let (app, provider) = (self.app.as_ref(), self.provider.as_ref());
+        crate::workspaces::system_records::records()
+            .iter()
+            .any(|record| record.answers && record.app == app && (record.kind)().kind() == provider)
+    }
 }
 
 /// A call as the connection that carried it admitted it: the workspace it was admitted to, and the
