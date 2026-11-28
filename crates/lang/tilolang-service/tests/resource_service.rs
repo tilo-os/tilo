@@ -213,6 +213,35 @@ tilo_test_env::scenario! {
         assert!(service.take_open().is_empty(), "the ask is taken once");
     }
 
+    phase a_documents_open_told_an_item_opens_that_item;
+    // A search hit on an item of a document invokes the document's `open` with the item as its
+    // anchor: what waits for the session is that item's own page, never the whole document.
+    {
+        let (mut service, _) = service();
+        let notebook = service
+            .resources()
+            .into_iter()
+            .find(|resource| resource.kind == format!("tl.{APP}.Notebook"))
+            .expect("the notebook is published")
+            .id;
+        let note = new_note(&mut service);
+        service
+            .invoke(
+                notebook.as_str(),
+                "open",
+                &args(json!({ "anchor": &note })),
+            )
+            .unwrap_or_else(|error| panic!("the document's open is answered: {error}"));
+        let opened = service.take_open();
+        assert_eq!(opened.len(), 1, "one place asked for");
+        let (_, place) = &opened[0];
+        assert_eq!(
+            place.resource, note,
+            "the item the hit named opens, not the document that holds it"
+        );
+        assert_eq!(place.view, "", "through the item's own default view");
+    }
+
     phase a_note_made_through_its_action_is_a_session_resource_with_its_fields;
     {
         let (mut service, meta) = service();

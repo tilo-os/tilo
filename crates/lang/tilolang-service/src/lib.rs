@@ -1117,8 +1117,18 @@ fn open_asked(payload: &[u8], resource: &str) -> Result<tilo_service::Open, Stri
     use tilo_resource::Effect as _;
     let open = tilolang_tilo::effects::OpenEffect::from_payload(payload)
         .map_err(|error| error.to_string())?;
+    // What the effect names is what opens: an item of the document, by its published id (what a
+    // search hit on the item invokes its document's `open` with), is the place to stand. An effect
+    // that names only its own resource's store id opens the resource the invocation addressed, as
+    // it did. A place in a text opens the resource that holds it.
+    let (anchor, _) = tilolang_tilo::search::split_anchor(open.anchor());
+    let resource = if tilolang_tilo::publish::split_published(anchor).is_some() {
+        anchor.to_owned()
+    } else {
+        resource.to_owned()
+    };
     Ok(tilo_service::Open {
-        resource: resource.to_owned(),
+        resource,
         view: open.view().unwrap_or_default().to_owned(),
         beside: String::new(),
     })
