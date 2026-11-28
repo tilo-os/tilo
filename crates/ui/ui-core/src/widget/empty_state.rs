@@ -1121,6 +1121,9 @@ fn buttons_under(widget: &dyn tilo_ui_base::widget::Widget, out: &mut Vec<(Strin
 enum Handler {
     Binding(tilo_ui_base::widget::BoundAction<()>),
     Press(Rc<RefCell<Box<dyn FnMut()>>>),
+    /// The view's own event, which named the action it runs: the button is where that action
+    /// stands, and pressing it reports the event.
+    View(tilo_ui_base::component::Intent),
 }
 
 /// A centered empty-state placeholder: hero icon + title + message + action.
@@ -1641,6 +1644,7 @@ impl EmptyState {
         self.engine = Some(match handler {
             Handler::Binding(binding) => button.on_action(binding),
             Handler::Press(f) => button.on_click(move || (f.borrow_mut())()),
+            Handler::View(intent) => button.on_view(intent),
         });
     }
 
@@ -1657,6 +1661,7 @@ impl EmptyState {
         self.hint_engine = Some(match handler {
             Handler::Binding(binding) => button.on_action(binding),
             Handler::Press(f) => button.on_click(move || (f.borrow_mut())()),
+            Handler::View(intent) => button.on_view(intent),
         });
     }
 

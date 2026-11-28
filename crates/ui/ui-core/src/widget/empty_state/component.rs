@@ -98,17 +98,13 @@ impl Described for EmptyState {
         self.handler = match act {
             Event::None => None,
             Event::Action(binding) => Some(super::Handler::Binding(binding)),
-            Event::View(intent) => Some(super::Handler::Press(std::rc::Rc::new(
-                std::cell::RefCell::new(Box::new(intent.sender())),
-            ))),
+            Event::View(intent) => Some(super::Handler::View(intent)),
         };
         self.hint = hint;
         self.hint_handler = match hint_act {
             Event::None => None,
             Event::Action(binding) => Some(super::Handler::Binding(binding)),
-            Event::View(intent) => Some(super::Handler::Press(std::rc::Rc::new(
-                std::cell::RefCell::new(Box::new(intent.sender())),
-            ))),
+            Event::View(intent) => Some(super::Handler::View(intent)),
         };
         self.resolve();
         self.rebuild_engine();
