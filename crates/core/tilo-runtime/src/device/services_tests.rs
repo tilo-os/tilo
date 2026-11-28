@@ -2761,6 +2761,59 @@ fn a_computers_first_login_founds_its_workspace_as_its_person_serves() {
     assert_eq!(taken.key().verifying_key().to_bytes(), device);
 }
 
+const FIRST_LOGIN_INSTALLS_TEST: &str =
+    "device::services::tests::a_first_start_answers_its_person_before_its_apps_install";
+
+/// A fresh computer's first start answers its person's calls — the founding call that asks for
+/// the tickets their sign-in wants among them — before anything installs the app versions their
+/// workspace runs: the installs wait for the part to serve them, so a fetch of a runtime that
+/// takes a minute never holds the sign-in that made the person.
+#[test]
+fn a_first_start_answers_its_person_before_its_apps_install() {
+    let Some(root) = isolated_root(FIRST_LOGIN_INSTALLS_TEST) else {
+        return;
+    };
+    let keys = tilo_identity::provisioning::collaboration_identity_paths();
+    let taken = tilo_device_identity::persist::take_device_key(&keys).unwrap();
+    let device = taken.key().verifying_key().to_bytes();
+    let person = tilo_device_identity::login::served_cert(&keys)
+        .expect("the person made here certified this device")
+        .user_public_key;
+    let founding = Arc::new(crate::device::unclaimed::Founding::default());
+    let waiting = Arc::clone(&founding);
+    let call = std::thread::spawn(move || {
+        tilo_rt::app()
+            .handle()
+            .block_on(waiting.issue(person, &[], |_| {}))
+    });
+    let began = Instant::now();
+    let daemon = Daemon::start_locked(&root, &mut |_| {}, false, (device, None), &founding, None)
+        .expect("the person's services start on the computer that made their root");
+    let answer = call.join().expect("the founding call's wait ends");
+    assert!(answer.is_ok(), "answered served: {answer:?}");
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "under the bound: {:?}",
+        began.elapsed()
+    );
+    // The start founded the workspace and answered, and nothing of what it names was fetched or
+    // installed while it did: that work waits for the part to serve.
+    assert!(
+        !crate::device::packages::watched::installing(),
+        "an app install began before the person's part answered"
+    );
+    // The daemon's device part serves the part this start made; the installs follow.
+    daemon.serves_its_person();
+    let waited = Instant::now();
+    while !crate::device::packages::watched::installing() {
+        assert!(
+            waited.elapsed() < Duration::from_secs(20),
+            "the apps the workspace runs never started installing"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 const ROOT_ALONE_TEST: &str =
     "device::services::tests::a_computer_given_the_persons_root_founds_no_second_workspace";
 

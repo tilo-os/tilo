@@ -1237,6 +1237,9 @@ fn serve_the_started(
     crate::device::vm_environment::serve(session, stop);
     #[cfg(not(target_os = "linux"))]
     let _ = stop;
+    // The part is wired and answers its person from here: what installs the app versions their
+    // workspaces run waits for this, so a first start answers before a fetch of a runtime.
+    session.serves_its_person();
     person.set(Some(session));
     Ok(())
 }

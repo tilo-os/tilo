@@ -162,6 +162,10 @@ pub struct Daemon {
     other_devices: Option<crate::other_devices::OtherDevices>,
     /// The apps installed for this profile: what each publishes, before it runs here.
     apps: Arc<apps::Apps>,
+    /// Whether this part answers its person's calls yet: what installs the app versions the
+    /// workspaces run waits for, so an install never holds the start that founds and serves them
+    /// ([`Self::serves_its_person`]).
+    serves: tokio::sync::watch::Sender<bool>,
     /// The server this device enters its person's workspaces through, once it knows one.
     home: Arc<super::home::Home>,
     /// The person's workspace here: the one this computer enters through, or the one it founded
@@ -239,6 +243,12 @@ impl Daemon {
     #[cfg(test)]
     pub(crate) fn live(&self) -> Option<&Arc<super::live_relay::Live>> {
         self.live_session()
+    }
+
+    /// This part answers its person's calls from now on: what fetches and installs the versions
+    /// the workspaces run starts then, never while the part is founded and served.
+    pub(crate) fn serves_its_person(&self) {
+        let _ = self.serves.send(true);
     }
 
     /// Whether the app `app` installed here declares `capability` in its signed manifest.
@@ -3785,11 +3795,17 @@ impl Daemon {
             );
         }
         // So is its package cache, the one it answered before the login too.
+        //
+        // What installs the app versions the workspaces run waits until this part answers their
+        // person ([`Self::serves_its_person`]): a first start founds their workspace and issues
+        // the tickets the sign-in asked for, and a fetch of a runtime holding the runtime's
+        // blocking pool would hold that answer for as long as the fetch takes.
+        let (serves, _) = tokio::sync::watch::channel(false);
         match super::packages::PackageCache::this_device(&identity.key) {
             Ok(cache) => {
                 // An app whose connection stopped coming up says why in its row.
                 cache.watch_app_failures(apps.failures());
-                super::packages::follow(&cache, Arc::clone(&workspaces));
+                super::packages::follow(&cache, Arc::clone(&workspaces), serves.subscribe());
                 // What the workspaces run moves to the store's newest releases, as their person.
                 super::app_updates::follow_store(
                     Arc::clone(&workspaces),
@@ -3857,6 +3873,7 @@ impl Daemon {
             own_shells,
             other_devices: other_devices(&workspaces),
             apps,
+            serves,
             workspaces,
             live: std::sync::OnceLock::new(),
             #[cfg(target_os = "linux")]
@@ -3958,6 +3975,12 @@ impl Daemon {
         match daemon.person() {
             Ok(person) => shell_dispatch.serve(person),
             Err(error) => tracing::warn!(%error, "this daemon's shell reaches no dispatch"),
+        }
+        // A start that carries no serving step of its own — a session's in-process daemon, a
+        // test's — answers its person as it returns; the daemon's device part serves the part
+        // this start made once it is wired ([`crate::daemon`]'s `serve_the_started`).
+        if founding.is_none() {
+            daemon.serves_its_person();
         }
         Ok(daemon)
     }

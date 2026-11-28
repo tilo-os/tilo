@@ -1041,6 +1041,39 @@ fn trust_lists(
     )
 }
 
+/// Where the follower stands, for the test that proves a start answers its person's calls before
+/// it installs the apps their workspace runs.
+#[cfg(test)]
+pub(crate) mod watched {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Whether the follower has begun reading what a workspace runs, to install it.
+    static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+    /// The follower's installs began.
+    pub(crate) fn installing_began() {
+        INSTALLING.store(true, Ordering::Release);
+    }
+
+    /// Whether the follower's installs began.
+    pub(crate) fn installing() -> bool {
+        INSTALLING.load(Ordering::Acquire)
+    }
+}
+
+/// Run `install` on a thread of its own, below the threads a person waits on: fetching a version
+/// a workspace runs and installing it takes minutes, and the app runtime's blocking pool is where
+/// this daemon's answers to its person are opened ([`super::unclaimed`]): an install there would
+/// queue every answer behind it.
+fn installing_aside(name: &str, install: impl FnOnce() + Send + 'static) {
+    let started = std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(install);
+    if let Err(error) = started {
+        tracing::warn!(%error, name, "an app install did not start a thread");
+    }
+}
+
 /// Keep the apps the workspaces this device keeps (`workspaces`) run in the cache, from now on:
 /// each version a workspace's tree names (`workspace/apps`) is installed once its package
 /// file is here,
@@ -1050,12 +1083,23 @@ fn trust_lists(
 /// package the follower installed that no workspace names any more is removed too, and what it
 /// ran on collected; one installed some other way (the image, an offline store, a developer's
 /// install) stays. What the tree names again after a change is looked at again.
+///
+/// Nothing is fetched or installed until `serves` says the person's part answers their calls:
+/// installing a version fetches a runtime and compiles it on the runtime's blocking pool, and a
+/// start that is still founding and serving the person — a first sign-in, whose tickets are
+/// issued as their part comes up — would wait behind that work for as long as it takes.
 pub(crate) fn follow(
     cache: &Arc<PackageCache>,
     workspaces: Arc<super::workspaces::ServiceWorkspaces>,
+    mut serves: tokio::sync::watch::Receiver<bool>,
 ) {
     let cache = Arc::clone(cache);
     tilo_rt::app().spawn(async move {
+        while !*serves.borrow_and_update() {
+            if serves.changed().await.is_err() {
+                return;
+            }
+        }
         let mut changes = workspaces.copies().governance_changes();
         // A workspace this device enters after it started is read as soon as it is held: what it
         // installs is fetched then, as any later change to what it names is.
@@ -1070,7 +1114,7 @@ pub(crate) fn follow(
             }
             {
                 let cache = Arc::clone(&cache);
-                tilo_rt::app().spawn_blocking(move || {
+                installing_aside("app-uninstall", move || {
                     #[cfg(target_os = "linux")]
                     cache.drop_flatpaks_not_named(&flatpaks);
                     #[cfg(not(target_os = "linux"))]
@@ -1218,6 +1262,8 @@ impl PackageCache {
         workspaces: &Arc<super::workspaces::ServiceWorkspaces>,
         workspace: &str,
     ) -> Named {
+        #[cfg(test)]
+        watched::installing_began();
         let Ok(versions) = workspaces.copies().app_versions(workspace).await else {
             // A tree this device cannot read now names nothing it may remove: keep every app.
             return Named {
@@ -1260,7 +1306,7 @@ impl PackageCache {
                     // Flatpak takes minutes to fetch an app; it is no work for the reactor.
                     let cache = Arc::clone(self);
                     let wanted = reference.to_owned();
-                    tilo_rt::app().spawn_blocking(move || cache.keep_flatpak(&wanted));
+                    installing_aside("app-flatpak", move || cache.keep_flatpak(&wanted));
                 }
                 named.flatpaks.push(reference.to_owned());
                 continue;
@@ -1278,7 +1324,7 @@ impl PackageCache {
                 let cache = Arc::clone(self);
                 let lists = lists.clone();
                 let registries = Arc::clone(&registries);
-                tilo_rt::app().spawn_blocking(move || {
+                installing_aside("app-fetch", move || {
                     cache.fetch_offered(&release, &lists, &registries);
                 });
                 continue;
@@ -1315,7 +1361,7 @@ impl PackageCache {
                         && arrived.state == tilo_workspace_service::content::ContentState::Resolved
                     {
                         let cache = Arc::clone(&cache);
-                        tilo_rt::app().spawn_blocking(move || {
+                        installing_aside("app-install", move || {
                             cache.install_named(&release, &arrived.bytes, &lists, &registries);
                         });
                         return;
@@ -1595,7 +1641,7 @@ impl PackageCache {
         let cache = Arc::clone(self);
         let lists = lists.clone();
         let registries = Arc::clone(registries);
-        tilo_rt::app().spawn_blocking(move || {
+        installing_aside("app-install", move || {
             cache.install_named(&release, &bytes, &lists, &registries);
         });
     }
