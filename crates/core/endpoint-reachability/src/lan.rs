@@ -89,6 +89,7 @@ mod wire;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -392,6 +393,8 @@ struct Inner {
     /// The endpoint's own direct addresses, named in replies.
     addrs: Mutex<Vec<SocketAddr>>,
     state: Mutex<State>,
+    /// What the clock watcher last learned: 0 unknown, 1 synchronised, 2 not.
+    clock: AtomicU8,
 }
 
 /// Which of the two sockets.
@@ -413,93 +416,8 @@ fn bind(port: u16) -> std::io::Result<UdpSocket> {
     UdpSocket::from_std(socket.into())
 }
 
-/// The epoch of the wall clock, `None` while the clock is known not to be
-/// synchronised to a time source.
-fn clock_epoch() -> Option<u32> {
-    // Unknown counts as synchronised: a probe with no epoch is refused by
-    // every peer whose clock is synchronised, so not knowing must not cost
-    // local discovery. See [`clock_synchronised`].
-    (clock_synchronised() != Some(false)).then(|| epoch_at(tilo_clock::unix_now()))
-}
-
-/// Whether this device's clock is synchronised to a time source, from what
-/// the machine says; `None` where nothing says.
-///
-/// The kernel could tell, but reading its clock state is `adjtimex`, which
-/// `tilo-runtime.service` refuses through `ProtectClock=` and
-/// `SystemCallFilter=@system-service`: the refusal killed the daemon with
-/// SIGSYS. So the answer comes from systemd's timedated over the system bus
-/// ([`timedated_synchronised`]), which reads the kernel in its own process
-/// and so hears chrony's answer as well as timesyncd's. Where no timedated
-/// answers (no system bus, a musl CLI outside systemd, macOS), the read falls
-/// back to systemd-timesyncd's `/run/systemd/timesync/synchronized` marker;
-/// its absence is not a "no", since Tilo OS masks timesyncd.
-fn clock_synchronised() -> Option<bool> {
-    #[cfg(target_os = "linux")]
-    if let Some(synchronised) = timedated_synchronised() {
-        return Some(synchronised);
-    }
-    clock_synchronised_at(Path::new("/run/systemd/timesync/synchronized"))
-}
-
-/// timedated's `NTPSynchronized`, asked off the caller's thread: the LAN probe
-/// asks per datagram, so one answer serves them all until it is refreshed.
-#[cfg(target_os = "linux")]
-fn timedated_synchronised() -> Option<bool> {
-    use std::sync::atomic::{AtomicU8, Ordering};
-    /// What the bus has answered so far.
-    const UNKNOWN: u8 = 0;
-    const SYNCHRONISED: u8 = 1;
-    const NOT_SYNCHRONISED: u8 = 2;
-    static STATE: AtomicU8 = AtomicU8::new(UNKNOWN);
-    static STARTS: std::sync::Once = std::sync::Once::new();
-    STARTS.call_once(|| {
-        std::thread::spawn(|| {
-            loop {
-                let answer = match timedated_ntp_synchronized() {
-                    Some(true) => SYNCHRONISED,
-                    Some(false) => NOT_SYNCHRONISED,
-                    None => UNKNOWN,
-                };
-                if STATE.swap(answer, Ordering::Relaxed) != answer && answer != UNKNOWN {
-                    if answer == SYNCHRONISED {
-                        tracing::info!("the clock is synchronised (timedated)");
-                    } else {
-                        tracing::warn!("the clock is not synchronised (timedated)");
-                    }
-                }
-                std::thread::sleep(Duration::from_secs(30));
-            }
-        });
-    });
-    match STATE.load(Ordering::Relaxed) {
-        SYNCHRONISED => Some(true),
-        NOT_SYNCHRONISED => Some(false),
-        _ => None,
-    }
-}
-
-/// timedated's answer, bounded so a system bus that does not answer cannot hold
-/// the probe's thread.
-#[cfg(target_os = "linux")]
-fn timedated_ntp_synchronized() -> Option<bool> {
-    let connection = zbus::blocking::connection::Builder::system()
-        .ok()?
-        .method_timeout(Duration::from_secs(1))
-        .build()
-        .ok()?;
-    zbus::blocking::Proxy::new(
-        &connection,
-        "org.freedesktop.timedate1",
-        "/org/freedesktop/timedate1",
-        "org.freedesktop.timedate1",
-    )
-    .ok()?
-    .get_property::<bool>("NTPSynchronized")
-    .ok()
-}
-
-/// [`clock_synchronised`] reading the marker at `marker`.
+/// Whether systemd-timesyncd's marker at `marker` says the clock is synchronised.
+#[cfg(any(target_os = "linux", test))]
 fn clock_synchronised_at(marker: &Path) -> Option<bool> {
     marker.exists().then_some(true)
 }
@@ -565,6 +483,7 @@ impl LanLookup {
             sending: tokio::sync::Mutex::new(()),
             networks: Mutex::default(),
             addrs: Mutex::default(),
+            clock: AtomicU8::new(0),
             state: Mutex::new(State {
                 freshness: Freshness::open(remembered),
                 sent: VecDeque::new(),
@@ -583,6 +502,8 @@ impl LanLookup {
             tasks.push(runtime.spawn(Arc::clone(&inner).receive(Role::Listener)));
         }
         tasks.push(runtime.spawn(Arc::clone(&inner).refresh()));
+        #[cfg(target_os = "linux")]
+        tasks.push(runtime.spawn(Arc::clone(&inner).watch_clock()));
         Ok(Self { inner, tasks })
     }
 }
@@ -656,7 +577,7 @@ impl Inner {
             );
         }
         let asked = pick(devices, wanted);
-        let epoch = state.freshness.send_epoch(clock_epoch(), now);
+        let epoch = state.freshness.send_epoch(self.clock_epoch(), now);
         let (datagram, sent) = match wire::probe(&self.device, &cert, &asked, epoch) {
             Ok(probe) => probe,
             Err(error) => {
@@ -758,6 +679,47 @@ impl Inner {
         }
     }
 
+    /// The epoch of the wall clock, `None` while it is known not to be synchronised: unknown
+    /// counts as synchronised, since a probe with no epoch is refused by every synchronised peer.
+    fn clock_epoch(&self) -> Option<u32> {
+        (self.clock.load(Ordering::Relaxed) != 2).then(|| epoch_at(tilo_clock::unix_now()))
+    }
+
+    /// Keep [`Inner::clock`] current: timedated every half minute, then the systemd-timesyncd
+    /// marker, then unknown. It is one of the lookup's tasks, which [`LanLookup`] aborts on drop;
+    /// the epoch, asked up to sixteen times a second under the state lock, reads the atomic alone.
+    #[cfg(target_os = "linux")]
+    async fn watch_clock(self: Arc<Self>) {
+        loop {
+            let read = async {
+                let connection = zbus::Connection::system().await.ok()?;
+                let proxy = zbus::Proxy::new(
+                    &connection,
+                    "org.freedesktop.timedate1",
+                    "/org/freedesktop/timedate1",
+                    "org.freedesktop.timedate1",
+                )
+                .await
+                .ok()?;
+                proxy.get_property::<bool>("NTPSynchronized").await.ok()
+            };
+            let answer = match tokio::time::timeout(Duration::from_secs(1), read).await {
+                Ok(Some(true)) => 1,
+                Ok(Some(false)) => 2,
+                _ if clock_synchronised_at(Path::new("/run/systemd/timesync/synchronized"))
+                    == Some(true) =>
+                {
+                    1
+                }
+                _ => 0,
+            };
+            if self.clock.swap(answer, Ordering::Relaxed) != answer && answer == 1 {
+                tracing::info!("the clock is synchronised (timedated)");
+            }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    }
+
     fn within_budget(&self, now: Instant) -> bool {
         let mut state = self.state.lock_recover();
         let budget = &mut state.budget;
@@ -784,9 +746,10 @@ impl Inner {
         }
         let fresh = {
             let mut state = self.state.lock_recover();
-            let fresh = state
-                .freshness
-                .accept(asker, probe.epoch, probe.salt, clock_epoch(), now);
+            let fresh =
+                state
+                    .freshness
+                    .accept(asker, probe.epoch, probe.salt, self.clock_epoch(), now);
             if fresh {
                 // It is here: a dial for it may ask at once.
                 state.retry.remove(&asker);
