@@ -57,13 +57,11 @@ impl Laid {
 
 /// A target whose spring is queued on `queue`.
 fn target(queue: &tilo_ui_base::Intents<Fired>) -> DropTarget {
-    DropTarget::new(
-        "folder",
-        Box::new(Spacer::token(tilo_ui_base::tokens::SpacingStep::S0)),
-        Event::None,
-    )
-    .with_files(Event::None)
-    .with_spring(Event::View(Intent::new(queue, "folder", "hover")))
+    // A target stands as tall as what it holds: a row's box, not a hairline, so the drag it
+    // rests under is over it.
+    DropTarget::new("folder", Box::new(Spacer::fixed(40.0)), Event::None)
+        .with_files(Event::None)
+        .with_spring(Event::View(Intent::new(queue, "folder", "hover")))
 }
 
 fn carried() {
@@ -119,4 +117,62 @@ fn a_drag_that_goes_before_resting_says_nothing() {
     // A pass at the old moment says nothing: the drag is no longer here.
     laid.serve(rested);
     assert!(queue.take().is_empty(), "a drag gone says nothing");
+}
+
+/// A target stands as tall as what it holds, like any container; the one a gap between windows
+/// uses says it fills the room instead, so a tab carried into it at any height lands.
+#[test]
+fn a_target_holds_its_content_unless_it_asks_to_fill_the_room() {
+    use crate::widget::scrollable::test_support::host_solve;
+    use tilo_ui_controls::widget::Container;
+
+    /// Every box `name` names in `widget`, in tree order.
+    fn find(widget: &dyn Widget, name: &str, out: &mut Vec<Rect>) {
+        if widget.name() == name {
+            out.push(widget.get_rect());
+        }
+        widget.for_each_child(&mut |child| find(child, name, out));
+    }
+
+    fn body() -> Element {
+        Box::new(
+            Container::new()
+                .with_no_padding()
+                .with_size(100.0, 30.0)
+                .with_id("held"),
+        )
+    }
+
+    /// The target's box in a 200-pixel column.
+    fn target_box(target: DropTarget) -> Rect {
+        let column = crate::widget::arrange::Stack::stack()
+            .fill_width()
+            .fill_height()
+            .push(Box::new(target));
+        let mut place: Element = Box::new(
+            Container::new()
+                .with_no_padding()
+                .with_size(200.0, 200.0)
+                .with_child(Box::new(column)),
+        );
+        host_solve(&mut *place, 200.0, 200.0);
+        let mut found = Vec::new();
+        find(&*place, "DropTarget", &mut found);
+        *found.first().expect("the target stands")
+    }
+
+    let target = DropTarget::new("a", body(), Event::default());
+    assert!(
+        !target.fills_height(),
+        "the default target holds its content"
+    );
+    let packing = target_box(target);
+    assert!(
+        (packing.height() - 30.0).abs() < 1.0,
+        "the target stands as tall as what it holds: {packing:?}"
+    );
+    assert!(
+        DropTarget::filling("a", body(), Event::default()).fills_height(),
+        "a gap between windows asks to fill the room"
+    );
 }

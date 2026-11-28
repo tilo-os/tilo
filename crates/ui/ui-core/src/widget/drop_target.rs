@@ -77,6 +77,9 @@ pub struct DropTarget {
     spring_at: Option<Instant>,
     /// The key this target is known by on the bus.
     key: String,
+    /// Whether it takes the room's height (a gap or a band between windows) or its content's (a
+    /// strip of cards in a column).
+    filling: bool,
     rect: Rect,
     /// Where the pointer is, in the tree's own pixels: where a drag the desktop carries is.
     cursor: Point,
@@ -86,17 +89,29 @@ pub struct DropTarget {
 }
 
 impl DropTarget {
-    /// `child`, taking drops, known on the bus by `key` and reporting them through `drop`.
+    /// `child`, taking drops, known on the bus by `key` and reporting them through `drop`; it
+    /// stands as tall as what it holds, as any container does.
     pub fn new(key: impl Into<String>, child: Element, drop: Event) -> Self {
-        Self {
+        Self::built(key, child, drop, false)
+    }
+
+    /// `child`, taking drops, filling the height of the room it is given: the gap between two
+    /// windows, which takes a tab carried into it at any height.
+    pub fn filling(key: impl Into<String>, child: Element, drop: Event) -> Self {
+        Self::built(key, child, drop, true)
+    }
+
+    fn built(key: impl Into<String>, child: Element, drop: Event, filling: bool) -> Self {
+        let mut column = Stack::stack().fill_width().gap(Rhythm::None);
+        if filling {
             // The room the part gives it is the target's: a gap between windows takes the row's
             // whole height, so a tab carried into it at any height lands, where the bare content
             // it holds would give it only as much as that content measures.
-            column: Stack::stack()
-                .fill_width()
-                .fill_height()
-                .gap(Rhythm::None)
-                .push_part(Part::new(child)),
+            column = column.fill_height();
+        }
+        Self {
+            column: column.push_part(Part::new(child)),
+            filling,
             hovered: None,
             drop,
             drop_files: Event::default(),
@@ -108,6 +123,12 @@ impl DropTarget {
             files_over: false,
             dirty: true,
         }
+    }
+
+    /// Whether it takes the height of the room it is in rather than the height of what it holds.
+    #[must_use]
+    pub fn fills_height(&self) -> bool {
+        self.filling
     }
 
     /// What a drop of device files a source of this window stood for reports: their paths.

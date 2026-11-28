@@ -976,6 +976,13 @@
     {
       "name": "DropTarget",
       "doc": "A view that takes what another view dragged to it: a chat composer takes an attachment, a dock takes a resource. A drag over it draws the toolkit's drop line, and letting go inside it reports what the drag carried.\nIt takes a resource dragged out of any [`ui.DragSource`](super::DragSource), a run's item ([`ui.DragItem`](super::DragItem)), and the device files a source of this same window stands for — a file manager's entry let go on a folder's row, even while the desktop carries it. A file dragged in from another application is not taken here, so it is never silently swallowed (`ui.DropZone` and a window's own `drop` are for those).",
+      "props": [
+        {
+          "name": "fill_height",
+          "doc": "Fill the height of the room it is given rather than standing as tall as what it holds: a gap between windows, so a tab carried into it at any height lands.",
+          "type": "bool"
+        }
+      ],
       "parts": [
         {
           "name": "content",

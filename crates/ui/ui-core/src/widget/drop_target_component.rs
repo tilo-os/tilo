@@ -40,6 +40,9 @@ pub struct DropTargetProps {
     /// inside it.
     #[component(event)]
     pub hover: Event,
+    /// Fill the height of the room it is given rather than standing as tall as what it holds: a
+    /// gap between windows, so a tab carried into it at any height lands.
+    pub fill_height: bool,
 }
 
 impl Described for DropTarget {
@@ -51,15 +54,20 @@ impl Described for DropTarget {
             drop,
             drop_files,
             hover,
+            fill_height,
         } = props;
         let empty = || {
             Box::new(tilo_ui_base::widget::Spacer::token(
                 tilo_ui_base::tokens::SpacingStep::S0,
             )) as Element
         };
-        Self::new(key, content.unwrap_or_else(empty), drop)
-            .with_files(drop_files)
-            .with_spring(hover)
+        let child = content.unwrap_or_else(empty);
+        let target = if fill_height {
+            Self::filling(key, child, drop)
+        } else {
+            Self::new(key, child, drop)
+        };
+        target.with_files(drop_files).with_spring(hover)
     }
 
     fn set_props(&mut self, props: DropTargetProps) -> bool {
@@ -68,7 +76,12 @@ impl Described for DropTarget {
             drop,
             drop_files,
             hover,
+            fill_height,
         } = props;
+        // How tall the target stands is how it is built, not something it changes in place.
+        if fill_height != self.fills_height() {
+            return false;
+        }
         self.set_content(content, drop, drop_files);
         self.set_spring(hover);
         true
