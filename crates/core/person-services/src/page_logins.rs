@@ -350,22 +350,26 @@ impl crate::PersonServices {
     /// What `request` is answered before anything else, where it is: refused for a tilolang
     /// process, and the person's website sign-ins for Browser's window alone. `None` for every
     /// other call of a window of the app's own.
+    ///
+    /// A window of an app's own exists only where the device serves apps, so the website sign-ins
+    /// are answered in those builds alone.
     async fn answered_first(
         &self,
-        (app, workspace): (&str, &str),
+        at: (&str, &str),
         process: &AppProcess,
         request: &InvokeRequest,
     ) -> Option<Result<Value, ActionCallError>> {
         if matches!(process, AppProcess::Tilolang | AppProcess::OwnTilolang) {
-            return Some(Err(refused(from_a_tilolang_process(app))));
+            return Some(Err(refused(from_a_tilolang_process(at.0))));
         }
         match asked_of(request) {
+            #[cfg(feature = "apps")]
             Ok(
                 asked @ (VaultAction::WebsiteSignIns { .. }
                 | VaultAction::WebsiteAccounts {}
                 | VaultAction::WebsiteAccount { .. }
                 | VaultAction::ForgetWebsiteAccount { .. }),
-            ) => Some(Box::pin(self.for_browsers_window((app, workspace), asked)).await),
+            ) => Some(Box::pin(self.for_browsers_window(at, asked)).await),
             Ok(_) => None,
             Err(error) => Some(Err(error)),
         }
@@ -374,6 +378,7 @@ impl crate::PersonServices {
     /// What the person brought from a browser of theirs, for `app`'s window in `workspace`: the
     /// sites they open signed in in their own Browser, and the website accounts it opens a window
     /// of its own for, and in no other app's window.
+    #[cfg(feature = "apps")]
     async fn for_browsers_window(
         &self,
         (app, workspace): (&str, &str),
