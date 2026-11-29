@@ -96,7 +96,8 @@ impl AppBrokerState {
         let Some(app) = caller.acting().app() else {
             return request;
         };
-        if caller.forwarder().is_some() && request.signed.is_some() {
+        let brought = caller.is_from_another_device() || caller.forwarder().is_some();
+        if brought && request.signed.is_some() {
             return request;
         }
         let Some(served) = request.on_behalf_of else {

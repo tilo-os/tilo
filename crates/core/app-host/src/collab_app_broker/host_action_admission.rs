@@ -126,7 +126,10 @@ impl AppBrokerState {
     /// other call this device's own connections brought.
     fn forwarded_owner(caller: &Caller, request: &InvokeRequest) -> Option<InvocationOwner> {
         let engine_turn = caller.is_engine_turn_here() && caller.roster_created_at().is_some();
-        if caller.forwarder().is_none() && !engine_turn {
+        // Another device brought it: one of the person's devices sending its own call, or one
+        // forwarding another key's.
+        let brought = caller.is_from_another_device() || caller.forwarder().is_some();
+        if !brought && !engine_turn {
             return None;
         }
         let (Some(root), Some(device), Some(signed)) = (
