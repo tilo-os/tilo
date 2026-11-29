@@ -229,9 +229,6 @@ tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock", features =
 # A named zone read from the database built into Tilo, as the runtime resolves the host's zone.
 tilo-recurrence = { version = "0.1.0", path = "../../engines/tilo-recurrence" }
 tilo-test-env = { path = "../../../tools/test-env" }
-# The device's shell runtime, whose supervisor a Terminal window's shell runs in, and the
-# daemon's end of an app's line that carries it.
-ush = { path = "../../vm/ush" }
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../../core/collaboration", features = ["test-support", "broker-transport", "native"] }
 tilolang = { path = "../tilolang" }
 # The session's persistent search index, and the source a search reads it through: a tilolang
@@ -302,3 +299,9 @@ passwords-engine = { path = "../../engines/passwords-engine", optional = true }
 # GStreamer, on an Apple silicon Mac by the decoders the tilolang runtime package carries beside
 # this binary (dist/macos/build-app.sh). An Intel Mac's slice and Windows build without one.
 media = { package = "tilo-media", path = "../../engines/tilo-media", features = ["decode"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The device's shell runtime, whose supervisor a Terminal window's shell runs in, and the
+# daemon's end of an app's line that carries it: the Terminal tests are Linux's, as the shell is.
+# It is Linux's alone (`landlock`, `seccompiler`), so a Mac test build links none of it.
+ush = { path = "../../vm/ush" }
