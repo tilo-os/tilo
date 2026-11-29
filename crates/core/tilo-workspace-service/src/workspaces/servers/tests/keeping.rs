@@ -311,7 +311,11 @@ async fn a_device_that_is_no_server_enters_what_the_list_shows_on_it() {
         workspaces.inner.list_passes.load(Ordering::Relaxed) > passes,
         "one write is read at once"
     );
+    // The burst lands while no pass reads the list, as it would on a busy machine: what it
+    // costs is a pass for the writes that were there, not one for each of them.
+    workspaces.hold_list_passes();
     futures::future::join_all((1..17).map(&write)).await;
+    workspaces.let_list_passes_go();
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let read = workspaces.inner.list_passes.load(Ordering::Relaxed) - passes;
     assert!(
