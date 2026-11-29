@@ -1243,3 +1243,210 @@ async fn a_message_that_carries_a_file_still_fires_its_mention() {
     );
     host.shutdown().await;
 }
+
+/// Chat's direct conversations and the messages in them, as the app keeps them: a conversation's
+/// people are a set of the members it is with.
+const CHAT_DIRECT_SURFACE: &str = r#"format = 2
+
+[[resources]]
+kind = "tl.so.tilo.chat.Direct"
+label = "Direct"
+version = 1
+fields = [
+  { path = "people", type = { set = "actor" } },
+  { path = "messages", type = { collection = { resource = "tl.so.tilo.chat.Message" } }, stored = "collection" },
+]
+verbs = [
+  { id = "$origin", label = "Keep in step with its service", kind = "undoable", origin = "chat.direct" },
+]
+
+[[resources]]
+kind = "tl.so.tilo.chat.Message"
+label = "Message"
+version = 1
+fields = [
+  { path = "body", type = "rich_text", stored = "value" },
+]
+verbs = [
+  { id = "$origin", label = "Keep in step with its service", kind = "undoable", origin = "chat.message" },
+]
+"#;
+
+/// A message written into a direct conversation with the agent fires the trigger on "a message
+/// in its direct conversation": the conversation the message is nested in, as the write left it,
+/// names the agent among its people.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_in_a_direct_conversation_fires_the_agents_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_server(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces().clone();
+    workspaces.set_member_device(Arc::new(MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    declare_app(
+        &host,
+        "so.tilo.chat",
+        tilo_surface_compile::compile(CHAT_DIRECT_SURFACE)
+            .expect("the surface compiles")
+            .as_bytes(),
+    );
+    let workspace = workspaces.create("Chat").await.unwrap().workspace;
+    let person = hex::encode(cert.user_public_key);
+    save_signed(
+        &workspaces,
+        &workspace,
+        tilo_workspace_service::agent_shortcuts::triggers("scout", &person, "Scout"),
+        (&key, &cert),
+    )
+    .await;
+    let started = Arc::new(Started::default());
+    let mut runner = Runner::new(
+        workspaces.clone(),
+        Arc::clone(&started) as Arc<dyn StartRun>,
+        Order::WORKSPACE,
+    );
+    runner.arm().await;
+    let mut writes = workspaces.document_writes();
+
+    // The direct conversation the person has with their assistant, and the message each of them
+    // is one of its people.
+    let agent = tilo_member_types::MemberId::agent("scout", person.clone()).mark_value();
+    let them = tilo_member_types::MemberId::person(person.clone()).mark_value();
+    keep(
+        &workspaces,
+        &workspace,
+        "so.tilo.chat",
+        "tl.so.tilo.chat.Direct",
+        "direct-1",
+        None,
+        vec![("people", set(&[&agent, &them]))],
+    )
+    .await;
+    keep(
+        &workspaces,
+        &workspace,
+        "so.tilo.chat",
+        "tl.so.tilo.chat.Message",
+        "m-1",
+        Some("direct-1"),
+        Vec::new(),
+    )
+    .await;
+
+    let mut since = Vec::new();
+    while let Ok(write) = writes.try_recv() {
+        since.push(write);
+    }
+    let events = runner.read(since).await;
+    let message = events
+        .iter()
+        .find(|event| event.record == "m-1")
+        .expect("the message's own event");
+    let fired = super::dispatched(&runner.armed, super::Event::Record(message), 0);
+    assert!(
+        fired
+            .iter()
+            .any(|waiting| waiting.firing.shortcut == "agent-scout"),
+        "the message in the direct conversation fires the agent's trigger: {message:?}"
+    );
+    host.shutdown().await;
+}
+
+/// The first message of a person's direct conversation with their assistant makes the
+/// conversation and the message in one write, as Chat's `write_to` does when no conversation is
+/// open yet: the message still fires the trigger, whose filter reads the conversation's people
+/// the same write made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_message_that_makes_the_conversation_fires_the_agents_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_server(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces().clone();
+    workspaces.set_member_device(Arc::new(MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    declare_app(
+        &host,
+        "so.tilo.chat",
+        tilo_surface_compile::compile(CHAT_DIRECT_SURFACE)
+            .expect("the surface compiles")
+            .as_bytes(),
+    );
+    let workspace = workspaces.create("Chat").await.unwrap().workspace;
+    let person = hex::encode(cert.user_public_key);
+    save_signed(
+        &workspaces,
+        &workspace,
+        tilo_workspace_service::agent_shortcuts::triggers("scout", &person, "Scout"),
+        (&key, &cert),
+    )
+    .await;
+    let started = Arc::new(Started::default());
+    let mut runner = Runner::new(
+        workspaces.clone(),
+        Arc::clone(&started) as Arc<dyn StartRun>,
+        Order::WORKSPACE,
+    );
+    runner.arm().await;
+    let mut writes = workspaces.document_writes();
+
+    let agent = tilo_member_types::MemberId::agent("scout", person.clone()).mark_value();
+    let them = tilo_member_types::MemberId::person(person.clone()).mark_value();
+    let stamp = Stamp {
+        verb: "$origin".into(),
+        ..Stamp::default()
+    };
+    let conversation = |parent: Option<&str>, fields: Vec<(&str, Cell)>| Resource {
+        readers: "*".into(),
+        parent: parent.map(str::to_owned),
+        order: None,
+        fields: fields
+            .into_iter()
+            .map(|(name, cell)| (name.to_owned(), cell))
+            .collect(),
+    };
+    let wrote = workspaces
+        .own_resource_command(
+            &workspace,
+            "so.tilo.chat",
+            Command::Batch(vec![
+                Command::Put {
+                    kind: "tl.so.tilo.chat.Direct".into(),
+                    id: "direct-1".into(),
+                    resource: conversation(None, vec![("people", set(&[&agent, &them]))]),
+                    stamp: stamp.clone(),
+                },
+                Command::Put {
+                    kind: "tl.so.tilo.chat.Message".into(),
+                    id: "m-1".into(),
+                    resource: conversation(Some("direct-1"), Vec::new()),
+                    stamp,
+                },
+            ]),
+            Vec::new(),
+        )
+        .await
+        .expect("the first message lands");
+    assert!(matches!(wrote, collab_types::store::wire::Reply::Written));
+
+    let mut since = Vec::new();
+    while let Ok(write) = writes.try_recv() {
+        since.push(write);
+    }
+    let events = runner.read(since).await;
+    let message = events
+        .iter()
+        .find(|event| event.record == "m-1")
+        .expect("the message's own event");
+    let fired = super::dispatched(&runner.armed, super::Event::Record(message), 0);
+    assert!(
+        fired
+            .iter()
+            .any(|waiting| waiting.firing.shortcut == "agent-scout"),
+        "the first message makes the conversation and still fires the agent's trigger: {message:?}"
+    );
+    host.shutdown().await;
+}
