@@ -1950,6 +1950,46 @@ class FailingFastAfterAFailedStep(unittest.TestCase):
         finally:
             walk.never_came.clear()
 
+    class Shell:
+        """A shell showing the walk's own app, where a step opens a viewer and then fails."""
+
+        def __init__(self):
+            self.open = [{"app_id": "chat", "tab": 1}]
+            self.closed = []
+
+        def windows(self, app=None):
+            return [w for w in self.open if app is None or w["app_id"] == app]
+
+        def invoke(self, provider, resource, action, arguments=None):
+            assert action == "close-tab", action
+            self.closed.append(arguments["tab"])
+            self.open = [w for w in self.open if str(w["tab"]) != arguments["tab"]]
+
+        def key(self, _key):
+            # The key opens a viewer, as Enter on a file does.
+            self.open.append({"app_id": "so.tilo.viewer", "tab": 2})
+
+        def snapshot(self, _path):
+            raise walk.Failed("no display in this test")
+
+        def targets(self):
+            raise walk.Failed("no controls in this test")
+
+    def test_a_failed_step_closes_the_windows_it_opened_and_keeps_the_app_s(self):
+        spec = {"tl": {"id": "chat", "package": "chat"}, "steps": []}
+        shell = self.Shell()
+        walked = walk.Walk(spec, "tl", Path("/nonexistent"), Path("/nonexistent"), session=shell)
+        walked.unmade = {}
+        walked.op_key = lambda value: shell.key(value) or {"key": value}
+        try:
+            record = walked.step(3, {"id": "viewer", "said": "A file opens in its viewer", "ops": [
+                {"key": "Enter"}, {"close_app": "so.tilo.missing"}]})
+        finally:
+            walk.patience_cut_by = None
+        self.assertIn("no window of so.tilo.missing", record["failed"])
+        self.assertEqual(record["closed_after_failure"], ["so.tilo.viewer"])
+        self.assertEqual((shell.closed, shell.windows()), (["2"], [{"app_id": "chat", "tab": 1}]))
+
     def test_a_failure_cuts_the_patience_of_what_follows_until_the_walk_ends(self):
         self.assertEqual(walk.patience(20), 20)
         walk.patience_cut_by = "send"

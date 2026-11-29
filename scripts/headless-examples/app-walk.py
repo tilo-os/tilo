@@ -4372,6 +4372,35 @@ class Walk:
 
     # -- a step ---------------------------------------------------------------------------
 
+    def open_tabs(self) -> set | None:
+        """The tabs of the windows the shell holds now: what a step found open before it began.
+        None where the walk reads no session, or where it does not answer yet: a step that
+        starts the session finds nothing open."""
+        if self.session is None:
+            return None
+        try:
+            return {w["tab"] for w in self.session.windows() if w.get("tab") is not None}
+        except Failed:
+            return None
+
+    def close_opened(self, found_open: set | None) -> list:
+        """Close each window the shell holds that was not open in `found_open`, except the
+        window of the app this walk is of, which every later step reads: what a failed step
+        left open. Answers the apps whose windows it closed."""
+        if found_open is None:
+            return []
+        opened = [w for w in self.session.windows()
+                  if w.get("tab") is not None and w["tab"] not in found_open
+                  and w.get("app_id") != self.v.get("id")]
+        for window in opened:
+            self.session.invoke(SHELL, SHELL_RESOURCE, "close-tab", {"tab": str(window["tab"])})
+        tabs = {window["tab"] for window in opened}
+        if tabs:
+            until_value("the windows the failed step opened to close",
+                        lambda: all(w.get("tab") not in tabs for w in self.session.windows()),
+                        10)
+        return [window.get("app_id") for window in opened]
+
     def step(self, index: int, step: dict) -> dict:
         global patience_cut_by
         began = time.monotonic()
@@ -4404,6 +4433,7 @@ class Walk:
             self.steps.append(record)
             print(f"  {record['id']}: failed — {record['failed']} (0 ms)", file=sys.stderr)
             return record
+        found_open = self.open_tabs()
         try:
             for op in ops:
                 # Each op's own time, so a step over its budget says where the time went, and
@@ -4540,6 +4570,15 @@ class Walk:
                 # What could not be read of the failure is part of the finding: the step said
                 # what it met, and this says what a session that stopped answering could not.
                 record["failed"] += f"; its offered actions are unread: {error}"
+            # The windows a failed step opened stand where the next step looks: they close, so
+            # the next step starts from what this one found and fails, if it does, for its own
+            # reason rather than this one's.
+            try:
+                closed = self.close_opened(found_open)
+                if closed:
+                    record["closed_after_failure"] = closed
+            except Failed as error:
+                record["failed"] += f"; the windows it opened did not close: {error}"
         self.steps.append(record)
         print(f"  {record['id']}: {'failed — ' + record['failed'] if 'failed' in record else 'walked'}"
               f" ({record['took_ms']} ms)", file=sys.stderr)
