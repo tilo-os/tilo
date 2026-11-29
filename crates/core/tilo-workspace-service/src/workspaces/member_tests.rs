@@ -738,17 +738,28 @@ async fn record_change_of(
     use automerge::transaction::Transactable as _;
     use collab_types::claim::CommitNamed as _;
 
-    // The serving device's record reaches the copy by sync, after the workspace's history.
+    // The serving device's record reaches the copy by sync, after the workspace's history. Its
+    // write is watched for before the record is read, as a reader of a record that is still
+    // arriving does, so a write landing between the read and the wait wakes this rather than
+    // leaving it to read again.
+    let mut writes = copies.document_writes();
+    let document = record_document(app, record);
     let bytes = tilo_test_env::within("the copy holds the record", async {
         loop {
-            if let Some(bytes) = copies
-                .resource_document(workspace, app, record)
-                .await
-                .expect("the record reads")
-            {
-                break bytes;
+            match copies.resource_document(workspace, app, record).await {
+                Ok(Some(bytes)) => break bytes,
+                Ok(None) => {}
+                Err(error) if error.to_string().contains("still arriving") => {}
+                Err(error) => panic!("the record reads: {error}"),
             }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            while let Ok(write) = writes.recv().await {
+                if write.workspace == workspace
+                    && write.app == app
+                    && (write.record == document || write.record == record)
+                {
+                    break;
+                }
+            }
         }
     })
     .await;
