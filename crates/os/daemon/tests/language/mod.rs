@@ -80,6 +80,7 @@ mod migrate_engine;
 mod migrate_walk;
 mod migrate_window;
 mod nearby_send;
+mod passwords_vault;
 mod provided;
 mod refresh_reads;
 mod search;

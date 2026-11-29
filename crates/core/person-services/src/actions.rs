@@ -147,6 +147,19 @@ impl WorkspaceAnswers for Provided {
         }
     }
 
+    /// The resources the host keeps for the person, as this device's catalogue lists them: what
+    /// a call by address (`tilo.vault/vault#add`) finds the row that answers it by.
+    fn published(&self) -> Vec<tilo_actions::ResourceSpec> {
+        match self.provider {
+            tilo_workspace_records::vault::PROVIDER => tilo_workspace_records::vault::resources(),
+            tilo_workspace_records::accounts::PROVIDER => {
+                tilo_workspace_records::accounts::resources()
+            }
+            model_providers::PROVIDER => tilo_workspace_records::models::resources(),
+            _ => Vec::new(),
+        }
+    }
+
     fn tree_rows<'a>(
         &'a self,
         call: WorkspaceCall<'a>,

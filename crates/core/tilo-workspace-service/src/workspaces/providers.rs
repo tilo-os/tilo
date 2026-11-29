@@ -232,6 +232,14 @@ pub trait WorkspaceAnswers: Send + Sync {
     fn package(&self) -> Option<tilo_actions::remote::ProvidedPackage> {
         None
     }
+
+    /// The resources the provider answers at fixed addresses, as this device's catalogue lists
+    /// them: what a call by address (`tilo.vault/vault#add`) finds the row and the provider that
+    /// answers it by. A host-kept provider names the resources its host keeps, so a call of one
+    /// reaches the host rather than nothing.
+    fn published(&self) -> Vec<tilo_actions::ResourceSpec> {
+        Vec::new()
+    }
 }
 
 /// How many invocations from other devices a registered provider took are remembered for routing
@@ -482,7 +490,9 @@ impl Providers {
             app: Arc::from(app),
             reach: Reach::ThisDevice,
             answers: Arc::new(ThroughPermissions(self.downgrade())),
-            published: Vec::new(),
+            // The resources the host keeps, so a call by address finds the row that answers it
+            // rather than nothing: what the provider publishes in a workspace.
+            published: answers.published(),
             placed_for: None,
             in_workspace: Some(answers),
             package: None,
@@ -701,9 +711,11 @@ impl Providers {
             .filter_map(|registered| registered.in_workspace.as_ref())
             .filter_map(|answers| answers.package())
         {
-            if !packages.iter().any(|held| held.app == package.app) {
-                packages.push(package);
-            }
+            // The package its declaration names, with its types and its reading, stands in
+            // place of the thin one its published resources make: an app compiles against the
+            // one and runs on the other, which are the same only if this is the one.
+            packages.retain(|held| held.app != package.app);
+            packages.push(package);
         }
         drop(registered);
         packages
@@ -1930,6 +1942,10 @@ mod tests {
         fn package(&self) -> Option<ProvidedPackage> {
             Some(tilo_workspace_records::vault::package())
         }
+
+        fn published(&self) -> Vec<tilo_actions::ResourceSpec> {
+            tilo_workspace_records::vault::resources()
+        }
     }
 
     /// What a workspace's host answers for a person is a package code compiles against, beside
@@ -1963,6 +1979,16 @@ mod tests {
                 .flat_map(|resource| resource.surface.verbs.iter())
                 .any(|verb| verb.id == "list"),
             "the package carries the vault's own verbs: {vault:?}"
+        );
+        // What a call by address looks up: the row the host's resources publish at the vault's
+        // own address, which a call of `tilo.vault/vault#add` finds and no other does.
+        let list = tilo_workspace_records::vault::target(tilo_workspace_records::vault::LIST);
+        let found = providers
+            .published(&list, Reach::ThisDevice)
+            .unwrap_or_else(|| panic!("a call by address finds the vault: {list:?}"));
+        assert_eq!(
+            found.provider.as_ref(),
+            tilo_workspace_records::vault::PROVIDER
         );
     }
 }

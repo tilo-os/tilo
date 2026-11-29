@@ -118,7 +118,7 @@ impl AppBrokerState {
                 None => None,
             };
             let Some(target) = target else {
-                completer.complete(Err(ActionCallError::UnknownAction));
+                completer.complete(Err(nothing_answers(&app, &resource, &verb)));
                 return;
             };
             if target.provider == PROVIDER {
@@ -196,6 +196,16 @@ fn target_of(
                 address: descriptor.address.clone(),
             })
     })
+}
+
+/// Why a call by address found nothing to answer it: the address it looked for, in words a
+/// person reads, rather than that no such action is offered anywhere. What the address names is
+/// the finding: a package an app does not reach, one this device's host does not keep, or a verb
+/// it does not have.
+fn nothing_answers(app: &str, resource: &str, verb: &str) -> ActionCallError {
+    ActionCallError::Refused {
+        reason: format!("{app} offers no {resource}#{verb} here"),
+    }
 }
 
 /// The receipt answering `invocation` with `value`.
@@ -364,6 +374,18 @@ fn catalogue_offers(page: CataloguePage, app: Option<&str>) -> Vec<serde_json::V
 mod tests {
     use super::*;
     use tilo_action_services::workspace_invocations::InvocationBy;
+
+    /// A call by address that nothing answers says so in words: the address it looked for, not
+    /// a general refusal that reads as though the registry were empty.
+    #[test]
+    fn a_call_nothing_answers_names_the_address_it_looked_for() {
+        let refusal = nothing_answers("tilo.vault", "vault", "add");
+        assert_eq!(
+            refusal.to_string(),
+            "tilo.vault offers no vault#add here",
+            "the address looked for is the finding"
+        );
+    }
 
     /// An address names the app, the resource and the verb, and nothing names no resource.
     #[test]

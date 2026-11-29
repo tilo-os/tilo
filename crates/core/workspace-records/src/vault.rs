@@ -554,6 +554,15 @@ pub fn effects(action: &str) -> Vec<tilo_actions::ActionEffect> {
 pub fn surface() -> tilo_actions::surface::Surface {
     tilo_resource::surface::reading_surface::<KeptItems, VaultAction>(RESOURCE, "Vault")
 }
+/// The resources the vault's actions are published at, as a device's catalogue lists them: the
+/// vault itself, with its actions. What a provider answering in a workspace publishes beside its
+/// rows, so a call by address (`tilo.vault/vault#add`) finds what answers it.
+#[must_use]
+pub fn resources() -> Vec<tilo_actions::ResourceSpec> {
+    let mut spec = tilo_actions::ResourceSpec::new(RESOURCE, VAULT_KIND, "Vault");
+    spec.app_id = Some(PROVIDER.to_owned());
+    vec![tilo_resource::effect::offer::<VaultAction>(spec)]
+}
 
 /// The vault's actions as the package `tilo.vault` offers them to code that holds no resource of
 /// its own (`use tilo.vault as vault`): every verb stands alone, and the reading a verb answers
