@@ -441,6 +441,46 @@ async fn a_call_made_while_the_directory_is_republished_is_answered_from_the_nex
         .await;
 }
 
+/// A press made right after an app publishes an action is accepted: the ask lands while the
+/// directory answers from before that action, and is asked again until the app's next one
+/// answers, rather than refused as an action nobody offers.
+#[tokio::test(flavor = "current_thread")]
+async fn a_press_right_after_the_app_publishes_an_action_is_answered_from_the_next_directory() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = local_directory_fixture();
+            let (_, actor) = fixture_caller(&fixture);
+            // The app published `open` while its directory still answered from before it.
+            fixture.directory_state.borrow_mut().resolve_misses = 3;
+            let resolved = tilo_test_env::within(
+                "the press made just after the app published its action",
+                fixture.state.resolve_action_directory_for_actor(
+                    &fixture.directories,
+                    &actor,
+                    &fixture.cluster_id,
+                    fixture.peer_id,
+                    ("", "workspace:atlas", "open"),
+                    false,
+                ),
+            )
+            .await
+            .expect("the press is answered from the app's next directory");
+            assert!(
+                matches!(
+                    resolved,
+                    runtime_collab::ActionDirectoryResolution::Found { .. }
+                ),
+                "{resolved:?}"
+            );
+            assert_eq!(
+                fixture.resolve_count(),
+                4,
+                "three answers from the directory from before, then the app's next one"
+            );
+        })
+        .await;
+}
+
 /// A provider that kept its action-directory queue from before a broker
 /// replacement asks the broker that replaced it, and is answered: the queue
 /// resolves the session's live broker when the ask is made.
