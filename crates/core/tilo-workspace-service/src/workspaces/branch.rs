@@ -432,6 +432,26 @@ pub(in crate::workspaces) mod copy {
             .map_err(files())
         }
 
+        /// Write the apps `source` runs as the apps `branch` runs, through the one write a
+        /// workspace's apps take, and root them there as a bring-over does.
+        async fn branch_apps(&self, source: &str, branch: &str) -> Result<(), String> {
+            let state = self
+                .workspace(source)
+                .await
+                .map_err(|error| error.to_string())?;
+            let running = state.lock().await.peer().governance().app_versions();
+            if running.is_empty() {
+                return Ok(());
+            }
+            let records = running
+                .into_iter()
+                .map(|installed| (installed.release.app.clone(), Some(installed)))
+                .collect();
+            self.write_app_records(branch, records).await?;
+            self.root_brought_over(branch).await;
+            Ok(())
+        }
+
         /// Found each of `forked` in `branch`, copy the content they name from
         /// `origin`, and make the branch `person`'s own.
         async fn fill(
@@ -451,6 +471,14 @@ pub(in crate::workspaces) mod copy {
                 self.reseal_branched_vault((source, branch), (app, record), document, vault)
                     .await
                     .map_err(NotMade::record(app, record))?;
+            }
+            // The branch runs the apps its source runs, before any record comes: a workspace
+            // declares an app's types only once it runs the app. They are rows of the source's
+            // store with no content document, so the records forked never carry them.
+            if let Origin::Workspace(source) = origin {
+                self.branch_apps(source, branch)
+                    .await
+                    .map_err(NotMade::of("the apps it runs"))?;
             }
             for ((app, record), document) in &forked {
                 let kind = kinds

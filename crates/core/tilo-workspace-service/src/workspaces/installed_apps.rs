@@ -431,7 +431,7 @@ impl Workspaces {
     /// keep `workspace` reads a read and makes nothing, and two devices making one root before
     /// they sync would add what the app's first setup adds twice. Each release of an app is
     /// confirmed once on this device, so a bring-over already made is not made again.
-    async fn root_brought_over(&self, workspace: &str) {
+    pub(super) async fn root_brought_over(&self, workspace: &str) {
         let Some(workspace_id) = WorkspaceId::parse(workspace) else {
             return;
         };
