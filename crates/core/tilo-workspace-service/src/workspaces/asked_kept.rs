@@ -622,13 +622,19 @@ impl Workspaces {
         let mut writes = self.document_writes();
         let mut within = std::pin::pin!(tokio::time::sleep(within));
         loop {
-            if self
-                .asked_record(workspace, invocation)
-                .await
-                .is_some_and(|kept| {
-                    kept.seen.is_some() || kept.taken.is_some() || kept.outcome.is_some()
-                })
-            {
+            let kept = self.asked_record(workspace, invocation).await;
+            tracing::debug!(
+                %workspace,
+                %invocation,
+                kept = kept.is_some(),
+                seen = ?kept.as_ref().and_then(|kept| kept.seen.as_ref()),
+                taken = ?kept.as_ref().and_then(|kept| kept.taken.as_ref()),
+                ended = kept.as_ref().is_some_and(|kept| kept.outcome.is_some()),
+                "a call kept for the root, as its record reads here"
+            );
+            if kept.is_some_and(|kept| {
+                kept.seen.is_some() || kept.taken.is_some() || kept.outcome.is_some()
+            }) {
                 return true;
             }
             tokio::select! {
@@ -657,14 +663,22 @@ impl Workspaces {
         workspace: &str,
         invocation: tilo_actions::InvocationId,
     ) -> Option<KeptAsk> {
-        let bytes = self
-            .resource_document(workspace, PROVIDER, RECORD)
-            .await
-            .ok()??;
-        read(&bytes)
-            .ok()?
-            .into_iter()
-            .find(|call| call.request.invocation == invocation)
+        let bytes = match self.resource_document(workspace, PROVIDER, RECORD).await {
+            Ok(bytes) => bytes?,
+            Err(error) => {
+                tracing::warn!(%workspace, %error, "the record of asked calls could not be opened");
+                return None;
+            }
+        };
+        match read(&bytes) {
+            Ok(calls) => calls
+                .into_iter()
+                .find(|call| call.request.invocation == invocation),
+            Err(error) => {
+                tracing::warn!(%workspace, %error, "the record of asked calls does not read");
+                None
+            }
+        }
     }
 
     /// The calls kept to be answered at a device that keeps the person's root, in the records
