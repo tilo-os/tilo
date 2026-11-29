@@ -630,8 +630,8 @@ impl Files {
                 &reading("folders"),
                 &format!(
                     r#"{{"folders": [{{"workspace": "w1", "name": "Studio", "server": "",
-                        "path": "{}", "state": "in-sync", "stuck": "", "refused": "",
-                        "files": 2}}]}}"#,
+                        "path": "{}", "waiting": false, "state": "in-sync", "stuck": "",
+                        "refused": "", "files": 2}}]}}"#,
                     folder.display()
                 ),
             )
@@ -1970,8 +1970,8 @@ fn a_cloud_folder_whose_sign_in_was_refused_says_so_in_the_sidebar() {
         .set_reading(
             &reading("folders"),
             r#"{"folders": [{"workspace": "drive-1", "name": "Drive", "server": "drive.example",
-                "path": "/var/workspace/drive", "state": "stalled", "stuck": "",
-                "refused": "the sign-in expired", "files": 3}]}"#,
+                "path": "/var/workspace/drive", "waiting": false, "state": "stalled",
+                "stuck": "", "refused": "the sign-in expired", "files": 3}]}"#,
         )
         .expect("the folders reading is set");
     app.call("arrive", vec![app.root_value()]);
