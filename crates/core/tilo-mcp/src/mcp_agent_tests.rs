@@ -75,6 +75,9 @@ pub(super) struct Notes {
     runs: Arc<Mutex<Vec<Invocation>>>,
     /// How many more notes, `Note 0` on, follow the named ones, each with its body.
     many: usize,
+    /// Whether this turn's rules keep the notes' read off its directory: the read is listed to
+    /// nobody here, and the workspace refuses it as not permitted.
+    read_kept_off: bool,
 }
 
 /// The asked record the test app says a call waits in, as a workspace's dispatch names it.
@@ -104,7 +107,14 @@ impl Notes {
             cancelled: Arc::default(),
             runs: Arc::default(),
             many: 0,
+            read_kept_off: false,
         }
+    }
+
+    /// The same Notes, as a turn whose rules keep the notes' read off its directory sees it.
+    fn keeping_the_read_off(mut self) -> Self {
+        self.read_kept_off = true;
+        self
     }
 
     /// The same Notes, keeping no search of its own.
@@ -527,6 +537,13 @@ impl Notes {
             return Pending::ready(Err(ActionCallError::UnknownAction));
         }
         let mut rows = self.rows(&provider);
+        if self.read_kept_off {
+            rows.retain(|row| {
+                row.action
+                    .as_ref()
+                    .is_none_or(|a| a.address.action != "read")
+            });
+        }
         for row in &mut rows {
             row.provider.clone_from(&provider);
             // The app words its verbs in the language its caller reads: a listing asked for in
@@ -625,6 +642,10 @@ impl ActionProvider for Notes {
             } else {
                 Pending::ready(Err(ActionCallError::UnknownAction))
             };
+        }
+        // A read this turn's rules keep off is the workspace's to refuse.
+        if self.read_kept_off && request.target.address.action == "read" {
+            return Pending::ready(Err(ActionCallError::NotPermitted));
         }
         // The invocations record takes back what one of them changed.
         if request.target.provider == tilo_action_services::workspace_invocations::PROVIDER {
@@ -2016,4 +2037,16 @@ fn a_server_holding_calls_answers_pending_past_its_own_wait() {
         held >= std::time::Duration::from_millis(110) && held < std::time::Duration::from_secs(1),
         "answered after {held:?}"
     );
+}
+
+/// A read a turn's rules keep off its directory is refused as not permitted, before anything
+/// else reads it: the record the host would read it as is never asked, so no reader beside the
+/// workspace's decision answers what the rules forbid.
+#[test]
+fn a_read_the_turns_rules_keep_off_is_refused_before_its_record_is_read() {
+    let notes = Notes::new(true).keeping_the_read_off();
+    run(async {
+        let (text, failed) = tool(&agent(&notes), "tilo_read", json!({"path": "notes/Todo"})).await;
+        assert!(failed && text.starts_with("not_permitted"), "{text}");
+    });
 }
