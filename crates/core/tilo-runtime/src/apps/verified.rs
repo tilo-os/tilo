@@ -79,8 +79,9 @@ pub(crate) fn verify_package(
     revoked: &tilo_app_package::RevocationList,
 ) -> Result<(), String> {
     use package_store::integrity;
-    let report =
-        integrity::verify(package, &package.payload_root).map_err(|error| error.to_string())?;
+    let records = runtime_bundle::record::directory();
+    let report = integrity::verify_recorded(package, &package.payload_root, records.as_deref())
+        .map_err(|error| error.to_string())?;
     if let Some(fault) = report.faults.first() {
         return Err(format!("its payload changed after install ({fault})"));
     }

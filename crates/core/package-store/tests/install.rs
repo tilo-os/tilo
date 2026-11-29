@@ -549,6 +549,65 @@ tilo_test_env::scenario! {
         assert!(store.stored_blobs().unwrap().is_empty());
     }
 
+    phase a_start_reads_no_byte_an_earlier_start_proved;
+    {
+        use package_store::integrity::{FileFault, verify, verify_recorded};
+        let identity = SigningIdentity::generate();
+        let (_pa, a) = package(&identity, "so.tilo.a", "1.0.0", &v1_files());
+        let root = scratch();
+        let records = scratch();
+        let store = PackageStore::at(root.path());
+        install(&store, &a);
+        let row = installed(&store, "so.tilo.a");
+        let start = || verify_recorded(&row, &row.payload_root, Some(records.path())).unwrap();
+
+        let first = start();
+        assert!(first.is_intact(), "{first:?}");
+        assert_eq!(first.files_read, 3, "the first start proves every file");
+        let again = start();
+        assert!(again.is_intact(), "{again:?}");
+        assert_eq!(again.files_read, 0, "a later start reads nothing it proved");
+
+        // A file changed after it was proven is read again and refused, and so is every start
+        // after it while it stays changed.
+        let strings = row.payload_root.join("share/strings.ftl");
+        make_writable(&strings);
+        std::fs::write(&strings, b"hello = Hacked, longer\n").unwrap();
+        for _ in 0..2 {
+            let tampered = start();
+            assert_eq!(
+                (tampered.faults.clone(), tampered.files_read),
+                (vec![FileFault::Modified("share/strings.ftl".into())], 1),
+                "{tampered:?}"
+            );
+        }
+        // Its own bytes written back are proven again, once.
+        std::fs::write(&strings, b"hello = Hello\n").unwrap();
+        let restored = start();
+        assert!(restored.is_intact(), "{restored:?}");
+        assert_eq!(restored.files_read, 1);
+        assert_eq!(start().files_read, 0);
+
+        // A verification that keeps no record reads every byte.
+        assert_eq!(verify(&row, &row.payload_root).unwrap().files_read, 3);
+    }
+
+    phase an_apps_first_start_reads_no_byte_its_install_proved;
+    {
+        use package_store::integrity::verify_recorded;
+        let identity = SigningIdentity::generate();
+        let (_pa, a) = package(&identity, "so.tilo.a", "1.0.0", &v1_files());
+        let root = scratch();
+        let store = PackageStore::at(root.path());
+        install(&store, &a);
+        let row = installed(&store, "so.tilo.a");
+        // Where a start looks for what was proven before it, as the launcher and the daemon read it.
+        let records = runtime_bundle::record::directory().unwrap();
+        let first = verify_recorded(&row, &row.payload_root, Some(&records)).unwrap();
+        assert!(first.is_intact(), "{first:?}");
+        assert_eq!(first.files_read, 0, "the install proved every file the start would read");
+    }
+
     phase gc_refuses_when_a_collection_is_unreadable;
     {
         let identity = SigningIdentity::generate();

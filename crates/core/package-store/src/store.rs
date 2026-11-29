@@ -414,6 +414,7 @@ impl PackageStore {
                 // the row becomes visible. Final close runs after GC and on every
                 // error; an error from work still takes precedence over close.
                 flush(content)?;
+                self.prove_payload(&meta)?;
                 let blobs = meta.payload_hashes().len();
                 let (package, replaced) = self.commit(&meta, admission)?;
                 self.collect_garbage_with_content(content)?;
@@ -795,6 +796,31 @@ impl PackageStore {
         .map_err(payload)?;
         spec.check(&meta.collection).map_err(payload)?;
         Ok(Some(spec))
+    }
+
+    /// Prove the payload just placed against its signed collection, before the registry selects
+    /// it, and leave the verification record a start reads (`integrity::verify_recorded`): the
+    /// app's first start then reads none of the bytes this proved, and a payload that does not
+    /// match is never selected. An image build's store is copied to other machines, where the
+    /// files are other files and this machine's record proves nothing, so it leaves none.
+    fn prove_payload(&self, meta: &PackageMeta) -> Result<(), StoreError> {
+        if std::env::var_os("TILO_IMAGE_BUILD").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            return Ok(());
+        }
+        let Some(records) = runtime_bundle::record::directory() else {
+            return Ok(());
+        };
+        let package = self.row_for(meta, Admission::default(), 0);
+        let report =
+            crate::integrity::verify_recorded(&package, &package.payload_root, Some(&records))
+                .map_err(|error| StoreError::Payload(error.to_string()))?;
+        if !report.is_intact() {
+            return Err(StoreError::Payload(format!(
+                "the payload placed for {} does not match what its publisher signed: {:?} {:?}",
+                package.id, report.faults, report.unexpected
+            )));
+        }
+        Ok(())
     }
 
     fn commit(

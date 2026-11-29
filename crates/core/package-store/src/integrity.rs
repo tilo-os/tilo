@@ -70,6 +70,9 @@ impl std::fmt::Display for FileFault {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     pub files_checked: usize,
+    /// How many of them were read and hashed: the rest an earlier verification proved, and
+    /// they have not changed on disk since ([`verify_recorded`]).
+    pub files_read: usize,
     pub faults: Vec<FileFault>,
     /// Files present in the payload directory that the collection does not
     /// name. Reported, not failed: the launcher only executes what the
@@ -228,6 +231,31 @@ fn check_signature(root: &SignedRoot) -> Result<(), IntegrityError> {
 /// cannot be enumerated. File-level damage is
 /// reported in the [`Report`], not as an error.
 pub fn verify(package: &InstalledPackage, payload_root: &Path) -> Result<Report, IntegrityError> {
+    verify_recorded(package, payload_root, None)
+}
+
+/// [`verify`] on a launch's path: reads no payload byte an earlier verification of the same
+/// package already proved.
+///
+/// The signed record, the installed manifest and the payload's listing are checked as
+/// [`verify`] checks them on every call. A payload file is accepted unread only when `records`
+/// holds a record of this package id (the hash of its signed root, so of every byte it ships)
+/// with the same device, inode, size, modification and change time the file has now
+/// ([`runtime_bundle::record`], which keeps the runtime bundles' records the same way):
+/// rewriting, replacing or back-dating a file moves one of those, and no unprivileged process
+/// can set a change time back. Every other file is hashed, and a verification that proved every
+/// file is recorded in `records`, a directory no sandboxed app can write. `None` neither trusts
+/// nor writes a record.
+///
+/// # Errors
+///
+/// Everything [`verify`] returns.
+pub fn verify_recorded(
+    package: &InstalledPackage,
+    payload_root: &Path,
+    records: Option<&Path>,
+) -> Result<Report, IntegrityError> {
+    use runtime_bundle::record::{FileIdentity, VerificationRecord};
     let record = read_record(&record_dir(package), &package.id, &package.package_id_hex)?;
     let installed_manifest =
         std::fs::read(&package.manifest_path).map_err(|source| IntegrityError::Read {
@@ -237,12 +265,30 @@ pub fn verify(package: &InstalledPackage, payload_root: &Path) -> Result<Report,
     if installed_manifest != record.manifest_bytes {
         return Err(IntegrityError::InstalledManifestMismatch);
     }
-
+    // Only a record proven for this payload root is evidence: a copy of the tree elsewhere has
+    // other inodes, and its record is its own.
+    let proven = records.and_then(|dir| VerificationRecord::read(dir, &package.package_id_hex));
+    let mut identities = Vec::new();
     let mut faults = Vec::new();
+    let mut files_read: usize = 0;
     for (rel, hash) in &record.collection.entries {
         let path = payload_root.join(rel);
+        // Taken before the bytes are read: a write during the read moves the change time past
+        // what is recorded, and the next launch reads the file again.
+        let now = FileIdentity::of_path(&path).ok().flatten();
+        if let (Some(proven), Some(now)) = (&proven, now)
+            && proven.holds(rel, now)
+        {
+            identities.push((rel.clone(), now));
+            continue;
+        }
+        files_read = files_read.saturating_add(1);
         match std::fs::File::open(&path).and_then(|mut file| BlobHash::of_reader(&mut file)) {
-            Ok((actual, _)) if actual == *hash => {}
+            Ok((actual, _)) if actual == *hash => {
+                if let Some(now) = now {
+                    identities.push((rel.clone(), now));
+                }
+            }
             Ok(_) => faults.push(FileFault::Modified(rel.clone())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 faults.push(FileFault::Missing(rel.clone()));
@@ -272,8 +318,21 @@ pub fn verify(package: &InstalledPackage, payload_root: &Path) -> Result<Report,
     collect_unexpected(payload_root, payload_root, &expected, &mut unexpected)?;
     unexpected.sort();
 
+    let files_checked = record.collection.entries.len();
+    if let Some(dir) = records
+        && faults.is_empty()
+        && identities.len() == files_checked
+    {
+        let fresh = VerificationRecord::new(&package.package_id_hex, identities);
+        // The package is verified either way; a record that cannot be written costs the next
+        // launch the reads this one made.
+        if proven.as_ref() != Some(&fresh) {
+            fresh.write(dir).ok();
+        }
+    }
     Ok(Report {
-        files_checked: record.collection.entries.len(),
+        files_checked,
+        files_read,
         faults,
         unexpected,
     })

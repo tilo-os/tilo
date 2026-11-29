@@ -2,7 +2,9 @@
 //! reading them.
 //!
 //! Verifying a bundle a person installed reads its whole payload, hundreds of megabytes on every
-//! launch. The record holds, per payload file, the identity it had when it was verified: device,
+//! launch, and an app's package is read whole on every start of it. A record answers for the
+//! one content hash it names: a bundle's root hash, or an installed package's id
+//! (`package_store::integrity::verify_recorded`). The record holds, per payload file, the identity it had when it was verified: device,
 //! inode, size, modification time and change time. Rewriting, replacing or back-dating a file moves
 //! one of those, and no unprivileged process can set a change time back.
 //!
@@ -13,6 +15,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tilo_files::native::checked::Identity;
+/// What a record keeps of each file: what a verifier compares with the file as it is now.
+pub use tilo_files::native::checked::Identity as FileIdentity;
 
 /// Directory under the user's data home that holds the records: beside the
 /// other per-user state the launcher keeps, and outside every directory a

@@ -49,11 +49,16 @@ pub(crate) fn verified_launch_publisher_against(
             path(&installed.payload_root)
         )));
     }
-    let report = package_store::integrity::verify(installed, payload_root).map_err(|error| {
-        LaunchError::InvalidServiceLaunch(format!(
-            "the payload cannot be read to verify it: {error}"
-        ))
-    })?;
+    // Every start proves the payload; the bytes an earlier start proved, unchanged on disk since,
+    // are not read again.
+    let records = runtime_bundle::record::directory();
+    let report =
+        package_store::integrity::verify_recorded(installed, payload_root, records.as_deref())
+            .map_err(|error| {
+                LaunchError::InvalidServiceLaunch(format!(
+                    "the payload cannot be read to verify it: {error}"
+                ))
+            })?;
     if !report.is_intact() {
         return Err(LaunchError::InvalidServiceLaunch(
             "the payload is not the one the package was signed with".into(),
