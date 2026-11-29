@@ -99,6 +99,11 @@ cleanup() {
     # why there, not in the session's own log.
     TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 200 -u tilo-runtime.service' \
       > "$out/runtime-service-journal.txt" 2>&1 || true
+    # A greeter that never accepts input is a person who cannot sign in: the
+    # devices the kiosk's seat could open, which input it recorded as having,
+    # and what the greeter itself said of its seats, are what says why.
+    TILO_SSH_BOUND=60 "$vm" ssh 'ls -l /dev/input/ 2>&1; printf "the greeter\x27s input record: "; cat /run/tilo-greeter/input 2>&1; journalctl -b -t tilo-greeter --no-pager -o short-monotonic -n 200' \
+      > "$out/greeter-input.txt" 2>&1 || true
     TILO_SSH_BOUND=60 "$vm" ssh 'loginctl list-sessions --no-legend; systemctl status "session-*.scope" --no-pager' \
       > "$out/session-scope.txt" 2>&1 || true
   fi
