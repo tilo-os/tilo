@@ -84,11 +84,6 @@ impl Ledger {
         kept.into_values().collect()
     }
 
-    /// Note that the host kept `entry` for `workspace`.
-    pub(super) fn note(&self, workspace: &str, entry: &Entry) {
-        self.note_all(workspace, std::slice::from_ref(entry));
-    }
-
     /// Note that the host kept each of `entries` for `workspace`, in one write.
     pub(super) fn note_all(&self, workspace: &str, entries: &[Entry]) {
         if entries.is_empty() {

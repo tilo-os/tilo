@@ -482,9 +482,11 @@ impl KeptContent {
             drop(state);
             changed
         };
+        let mut entries = Vec::new();
         for hash in changed {
-            self.held_changed(workspace, &hash);
+            self.held_changed(workspace, &hash, &mut entries);
         }
+        self.ledger.note_all(workspace, &entries);
     }
 
     /// The limits moved: a refusal a raised limit no longer stands by is
@@ -911,10 +913,12 @@ impl KeptContent {
             return;
         };
         let mut answered = Vec::with_capacity(held.len());
+        let mut entries = Vec::new();
         for (app, hash) in held {
-            self.hold(workspace, &hash, &app, from);
+            self.hold(workspace, &hash, &app, from, &mut entries);
             answered.push(neighbour_wire::content::Kept { app_id: app, hash });
         }
+        self.ledger.note_all(workspace, &entries);
         if !answered.is_empty() {
             self.answer(workspace, BTreeMap::from([(from, answered)]));
         }
@@ -1213,6 +1217,7 @@ impl KeptContent {
         };
         let mut withdrawn = Vec::new();
         let mut handed_on = Vec::new();
+        let mut entries = Vec::new();
         let mut answered: BTreeMap<[u8; 32], Vec<neighbour_wire::content::Kept>> = BTreeMap::new();
         for (blob, outcome) in arrived.into_iter().zip(outcomes) {
             let pushers = self
@@ -1237,9 +1242,9 @@ impl KeptContent {
                     withdrawn.push(refusal);
                 }
             }
-            self.hold(workspace, &blob.hash, &blob.app, blob.from);
+            self.hold(workspace, &blob.hash, &blob.app, blob.from, &mut entries);
             if let Some(chunks) = chunks_of(&blob.bytes) {
-                self.held_by_manifest(workspace, &blob.hash, &blob.app, chunks);
+                self.held_by_manifest(workspace, &blob.hash, &blob.app, chunks, &mut entries);
             }
             answered
                 .entry(blob.from)
@@ -1250,7 +1255,7 @@ impl KeptContent {
                 });
             let mut pushed_by = vec![blob.from];
             for (from, app) in pushers {
-                self.hold(workspace, &blob.hash, &app, from);
+                self.hold(workspace, &blob.hash, &app, from, &mut entries);
                 answered
                     .entry(from)
                     .or_default()
@@ -1268,7 +1273,9 @@ impl KeptContent {
                 pushed_by,
             });
         }
-        // Each member that pushed what this write kept is told once for all of it.
+        // Each member that pushed what this write kept is told once for all of it, and the
+        // ledger is noted once for all of it; the disk is no lock's to wait on.
+        self.ledger.note_all(workspace, &entries);
         self.answer(workspace, answered);
         if !withdrawn.is_empty() {
             self.withdraw_refusals(workspace, withdrawn);
@@ -1284,15 +1291,26 @@ impl KeptContent {
     }
 
     /// What of `arrived` came from a device that may write its record's app; the rest is
-    /// refused and no longer being stored.
+    /// refused and no longer being stored. A push names one device and one app, so the
+    /// workspace's policy is asked once for each, not once for every piece a batch kept.
     async fn allowed(&self, workspace: &str, arrived: Vec<Arrival>) -> Vec<Arrival> {
         let mut allowed = Vec::new();
+        let mut decided: Vec<([u8; 32], String, bool)> = Vec::new();
         for arrival in arrived {
-            if self
-                .workspaces
-                .may_push_content(workspace, arrival.from, &arrival.app)
-                .await
+            let may = if let Some((_, _, may)) = decided
+                .iter()
+                .find(|(from, app, _)| *from == arrival.from && *app == arrival.app)
             {
+                *may
+            } else {
+                let may = self
+                    .workspaces
+                    .may_push_content(workspace, arrival.from, &arrival.app)
+                    .await;
+                decided.push((arrival.from, arrival.app.clone(), may));
+                may
+            };
+            if may {
                 allowed.push(arrival);
             } else {
                 tracing::warn!(%workspace, app = %arrival.app, from = %hex::encode(arrival.from), "content pushed for an app its device may not write is refused");
@@ -1308,7 +1326,14 @@ impl KeptContent {
     /// Hold `hash` of `app` in `workspace` for the member of the device
     /// `from`: unless it is a chunk a kept file's manifest holds, which goes
     /// with that file.
-    fn hold(&self, workspace: &str, hash: &str, app: &str, from: [u8; 32]) {
+    fn hold(
+        &self,
+        workspace: &str,
+        hash: &str,
+        app: &str,
+        from: [u8; 32],
+        entries: &mut Vec<ledger::Entry>,
+    ) {
         let added = {
             let mut state = self.state.lock_recover();
             let member = hex::encode(Self::member_of(&state, workspace, &from));
@@ -1330,14 +1355,21 @@ impl KeptContent {
             added
         };
         if added {
-            self.held_changed(workspace, hash);
+            self.held_changed(workspace, hash, entries);
         }
     }
 
     /// `manifest`, a file of `app` kept in `workspace`, lists `chunks`: each
     /// is held by the file from now on, not by whoever pushed it, and goes
     /// when the file does.
-    fn held_by_manifest(&self, workspace: &str, manifest: &str, app: &str, chunks: Vec<String>) {
+    fn held_by_manifest(
+        &self,
+        workspace: &str,
+        manifest: &str,
+        app: &str,
+        chunks: Vec<String>,
+        entries: &mut Vec<ledger::Entry>,
+    ) {
         let holder = format!("{MANIFEST_HOLDER}{manifest}");
         {
             let mut state = self.state.lock_recover();
@@ -1355,7 +1387,7 @@ impl KeptContent {
             drop(state);
         }
         for chunk in chunks {
-            self.held_changed(workspace, &chunk);
+            self.held_changed(workspace, &chunk, entries);
         }
     }
 
@@ -1372,15 +1404,16 @@ impl KeptContent {
                 .and_then(|holds| holds.get_mut(&hash))
                 .is_some_and(|holding| holding.holders.remove(&member))
         };
+        let mut entries = Vec::new();
         if released {
-            self.held_changed(workspace, &hash);
+            self.held_changed(workspace, &hash, &mut entries);
         }
+        self.ledger.note_all(workspace, &entries);
     }
 
-    /// Who holds `hash` in `workspace` changed: noted in the ledger, and the
-    /// content let go when no one holds it, with the chunks only its file
-    /// held.
-    fn held_changed(&self, workspace: &str, hash: &str) {
+    /// Who holds `hash` in `workspace` changed: noted in `entries` for the batch's ledger write,
+    /// and the content let go when no one holds it, with the chunks only its file held.
+    fn held_changed(&self, workspace: &str, hash: &str, entries: &mut Vec<ledger::Entry>) {
         let holding = self
             .state
             .lock_recover()
@@ -1398,27 +1431,24 @@ impl KeptContent {
                 || (String::new(), 0, now_ms()),
                 |(member, bytes)| (hex::encode(member), *bytes, now_ms()),
             );
-        self.ledger.note(
-            workspace,
-            &ledger::Entry {
-                hash: hash.to_owned(),
-                member,
-                bytes,
-                at,
-                app: holding.app.clone(),
-                held: holding.holders.iter().cloned().collect(),
-            },
-        );
+        entries.push(ledger::Entry {
+            hash: hash.to_owned(),
+            member,
+            bytes,
+            at,
+            app: holding.app.clone(),
+            held: holding.holders.iter().cloned().collect(),
+        });
         if !holding.holders.is_empty() {
             return;
         }
-        self.collect(workspace, hash);
+        self.collect(workspace, hash, entries);
     }
 
     /// Let go of `hash` in `workspace`, which no one holds: from the store,
     /// from what the workspace's totals count, and, for a file's manifest,
     /// the hold it had on its chunks.
-    fn collect(&self, workspace: &str, hash: &str) {
+    fn collect(&self, workspace: &str, hash: &str, entries: &mut Vec<ledger::Entry>) {
         let Ok(store) = self.store.get(workspace) else {
             return;
         };
@@ -1462,7 +1492,7 @@ impl KeptContent {
                 .and_then(|holds| holds.get_mut(&chunk))
                 .is_some_and(|holding| holding.holders.remove(&holder));
             if released {
-                self.held_changed(workspace, &chunk);
+                self.held_changed(workspace, &chunk, entries);
             }
         }
     }
