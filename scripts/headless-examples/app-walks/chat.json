@@ -379,7 +379,9 @@
           {
             "must": [
               "No sub-agents",
-              "cannot read the main chat"
+              {
+                "prefix": "Each sub-agent has its conversation of its own"
+              }
             ]
           }
         ]
