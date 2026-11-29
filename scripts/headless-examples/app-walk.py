@@ -513,10 +513,14 @@ class MachineFiles:
     def _launch(self) -> None:
         logs = self.out / "logs"
         logs.mkdir(parents=True, exist_ok=True)
+        (self.state / "files/cache").mkdir(parents=True, exist_ok=True)
         argv = [
             str(BUILD / "bin/fs"), "serve",
             "--mount-point", str(self.WORKSPACE),
-            "--cache-dir", "/var/cache/quick-fs",
+            # This state's own cache: the image's /var/cache/quick-fs is the store a device's
+            # quick-fs service holds open, and a second daemon on it dies on its database's lock
+            # (a session started again beside the one before it, which is the walk's restart).
+            "--cache-dir", str(self.state / "files/cache"),
             "--storage-sock", "/run/tilo/fs-storage/storage.sock",
             "--blob-sock", str(self.BLOB_SOCKET),
             "--acl", str(machine_acl(self.state)),
