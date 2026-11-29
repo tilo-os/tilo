@@ -834,13 +834,13 @@ mod cases {
                 "exported_csv",
                 &[
                     ("d", c.root_arg()),
-                    ("saved", saved("query-results.csv", false, "")),
+                    ("outcome", saved("query-results.csv", false, "")),
                 ],
             );
             assert_eq!(c.status(), "Exported 1 row to query-results.csv");
             c.with(
                 "exported_csv",
-                &[("d", c.root_arg()), ("saved", saved("", true, ""))],
+                &[("d", c.root_arg()), ("outcome", saved("", true, ""))],
             );
             assert_eq!(
                 c.status(),
@@ -850,7 +850,7 @@ mod cases {
                 "exported_csv",
                 &[
                     ("d", c.root_arg()),
-                    ("saved", saved("", false, "the disk is full")),
+                    ("outcome", saved("", false, "the disk is full")),
                 ],
             );
             assert_eq!(

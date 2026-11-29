@@ -473,7 +473,10 @@ mod cases {
                 )
                 .unwrap_err()
                 .to_string();
-            assert!(refused.contains("path from / or ~"), "{refused}");
+            assert!(
+                refused.contains("named by its path from the root (~ or /)"),
+                "{refused}"
+            );
             assert_eq!(t.text("folder"), "", "nothing is measured");
             assert!(t.engine.asked.borrow().is_empty(), "the device is asked nothing");
         }

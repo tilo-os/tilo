@@ -370,10 +370,7 @@ mod cases {
             );
 
             // The sheet's fields are the values, typed into one at a time.
-            let sheet = snippets.window(
-                "fill_sheet",
-                vec![Value::resource(&snippets.lib), Value::resource(&fill)],
-            );
+            let sheet = snippets.window("fill_sheet", vec![Value::resource(&snippets.lib)]);
             let fields: Vec<String> = of_kind(sheet.tree(), "ui.TextInput")
                 .into_iter()
                 .map(|field| field.key.clone())

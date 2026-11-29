@@ -133,7 +133,7 @@ mod cases {
             assert_eq!(title(plain.tree()), "Today", "the declaration's default");
             assert_eq!(entry_placeholder(plain.tree()), "New task for today");
 
-            w.stage("chosen", "inbox");
+            w.stage("home.chosen", "inbox");
             let inbox = w.window("home", &root);
             assert_eq!(
                 title(inbox.tree()),
@@ -147,7 +147,7 @@ mod cases {
                 "what typing in the window does follows the place it stands on"
             );
 
-            w.stage("chosen", "done");
+            w.stage("home.chosen", "done");
             let done = w.window("home", &root);
             assert_eq!(
                 title(done.tree()),

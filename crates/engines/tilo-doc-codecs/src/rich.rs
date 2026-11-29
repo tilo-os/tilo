@@ -706,10 +706,17 @@ fn picture_block(block: &BlockView) -> Option<BlockView> {
 /// paragraph of its own, with what the file said of its size and placement kept beside the words.
 fn picture_paragraph(block: &BlockView) -> BlockView {
     let blob = block.str_attr("blob").unwrap_or_default();
+    // A picture the workspace keeps is named by its blob; one a file only named keeps the address
+    // it named, so reading the document never reaches outside and the address is not lost.
+    let address = if blob.is_empty() {
+        block.str_attr("src").unwrap_or_default()
+    } else {
+        format!("{BLOB_SCHEME}{blob}")
+    };
     let kept: BTreeMap<String, AttrVal> = block
         .attrs
         .iter()
-        .filter(|(key, _)| key.as_str() != "blob")
+        .filter(|(key, _)| key.as_str() != "blob" && key.as_str() != "src")
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     let mut attrs = BTreeMap::new();
@@ -721,7 +728,7 @@ fn picture_paragraph(block: &BlockView) -> BlockView {
     BlockView {
         id: block.id.clone(),
         kind: "paragraph".to_owned(),
-        text: format!("![]({BLOB_SCHEME}{blob})"),
+        text: format!("![]({address})"),
         marks: Vec::new(),
         attrs,
         children: Vec::new(),
