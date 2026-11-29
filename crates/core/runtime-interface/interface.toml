@@ -829,6 +829,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::proposal_note" = "i -> i"
 "IMPORTS::query" = "iiii -> i"
 "IMPORTS::queue_block" = "iii -> "
+"IMPORTS::quoted" = "i -> i"
 "IMPORTS::random_choice" = "i -> i"
 "IMPORTS::random_float" = " -> f"
 "IMPORTS::random_id" = " -> i"
