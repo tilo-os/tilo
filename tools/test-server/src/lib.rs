@@ -270,11 +270,32 @@ impl Loopback {
 }
 
 /// The relays this process's tests use: one packet relay on this machine's loopback, started the
-/// first time a test needs it.
+/// first time a test needs it. A process a test started to run its device in is handed that test's
+/// relay ([`loopback_relay`]) and relays through it: the test runs it for as long as it waits for
+/// the process, so a second one would only cost the process a host's start.
 #[must_use]
 pub fn loopback() -> EndpointRelays {
-    static LOOPBACK: OnceLock<Loopback> = OnceLock::new();
-    LOOPBACK.get_or_init(Loopback::start).relays()
+    static LOOPBACK: OnceLock<EndpointRelays> = OnceLock::new();
+    LOOPBACK
+        .get_or_init(|| {
+            handed_loopback().unwrap_or_else(|| {
+                // The host serves for as long as the process runs.
+                let host: &'static Loopback = Box::leak(Box::new(Loopback::start()));
+                host.relays()
+            })
+        })
+        .clone()
+}
+
+/// The loopback relay the test that started this process handed it, if it did.
+fn handed_loopback() -> Option<EndpointRelays> {
+    let url = std::env::var(settings_store::relay::ENV).ok()?;
+    let parsed = url.parse::<iroh::RelayUrl>().ok()?;
+    let on_loopback = parsed
+        .host_str()
+        .and_then(|host| host.parse::<std::net::IpAddr>().ok())
+        .is_some_and(|ip| ip.is_loopback());
+    on_loopback.then(|| EndpointRelays::for_choice(&settings_store::relay::Relays::Own(url)))
 }
 
 /// [`loopback`] as the mode a host binds its endpoint with: a relay under test relays through the
