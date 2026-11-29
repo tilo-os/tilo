@@ -585,6 +585,7 @@ fn invoked(workspace: &str, id: &str, item: &Invocation) -> Invoked {
         provider: String::new(),
         model: String::new(),
         cost: 0.0,
+        made: item.made.clone(),
     }
 }
 

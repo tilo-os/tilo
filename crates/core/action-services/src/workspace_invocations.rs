@@ -378,6 +378,10 @@ pub struct Invocation {
     /// [`Self::failure`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<serde_json::Value>,
+    /// What it made or revealed, by each resource's address (`tl:<app>:<id>`), as its answer
+    /// named them when it ended well: what a step that made a task opens.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub made: Vec<String>,
     /// How many changes it made to the workspace's records: its edits, and
     /// what it brought in from outside (what a command printed).
     pub changes: usize,

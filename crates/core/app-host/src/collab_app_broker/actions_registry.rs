@@ -241,11 +241,11 @@ fn answered(
     };
     match result {
         Ok(receipt) => match receipt.status {
-            ReceiptStatus::Completed { output } => completed(
-                invocation,
-                serde_json::to_value(record(InvocationStatus::Ended, output.value))
-                    .unwrap_or_default(),
-            ),
+            ReceiptStatus::Completed { output } => {
+                let mut ended = record(InvocationStatus::Ended, output.value);
+                ended.made = output.resources;
+                completed(invocation, serde_json::to_value(ended).unwrap_or_default())
+            }
             ReceiptStatus::Accepted => completed(
                 invocation,
                 serde_json::to_value(record(InvocationStatus::Running, None)).unwrap_or_default(),
@@ -486,5 +486,36 @@ mod tests {
             }),
         );
         assert!(matches!(denied.status, ReceiptStatus::Rejected { .. }));
+    }
+
+    /// A call that made something names it in the record its caller reads, by the address its
+    /// answer gave: what a step that made a task opens.
+    #[test]
+    fn an_ended_call_names_what_it_made() {
+        let made = answered(
+            InvocationId::new(),
+            1,
+            "so.tilo.tasks#new_task",
+            &InvocationBy::default(),
+            Ok(InvocationReceipt {
+                invocation: InvocationId::new(),
+                status: ReceiptStatus::Completed {
+                    output: ActionOutput {
+                        value: None,
+                        resources: vec!["tl:so.tilo.tasks:root-t/milk".to_owned()],
+                    },
+                },
+            }),
+        );
+        let ReceiptStatus::Completed { output } = made.status else {
+            panic!("an ended call answers its invocation: {made:?}");
+        };
+        let record = output.value.expect("the invocation's record");
+        assert_eq!(record["status"], "ended");
+        assert_eq!(
+            record["made"],
+            serde_json::json!(["tl:so.tilo.tasks:root-t/milk"]),
+            "{record}"
+        );
     }
 }

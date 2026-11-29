@@ -952,6 +952,11 @@ pub const VALUE_TYPES: &[ValueType] = &[
                 "Float",
                 "What its model call cost, in US dollars; 0 when it called none.",
             ),
+            (
+                "made",
+                "List<Resource>",
+                "What it made or revealed, as its answer named it when it ended well: the task a step added, which `session.open` opens in its app.",
+            ),
         ],
     },
     ValueType {
@@ -1004,6 +1009,9 @@ pub const PRESS_TYPE: &str = "Press";
 /// The type that stands for any resource, of whatever app: what `find` and `grep` answer when they read
 /// across apps. `.of(T)` keeps those of one type.
 pub const RESOURCE_TYPE_NAME: &str = "Resource";
+
+/// The declared id of the host's `Resource` ([`RESOURCE_TYPE_NAME`]).
+pub const RESOURCE_TYPE_ID: &str = "host-resource";
 
 #[must_use]
 pub fn value_type(name: &str) -> Option<&'static ValueType> {
@@ -1206,7 +1214,7 @@ pub fn host_meta() -> PackageMeta {
             ..TypeMeta::default()
         })
         .chain(std::iter::once(TypeMeta {
-            id: format!("host-{}", RESOURCE_TYPE_NAME.to_lowercase()),
+            id: RESOURCE_TYPE_ID.to_owned(),
             name: RESOURCE_TYPE_NAME.to_owned(),
             doc: "Any resource of the workspace, of whichever app: what `find` and `grep` answer across apps. `.of(T)` keeps those of one type.".to_owned(),
             fields: Vec::new(),

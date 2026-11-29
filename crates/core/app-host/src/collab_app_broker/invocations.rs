@@ -287,6 +287,14 @@ fn described_action(
 /// One recorded invocation as the listing states it.
 fn described(recorded: &Recorded, action: String) -> Invocation {
     let request = &recorded.request;
+    // What it answered when it ended well: its value, and what it made or revealed.
+    let succeeded = recorded
+        .state
+        .as_ref()
+        .and_then(|state| match &state.update {
+            InvocationUpdate::Succeeded { output, .. } => Some(output),
+            _ => None,
+        });
     Invocation {
         id: Some(recorded.request.invocation.0.to_string()),
         calls: vec![recorded.request.invocation.0.to_string()],
@@ -322,13 +330,10 @@ fn described(recorded: &Recorded, action: String) -> Invocation {
             .map(|ended| i64::try_from(ended).unwrap_or(i64::MAX)),
         action: Some(action),
         summary: None,
-        output: recorded
-            .state
-            .as_ref()
-            .and_then(|state| match &state.update {
-                InvocationUpdate::Succeeded { output, .. } => output.value.clone(),
-                _ => None,
-            }),
+        output: succeeded.and_then(|output| output.value.clone()),
+        made: succeeded
+            .map(|output| output.resources.clone())
+            .unwrap_or_default(),
         changes: usize::try_from(recorded.changes).unwrap_or(usize::MAX),
         undone: usize::from(recorded.undone),
         records: Vec::new(),

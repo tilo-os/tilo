@@ -3307,9 +3307,9 @@ fn turn_said(t: host.Invoked) -> Text {
     "{state}{model}{cost}"
 }
 
-/// One step of an agent's turn: what it did, with the app it acted in as a chip that opens that
-/// app, and, for one that asks the person, Allow, Always and Deny, answered through the system's
-/// ask-answer action on its record.
+/// One step of an agent's turn: what it did, with the app it acted in as a chip that opens what
+/// the step made there, or the app where it made nothing, and, for one that asks the person,
+/// Allow, Always and Deny, answered through the system's ask-answer action on its record.
 view turn_step(s: host.Invoked) {
     let place = acted_in(s)
     stack(gap: .tight) {
@@ -3338,8 +3338,15 @@ view turn_step(s: host.Invoked) {
                 )
             }
             if let a = place {
-                ui.Chip(a.name, icon: a.icon) {
-                    on press: session.open_app(app: a.key)
+                // What the step made opens in its app; a step that made nothing opens the app.
+                if let made = s.made.first() {
+                    ui.Chip(a.name, icon: a.icon) {
+                        on press: session.open(made)
+                    }
+                } else {
+                    ui.Chip(a.name, icon: a.icon) {
+                        on press: session.open_app(app: a.key)
+                    }
                 }
             }
             if s.state == "failed" {

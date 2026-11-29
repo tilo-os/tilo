@@ -201,6 +201,9 @@ fn conversation(ada: &Replica) -> ResourceRef {
     }
 }
 
+/// The task the assistant's step made, by the address the step's answer named it by.
+const MILK: &str = "tl:so.tilo.tasks:root-tasks/milk";
+
 /// An invocation on the dispatch, as the window reads it.
 fn invoked(id: &str, state: &str, action: &str, title: &str, calls: &[&str]) -> Invoked {
     Invoked {
@@ -215,6 +218,7 @@ fn invoked(id: &str, state: &str, action: &str, title: &str, calls: &[&str]) -> 
         provider: String::new(),
         model: String::new(),
         cost: 0.0,
+        made: Vec::new(),
     }
 }
 
@@ -353,26 +357,43 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     open.poll_patches().expect("the turn reaches the window");
     runtime.set_invoked(
         "step-1",
-        Some(&invoked(
-            "step-1",
-            "ended",
-            "so.tilo.tasks#new_task",
-            "Added Buy milk",
-            &[],
-        )),
+        Some(&Invoked {
+            made: vec![MILK.to_owned()],
+            ..invoked(
+                "step-1",
+                "ended",
+                "so.tilo.tasks#new_task",
+                "Added Buy milk",
+                &[],
+            )
+        }),
     );
     open.poll_patches().expect("the step reaches the window");
     assert_shows(&mut open, "I added the task.");
     assert_shows(&mut open, "Added Buy milk");
-    // The step names the app it acted in, as a chip that opens it.
+    // The step names the app it acted in, as a chip that opens the task it made there.
     let chip = chip_of(&mut open, "Tasks");
     open.fire(&chip, "press").expect("the chip is pressed");
     open.poll_patches().expect("the press runs");
+    let opened = sent.last_args("open");
     assert!(
-        sent.last_args("open-app")
-            .iter()
-            .any(|(_, value)| *value == Value::text("so.tilo.tasks")),
-        "the chip opens the app: {:?}",
+        opened.iter().any(|(key, value)| key == "resource"
+            && matches!(value, Value::Ref(r) if r.target.id_string() == MILK)),
+        "the chip opens the task the step made: {opened:?} of {:?}",
         sent.names()
+    );
+    // The session is handed the task's address whole, its app with it.
+    let handed = sent
+        .0
+        .borrow()
+        .iter()
+        .rev()
+        .find(|asked| {
+            matches!(asked, tilolang_runtime::delegate::Invocation::Action { name, .. } if name == "open")
+        })
+        .map(tilolang_runtime::delegate::Invocation::api_arguments);
+    assert_eq!(
+        handed.and_then(|arguments| arguments.get("resource").cloned()),
+        Some(json!(MILK)),
     );
 }

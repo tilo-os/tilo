@@ -59,6 +59,18 @@ impl ResourceRef {
         }
     }
 
+    /// Another app's resource of any type (the host's `Resource`), named by its published
+    /// address (`tl:<app>:<id>`), kept whole: what a call that takes a resource of any app (the
+    /// session's `open`) is handed, the app with it.
+    #[must_use]
+    pub fn published(address: &str) -> Self {
+        Self {
+            doc: address.to_owned(),
+            item: None,
+            ty: tilolang::host::RESOURCE_TYPE_ID.to_owned(),
+        }
+    }
+
     /// Parse the text produced by [`ResourceRef::id_string`], or the published address an action's
     /// answer names it by (`tl:<app>:<id>`). The caller supplies the type and is responsible for
     /// checking it against the stored one.

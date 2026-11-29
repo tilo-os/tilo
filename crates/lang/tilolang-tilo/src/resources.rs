@@ -802,8 +802,7 @@ impl ResourceStore {
             map.insert("some".to_owned(), inner);
             return Scalar::Json(Json::Object(map));
         }
-        let generic = format!("host-{}", tilolang::host::RESOURCE_TYPE_NAME.to_lowercase());
-        if map.get("ty").and_then(Json::as_str) != Some(generic.as_str()) {
+        if map.get("ty").and_then(Json::as_str) != Some(tilolang::host::RESOURCE_TYPE_ID) {
             return Scalar::Json(Json::Object(map));
         }
         let Some(id) = map.get("ref").and_then(Json::as_str) else {

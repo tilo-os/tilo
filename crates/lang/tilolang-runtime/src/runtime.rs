@@ -90,6 +90,8 @@ pub struct Invoked {
     pub provider: String,
     pub model: String,
     pub cost: f64,
+    /// What it made or revealed, by each resource's published address (`tl:<app>:<id>`).
+    pub made: Vec<String>,
 }
 
 /// A tilolang line the person ran from a window, as `lines_run(r)` reads it (`host.LineRun`).
@@ -1968,6 +1970,12 @@ impl Runtime {
                     Value::Text(i.provider.clone()),
                     Value::Text(i.model.clone()),
                     Value::Float(i.cost),
+                    Value::List(
+                        i.made
+                            .iter()
+                            .map(|address| Value::resource(&ResourceRef::published(address)))
+                            .collect(),
+                    ),
                 ]))
             })
             .map_or_else(Value::none, Value::some);
