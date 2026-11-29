@@ -132,6 +132,57 @@ impl Drop for BackgroundGuard {
     }
 }
 
+impl Background {
+    /// The executor for jobs that may wait on an answer from elsewhere (another process, a
+    /// server, a disk index), any of which may never come: the one entered on this thread, else
+    /// natively a thread of each job's own, so a job that never returns holds no thread another
+    /// job is queued for; in a browser, the page's own.
+    ///
+    /// The shared pool ([`Self::current`]) has a few threads for the whole process: a handful of
+    /// such jobs stuck at once would leave every job after them, however quick, queued behind.
+    #[must_use]
+    pub fn for_waiting() -> Self {
+        CURRENT
+            .with(|current| current.borrow().clone())
+            .unwrap_or_else(own_threads)
+    }
+}
+
+/// [`Background::for_waiting`]'s executor where none is entered.
+fn own_threads() -> Background {
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    {
+        static OWN: OnceLock<Background> = OnceLock::new();
+        OWN.get_or_init(|| Background::new(OwnThreads)).clone()
+    }
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    native_default()
+}
+
+/// Runs each job on a thread of its own; its timers and parking are the shared pool's.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+struct OwnThreads;
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+impl Executor for OwnThreads {
+    fn spawn(&self, name: &'static str, job: Job) -> Result<(), Unsupported> {
+        crate::panic_boundary::abort_outside_boundaries_in_release();
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || run_job(name, job))
+            .map(drop)
+            .map_err(|_| Unsupported)
+    }
+
+    fn wake_at(&self, deadline: Instant, wake: WakeHandle) {
+        native_default().wake_at(deadline, wake);
+    }
+
+    fn park(&self, deadline: Instant) {
+        native_default().park(deadline);
+    }
+}
+
 fn native_default() -> Background {
     static DEFAULT: OnceLock<Background> = OnceLock::new();
     #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

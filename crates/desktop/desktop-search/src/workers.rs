@@ -15,6 +15,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::model::Hit;
 
+/// How long a source may take, from being asked to answering, before it is named in the log.
+const SLOW_SOURCE: ui::time::Duration = ui::time::Duration::from_millis(500);
+
 /// What a worker sends back: one source's answer to one search.
 #[derive(Debug)]
 pub(crate) struct Answer {
@@ -67,8 +70,8 @@ struct State {
 #[derive(Clone)]
 pub struct SearchWorkers {
     state: Arc<Mutex<State>>,
-    /// How the host runs work: a thread pool natively, the page's own queue
-    /// in a browser.
+    /// How the host runs work: a thread of its own for each query natively, the
+    /// page's own queue in a browser.
     background: ui::background::Background,
     /// What asks the host's own loop for its next pass as a search off the frames
     /// answers, where the frames' wake reaches nothing.
@@ -92,13 +95,14 @@ impl std::fmt::Debug for SearchWorkers {
 }
 
 impl SearchWorkers {
-    /// A palette's work, on the host's own background threads, its answers waking
-    /// the shell's own frames.
+    /// A palette's work, each source's query on a thread of its own (a source may wait on an
+    /// app, a server or an index that never answers, and must hold no thread a quicker source
+    /// waits for), its answers waking the shell's own frames.
     #[must_use]
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(State::default())),
-            background: ui::background::Background::current(),
+            background: ui::background::Background::for_waiting(),
             loop_wake: None,
         }
     }
@@ -110,7 +114,7 @@ impl SearchWorkers {
     pub fn waking(wake: LoopWake) -> Self {
         Self {
             state: Arc::new(Mutex::new(State::default())),
-            background: ui::background::Background::current(),
+            background: ui::background::Background::for_waiting(),
             loop_wake: Some(wake),
         }
     }
@@ -204,14 +208,31 @@ impl SearchWorkers {
             wake,
             ..
         } = job;
+        let asked_at = ui::time::now();
+        let named = key.clone();
         let unanswered = answer.clone();
         let asker = wake.clone();
         let asked_loop = loop_wake.cloned();
         let spawned = self.background.spawn("tilo-search", move || {
+            let began = ui::time::now();
             // A source that panics answers nothing rather than taking the
             // worker down with it.
             let hits =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(query)).unwrap_or_default();
+            let ended = ui::time::now();
+            let waited = began.saturating_duration_since(asked_at);
+            let took = ended.saturating_duration_since(began);
+            // A source slow to start or to answer is what keeps a search saying it is
+            // searching: named, so the one that held it is known.
+            if waited.saturating_add(took) >= SLOW_SOURCE {
+                tracing::warn!(
+                    source = %named,
+                    waited_ms = waited.as_millis(),
+                    took_ms = took.as_millis(),
+                    rows = hits.len(),
+                    "a search source was slow to answer"
+                );
+            }
             // The search that asked may be gone: nobody reads its channel,
             // and the wake finds no search waiting.
             let _ = answer.send(Answer { source, hits });
