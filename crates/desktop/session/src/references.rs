@@ -298,7 +298,7 @@ pub(crate) mod testing {
     pub(crate) const NOTES: &str = "so.tilo.notes";
 
     /// What Notes' package declares: one kind of record, a note with a title.
-    const NOTES_TYPES: &[u8] = b"{\"format\":2,\"resources\":[{\"fields\":[{\"path\":\"title\",\"type\":\"text\"}],\"kind\":\"notes.note\",\"label\":\"Note\",\"verbs\":[{\"id\":\"add\",\"kind\":\"undoable\"}],\"version\":1}]}";
+    const NOTES_TYPES: &str = r#"{"format":2,"resources":[{"fields":[{"path":"title","type":"text"}],"kind":"notes.note","label":"Note","verbs":[{"id":"add","kind":"undoable"}],"version":1}]}"#;
 
     /// Run `command` on `app`'s records of `workspace` as the device's person, as a window of the
     /// app does.
@@ -319,14 +319,27 @@ pub(crate) mod testing {
             .expect("the runtime runs")
     }
 
-    /// A note of `workspace` called "Groceries", which Notes, installed on the device, keeps in
-    /// the workspace's store: the device's daemon and the session both know the types it
-    /// declares, as installing it names them to each.
+    /// A note of `workspace` called "Groceries", which Notes, installed on the device and run by
+    /// the workspace, keeps in the workspace's store: the device's daemon and the session both
+    /// know the types it declares, as installing it names them to each and the version the
+    /// workspace runs is the one whose types its store declares.
     pub(crate) fn groceries(daemon: &TestDaemon, workspace: &str) -> Named {
+        // What the store and the app host read is the compiled form's canonical bytes, so the
+        // fixture is canonicalized rather than kept as one written spelling of it.
+        let types =
+            collab_types::surface::canonical_json(NOTES_TYPES).expect("the fixture is JSON");
         daemon
             .workspaces()
-            .declare_package_surface(NOTES, NOTES_TYPES);
-        tilo_app_host::register_package_surface(NOTES, NOTES_TYPES);
+            .declare_package_surface(NOTES, types.as_bytes());
+        tilo_app_host::register_package_surface(NOTES, types.as_bytes());
+        tilo_rt::app()
+            .block_on(tilo_workspace_service::workspaces::fixtures::runs_app(
+                daemon.workspaces(),
+                workspace,
+                NOTES,
+            ))
+            .expect("the runtime runs")
+            .expect("the workspace runs Notes");
         command(
             daemon,
             workspace,
