@@ -260,6 +260,12 @@ impl Platform {
     /// The workspace's accounts as one reading (`accounts.accounts`), every device's row of each.
     fn accounts_reading(&self) -> String {
         let state = self.state();
+        let here: Vec<&str> = state
+            .devices
+            .iter()
+            .filter(|device| device.online)
+            .map(|device| device.id.as_str())
+            .collect();
         let accounts: Vec<serde_json::Value> = state
             .accounts
             .iter()
@@ -271,6 +277,7 @@ impl Platform {
                         serde_json::json!({
                             "device": device,
                             "attached": row.attached,
+                            "online": here.contains(&device.as_str()),
                             "checking": row.checking,
                             "health": row.health,
                             "attemptedMs": row.attempted_ms,
