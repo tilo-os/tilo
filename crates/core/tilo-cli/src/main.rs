@@ -243,9 +243,8 @@ enum Cmd {
                       that follows one still running (tilo invocations <invocation> --wait).\n\n\
                       --in-person says it is the person's own act, and is refused unless this\n\
                       computer holds their identity and no key is named: this computer's daemon\n\
-                      takes it as theirs, so it answers what only they answer, such as a call of\n\
-                      their agent's that waits for their yes in its asked record\n\
-                      (invocations/workspace/<invocation>#resolve resolution=approve)."
+                      takes it as theirs. A question that waits for their yes is answered on\n\
+                      their screen, where Tilo asks them, never with a command."
     )]
     Do {
         /// Do it as the person themselves, through this computer's daemon: refused unless

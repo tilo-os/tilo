@@ -8,6 +8,8 @@
 #   server-plan-owner.sh ROOT wait          wait until the session answers
 #   server-plan-owner.sh ROOT stop          stop the session and its bus
 #   server-plan-owner.sh ROOT cmd CMD...    start a command in the profile
+#   server-plan-owner.sh ROOT control ARGS  tilo-control on the session's screen, as the
+#                                           person at it (`control click Allow`)
 #   server-plan-owner.sh ROOT diagnose      every thread's stack of the daemon and
 #                                           the session, into the profile's logs
 #
@@ -192,6 +194,10 @@ case "$mode" in
   cmd)
     profile_env
     exec "$@"
+    ;;
+  control)
+    profile_env
+    exec "$control_bin" "$@"
     ;;
   diagnose)
     # What the daemon and the session were doing once the session's first

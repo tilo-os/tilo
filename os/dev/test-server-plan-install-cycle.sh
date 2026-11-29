@@ -148,6 +148,10 @@ owner_profile() {
 owner_cmd() {
   TILO_SSH_BOUND="${TILO_SSH_BOUND:-600}" owner ssh "bash $owner_driver $owner_root cmd $(printf '%q ' "$@")"
 }
+# The owner's screen, pressed as the person at it.
+owner_control() {
+  TILO_SSH_BOUND="${TILO_SSH_BOUND:-120}" owner ssh "bash $owner_driver $owner_root control $(printf '%q ' "$@")"
+}
 
 wait_server_ssh() {
   local attempts="${1:-180}" i
@@ -659,14 +663,37 @@ await_owner_certify_ask() {
   installer_diagnosis "$label"
   die "the owner was never asked to certify the machine's boot key ($label)"
 }
-# The person answers the asked record `invocation` in `workspace`: their yes approves the call
-# it waits on, anything else declines it, as the device that holds their root does.
+# The person answers the asked record `invocation` in `workspace` where Tilo asks them: on their
+# shell's screen, whose question card offers "Don't allow" and a yes named for what it asks
+# ("Certify a key"). Only the shell's own press is the person's answer; a program of theirs,
+# `tilo do` among them, is refused one. The card's two answers are the screen's targets whose
+# identity is the invocation's resolve; what the screen showed is kept as evidence, and the answer
+# is done once the record stops waiting.
 answer_owner() {
-  local verdict=$1 invocation=$2 workspace=$3 resolution=approve
-  [ "$verdict" = allow ] || resolution=decline
-  owner_cmd tilo do --in-person "invocations/workspace/$invocation#resolve" \
-      "resolution=$resolution" -w "$workspace" > "$out/owner-answer-$verdict.txt" 2>&1 \
-    || { cat "$out/owner-answer-$verdict.txt" >&2; die "the owner's sheet could not be answered ($verdict)"; }
+  local verdict=$1 invocation=$2 workspace=$3 i press="" status=""
+  for i in $(seq 1 60); do
+    owner_control raw '{"op":"list_targets","doing":"resolve"}' \
+      > "$out/owner-ask-$invocation.json" 2>&1 || true
+    press="$(jq -r --arg id "$invocation" --arg verdict "$verdict" '[.targets // [] | .[]
+        | select(.identity | startswith($id))
+        | select((.name == "Don'"'"'t allow") == ($verdict != "allow"))][0].name // empty' \
+      "$out/owner-ask-$invocation.json" 2>/dev/null || true)"
+    [ -z "$press" ] || break
+    sleep 1
+  done
+  [ -n "$press" ] || { cat "$out/owner-ask-$invocation.json" >&2
+    die "the owner's screen never showed the question $invocation to answer ($verdict)"; }
+  owner_control click "$press" > "$out/owner-answer-$invocation.txt" 2>&1 \
+    || { cat "$out/owner-answer-$invocation.txt" >&2
+         die "the owner's screen did not take \"$press\" for $invocation"; }
+  for i in $(seq 1 60); do
+    status="$(owner_cmd tilo invocations -w "$workspace" --limit 200 --json 2>/dev/null \
+      | jq -r --arg id "$invocation" '.items // [] | .[] | select(.id == $id) | .status' \
+        2>/dev/null || true)"
+    [ -n "$status" ] && [ "$status" != waiting ] && return 0
+    sleep 1
+  done
+  die "the owner pressed \"$press\" for $invocation, and it is ${status:-not listed}"
 }
 # The machine joins the owner's devices with the ticket the plan staged, which
 # the owner's daemon serves: the person approved it when they planned the
@@ -677,9 +704,7 @@ certify_ask="$(await_owner_certify_ask sibling)"
 read -r certify_invocation certify_workspace <<<"$certify_ask"
 mark_step 07-joined ok
 note "the owner approves the machine's unlock keyslot: $certify_invocation"
-owner_cmd tilo do --in-person "invocations/workspace/$certify_invocation#resolve" \
-    resolution=approve -w "$certify_workspace" > "$out/owner-certify-answer.txt" 2>&1 \
-  || { cat "$out/owner-certify-answer.txt" >&2; die "the owner's ask to certify the boot key could not be answered"; }
+answer_owner allow "$certify_invocation" "$certify_workspace"
 mark_step 08-sibling ok
 
 phase=first-boot
