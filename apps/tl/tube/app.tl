@@ -1771,18 +1771,22 @@ view feed(yt: YouTube) {
                         }
                     }
                     if not yt.online or yt.trouble != "" {
-                        std.service_banner(
-                            "YouTube",
-                            yt.online,
-                            yt.trouble,
-                            retry: refresh_feed(yt),
-                        )
-                        if not yt.online {
-                            text(
-                                "Your queue and history are still here.",
-                                role: .caption,
-                                secondary: true,
+                        // The notice keeps the page's gutter under it: the line that says what is
+                        // still here belongs to the feed, and stands a gutter off the notice.
+                        stack(gap: .group) {
+                            std.service_banner(
+                                "YouTube",
+                                yt.online,
+                                yt.trouble,
+                                retry: refresh_feed(yt),
                             )
+                            if not yt.online {
+                                text(
+                                    "Your queue and history are still here.",
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                            }
                         }
                     }
                     if here == "search" {
