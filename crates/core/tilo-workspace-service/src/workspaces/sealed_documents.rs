@@ -578,9 +578,9 @@ impl Workspaces {
 /// How long the service waits for the device's key service to open a group: far more than the
 /// wait before the device founds the group itself (`tilo_workspace_keys::founding_wait`) and the work a first write does beside it, so a
 /// fresh workspace's first write is not refused for keys that are about to arrive.
-#[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "device-keys", not(target_arch = "wasm32")))]
 pub const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-#[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "device-keys", not(target_arch = "wasm32")))]
 const _: () = assert!(OPEN_WAIT.as_secs() > tilo_workspace_keys::founding_wait().as_secs());
 
 /// Ask the key holders of `workspace`'s own group to admit this host's device, and wait until it
