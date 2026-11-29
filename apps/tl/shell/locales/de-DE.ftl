@@ -2094,6 +2094,8 @@ d-mnufvdts = Energie-Blatt
     .w-restart = Neu starten
     .w-shut-down = Herunterfahren
 
+d-v6zektaz = Energieabfrage
+
 d-kvfaa7ju = Erlaubnishinweis
     .w-dismiss = Verwerfen
 
@@ -2761,6 +2763,8 @@ d-ve4masl4 = Tasten eines Kürzels
 d-rqxofcxt = Taste
 
 d-xogjaakx = Controller-Tasten
+
+d-ql6xa27k = Berührungsgesten
 
 d-v2f2twxy = Tastenkürzel
     .w-escape = Esc

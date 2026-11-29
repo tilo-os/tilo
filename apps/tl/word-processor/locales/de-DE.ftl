@@ -577,6 +577,8 @@ d-krxfmbtz = Kommentarfaden
        *[other] Kommentarfäden
     }
 
+d-krxfmbtz-filter-date = Datum
+
 d-set6h6lh = Id
 
 d-xumcajw4 = Autor
@@ -593,6 +595,8 @@ d-uqrv76uw = Antwort
         [one] Antwort
        *[other] Antworten
     }
+
+d-uqrv76uw-filter-date = Datum
 
 d-6dmzsric = Autor
 

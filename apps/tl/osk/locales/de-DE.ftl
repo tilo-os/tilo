@@ -488,6 +488,7 @@ d-lis76ngb = Taste
     .w-caps-lock-on = Feststelltaste, an
     .w-shift-on-for-the-next-letter = Umschalt, für den nächsten Buchstaben
     .w-backspace = Rücktaste
+    .w-return = Eingabe
     .w-no-space = kein Leerzeichen
     .w-space = Leertaste
     .w-space-2 = Leertaste

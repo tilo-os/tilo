@@ -118,6 +118,8 @@ d-a6bx5sr3 = Prüfantwort
        *[other] Prüfantworten
     }
 
+d-a6bx5sr3-filter-ok = Ok
+
 d-pon234hn = Gültig
 
 d-zxlss5cc = Konten auflisten
