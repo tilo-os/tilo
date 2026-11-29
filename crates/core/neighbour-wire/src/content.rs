@@ -82,6 +82,9 @@ pub struct Piece {
     pub hash: String,
     pub total: u64,
     pub offset: u64,
+    /// As one byte string: a sequence of `u8` decodes byte by byte, the larger
+    /// part of what a piece costs to receive. Postcard writes both alike.
+    #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
 }
 
