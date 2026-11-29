@@ -603,7 +603,7 @@ const QUIET_ENTRY_POINTS: &[QuietEntry] = &[
     QuietEntry {
         file: "app/driver/session.rs",
         entry: "set_keyboard_held",
-        why: "releases the scene caches of the caret; a caller redraws the frames it changed.",
+        why: "releases the scene caches of the caret and seats the keyboard where the app's entry takes it; the caller redraws the frames it changed.",
     },
     QuietEntry {
         file: "app/driver.rs",

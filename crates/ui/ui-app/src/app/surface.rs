@@ -407,33 +407,21 @@ impl App {
             WindowEvent::ModifiersChanged(modifiers) => self.input.modifiers = *modifiers,
             WindowEvent::Focused(false) => {
                 self.input.keyboard_layout = None;
-                self.input.window_focused = false;
-                self.input.keyboard_entry_owed = false;
-                // A secret the window showed hides itself now, and the frame that showed it goes
-                // from the cache with it: it is drawn again, masked.
-                self.root_widget.window_focus_changed(false);
-                self.root_widget.release_scene_cache();
+                let caret_gone = self.lost_keyboard();
                 // The field the person left keeps its text and selection, and gives up the caret
                 // with the keyboard: the frame is drawn again where the caret stood.
-                let caret_gone = std::mem::replace(&mut self.input.keyboard_held, false);
                 if caret_gone || self.root_widget.needs_redraw() {
                     window.request_redraw();
                 }
             }
-            // A window that takes the keyboard hands it to the app's entry
-            // when nothing in it holds it: what is typed after it opens, or
-            // is brought forward, reaches the app.
+            // A window that takes the keyboard hands it to the app's entry when nothing in it
+            // holds it ([`Self::took_keyboard`]): what is typed after it opens, or is brought
+            // forward, reaches the app.
             WindowEvent::Focused(true) => {
-                self.input.window_focused = true;
-                // What the window hid when it lost the focus stays hidden until the app sends a
-                // new value.
-                self.root_widget.window_focus_changed(true);
-                if !self.input.keyboard_held {
-                    self.input.keyboard_held = true;
-                    self.root_widget.release_scene_cache();
+                let caret_came = self.took_keyboard();
+                if caret_came {
                     window.request_redraw();
                 }
-                self.hand_keyboard_to_app();
             }
             _ => {}
         }
@@ -1311,6 +1299,34 @@ impl App {
     /// The modifier keys held, as the surface reports them.
     pub fn set_surface_modifiers(&mut self, modifiers: winit::event::Modifiers) {
         self.input.modifiers = modifiers;
+    }
+
+    /// The surface this app draws in took the keyboard: a window that gained the focus, or a
+    /// session's own surface (the shell's bar, a part's view, the lock) the compositor gave it
+    /// to. What the window hid when it lost the focus stays hidden until the app sends a new
+    /// value, and the app's entry takes the keyboard when nothing in it holds one, so what is
+    /// typed after it opens, or is brought forward, reaches the app. Whether a caret came with
+    /// it, so the host redraws the frame the caret stands in.
+    pub(crate) fn took_keyboard(&mut self) -> bool {
+        self.input.window_focused = true;
+        self.root_widget.window_focus_changed(true);
+        let caret = !std::mem::replace(&mut self.input.keyboard_held, true);
+        if caret {
+            self.root_widget.release_scene_cache();
+        }
+        self.hand_keyboard_to_app();
+        caret
+    }
+
+    /// The surface this app draws in lost the keyboard: a secret the window showed hides itself
+    /// now, and the field the person left keeps its text and selection and gives up the caret
+    /// with the keyboard. Whether the caret went, so the host redraws the frame it stood in.
+    pub(crate) fn lost_keyboard(&mut self) -> bool {
+        self.input.window_focused = false;
+        self.input.keyboard_entry_owed = false;
+        self.root_widget.window_focus_changed(false);
+        self.root_widget.release_scene_cache();
+        std::mem::replace(&mut self.input.keyboard_held, false)
     }
 
     /// Build the app's tree from its model without laying it out or painting

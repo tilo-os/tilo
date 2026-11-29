@@ -4243,6 +4243,91 @@ fn a_field_marked_autofocus_takes_the_keyboard_when_it_appears() {
     );
 }
 
+/// A part's field marked autofocus takes the keyboard when its view appears, as a window's does:
+/// the part shows the detail level alone.
+#[test]
+fn a_parts_field_marked_autofocus_takes_the_keyboard() {
+    let (_app, mut harness) = drawn_part(&[("autofocus", Value::Bool(true))]);
+    harness.relayout();
+    harness.relayout();
+    assert_eq!(
+        drawn_window(&mut harness).focused_field().as_deref(),
+        Some("detail~field"),
+        "the part's field takes the keyboard, where the person types next"
+    );
+}
+
+/// A view drawn in the session (the shell's bar, a part's menu, the lock) takes the keyboard when
+/// the surface that draws it says it holds it, as a window gains the focus: the field the person
+/// types in next has it, with no press to put it there first.
+#[test]
+fn a_surface_that_takes_the_keyboard_focuses_the_field_to_type_in() {
+    let (_app, mut harness) = drawn_part(&[]);
+    harness.relayout();
+    assert_eq!(
+        drawn_window(&mut harness).focused_field(),
+        None,
+        "nothing holds the keyboard before the surface says it does"
+    );
+    // A surface the session draws starts without the keyboard; the compositor gives it to the one
+    // over the desktop, and the app hears it then.
+    assert!(
+        harness.set_keyboard_held(false),
+        "the surface starts without the keyboard"
+    );
+    assert!(
+        harness.set_keyboard_held(true),
+        "the surface took the keyboard"
+    );
+    harness.relayout();
+    assert_eq!(
+        drawn_window(&mut harness).focused_field().as_deref(),
+        Some("detail~field"),
+        "the keyboard went to the field the person types in"
+    );
+}
+
+/// A part showing one field with `props`, drawn and laid out as a window's tree is.
+fn drawn_part(props: &[(&str, Value)]) -> (local::End, ui::headless::Driver) {
+    let mut control = UiNode::empty("ui.TextInput", "field");
+    control.binding = Some(crate::Binding {
+        field: Some(("doc/notes:a".to_owned(), "field".to_owned())),
+        kind: Some("notes.Note".to_owned()),
+        name: "Field".to_owned(),
+    });
+    control
+        .props
+        .insert("bind".to_owned(), Value::text("value"));
+    for (name, value) in props {
+        control.props.insert((*name).to_owned(), value.clone());
+    }
+    let mut page = UiNode::empty("stack", "page");
+    page.children.push(control);
+    let (mut app, end) = local::pair();
+    let mut window = AppWindow::part(Box::new(end));
+    send(
+        &mut app,
+        &[
+            ToUi::Open {
+                level: Level::Detail,
+                target: doc(),
+                tree: page,
+                front: None,
+                capture_protected: false,
+            },
+            ToUi::Bound {
+                level: Level::Detail,
+                key: "field".to_owned(),
+                value: Value::text(""),
+                acked: 0,
+            },
+        ],
+    );
+    window.receive();
+    let harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (1280, 800));
+    (app, harness)
+}
+
 /// The editor holding the keyboard turns to another record (a deck's next slide): the keyboard
 /// leaves it, so what the person types next never lands in a record they did not choose.
 #[test]

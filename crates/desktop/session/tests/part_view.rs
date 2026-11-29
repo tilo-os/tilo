@@ -802,3 +802,80 @@ fn the_window_menu_chord_draws_the_shells_view_and_the_keyboard_chooses() {
         "the keyboard chose Full screen: {reopened}"
     );
 }
+
+/// Type "hi" into the part's field and say whether the view says it holds it.
+fn type_into_the_field(session: &mut Session) -> bool {
+    for letter in "hi".chars() {
+        assert!(
+            session.compositor().type_char(letter).unwrap(),
+            "the key types {letter:?}"
+        );
+        session.step(REFRESH).expect("a turn of the session");
+    }
+    session.settle_services();
+    session.step(REFRESH).expect("a turn of the session");
+    session
+        .part_labels("window-menu")
+        .iter()
+        .any(|label| label == "typed: hi")
+}
+
+/// A view of the window menu with an autofocus field: what the person types goes into the field
+/// while the part holds the keyboard, and the words under it show what it holds.
+const FIELD_VIEW: &str = r#"app so.tilo.fieldprobe "Window menu field"
+
+use desktop as desktop
+
+view menu(m: desktop.WindowMenu) {
+  state typed: Text = ""
+  stack {
+    ui.TextInput(bind: typed, autofocus: true, placeholder: "Type")
+    text("typed: {typed}")
+    button("Close the menu", on: desktop.close(m)) as close
+  }
+}
+"#;
+
+/// A part that takes the keyboard types into the field it focused on arrival: the focus a
+/// window's surface gets reaches a session-owned view's tree, and the view claims the keys its
+/// field types into. (Escape, which puts a surface over the desktop away, stays the shell's:
+/// `overlays::escape_closes_the_topmost_surface_that_answers_it` holds that side.)
+#[test]
+fn a_part_holding_the_keyboard_types_into_its_focused_field() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _home = TestHome::new().expect("a home of the test's own");
+    let root = crate::common::private_home();
+    let socket = root.path().join("collab.sock");
+    let report = root.path().join("report");
+    let payload = package(&root.path().join("field-probe"), "window-menu", FIELD_VIEW);
+    let mut environment = ScopedEnv::new();
+    installed(&mut environment, "so.tilo.fieldprobe", &payload);
+    environment.set("SURFACE_PROBE_REPORT", &report);
+    environment.set("SURFACE_PROBE_RESOURCE", WINDOW_MENU);
+    let mut session = session_with(&socket, layout_tree());
+    session
+        .invoke(
+            WINDOW_MENU,
+            "open",
+            &json!({ "tab": "20" })
+                .as_object()
+                .expect("an object")
+                .clone(),
+        )
+        .expect("the menu opens");
+    bind(&mut session, "so.tilo.fieldprobe", "menu");
+    until(&mut session, "draws the field's view", |session| {
+        session
+            .part_labels("window-menu")
+            .iter()
+            .any(|label| label.starts_with("typed:"))
+    });
+
+    // The part holds the keyboard: what is typed goes into the field it focused on arrival, with
+    // no press to put it there first.
+    assert!(
+        type_into_the_field(&mut session),
+        "the field took what was typed: {:?}",
+        session.part_labels("window-menu")
+    );
+}

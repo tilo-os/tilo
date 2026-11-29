@@ -142,13 +142,20 @@ impl Driver {
 
 impl Driver {
     /// Say whether the surface this tree draws holds the keyboard. A surface that lost it keeps its
-    /// fields' text and selection and paints no caret until it has it back. Whether that changed,
-    /// so a host redraws the frame the caret was in.
+    /// fields' text and selection and paints no caret until it has it back. A surface that takes it
+    /// is told what a window is told when it gains the focus: the app's own controls read the
+    /// focus, and its entry takes the keyboard when nothing in it holds one, so a view drawn in the
+    /// session (the shell's bar, a part's menu, the lock) types into the field it focused on
+    /// arrival. Whether that changed, so a host redraws the frame the caret was in.
     pub fn set_keyboard_held(&mut self, held: bool) -> bool {
         if self.app.input.keyboard_held == held {
             return false;
         }
-        self.app.input.keyboard_held = held;
+        if held {
+            self.app.took_keyboard();
+        } else {
+            self.app.lost_keyboard();
+        }
         self.app.root_widget.release_scene_cache();
         if let Some(palette) = self.app.palette_widget_mut() {
             palette.release_scene_cache();

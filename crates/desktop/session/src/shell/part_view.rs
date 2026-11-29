@@ -808,6 +808,42 @@ impl ShellSurface for PartView {
         self.dock.is_none() && self.focused()
     }
 
+    /// The view is the surface over the desktop while it holds the keyboard: what the person
+    /// types into its field, and what moves in it, is its own, never a surface's behind it. The
+    /// keys that are a field's to answer are what carries text and what moves in one; Escape,
+    /// a chord a modifier starts, a function key and the device's own keys stay the session's
+    /// and the shell's.
+    fn claim_key(
+        &mut self,
+        key: &SurfaceKey,
+        locked: bool,
+        inhibited: bool,
+    ) -> tilo_session_core::surface::KeyClaim {
+        let chord = key.modifiers.ctrl || key.modifiers.alt || key.modifiers.logo;
+        let editing = key.text.is_some()
+            || matches!(
+                key.keysym,
+                xkeysym::key::Tab
+                    | xkeysym::key::Return
+                    | xkeysym::key::KP_Enter
+                    | xkeysym::key::BackSpace
+                    | xkeysym::key::Delete
+                    | xkeysym::key::Left
+                    | xkeysym::key::Right
+                    | xkeysym::key::Up
+                    | xkeysym::key::Down
+                    | xkeysym::key::Home
+                    | xkeysym::key::End
+                    | xkeysym::key::Prior
+                    | xkeysym::key::Next
+            );
+        if !locked && !inhibited && !chord && editing && self.wants_keyboard() {
+            tilo_session_core::surface::KeyClaim::Take
+        } else {
+            tilo_session_core::surface::KeyClaim::Pass
+        }
+    }
+
     fn key(&mut self, key: &SurfaceKey) {
         if let Some(open) = self.open.as_mut() {
             open.took_press();
@@ -832,9 +868,13 @@ impl ShellSurface for PartView {
     }
 
     fn prepare_frame(&mut self) -> bool {
+        let wanted = self.wants_keyboard();
         let Some(open) = self.open.as_mut() else {
             return false;
         };
+        // This view is the surface the compositor gave the keys to (or not): the tree draws its
+        // carets and the app behind it hears the focus by that answer, never by one of its own.
+        open.widgets.hold_keyboard(wanted);
         open.turn();
         open.draw()
     }

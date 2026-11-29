@@ -193,6 +193,9 @@ pub struct WidgetSurface {
     /// Set by the tree while keys should come to it rather than to the
     /// focused window (an open menu or field).
     keyboard: Option<Rc<dyn Fn() -> bool>>,
+    /// What the surface's owner answers for [`ShellSurface::wants_keyboard`], when this tree is
+    /// one surface of an owner that decides (a part view): [`Self::hold_keyboard`] says it.
+    held: Option<bool>,
     /// The modifiers the tree last heard of.
     modifiers: ModifiersState,
     /// The tree covers the outputs' bounding box, following them.
@@ -270,6 +273,12 @@ impl WidgetSurface {
         // for them.
         host.draws_only_damage(true);
         let _ = host.set_input_scale(placement.scale);
+        // A surface the session draws starts without the keyboard: a window of its own starts
+        // focused, but the compositor decides which of these is over the desktop, and it says so
+        // on the first frame ([`ShellSurface::wants_keyboard`]). Starting held would make that
+        // first answer no change, and the app behind the surface would never hear it had taken
+        // the keyboard: a field the view focused on arrival would hold no key.
+        host.set_keyboard_held(false);
         let size = placement.physical_size();
         Self {
             host,
@@ -281,6 +290,7 @@ impl WidgetSurface {
             scene: vello::Scene::new(),
             below,
             keyboard: None,
+            held: None,
             backdrops: Vec::new(),
             provided: Vec::new(),
             modifiers: ModifiersState::empty(),
@@ -420,6 +430,14 @@ impl WidgetSurface {
     pub fn named(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
+    }
+
+    /// Tell the tree whether the surface drawing it holds the keyboard, as its owner answers
+    /// ([`ShellSurface::wants_keyboard`]): a part view is one surface of the session's, and it,
+    /// never the tree, knows whether the compositor gave that surface the keys. What the tree
+    /// draws and what the app behind it hears of the focus follow the answer.
+    pub fn hold_keyboard(&mut self, held: bool) {
+        self.held = Some(held);
     }
 
     /// Take keys from the focused window while `wants` holds: the tree
@@ -1286,9 +1304,11 @@ impl ShellSurface for WidgetSurface {
 
     fn prepare_frame(&mut self) -> bool {
         // The tree draws carets only while this surface holds the keyboard: the same answer that
-        // decides whether keys reach it ([`ShellSurface::wants_keyboard`]). A surface that just lost
+        // decides whether keys reach it ([`ShellSurface::wants_keyboard`]), from the owner that
+        // decides it where one draws this tree ([`Self::hold_keyboard`]). A surface that just lost
         // or took the keyboard draws again, so the caret goes with it.
-        if self.host.set_keyboard_held(self.wants_keyboard()) {
+        let held = self.held.unwrap_or_else(|| self.wants_keyboard());
+        if self.host.set_keyboard_held(held) {
             self.owe();
         }
         if self.take_asked() {
