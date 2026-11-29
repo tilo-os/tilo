@@ -83,6 +83,18 @@ pub fn now() -> Instant {
     Instant::now()
 }
 
+/// Whether this thread's monotonic clock is held at one instant by a test
+/// ([`testing::with_monotonic_time`]): a deadline written on that clock does not arrive in real
+/// time, so a caller waiting for one must draw what is owed instead of sleeping for it.
+#[must_use]
+pub fn is_held() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if testing::monotonic_override().is_some() {
+        return true;
+    }
+    false
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
     use super::time::{Instant, SystemTime};

@@ -697,6 +697,13 @@ impl Compositor {
         &mut self,
         mut arrived: impl FnMut(&mut Self),
     ) -> Result<(), Error> {
+        // A held clock never reaches a frame's deadline, so a wait for one would spend the
+        // machine's time on an instant that is not coming while the clock stands still: the frame
+        // a display owes is built now. A deadline is written on the same clock, so one read while
+        // the clock is held may stand a whole test's worth of real time away.
+        if tilo_clock::is_held() {
+            return Ok(());
+        }
         while let Some(due) = self.frame_deadline() {
             let wait = due.saturating_duration_since(tilo_clock::now());
             if wait.is_zero() {
