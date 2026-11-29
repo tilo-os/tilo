@@ -49,6 +49,17 @@ pub fn not_answered(why: &str) -> bool {
     why.contains(NOT_ANSWERED)
 }
 
+/// What a store says of a read the device keeping it did not answer in time: a fault of where the
+/// data is kept, not of the view. The view that read it draws that, the rest of the screen stands,
+/// and it reads again on the next change.
+pub const UNANSWERED: &str = "the device keeping this did not answer";
+
+/// Whether `why` is a read the device keeping it did not answer ([`UNANSWERED`]).
+#[must_use]
+pub fn unanswered(why: &str) -> bool {
+    why.contains(UNANSWERED)
+}
+
 /// What `now` reads while the host has set no clock.
 pub const EPOCH: &str = "1970-01-01T00:00:00Z";
 

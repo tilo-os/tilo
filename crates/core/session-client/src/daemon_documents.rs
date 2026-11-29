@@ -122,13 +122,16 @@ const SLOW_ASK: std::time::Duration = std::time::Duration::from_secs(2);
 /// how long it waited, and whether the runtime that carries the link ever ran it: a daemon
 /// answers a desktop's ask in milliseconds, so one that waits this long waits on something held.
 pub(crate) const ASK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+/// What a blocking ask the daemon did not answer in time says first ([`ASK_DEADLINE`]): a caller
+/// tells a daemon that did not answer apart from one that refused.
+pub const DID_NOT_ANSWER: &str = "the device's daemon did not answer";
 /// Why a blocking ask of `asking` failed after waiting `waited`: the daemon never answered it,
 /// or, where the runtime that carries the link never `ran` it, that runtime's thread is held and
 /// the daemon was never asked.
 fn unanswered(asking: &str, waited: std::time::Duration, ran: bool) -> String {
     let seconds = waited.as_secs();
     let why = if ran {
-        format!("the device's daemon did not answer it in {seconds} s")
+        format!("{DID_NOT_ANSWER} it in {seconds} s")
     } else {
         format!(
             "the thread that carries the device daemon's link ran nothing for {seconds} s, so the \

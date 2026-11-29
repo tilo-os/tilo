@@ -3,6 +3,7 @@
 //! the windows, an agent's programs and the person's other devices read and change one copy.
 
 use tilo_lock::MutexRecover as _;
+use tilo_session_client::daemon_documents::DID_NOT_ANSWER;
 
 impl crate::Shared {
     /// Keep the apps' resources the services run over in the workspace the person is in, once the
@@ -576,6 +577,11 @@ impl tilo_service::WorkspaceStore for HeldStore {
                 Ok(ShellReply::Resources(reply)) => reply.map(String::into_bytes),
                 Ok(other) => Err(format!(
                     "the daemon answered a resource command with {other:?}"
+                )),
+                // The view that read it says so and reads again; the session goes on.
+                Err(error) if error.starts_with(DID_NOT_ANSWER) => Err(format!(
+                    "{}: {error}",
+                    tilolang_tilo::runtime::store::UNANSWERED
                 )),
                 Err(error) => Err(error),
             }

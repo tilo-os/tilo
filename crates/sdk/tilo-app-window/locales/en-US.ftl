@@ -5,6 +5,8 @@ tilolang-home-heading = Apps
 tilolang-home-empty = No apps are installed.
 tilolang-open-failed = This app could not be opened.
 tilolang-view-failed = This couldn't be shown
+# A view whose read the device keeping its data did not answer, read again on the next change.
+tilolang-view-unanswered = The device keeping this didn't answer
 tilolang-try-again = Try again
 tilolang-seen-failed = What this window showed could not be marked as seen.
 tilolang-back = All apps

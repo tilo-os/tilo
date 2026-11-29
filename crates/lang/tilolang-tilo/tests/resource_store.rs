@@ -1072,9 +1072,9 @@ fn a_listing_counts_only_places_it_can_show() {
 }
 
 /// A store whose next reads answer on their way, as the device's daemon answers a read it has not
-/// answered yet ([`NOT_ANSWERED`](tilolang_runtime::store::NOT_ANSWERED)): the answer comes on a
-/// later ask.
-struct ComingIn(Rc<dyn tilo_resource_store::Port>, Cell<usize>);
+/// answered yet ([`NOT_ANSWERED`](tilolang_runtime::store::NOT_ANSWERED)), or did not answer in
+/// time when it says so: the answer comes on a later ask.
+struct ComingIn(Rc<dyn tilo_resource_store::Port>, Cell<usize>, bool);
 
 impl tilo_resource_store::Port for ComingIn {
     fn command(
@@ -1084,6 +1084,9 @@ impl tilo_resource_store::Port for ComingIn {
         let on_its_way = self.1.get();
         if on_its_way > 0 && !command.writes() {
             self.1.set(on_its_way.saturating_sub(1));
+            if self.2 {
+                return Err(tilolang_runtime::store::UNANSWERED.to_owned());
+            }
             return Ok(collab_types::store::wire::Reply::Pending);
         }
         self.0.command(command)
@@ -1098,6 +1101,7 @@ fn a_read_the_store_has_not_answered_leaves_the_view_waiting_and_it_draws_the_an
     let port = Rc::new(ComingIn(
         Rc::new(tilo_resource_store::LocalPort::in_memory()),
         Cell::new(0),
+        false,
     ));
     let store = ResourceStore::new(port.clone());
     let todos = Todo::over(store.clone(), compile());
@@ -1120,4 +1124,30 @@ fn a_read_the_store_has_not_answered_leaves_the_view_waiting_and_it_draws_the_an
         vec!["one".to_owned(), "two".to_owned()],
         "the answer is drawn with nothing pressed"
     );
+}
+
+/// A read the device keeping it did not answer in time
+/// ([`UNANSWERED`](tilolang_runtime::store::UNANSWERED)) is drawn where the view stands, saying
+/// so, never a failure of the window around it; the next answer runs the view again.
+#[test]
+fn a_read_the_device_did_not_answer_is_drawn_as_such_and_read_again() {
+    let port = Rc::new(ComingIn(
+        Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        Cell::new(0),
+        true,
+    ));
+    let store = ResourceStore::new(port.clone());
+    let todos = Todo::over(store.clone(), compile());
+    todos.add("one");
+    store.moved();
+    port.1.set(1);
+    let mut view = todos.view();
+    let title = view.tree().props.get("title").cloned();
+    assert_eq!(
+        title,
+        Some(Value::text("The device keeping this didn't answer"))
+    );
+    todos.rt.store_answered();
+    view.poll_patches().expect("the view runs again");
+    assert_eq!(titles(view.tree()), vec!["one".to_owned()]);
 }

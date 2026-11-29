@@ -513,6 +513,9 @@ impl Core {
                 Ok(rendered)
             }
             Err(error) if self.read_waited(&error) => Ok(self.waiting_rendered()),
+            Err(error) if crate::store::unanswered(&error.to_string()) => {
+                Ok(self.unanswered_rendered(key))
+            }
             Err(error) if is_root => Err(error),
             Err(RuntimeError::ViewFailed(failure)) => {
                 self.failed_views.borrow_mut().note(key, (*failure).clone());
@@ -609,6 +612,24 @@ impl Core {
             shown: acc.shown,
             spot: None,
         }
+    }
+
+    /// What a view whose read the device keeping it did not answer renders, root or call: a
+    /// state saying so, run again on what wakes a waiting view, so the read is asked again.
+    fn unanswered_rendered(&self, key: &str) -> Rendered {
+        let mut rendered = self.waiting_rendered();
+        let title = self.word_args(
+            "tilolang-view-unanswered",
+            &[],
+            "The device keeping this didn't answer",
+        );
+        "ui.EmptyState".clone_into(&mut rendered.root.kind);
+        rendered.root.key = format!("{key}/unanswered");
+        rendered.root.props = std::collections::BTreeMap::from([
+            ("title".to_owned(), Value::text(title)),
+            ("error".to_owned(), Value::Bool(true)),
+        ]);
+        rendered
     }
 
     /// What a view call that cannot be shown renders as it stands: a failed state naming the
