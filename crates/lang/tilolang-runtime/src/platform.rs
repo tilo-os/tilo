@@ -2898,12 +2898,26 @@ impl Core {
         could: &[(usize, usize)],
         makes: Makes,
     ) -> HResult<Vec<Offered<'m>>> {
+        // What the target's own app makes of it is that app's to offer: a view of another app
+        // that shows the target (Assistant drawing Chat's messages) offers what other apps make
+        // of it, never the target's own app's channels and categories.
+        let framed = self.module_of_frame().ok();
+        let borrowed = |pkg: &Rc<Package>| {
+            own.is_some_and(|(own, _)| Rc::ptr_eq(own, pkg))
+                && framed.as_ref().is_some_and(|framed| {
+                    *framed != pkg.hash
+                        && packages
+                            .iter()
+                            .any(|other| other.hash == *framed && !other.library)
+                })
+        };
         let asked: Vec<(&'m Rc<Package>, usize, &'m crate::meta::ActionMeta)> = could
             .iter()
             .filter_map(|&(rank, index)| {
                 let pkg = packages.get(rank)?;
                 let action = pkg.meta.actions.get(index)?;
-                (makes == Makes::All || action.key.is_some()).then_some((pkg, rank, action))
+                (!borrowed(pkg) && (makes == Makes::All || action.key.is_some()))
+                    .then_some((pkg, rank, action))
             })
             .collect();
         // A caller that asks only for what a key runs, where no key runs a make action, reads

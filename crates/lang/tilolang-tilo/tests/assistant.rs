@@ -264,6 +264,29 @@ fn chip_of(view: &mut ViewInstance, label: &str) -> String {
         .clone()
 }
 
+/// The menu of the conversation's first row, as the window asks for it when the person opens
+/// it: each item's group and label.
+fn menu_of_first_row(view: &mut ViewInstance) -> Vec<(Option<String>, String)> {
+    let list = key_of(view, "ui.VirtualList");
+    let row = view.row_key(&list, 0);
+    view.menu_row(&list, row.as_deref());
+    view.poll_patches().expect("the menu is built");
+    let text = |value: Option<&Value>| match value {
+        Some(Value::Text(text)) => Some(text.clone()),
+        _ => None,
+    };
+    rows(view)
+        .iter()
+        .flat_map(|row| row.of_kind("ui.MenuItem"))
+        .filter_map(|item| {
+            Some((
+                text(item.props.get("group")),
+                text(item.props.get("label"))?,
+            ))
+        })
+        .collect()
+}
+
 #[test]
 fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     let answering = Arc::new(AtomicBool::new(false));
@@ -305,6 +328,15 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     open.poll_patches().expect("the message is sent");
     assert_shows(&mut open, "Plan my week");
     assert_shows(&mut open, "Thinking…");
+    // A message's menu here is the message's, not Chat's sidebar: nothing of Chat's to make.
+    let made_here = menu_of_first_row(&mut open);
+    assert!(
+        !made_here.is_empty()
+            && !made_here
+                .iter()
+                .any(|(group, _)| group.as_deref() == Some("Make")),
+        "the message offers what it does, and none of Chat's channels to make: {made_here:?}"
+    );
 
     answer(&ada, &answering, "I added the task.", "turn-1");
     let runtime = ada.host.runtime();
