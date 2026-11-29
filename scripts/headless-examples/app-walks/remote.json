@@ -14,7 +14,7 @@
         {
           "theme": false
         },
-        {"launch": true},
+        {"launch": {"answer": "Allow"}},
         {
           "wait_for": "No saved connections"
         },
