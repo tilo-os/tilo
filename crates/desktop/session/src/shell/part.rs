@@ -175,6 +175,9 @@ pub struct SessionLink {
     /// The layout generation written into that root, whichever part wrote it: the next generation
     /// is one part's to write and every part reads it.
     layout_written: Cell<u64>,
+    /// How often the shell's store answered a command it had gone on without: a layout write the
+    /// device had not answered is written once more, on the frame its answer comes.
+    store_answers: Cell<u64>,
     /// The readings of the resources the places name, by their session id: each with its type
     /// as the shell's runtime names another app's (`<app>#<Type>`) and its JSON.
     readings: RefCell<BTreeMap<String, (String, serde_json::Value)>>,
@@ -277,6 +280,13 @@ impl SessionLink {
         true
     }
 
+    /// The shell's store answered a command the shell had gone on without: a write it made is the
+    /// workspace's now, and the part that went on with it writes it on this frame.
+    pub(crate) fn store_answered(&self) {
+        self.store_answers
+            .set(self.store_answers.get().wrapping_add(1));
+    }
+
     /// Write the layout the session published into the shell's `Layout` root, once for the whole
     /// shell: the parts share the record that root is in, so the first part to read a generation
     /// writes it and every part reads what it wrote. A writer per part would insert its own item
@@ -290,10 +300,6 @@ impl SessionLink {
         let Some(reading) = self.layout.borrow().clone() else {
             return false;
         };
-        // The person's layout is the workspace's only once that write is made: the device's
-        // answers are waited for, as at the open, because a layout the workspace never took is
-        // one the shell goes on showing as waiting, with nothing to open.
-        let _waits = crate::app_stores::waits_for_answers();
         let wrote = self.layout_writer.borrow_mut().write(cx, &reading);
         if wrote {
             self.layout_written.set(generation);
@@ -466,6 +472,9 @@ pub struct SessionOrigin {
     /// The layout generation this part applied last, and each reading's: what a part has read of
     /// what the session published, so a second display's part reads every one too.
     layout_seen: Cell<u64>,
+    /// How often the shell's store answered since this part last wrote the layout: what a layout
+    /// write the device had not answered is written again by.
+    answers_seen: Cell<u64>,
     readings_seen: RefCell<BTreeMap<String, u64>>,
     packages_seen: Cell<u64>,
     published_seen: Cell<u64>,
@@ -490,6 +499,7 @@ impl SessionOrigin {
             loaded: BTreeMap::new(),
             link,
             layout_seen: Cell::new(0),
+            answers_seen: Cell::new(0),
             readings_seen: RefCell::new(BTreeMap::new()),
             packages_seen: Cell::new(0),
             published_seen: Cell::new(0),
@@ -534,11 +544,17 @@ impl SessionOrigin {
     /// find it there. Whether anything was written.
     fn poll_layout(&self, cx: &OriginCx<'_>) -> bool {
         let generation = self.link.layout_generation.get();
-        if generation <= self.layout_seen.get() {
+        let answers = self.link.store_answers.get();
+        if generation <= self.layout_seen.get() && answers <= self.answers_seen.get() {
             return false;
         }
+        let wrote = self.link.write_layout(cx);
+        // What was attempted, not what was written: a layout the device has not answered is no
+        // layout of the workspace's, and the store wakes the frame its answer comes, which writes
+        // it then. A part never waits on the device here, so a slow one costs the desktop no pass.
         self.layout_seen.set(generation);
-        self.link.write_layout(cx)
+        self.answers_seen.set(answers);
+        wrote
     }
 }
 
@@ -555,6 +571,7 @@ impl Origin for SessionOrigin {
 
     fn due(&self) -> bool {
         self.link.layout_generation.get() > self.layout_seen.get()
+            || self.link.store_answers.get() > self.answers_seen.get()
             || self.link.packages_generation.get() > self.packages_seen.get()
             || self.link.published_generation.get() > self.published_seen.get()
             || self.link.unavailable_generation.get() > self.unavailable_seen.get()
@@ -1771,6 +1788,7 @@ impl ShellPart {
             host.runtime().store_answered();
         }
         self.again = true;
+        self.origin.borrow().link.store_answered();
     }
 
     /// Whether the window holds something for the instance it has not sent: the space a layout

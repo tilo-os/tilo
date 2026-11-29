@@ -560,12 +560,6 @@ impl tilo_service::WorkspaceStore for HeldStore {
             Kept::Coming => return pending(),
             Kept::Ask => {}
         }
-        // A write is the workspace's only once the device answered it: one that went on without
-        // its answer is a write the workspace may not hold, and the session never makes it again.
-        // A read goes on: the view that made it waits, and draws the answer when it comes.
-        let writing = serde_json::from_str::<collab_types::store::wire::Command>(&command)
-            .is_ok_and(|asked| asked.writes());
-        let _answered = writing.then(waits_for_answers);
         let daemon = self.daemon.clone();
         let call = ShellCall::Resources {
             workspace: self.workspace.clone(),
