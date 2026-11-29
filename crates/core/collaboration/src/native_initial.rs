@@ -534,6 +534,7 @@ impl InitialReadBridge {
         self.state.document_reads.wait_progress(seen, bound);
     }
     /// The first read of `channel`'s record, until its owner takes it in.
+    #[cfg(any(test, feature = "test-support"))]
     fn staged(&self, channel: &str) -> Result<collab_types::DocumentMutation, String> {
         self.state
             .document_reads
