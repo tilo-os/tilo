@@ -186,9 +186,9 @@ list (overview) + the message (detail).
   queue, browse history? → the content's own page stack, with the shell's
   Back (`with_back`), never a hand-placed Back button.
 - Is it *properties of the selection*? → the **inspector**; it docks while
-  the content keeps its kind's minimum beside it, floats as a drawer (no
-  scrim) otherwise, and keeps the person's docked or closed
-  choice per window size class.
+  the content keeps its kind's minimum beside it, floats as a drawer standing
+  on the window's trailing edge (no scrim) otherwise, and keeps the person's
+  docked or closed choice per window size class.
 
 ### 1d. Concrete app mappings
 

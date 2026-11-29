@@ -1782,15 +1782,9 @@ view book_window(book: Book) {
                 }
             }
         }
-        // What stands beside the list once a contact is chosen: their card's page. A chosen
-        // card's page would have nowhere to stand without it.
-        content: {
-            ui.EmptyState(
-                "No contact chosen",
-                message: "Choose a contact from the list to see their card.",
-                icon: .users,
-            )
-        }
+        // Nothing stands beside the list until a contact is chosen: with nothing chosen the
+        // window is the list, and a contact opened from it brings the content column with their
+        // card. A pane saying only that nothing is chosen would take the room the rows list in.
     }
 }
 

@@ -1035,6 +1035,16 @@ impl SidebarDrawer {
     }
 }
 
+/// The corner radii of a drawer at the panel `radius`, clockwise from the top-left: a drawer
+/// standing on the window's edge keeps square corners there and the radius on its free edge.
+fn drawer_radii(radius: f64, on_edge: Option<SidebarSide>) -> [f64; 4] {
+    match on_edge {
+        Some(SidebarSide::Left) => [0.0, radius, radius, 0.0],
+        Some(SidebarSide::Right) => [radius, 0.0, 0.0, radius],
+        None => [radius; 4],
+    }
+}
+
 /// The floating drawer surface: the floating shadow, the floating material
 /// with its edge, at the panel radius. Returns the theme for what stands on
 /// it.
@@ -1068,12 +1078,13 @@ pub fn paint_floating_drawer_on(
         radius,
         &theme.tokens.elevation.floating,
     );
-    let radii = match on_edge {
-        Some(SidebarSide::Left) => [0.0, radius, radius, 0.0],
-        Some(SidebarSide::Right) => [radius, 0.0, 0.0, radius],
-        None => [radius; 4],
-    };
-    tilo_ui_base::surface::panel_with_radii(scene, transform, rect, radii, theme);
+    tilo_ui_base::surface::panel_with_radii(
+        scene,
+        transform,
+        rect,
+        drawer_radii(radius, on_edge),
+        theme,
+    );
     theme.on_ground(tilo_ui_base::chrome::panel_ground(theme))
 }
 
@@ -1081,6 +1092,25 @@ pub fn paint_floating_drawer_on(
 mod tests {
     use super::*;
     use vello::kurbo::Affine;
+
+    #[test]
+    fn a_drawer_on_a_window_edge_keeps_square_corners_there() {
+        assert_eq!(
+            drawer_radii(12.0, Some(SidebarSide::Left)),
+            [0.0, 12.0, 12.0, 0.0],
+            "a leading drawer stands square where it meets the window's edge"
+        );
+        assert_eq!(
+            drawer_radii(12.0, Some(SidebarSide::Right)),
+            [12.0, 0.0, 0.0, 12.0],
+            "a trailing drawer squares its own edge, top and foot"
+        );
+        assert_eq!(
+            drawer_radii(12.0, None),
+            [12.0; 4],
+            "a drawer in the window's middle keeps the panel radius all round"
+        );
+    }
 
     fn wide() -> Rect {
         Rect::new(0.0, 0.0, 1200.0, 800.0)

@@ -161,6 +161,10 @@ pub struct TextLayout {
 pub struct ListLayout {
     pub heads_rows: bool,
     pub lead: f32,
+    /// The band a group heading stands in, where the list heads its rows: what a reader's
+    /// heading takes over its first row, so a check compares it with the list's own band.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading_band: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pill: Option<ListPillLayout>,
 }

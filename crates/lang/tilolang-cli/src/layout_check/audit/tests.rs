@@ -990,6 +990,33 @@ tilo_test_env::scenario! {
             heading_rooms(&with(48.0, 48.0), &theme, Some(48.0)).is_empty(),
             "a finger's target is the one room a band grows by"
         );
+        // A list that says the band it gives its headings is judged by that band: the theme a
+        // list stands in is its own to state, and its heading is held to it.
+        let stating = |published: Option<f64>, taken: f64| {
+            let mut list = with(taken, taken);
+            // The band stands on the column's content gutter, where every first band does;
+            // this phase asks about the band's height, which the later phase asks about.
+            list.rect[1] = -tilo_ui_base::chrome::column_gutter(&theme);
+            if let Some(band) = published {
+                list.layout = Some(tilo_ui_base::widget::LayoutInfo::List(
+                    tilo_ui_base::widget::ListLayout {
+                        heads_rows: true,
+                        lead: 0.0,
+                        heading_band: Some(tilo_ui_base::num::f32_of_f64(band)),
+                        pill: None,
+                    },
+                ));
+            }
+            heading_rooms(&list, &theme, None)
+        };
+        assert!(
+            stating(Some(band + 12.0), band + 12.0).is_empty(),
+            "the list's own band is what its heading takes"
+        );
+        assert!(
+            !stating(None, band + 12.0).is_empty(),
+            "the same heading against the theme's band is caught"
+        );
     }
 
     phase a_list_that_heads_its_rows_starts_its_first_band_on_the_content_gutter;
@@ -1004,6 +1031,7 @@ tilo_test_env::scenario! {
             list.layout = Some(tilo_ui_base::widget::LayoutInfo::List(tilo_ui_base::widget::ListLayout {
                 heads_rows,
                 lead: tilo_ui_base::num::f32_of_f64(lead),
+                heading_band: None,
                 pill: None,
             }));
             let mut access = AccessNode::new(Role::List);
@@ -2988,6 +3016,7 @@ fn a_pill_floating_over_a_list_is_caught_when_it_cuts_its_words() {
             tilo_ui_base::widget::ListLayout {
                 heads_rows: false,
                 lead: 8.0,
+                heading_band: None,
                 pill: Some(tilo_ui_base::widget::ListPillLayout { needs, has }),
             },
         ));

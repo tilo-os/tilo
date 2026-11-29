@@ -3027,10 +3027,12 @@ impl Widget for VirtualRows {
     }
 
     fn layout_info(&self) -> Option<tilo_ui_base::widget::LayoutInfo> {
+        let heads_rows = groups::group_of(&*self.model, 0, self.tail_title.as_deref()).is_some();
         Some(tilo_ui_base::widget::LayoutInfo::List(
             tilo_ui_base::widget::ListLayout {
-                heads_rows: groups::group_of(&*self.model, 0, self.tail_title.as_deref()).is_some(),
+                heads_rows,
                 lead: tilo_ui_base::num::f32_of_f64(self.viewport.edges().0),
+                heading_band: heads_rows.then(|| tilo_ui_base::num::f32_of_f64(self.groups.height)),
                 pill: self.pill_layout(),
             },
         ))

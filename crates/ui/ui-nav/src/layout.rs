@@ -623,12 +623,13 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
             }
         }
         InspectorPlacement::Drawer => {
-            // The inspector's own drawer, in from the trailing edge, at the docked panel's
-            // width: it slides over the content rather than taking a column from it.
+            // The inspector's own drawer, on the window's trailing edge at the docked panel's
+            // width: it slides over the content rather than taking a column from it, and no
+            // strip of the content shows beside it.
             if inspector_reveal > 0.0 {
                 let dw = iw.min(w);
-                let x1 = w - m.gap + (dw + m.gap) * (1.0 - inspector_reveal);
-                let x0 = (x1 - dw).max(0.0);
+                let x1 = w + dw * (1.0 - inspector_reveal);
+                let x0 = x1 - dw;
                 g.inspector_column = Rect::new(x0, drawer_top, x1, drawer_bottom);
                 g.drawer_reveal = inspector_reveal;
                 (inspector_header, inspector_body) = drawer_split(

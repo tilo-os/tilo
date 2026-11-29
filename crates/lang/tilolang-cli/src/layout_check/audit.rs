@@ -794,6 +794,14 @@ fn heading_rooms_in(
     inset: f64,
     out: &mut Vec<Problem>,
 ) {
+    // A list that heads its rows says the band it gives those headings: what it drew is what a
+    // heading over its first row takes, at the theme and text size the list stands in.
+    let band = match &node.layout {
+        Some(tilo_ui_base::widget::LayoutInfo::List(list)) => {
+            list.heading_band.map_or(band, f64::from)
+        }
+        _ => band,
+    };
     let pushed = node.test_id.clone().map(|id| keys.push(id)).is_some();
     let headings = node
         .semantics

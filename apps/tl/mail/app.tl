@@ -2279,15 +2279,10 @@ view unified(m: Mail) {
                 accounts_threads(m, shown, query)
             }
         }
-        // What the reading pane says before a conversation is opened. A conversation's page
-        // stands in its place once one is.
-        content: {
-            ui.EmptyState(
-                "No message selected",
-                message: "Choose a conversation from the list to read it here.",
-                icon: .mail,
-            )
-        }
+        // Nothing stands beside the list until a conversation is shown: with nothing chosen the
+        // window is the list, and a conversation opened from it brings the content column with
+        // its page. A pane saying only that nothing is chosen would take the room the rows list
+        // in.
     }
 }
 
@@ -3053,8 +3048,10 @@ view message(m: Message) {
                 on choose: forward_message(m)
             }
         }
+        // Who it went to reads on the message's own line, on the row's whole column: an
+        // address is a word of its own and the card's padding would cut it.
+        ui.Text("to {m.to}", role: .caption, secondary: true)
         ui.Card {
-            ui.Text("to {m.to}", role: .caption, secondary: true)
             if m.html != "" and formatted {
                 // What its sender formatted, read the one way every app reads a document: its
                 // paragraphs, lists, quotes, tables and links, and no script or style of it.
@@ -3477,14 +3474,18 @@ view editor(d: Draft) {
         // one stands where Send does: pressing it opens the Settings page that adds an account,
         // and the draft stays as it is. With one, the draft can also be kept in the account's
         // server Drafts folder for its other mail clients.
-        row {
+        // Send and what stands beside it: a phone's column holds them over more than one line,
+        // the way to add an account included, rather than letting the row run past the window.
+        row(wrap: true) {
             ui.Button("Discard", icon: .trash, role: .plain) {
                 on press: discard(mail, d)
             }
             ui.Button("Attach", icon: .paperclip) {
                 on press: file.choose(attach(d))
             }
-            spacer()
+            if space.width >= 40.0 {
+                spacer()
+            }
             if mail.accounts.is_empty() {
                 ui.Link(
                     "settings://external_accounts",

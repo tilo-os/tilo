@@ -318,14 +318,27 @@ impl NavShell {
         acted
     }
 
-    /// The ground a floating column stands on: the sidebar's drawer, or the
-    /// inspector's sheet with its grip.
+    /// The ground a floating column stands on: the sidebar's drawer, or
+    /// the inspector's drawer or sheet with its grip.
     pub(super) fn paint_drawer_ground(&self, f: &mut Frame<'_>, column: Column, rect: Rect) {
         if column == Column::Inspector {
-            self.inputs
-                .borrow()
-                .sheet
-                .paint(f.scene, f.transform, f.theme);
+            if matches!(self.geometry.inspector, InspectorPlacement::Drawer) {
+                // The inspector's drawer stands on the window's trailing edge, as the
+                // navigation drawer does on its leading one: square corners there, the floating
+                // radius on the edge over the content.
+                tilo_ui_chrome::widget::sidebar::paint_floating_drawer_on(
+                    f.scene,
+                    f.transform,
+                    rect,
+                    f.theme,
+                    Some(tilo_ui_chrome::widget::sidebar::SidebarSide::Right),
+                );
+            } else {
+                self.inputs
+                    .borrow()
+                    .sheet
+                    .paint(f.scene, f.transform, f.theme);
+            }
             let header = self.geometry.header(Column::Inspector);
             if header.height() > 0.0 {
                 let local = self.column_theme(f.theme, Some(Column::Inspector));
