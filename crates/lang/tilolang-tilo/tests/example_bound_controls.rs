@@ -92,6 +92,54 @@ fn field_edit(
     done
 }
 
+/// The key of the window's Restore defaults button.
+fn restore(view: &ViewInstance) -> String {
+    fn find(node: &tilolang_runtime::UiNode) -> Option<String> {
+        if node.kind == "ui.Button"
+            && node.props.get("label") == Some(&Value::text("Restore defaults"))
+        {
+            return Some(node.key.clone());
+        }
+        node.children.iter().find_map(find)
+    }
+    find(view.tree()).expect("the window has Restore defaults")
+}
+
+/// `field_edit` as an agent acting for the replica's person calls it.
+fn agent_field_edit(
+    r: &Replica,
+    at: &ResourceRef,
+    field: &str,
+    value: serde_json::Value,
+) -> Result<DynAction, String> {
+    let meta = r.host.package(APP).unwrap().meta;
+    let kind = meta.kind_of("Preferences");
+    let resource = at.id_string();
+    let args = serde_json::Map::from_iter([
+        ("field".to_owned(), serde_json::json!(field)),
+        ("value".to_owned(), value),
+    ]);
+    let caller = tilolang_tilo::publish::Caller {
+        actor: tilolang_tilo::runtime::ids::MemberId::agent("helper", &r.name).into(),
+        agent: true,
+        on_behalf_of: Some(r.name.clone()),
+        handed: false,
+        app: None,
+        run: None,
+    };
+    let done = r.carry_out(&PlanRequest {
+        app: APP,
+        kind: &kind,
+        action_id: tilolang_tilo::action::EDIT_TEXT_ACTION,
+        resource: Some(&resource),
+        args: &args,
+        caller: Some(&caller),
+        from: None,
+    });
+    r.commit();
+    done
+}
+
 /// The key of the control in `view` bound to the preferences' field `field`.
 fn control(r: &Replica, view: &ViewInstance, field: &str) -> String {
     let meta = r.host.package(APP).unwrap().meta;
@@ -200,9 +248,33 @@ fn a_viewer_cannot_change_preferences() {
         Some(&Value::Bool(false)),
         "the input disables itself"
     );
-    let _ = view.edit(&name, &Value::text("Eve"));
+    // The control's edit is refused by the system, not only by the control: an edit that
+    // arrives anyway is answered as refused, which the window's bar says in words.
+    assert_eq!(
+        view.edit(&name, &Value::text("Eve")).unwrap(),
+        tilolang_runtime::EditOutcome::Denied,
+        "the text input writes nothing"
+    );
+    assert_eq!(
+        view.edit(&control(&bo, &view, "volume"), &Value::Float(0.75))
+            .unwrap(),
+        tilolang_runtime::EditOutcome::Denied,
+        "nor does a control whose field an action settles"
+    );
     bo.commit();
     assert!(field_edit(&bo, &at, "name", serde_json::json!("Eve")).is_err());
+    assert!(
+        agent_field_edit(&bo, &at, "name", serde_json::json!("Eve")).is_err(),
+        "an agent acting for the viewer holds no more than they do"
+    );
+    assert!(
+        !matches!(
+            view.press(&restore(&view)),
+            Ok(tilolang_runtime::InvokeOutcome::Done(_))
+        ),
+        "the window's button runs nothing"
+    );
+    bo.commit();
     let meta = bo.host.package(APP).unwrap().meta;
     let reset = bo.host.runtime().invoke_action(
         &person("bo"),

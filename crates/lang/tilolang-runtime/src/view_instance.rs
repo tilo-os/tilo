@@ -2094,6 +2094,40 @@ impl ViewInstance {
         })
     }
 
+    /// Why the person at this window may not write a field of a resource of `pkg` straight from
+    /// the view `view_module`'s control, when they may not: the authority's answer to the edit,
+    /// the one that shows the control disabled ([`crate::host_ui`]), so a control a viewer
+    /// cannot use writes nothing however its edit arrives. `None` when the edit may go ahead.
+    fn edit_refused(&self, pkg: &Package, view_module: &ModuleHash) -> Option<EditOutcome> {
+        let ctx = ExecCtx {
+            invoker: self.live.viewer.clone(),
+            app: None,
+            chain: vec![view_module.clone()],
+            approved_by: None,
+            identity: None,
+            from: None,
+            at: None,
+            gesture: None,
+        };
+        let decision = self.core.decide_with(
+            &ctx,
+            &ActionInfo {
+                action: "$edit".into(),
+                app: AppId::from(pkg.meta.app.as_str()),
+                class: EffectClass::Undoable,
+                own: *view_module == pkg.hash,
+                module: pkg.hash.clone(),
+                target: None,
+                admitted: false,
+            },
+        );
+        match decision {
+            Decision::Deny => Some(EditOutcome::Denied),
+            Decision::Ask => Some(EditOutcome::NeedsApproval),
+            Decision::Allow => None,
+        }
+    }
+
     /// Edit the field a node is bound to, as an attributed change.
     ///
     /// # Errors
@@ -2176,6 +2210,9 @@ impl ViewInstance {
         if let Some(action) = crate::registry::settling_action(&pkg, &field.id) {
             return self.settle(action, &target, &field, &value, view_module, gesture);
         }
+        if let Some(refused) = self.edit_refused(&pkg, &view_module) {
+            return Ok(refused);
+        }
         // A resource of an app this host does not run is the app's own: the edit goes to it,
         // as an edit of a record held in one of its readings does, and never to this store,
         // which keeps none of the app's documents.
@@ -2251,32 +2288,8 @@ impl ViewInstance {
             }
         };
         let (pkg, field) = self.bound_field(&target, &field_id)?;
-        let ctx = ExecCtx {
-            invoker: self.live.viewer.clone(),
-            app: None,
-            chain: vec![view_module.clone()],
-            approved_by: None,
-            identity: None,
-            from: None,
-            at: None,
-            gesture: gesture.map(str::to_owned),
-        };
-        let decision = self.core.decide_with(
-            &ctx,
-            &ActionInfo {
-                action: "$edit".into(),
-                app: AppId::from(pkg.meta.app.as_str()),
-                class: EffectClass::Undoable,
-                own: view_module == pkg.hash,
-                module: pkg.hash.clone(),
-                target: None,
-                admitted: false,
-            },
-        );
-        match decision {
-            Decision::Deny => return Ok(EditOutcome::Denied),
-            Decision::Ask => return Ok(EditOutcome::NeedsApproval),
-            Decision::Allow => {}
+        if let Some(refused) = self.edit_refused(&pkg, &view_module) {
+            return Ok(refused);
         }
         let spec = crate::store::FieldSpec {
             id: field.id.clone(),
