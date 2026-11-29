@@ -1954,11 +1954,11 @@ d-turaaosk = Bereich Geräte
     .w-offloaded-work = Ausgelagerte Arbeit
     .w-takes-it = Übernimmt sie
     .w-does-not-take-it = Übernimmt sie nicht
-    .w-not-on-this-device = Nicht auf diesem Gerät
-    .w-your-work-runs-here = Deine Arbeit läuft hier
-    .w-your-work-is-stopped-here = Deine Arbeit ist hier gestoppt
     .w-stop-my-work-here = Meine Arbeit hier stoppen
     .w-run-my-work-here = Meine Arbeit hier ausführen
+    .w-your-work-here = Deine Arbeit hier
+    .w-runs = Läuft
+    .w-stopped = Gestoppt
 
 d-ofmlxj3n = Continuity pane
     .w-continuity = Kontinuität

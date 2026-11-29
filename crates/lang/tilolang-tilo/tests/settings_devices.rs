@@ -451,11 +451,11 @@ fn a_devices_row_says_what_it_does_for_the_person() {
         "Your shortcuts",
         "Your agents' turns",
         "Offloaded work",
-        "Not on this device",
+        "Your work here",
         "Runs them",
         "Takes them",
         "Takes it",
-        "Your work runs here",
+        "Runs",
     ] {
         assert!(shown.iter().any(|line| line == word), "{word}: {shown:?}");
     }

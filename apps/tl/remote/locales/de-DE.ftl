@@ -576,12 +576,11 @@ d-szvgr43g = Ansicht eines Tilo-Geräts
     .w-offloaded-work = Ausgelagerte Arbeit
     .w-takes-it = Wird übernommen
     .w-does-not-take-it = Wird nicht übernommen
-    .w-not-on-this-device = Nicht auf diesem Gerät
-    .w-your-work-runs-here = Deine Arbeit läuft hier
-    .w-your-work-is-stopped-here = Deine Arbeit ist hier gestoppt
     .w-stop-my-work-here = Meine Arbeit hier stoppen
     .w-run-my-work-here = Meine Arbeit hier ausführen
-    .w-remote-shows-what-the-device-says = Remote zeigt, was das Gerät über sich sagt. Sein Bildschirm und Desktop werden nie an ein anderes Gerät gestreamt.
+    .w-your-work-here = Deine Arbeit hier
+    .w-runs = Läuft
+    .w-stopped = Gestoppt
 
 d-64wgm7nd = Ein weiteres Tilo-Gerät der Person: seine Ansicht wird über das System erreicht, nie gestreamt.
     .doc = Ein Profil hier hält das Gerät unter den Maschinen, die eine Person erreicht; Remote führt seinen Bildschirm nicht aus.

@@ -424,18 +424,11 @@ struct ViewSource {
 /// share, without a module of its own.
 const VIEWS: &[(&str, &[ViewSource])] = &[(
     DEVICE_APP,
-    &[
-        ViewSource {
-            name: "device_view",
-            file: "crates/desktop/device-surfaces/views/device_view.tl",
-            source: include_str!("../../../desktop/device-surfaces/views/device_view.tl"),
-        },
-        ViewSource {
-            name: "device_work",
-            file: "crates/desktop/device-surfaces/views/device_work.tl",
-            source: include_str!("../../../desktop/device-surfaces/views/device_work.tl"),
-        },
-    ],
+    &[ViewSource {
+        name: "device_view",
+        file: "crates/desktop/device-surfaces/views/device_view.tl",
+        source: include_str!("../../../desktop/device-surfaces/views/device_view.tl"),
+    }],
 )];
 
 /// The apps the platform publishes to programs, one row each: where an app keeps the surface

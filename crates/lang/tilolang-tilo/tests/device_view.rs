@@ -147,7 +147,7 @@ fn facts(view: &ViewInstance) -> Vec<String> {
         read("Your shortcuts"),
         read("Your agents' turns"),
         read("Offloaded work"),
-        read("Not on this device"),
+        read("Your work here"),
     ]
 }
 
@@ -181,7 +181,6 @@ fn the_page_names_the_device_and_where_it_is() {
     let (_held, page) = window("page");
     let shown = texts(&page);
     for word in [
-        "This device",
         "Name",
         "Ada's desktop",
         "Here now",
@@ -190,6 +189,10 @@ fn the_page_names_the_device_and_where_it_is() {
     ] {
         assert!(shown.iter().any(|line| *line == word), "{word}: {shown:?}");
     }
+    assert!(
+        !shown.iter().any(|line| line == "This device"),
+        "the page's title names the device, so no heading repeats it: {shown:?}"
+    );
     let (_held, row) = window("row");
     let shown = texts(&row);
     assert!(
@@ -297,9 +300,9 @@ fn remote_draws_the_device_through_the_devices_own_view() {
         .map(|w| w.text.as_str())
         .collect();
     for word in [
-        "This device",
         "Here now",
         "Workspaces it keeps",
+        "Your work here",
         "Stop my work here",
     ] {
         assert!(

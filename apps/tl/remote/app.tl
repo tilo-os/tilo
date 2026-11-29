@@ -710,7 +710,7 @@ view window(r: Remote) {
                 if let c = shown {
                     ui.NavItem(
                         "session",
-                        "Session",
+                        if c.kind == .tilo { "Device" } else { "Session" },
                         icon: if c.kind == .ssh { .square_terminal } else { .screen_share },
                     )
                 }
@@ -796,7 +796,7 @@ view window(r: Remote) {
                         if c.kind == .tilo {
                             // A device's page stands longer than a phone's window: it scrolls as
                             // one, its address and facts inside the content's own gutter.
-                            ui.Scroll {
+                            ui.Scroll(fill) {
                                 stack(padding: .section) {
                                     device_page(c)
                                 }
@@ -1474,15 +1474,9 @@ view connection_page(c: Connection) {
 }
 
 /// A Tilo device's page: what the system says of the device, drawn by the device's own view —
-/// the same one Settings shows a device's row with — and Remote's word on what it never does
-/// with it. Its windows open here as the person's own when their apps draw from synced state; an
-/// app with no Tilo view of its own is shared one window at a time, never the whole desktop.
+/// the same one Settings shows a device's row with. Its windows open here as the person's own
+/// when their apps draw from synced state; an app with no Tilo view of its own is shared one
+/// window at a time, never the whole desktop.
 view device_page(c: Connection) {
-    ui.Text(c.host, role: .code)
     device.device_view(device.devices, key: c.host, place: "page")
-    ui.Text(
-        "Remote shows what the device says of itself. Its screen and desktop are never streamed to another device.",
-        role: .caption,
-        secondary: true,
-    )
 }
