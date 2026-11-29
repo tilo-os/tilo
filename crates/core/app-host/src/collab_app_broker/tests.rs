@@ -239,9 +239,6 @@ pub struct TestActionDirectory {
     /// How many asks are answered as an app publishing a change does before
     /// its next directory answers them.
     pub publishing: usize,
-    /// How many asks are answered as the directory from before an app
-    /// published an action does — `NotFound` — before its next one answers.
-    pub resolve_misses: usize,
 }
 
 impl TestActionDirectory {
@@ -340,12 +337,6 @@ impl wire::DirectorySource for TestActionDirectoryServer {
         if state.publishing > 0 {
             state.publishing = state.publishing.saturating_sub(1);
             return Box::pin(std::future::ready(Err(runtime_collab::PUBLISHING.into())));
-        }
-        if state.resolve_misses > 0 {
-            state.resolve_misses = state.resolve_misses.saturating_sub(1);
-            return Box::pin(std::future::ready(Ok(
-                runtime_collab::ActionDirectoryResolution::NotFound,
-            )));
         }
         let resolution = match state.resolve_mode {
             // As a current owner does: the revision it resolved at.
@@ -698,7 +689,6 @@ fn local_directory_fixture_with_authority_on(
         query_count: 0,
         resolve_count: 0,
         publishing: 0,
-        resolve_misses: 0,
     }));
     let directory: Rc<dyn wire::DirectorySource> = Rc::new(TestActionDirectoryServer {
         state: Rc::clone(&directory_state),

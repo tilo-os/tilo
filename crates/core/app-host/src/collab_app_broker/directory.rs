@@ -424,12 +424,6 @@ pub(super) const DIRECTORY_MAX_CONFIRMATION_BYTES: usize = 4 * 1024;
 /// deadline, never this pause, decides when to stop.
 const DIRECTORY_REPUBLISH_PAUSE: Duration = Duration::from_millis(5);
 
-/// How many asks an empty revision's `NotFound` is given while an app finishes publishing: a
-/// press that lands between an app's change and the directory it publishes for it resolves
-/// against the directory from before, and the app's next one answers it. An address no next
-/// directory offers is no action, answered once these asks are spent.
-const DIRECTORY_NOT_FOUND_ASKS: u32 = 100;
-
 /// Why one ask of an app's directory did not answer: the app is between
 /// revisions, so asking again once its next one is published answers it, or
 /// it refused, saying why.
@@ -1266,7 +1260,6 @@ impl AppBrokerState {
         let (revision, resource, action) = target;
         validate_directory_target_input(cluster_id, revision, resource, action, None)
             .map_err(|error| error.to_string())?;
-        let mut not_found = 0_u32;
         loop {
             let Ok(registered) = directories.registered(peer_id, cluster_id) else {
                 tokio::time::sleep(DIRECTORY_REPUBLISH_PAUSE).await;
@@ -1281,15 +1274,6 @@ impl AppBrokerState {
                 )
                 .await
             {
-                // The directory answered from before the app published the action: its next one
-                // answers the press. A named revision is not retried — its answer is about that
-                // revision alone.
-                Ok(runtime_collab::ActionDirectoryResolution::NotFound)
-                    if revision.is_empty() && not_found < DIRECTORY_NOT_FOUND_ASKS =>
-                {
-                    not_found = not_found.saturating_add(1);
-                    tokio::time::sleep(DIRECTORY_REPUBLISH_PAUSE).await;
-                }
                 Ok(resolution) => return Ok(resolution),
                 Err(Unserved::Refused(reason)) => return Err(reason),
                 // A resolution names no page, so no continuation is stale here.
