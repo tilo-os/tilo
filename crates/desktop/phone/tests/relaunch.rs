@@ -31,10 +31,22 @@ const PHONE: &str = "so.tilo.phone";
 fn a_signed_in_phone_opens_its_window_in_the_workspace() {
     let (home, server) = server::for_phone();
 
-    // The phone's first launch: the person signs in with the ticket their laptop printed, and
-    // the phone closes.
+    // The phone's first launch: the person signs in with the ticket their laptop printed, the
+    // phone holds their own workspace, and the phone closes.
     {
         let joined = server::joined(&server);
+        let own = server.own();
+        support::until("the phone holds the person's own workspace", || {
+            let devices = joined
+                .phone
+                .devices()
+                .map_err(|error| format!("{error:#}"))?;
+            if devices.workspaces.iter().any(|held| held.key == own) {
+                Ok(())
+            } else {
+                Err(format!("{devices:?}"))
+            }
+        });
         joined.phone.stop().expect("the phone's daemon stops");
     }
 
