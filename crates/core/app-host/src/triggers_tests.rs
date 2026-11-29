@@ -2077,6 +2077,32 @@ async fn found_party_emoji(
         .unwrap();
 }
 
+/// `workspace` names its person `name`, through the page request their own device signs, as a
+/// session's does: what its member list, and a shortcut's workspace input, read them by.
+async fn name_themselves(
+    workspaces: &Workspaces,
+    workspace: &str,
+    cert: &tilo_user_identity::DeviceCert,
+    name: &str,
+) {
+    let named = workspaces
+        .page_workspaces(
+            cert,
+            tilo_server_protocol::workspaces::WorkspacesRequest::Name {
+                workspace: workspace.to_owned(),
+                name: name.to_owned(),
+            },
+        )
+        .await;
+    assert!(
+        matches!(
+            named,
+            tilo_server_protocol::workspaces::WorkspacesReply::Named
+        ),
+        "the person is named in the workspace: {named:?}"
+    );
+}
+
 /// The inputs a shortcut declares that its host binds are filled on every firing: the
 /// workspace it runs in with each member's role and the public address of their picture, the
 /// workspace's own emoji, and what fired it.
@@ -2118,6 +2144,9 @@ async fn a_host_fills_the_workspace_emoji_and_context_inputs_a_shortcut_declares
     let workspace = workspaces.create("Lounge").await.unwrap().workspace;
     // This host serves its people's pictures at its site, and keeps one for the owner.
     workspaces.advertises_at("https://eu1.tilo.sh");
+    // The owner names themself through the page request their device signs, as a session's
+    // does: the workspace's member list is what a shortcut's workspace input reads.
+    name_themselves(workspaces, &workspace, &cert, "Ada").await;
     workspaces.person_names(Arc::new(ChatProfile {
         root: cert.user_public_key,
         photo: PNG.to_vec(),
