@@ -2143,6 +2143,8 @@ impl Workspaces {
         self.stop_serving(hosted.workspace_id()).await;
         tracing::info!(%workspace, workspace_id = %hosted.workspace_id(), "hosted workspace released");
         drop(hosted);
+        // The person's list enters it here no more.
+        self.unreach_here(workspace).await;
         let _ = self.inner.changes.send(workspace.to_owned());
         // What this device decides for others no longer covers the workspace: whoever follows
         // that, the Files mounts among them, is woken to make what it enforces again. A build

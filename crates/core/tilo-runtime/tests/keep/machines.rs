@@ -798,6 +798,123 @@ async fn a_new_device_enters_a_workspace_where_it_is_kept_now() {
     );
 }
 
+/// The addresses `workspaces`' copy of the person's own workspace `own` lists `workspace` at, by
+/// device key: none while it lists no address for it.
+async fn addresses_at(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    own: &str,
+    workspace: WorkspaceId,
+) -> std::collections::BTreeMap<String, String> {
+    use tilo_workspace_service::workspaces::person_workspace;
+    person_workspace::read_on::<tilo_user_identity::WorkspaceList>(
+        workspaces,
+        own,
+        tilo_server_protocol::workspaces::IDENTITY_LIST,
+    )
+    .await
+    .ok()
+    .and_then(|list| Some(list.get(workspace)?.addresses.clone()))
+    .unwrap_or_default()
+}
+
+/// A device that lets a workspace go takes its address for it off the person's list in the same
+/// step, and a device of theirs that enters from the list then enters at the device still keeping
+/// it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_lets_a_workspace_go_takes_its_address_off_the_list() {
+    use tilo_server_protocol::workspaces::IDENTITY_LIST;
+    use tilo_workspace_service::workspaces::{person_list, person_workspace};
+    let alice = TestUser::fresh("Alice");
+    let (laptop, nas) = (
+        alice.enrol("laptop", DeviceCapabilities::primary()),
+        alice.enrol("nas", DeviceCapabilities::member()),
+    );
+    let laptop_host = own_host(&alice, &laptop).await;
+    let workspaces = laptop_host.host.workspaces();
+    person_workspace::found(workspaces).await.unwrap();
+    let nas_host = crate::keep::common::serve_on(&alice, &nas, WorkSetting::own_person()).await;
+    join_person_workspace(&laptop_host, &nas, &nas_host).await;
+    let own = person_workspace_id(&alice.user_pk);
+    let made = workspaces.create("Notes").await.unwrap();
+    workspaces
+        .attach_server(
+            &made.workspace,
+            nas.device_pubkey(),
+            nas_host.host.node_addr(),
+            tilo_peer_state::CopyRole::KeyHolder,
+        )
+        .await
+        .unwrap();
+    let hosts = workspaces.hosts(&made.workspace).await.unwrap();
+    let nas_hint = hosts
+        .iter()
+        .find(|hint| hint.host.device_public_key == nas.device_pubkey())
+        .unwrap();
+    // The person's list says where each device keeping it is entered, as their session says it.
+    person_workspace::apply_actions_on(
+        workspaces,
+        &own,
+        IDENTITY_LIST,
+        vec![person_list::reaching(&made.workspace, nas.device_pubkey(), nas_hint).unwrap()],
+        None,
+    )
+    .await
+    .unwrap();
+    let nas_key = hex::encode(nas.device_pubkey());
+    tilo_test_env::within("the nas reads its own address on the list", async {
+        while !addresses_at(nas_host.host.workspaces(), &own, made.workspace_id)
+            .await
+            .contains_key(&nas_key)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+
+    assert!(
+        workspaces
+            .detach_host(&made.workspace, nas.device_pubkey(), None)
+            .await
+            .unwrap()
+    );
+    let addresses = tilo_test_env::within("the list drops the nas's address", async {
+        loop {
+            let addresses = addresses_at(workspaces, &own, made.workspace_id).await;
+            if !addresses.contains_key(&nas_key) {
+                break addresses;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(
+        addresses.keys().cloned().collect::<Vec<_>>(),
+        vec![hex::encode(laptop.device_pubkey())],
+        "the laptop keeps it and is still listed"
+    );
+
+    let phone = alice.enrol("phone", DeviceCapabilities::member());
+    let phone = member_host(&alice, &phone).await;
+    let listed = addresses
+        .values()
+        .map(|address| postcard::from_bytes(&hex::decode(address).unwrap()).unwrap())
+        .collect();
+    let entering = phone
+        .host
+        .workspaces()
+        .hold_as_members([(made.workspace_id, listed)]);
+    let missing = tilo_test_env::within("the phone enters from the list", entering).await;
+    assert!(missing.is_empty(), "the laptop lets it in: {missing:?}");
+    assert!(
+        phone
+            .host
+            .workspaces()
+            .is_member(&made.workspace)
+            .await
+            .unwrap()
+    );
+}
+
 /// A Wi-Fi passphrase one device of the person kept, and what that device says
 /// of itself, reach a device of theirs taken in later through their own
 /// workspace: the new device reads both as the first one wrote them.

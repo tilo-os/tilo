@@ -214,6 +214,17 @@ impl WorkspaceList {
         self.entry(&workspace)?.addresses.insert(device, address);
         Ok(())
     }
+
+    /// Say `device` is entered at `workspace` no more: it let the workspace go. A workspace the
+    /// list does not name, or names without that device's address, stays as it is.
+    #[action(housekeeping)]
+    pub fn unreach_workspace(&mut self, workspace: String, device: String) -> Result<(), Refusal> {
+        validate_key(&device)?;
+        if let Ok(listed) = self.entry(&workspace) {
+            listed.addresses.remove(&device);
+        }
+        Ok(())
+    }
 }
 
 /// `workspace` as a workspace's id.

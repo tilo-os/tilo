@@ -76,6 +76,12 @@ pub fn reaching_at(workspace: &str, device: [u8; 32], hint: &str) -> Invoke<Work
     ))
 }
 
+/// The change that says `device` is entered at `workspace` no more: it let it go.
+#[must_use]
+pub fn unreaching(workspace: &str, device: [u8; 32]) -> Invoke<WorkspaceList> {
+    WorkspaceList::UNREACH_WORKSPACE.with((workspace.to_owned(), hex::encode(device)))
+}
+
 /// The change that shows `workspace` on `device`, one of the person's, or keeps it off there.
 #[must_use]
 pub fn showing(workspace: &str, device: [u8; 32], shown: bool) -> Invoke<WorkspaceList> {
@@ -128,6 +134,44 @@ impl Workspaces {
     pub async fn unlist_for(&self, person: &[u8; 32], workspace: &str) -> bool {
         self.write_person_list(person, vec![unlisting(workspace)])
             .await
+    }
+
+    /// Take this device's address for `workspace`, which it let go, off its person's list, as
+    /// part of letting it go: the entry is under this device's own key, and no other device takes
+    /// it off. A device that keeps no copy of their own workspace has no list to write, and one
+    /// the list names no address of writes nothing.
+    pub(super) async fn unreach_here(&self, workspace: &str) {
+        let cert = self.device_cert();
+        let (device, own) = (
+            cert.device_public_key,
+            person_workspace_id(&cert.user_public_key),
+        );
+        if workspace == own || self.state(&own).await.is_none() {
+            return;
+        }
+        let key = hex::encode(device);
+        let listed = person_workspace::read_on::<WorkspaceList>(self, &own, IDENTITY_LIST)
+            .await
+            .ok()
+            .and_then(|list| {
+                let id = tilo_server_protocol::WorkspaceId::parse(workspace)?;
+                Some(list.get(id)?.addresses.contains_key(&key))
+            })
+            .unwrap_or(false);
+        if !listed {
+            return;
+        }
+        if let Err(error) = person_workspace::apply_actions_on(
+            self,
+            &own,
+            IDENTITY_LIST,
+            vec![unreaching(workspace, device)],
+            None,
+        )
+        .await
+        {
+            tracing::warn!(%error, %workspace, "this device's address stays on the person's list");
+        }
     }
 
     /// List every workspace this host records `person` in, one they made and one they were invited
