@@ -718,7 +718,7 @@ impl Workspaces {
     /// reads them.
     ///
     /// # Errors
-    /// As [`Self::record_entries`].
+    /// As [`Self::record_entries`], for a name an app's own reader reads.
     pub fn record_entries_of(
         &self,
         workspace: &str,
@@ -732,10 +732,17 @@ impl Workspaces {
         if let Some(entries) = self.system_record_entries(workspace, app, document)? {
             return Ok(entries);
         }
-        let records = self
-            .tilolang()
-            .ok_or_else(|| "this device runs no tilolang runtime".to_owned())?
-            .records;
+        // A name goes to the app's own reader only where this device has one for the app: the
+        // package it installed, or the one this build carries. A system owner's document, and one
+        // no package reads (a workspace's list of the apps it runs), is no index work: nothing of
+        // an app's own reads it, so no read fails for it.
+        let Some(tilolang) = self.tilolang() else {
+            return Ok(Vec::new());
+        };
+        if installed.is_none() && !tilolang.records.built_in(app) {
+            return Ok(Vec::new());
+        }
+        let records = tilolang.records;
         let record = self.record_to_read(workspace, app, person);
         // Without the policy nobody's reads are known, and every resource would read as anyone's.
         let policy = self

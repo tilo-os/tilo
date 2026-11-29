@@ -3613,6 +3613,25 @@ mod tests {
         (records, search)
     }
 
+    /// Every document of `workspace`'s store that holds a record the system keeps, by the app
+    /// that keeps it: what a write of one names where it lands.
+    async fn system_documents(workspaces: &Workspaces, workspace: &str) -> Vec<(String, String)> {
+        let reading = workspaces.reading_now(workspace).await.unwrap();
+        let store = reading.store();
+        let mut documents = Vec::new();
+        for declared in crate::workspaces::system_records::records() {
+            let kind = (declared.kind)().kind();
+            for id in store.ids_of(kind) {
+                if let Some(held) = store.index().get(kind, id) {
+                    documents.push((declared.app.to_owned(), held.doc.clone()));
+                }
+            }
+        }
+        documents.sort();
+        documents.dedup();
+        documents
+    }
+
     /// What `caller` finds for `query`, once the index has read the workspace's records.
     async fn found(search: &IndexSearch, caller: &Caller, query: &str) -> Vec<Found> {
         let started = std::time::Instant::now();
@@ -3694,6 +3713,43 @@ mod tests {
             only(found(&search, &caller, "fastmail").await).about,
             Some(IndexKind::Account)
         );
+    }
+    /// A busy workspace takes many writes to the system's records, each naming the store
+    /// document it landed in, as a peer's write of it or an app's own store write does: every
+    /// record those documents hold is found, and no read of the store fails.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_systems_records_are_indexed_from_the_documents_a_write_names() {
+        use tilo_resource::search_index::IndexKind;
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let (records, search) = indexed(workspaces);
+        let caller = caller_of(workspaces, &workspace);
+        system_records_held(workspaces, &workspace).await;
+        let documents = system_documents(workspaces, &workspace).await;
+        assert!(
+            documents.len() >= 3,
+            "the writes place their records in documents: {documents:?}"
+        );
+        for (app, document) in &documents {
+            records.changed(&workspace, app, document);
+        }
+        // A document no app here reads holds no record the index reads: it is no index work,
+        // and no read of the store fails for it.
+        records.changed(&workspace, "tilo.workspace", "*/workspace.apps#0");
+        assert_eq!(
+            only(found(&search, &caller, "laptop").await).about,
+            Some(IndexKind::Device)
+        );
+        assert_eq!(
+            only(found(&search, &caller, "fastmail").await).about,
+            Some(IndexKind::Account)
+        );
+        assert_eq!(
+            only(found(&search, &caller, "aria").await).about,
+            Some(IndexKind::Person)
+        );
+        assert_eq!(records.failed_reads(), 0, "no read of the store fails");
     }
     /// A workspace's file is found by its name and opens in Files at its path: the tree's own
     /// record lists its chunks, a file lives in a chunk, and the system reads them as one tree.

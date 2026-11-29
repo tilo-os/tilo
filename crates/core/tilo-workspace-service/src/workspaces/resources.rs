@@ -2224,13 +2224,17 @@ impl Workspaces {
                 .collect(),
         )
     }
-    /// What the record `record` of `app` in `workspace` publishes to search, where the system is
-    /// the one that keeps that kind: each row of it, read from the store as every record of the
-    /// workspace is, with no window open. `None` for a record of a kind that is no system
-    /// record's.
+    /// What `record` of `app` in `workspace` publishes to search, where the system is the one
+    /// that keeps its kind: each row of the records it names, read from the store as every
+    /// record of the workspace is, with no window open. `None` for a record of a kind that is
+    /// no system record's.
+    ///
+    /// A write names the store document it landed in, which holds the app's records; a write of
+    /// one record names the record; an edit names the content document of one. Every one of them
+    /// is read as the records it names, so no name a change lands in is a read that fails.
     ///
     /// # Errors
-    /// The workspace is not held here, or the type does not read the record.
+    /// The workspace is not held here, or a type does not read its record.
     pub(crate) fn system_record_entries(
         &self,
         workspace: &str,
@@ -2247,20 +2251,52 @@ impl Workspaces {
             .ok_or_else(|| "this device does not have that workspace".to_owned())?;
         let entries = {
             let mut store = reading.store();
-            // An app that keeps a system record keeps its own documents beside it (Chat's
-            // conversations beside the workspace's emoji): a document the store holds no system
-            // kind of is the app's, read through the app as every app's document is.
-            let Some(kind) =
-                record_changes::kind_of(&self.inner.host.surfaces, &store, app, None, record)
-            else {
-                return Ok(None);
+            let named: Vec<(String, String)> = if let Some((kind, id)) =
+                tilo_resource_store::content_resource(record)
+            {
+                // An edit of a resource's text names the document the text is kept in.
+                vec![(kind.to_owned(), id.to_owned())]
+            } else if collab_types::is_store_document(record) {
+                // A document of the store holds the resources its writes placed there.
+                store
+                    .index()
+                    .held(record)
+                    .map(|(kind, id)| (kind.to_owned(), id.to_owned()))
+                    .collect()
+            } else {
+                // A record's own name: the one resource it is. An app that keeps a system record
+                // keeps its own documents beside it (Chat's conversations beside the workspace's
+                // emoji): a name the store holds no system kind of is the app's, read through the
+                // app as every app's document is.
+                let Some(kind) =
+                    record_changes::kind_of(&self.inner.host.surfaces, &store, app, None, record)
+                else {
+                    return Ok(None);
+                };
+                vec![(kind, record.to_owned())]
             };
-            let entries = super::system_records::entries(&mut store, app, &kind, record)?;
+            let named: Vec<_> = named
+                .into_iter()
+                .filter(|(kind, _)| super::system_records::of(app, kind).is_some())
+                .collect();
+            // A store places each kind in its own documents: one that holds no system kind holds
+            // the app's own (Chat's conversations beside the workspace's emoji), read through the
+            // app as every app's document is.
+            if named.is_empty() {
+                return Ok(None);
+            }
+            let mut entries = Vec::new();
+            for (kind, id) in named {
+                entries.extend(
+                    super::system_records::entries(&mut store, app, &kind, &id)?
+                        .unwrap_or_default(),
+                );
+            }
             drop(store);
             entries
         };
         drop(reading);
-        Ok(entries)
+        Ok(Some(entries))
     }
 }
 

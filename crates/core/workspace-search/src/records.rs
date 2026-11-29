@@ -118,6 +118,9 @@ pub struct RecordIndex {
     cleared: Mutex<BTreeSet<(String, String)>>,
     /// The workspaces this device held when they were last read whole ([`RecordIndex::sweep`]).
     swept: Mutex<BTreeSet<String>>,
+    /// How many reads of the workspaces' stores failed: what a test checks is none.
+    #[cfg(any(test, feature = "test-support"))]
+    failed: std::sync::atomic::AtomicU64,
     /// Wakes the worker: a record is waiting.
     wake: std::sync::mpsc::Sender<()>,
 }
@@ -140,6 +143,8 @@ impl RecordIndex {
             sealed: Mutex::new(BTreeSet::new()),
             cleared: Mutex::new(BTreeSet::new()),
             swept: Mutex::new(BTreeSet::new()),
+            #[cfg(any(test, feature = "test-support"))]
+            failed: std::sync::atomic::AtomicU64::new(0),
             wake,
         });
         // The worker reads the documents and the app's reader, neither of which may hold up the
@@ -179,13 +184,33 @@ impl RecordIndex {
                         queued.insert((workspace.clone(), app, record));
                     }
                 }
-                Err(error) => tracing::warn!(
-                    %error,
-                    %workspace,
-                    "the records search holds are not listed"
-                ),
+                Err(error) => {
+                    self.read_failed();
+                    tracing::warn!(
+                        %error,
+                        %workspace,
+                        "the records search holds are not listed"
+                    );
+                }
             }
         }
+    }
+
+    /// A read of the workspaces' stores failed, where a test asks that none did.
+    #[cfg(any(test, feature = "test-support"))]
+    fn read_failed(&self) {
+        self.failed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    fn read_failed(&self) {}
+
+    /// How many reads of the workspaces' stores failed.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn failed_reads(&self) -> u64 {
+        self.failed.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// `record` of `app` changed in `workspace`: read it on the next pass, once however often it
@@ -240,6 +265,7 @@ impl RecordIndex {
                     continue;
                 }
                 Err(error) => {
+                    self.read_failed();
                     tracing::warn!(%error, %workspace, %app, %record, "a record is not indexed");
                     continue;
                 }
@@ -268,6 +294,7 @@ impl RecordIndex {
                 // Read again with the next write there, which may be the keys or the policy
                 // arriving.
                 Err(error) => {
+                    self.read_failed();
                     tracing::warn!(
                         %error,
                         %workspace,
@@ -443,6 +470,7 @@ mod tests {
             sealed: Mutex::new(BTreeSet::new()),
             cleared: Mutex::new(BTreeSet::new()),
             swept: Mutex::new(BTreeSet::new()),
+            failed: std::sync::atomic::AtomicU64::new(0),
             wake: std::sync::mpsc::channel().0,
         };
         // What the device holds, published first: each document read once.
