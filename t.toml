@@ -4146,6 +4146,29 @@ egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
 timeout_secs = 5400
 default = false
+# The programs the test families start with features of their own, built as t builds a family's
+# `starts` (one cargo build each, the package alone, the family's dev profile or the start's own),
+# through the families' wrapper, in cargo's JSON messages as t asks for them (cargo hands rustc
+# options by it, which a compile's cache key holds) and with no environment of their own, of main's
+# newest head (`warm`): the session's and the daemon's test runs (app-open-budget, the `test` family's) then
+# find each compile in the cache. Unwarmed, they were four cargo builds one after another inside
+# every such run after main moved, about 12 of app-open-budget's 19-minute build.
+[[check]]
+name = "test-started-programs"
+run = """set -eu
+w="bash tools/ci/nextest.sh cargo build --message-format json --locked"
+$w --package tilo-daemon --bin tilo-runtime --features test-support,agents
+$w --package launcher --bin tilo-launcher --features dev-overrides
+$w --profile test --package tilolang-process --bin tilolang-process --features app-launch
+$w --package tilo-test-env --bin tilo-capability-probe --package install --bin tilo-install --package ush --bin tilo-ush --package tilo-cli --bin tilo --package tilo-fs --bin fs --package discord --bin discord
+"""
+cargo = "build --locked --package tilo-daemon --bin tilo-runtime --features test-support,agents"
+needs = ["font-seed", "test-assets"]
+on = ["warm"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+timeout_secs = 5400
+default = false
 [[check]]
 name = "session-cli"
 # The development session's cli piece: the `tilolang` CLI and `tilolang-std`.
