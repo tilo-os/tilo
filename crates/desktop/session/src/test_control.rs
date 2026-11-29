@@ -219,6 +219,8 @@ pub(crate) struct Session<'a> {
     /// Whether the resources of the apps the session runs itself are kept in the workspace the
     /// person is in, rather than where the session started them.
     pub(crate) apps_kept: bool,
+    /// Where keeping them there stands: kept, refused and why, or what it waits on.
+    pub(crate) apps_in_workspace: String,
     pub(crate) handle: &'a DesktopHandle,
     pub(crate) overlays: &'a Overlays,
     /// Whether the overview the person sees is up, as the shell's surfaces turn it.

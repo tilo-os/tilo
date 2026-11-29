@@ -57,7 +57,14 @@ impl crate::Shared {
         let Some(store) = (self.held_stores)(workspace.clone(), runtime) else {
             return waits("this device's workspace service holds no store of the workspace");
         };
-        let kept = match self.services.borrow_mut().keep_in_workspace(&store) {
+        // The move reads what the workspace has of each app before writing there: it waits for
+        // the device's answers, as a refusal on an answer still on its way is asked again only
+        // once the workspace moves on, and would leave the records where they are for good.
+        let moved = {
+            let _waits = WaitsForAnswers::now();
+            self.services.borrow_mut().keep_in_workspace(&store)
+        };
+        let kept = match moved {
             Ok(_) => AppStores::Kept,
             Err(error) => {
                 tracing::warn!(%error, "the apps' resources are not kept in the workspace");
@@ -266,6 +273,37 @@ struct HeldStore {
 /// answers at once answers within this, and one that does not costs the pass no more.
 const COMMAND_WAIT: std::time::Duration = std::time::Duration::from_millis(10);
 
+std::thread_local! {
+    /// Whether a command on this thread waits for the device's answer rather than a pass's
+    /// patience: set while the apps' records move into the workspace.
+    static WAITS_FOR_ANSWERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Commands on this thread wait for the device's answers until this is dropped.
+struct WaitsForAnswers;
+
+impl WaitsForAnswers {
+    fn now() -> Self {
+        WAITS_FOR_ANSWERS.set(true);
+        Self
+    }
+}
+
+impl Drop for WaitsForAnswers {
+    fn drop(&mut self) {
+        WAITS_FOR_ANSWERS.set(false);
+    }
+}
+
+/// How long a command on this thread waits for the device now.
+fn patience() -> std::time::Duration {
+    if WAITS_FOR_ANSWERS.get() {
+        std::time::Duration::MAX
+    } else {
+        COMMAND_WAIT
+    }
+}
+
 /// The answers the daemon is giving, by app and command: each asked once, read by the pass that
 /// asks again.
 #[derive(Default)]
@@ -286,7 +324,7 @@ fn answered_within(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(pending) = held.pending.remove(&key) {
-        match pending.recv_timeout(COMMAND_WAIT) {
+        match pending.recv_timeout(patience()) {
             Ok(answer) => return answer,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 held.pending.insert(key, pending);
@@ -304,7 +342,7 @@ fn answered_within(
         // device again.
         let _ = done.send(ask());
     });
-    if let Ok(answer) = answer.recv_timeout(COMMAND_WAIT) {
+    if let Ok(answer) = answer.recv_timeout(patience()) {
         return answer;
     }
     asked
@@ -476,7 +514,41 @@ mod tests {
         reason = "test fixtures: a failed step is the assertion"
     )]
 
-    use super::{Asked, answered_within};
+    use super::{Asked, WaitsForAnswers, answered_within};
+
+    /// A move of the apps' records waits for the device's answer however slow: one refused on an
+    /// answer still on its way would leave the records outside the workspace for good.
+    #[test]
+    fn a_move_waits_for_the_device_to_answer() {
+        let asked = std::sync::Mutex::new(Asked::default());
+        // The device answers only once the test lets it, well after a pass's patience.
+        let (answer_now, device_answers) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let _ = answer_now.send(());
+        });
+        let waits = WaitsForAnswers::now();
+        let answer = answered_within(&asked, "key".to_owned(), move || {
+            device_answers.recv().unwrap();
+            Ok(b"kept".to_vec())
+        });
+        assert_eq!(
+            answer.unwrap(),
+            b"kept",
+            "the move read the device's answer"
+        );
+        drop(waits);
+        // A device that never answers: the pass after the move goes on without it.
+        let (_never, no_answer) = std::sync::mpsc::channel::<()>();
+        let after = answered_within(&asked, "other".to_owned(), move || {
+            let _ = no_answer.recv();
+            Ok(b"later".to_vec())
+        });
+        assert!(
+            after.is_err(),
+            "a pass after the move waits no longer: {after:?}"
+        );
+    }
 
     /// A device slow to answer costs the pass its patience and no more: the command is answered
     /// from the thread it was asked on when the answer came, and the pass that asks again reads

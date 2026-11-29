@@ -2341,11 +2341,16 @@ impl Device {
     /// workspace it is in, failing with what its session warned if they never are.
     pub fn wait_apps_kept(&self) {
         let until = tilo_test_env::hang_deadline();
-        while self.state()["state"]["apps_kept_in_workspace"].as_bool() != Some(true) {
+        loop {
+            let state = self.state();
+            if state["state"]["apps_kept_in_workspace"].as_bool() == Some(true) {
+                break;
+            }
             assert!(
                 Instant::now() < until,
-                "{} never kept its apps' resources in the workspace:\n{}",
+                "{} never kept its apps' resources in the workspace ({}):\n{}",
                 self.label,
+                state["state"]["apps_in_workspace"],
                 self.warnings(),
             );
             std::thread::sleep(Duration::from_millis(200));
