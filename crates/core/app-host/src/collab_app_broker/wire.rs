@@ -631,8 +631,16 @@ impl JoinedChannel {
         let current = self
             .state
             .revalidate_admission(&self.route(), &self.verified_identity)?;
-        let request = RemoteActionFrame::decode(frame)
+        let mut request = RemoteActionFrame::decode(frame)
             .map_err(|error| BrokerError::failed(error.to_string()))?;
+        // The proof a call carries is the dispatch's to attach: the invocation an agent signed,
+        // while the app runs it ([`AppBrokerState::with_served_proof`]). One an app put on its
+        // call itself, an invocation it saw, is dropped, so its call is decided as what it is.
+        if current.agent_id.is_none()
+            && let tilo_actions::remote::RemoteActionMessage::Invoke(invoke) = &mut request.message
+        {
+            invoke.signed = None;
+        }
         // A person's approve reaches a call only from the store that kept it, handed to the
         // dispatch that admits it again in this process: never on a connection's frame, where an
         // app would confirm by its own word what its person was asked.

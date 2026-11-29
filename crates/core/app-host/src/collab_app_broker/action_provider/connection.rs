@@ -82,23 +82,27 @@ impl AppBrokerState {
         answer
     }
 
-    /// `request`, a call the app `caller` names makes while it runs the invocation its
-    /// `on_behalf_of` names, carrying that invocation as its proof when this device took it and
-    /// the invocation called that app: the device's word is which app made the call, and its
-    /// signature on the request that leaves it says so. What an app on this device sent in its
-    /// place is dropped, so an app never hands over a proof it saw before; a call another device
-    /// brought keeps the proof that device attached. Any other call leaves as it is.
+    /// `request`, a call the app `caller` names makes, carrying as its proof the invocation its
+    /// `on_behalf_of` names when this device took it, it still runs, and it called that app: the
+    /// device's word is which app made the call, and its signature on the request that leaves it
+    /// says so. Whatever proof an app on this device put on its call itself is dropped, so an app
+    /// never hands over a proof it saw before, and its own call is the app's alone; a call another
+    /// device brought keeps the proof that device attached. A call no app makes leaves as it is.
     pub(super) fn with_served_proof(
         &self,
         caller: &Caller,
         mut request: InvokeRequest,
     ) -> InvokeRequest {
-        let (Some(served), Some(app)) = (request.on_behalf_of, caller.acting().app()) else {
+        let Some(app) = caller.acting().app() else {
             return request;
         };
         if caller.forwarder().is_some() && request.signed.is_some() {
             return request;
         }
+        let Some(served) = request.on_behalf_of else {
+            request.signed = None;
+            return request;
+        };
         let proof = self.remote_invocations.lock().ok().and_then(|log| {
             log.request_of(&served)
                 .and_then(|original| original.signed.clone())

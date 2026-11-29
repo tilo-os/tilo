@@ -429,11 +429,19 @@ async fn app_calls(
     tilo_actions::InvocationId,
     tilo_actions::remote::RemoteActionMessage,
 ) {
-    use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
-    let invocation = tilo_actions::InvocationId::new();
-    let request = tilo_actions::remote::InvokeRequest {
+    let request = probe_call(provider, Some(parent));
+    let invocation = request.invocation;
+    (invocation, app_sends(connection, request).await)
+}
+
+/// A call of `provider`'s run, as the work of `parent` where it names one.
+fn probe_call(
+    provider: &str,
+    parent: Option<tilo_actions::InvocationId>,
+) -> tilo_actions::remote::InvokeRequest {
+    tilo_actions::remote::InvokeRequest {
         asks: false,
-        invocation,
+        invocation: tilo_actions::InvocationId::new(),
         target: tilo_actions::remote::RemoteActionTarget {
             provider: provider.to_owned(),
             address: tilo_actions::ActionAddress::new("checks", "run"),
@@ -447,18 +455,25 @@ async fn app_calls(
         context: None,
         confirmation: None,
         revision: None,
-        on_behalf_of: Some(parent),
+        on_behalf_of: parent,
         wait_ms: None,
         appearance: None,
         signed: None,
-    };
+    }
+}
+
+/// What the app's connection hears back when it sends `request` as it is.
+async fn app_sends(
+    connection: &signed_worker::Connection,
+    request: tilo_actions::remote::InvokeRequest,
+) -> tilo_actions::remote::RemoteActionMessage {
+    use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
     let frame = RemoteActionFrame::new(RemoteActionMessage::Invoke(request))
         .encode()
         .unwrap();
-    let answer = RemoteActionFrame::decode(&connection.handle.remote_action(&frame).await.unwrap())
+    RemoteActionFrame::decode(&connection.handle.remote_action(&frame).await.unwrap())
         .unwrap()
-        .message;
-    (invocation, answer)
+        .message
 }
 
 /// What the app's connection reads of its call `invocation` once it moved on.
@@ -974,6 +989,113 @@ async fn a_person_stops_their_agents_run_and_another_member_learns_nothing_of_it
                     .await
                     .unwrap(),
                 "the app is told the person cancelled the run"
+            );
+        })
+        .await;
+}
+
+/// A provider of the calling app's own on this device, which keeps who each call it ran was
+/// decided as, and whether the call still carried a proof when it got there.
+#[derive(Default)]
+struct KeptProbe {
+    seen: Mutex<Vec<(tilo_member_types::Acting, bool)>>,
+}
+
+const KEPT_PROBE: &str = "tilo.kept-probe";
+
+struct Kept(Arc<KeptProbe>);
+impl tilo_actions::remote::Admits for Kept {
+    const PROVIDER: &'static str = KEPT_PROBE;
+    const APP: &'static str = tilo_app_id::apps::WORD_PROCESSOR;
+    fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {
+        probe_rows(KEPT_PROBE)
+    }
+    fn start(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+        request: &tilo_actions::remote::InvokeRequest,
+        _: &tilo_actions::remote::Admitted,
+    ) -> Result<tilo_actions::remote::Pending<tilo_actions::remote::Outcome>, String> {
+        self.0
+            .seen
+            .lock()
+            .unwrap()
+            .push((caller.acting().clone(), request.signed.is_some()));
+        Ok(tilo_actions::remote::Pending::ready(Ok(
+            tilo_actions::ActionOutput::default(),
+        )))
+    }
+}
+
+/// An invocation an agent of the person's signed, which an app could have seen and put on a call
+/// of its own: `call` itself, signed under the agent's certified key.
+fn an_agents_proof(
+    call: &tilo_actions::remote::InvokeRequest,
+) -> tilo_server_protocol::invocation::SignedInvocation {
+    let root = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+    let key = ed25519_dalek::SigningKey::from_bytes(&[4; 32]);
+    let now = tilo_clock::unix_now_ns();
+    let mut cert = tilo_user_identity::DeviceCert {
+        user_public_key: root.verifying_key().to_bytes(),
+        device_public_key: key.verifying_key().to_bytes(),
+        device_label: AGENT.into(),
+        capabilities: tilo_user_identity::DeviceCapabilities::agent_grant(
+            tilo_user_identity::AgentScope::agent_in([5; 16], AGENT),
+        ),
+        issued_at_ns: now - 1_000_000_000,
+        expires_at_ns: Some(now + 3_600_000_000_000),
+        signature: [0; 64],
+        issuer: None,
+    };
+    tilo_user_identity::sign_device_cert(&mut cert, &root).unwrap();
+    tilo_server_protocol::invocation::sign_invocation_now("workspace", call, &cert, &key, now)
+        .unwrap()
+}
+
+/// A proof an app on this device puts on a call of its own (an invocation an agent signed, which
+/// it saw) is dropped where its connection's call comes in: the call is decided as the app's own,
+/// never as the agent's, and the provider that runs it never sees the proof.
+#[tokio::test(flavor = "current_thread")]
+async fn a_proof_an_app_puts_on_its_own_call_is_dropped_and_never_makes_it_the_agents() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = signed_worker::OriginalWorkspace::new(
+                tilo_user_identity::DeviceCapabilities::primary(),
+                None,
+                None,
+            );
+            let kept = Arc::new(KeptProbe::default());
+            let providers = tilo_workspace_service::workspaces::providers::Providers::default();
+            providers.provide(
+                KEPT_PROBE,
+                tilo_app_id::apps::WORD_PROCESSOR,
+                tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
+                Arc::new(Kept(Arc::clone(&kept))),
+            );
+            let (state, connection, _directories) =
+                progress_native_connection(&workspace, providers)
+                    .await
+                    .unwrap();
+            // The app declared that it calls other actions under its own identity.
+            state.set_app_action_access(Arc::new(|_| crate::app_actions::AppActionAccess {
+                query: false,
+                invoke: true,
+            }));
+
+            let mut call = probe_call(KEPT_PROBE, None);
+            call.signed = Some(Box::new(an_agents_proof(&call)));
+            let answer = app_sends(&connection, call).await;
+            let seen = kept.seen.lock().unwrap().clone();
+            let [(acting, carried)] = seen.as_slice() else {
+                panic!("the app's own call runs once: {seen:?}, {answer:?}");
+            };
+            assert!(
+                !carried,
+                "the provider never sees the proof the app put on its call"
+            );
+            assert!(
+                !acting.is_agent(),
+                "the call is the app's own, never the agent's: {acting:?}"
             );
         })
         .await;
