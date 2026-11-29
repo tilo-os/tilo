@@ -236,8 +236,6 @@ const person = tab => tab.evaluate(`JSON.stringify({
   workspace: (() => { try { return JSON.parse(globalThis.localStorage.getItem('tilo-chosen-workspace') ?? 'null')?.workspace ?? null; } catch { return null; } })(),
   title: document.title,
 })`).then(JSON.parse).catch(() => ({}));
-/** The person's own workspace, as the page titles it: never the Lounge's. */
-const ownWorkspace = tab => tab.evaluate(`/^Tilo · /.test(document.title) && !/lounge/i.test(document.title) && document.title`).catch(() => '');
 /** The person's own workspace, drawn, as the page publishes it: arrived, its
  * page drawn, named after a workspace that is not the Lounge. */
 const OWN_WORKSPACE = `(() => {
@@ -861,8 +859,9 @@ try {
   const returned = await person(stranger.tab);
   report.returned = returned;
   if (returned.user !== kept.person) await fail(`the passkey signed in ${returned.user}, not ${kept.person}`);
-  await until(stranger.tab, OWN_WORKSPACE, 'the person back in their own workspace', stepLimit(3));
-  report.returnedTo = await ownWorkspace(stranger.tab);
+  // The workspace the wait found, rather than the title read again after the
+  // page may have moved on.
+  report.returnedTo = await until(stranger.tab, OWN_WORKSPACE, 'the person back in their own workspace', stepLimit(3));
   await dump(stranger.tab, '6-passkey-back');
   console.log(`ok: a passkey signed the same person back in, to ${report.returnedTo}`);
   mark('a passkey signed the person back in to their own workspace');

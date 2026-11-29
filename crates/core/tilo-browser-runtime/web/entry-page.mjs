@@ -393,10 +393,14 @@ function reportErrors() {
  * shown once, before anything else opens, until the person confirms they kept
  * them. The words are derived from the root here and never leave this
  * browser. A browser that keeps no person (a tab paired to someone's, a guest)
- * holds no root to write down, and shows none.
+ * holds no root to write down, and shows none. A person whose root this
+ * browser opened from an envelope a host kept (a passkey sign-in, or a
+ * recovery key) is not new here: their words were written down on the browser
+ * that made the identity, and this one is not shown them.
  */
 async function showWordsOnce(identity) {
   if (!identity?.recoveryWords) return;
+  if (identity.envelope?.wraps?.length) return;
   if (await recoveryWordsShown().catch(() => false)) return;
   await showRecoveryWords(recoveryWords(identity));
   await keepRecoveryWordsShown().catch(() => {});
@@ -519,6 +523,27 @@ export async function startEntryPage({mode}) {
       workspace: listed.workspace ?? null, userPublicKey, signedIn, listed});
   }
   /**
+   * The workspace a passkey sign-in at the site's own entry opens: a workspace
+   * of the person's, not the site's home workspace the entry admitted this
+   * browser to behind the refusal. Resolves to whether the page is held for
+   * it. A link they signed in from is the workspace they asked for, and stays
+   * it.
+   */
+  function passkeyHome(page) {
+    if (embed || !bareEntry() || !signedInByPasskey()) return false;
+    void (async () => {
+      const own = page.peer ? await askOwnWorkspace(page.peer) : null;
+      if (!own) {
+        globalThis.location.assign(page.url);
+        return;
+      }
+      remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
+      rememberPageWorkspace({workspace: own.id, name: own.name});
+      globalThis.location.assign(`${page.entry.base}w/${own.id}`);
+    })();
+    return true;
+  }
+  /**
    * Hold the page the entry would have handed over (`entry.mjs`,
    * `holdFirstScreen`) while a first visit's first screen is in play: release
    * the screen now that the site let the person in (`reveal`), offer the codes
@@ -625,7 +650,7 @@ export async function startEntryPage({mode}) {
     // handed over (`url`), until the person is done or skips, then opens the
     // person's own workspace — or, where the host keeps none, the page it
     // held. `page` is `{url, workspace, entry, peer}`.
-    holdFirstScreen: page => holdFirstScreen(page),
+    holdFirstScreen: page => passkeyHome(page) || holdFirstScreen(page),
     // An embed always shows the workspace the embedding site names.
     chosenWorkspace: () => (embed ? null : remembering(() => chosenWorkspace())),
     onScope: next => {
@@ -1067,6 +1092,25 @@ const PAGE_BUILD = servedVersion(import.meta.url)?.version ?? 'development';
 /** Set for the one reload after signing in at the entry, to the person
  * signed in as: refused again, the entry says that identity is not in yet. */
 const ENTRY_SIGNED_IN = 'tilo-entry-signed-in';
+
+/** Whether this load is the site's own entry, not a link to a workspace. */
+function bareEntry() {
+  const hash = globalThis.location?.hash ?? '';
+  return !(hash.length > 1 && hash !== '#/');
+}
+
+/** Whether this load is the one a passkey sign-in reloaded, taken once: the
+ * person it opened is the one this browser now is. */
+function signedInByPasskey() {
+  try {
+    const person = sessionStorage.getItem(ENTRY_SIGNED_IN);
+    if (!person || person !== currentIdentity()?.userPublicKey) return false;
+    sessionStorage.removeItem(ENTRY_SIGNED_IN);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * On a page turned away for coming without an invitation, the entry
