@@ -1448,10 +1448,17 @@ impl Instance {
                 if host.migrate() > 0 {
                     self.moved = true;
                 }
-                if host.migrations_wait() {
+                if host.migration_turn_waits() {
+                    // Another device's turn comes round in time: ask again a little later.
                     self.migrate_again_at = now.map(|now| now.saturating_add(MIGRATE_AGAIN_S));
                 } else {
-                    self.migrated = true;
+                    // A retired field waits for the workspace to run this build: no time ends
+                    // that wait, so the next frame the workspace's move brings asks again, and
+                    // an idle window sleeps on what it shows rather than polling for it.
+                    self.migrate_again_at = None;
+                    if !host.migrations_wait() {
+                        self.migrated = true;
+                    }
                 }
             }
             return Some(host.clone());

@@ -216,8 +216,11 @@ pub(crate) struct HostInner {
     /// When the packages' triggers next have something to run.
     triggers: crate::triggers::Schedule,
     /// Whether a migration waits for its turn: another device runs it, or none may yet
-    /// ([`Host::migrate`]).
+    /// ([`Host::migrate`]). Time can end this wait, so a window asks again a little later.
     migrations_wait: Cell<bool>,
+    /// Whether a retired field waits for the workspace to run the build that retires it: no time
+    /// ends this wait, so a window leaves it to the frame the workspace's next move brings.
+    retire_waits: Cell<bool>,
     /// The outside effects a pass could not settle, as they stood, by id: the sink generation
     /// they were tried with and the effects' ids. A rule refusal is final, so they are not
     /// written for on every pass; a sink that can now take them asks once more
@@ -1436,6 +1439,7 @@ impl Host {
             returned: RefCell::default(),
             triggers,
             migrations_wait: Cell::new(false),
+            retire_waits: Cell::new(false),
             effects_refused: RefCell::default(),
             effects_watch,
             carried: Cell::new(false),
@@ -2178,6 +2182,7 @@ impl Host {
     /// once the workspace runs the build that retired them.
     pub fn migrate(&self) -> usize {
         self.inner.migrations_wait.set(false);
+        self.inner.retire_waits.set(false);
         let mut ran: usize = 0;
         for package in self.packages() {
             for migration in package.meta.migrations() {
@@ -2228,7 +2233,7 @@ impl Host {
         ) {
             Ok((dropped, waiting)) => {
                 if waiting {
-                    self.inner.migrations_wait.set(true);
+                    self.inner.retire_waits.set(true);
                 }
                 dropped
             }
@@ -2323,6 +2328,13 @@ impl Host {
     /// a little later.
     #[must_use]
     pub fn migrations_wait(&self) -> bool {
+        self.inner.migrations_wait.get() || self.inner.retire_waits.get()
+    }
+
+    /// Whether a migration of the package waits for its turn, which time ends, rather than a
+    /// retired field waiting for the workspace's build, which it does not.
+    #[must_use]
+    pub fn migration_turn_waits(&self) -> bool {
         self.inner.migrations_wait.get()
     }
 
