@@ -3335,6 +3335,11 @@ impl Hosted {
             shell.seed(&mut self.instance);
         }
         self.instance.sync();
+        // The store answered a record read a view gave up on while it drew its frame: the views
+        // that drew their waiting state for it run again on this frame, and read what it says.
+        if self.connection.store_answered() {
+            self.instance.store_answered();
+        }
         clock.mark("sync");
         self.prepare();
         clock.mark("prepare");

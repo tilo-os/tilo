@@ -60,6 +60,40 @@ pub fn unanswered(why: &str) -> bool {
     why.contains(UNANSWERED)
 }
 
+thread_local! {
+    /// How many views this thread is building: a view call inside a render is one render.
+    static BUILDING_VIEW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Mark this thread as building a view's first tree until the guard drops. The store's port
+/// answers a record read the store has not answered yet with [`NOT_ANSWERED`] at once while this
+/// holds, so the call draws its waiting state and runs again when the store answers, rather than
+/// the frame waiting on the store: a store that takes seconds over each answer holds no window's
+/// first frame behind the records its view reads. A tree drawn after the first waits for its
+/// reads as it always did, and work outside a view — a root being made before the window that
+/// names it opens — waits for its answer too.
+#[must_use]
+pub fn building_view() -> BuildingView {
+    BUILDING_VIEW.with(|depth| depth.set(depth.get().saturating_add(1)));
+    BuildingView
+}
+
+/// Whether this thread is building a view's first tree ([`building_view`]).
+#[must_use]
+pub fn in_view() -> bool {
+    BUILDING_VIEW.with(|depth| depth.get() > 0)
+}
+
+/// The guard [`building_view`] returns: the thread stops building a view's first tree when it
+/// drops.
+pub struct BuildingView;
+
+impl Drop for BuildingView {
+    fn drop(&mut self) {
+        BUILDING_VIEW.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
 /// What `now` reads while the host has set no clock.
 pub const EPOCH: &str = "1970-01-01T00:00:00Z";
 

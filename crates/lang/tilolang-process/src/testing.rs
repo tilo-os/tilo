@@ -8,7 +8,7 @@
 //! person's window asks of the actions it shows as their device does: as the workspace's owner
 //! unless the test gave them another access ([`Bus::grants_changed`]), an ask waiting until that moves.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
@@ -766,6 +766,58 @@ pub fn delivered(route: &RouteSpec, mutation: &DocumentMutation) -> CollabEvent 
     }
 }
 
+/// A workspace store slow to answer: a connection's record reads wait a while for their answer,
+/// as a device busy with its store takes seconds over each. Writes are answered at once, so a
+/// root is made and a fixture written as they always are; what waits is what a view reads.
+pub struct Slow {
+    /// How many polls of the connection each answer waits for.
+    polls: usize,
+    /// The answers that wait, each with the polls it still waits for, oldest first.
+    held: RefCell<VecDeque<(usize, CollabEvent)>>,
+    /// Whether reads wait at all: a test lets them all out at once.
+    holding: Cell<bool>,
+}
+
+impl Slow {
+    /// Reads wait `polls` polls of the connection before their answer comes.
+    #[must_use]
+    pub fn for_passes(polls: usize) -> Rc<Self> {
+        Rc::new(Self {
+            polls,
+            held: RefCell::default(),
+            holding: Cell::new(true),
+        })
+    }
+
+    /// Let every answer that waits come now, and the ones after it too.
+    pub fn release(&self) {
+        self.holding.set(false);
+    }
+
+    /// A read's answer waits [`Self::polls`] polls.
+    fn hold(&self, event: CollabEvent) {
+        self.held.borrow_mut().push_back((self.polls, event));
+    }
+
+    /// What this poll of the connection answers: the answers whose wait is over, oldest first.
+    fn arrived(&self, out: &mut Vec<CollabEvent>) {
+        let mut held = self.held.borrow_mut();
+        if !self.holding.get() {
+            out.extend(held.drain(..).map(|(_, event)| event));
+            return;
+        }
+        let mut still = VecDeque::with_capacity(held.len());
+        for (left, event) in held.drain(..) {
+            if left <= 1 {
+                out.push(event);
+            } else {
+                still.push_back((left.saturating_sub(1), event));
+            }
+        }
+        *held = still;
+    }
+}
+
 /// The broker's end of one connection: the route it joins, what it sends, what the test delivers
 /// to it, the workspace's store its resource commands are answered from, and the bus its members
 /// and presence travel on.
@@ -778,6 +830,8 @@ pub struct Broker {
     directory: Rc<RefCell<Directory>>,
     routes: Rc<RefCell<Vec<RouteSpec>>>,
     joined: Option<RouteSpec>,
+    /// The store slow to answer the reads this connection makes, when the test makes it so.
+    slow: Option<Rc<Slow>>,
 }
 
 impl Broker {
@@ -802,7 +856,16 @@ impl Broker {
             directory: Rc::default(),
             routes: Rc::default(),
             joined: None,
+            slow: None,
         }
+    }
+
+    /// The same connection over a store slow to answer its reads ([`Slow`]): what its windows
+    /// read comes after the passes `slow` holds it for, while what it writes is answered at once.
+    #[must_use]
+    pub fn over_slow_store(mut self, slow: Rc<Slow>) -> Self {
+        self.slow = Some(slow);
+        self
     }
 
     /// `spec` as the person's device hands it to a window of `bundle`'s app on this connection's
@@ -954,12 +1017,16 @@ impl PeerTransport for Broker {
                 if writes {
                     self.bus.resources_moved(&self.inbox, &records);
                 }
-                self.inbox
-                    .borrow_mut()
-                    .push_back(CollabEvent::ResourceCommandResult {
-                        request_id: *request_id,
-                        result,
-                    });
+                let answered = CollabEvent::ResourceCommandResult {
+                    request_id: *request_id,
+                    result,
+                };
+                // A store slow to answer holds a read's answer, never a write's: what the host
+                // wrote stands, and what its views read comes late.
+                match &self.slow {
+                    Some(slow) if !writes => slow.hold(answered),
+                    _ => self.inbox.borrow_mut().push_back(answered),
+                }
             }
             CollabRequest::RemoteAction {
                 message:
@@ -992,7 +1059,12 @@ impl PeerTransport for Broker {
     }
 
     fn poll(&mut self) -> Vec<CollabEvent> {
-        self.inbox.borrow_mut().drain(..).collect()
+        let mut events = Vec::new();
+        if let Some(slow) = &self.slow {
+            slow.arrived(&mut events);
+        }
+        events.extend(self.inbox.borrow_mut().drain(..));
+        events
     }
 
     fn take_primary_route_result(&mut self) -> Option<Result<RouteSpec, String>> {

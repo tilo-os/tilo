@@ -606,7 +606,15 @@ impl Live {
             lists: HashMap::new(),
             row_changes: VirtualLists::new(),
         };
-        let tree = live.render(core, ROOT)?;
+        // A view's first tree never waits on the store: a record read the store has not answered
+        // draws the call's waiting state, and the call runs again when the store answers. A store
+        // slow to answer therefore costs the window the data it shows, never its first frame. A
+        // tree drawn after this one waits as it always did, so what stands on screen is never
+        // replaced by a waiting state.
+        let tree = {
+            let _first = crate::store::building_view();
+            live.render(core, ROOT)?
+        };
         live.tree = tree;
         live.reused.clear();
         live.row_changes.clear();

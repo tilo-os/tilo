@@ -8,7 +8,7 @@
 //! the host's next frame ([`Connection::poll`]), in the order it came.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -33,12 +33,95 @@ const NO_ANSWER: &str = "the workspace's store did not answer, so this change wa
 /// How long a command that the connection cannot take yet waits before it is offered again, when
 /// nothing arrives on the connection sooner.
 const SEND_RETRY: Duration = Duration::from_millis(20);
+/// How long a record read made by a view waits for its answer: a store that answers at once
+/// answers within this, and one that takes seconds costs the view its waiting state, never its
+/// frame. A read made outside a view waits [`ANSWER_WAIT`], as a root must exist before the
+/// window that names it opens.
+const VIEW_WAIT: Duration = Duration::from_millis(10);
+
+/// The answers the store gave to commands a view gave up on, by command: the read that asks
+/// again takes the answer at once, and the host tells its views the store answered, so what they
+/// drew as waiting is drawn as what the store says.
+#[derive(Default)]
+pub struct StoreAnswers {
+    inner: RefCell<Waiting>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    /// The request each command a view gave up on was asked under, by the command's bytes.
+    inflight: HashMap<Vec<u8>, u64>,
+    /// What the store answered a command a view gave up on, by the command's bytes, until the
+    /// read that asks again takes it.
+    kept: HashMap<Vec<u8>, Result<Vec<u8>, String>>,
+    /// Whether any answer a view gave up on came since the host last asked.
+    answered: bool,
+}
+
+impl StoreAnswers {
+    /// The store answered the request `request_id`: when a view gave up on it, keep the answer
+    /// for the read that asks again, and tell the host it came. Whether it was one.
+    fn answered(&self, request_id: u64, result: &Result<Vec<u8>, String>) -> bool {
+        let mut held = self.inner.borrow_mut();
+        let Some(command) = held
+            .inflight
+            .iter()
+            .find_map(|(command, asked)| (*asked == request_id).then(|| command.clone()))
+        else {
+            return false;
+        };
+        held.inflight.remove(&command);
+        held.kept.insert(command, result.clone());
+        held.answered = true;
+        true
+    }
+
+    /// The answer to `command` a view gave up on, taken: the read that asks again is answered
+    /// with what the store said, without asking it again.
+    fn take(&self, command: &[u8]) -> Option<Result<Vec<u8>, String>> {
+        self.inner.borrow_mut().kept.remove(command)
+    }
+
+    /// Whether `command` is on its way: a view asked it and the store has not answered yet. The
+    /// next read of it draws waiting at once rather than asking the store again.
+    fn waiting(&self, command: &[u8]) -> bool {
+        self.inner.borrow().inflight.contains_key(command)
+    }
+
+    /// A view gave up on `command`, asked under `request_id`: its answer is kept for the read
+    /// that asks again, and the host is woken for it.
+    fn gave_up(&self, command: Vec<u8>, request_id: u64) {
+        self.inner.borrow_mut().inflight.insert(command, request_id);
+    }
+
+    /// A write went out: what was read before it may be what it changed, so no answer kept or on
+    /// its way is read as the store's. A view waiting on one runs again, and asks afresh.
+    fn written(&self) {
+        let mut held = self.inner.borrow_mut();
+        held.kept.clear();
+        if !held.inflight.is_empty() {
+            held.answered = true;
+        }
+        held.inflight.clear();
+    }
+
+    /// Whether the store answered a read a view gave up on since this was last asked: what makes
+    /// the views that drew their waiting state for it run again.
+    fn take_answered(&self) -> bool {
+        std::mem::take(&mut self.inner.borrow_mut().answered)
+    }
+}
 
 /// The instance's broker connection, shared by its frames and its store.
 pub struct Connection {
     manager: Rc<RefCell<CollaborationManager>>,
     /// What arrived while a resource command waited, for the next frame.
     held: Rc<RefCell<VecDeque<CollabEvent>>>,
+    /// The answers a view gave up on, kept for the read that asks again.
+    answers: Rc<StoreAnswers>,
+    /// The request id each command is asked under, shared by every port of this connection: two
+    /// ports must never name one request, or an answer is read as another's.
+    next: Rc<Cell<u64>>,
     route: RouteSpec,
     /// Whether there is no broker: an instance on this device alone.
     local: bool,
@@ -57,6 +140,8 @@ impl Connection {
         Ok(Self {
             manager: Rc::new(RefCell::new(manager)),
             held: Rc::default(),
+            answers: Rc::default(),
+            next: Rc::new(Cell::new(1)),
             route,
             local: false,
         })
@@ -68,6 +153,8 @@ impl Connection {
         Self {
             manager: Rc::new(RefCell::new(CollaborationManager::disabled())),
             held: Rc::default(),
+            answers: Rc::default(),
+            next: Rc::new(Cell::new(1)),
             route,
             local: true,
         }
@@ -98,18 +185,32 @@ impl Connection {
     }
 
     /// What the connection delivered since the last poll: first what arrived while a resource
-    /// command waited, then what is ready now.
+    /// command waited, then what is ready now. An answer to a read a view gave up on is kept for
+    /// the read that asks again rather than handed on as an event no frame knows.
     pub fn poll(&self) -> Vec<CollabEvent> {
         let mut events: Vec<CollabEvent> = self.held.borrow_mut().drain(..).collect();
         events.extend(self.manager.borrow_mut().poll());
-        // The window's process takes each record's changes into its store as it is handed them,
-        // which is what its route's readiness waited for.
-        for event in &events {
+        events.retain(|event| {
+            if let CollabEvent::ResourceCommandResult { request_id, result } = event
+                && self.answers.answered(*request_id, result)
+            {
+                return false;
+            }
+            // The window's process takes each record's changes into its store as it is handed
+            // them, which is what its route's readiness waited for.
             if let CollabEvent::Document { route, .. } = event {
                 self.manager.borrow().record_applied(route);
             }
-        }
+            true
+        });
         events
+    }
+
+    /// Whether the store answered a read a view gave up on since this was last asked: the views
+    /// that drew their waiting state for it run again, and read what it answered.
+    #[must_use]
+    pub fn store_answered(&self) -> bool {
+        self.answers.take_answered()
     }
 
     /// The port the store sends its commands on. `arrived` is written whenever the connection
@@ -119,8 +220,9 @@ impl Connection {
         CallPort {
             manager: Rc::clone(&self.manager),
             held: Rc::clone(&self.held),
+            answers: Rc::clone(&self.answers),
             arrived,
-            next: Cell::new(1),
+            next: Rc::clone(&self.next),
             unwoken: Cell::new(false),
             stalled: Cell::new(false),
         }
@@ -131,10 +233,13 @@ impl Connection {
 pub struct CallPort {
     manager: Rc<RefCell<CollaborationManager>>,
     held: Rc<RefCell<VecDeque<CollabEvent>>>,
+    /// The answers a view gave up on, kept for the read that asks again.
+    answers: Rc<StoreAnswers>,
     /// Written whenever the connection has something new: what the port waits on for its
     /// answer. The host's own loop is woken beside it, so taking it here takes nothing from it.
     arrived: Option<Rc<Wake>>,
-    next: Cell<u64>,
+    /// The request id the next command is asked under, shared by every port of the connection.
+    next: Rc<Cell<u64>>,
     /// An answer came that the connection never woke `arrived` for: the connection writes
     /// another wake, or none, so every answer would be found only once its wait ran out. Every
     /// command fails at once from then on, saying so.
@@ -157,6 +262,20 @@ impl CallPort {
         let woken = arrived.wait_for(until.saturating_duration_since(Instant::now()));
         let _ = arrived.consume();
         woken
+    }
+
+    /// Keep what a poll of the connection delivered besides the answer this command waits for: an
+    /// answer a view gave up on is kept for the read that asks again, and everything else waits
+    /// for the host's next frame.
+    fn keep(&self, events: impl IntoIterator<Item = CollabEvent>) {
+        for event in events {
+            if let CollabEvent::ResourceCommandResult { request_id, result } = &event
+                && self.answers.answered(*request_id, result)
+            {
+                continue;
+            }
+            self.held.borrow_mut().push_back(event);
+        }
     }
 }
 
@@ -196,34 +315,56 @@ impl Port for CallPort {
         }
         let request_id = self.next.get();
         self.next.set(request_id.wrapping_add(1));
+        let writes = command.writes();
         let command = serde_json::to_vec(&command).map_err(|error| error.to_string())?;
+        // A view that reads what the store has already answered reads it here, and one that reads
+        // what is on its way draws waiting at once rather than asking again: the store is asked
+        // once for each read a view waits for.
+        if writes {
+            // What was read before this write may be what it changes: no answer kept or on its
+            // way is read as the store's any more.
+            self.answers.written();
+        } else {
+            if let Some(answer) = self.answers.take(&command) {
+                return serde_json::from_slice(&answer?).map_err(|error| error.to_string());
+            }
+            if self.answers.waiting(&command) {
+                return Ok(Reply::Pending);
+            }
+        }
+        // A view's read never waits on the store: one that has not answered by a pass's patience
+        // is on its way, and the view draws its waiting state for it. A read or write outside a
+        // view waits for its answer, as a root must exist before the window that names it opens.
+        let view = !writes && tilolang_runtime::store::in_view();
+        let patience = if view { VIEW_WAIT } else { ANSWER_WAIT };
         // Each kind of ask is timed on its own, from its send to its answer: what an open's
         // first turn waits on the store for, by what it asked.
         let kind = asked(&command);
         let _asked = tilo_resource::profiling::Phase::start(kind);
         let request = CollabRequest::ResourceCommand {
             request_id,
-            command,
+            command: command.clone(),
         };
-        let until = Instant::now()
-            .checked_add(ANSWER_WAIT)
-            .unwrap_or_else(Instant::now);
         // A connection still joining its route to the store, or with earlier changes still
         // going out, takes the command once it can: the command waits for that as it waits for
-        // its answer, the connection read meanwhile so the join goes on.
+        // its answer, the connection read meanwhile so the join goes on. Handing it over is the
+        // connection's own work, not the store's, so a view's read waits as long for it as any.
+        let handover = Instant::now()
+            .checked_add(ANSWER_WAIT)
+            .unwrap_or_else(Instant::now);
         loop {
             let sent = self.manager.borrow_mut().try_send(request.clone());
             match sent {
                 Ok(()) => break,
                 Err(CollabSendError::Unavailable | CollabSendError::Busy)
-                    if Instant::now() < until =>
+                    if Instant::now() < handover =>
                 {
                     let events = self.manager.borrow_mut().poll();
-                    self.held.borrow_mut().extend(events);
+                    self.keep(events);
                     self.wait(
                         Instant::now()
                             .checked_add(SEND_RETRY)
-                            .map_or(until, |next| next.min(until)),
+                            .map_or(handover, |next| next.min(handover)),
                     );
                 }
                 Err(error) => {
@@ -231,6 +372,9 @@ impl Port for CallPort {
                 }
             }
         }
+        let until = Instant::now()
+            .checked_add(patience)
+            .unwrap_or_else(Instant::now);
         let mut woken = true;
         loop {
             let mut answer = None;
@@ -242,6 +386,9 @@ impl Port for CallPort {
                         request_id: answered,
                         result,
                     } if answered == request_id => answer = Some(result),
+                    // An answer a view gave up on earlier: kept for the read that asks again.
+                    CollabEvent::ResourceCommandResult { request_id, result }
+                        if self.answers.answered(request_id, &result) => {}
                     other => self.held.borrow_mut().push_back(other),
                 }
             }
@@ -258,6 +405,12 @@ impl Port for CallPort {
                 return serde_json::from_slice(&answer?).map_err(|error| error.to_string());
             }
             if Instant::now() >= until {
+                if view {
+                    // On its way: the view draws its waiting state, and the read asks again once
+                    // it comes.
+                    self.answers.gave_up(command, request_id);
+                    return Ok(Reply::Pending);
+                }
                 self.stalled.set(true);
                 tracing::warn!(request_id, kind, "a store command was not answered in time");
                 return Err(NO_ANSWER.to_owned());

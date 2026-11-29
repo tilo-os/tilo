@@ -3437,6 +3437,14 @@ impl Instance {
         self.moved = true;
     }
 
+    /// The store answered a read a view drew its waiting state for: the views that waited run
+    /// again on this frame, and read what the store says, rather than the window waiting on it.
+    pub fn store_answered(&mut self) {
+        if let Some(host) = self.host() {
+            host.runtime().store_answered();
+        }
+    }
+
     /// Records of the workspace moved on ([`ResourceStore::moved_records`]): what this window read
     /// of the resources they name is read again, and what it read of the rest stays.
     pub fn records_moved(&mut self, moved: &[collab_types::store::MovedRecord]) {

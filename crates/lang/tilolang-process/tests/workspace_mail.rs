@@ -15,7 +15,7 @@ use tilolang_process::TilolangProcess;
 use tilolang_process::connection::Connection;
 use tilolang_process::hosted::{Hosted, Spec};
 use tilolang_process::phrases::Phrases;
-use tilolang_process::testing::{Broker, Bus, Inbox, Sent};
+use tilolang_process::testing::{Broker, Bus, Inbox, Sent, Slow};
 use tilolang_tilo::bundle::Bundle;
 use tilolang_tilo::resources::ResourceStore;
 
@@ -54,6 +54,9 @@ fn mail() -> Bundle {
 /// it, and everything else it sent (the rows of its lists, the conversation opened beside).
 struct Window {
     transport: ChannelTransport,
+    /// The tree of the first frame the window was opened with, before any patch: what the
+    /// instance drew when its root first ran, which the fill-in patches then stand in.
+    opened: Option<patch::Node>,
     root: Option<patch::Node>,
     sent: String,
 }
@@ -68,7 +71,10 @@ impl Window {
                         level: Level::Root,
                         tree,
                         ..
-                    } => self.root = Some(tree),
+                    } => {
+                        self.opened = Some(tree.clone());
+                        self.root = Some(tree);
+                    }
                     ToUi::Patch {
                         level: Level::Root,
                         patches,
@@ -112,6 +118,19 @@ fn policy(workspace: uuid::Uuid) -> WorkspacePolicy {
 }
 
 fn member(bus: &Rc<Bus>, workspace: uuid::Uuid, person: &str, bundle: &Arc<Bundle>) -> Member {
+    member_over(bus, workspace, person, bundle, None)
+}
+
+/// [`member`] over a workspace store that answers its reads slowly, when `slow` names one: what
+/// a window's views read comes after the passes it holds, while what the window writes is
+/// answered at once.
+fn member_over(
+    bus: &Rc<Bus>,
+    workspace: uuid::Uuid,
+    person: &str,
+    bundle: &Arc<Bundle>,
+    slow: Option<Rc<Slow>>,
+) -> Member {
     let route = tilolang_process::route_of(&bundle.meta, workspace, person);
     // The workspace's members' resource names who is in it, as its governance publishes it: what
     // every window reads the people it shows, and who may read, from.
@@ -131,7 +150,10 @@ fn member(bus: &Rc<Bus>, workspace: uuid::Uuid, person: &str, bundle: &Arc<Bundl
         person,
         MemberAccess::new(policy, Acting::person(person)),
     );
-    let broker = Broker::on(bus, route.clone(), person);
+    let broker = match slow {
+        Some(slow) => Broker::on(bus, route.clone(), person).over_slow_store(slow),
+        None => Broker::on(bus, route.clone(), person),
+    };
     let (inbox, sent) = (broker.inbox(), broker.sent());
     let mut manager = CollaborationManager::with_peer_transport(broker);
     assert!(manager.send(CollabRequest::Hello {
@@ -166,6 +188,7 @@ fn member(bus: &Rc<Bus>, workspace: uuid::Uuid, person: &str, bundle: &Arc<Bundl
         host,
         window: Window {
             transport: ChannelTransport::new(theirs).unwrap(),
+            opened: None,
             root: None,
             sent: String::new(),
         },
@@ -521,3 +544,47 @@ fn a_queued_effect_names_the_app_that_queued_it() {
 // Nobody outside the workspace reads its mail: a call from a person who is no member of it is
 // refused where it is admitted, on the device, and never reaches a member's instance
 // (`tilo-app-host`'s `a_held_record_is_admitted_by_its_workspace_whatever_its_verdict_said`).
+
+/// Whether the tree holds a node of `kind`.
+fn shows_kind(node: &patch::Node, kind: &str) -> bool {
+    node.kind == kind || node.children.iter().any(|child| shows_kind(child, kind))
+}
+
+/// A window whose root view reads records the workspace's store is slow to answer draws its
+/// first frame before they answer: the window shows its loading state, and the mail stands in it
+/// once the store answers, with nothing asked of the person. A store that takes seconds over
+/// each record holds no window's first frame behind them.
+#[test]
+fn mails_first_frame_draws_before_the_store_answers_its_records() {
+    let bundle = Arc::new(mail());
+    let workspace = uuid::Uuid::new_v4();
+    let bus = Rc::new(Bus::default());
+    // Every read waits many passes of the connection: longer than a view waits for one, at the
+    // fine grain a test runs it at. Writes are answered at once, so the root is made.
+    let slow = Slow::for_passes(50);
+    let mut ada = member_over(&bus, workspace, ADA, &bundle, Some(Rc::clone(&slow)));
+
+    ada.host.turn();
+    ada.window.take();
+    let opened =
+        ada.window.opened.as_ref().unwrap_or_else(|| {
+            panic!("Mail draws its first frame while its records are on their way")
+        });
+    assert!(
+        shows_kind(opened, "ui.Skeleton"),
+        "the first frame is the loading state, drawn before the store answered the records Mail's root reads: {opened:?}"
+    );
+    assert!(
+        !shows_kind(opened, "ui.NavShell"),
+        "the mail's own layout waits for its records: {opened:?}"
+    );
+
+    // The store answers: the window shows the mail, and fills in with nothing pressed.
+    slow.release();
+    ada.settle();
+    let shown = ada.window.shows();
+    assert!(
+        shown.contains("ui.NavShell"),
+        "Mail fills in once its records answer: {shown}"
+    );
+}

@@ -577,6 +577,8 @@ fn probe(
         ));
     } else {
         // The apps asked for open as `cargo headless` opens them before it says it is ready.
+        // The notes loop runs the moment Notes opens: every app after it stands in front of the
+        // last, so a loop run once they all are would click and type into another window.
         for app in options
             .apps
             .as_deref()
@@ -589,15 +591,9 @@ fn probe(
                 "{app} open and drawn in {}",
                 seconds(began.elapsed())
             ));
-        }
-        if options
-            .apps
-            .as_deref()
-            .unwrap_or_default()
-            .split_whitespace()
-            .any(|app| app == "notes")
-        {
-            said.extend(notes_loop(bin, &socket, &runtime, &options.state)?);
+            if app == "notes" {
+                said.extend(notes_loop(bin, &socket, &runtime, &options.state)?);
+            }
         }
         let shot = options.state.join("check.png");
         control(

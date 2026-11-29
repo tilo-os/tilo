@@ -1,5 +1,7 @@
 //! An app the person installed, held at its first start in a workspace while they are asked
-//! what network it may reach ([`crate::network_reach`]).
+//! what network it may reach ([`crate::network_reach`]). A tilolang app's window is never held:
+//! its code runs in the host of its workspace and app, and only its connector waits for the
+//! answer, so the window the person opened draws while the question stands.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -63,6 +65,12 @@ impl Apps {
     /// ([`Workspace::unanswered_reach`]). A launch of an app whose question waits joins it: a
     /// window the person opens while its program's question waits shows that question, and
     /// opens once they answer. Whether it was held.
+    ///
+    /// A tilolang app's window is never held: its code runs in the host of its workspace and app,
+    /// not in a launcher sandbox the answer fixes, and what reaches the network is the connector
+    /// the answer starts. The question is asked all the same, standing where the person looks
+    /// while the window they opened draws: a window that waits for it would stand empty until
+    /// they answered, and no window's first frame may wait on anything but its own view.
     pub(super) fn held_for_reach(
         &self,
         launch: &Launch,
@@ -83,6 +91,9 @@ impl Apps {
             instance,
             reveal: reveal.map(str::to_owned),
         };
+        // A hosted app's window opens now: the answer starts no window of it later, and its
+        // connector is what waits for the grants.
+        let hosted = self.runs_in_process(app);
         if let Some((_, first)) = self
             .reach
             .waiting
@@ -90,8 +101,10 @@ impl Apps {
             .iter_mut()
             .find(|(_, first)| first.workspace == workspace.id && first.app == app)
         {
-            first.launches.push(held);
-            return true;
+            if !hosted {
+                first.launches.push(held);
+            }
+            return !hosted;
         }
         if !self
             .reach
@@ -116,11 +129,11 @@ impl Apps {
             workspace: workspace.id.clone(),
             hosts: declared.hosts,
             calls: declared.calls,
-            launches: vec![held],
+            launches: if hosted { Vec::new() } else { vec![held] },
         };
         let asked = crate::network_reach::ask(&questions, &first);
         self.reach.waiting.borrow_mut().push((asked, first));
-        true
+        !hosted
     }
 
     /// The held launches whose question went since the last look, with what became of it. A
