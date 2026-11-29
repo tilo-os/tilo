@@ -206,6 +206,33 @@ async fn a_record_is_called_by_its_app_and_the_path_it_publishes() {
             .any(|(_, kept)| kept.name.as_deref() == Some("Hallway server")),
         "the record calls the device what the person named it"
     );
+    // The change is this device's own, under its key, while its history names the person: each
+    // of the person's devices numbers its own changes, so two of them writing the record before
+    // they sync make two changes that merge, never two first changes of one person's sequence.
+    let document = workspaces
+        .resource_document(&own, DEVICES.0, DEVICES.1)
+        .await
+        .unwrap()
+        .expect("the record is kept");
+    let mut document = automerge::AutoCommit::load(&document).unwrap();
+    let person_actor = automerge::ActorId::from(
+        tilo_actions::MemberId::person(hex::encode(cert.user_public_key)).actor_bytes(),
+    );
+    let device_actor = automerge::ActorId::from(cert.device_public_key.as_slice());
+    assert!(
+        document
+            .get_changes(&[])
+            .iter()
+            .all(|change| *change.actor_id() != person_actor),
+        "no change is written as the person, whom every device of theirs would number alike"
+    );
+    let heads = document.get_heads();
+    let naming = heads
+        .iter()
+        .filter_map(|head| document.get_change_by_hash(head))
+        .map(|change| change.actor_id().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(naming, [device_actor], "the naming is this device's change");
 
     let unknown = status(workspaces, &person, call("explode")).await;
     assert!(

@@ -354,7 +354,6 @@ struct Asked<'a> {
     device: &'a tilo_action_policy::MemberAccess,
     unix_time: u64,
     ambient: &'a tilo_actions::ActionContext,
-    actor: &'a [u8],
     registry: &'a tilo_actions::ActionRegistry,
 }
 
@@ -405,13 +404,17 @@ impl Asked<'_> {
             }
             _ => {}
         }
+        // The change is this device's own, as every write of the store is, while its history names
+        // whoever asked: two of the person's devices writing as the person would each number a
+        // first change of one sequence, and neither could take the other's in.
+        let actor = doc.get_actor().to_bytes().to_vec();
         api::invoke_json(
             doc,
             std::slice::from_ref(&tree),
             address,
             self.arguments,
             (
-                InvocationProvenance::caller(self.actor).within(self.ambient),
+                InvocationProvenance::caller(&actor).within(self.ambient),
                 self.request.approval().is_some(),
             ),
             self.registry,
@@ -514,7 +517,6 @@ impl ResourceActions {
         // receipt check read: a name guessed from the record's type is no app the record has, and
         // every device's write of it would be refused.
         ambient = ambient.with_app(app, declared.kind.app_title().unwrap_or(app));
-        let actor = member.actor_bytes();
         let mut registry = tilo_actions::ActionRegistry::new();
         declared.kind.register(&mut registry);
         let asked = Asked {
@@ -526,7 +528,6 @@ impl ResourceActions {
             device: &policy.access,
             unix_time: policy.unix_time,
             ambient: &ambient,
-            actor: &actor,
             registry: &registry,
         };
         // The action is this device's write of the record in the workspace's store, founding it

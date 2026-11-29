@@ -1095,7 +1095,9 @@ impl Workspaces {
             let heads = doc.get_heads();
             (doc, heads)
         } else {
-            let mut doc = automerge::AutoCommit::new();
+            let mut doc = automerge::AutoCommit::new().with_actor(automerge::ActorId::from(
+                device.cert.device_public_key.as_slice(),
+            ));
             if let Some(founding) = store
                 .founding(kind, record)
                 .map_err(|error| error.to_string())?
