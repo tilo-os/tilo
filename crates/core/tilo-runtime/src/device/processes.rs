@@ -1506,10 +1506,11 @@ impl Processes {
     }
 
     /// Show the view `view` of `app` in `workspace` on a web page: its window, started in the
-    /// sandbox every tilolang process here runs in ([`spawn_host`]), on the runtimes the app's
-    /// package names and granted none of what the app keeps, holding the view's patch connection
-    /// and its end of the page's link. The answer is the device's end of that link: the window
-    /// ends once it is closed, and is followed like every process here until it has.
+    /// app's own sandbox ([`spawn_host`]) — the profile, network and `/proc` rule the app's
+    /// manifest declares — on the runtimes the app's package names and granted none of what the
+    /// app keeps, holding the view's patch connection and its end of the page's link. The answer
+    /// is the device's end of that link: the window ends once it is closed, and is followed like
+    /// every process here until it has.
     ///
     /// # Errors
     /// The app does not verify, or its window did not start.
@@ -2105,6 +2106,19 @@ fn spawn_host(
         .arg(&key.app_runtime);
     if page.is_some() {
         command.arg("--page");
+        // A page window shows the app's page, so it runs in the app's own sandbox: the manifest
+        // it was verified from is handed to the launcher, which reads the profile, the network
+        // and the `/proc` rule from it. A host runs the app's code and keeps the default.
+        let installed = package_store::find_installed(&key.app)
+            .map_err(|error| {
+                std::io::Error::other(format!("the package store cannot be read: {error}"))
+            })?
+            .ok_or_else(|| std::io::Error::other(format!("{} is not installed", key.app)))?;
+        command
+            .arg("--manifest")
+            .arg(&installed.manifest_path)
+            .arg("--payload-root")
+            .arg(&installed.payload_root);
     }
     if let Some(host) = host {
         // The app host's account keeps the storage in its own data, named by the workspace and

@@ -355,6 +355,18 @@ enum Cmd {
         /// its own keeps its own (`launcher::run::tilolang_process::own_storage`).
         #[arg(long)]
         own_storage: Option<String>,
+        /// The manifest of the app a page window is opened for: the sandbox a page window runs in
+        /// is that app's. Absent for a host, which stays in the default one.
+        #[arg(long, requires = "payload_root")]
+        manifest: Option<PathBuf>,
+        /// The payload of that app: the root its manifest is verified against, and what says
+        /// whether the image ships it.
+        #[arg(long, requires = "manifest")]
+        payload_root: Option<PathBuf>,
+        /// JSON file holding the capabilities (`Vec<CapOverride>`) the person granted the app,
+        /// as the app's own launch is given them.
+        #[arg(long, requires = "manifest")]
+        capabilities: Option<PathBuf>,
     },
     /// Serve the device daemon's order on standard input, as the device's app host
     /// (`tilo-app-host@.service`): start the app's own `run` as this unprivileged account, held
@@ -666,7 +678,7 @@ fn dispatch_command(command: Cmd) -> ExitCode {
             no_services,
         } => {
             let app = manifest.zip(payload_root).map(|(manifest, payload_root)| {
-                launcher::run::tilolang_window::WindowApp {
+                launcher::run::AppSandbox {
                     manifest,
                     payload_root,
                 }
@@ -685,7 +697,26 @@ fn dispatch_command(command: Cmd) -> ExitCode {
             page,
             storage,
             own_storage,
-        } => tilolang_process(runtime, app_runtime, page, storage, own_storage.as_deref()),
+            manifest,
+            payload_root,
+            capabilities,
+        } => {
+            let app = manifest.zip(payload_root).map(|(manifest, payload_root)| {
+                launcher::run::AppSandbox {
+                    manifest,
+                    payload_root,
+                }
+            });
+            tilolang_process(
+                runtime,
+                app_runtime,
+                page,
+                storage,
+                own_storage.as_deref(),
+                app,
+                capabilities,
+            )
+        }
         Cmd::Host => app_host(),
         Cmd::Build => {
             println!("{}", launcher::BUILD);
@@ -740,6 +771,8 @@ fn tilolang_process(
     page: bool,
     named_storage: Option<std::path::PathBuf>,
     own_storage: Option<&str>,
+    app: Option<launcher::run::AppSandbox>,
+    capabilities: Option<PathBuf>,
 ) -> ExitCode {
     use launcher::run::tilolang_process::{ProcessLaunch, launch_tilolang_process};
     // A launch a session holds hands its link with the release; one a daemon orders as its own,
@@ -814,14 +847,13 @@ fn tilolang_process(
     let launch = ProcessLaunch {
         runtime,
         app_runtime,
+        app,
     };
-    let ended = launch_tilolang_process(
-        &launch,
-        socket,
-        storage,
-        page.as_ref(),
-        &launcher::run::LaunchOptions::default(),
-    );
+    let opts = launcher::run::LaunchOptions {
+        capabilities_path: capabilities,
+        ..launcher::run::LaunchOptions::default()
+    };
+    let ended = launch_tilolang_process(&launch, socket, storage, page.as_ref(), &opts);
     #[cfg(target_os = "linux")]
     if let Some(named) = own_storage
         && let Err(error) = launcher::run::tilolang_process::forget_spare_storage(named)

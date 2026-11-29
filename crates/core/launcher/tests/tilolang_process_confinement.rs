@@ -75,6 +75,7 @@ fn a_tilolang_process_writes_its_storage_and_is_refused_what_it_was_not_granted(
     let launch = ProcessLaunch {
         runtime: format!("tilolang/{TILOLANG}"),
         app_runtime: format!("tilo-runtime/{TILO}"),
+        app: None,
     };
     let storage_fd = std::fs::File::open(&storage).expect("the storage's directory fd");
     let opts = LaunchOptions {

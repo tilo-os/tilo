@@ -15,7 +15,7 @@ use super::{
 };
 use crate::seccomp::{SeccompProfile, SyscallGrants, compile_clone3_compat};
 use std::os::fd::{AsRawFd as _, OwnedFd, RawFd};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// The subcommand the session starts a spare window with.
@@ -28,14 +28,6 @@ const BASELINE_FD: RawFd = crate::services::BASELINE_SECCOMP_CHILD_FD;
 /// Where the window's home and runtime directory are: empty, and gone with the window.
 const HOME: &str = "/run/tilo/window";
 
-/// The app a window is opened for: its signed manifest, whose sandbox the window runs in, and the
-/// payload that says whether the image ships it.
-#[derive(Clone, Debug)]
-pub struct WindowApp {
-    pub manifest: PathBuf,
-    pub payload_root: PathBuf,
-}
-
 /// What a window is started with.
 #[derive(Clone, Debug)]
 pub struct WindowLaunch {
@@ -47,7 +39,7 @@ pub struct WindowLaunch {
     pub workspace: String,
     /// The app it is opened for; `None` for a spare, a window of no app yet that only the
     /// default-profile apps may be bound to.
-    pub app: Option<WindowApp>,
+    pub app: Option<super::AppSandbox>,
 }
 
 /// The sandbox's parts that are not bubblewrap's own: the render service's connection, its
