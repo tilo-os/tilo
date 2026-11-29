@@ -108,6 +108,11 @@ pub const UNLOCK_DECLINED: &str = "unlock-declined";
 /// The refusal [`SET_UP_UNLOCK`] ends with when this device keeps no root of the person's and none of
 /// their devices that keeps it could be reached to ask them.
 pub const NO_ROOT_DEVICE: &str = "no-root-device";
+/// The action the device's system asks its daemon: hand this machine's disk recovery `key` to its
+/// person's devices, whose Servers workspace keeps it in its vault. The daemon asks the host it
+/// entered, as this device over its own connection: only the daemon dials as the device. Answers
+/// what the host answered.
+pub const KEEP_RECOVERY_KEY: &str = "keepRecoveryKey";
 /// The action the device's shell runtime asks its daemon: carry out `command` (a resource store
 /// command, as JSON) on Terminal's documents in `workspace`, where it keeps its environment
 /// records. Only a record's changes, a record's write and the record list are carried out.

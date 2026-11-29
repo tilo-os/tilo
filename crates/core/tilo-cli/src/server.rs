@@ -217,36 +217,30 @@ fn recovery_key(server: &str, json: bool) -> Result<std::process::ExitCode> {
 }
 
 /// Hand the disk recovery key in `file` to the person's devices, as this
-/// machine, through the host its login enters: the vault of their Servers
-/// workspace keeps it there.
+/// machine: its daemon asks the host its login entered, whose vault of their
+/// Servers workspace keeps it. The daemon asks, since only it dials as the device.
 fn keep_recovery_key(file: &std::path::Path) -> Result<std::process::ExitCode> {
-    let key = std::fs::read_to_string(file)
-        .with_context(|| format!("reading the recovery key in {}", file.display()))?;
+    let key = zeroize::Zeroizing::new(
+        std::fs::read_to_string(file)
+            .with_context(|| format!("reading the recovery key in {}", file.display()))?,
+    );
     let key = key.trim();
     if key.is_empty() {
         bail!("{} holds no recovery key", file.display());
     }
-    let device = crate::login::home().ok_or_else(|| {
-        anyhow::anyhow!("this machine is not one of your devices yet: run `tilo login` first")
-    })?;
-    // This machine signs as its device through its daemon: the key never enters this process.
-    let signer = std::sync::Arc::new(tilo_identity::daemon_signer::DaemonSigner::here(
-        crate::identity::paths(),
-    )?);
-    let runtime = crate::login::runtime()?;
-    let kept = runtime.block_on(async {
-        let entered = crate::login::connect_retrying(signer, &device).await?;
-        let kept = entered
-            .host_action(
-                machines::KEEP_RECOVERY_KEY,
-                serde_json::Map::from_iter([("key".to_owned(), key.into())]),
-            )
-            .await
-            .map_err(|error| anyhow::anyhow!("{error}"));
-        entered.close();
-        kept
-    });
-    kept.context("your devices did not keep this machine's recovery key")?;
+    if crate::login::home().is_none() {
+        bail!("this machine is not one of your devices yet: run `tilo login` first");
+    }
+    let actions =
+        tilo_device_identity::login::daemon::DeviceActions::here(crate::identity::paths())
+            .map_err(anyhow::Error::msg)?;
+    actions
+        .ask_followed(
+            tilo_device_identity::login::KEEP_RECOVERY_KEY,
+            serde_json::json!({ "key": key }),
+        )
+        .map_err(|refused| anyhow::anyhow!("{}", refused.message))
+        .context("your devices did not keep this machine's recovery key")?;
     println!("Your devices keep this machine's disk recovery key.");
     Ok(std::process::ExitCode::SUCCESS)
 }

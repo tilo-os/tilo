@@ -12,6 +12,8 @@
 //!   person's root gave it;
 //! - [`SET_UP_UNLOCK`]: this device's boot key enrolled for disk unlock, certified by the person's
 //!   root where it is kept and asked of them there;
+//! - [`KEEP_RECOVERY_KEY`]: this machine's disk recovery key handed to its person's devices,
+//!   through the host this device entered;
 //! - [`SIGN`]: a message the device signs, for a program that proves it is this device;
 //! - [`RENEW_CERTIFICATES`]: this device's certificates of the asking account's person renewed
 //!   with the root kept here, which is sealed with the device key;
@@ -26,8 +28,8 @@ use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use tilo_actions::{ActionParam, ParamType};
 use tilo_device_identity::login::{
-    CHECK_CALLER_PROOF, ENDORSE_IMAGE, MALFORMED_ASK, OPEN_VAULT, RENEW_CERTIFICATES, SEAL_VAULT,
-    SEALED_BY_ANOTHER_KEY, SET_PROFILE, SET_UP_UNLOCK, SIGN,
+    CHECK_CALLER_PROOF, ENDORSE_IMAGE, KEEP_RECOVERY_KEY, MALFORMED_ASK, OPEN_VAULT,
+    RENEW_CERTIFICATES, SEAL_VAULT, SEALED_BY_ANOTHER_KEY, SET_PROFILE, SET_UP_UNLOCK, SIGN,
 };
 use tilo_user_identity::ImageEndorsement;
 use tilo_user_identity::canonical::{canonical_bytes, from_canonical_bytes};
@@ -37,9 +39,9 @@ use tilo_user_identity::canonical::{canonical_bytes, from_canonical_bytes};
 /// secret, and these are a program's steps, never acts the person's history shows.
 pub(crate) const FOR_A_PERSON: [&str; 4] = [SEAL_VAULT, OPEN_VAULT, CHECK_CALLER_PROOF, SIGN];
 
-/// The actions the device's own system asks (root, or the daemon's own account): the boot chain's
-/// and the update's.
-pub(crate) const FOR_THE_SYSTEM: [&str; 2] = [ENDORSE_IMAGE, SET_UP_UNLOCK];
+/// The actions the device's own system asks (root, or the daemon's own account): the boot chain's,
+/// the update's and the install's.
+pub(crate) const FOR_THE_SYSTEM: [&str; 3] = [ENDORSE_IMAGE, SET_UP_UNLOCK, KEEP_RECOVERY_KEY];
 
 /// Whether `action` is one of what the device key does.
 pub(crate) fn asked_of_the_key(action: &str) -> bool {
@@ -254,6 +256,16 @@ pub(crate) fn descriptors() -> Vec<tilo_actions::ActionDescriptor> {
                 ),
                 ActionParam::required("half", ParamType::Secret, "The sibling half, in hex."),
             ],
+        ),
+        descriptor(
+            KEEP_RECOVERY_KEY,
+            "Hand this machine's disk recovery key to its person's devices, which keep it in their \
+             Servers workspace's vault.",
+            &[ActionParam::required(
+                "key",
+                ParamType::Secret,
+                "The recovery key.",
+            )],
         ),
     ]
 }

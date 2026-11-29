@@ -21,13 +21,10 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use tilo_device_identity::login::{Direction, REPORTED, Step, Ticket};
-use tilo_session_client::device::Device as Entered;
 
 use crate::agent::{self, Agent};
 use crate::api::Calls;
-pub(crate) use tilo_api::daemon::enter::{
-    LOGIN_ENDED, NOT_LOGGED_IN, UNREACHED, debug_why, host_of,
-};
+pub(crate) use tilo_api::daemon::enter::{LOGIN_ENDED, NOT_LOGGED_IN, debug_why, host_of};
 #[cfg(test)]
 use tilo_api::daemon::enter::{choose_workspace, enter_said};
 pub use tilo_device_identity::login::{Device, Place, served_device_key};
@@ -95,34 +92,6 @@ fn which_agent(name: &str) -> String {
          computer of theirs logged in as \"{name}\" is this same agent, with what it did before. \
          If they want you as another of their agents, log in again with `--agent \"<its name>\"`."
     )
-}
-
-/// How often entering the workspace is tried after a login: a server that has
-/// just certified this device answers a moment later.
-const ENTER_TRIES: u32 = 3;
-
-/// Enter the workspace, asking again a few times with a growing pause. `signer` signs as this
-/// computer's device, through its daemon ([`tilo_identity::daemon_signer::DaemonSigner`]).
-pub(crate) async fn connect_retrying(
-    signer: std::sync::Arc<dyn tilo_server_client::DeviceSigner>,
-    device: &Device,
-) -> Result<Entered> {
-    let mut pause = std::time::Duration::from_secs(1);
-    let mut last = None;
-    for _ in 0..ENTER_TRIES {
-        match tilo_api::daemon::enter::connect_signed(std::sync::Arc::clone(&signer), device, None)
-            .await
-        {
-            Ok(entered) => return Ok(entered),
-            Err(error) => {
-                debug_why("entering the workspace", &error);
-                last = Some(error);
-                tokio::time::sleep(pause).await;
-                pause = pause.saturating_mul(2);
-            }
-        }
-    }
-    Err(last.unwrap_or_else(|| anyhow!(UNREACHED)))
 }
 
 pub(crate) fn runtime() -> Result<tokio::runtime::Runtime> {

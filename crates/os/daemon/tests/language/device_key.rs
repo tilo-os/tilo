@@ -7,7 +7,8 @@
 use serde_json::{Value, json};
 use tilo_device_identity::login::daemon::{DeviceActions, DeviceRefusal};
 use tilo_device_identity::login::{
-    CHECK_CALLER_PROOF, ENDORSE_IMAGE, OPEN_VAULT, SEAL_VAULT, SEALED_BY_ANOTHER_KEY, SET_UP_UNLOCK,
+    CHECK_CALLER_PROOF, ENDORSE_IMAGE, KEEP_RECOVERY_KEY, OPEN_VAULT, SEAL_VAULT,
+    SEALED_BY_ANOTHER_KEY, SET_UP_UNLOCK,
 };
 use tilo_identity::daemon_signer::DaemonSigner;
 use tilo_user_identity::canonical::{canonical_bytes, from_canonical_bytes};
@@ -230,6 +231,21 @@ fn a_fresh_computer_signs_at_once_through_its_first_sign_in() {
                 json!({ "request": "00", "half": hex::encode([0_u8; 32]) }),
             )
             .expect_err("a computer with no person sets up no unlock");
+        assert!(
+            refused.message.contains("this device has no person yet"),
+            "{refused:?}"
+        );
+        assert!(
+            asked.elapsed() < AT_ONCE,
+            "refusing took {:?}",
+            asked.elapsed()
+        );
+        // Its disk's recovery key is handed to its person's devices: with none, it is told so at
+        // once, and the key goes nowhere.
+        let asked = std::time::Instant::now();
+        let refused = actions
+            .ask_followed(KEEP_RECOVERY_KEY, json!({ "key": "0000-1111-2222" }))
+            .expect_err("a computer with no person hands its recovery key to nobody");
         assert!(
             refused.message.contains("this device has no person yet"),
             "{refused:?}"

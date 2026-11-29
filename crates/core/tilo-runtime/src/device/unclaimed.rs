@@ -30,8 +30,8 @@ use tilo_actions::remote::{
 use tilo_actions::{InvocationId, InvocationUpdate};
 use tilo_api::daemon::admission::Admitted;
 use tilo_device_identity::login::{
-    ALREADY_A_PERSONS, ANOTHER_PERSONS_WORDS, DEV_ID, Device, FOUND, LOG_IN, PROVIDER, Place,
-    RESOURCE, RESTORE, SET_UP_UNLOCK,
+    ALREADY_A_PERSONS, ANOTHER_PERSONS_WORDS, DEV_ID, Device, FOUND, KEEP_RECOVERY_KEY, LOG_IN,
+    PROVIDER, Place, RESOURCE, RESTORE, SET_UP_UNLOCK,
 };
 use tilo_lock::MutexRecover as _;
 
@@ -1414,12 +1414,13 @@ impl DeviceOnly {
             Ok(value) => succeeded(invocation, value),
             Err(refusal) => failed_as(invocation, refusal.code, &refusal.message),
         };
-        if action != SET_UP_UNLOCK {
+        if action != SET_UP_UNLOCK && action != KEEP_RECOVERY_KEY {
             let update = ended(super::key_use::answer(action, &args, &self.0.key));
             return Pending::ready(Ok(self.keep(invocation, update)));
         }
-        // A boot is set up through the person's own dispatch, which their services run: a device
-        // no person's certificate names has none to start, and is told so at once.
+        let keeps_recovery_key = action == KEEP_RECOVERY_KEY;
+        // A boot is set up, and a recovery key handed over, through the person's own services: a
+        // device no person's certificate names runs none, and is told so at once.
         if !self.claimed() {
             let update = failed(invocation, NO_PERSON);
             return Pending::ready(Ok(self.keep(invocation, update)));
@@ -1440,7 +1441,11 @@ impl DeviceOnly {
                 answering.keep(invocation, update);
                 return;
             };
-            let update = ended(unlocking.enrol(&args).await);
+            let update = ended(if keeps_recovery_key {
+                unlocking.keep_recovery_key(&args).await
+            } else {
+                unlocking.enrol(&args).await
+            });
             answering.keep(invocation, update);
         });
         Pending::ready(Ok(receipt))

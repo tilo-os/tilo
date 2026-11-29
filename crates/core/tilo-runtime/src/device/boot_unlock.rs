@@ -52,6 +52,9 @@ pub(crate) const UNLOCK_FACT: &str = "unlock";
 /// run.
 pub(crate) struct BootUnlock {
     pub(crate) device: DeviceCert,
+    /// The login this device entered its person's host with, when it joined one: where it hands
+    /// its disk recovery key.
+    pub(crate) login: Option<tilo_device_identity::login::Device>,
     pub(crate) tickets: Arc<Tickets>,
     pub(crate) invocations: Arc<Invocations>,
     pub(crate) asked: Arc<DeviceAsked>,
@@ -59,6 +62,47 @@ pub(crate) struct BootUnlock {
 }
 
 impl BootUnlock {
+    /// Hand this machine's disk recovery key (`key` in `args`) to its person's devices: the host
+    /// this device's login entered keeps it in the vault of their Servers workspace. Asked as
+    /// this device from the endpoint the daemon runs under its key, since only the daemon dials
+    /// as the device: a program of its own would dial from an endpoint the host does not take
+    /// for this device's.
+    ///
+    /// # Errors
+    /// No key was given, this device joined no host, the host was not reached, or it refused.
+    pub(crate) async fn keep_recovery_key(&self, args: &Value) -> Result<Value, Refusal> {
+        let key = args
+            .get("key")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| malformed("the recovery key is needed"))?;
+        let arguments = serde_json::Map::from_iter([("key".to_owned(), key.into())]);
+        let action = tilo_action_services::machines::KEEP_RECOVERY_KEY;
+        if let Some(session) = self.workspaces.session() {
+            return session
+                .host_action(action, arguments)
+                .await
+                .map_err(|refused| failed(refused.to_string()));
+        }
+        let login = self.login.as_ref().ok_or_else(|| {
+            failed("this computer joined no host of its person's to keep its recovery key")
+        })?;
+        let session = tilo_api::daemon::enter::connect_signed(
+            self.workspaces.signer(),
+            login,
+            Some(self.workspaces.lent()),
+        )
+        .await
+        .map_err(|error| failed(format!("{error:#}")))?;
+        let kept = session
+            .host_action(action, arguments)
+            .await
+            .map_err(|refused| failed(refused.to_string()));
+        session.close();
+        kept
+    }
+
     /// Enrol the boot `args` names: answers `enrolled`, the enrolment response
     /// as postcard in hex.
     ///

@@ -2986,6 +2986,8 @@ impl Daemon {
             });
         }
         let entering = entered.clone();
+        // The login a joined computer hands its disk recovery key to its host through.
+        let unlock_login = entered.clone();
         let login_workspace = entering.as_ref().map(|login| login.workspace.clone());
         let home = Arc::new(super::home::Home::new(
             Arc::clone(&workspaces),
@@ -3681,6 +3683,7 @@ impl Daemon {
         if let Some(founding) = founding_for_unlock {
             founding.enrolling(Arc::new(super::boot_unlock::BootUnlock {
                 device: workspaces.device_cert(),
+                login: unlock_login,
                 tickets: Arc::clone(&tickets),
                 invocations: Arc::clone(&invocations),
                 asked: Arc::clone(&asked),

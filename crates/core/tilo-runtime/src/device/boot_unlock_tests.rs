@@ -287,6 +287,7 @@ async fn a_computer_without_the_root_sets_up_its_disk_unlock_through_one_that_ke
     }
     let desk_unlock = BootUnlock {
         device: desk_cert.clone(),
+        login: None,
         tickets: Arc::new(desk_tickets),
         invocations: desk_invocations,
         asked: desk_asked,
