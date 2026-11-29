@@ -531,6 +531,7 @@ impl Apps {
     ) -> Result<Option<u64>, String> {
         let app = asked.app();
         let package = self.window_package(app)?;
+        tilo_startup_metrics::launch_phase(app, "package");
         // The daemon decides this launch before the window process is the app's: its ticket is
         // what the process's connections are vouched for with. While it decides, no spare is taken.
         let ticket = match self.window_launch(asked, workspace, instance)? {
@@ -538,6 +539,7 @@ impl Apps {
             Some(Decision::Ordered(order)) => Some(order.ticket),
             None => None,
         };
+        tilo_startup_metrics::launch_phase(app, "decided");
         let spare = match self.take_spare(&workspace.id, &package.runtimes, package.profile) {
             Some(spare) => spare,
             None => match self.start_spare(&workspace.id, package.runtimes.clone(), Some(&package))

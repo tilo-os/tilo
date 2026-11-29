@@ -673,6 +673,9 @@ impl Session {
         // What the services take in wakes the loop instead of waiting for
         // its next pass.
         options.wake.bind(compositor.waker());
+        // So does a command queued on the desktop's handle — an app's open among them: its pass is
+        // one of the session's, and the window it asks for starts on that pass.
+        desktop.wake_loop_with(options.wake.handle());
         compositor.set_input_config(options.config.input.clone());
         crate::controls::apply_keyboard(&mut compositor, &options.config.keyboard);
         compositor.set_idle_config(options.config.idle);

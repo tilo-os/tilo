@@ -21,6 +21,10 @@ use tilo_desktop_policy::displays::Output;
 
 use super::gestures::ShellGesture;
 
+/// What wakes the session's loop when the desktop's handle queues a command for its next pass:
+/// set once the session's loop is up ([`ShellDesktop::wake_loop_with`]).
+type LoopWake = Arc<std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+
 /// The desktop every clone shares.
 struct Desktop {
     policy: DesktopPolicy,
@@ -31,6 +35,10 @@ struct Desktop {
     /// Something asked for the desktop's next pass: a command queued on its handle, or a change
     /// to its windows the policy made.
     asked: Arc<AtomicBool>,
+    /// The session's own wake, once the session has one: a command queued on the handle waits for
+    /// the desktop's next pass, which only a pass of the session's loop runs, so the handle wakes
+    /// that loop as well and the command is not left for an unrelated event.
+    loop_wake: LoopWake,
     /// Moves with every pass the desktop ran and every action run on it.
     revision: u64,
     /// What the gestures the desktop took asked, for the session to carry out.
@@ -154,14 +162,26 @@ pub fn desktop(workspace: tilo_desktop_model::WorkspaceId, salt: u16) -> ShellDe
     // What another surface commands of the desktop — the chrome's own actions, an agent's — is
     // queued on its handle and taken up by the desktop's next pass: the handle asks for it, so the
     // desktop keeps its windows where the person put them.
+    let loop_wake: LoopWake = Arc::new(std::sync::Mutex::new(None));
     let waking = Arc::clone(&asked);
-    handle.set_wake(Arc::new(move || waking.store(true, Ordering::Release)));
+    let waking_loop = Arc::clone(&loop_wake);
+    handle.set_wake(Arc::new(move || {
+        waking.store(true, Ordering::Release);
+        let wake = waking_loop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+    }));
     ShellDesktop {
         desktop: Rc::new(RefCell::new(Desktop {
             policy,
             origin: (0, 0),
             width: 0,
             asked,
+            loop_wake,
             revision: 0,
             gestures: Vec::new(),
             gesture_config: Some(GestureConfig::default()),
@@ -173,6 +193,18 @@ pub fn desktop(workspace: tilo_desktop_model::WorkspaceId, salt: u16) -> ShellDe
 }
 
 impl ShellDesktop {
+    /// Wake `wake` whenever the desktop's handle queues a command for its next pass: the session's
+    /// loop is what runs that pass, and what an open or a command asked of the desktop must not
+    /// wait on an unrelated event to be taken up.
+    pub fn wake_loop_with(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        *self
+            .desktop
+            .borrow()
+            .loop_wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(wake);
+    }
+
     /// The desktop's policy, for everything else a session drives on it
     /// (strips and workspaces, the tree it keeps).
     pub fn with_policy<R>(&self, read: impl FnOnce(&mut DesktopPolicy) -> R) -> R {
@@ -657,5 +689,22 @@ mod tests {
         assert!(!handle.search_open(), "the command waits for the pass");
         assert!(desktop.prepare_frame(), "the command asked for a pass");
         assert!(handle.search_open(), "the pass opened search");
+    }
+
+    /// A command queued on the desktop's handle is carried out on the session's next pass, so the
+    /// handle wakes the session's loop as well as its own pass: an open asked of the desktop is
+    /// not left for whichever unrelated event happens to wake the loop next.
+    #[test]
+    fn a_command_queued_on_the_handle_wakes_the_session_loop() {
+        let desktop = desktop(tilo_desktop_model::WorkspaceId::new(), 7);
+        let woke = Arc::new(AtomicBool::new(false));
+        let waking = Arc::clone(&woke);
+        desktop.wake_loop_with(Arc::new(move || waking.store(true, Ordering::Release)));
+        let handle = desktop.with_policy(|policy| policy.handle().clone());
+        handle.open_search(ui::search::Scope::Workspace, None);
+        assert!(
+            woke.load(Ordering::Acquire),
+            "the command queued on the handle asked for a pass of the session's loop"
+        );
     }
 }
