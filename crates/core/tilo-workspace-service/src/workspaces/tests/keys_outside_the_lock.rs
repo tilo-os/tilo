@@ -227,6 +227,10 @@ async fn an_action_made_again_for_its_keys_holds_back_none_of_its_records_later_
     }));
     declare_app(&server, APP, &surface());
     let workspace = workspaces.create("Notes").await.unwrap().workspace;
+    // The workspace judges the app's writes by the version it runs: it runs this one.
+    crate::workspaces::fixtures::install_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
     // Someone is kept from reading the workspace: each record is sealed to a group of its own,
     // which only those who read it hold.
     let someone_reads_nothing = tilo_action_policy::Grant::new(
