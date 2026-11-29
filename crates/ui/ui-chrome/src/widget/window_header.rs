@@ -504,7 +504,10 @@ impl HeaderStatus {
         let style = theme.text(tilo_ui_base::tokens::TextRole::Caption);
         let spare = x1 - x0;
         let (_, line) = text.measure_style("Ag", None, &style);
-        if spare < f64::from(line) * 4.0 {
+        // A phrase cut to a few letters reads as a fragment, not as what happened: where the bar
+        // has room for no more, the status moves out and leaves the page's title the row. A
+        // reader is still told it, the line's own live region.
+        if spare < f64::from(line) * 8.0 {
             return;
         }
         let shown = text.elide_to_width_style(status, tilo_ui_base::num::f32_of_f64(spare), &style);

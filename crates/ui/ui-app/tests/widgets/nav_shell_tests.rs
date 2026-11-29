@@ -1902,3 +1902,40 @@ fn the_overview_narrows_into_its_rail_before_it_pushes() {
     settle(&mut h, 300, 800);
     assert_eq!(geometry(&h).stack, [NavPane::Overview, NavPane::Content]);
 }
+// A compact bar keeps its page title whole: a status line that would read as a fragment moves out
+// of the row instead of being painted beside the title.
+#[test]
+fn a_compact_bar_keeps_its_title_and_lets_a_long_status_go() {
+    const TITLE: &str = "Launch plan for the autumn release";
+    const STATUS: &str = "Unknown member changed one picture";
+    let shell = NavShell::new()
+        .content_kind(ContentKind::Page)
+        .content(TestLeaf::fill("content").boxed().0)
+        .content_header(TITLE, Vec::new());
+    let mut h = harness(shell, 390, 844, Theme::dark());
+    h.present_in_window_bar();
+    assert!(
+        h.root_mut::<NavShell>()
+            .set_sync_status(Some(&tilo_ui_app::widget::WindowStatus::says(STATUS)))
+    );
+    settle(&mut h, 390, 844);
+    let title = h
+        .root::<NavShell>()
+        .test_part(Part::Title(Column::Content))
+        .map_or(Rect::ZERO, Widget::get_rect);
+    assert!(
+        title.width() > 0.0,
+        "the compact bar keeps the page title: {title:?}"
+    );
+    let status = h
+        .root::<NavShell>()
+        .children()
+        .into_iter()
+        .find(|child| child.name() == "HeaderStatus")
+        .map_or(Rect::ZERO, Widget::get_rect);
+    assert_eq!(
+        status,
+        Rect::ZERO,
+        "a phrase that would read as a fragment moves out of the row: {status:?}"
+    );
+}
