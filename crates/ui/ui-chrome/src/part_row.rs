@@ -590,7 +590,8 @@ impl PartRow {
             None,
             &band,
         );
-        if let Some(card) = self.strip_card(theme) {
+        let strip_card = self.strip_card(theme);
+        if let Some(card) = strip_card {
             let card =
                 vello::kurbo::RoundedRect::from_rect(card, f64::from(theme.tokens.radii.control));
             scene.fill(
@@ -608,18 +609,25 @@ impl PartRow {
                 &card,
             );
         }
+        // On a strip card the row and its controls take the ink that ground gives, the one a
+        // disabled glyph is measured on, so every mark reads on the pill it stands on.
+        let on = if strip_card.is_some() {
+            theme.on_ground(theme.tokens.colors.surfaces.raised)
+        } else {
+            theme.clone()
+        };
         self.row.paint(&mut tilo_ui_base::draw::DrawCtx::new(
             scene,
             transform,
             text,
-            theme,
+            &on,
             env.clone(),
         ));
         self.search.set_ground(theme.tokens.colors.surfaces.content);
-        self.search.draw_child(scene, transform, text, theme, &env);
+        self.search.draw_child(scene, transform, text, &on, &env);
         let controls = self.controls;
-        let state = self.controls_state(theme);
-        controls.paint(scene, transform, theme, state);
+        let state = self.controls_state(&on);
+        controls.paint(scene, transform, &on, state);
         self.row.paint_popups(&mut tilo_ui_base::draw::DrawCtx::new(
             scene,
             transform,

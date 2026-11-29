@@ -346,12 +346,20 @@ fn disabled_faces_are_neutral_and_reject_input() {
                     "{name} {style:?}: disabled label is only {ratio:.2}:1 on {bg:?}"
                 );
             }
-            let (bg, border, _) = face_colors(&theme, ButtonRole::Plain, disabled);
+            let (bg, border, fg) = face_colors(&theme, ButtonRole::Plain, disabled);
             assert!(
                 bg.components[3] <= 0.0,
                 "{name}: a disabled plain button stays bare"
             );
             assert_eq!(border, None);
+            // A bare disabled glyph keeps its own dim ink at the non-text floor, never a veil
+            // that can leave a chrome glyph under 3:1 on a light ground.
+            let raised = theme.tokens.colors.surfaces.raised;
+            let ratio = contrast_ratio(fg, raised);
+            assert!(
+                ratio >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+                "{name}: a disabled plain glyph reads {ratio:.2}:1 on its ground"
+            );
         }
     }
 
@@ -1068,5 +1076,48 @@ fn the_focus_ring_stands_apart_from_every_face() {
                 }
             }
         }
+    }
+}
+
+/// An enabled chrome glyph's painted stroke clears the non-text floor on its face in either
+/// theme, not only the primary ink token: what a person sees is the stroke.
+#[test]
+fn an_enabled_icon_only_glyph_reads_on_its_face() {
+    use tilo_ui_base::offscreen::OffscreenRenderer;
+    use tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST;
+    let contrast = tilo_ui_base::a11y::contrast_ratio;
+    for theme in [Theme::dark(), Theme::light()] {
+        let ground = theme.tokens.colors.surfaces.content;
+        let mut scene = Scene::new();
+        let face = ButtonFace::icon_only(
+            Rect::new(8.0, 8.0, 56.0, 56.0),
+            tilo_ui_base::icons::Icon::Eye,
+            "Preview",
+        )
+        .control_size(ControlSize::Small);
+        Button::paint(
+            &mut scene,
+            Affine::IDENTITY,
+            &mut TextRenderer::new(),
+            &theme,
+            &face,
+        );
+        let rgba = OffscreenRenderer::new(64, 64).render(&scene, ground);
+        let best = (0..64 * 64)
+            .map(|i| {
+                let pixel = vello::peniko::Color::from_rgba8(
+                    rgba[i * 4],
+                    rgba[i * 4 + 1],
+                    rgba[i * 4 + 2],
+                    rgba[i * 4 + 3],
+                );
+                contrast(pixel, ground)
+            })
+            .fold(0.0_f64, f64::max);
+        assert!(
+            best >= NON_TEXT_MIN_CONTRAST,
+            "{}: the enabled glyph reads {best:.2}:1 on its face",
+            theme.name
+        );
     }
 }

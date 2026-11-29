@@ -1063,7 +1063,15 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             ON_FILL_MIN_CONTRAST,
         );
         return if matches!(role, ButtonRole::Plain | ButtonRole::Bar) {
-            (Color::TRANSPARENT, None, ink)
+            // A face with no fill states its own dim ink at the non-text floor, rather than
+            // taking the same group veil a filled face does: a chrome glyph dimmed under a veil
+            // can fall below the floor against a light ground, while a bare one keeps its place.
+            let dim = colors.ink_on_any(
+                &[colors.surfaces.raised],
+                colors.text_primary,
+                tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+            );
+            (Color::TRANSPARENT, None, dim)
         } else if role == ButtonRole::Key {
             (colors.lift_on(colors.surfaces.content, 0.5), None, ink)
         } else {
@@ -1825,10 +1833,11 @@ impl FacePaint<'_> {
         let shape = RoundedRect::from_rect(face_rect, radius);
         let mut container = Scene::new();
         let painted = self.painted_container(&mut container, ctx.transform, theme);
-        // Disabled is the rest face under one group alpha (HIG §9.5), the
-        // same signal every other control gives. A painted container may
-        // take any shape in the face's rect.
-        if disabled {
+        // Disabled is the rest face under one group alpha (HIG §9.5), the same signal every
+        // filled control gives. A bare face (plain, bar) has no fill to dim and states its own
+        // dim ink, so a veil over it would only push its glyph under the non-text floor.
+        let veiled = disabled && !matches!(self.role, ButtonRole::Plain | ButtonRole::Bar);
+        if veiled {
             let clip = if painted.is_some() {
                 RoundedRect::from_rect(face_rect, 0.0)
             } else {
@@ -1874,7 +1883,9 @@ impl FacePaint<'_> {
                     &outline,
                 );
             }
-            ctx.scene.pop_layer();
+            if veiled {
+                ctx.scene.pop_layer();
+            }
             return hit;
         }
         if self.interact.focused && !disabled {
