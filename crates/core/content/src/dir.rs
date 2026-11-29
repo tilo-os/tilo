@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use crate::memory::check_new_item;
+use packs::{PACKED_AT_MOST, PACKS_DIR, Packed, Packs};
+
+mod packs;
 use crate::{
     Collected, ContentBackend, ContentError, ContentLimits, ContentReader, ContentState, Stored,
     Verifying, valid_hash,
@@ -18,7 +21,9 @@ use crate::{
 
 /// Content in `<root>/<hash[..2]>/<hash>`. Writes stream into a temporary file beside the target
 /// and are renamed into place once complete and hashed, so a reader never sees a partial item
-/// under an address that promises whole content; reads verify as they stream.
+/// under an address that promises whole content; reads verify as they stream. The small items of
+/// a batch ([`ContentBackend::put_many`]) are appended together to a pack under `<root>/packs`
+/// instead ([`packs`]): one write and one flush for the batch rather than a file for each.
 ///
 /// A durable store (the default) publishes an item behind a barrier: the item is flushed before
 /// the rename, and the shard directory after it — and the root too when the write created the
@@ -39,6 +44,9 @@ pub struct DirBackend {
     durable: bool,
     state: Mutex<Index>,
     verified: Mutex<HashMap<PathBuf, FileSig>>,
+    /// The small items kept together. Taken after [`Self::state`] and the root write lock when
+    /// a write holds those.
+    packs: Mutex<Packs>,
     #[cfg(test)]
     probes: Probes,
 }
@@ -113,8 +121,10 @@ impl DirBackend {
     }
 
     pub fn with_limits(root: impl Into<PathBuf>, limits: ContentLimits) -> Self {
+        let root = root.into();
         Self {
-            root: root.into(),
+            packs: Mutex::new(Packs::new(&root)),
+            root,
             also_read: Vec::new(),
             limits,
             durable: true,
@@ -200,6 +210,10 @@ impl DirBackend {
         let path = self.root.join(GENERATION_FILE);
         if std::fs::write(&path, next.to_string()).is_ok() {
             index.generation = Some(next);
+            // The packs as this backend holds them already have its own change in them.
+            if let Ok(mut packs) = self.packs.lock() {
+                packs.moved(current, next);
+            }
         } else {
             // Without a readable generation every backend rescans, which stays correct. A
             // generation left as it was would let another backend trust an index missing this
@@ -287,8 +301,213 @@ impl DirBackend {
                 entries.insert(hash.to_string(), len);
             }
         }
+        // Read under the root write lock, at the generation the index is brought to.
+        let mut packs = self.lock_packs()?;
+        packs.load(self.read_generation())?;
+        for (hash, len) in packs.kept() {
+            count()?;
+            if entries.contains_key(hash) {
+                continue;
+            }
+            let len = usize::try_from(len).unwrap_or(usize::MAX);
+            total = total.saturating_add(len);
+            entries.insert(hash.clone(), len);
+        }
+        drop(packs);
         index.bytes = total;
         index.entries = entries;
+        Ok(())
+    }
+
+    /// Whether `packed` is no larger than this store reads an item at.
+    fn within_item_limit(&self, packed: &Packed) -> bool {
+        usize::try_from(packed.len).is_ok_and(|len| len <= self.limits.max_item_bytes)
+    }
+
+    fn lock_packs(&self) -> Result<std::sync::MutexGuard<'_, Packs>, ContentError> {
+        self.packs
+            .lock()
+            .map_err(|_| ContentError::Io("content store packs lock poisoned".into()))
+    }
+
+    /// Where a pack keeps `hash`, if one does: as this backend last read or wrote the packs, and
+    /// read again when another backend has written since.
+    fn packed(&self, hash: &str) -> Option<Packed> {
+        if !valid_hash(hash) {
+            return None;
+        }
+        let hash = hash.to_ascii_lowercase();
+        let mut packs = self.packs.lock().ok()?;
+        if let Some(packed) = packs.get(&hash) {
+            return Some(packed);
+        }
+        let generation = self.read_generation();
+        if packs.read_at(generation) {
+            return None;
+        }
+        packs.load(generation).ok()?;
+        packs.get(&hash)
+    }
+
+    /// Whether `packed`'s bytes hash to `hash`: read once, then remembered.
+    fn packed_intact(&self, hash: &str, packed: &Packed) -> bool {
+        if self
+            .packs
+            .lock()
+            .is_ok_and(|packs| packs.is_verified(packed))
+        {
+            return true;
+        }
+        // Read without holding the packs, which every read of the store waits on.
+        let Ok(reader) = packs::read_from(&self.root.join(PACKS_DIR), packed, 0) else {
+            return false;
+        };
+        let mut verifying = Verifying::new(reader, hash);
+        if std::io::copy(&mut verifying, &mut std::io::sink()).is_err() {
+            return false;
+        }
+        if let Ok(mut packs) = self.packs.lock() {
+            packs.verified(packed);
+        }
+        true
+    }
+
+    /// Store `small`, items of a batch no larger than a pack keeps, each with its place in the
+    /// batch, in the pack this backend writes: hashed a few at once, admitted under one lock,
+    /// and appended and flushed together. Content already kept, in a pack or a file of its own,
+    /// is written again just now and costs no write.
+    fn put_packed(
+        &self,
+        outcomes: &mut [Option<Result<Stored, ContentError>>],
+        small: &[(usize, &[u8])],
+    ) -> Result<(), String> {
+        if small.is_empty() {
+            return Ok(());
+        }
+        let hashed = hash_all(small);
+        let mut index = self
+            .state
+            .lock()
+            .map_err(|_| "content store lock poisoned".to_string())?;
+        let root_lock = self
+            .lock_root_for_write()
+            .map_err(|error| error.to_string())?;
+        let (generation, _) = self
+            .refresh_index(&mut index)
+            .map_err(|error| error.to_string())?;
+        let now = now_ms();
+        // Each address once: a second item of the batch with the same bytes is answered as the
+        // first is.
+        let mut first: HashMap<&str, usize> = HashMap::new();
+        let mut again: Vec<(usize, usize)> = Vec::new();
+        let mut fresh: Vec<(usize, &str, &[u8])> = Vec::new();
+        for (at, hash, bytes) in &hashed {
+            if let Some(earlier) = first.get(hash.as_str()) {
+                again.push((*at, *earlier));
+                continue;
+            }
+            first.insert(hash, *at);
+            let stored = Stored {
+                hash: hash.clone(),
+                len: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            };
+            if bytes.len() > self.limits.max_item_bytes {
+                note(
+                    outcomes,
+                    *at,
+                    Err(ContentError::ItemTooLarge {
+                        actual: bytes.len(),
+                        limit: self.limits.max_item_bytes,
+                    }),
+                );
+                continue;
+            }
+            if self.kept_already(hash, now) {
+                note(outcomes, *at, Ok(stored));
+                continue;
+            }
+            if check_admission(&self.limits, &index, hash, bytes.len()).is_err() {
+                // Files removed behind the store's back make the kept total over-count: look
+                // again before refusing on it.
+                self.load_index(&mut index)
+                    .map_err(|error| error.to_string())?;
+                if let Err(refusal) = check_admission(&self.limits, &index, hash, bytes.len()) {
+                    note(outcomes, *at, Err(refusal));
+                    continue;
+                }
+            }
+            if let Some(old_len) = index.entries.insert(hash.clone(), bytes.len()) {
+                index.bytes = index.bytes.saturating_sub(old_len);
+            }
+            index.bytes = index.bytes.saturating_add(bytes.len());
+            fresh.push((*at, hash, bytes));
+        }
+        if !fresh.is_empty() {
+            let items: Vec<(&str, &[u8])> = fresh
+                .iter()
+                .map(|(_, hash, bytes)| (*hash, *bytes))
+                .collect();
+            match self.append_packed(&items, now) {
+                Ok(()) => {
+                    self.bump_generation(&mut index, generation);
+                    for (at, hash, bytes) in &fresh {
+                        let stored = Stored {
+                            hash: (*hash).to_owned(),
+                            len: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                        };
+                        note(outcomes, *at, Ok(stored));
+                    }
+                }
+                Err(error) => {
+                    // The index counted what was not kept: it is read again before it is trusted.
+                    index.generation = None;
+                    let why = error.to_string();
+                    for (at, _, _) in &fresh {
+                        note(outcomes, *at, Err(ContentError::Io(why.clone())));
+                    }
+                }
+            }
+        }
+        drop(root_lock);
+        drop(index);
+        for (at, earlier) in again {
+            let outcome = outcomes.get(earlier).cloned().flatten();
+            if let Some(outcome) = outcome {
+                note(outcomes, at, outcome);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `hash` is kept intact already, in a pack or a file of its own: then it is written
+    /// again just now, as far as a collection that spares what was written lately goes.
+    fn kept_already(&self, hash: &str, now: u64) -> bool {
+        if let Some(packed) = self.packed(hash)
+            && self.packed_intact(hash, &packed)
+        {
+            if let Ok(mut packs) = self.packs.lock() {
+                packs.written_now(hash, now);
+            }
+            return true;
+        }
+        if let Some(path) = Self::path_in(&self.root, hash)
+            && self.intact(&path, hash, usize::MAX)
+        {
+            self.written_now(&path);
+            return true;
+        }
+        false
+    }
+
+    /// Append `items` to the pack this backend writes and flush them, without holding the packs
+    /// while the disk is written: every read of the store waits on them. Call only under the
+    /// root write lock, which keeps any other write out meanwhile.
+    fn append_packed(&self, items: &[(&str, &[u8])], now: u64) -> Result<(), ContentError> {
+        let mut appending = self.lock_packs()?.begin(self.durable)?;
+        let written = appending.write(items, self.durable, now);
+        self.lock_packs()?
+            .appended(appending, items, written.as_deref().ok());
+        written?;
         Ok(())
     }
 
@@ -540,6 +759,36 @@ enum BatchFlush {
     None,
 }
 
+/// Items of a batch, each with its place in it.
+type Placed<'a> = Vec<(usize, &'a [u8])>;
+
+/// Each of `items`, with its place in the batch, its address and its bytes: hashed a few at once.
+fn hash_all<'a>(items: &[(usize, &'a [u8])]) -> Vec<(usize, String, &'a [u8])> {
+    let workers = PUT_MANY_WORKERS.min(items.len()).max(1);
+    let per = items.len().div_ceil(workers).max(1);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk in items.chunks(per) {
+            handles.push(scope.spawn(move || {
+                chunk
+                    .iter()
+                    .map(|(at, bytes)| (*at, blake3::hash(bytes).to_hex().to_string(), *bytes))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        let mut hashed = Vec::with_capacity(items.len());
+        for handle in handles {
+            hashed.extend(handle.join().unwrap_or_default());
+        }
+        hashed
+    })
+}
+
+/// Now, in milliseconds since the epoch, as a pack records when an item was written.
+fn now_ms() -> u64 {
+    tilo_clock::try_unix_now_ns().map_or(0, |ns| ns / 1_000_000)
+}
+
 /// Mark item `index`'s outcome of [`DirBackend::admit_received`].
 fn note(
     outcomes: &mut [Option<Result<Stored, ContentError>>],
@@ -572,8 +821,7 @@ impl ContentBackend for DirBackend {
             // Content already here is an idempotent write, even if a later configuration tightened
             // the limits. It is written again just now, as far as a collection that spares what
             // was written lately goes: under the lock, so no collection removes it in between.
-            if self.intact(&path, &hash, usize::MAX) {
-                self.written_now(&path);
+            if self.kept_already(&hash, now_ms()) {
                 return Ok(());
             }
             // The kept index is authority for admission only while no other writer has written
@@ -628,13 +876,27 @@ impl ContentBackend for DirBackend {
         result.map(|()| stored)
     }
 
-    /// Store `items` together: each is received and flushed as [`Self::put`]
-    /// does, and the index, its generation and each shard directory are
-    /// written once for the whole set instead of once per item.
+    /// Store `items` together: the small ones appended to a pack and flushed
+    /// once for the batch ([`packs`]), each larger one received as
+    /// [`Self::put`] does, and the index, its generation and each shard
+    /// directory written once for the whole set instead of once per item.
     fn put_many(&self, items: &[(&[u8], &str)]) -> Vec<Result<Stored, ContentError>> {
         let started = tilo_clock::now();
         let mut outcomes: Vec<Option<Result<Stored, ContentError>>> =
             (0..items.len()).map(|_| None).collect();
+        // The small items go into a pack together; each larger one is a file of its own.
+        let (small, large): (Placed<'_>, Placed<'_>) = items
+            .iter()
+            .map(|(bytes, _)| *bytes)
+            .enumerate()
+            .partition(|(_, bytes)| bytes.len() <= PACKED_AT_MOST);
+        if let Err(why) = self.put_packed(&mut outcomes, &small) {
+            for (at, _) in &small {
+                if outcomes.get(*at).is_some_and(Option::is_none) {
+                    note(&mut outcomes, *at, Err(ContentError::Io(why.clone())));
+                }
+            }
+        }
         let mut received: Vec<(usize, PathBuf, String, usize)> = Vec::new();
         // Where the platform flushes a filesystem, the batch's items are written whole and
         // flushed together after they are renamed; elsewhere each item waits on its own flush.
@@ -648,16 +910,15 @@ impl ContentBackend for DirBackend {
             BatchFlush::None
         };
         // The items are written a few at a time: each waits on the disk.
-        let workers = PUT_MANY_WORKERS.min(items.len()).max(1);
-        let per = items.len().div_ceil(workers);
+        let workers = PUT_MANY_WORKERS.min(large.len()).max(1);
+        let per = large.len().div_ceil(workers).max(1);
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
-            for (part, chunk) in items.chunks(per).enumerate() {
-                let start = part.saturating_mul(per);
+            for chunk in large.chunks(per) {
                 handles.push(scope.spawn(move || {
                     let mut done = Vec::new();
-                    for (offset, (bytes, _mime)) in chunk.iter().enumerate() {
-                        let index = start.saturating_add(offset);
+                    for (index, bytes) in chunk {
+                        let index = *index;
                         let entry = self
                             .receive(&mut &bytes[..], flush == BatchFlush::Each)
                             .map_err(|error| (index, error));
@@ -680,7 +941,7 @@ impl ContentBackend for DirBackend {
         });
         let received_ms = started.elapsed().as_millis();
         let admitted = self.admit_received(&mut outcomes, &received, flush);
-        let admitted = if admitted.is_ok() && flush == BatchFlush::Whole {
+        let admitted = if admitted.is_ok() && flush == BatchFlush::Whole && !received.is_empty() {
             // Nothing is answered for until the store's filesystem has written the batch: its
             // items, their renames and their directories.
             #[cfg(target_os = "linux")]
@@ -696,6 +957,7 @@ impl ContentBackend for DirBackend {
         };
         tracing::debug!(
             items = items.len(),
+            packed = small.len(),
             received_ms,
             admitted_ms = started.elapsed().as_millis().saturating_sub(received_ms),
             total_ms = started.elapsed().as_millis(),
@@ -724,6 +986,12 @@ impl ContentBackend for DirBackend {
         if !valid_hash(hash) {
             return Err(ContentError::InvalidHash(hash.to_string()));
         }
+        if let Some(packed) = self.packed(hash)
+            && self.within_item_limit(&packed)
+            && let Ok(reader) = packs::read_from(&self.root.join(PACKS_DIR), &packed, 0)
+        {
+            return Ok(Some(Box::new(Verifying::new(reader, hash))));
+        }
         let Some(path) = self.existing(hash) else {
             return Ok(None);
         };
@@ -748,6 +1016,11 @@ impl ContentBackend for DirBackend {
         if !valid_hash(hash) {
             return Err(ContentError::InvalidHash(hash.to_string()));
         }
+        if let Some(packed) = self.packed(hash)
+            && let Ok(reader) = packs::read_from(&self.root.join(PACKS_DIR), &packed, offset)
+        {
+            return Ok(Some(Box::new(reader)));
+        }
         let Some(path) = self.existing(hash) else {
             return Ok(None);
         };
@@ -761,11 +1034,17 @@ impl ContentBackend for DirBackend {
     }
 
     fn has(&self, hash: &str) -> bool {
-        self.existing(hash)
+        self.packed(hash).is_some_and(|packed| {
+            self.within_item_limit(&packed) && self.packed_intact(hash, &packed)
+        }) || self
+            .existing(hash)
             .is_some_and(|path| self.intact(&path, hash, self.limits.max_item_bytes))
     }
 
     fn size(&self, hash: &str) -> Option<u64> {
+        if let Some(packed) = self.packed(hash) {
+            return Some(packed.len);
+        }
         let path = Self::path_in(&self.root, hash)?;
         std::fs::metadata(path).ok().map(|metadata| metadata.len())
     }
@@ -797,6 +1076,14 @@ impl ContentBackend for DirBackend {
 
 impl DirBackend {
     pub(crate) fn written_before(&self, hash: &str, before: SystemTime) -> bool {
+        if let Some(packed) = self.packed(hash) {
+            let before_ms = before
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| {
+                    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+                });
+            return packed.written_ms < before_ms;
+        }
         Self::path_in(&self.root, hash)
             .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
             .is_some_and(|written| written < before)
@@ -851,14 +1138,21 @@ impl DirBackend {
                 continue;
             };
             self.forget_intact(&path);
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    // What was removed before the failure is a change other writers must see.
-                    self.bump_generation(&mut index, generation);
-                    return Err(error.into());
-                }
+            let removed = match std::fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            }
+            .and_then(|()| {
+                self.lock_packs()
+                    .map_err(std::io::Error::other)?
+                    .remove(&hash)
+                    .map(|_| ())
+            });
+            if let Err(error) = removed {
+                // What was removed before the failure is a change other writers must see.
+                self.bump_generation(&mut index, generation);
+                return Err(error.into());
             }
             index.entries.remove(&hash);
             index.bytes = index.bytes.saturating_sub(len);
@@ -867,7 +1161,11 @@ impl DirBackend {
                 .saturating_add(u64::try_from(len).unwrap_or(u64::MAX));
             collected.hashes.push(hash);
         }
+        // A pack most of whose items went is written afresh: what it still keeps goes to the
+        // pack being written, and the old one is removed.
+        let compacted = self.lock_packs()?.compact(self.durable, now_ms());
         self.bump_generation(&mut index, generation);
+        compacted?;
         drop(root_lock);
         drop(index);
         Ok(collected)

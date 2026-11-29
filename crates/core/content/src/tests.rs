@@ -775,3 +775,97 @@ fn sealed_content_is_one_item_for_members_and_reads_by_reference_elsewhere() {
     assert_eq!(store.read(&reference).unwrap(), bytes);
     assert_eq!(store.size(&reference), Some(bytes.len() as u64));
 }
+
+/// A folder of small files is kept as one pack, not a file for each: it reads back, survives a
+/// restart, repairs what a crash tore, lets go of what is collected, and a pack most of which
+/// went is written afresh.
+#[test]
+fn a_batch_of_small_items_is_kept_together_and_survives_a_restart_and_a_torn_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let items: Vec<Vec<u8>> = (0..300).map(|n| varied(100 + n * 7)).collect();
+    let refs: Vec<&[u8]> = items.iter().map(Vec::as_slice).collect();
+    let hashes: Vec<String> = {
+        let (store, backend) = probed(DirBackend::new(dir.path()));
+        let kept = store.put_public_many(&refs);
+        let hashes: Vec<String> = kept.into_iter().map(Result::unwrap).collect();
+        assert_eq!(
+            count(&backend.probes().file_syncs),
+            0,
+            "no item of the batch is a file of its own to flush"
+        );
+        for (item, hash) in items.iter().zip(&hashes) {
+            assert_eq!(store.read(hash).as_ref(), Some(item));
+            assert_eq!(store.size(hash), Some(item.len() as u64));
+        }
+        hashes
+    };
+    let packs: Vec<std::path::PathBuf> = std::fs::read_dir(dir.path().join("packs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(packs.len(), 2, "one pack and its index: {packs:?}");
+    assert!(
+        !std::fs::read_dir(dir.path())
+            .unwrap()
+            .any(|entry| entry.unwrap().file_name().len() == 2),
+        "no shard directory holds a small item"
+    );
+
+    // Another backend on the root, as after a restart, reads them all; a range reads too.
+    let store = ContentStore::in_dir(dir.path());
+    for (item, hash) in items.iter().zip(&hashes) {
+        assert_eq!(store.read(hash).as_ref(), Some(item));
+    }
+    let (_, middle) = store.read_range(&hashes[5], 10, 20).unwrap();
+    assert_eq!(middle, items[5][10..30]);
+
+    // A crash that cut the last record short, and lost the bytes of the one before it: the
+    // short one is passed over, the lost one reads as absent, and putting it again keeps it.
+    let index = packs
+        .iter()
+        .find(|path| path.extension().is_some_and(|ext| ext == "idx"))
+        .unwrap();
+    let data = packs
+        .iter()
+        .find(|path| path.extension().is_some_and(|ext| ext == "pack"))
+        .unwrap();
+    let mut records = std::fs::read(index).unwrap();
+    records.truncate(records.len() - 30);
+    std::fs::write(index, &records).unwrap();
+    let mut bytes = std::fs::read(data).unwrap();
+    let torn = bytes.len() - items[299].len() - 3;
+    bytes[torn] ^= 0xff;
+    std::fs::write(data, &bytes).unwrap();
+    let store = ContentStore::in_dir(dir.path());
+    assert!(
+        !store.has(&hashes[299]),
+        "the record cut short is passed over"
+    );
+    assert!(
+        !store.has(&hashes[298]),
+        "bytes that do not hash to their address are absent"
+    );
+    assert!(store.read(&hashes[298]).is_none());
+    assert!(store.has(&hashes[297]));
+    let again = store.put_public_many(&[refs[298], refs[299]]);
+    assert!(again.iter().all(Result::is_ok));
+    let store = ContentStore::in_dir(dir.path());
+    assert_eq!(store.read(&hashes[298]).as_ref(), Some(&items[298]));
+    assert_eq!(store.read(&hashes[299]).as_ref(), Some(&items[299]));
+
+    // Collected, an item is gone for every backend; with most of the pack gone it is written
+    // afresh, and what it still keeps reads on.
+    let live: BTreeSet<String> = hashes[..10].iter().cloned().collect();
+    let collected = store.collect_unreferenced(&live).unwrap();
+    assert_eq!(collected.hashes.len(), 290);
+    assert!(!store.has(&hashes[100]));
+    let store = ContentStore::in_dir(dir.path());
+    assert!(!store.has(&hashes[100]), "let go of across a restart");
+    for (item, hash) in items.iter().zip(&hashes).take(10) {
+        assert_eq!(store.read(hash).as_ref(), Some(item));
+    }
+    assert!(
+        !data.exists(),
+        "the pack most of whose items went is removed"
+    );
+}
