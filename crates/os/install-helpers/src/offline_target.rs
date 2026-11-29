@@ -749,7 +749,8 @@ pub fn import_image(host: &dyn Host) -> Result<String> {
 }
 
 /// `receipt`: what the installer backend needs from the verified preflight, as
-/// `UPDATE_ORIGIN=` and `DEVELOPMENT=0|1` lines.
+/// `UPDATE_ORIGIN=`, `DEVELOPMENT=0|1` and `DEV_KEY=0|1` (the development key verified it)
+/// lines.
 pub fn receipt_facts(host: &dyn Host) -> Result<String> {
     let path = host.receipt();
     require(
@@ -763,7 +764,12 @@ pub fn receipt_facts(host: &dyn Host) -> Result<String> {
         .filter(|origin| !origin.is_empty() && !origin.contains('\n'))
         .ok_or_else(|| Error::new("verified preflight names no update origin"))?;
     let development = u8::from(text(receipt, "schema") == DEV_SCHEMA);
-    Ok(format!("UPDATE_ORIGIN={origin}\nDEVELOPMENT={development}"))
+    let dev_key = u8::from(
+        text(receipt, "schema") == OFFLINE_SCHEMA && text(receipt, "repository") == DEV_CHANNEL,
+    );
+    Ok(format!(
+        "UPDATE_ORIGIN={origin}\nDEVELOPMENT={development}\nDEV_KEY={dev_key}"
+    ))
 }
 
 /// The target's index descriptor, named `target` for the one-image view.

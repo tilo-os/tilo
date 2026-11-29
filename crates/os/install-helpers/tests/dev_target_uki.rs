@@ -24,7 +24,7 @@ use tilo_test_env::SpawnUnderEnvLock as _;
 
 use sha2::{Digest, Sha256};
 use tilo_install_helpers::dev_target_uki::{
-    CMDLINE_ROOM, Host, MOUNT, Selected, image_inputs, promote,
+    CMDLINE_ROOM, Host, MOUNT, Selected, check, image_inputs, promote,
 };
 use tilo_install_helpers::{Error, Result};
 
@@ -727,6 +727,19 @@ fn the_dev_target_uki_refuses_before_it_changes_anything() {
     }
 
     {
+        // The development server image keeps the server's flavour; a release flavour is refused.
+        let fixture = Fixture::new();
+        let flavour = fixture.image.join("usr/lib/tilo/image-flavour");
+        fs::write(&flavour, b"server\n").unwrap();
+        image_inputs(&fixture, &fixture.image).unwrap();
+        fs::write(&flavour, b"release\n").unwrap();
+        refused(
+            image_inputs(&fixture, &fixture.image),
+            "not development flavour",
+        );
+    }
+
+    {
         let fixture = Fixture::new();
         let (entry, origin) = (
             fs::read(&fixture.entry).unwrap(),
@@ -762,4 +775,137 @@ fn the_dev_target_uki_refuses_before_it_changes_anything() {
             "development target UKI: unsigned target UKI requires the development installer VM\n"
         );
     }
+}
+
+/// The installer's host as the target UKI's guard sees it: no development VM, a receipt and
+/// perhaps the development key.
+struct Guard {
+    dir: tempfile::TempDir,
+}
+
+impl Host for Guard {
+    fn command(&self, argv: &[&str]) -> Result<String> {
+        Err(Error::new(format!("{argv:?}: not a VM")))
+    }
+
+    fn is_root(&self) -> bool {
+        true
+    }
+
+    fn marker(&self) -> PathBuf {
+        self.dir.path().join("no-marker")
+    }
+
+    fn flavour(&self) -> PathBuf {
+        self.dir.path().join("no-flavour")
+    }
+
+    fn proof_port(&self) -> bool {
+        false
+    }
+
+    fn require_tpm_prediction(&self) -> String {
+        "0".into()
+    }
+
+    fn receipt(&self) -> PathBuf {
+        self.dir.path().join("offline-target.json")
+    }
+
+    fn dev_key(&self) -> PathBuf {
+        self.dir.path().join("cosign-dev.pub")
+    }
+}
+
+// A server development medium installs the channel's image on hardware: once its development
+// key verified the image, the installer builds the image's boot entry outside any VM. Anything
+// else still needs the development VM.
+#[test]
+fn a_dev_key_verified_image_gets_its_boot_entry_outside_the_vm() {
+    let guard = Guard {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    let origin = "registry.tilo.so/tilo/tilo-vm:server-x86_64-ci";
+    let receipt = |repository: &str, key: &str| {
+        let document = serde_json::json!({"schema": "tilo.installer-offline-target.v1",
+            "repository": repository, "target_digest": MANIFEST,
+            "update_origin": format!("{repository}:server-x86_64-ci"),
+            "verifier_key_sha256": sha256(key.as_bytes())});
+        fs::write(guard.receipt(), document.to_string()).unwrap();
+    };
+    receipt("registry.tilo.so/tilo/tilo-vm", "dev key");
+    refused(check(&guard), "development installer VM");
+    fs::write(guard.dev_key(), "dev key").unwrap();
+    assert_eq!(
+        check(&guard).unwrap(),
+        Selected {
+            target_digest: MANIFEST.into(),
+            update_origin: Some(origin.into()),
+        }
+    );
+    // Another key verified it, or it is a release image: the VM rule holds.
+    receipt("registry.tilo.so/tilo/tilo-vm", "release key");
+    refused(check(&guard), "development installer VM");
+    receipt("registry.tilo.so/tilo/tilo", "dev key");
+    refused(check(&guard), "development installer VM");
+}
+
+// The development server image is sealed: its one UKI already binds the composefs digest bootc
+// computes, and bootc installs it as the deployment's entry. The installer checks that entry and
+// rebuilds nothing; an entry that is not the image's own, or boots another root, is refused.
+#[test]
+fn a_sealed_image_keeps_the_uki_bootc_installed() {
+    let host = Fixture::new();
+    let root = tempfile::tempdir().unwrap();
+    let (image, target, esp) = (
+        root.path().join("image"),
+        root.path().join("target"),
+        root.path().join("esp"),
+    );
+    let digest = digest();
+    let uki = |cmdline: &str| {
+        pe(&[
+            (".linux", KERNEL),
+            (".initrd", INITRD),
+            (".cmdline", cmdline.as_bytes()),
+        ])
+    };
+    let sealed = uki(&format!("composefs={digest} root=tilo-auto quiet {MOUNT}"));
+    write(&image.join("boot/EFI/Linux/7.2.7.efi"), &sealed);
+    // As the sealed server image carries it: the kernel beside the UKI, its initramfs only inside.
+    fs::create_dir_all(image.join("usr/lib/modules/7.2.7")).unwrap();
+    write(&image.join("kernel/7.2.7/vmlinuz"), KERNEL);
+    let deployment = target.join(format!("state/deploy/{digest}"));
+    fs::create_dir_all(deployment.join("etc")).unwrap();
+    let origin = |boot_type: &str| {
+        fs::write(
+            deployment.join(format!("{digest}.origin")),
+            format!(
+                "[origin]\ncontainer-image-reference=ostree-unverified-image:docker://{ORIGIN}\n\
+                 [image]\nmanifest_digest={MANIFEST}\n[boot]\nboot_type={boot_type}\n"
+            ),
+        )
+        .unwrap();
+    };
+    origin("uki");
+    let installed = esp.join(format!("EFI/Linux/bootc/bootc_composefs-{digest}.efi"));
+    write(&installed, &sealed);
+    let promote = || promote(&host, &image, &target, &esp, &host.selected);
+    assert_eq!(promote().unwrap(), digest);
+    assert_eq!(fs::read(&installed).unwrap(), sealed, "nothing is rebuilt");
+    assert_eq!(host.builds.get(), 0);
+
+    write(
+        &installed,
+        &uki(&format!("composefs={digest} root=tilo-auto tilo.install")),
+    );
+    refused(promote(), "differs from the sealed development target");
+    let other = uki(&format!("composefs={digest} root=/dev/vda3"));
+    write(&image.join("boot/EFI/Linux/7.2.7.efi"), &other);
+    write(&installed, &other);
+    refused(promote(), "different root or composefs identity");
+    write(&image.join("boot/EFI/Linux/7.2.7.efi"), &sealed);
+    write(&installed, &sealed);
+    origin("bls");
+    refused(promote(), "installs as a UKI");
 }

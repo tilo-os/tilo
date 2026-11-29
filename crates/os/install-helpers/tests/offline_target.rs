@@ -442,7 +442,7 @@ fn only_a_development_medium_accepts_a_development_signed_image() {
     assert_eq!(calls[0].last().unwrap(), "--insecure-ignore-tlog=true");
     assert_eq!(
         receipt_facts(&dev_medium).unwrap(),
-        "UPDATE_ORIGIN=registry.tilo.so/tilo/tilo-vm:server-x86_64-ci\nDEVELOPMENT=0"
+        "UPDATE_ORIGIN=registry.tilo.so/tilo/tilo-vm:server-x86_64-ci\nDEVELOPMENT=0\nDEV_KEY=1"
     );
     drop(calls);
 
@@ -591,11 +591,15 @@ fn an_offline_target_is_imported() {
     write(&target.metadata);
     assert_eq!(
         receipt_facts(&host).unwrap(),
-        format!("UPDATE_ORIGIN={}\nDEVELOPMENT=0", update())
+        format!("UPDATE_ORIGIN={}\nDEVELOPMENT=0\nDEV_KEY=0", update())
     );
     development_transport(dir.path(), &mut target);
     write(&target.metadata);
-    assert!(receipt_facts(&host).unwrap().ends_with("\nDEVELOPMENT=1"));
+    assert!(
+        receipt_facts(&host)
+            .unwrap()
+            .ends_with("\nDEVELOPMENT=1\nDEV_KEY=0")
+    );
     for origin in [Value::Null, json!(""), json!("a\nDEVELOPMENT=1")] {
         let mut metadata = target.metadata.clone();
         metadata.insert("update_origin".into(), origin);

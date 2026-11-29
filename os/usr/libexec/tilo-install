@@ -1142,9 +1142,11 @@ promote_target_uki() {
   mount_installed_image
   # CI development targets may use a board UKI or a generic split kernel.
   # Project the installed target UKI
-  # only inside the already guarded development scenario, without modifying
-  # its OCI image or borrowing boot bytes from the generic live medium.
-  if [ "$OFFLINE_TARGET" -eq 2 ] \
+  # only inside the already guarded development scenario, or for an image the
+  # medium's development key verified (a development build has no signed
+  # boot bundle), without modifying its OCI image or borrowing boot bytes from
+  # the generic live medium.
+  if { [ "$OFFLINE_TARGET" -eq 2 ] || [ "$OFFLINE_DEV_KEY" -eq 1 ]; } \
       && [ ! -f "$INSTALLED_IMAGE_ROOT/boot/tilo-target/tilo-target.efi" ]; then
     local dev_result
     dev_result="$(REQUIRE_TPM_PREDICTION="${REQUIRE_TPM_PREDICTION:-0}" \
@@ -1291,6 +1293,7 @@ unmount_installed_image() {
 # Absence retains the development self-install path; a partial or invalid
 # offline target fails closed instead of falling back to the booted overlay.
 OFFLINE_TARGET=0
+OFFLINE_DEV_KEY=0
 if [ -e /var/lib/tilo-installer/target-oci ] \
     || [ -L /var/lib/tilo-installer/target-oci ]; then
   phase verify-target
@@ -1306,6 +1309,8 @@ if [ -e /var/lib/tilo-installer/target-oci ] \
   if [ "$(printf '%s\n' "$offline_facts" | sed -n 's/^DEVELOPMENT=//p')" = 1 ]; then
     OFFLINE_TARGET=2
   fi
+  # The development server channel, which the medium's development key verified.
+  [ "$(printf '%s\n' "$offline_facts" | sed -n 's/^DEV_KEY=//p')" != 1 ] || OFFLINE_DEV_KEY=1
 fi
 
 # Recheck the selected disk before preparing the encrypted target. The source

@@ -122,6 +122,11 @@ pub trait Host {
         PathBuf::from("/run/tilo-installer/offline-target.json")
     }
 
+    /// The development key, present only on a development medium.
+    fn dev_key(&self) -> PathBuf {
+        PathBuf::from("/usr/share/tilo/cosign-dev.pub")
+    }
+
     /// Where the runner-built UKI arrives beside the target's OCI layout.
     fn transport_uki(&self) -> PathBuf {
         PathBuf::from("/var/lib/tilo-installer/target-oci/target-uki.efi")
@@ -201,8 +206,17 @@ fn is_kernel_version(version: &str) -> bool {
 /// The payload sections of the ARM64 UKI at `path`, each its virtual bytes.
 fn sections(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
     let data = read(path)?;
+    require(
+        uki::machine(&data).ok() == Some(0xaa64),
+        "generated target UKI is not ARM64",
+    )?;
+    any_sections(&data)
+}
+
+/// The payload sections of a UKI of any architecture, each its virtual bytes.
+fn any_sections(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut result = BTreeMap::new();
-    for section in uki::section_table(&data).map_err(|e| Error::new(e.0))? {
+    for section in uki::section_table(data).map_err(|e| Error::new(e.0))? {
         if !PAYLOAD.contains(&section.name.as_str()) {
             continue;
         }
@@ -219,10 +233,6 @@ fn sections(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
             .ok_or_else(|| Error::new("invalid generated UKI section"))?;
         result.insert(section.name, content.to_vec());
     }
-    require(
-        uki::machine(&data).ok() == Some(0xaa64),
-        "generated target UKI is not ARM64",
-    )?;
     Ok(result)
 }
 
@@ -261,8 +271,11 @@ impl Inputs {
 /// hardware profile, or a sealed or transported UKI that differs from the image
 /// is refused.
 pub fn image_inputs(host: &dyn Host, root: &Path) -> Result<Inputs> {
+    // The development server image keeps the server's flavour (os/Containerfile.host-dev); it
+    // reaches here only when the medium's development key verified it (`check`).
+    let flavour = read(&regular(root, "usr/lib/tilo/image-flavour")?)?;
     require(
-        read(&regular(root, "usr/lib/tilo/image-flavour")?)? == b"dev\n",
+        flavour == b"dev\n" || flavour == b"server\n",
         "target is not development flavour",
     )?;
     let modules = root.join("usr/lib/modules");
@@ -471,9 +484,50 @@ pub struct Selected {
     pub update_origin: Option<String>,
 }
 
-/// Refuses outside the development installer VM; returns the verified
-/// development target's selection.
+/// The receipt of a target the medium's development key verified: an image of the development
+/// channel, signed, whose boot bundle the installer builds from the image itself because a
+/// development build carries no signed one. `None` when the receipt is anything else.
+fn dev_key_signed(host: &dyn Host) -> Result<Option<Selected>> {
+    let (receipt, key) = (host.receipt(), host.dev_key());
+    let safe = |path: &Path, limit: u64| {
+        path.is_file() && !is_symlink(path) && fs::metadata(path).is_ok_and(|m| m.len() <= limit)
+    };
+    if !safe(&receipt, 8192) || !safe(&key, 4096) {
+        return Ok(None);
+    }
+    let document: Value =
+        serde_json::from_str(&read_text(&receipt)?).map_err(|e| Error::new(e.to_string()))?;
+    let string = |key: &str| document.get(key).and_then(Value::as_str);
+    let repository = string("repository").unwrap_or_default();
+    let origin = string("update_origin").unwrap_or_default();
+    let digest = string("target_digest").unwrap_or_default();
+    let signed = string("schema") == Some("tilo.installer-offline-target.v1")
+        && repository == "registry.tilo.so/tilo/tilo-vm"
+        && crate::target_transport::is_update_origin(repository, origin)
+        && digest
+            .strip_prefix("sha256:")
+            .is_some_and(|hex| is_hex(hex, 64))
+        && string("verifier_key_sha256") == Some(sha256_hex(&read(&key)?).as_str());
+    Ok(signed.then(|| Selected {
+        target_digest: digest.to_owned(),
+        update_origin: Some(origin.to_owned()),
+    }))
+}
+
+/// Refuses outside the development installer VM, unless the medium's development key verified
+/// the target; returns the verified development target's selection.
 pub fn check(host: &dyn Host) -> Result<Selected> {
+    require(
+        host.is_root(),
+        "the target UKI is built by the installer as root",
+    )?;
+    if let Some(selected) = dev_key_signed(host)? {
+        require(
+            host.require_tpm_prediction() == "0",
+            "unsigned target UKI cannot provide TPM prediction",
+        )?;
+        return Ok(selected);
+    }
     let marker = host.marker();
     let flavour = host.flavour();
     require(
@@ -787,6 +841,9 @@ pub fn promote(
     esp: &Path,
     selected: &Selected,
 ) -> Result<String> {
+    if let Some(sealed) = sealed_only(image_root)? {
+        return installed_sealed_uki(&sealed, target_root, esp, selected);
+    }
     let inputs = image_inputs(host, image_root)?;
     let transported = transported_uki(host, &inputs)?;
     let digest = deployment(target_root)?;
@@ -859,6 +916,86 @@ pub fn promote(
     if installed.boot_type == "bls" {
         transition_to_uki(&entry, &origin, &mut ini, &relative)?;
     }
+    Ok(digest)
+}
+
+/// The image's one UKI, when the image carries it and no split kernel (a kernel beside it with
+/// no initramfs, which lives only in the UKI, is not one): a sealed image (the
+/// development server's, tools/ci/publish/host-seal.sh) whose UKI already binds the composefs
+/// digest bootc computes. `None` for an image with a split kernel.
+fn sealed_only(image_root: &Path) -> Result<Option<PathBuf>> {
+    let mut ukis = Vec::new();
+    if let Ok(entries) = fs::read_dir(image_root.join("boot/EFI/Linux")) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name
+                .rsplit_once('.')
+                .is_some_and(|(_, suffix)| suffix == "efi")
+            {
+                ukis.push(regular(image_root, &format!("boot/EFI/Linux/{name}"))?);
+            }
+        }
+    }
+    let split = ["usr/lib/modules", "kernel"].iter().any(|parent| {
+        fs::read_dir(image_root.join(parent)).is_ok_and(|versions| {
+            versions.flatten().any(|version| {
+                ["vmlinuz", "initramfs.img"]
+                    .iter()
+                    .all(|name| version.path().join(name).exists())
+            })
+        })
+    });
+    match ukis.as_slice() {
+        [uki] if !split => Ok(Some(uki.clone())),
+        _ => Ok(None),
+    }
+}
+
+/// A sealed image installs its own UKI: bootc placed it as the deployment's entry. The entry
+/// must be exactly the image's UKI, for this image and origin, binding this deployment's
+/// composefs digest and Tilo's root discovery, with no installer flag; nothing is rebuilt.
+fn installed_sealed_uki(
+    sealed: &Path,
+    target_root: &Path,
+    esp: &Path,
+    selected: &Selected,
+) -> Result<String> {
+    let digest = deployment(target_root)?;
+    let origin = regular(
+        target_root,
+        &format!("state/deploy/{digest}/{digest}.origin"),
+    )?;
+    let ini = Ini::parse(&read_text(&origin)?)?;
+    require(
+        installed_boot_type(&ini, selected)? == "uki",
+        "a sealed development target installs as a UKI",
+    )?;
+    let installed = regular(
+        esp,
+        &format!("EFI/Linux/bootc/bootc_composefs-{digest}.efi"),
+    )?;
+    let bytes = read(&installed)?;
+    require(
+        bytes == read(sealed)?,
+        "installed UKI differs from the sealed development target's",
+    )?;
+    let cmdline =
+        String::from_utf8_lossy(trimmed(any_sections(&bytes)?.get(".cmdline"))).into_owned();
+    let words = split(&cmdline);
+    let composefs = format!("composefs={digest}");
+    let with = |prefix: &str| -> Vec<&str> {
+        words
+            .iter()
+            .copied()
+            .filter(|w| w.starts_with(prefix))
+            .collect()
+    };
+    require(
+        with("composefs=") == [composefs.as_str()]
+            && with("root=") == ["root=tilo-auto"]
+            && !words.contains(&"tilo.install"),
+        "sealed development UKI has a different root or composefs identity",
+    )?;
     Ok(digest)
 }
 
