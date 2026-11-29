@@ -447,10 +447,13 @@ struct MemberFile {
     listing_due: bool,
 }
 
-/// The file beside `path`'s copy: none for a workspace this device serves itself.
+/// The file beside `path`'s copy: none for a workspace this device serves itself. A file that
+/// does not decode as a [`MemberFile`] names no device this one can sync with, so the copy is
+/// held as this device's own: the file is removed, said once, rather than read and refused at
+/// every start.
 ///
 /// # Errors
-/// The file could not be read, or does not decode.
+/// The file could not be read or removed.
 fn member_file(path: &Path) -> Result<Option<MemberFile>, String> {
     let file = path.with_extension(MEMBER);
     let bytes = match std::fs::read(&file) {
@@ -460,9 +463,15 @@ fn member_file(path: &Path) -> Result<Option<MemberFile>, String> {
             return Err(format!("{} was not read: {error}", file.display()));
         }
     };
-    postcard::from_bytes(&bytes)
-        .map(Some)
-        .map_err(|error| format!("{} does not decode: {error}", file.display()))
+    match postcard::from_bytes(&bytes) {
+        Ok(kept) => Ok(Some(kept)),
+        Err(error) => {
+            tracing::warn!(file = %file.display(), %error,
+                "a member copy's file does not decode, so it names no device to sync with: this device holds the copy as its own and the file goes");
+            forget_member(path)?;
+            Ok(None)
+        }
+    }
 }
 
 /// The member copy kept at `path`, by the file beside it: none for a

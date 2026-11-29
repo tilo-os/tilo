@@ -2461,3 +2461,22 @@ async fn every_copy_admits_by_the_apps_its_own_store_holds() {
     reopened.shutdown().await;
     serving.shutdown().await;
 }
+
+// A member copy's file that does not decode names no device to sync with: the copy reads as this
+// device's own, and the file goes, so the next start does not read and refuse it again.
+#[test]
+fn a_member_file_that_does_not_decode_is_dropped_once() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join("workspace");
+    let file = path.with_extension(super::MEMBER);
+    std::fs::write(&file, [0xff_u8; 3]).unwrap();
+    assert!(
+        super::member_of(&path).is_none(),
+        "the copy is held as this device's own"
+    );
+    assert!(!file.exists(), "the file that does not decode is removed");
+    assert!(
+        !super::listing_due(&path).unwrap(),
+        "nothing is left to list"
+    );
+}
