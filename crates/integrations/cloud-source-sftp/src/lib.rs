@@ -111,8 +111,18 @@ pub fn config_for_account(
         return Err(AccountError::NotFiles);
     }
     let text = |key: &str| config.get(key).and_then(serde_json::Value::as_str);
-    let url = Url::parse(text("server_url").ok_or(AccountError::InvalidConfiguration)?)
-        .map_err(|_| AccountError::InvalidConfiguration)?;
+    let address = text("server_url").ok_or(AccountError::InvalidConfiguration)?;
+    // The address names the server alone: what follows its host is nothing or one root. A path
+    // such as `../` is refused here, before `Url` folds it away, since a root the person chose
+    // belongs in `root` and never in an address that signs in.
+    if address
+        .strip_prefix("ssh://")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, path)| !path.is_empty())
+    {
+        return Err(AccountError::InvalidConfiguration);
+    }
+    let url = Url::parse(address).map_err(|_| AccountError::InvalidConfiguration)?;
     if url.scheme() != "ssh"
         || url.host_str().is_none_or(str::is_empty)
         || !url.username().is_empty()

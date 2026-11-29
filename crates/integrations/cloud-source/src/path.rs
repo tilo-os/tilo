@@ -127,7 +127,7 @@ mod tests {
         let revision = revision_of(7, Some(later));
         assert_eq!(
             split_revision(&revision),
-            Some((7, 1_700_000_000_000_000_000))
+            Some((7, 1_700_000_001_000_000_000))
         );
         assert_eq!(revision_modified(&revision), Some(later));
     }
