@@ -62,7 +62,7 @@ export const found = (name, nth = 0) => `(() => {
   for (const el of page?.querySelectorAll('[aria-label], button, a, input, textarea, [contenteditable]') ?? []) {
     const box = el.getBoundingClientRect();
     if (!box.width || !box.height) continue;
-    found.push({name: el.getAttribute('aria-label') ?? (el.innerText || '').trim().split('\n')[0],
+    found.push({name: el.getAttribute('aria-label') ?? (el.innerText || '').trim().split('\\n')[0],
       bounds: {x0: box.x, y0: box.y, x1: box.right, y1: box.bottom}});
   }
   const matches = found.filter(n => n.name === ${JSON.stringify(name)} && n.bounds);

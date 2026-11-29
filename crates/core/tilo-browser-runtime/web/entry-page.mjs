@@ -28,7 +28,7 @@ import {readBrowserAccounts} from './browser-accounts.mjs';
 import {idbStorage, openDeviceKey} from './device-key.mjs';
 import {setupOrigin} from './identity-actions.mjs';
 import {showRecoveryWords} from './recovery-words.mjs';
-import {firstScreen, openSignIn, setupDone} from './first-screen.mjs';
+import {firstScreen, openSignIn, readSetup, setupDone} from './first-screen.mjs';
 import {fetchPersonProfile} from './profile-photos.mjs';
 import {deviceLabel, ofThisSite, PAIRING_SIGNING_IN, PAIRING_WAIT, PAIRING_WHOSE, pairingFailure, pairingStatus, pairingWhere, pairingWhose} from './pairing.mjs';
 import {browserIdentity, browserPerson, currentIdentity, fetchEnvelope, keepRecoveryWordsShown, keptIdentity, recoveryWords, recoveryWordsShown, signInWithPasskey} from './identity.mjs';
@@ -1396,7 +1396,10 @@ function offerFirstScreenCodes({origin, identity, runtime, link, home = null, pa
   if (firstScreenCodesOffered || !firstScreen || !origin || !runtime) return;
   firstScreenCodesOffered = true;
   const host = new URL(origin).origin;
-  const setup = agentSetupCodes({origin: host, identity, runtime, link});
+  // A setup the person asked for from a workspace's page is set up in that
+  // workspace, where they see the agent at work; a first visit's names their own.
+  const setUpIn = readSetup()?.workspace ?? null;
+  const setup = agentSetupCodes({origin: host, identity, runtime, link, workspace: setUpIn});
   firstScreen.offerSetup(setup.make, setup.resume, {ahead: false});
   // The press that makes a code asks the host over one link: dial it once the
   // screen is idle, so that press waits only for the answer.

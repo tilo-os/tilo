@@ -143,6 +143,16 @@ test('the prompt is on the screen before any click: a screen reopened from the c
   assert.deepEqual(copied, [], 'nothing is copied before the person asks');
 });
 
+test('a person who asked from a workspace page gets its setup code ahead, in that workspace', async () => {
+  const stored = new Map([[SETUP, JSON.stringify({step: 'start', at: 0, asked: true})]]);
+  const {screen, last} = fixture({stored});
+  const codes = maker(fakeCode());
+  screen.offerSetup(codes.make, null, {ahead: false});
+  await settle();
+  assert.equal(codes.made.length, 1, 'the ask was kept with the setup: the code is made without another press');
+  assert.deepEqual(last('offer'), ['offer', 'setup', {text: setupPrompt(CODE), code: CODE}]);
+});
+
 test('a person who asks before the page can make a code gets it once the page can', async () => {
   const {screen, last, copied} = fixture();
   await screen.copy();

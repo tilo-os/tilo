@@ -446,8 +446,10 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
   // made with it.
   let ahead = true;
   // Whether the person asked for a setup code before the page could make
-  // one: made once it can (`offerSetup`).
-  let asked = false;
+  // one: made once it can (`offerSetup`). A press on the setup from a page
+  // that handed the tab over (`page.mjs`, "Connect an agent or computer")
+  // keeps the ask, so the code is made ahead of the person's next press.
+  let asked = readSetup(storage)?.asked === true;
   // The code the screen follows (or showed run out), so another tab's
   // change to the same code changes nothing here.
   let following = null;

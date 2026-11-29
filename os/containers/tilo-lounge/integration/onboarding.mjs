@@ -273,7 +273,7 @@ const pageSearch = async (tab, query, title) => {
   const row = `[...document.querySelectorAll('#tilo-page .tilo-search-row')]
     .find(row => (row.innerText || '').includes(${JSON.stringify(title)})) ?? null`;
   const rows = JSON.parse(await until(tab, `(() => {
-    const rows = [...document.querySelectorAll('#tilo-page .tilo-search-row')].map(row => (row.innerText || '').replace(/\s+/g, ' ').trim());
+    const rows = [...document.querySelectorAll('#tilo-page .tilo-search-row')].map(row => (row.innerText || '').replace(/\\s+/g, ' ').trim());
     return rows.some(text => text.includes(${JSON.stringify(title)})) ? JSON.stringify(rows) : '';
   })()`, `the search offering "${title}"`, stepLimit(4)));
   const box = JSON.parse(await until(tab, `(() => {
@@ -299,7 +299,7 @@ const pressName = async (tab, name, timeout = stepLimit(3)) => {
     for (const el of page?.querySelectorAll('[aria-label], button, a') ?? []) {
       const box = el.getBoundingClientRect();
       if (!box.width || !box.height) continue;
-      found.push({name: el.getAttribute('aria-label') ?? (el.innerText || '').trim().split('\n')[0],
+      found.push({name: el.getAttribute('aria-label') ?? (el.innerText || '').trim().split('\\n')[0],
         bounds: {x0: box.x, y0: box.y, x1: box.right, y1: box.bottom}});
     }
     const hit = found.find(n => n.name === ${JSON.stringify(name)} && n.bounds);

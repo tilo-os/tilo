@@ -1369,8 +1369,9 @@ impl SearchRow {
 }
 
 /// An action only the browser can take: the person's root lives there alone (`identity.mjs`), so
-/// keeping it with a passkey, or signing in with one, happens in the page, inside the person's
-/// press, and the host keeps no part of it.
+/// keeping it with a passkey, signing in with one, or handing this browser over to the site's
+/// web-entry setup happens in the page, inside the person's press, and the host keeps no part of
+/// it.
 #[derive(Clone, Copy)]
 enum BrowserAction {
     /// Add a passkey that wraps this browser's person, and have this host keep the envelope
@@ -1378,6 +1379,10 @@ enum BrowserAction {
     KeepWithPasskey,
     /// Become, in this browser, the person a passkey kept elsewhere.
     SignInWithPasskey,
+    /// The person's own devices: what sets up the agent on another computer, and what makes this
+    /// browser a new device of theirs. The setup needs the person's identity, which the site's
+    /// entry holds and this page does not, so the page hands the tab over to it.
+    DevicesAndAccess,
 }
 
 impl BrowserAction {
@@ -1386,6 +1391,7 @@ impl BrowserAction {
         match self {
             Self::KeepWithPasskey => "keep-with-passkey",
             Self::SignInWithPasskey => "sign-in-with-passkey",
+            Self::DevicesAndAccess => "devices-and-access",
         }
     }
 
@@ -1394,6 +1400,7 @@ impl BrowserAction {
         match self {
             Self::KeepWithPasskey => "Keep your name and work with a passkey",
             Self::SignInWithPasskey => "Sign in with a passkey",
+            Self::DevicesAndAccess => "Devices and access",
         }
     }
 
@@ -1402,7 +1409,15 @@ impl BrowserAction {
         match self {
             Self::KeepWithPasskey => "So you come back as yourself on any browser",
             Self::SignInWithPasskey => "Be the person you kept on another browser",
+            Self::DevicesAndAccess => "Connect an agent or computer, or pair a new device",
         }
+    }
+
+    /// Whether the row is offered as it is drawn, with nothing to arm first. The person's own
+    /// devices are theirs to open whichever way this browser reached the workspace; a passkey
+    /// row waits for the page to say what this browser already keeps.
+    const fn offered_ready(self) -> bool {
+        matches!(self, Self::DevicesAndAccess)
     }
 
     /// Whether what the person typed is about this action: its own words hold what was typed,
@@ -1549,12 +1564,13 @@ impl Search {
     }
 
     /// The person's own identity actions `typed` is about, which only their browser holds: what
-    /// keeps it with a passkey, and what signs in with one, run in the page (`page.mjs`), inside
-    /// the person's press, and never here.
+    /// keeps it with a passkey, what signs in with one, and what sets up their other devices,
+    /// all run in the page (`page.mjs`), inside the person's press, and never here.
     fn browser_rows(&mut self, typed: &str) {
         for action in [
             BrowserAction::KeepWithPasskey,
             BrowserAction::SignInWithPasskey,
+            BrowserAction::DevicesAndAccess,
         ] {
             if !action.found_by(typed) {
                 continue;
@@ -2455,13 +2471,19 @@ fn search_row_html(row: &SearchRow) -> String {
             escape(href),
         ),
         // A browser's own action: the page runs it, so it is drawn now and offered once
-        // the page can (`page.mjs`, the rows it arms).
+        // the page can (`page.mjs`, the rows it arms); the person's own devices are offered
+        // as drawn.
         (None, Some(browser)) => write!(
             out,
             "<li>{who}<button class=\"tilo-search-row\" type=\"button\" data-a=\"browser\" \
-             data-browser=\"{}\" disabled><span class=\"tilo-search-row-label\">{label}\
+             data-browser=\"{}\"{}><span class=\"tilo-search-row-label\">{label}\
              </span>{secondary}</button></li>",
             browser.name(),
+            if browser.offered_ready() {
+                ""
+            } else {
+                " disabled"
+            },
         ),
         (None, None) => write!(
             out,
@@ -2642,11 +2664,58 @@ font:inherit;font-size:13px;background:var(--tilo-hover);color:var(--tilo-text);
 .tilo-waiting-sent button{padding:2px 8px;border:0;border-radius:6px;font:inherit;font-size:12px;\
 background:var(--tilo-hover);color:var(--tilo-text);}\
 .tilo-entry-error{margin:0;font-size:13px;color:var(--tilo-danger);}\
-.tilo-waiting-close{align-self:flex-start;}";
+.tilo-waiting-close{align-self:flex-start;}\
+.tilo-devices,.tilo-pair{display:flex;flex-direction:column;gap:10px;max-width:880px;padding:16px;\
+border-radius:12px;background:var(--tilo-raised);}\
+.tilo-devices h2,.tilo-pair h2{margin:0;font-size:15px;font-weight:600;}\
+.tilo-devices p,.tilo-pair p{margin:0;font-size:13px;color:var(--tilo-text-dim);}\
+.tilo-devices button,.tilo-pair button{align-self:flex-start;padding:8px 14px;border:0;border-radius:8px;\
+font:inherit;font-size:14px;font-weight:500;background:var(--tilo-hover);color:var(--tilo-text);cursor:pointer;}\
+.tilo-devices button[data-setup]{background:var(--tilo-accent);color:var(--tilo-on-accent);}\
+.tilo-devices button:hover,.tilo-pair button:hover{filter:brightness(1.08);}\
+.tilo-devices button:focus-visible,.tilo-pair button:focus-visible{outline:2px solid var(--tilo-accent);}\
+.tilo-pair input{box-sizing:border-box;padding:8px 10px;border:1px solid var(--tilo-border);\
+border-radius:8px;background:var(--tilo-ground);color:var(--tilo-text);font:inherit;font-size:13px;}\
+.tilo-pair-actions{display:flex;gap:8px;}";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_for_the_persons_devices_offers_them_as_drawn() {
+        assert!(BrowserAction::DevicesAndAccess.found_by("devices and access"));
+        assert!(BrowserAction::DevicesAndAccess.found_by("pair"));
+        assert!(!BrowserAction::DevicesAndAccess.found_by("passkey"));
+        let row = |id: u32, action: BrowserAction| SearchRow {
+            id,
+            label: action.label().to_owned(),
+            secondary: action.hint().to_owned(),
+            href: None,
+            run: None,
+            browser: Some(action),
+            app: false,
+            waiting: None,
+        };
+        let html = results_html(
+            &[
+                row(10, BrowserAction::DevicesAndAccess),
+                row(11, BrowserAction::KeepWithPasskey),
+            ],
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(
+            html.contains("data-browser=\"devices-and-access\"><span"),
+            "the person's devices are pressed as drawn: {html}"
+        );
+        assert!(
+            html.contains("data-browser=\"keep-with-passkey\" disabled"),
+            "a passkey row waits for the page to say what this browser keeps: {html}"
+        );
+    }
 
     #[test]
     fn a_search_for_copying_an_invite_finds_the_one_press_row() {

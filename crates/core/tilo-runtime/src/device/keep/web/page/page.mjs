@@ -623,6 +623,8 @@ function start() {
     callDeviceKey?.close?.();
     callDeviceKey = null;
     callsStarted = null;
+    pairPeer?.dispose?.();
+    pairPeer = null;
   };
   addEventListener('pagehide', closeCalls);
 
@@ -679,20 +681,179 @@ function start() {
       () => sayOnPage('An invite link is on your clipboard.'),
       () => sayOnPage('Copy the invite link above to hand it on.', 'failed'));
   };
-  // Offer the browser's rows once the page can run them: a person already
-  // kept with a passkey has nothing to keep, and one kept at all has no
-  // reason to be signed in as somebody else here.
+  // Where a card opens: under the search bar, over the rows it is about.
+  const anchorCard = card => {
+    const anchor = page.querySelector('.tilo-search-bar') ?? page.firstElementChild;
+    if (anchor) anchor.after(card); else page.prepend(card);
+  };
+  const pairButton = (text, onClick) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = text;
+    if (onClick) button.addEventListener('click', onClick);
+    return button;
+  };
+  // The person's own devices, under the rows: `Connect an agent or computer`
+  // hands the tab to the site's own setup (the press below writes what the
+  // first screen reads: the person asked for it, and the workspace the agent
+  // is set up in), and `Pair a new device` makes the link another browser
+  // opens to become one of theirs.
+  const showDevices = () => {
+    page.querySelector('[data-devices]')?.remove();
+    const card = document.createElement('section');
+    card.className = 'tilo-devices';
+    card.dataset.devices = '';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-label', 'Devices and access');
+    const heading = document.createElement('h2');
+    heading.textContent = 'Devices and access';
+    const lead = document.createElement('p');
+    lead.textContent = 'This workspace is on every browser and computer you sign in on, and your agent reaches it from the computer you set up.';
+    const connect = pairButton('Connect an agent or computer');
+    connect.dataset.setup = new URL(entryBase(), location.href).href;
+    const pair = pairButton('Pair a new device', () => {
+      pair.disabled = true;
+      pairDevice().catch(error => {
+        sayOnPage(error?.message ?? 'That did not work. Try again.', 'failed');
+        console.warn('pairing:', error);
+      }).finally(() => { pair.disabled = false; });
+    });
+    const close = pairButton('Close', () => card.remove());
+    card.append(heading, lead, connect, pair, close);
+    anchorCard(card);
+  };
+  // A pairing sheet, under the rows: what the person does with the link the
+  // workspace made, and the ask about the device that opened it.
+  const pairCard = (kind, title) => {
+    page.querySelector(`[data-pair=${kind}]`)?.remove();
+    const card = document.createElement('section');
+    card.className = 'tilo-pair';
+    card.dataset.pair = kind;
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-label', title);
+    card.append(Object.assign(document.createElement('h2'), {textContent: title}));
+    anchorCard(card);
+    return card;
+  };
+  const pairLine = text => {
+    const line = document.createElement('p');
+    line.textContent = text;
+    return line;
+  };
+  const pairActions = buttons => {
+    const row = document.createElement('div');
+    row.className = 'tilo-pair-actions';
+    row.append(...buttons);
+    return row;
+  };
+  const showPairLink = ({link: pairLink, expiresAt}) => {
+    const card = pairCard('link', 'Pair a new device');
+    const input = document.createElement('input');
+    Object.assign(input, {readOnly: true, spellcheck: false, autocomplete: 'off', value: pairLink});
+    input.setAttribute('aria-label', 'Pairing link');
+    const done = () => card.remove();
+    const copy = pairButton('Copy link', () => {
+      const writing = navigator.clipboard?.writeText(pairLink);
+      const select = () => { input.focus(); input.select(); };
+      if (writing) writing.then(() => { copy.textContent = 'Copied'; }, select);
+      else select();
+    });
+    const minutes = Math.max(1, Math.round((expiresAt - Date.now()) / 60000));
+    card.append(
+      pairLine(`Open this link on the device you are adding, or paste it into Tilo there. It works once, for ${minutes} minute${minutes === 1 ? '' : 's'}.`),
+      input,
+      pairLine('The device shows a code, and this page asks you before it is let in.'),
+      pairActions([copy, pairButton('Close', done)]));
+    copy.focus();
+    return {close: done};
+  };
+  const askPairing = (request, decide) => {
+    const card = pairCard('ask', 'A device asks to be you');
+    card.setAttribute('role', 'alertdialog');
+    const code = request.pairingCode ?? '';
+    const detail = pairLine(`${request.label || 'A browser'} asks to become one of your devices. It shows the code ${code}.`);
+    const problem = pairLine('');
+    problem.hidden = true;
+    problem.setAttribute('role', 'alert');
+    const done = () => card.remove();
+    const decline = pairButton('Decline', () => { decide(false).catch(() => {}).finally(done); });
+    const approve = pairButton(`Approve ${code}`, () => {
+      approve.disabled = true;
+      decline.disabled = true;
+      decide(true).then(() => {
+        detail.textContent = `${request.label || 'The device'} is one of your devices now.`;
+        setTimeout(done, 1500);
+      }, error => {
+        problem.hidden = false;
+        problem.textContent = error?.message ?? 'That did not work. Try again.';
+        approve.disabled = false;
+        decline.disabled = false;
+      });
+    });
+    card.addEventListener('keydown', event => { if (event.key === 'Escape') done(); });
+    card.append(detail, problem, pairActions([decline, approve]));
+    decline.focus();
+    return {close: done};
+  };
+  // This browser's certified peer, opened on demand: a pairing approval is
+  // signed through the wasm peer, as a call is carried through the one beside
+  // it. A page never pairs itself: this browser is already a device of its person.
+  let pairPeer = null;
+  const certifiedPeer = () => (pairPeer ??= (async () => {
+    const origin = peer ?? config.link.origin;
+    const {chosenDisplayName, keptMembership} = await siteModule('workspaces.mjs');
+    const membership = keptMembership({host: {origin}});
+    if (!membership?.userPublicKey) throw new Error('This browser kept no membership here to pair from.');
+    const {connectPeer, identityProfile} = await siteModule('peer.mjs');
+    const {idbStorage, openDeviceKey} = await siteModule('device-key.mjs');
+    const profile = identityProfile({userPublicKey: membership.userPublicKey}, origin);
+    const deviceKey = await openDeviceKey({profile, storage: idbStorage()});
+    return connectPeer({origin, workspace: config.address.workspace,
+      userPublicKey: membership.userPublicKey, profile, deviceKey,
+      displayName: chosenDisplayName(membership.userPublicKey) ?? '', requireExistingCertificate: true});
+  })().catch(error => { pairPeer = null; throw error; }));
+  // Pair a new device: the link its browser opens is made on the person's
+  // ticket actions by their root, which stays in this browser; only this page
+  // answers the device that logs in with it (`deviceLinks`, identity-actions.mjs).
+  const pairDevice = async () => {
+    const id = await siteModule('identity.mjs');
+    const person = await id.browserIdentity({create: false});
+    if (!person?.userPublicKey) {
+      sayOnPage('This browser is not you yet, so it cannot pair another device.', 'failed');
+      return;
+    }
+    const base = new URL(entryBase(), location.href).href;
+    const host = await id.approvalHost(peer ?? new URL(base).origin);
+    const pairing = id.deviceLinks({host, peer: await certifiedPeer(), root: person,
+      workspace: () => config.address.workspace, name: () => workspaceName,
+      link: secret => `${base}#/w/${config.address.workspace}?pair=${secret}`,
+      origin: peer, site: new URL(base).origin});
+    const {createIdentityActions, PAIR} = await siteModule('identity-actions.mjs');
+    await createIdentityActions({identity: person, pairing, showPairLink, askPairing,
+      copy: text => navigator.clipboard?.writeText(text),
+      onError: error => sayOnPage(error?.message ?? 'That did not work. Try again.', 'failed')})
+      .perform(PAIR.id);
+  };
+  // The rows that wait on what this browser keeps: a person already kept with
+  // a passkey has nothing to keep, and one kept at all has no reason to be
+  // signed in as somebody else here. The person's own devices are theirs to
+  // open whichever way this browser reached the workspace, so they are no
+  // part of the arming.
+  const passkeyRows = () => [...page.querySelectorAll('[data-a=browser]')]
+    .filter(row => row.dataset.browser !== 'devices-and-access');
+  // Offer the browser's rows once the page can run them.
   const armBrowserRows = () => {
-    if (!page.querySelector('[data-a=browser]')) { delete page.dataset.browser; return; }
+    const rows = passkeyRows();
+    if (!rows.length) { delete page.dataset.browser; return; }
     if (!peer) {
-      for (const row of page.querySelectorAll('[data-a=browser]')) row.remove();
+      for (const row of rows) row.remove();
       page.dataset.browser = 'no-peer';
       sayOnPage('This page cannot keep you on another browser.');
       return;
     }
     browserKeptNow().then(({passkey, kept}) => {
       page.dataset.browser = kept ? 'kept' : 'ready';
-      for (const row of [...page.querySelectorAll('[data-a=browser]')]) {
+      for (const row of passkeyRows()) {
         const answered = row.dataset.browser === 'keep-with-passkey' ? passkey : kept;
         if (answered) row.remove(); else row.disabled = false;
       }
@@ -705,7 +866,8 @@ function start() {
   // What a browser row's press runs, here: the ceremony is asked straight
   // from the press, so the person's answer may follow it.
   const browserAction = async (action) => {
-    for (const row of page.querySelectorAll('[data-a=browser]')) row.disabled = true;
+    if (action === 'devices-and-access') { showDevices(); return; }
+    for (const row of passkeyRows()) row.disabled = true;
     try {
       const id = await siteModule('identity.mjs');
       if (action === 'keep-with-passkey') {
@@ -1189,12 +1351,14 @@ function start() {
     // setup screen: it needs the person's identity, which the site's page
     // holds, not this one. The screen is the entry's and shows when this
     // browser's setup asks for it (`first-screen.mjs`'s `SETUP`), so the
-    // press says the person is starting it now, and goes where it is served.
+    // press says the person asked for it, and where the agent is set up, and
+    // goes where it is served.
     const setup = event.target.closest('[data-setup]');
     if (setup && page.contains(setup)) {
       event.preventDefault();
       try {
-        localStorage.setItem('tilo-setup', JSON.stringify({step: 'start', at: Date.now()}));
+        localStorage.setItem('tilo-setup', JSON.stringify(
+          {step: 'start', at: Date.now(), asked: true, workspace: config.address.workspace}));
       } catch { /* No storage: the site's screen starts from its own state. */ }
       location.assign(setup.dataset.setup);
       return;
