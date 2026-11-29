@@ -53,6 +53,9 @@ mod paste;
 #[path = "process/previously.rs"]
 mod previously;
 /// The workspace's action registry, read and called by address.
+#[path = "process/provided.rs"]
+mod provided;
+
 #[path = "process/registry.rs"]
 mod registry;
 /// What an action returns reaches its invoker over its connection.

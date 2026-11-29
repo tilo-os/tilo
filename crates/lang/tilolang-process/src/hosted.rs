@@ -275,6 +275,8 @@ struct Surface {
     /// What the device's providers registered for the app, at the addresses they answer at
     /// ([`Spec::provided`]): the app offers them wherever it runs, as its own code calls them.
     provided: Vec<ResourceSpec>,
+    /// The package app whose provider answers each of `provided`, by the address it is at.
+    provided_by: BTreeMap<String, String>,
     host: Host,
     planner: Arc<dyn Planner>,
     publications: RefCell<Publications>,
@@ -318,12 +320,32 @@ impl Surface {
                         .map(|resource| provided_resource(resource, &package.title))
                 })
                 .collect(),
+            provided_by: provided
+                .iter()
+                .flat_map(|package| {
+                    package
+                        .resources
+                        .iter()
+                        .map(|resource| (resource.address.clone(), package.app.clone()))
+                })
+                .collect(),
             host: host.clone(),
             planner,
             publications: RefCell::new(publications),
         };
         surface.update();
         surface
+    }
+
+    /// The package app whose provider answers `encoded`, built for `address`: one of the
+    /// actions a provided resource declares, which this host hands on rather than runs.
+    fn provider_of(&self, address: &ActionAddress, encoded: &EncodedAction) -> Option<&str> {
+        let app = self.provided_by.get(&address.resource)?;
+        let resource = self
+            .provided
+            .iter()
+            .find(|resource| resource.id.as_str() == address.resource)?;
+        (encoded.type_id == format!("{}/{}", resource.kind, address.action)).then_some(app.as_str())
     }
 
     fn update(&self) {
@@ -5264,6 +5286,9 @@ impl Hosted {
                 String::from_utf8_lossy(&encoded.payload),
             ));
         }
+        if let Some(app) = surface.provider_of(&address, &encoded) {
+            return self.hand_on(app, &address, argument);
+        }
         if encoded.type_id == tilolang_tilo::action::CONTRIBUTED_ACTION_TYPE {
             // What a component the view places contributes: a document editor's find and
             // replace, answered here where the document is.
@@ -5393,6 +5418,60 @@ impl Hosted {
             "action_unknown",
             format!("the tilolang host does not run `{}`", encoded.type_id),
         ))
+    }
+
+    /// Hand the call of `address`, an action a package the device provides declares, to that
+    /// package's provider through the dispatch, as the app's own code calls it: the invocation
+    /// being served waits on its answer, and is answered with it.
+    fn hand_on(
+        &self,
+        app: &str,
+        address: &ActionAddress,
+        argument: Option<&str>,
+    ) -> Result<Ran, Refused> {
+        let arguments = match argument.map(serde_json::from_str::<Json>).transpose() {
+            Ok(None) => serde_json::Map::new(),
+            Ok(Some(Json::Object(arguments))) => arguments,
+            Ok(Some(_)) => {
+                return Err(Refused::new(
+                    "action_invalid_arguments",
+                    "the arguments are one object, by name",
+                ));
+            }
+            Err(error) => {
+                return Err(Refused::new("action_invalid_arguments", error.to_string()));
+            }
+        };
+        let invocation = tilo_actions::InvocationId::new();
+        let request = tilo_actions::remote::InvokeRequest {
+            asks: false,
+            invocation,
+            target: tilo_actions::remote::application_action_target(
+                &self.spec.workspace,
+                app,
+                address.resource.clone(),
+                address.action.clone(),
+            ),
+            argument: tilo_actions::remote::InvokeArgument::Json(arguments),
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        let link = WindowLink {
+            presses: Rc::clone(&self.presses),
+            manager: self.connection.shared_manager(),
+        };
+        link.send(app, request)
+            .map_err(|error| Refused::new("action_unavailable", error))?;
+        Ok(Ran::Waits {
+            on: Awaits::Call(invocation.0.to_string()),
+            run: None,
+            action: None,
+        })
     }
 
     /// The link to the resource the `share-link` frame `payload` names, minted under the
