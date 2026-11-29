@@ -991,6 +991,7 @@ impl tilo_workspace_service::work::HostConnections for HeldBridge {
         &'a self,
         _: &'a str,
         _: &'a str,
+        _: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StartRefusal>> + Send + 'a>>
     {
         Box::pin(async { Ok(()) })
@@ -1126,6 +1127,7 @@ impl HostConnections for MailHeld {
     }
     fn start<'a>(
         &'a self,
+        _: &'a str,
         _: &'a str,
         _: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StartRefusal>> + Send + 'a>>

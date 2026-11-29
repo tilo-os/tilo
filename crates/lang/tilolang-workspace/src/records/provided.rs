@@ -920,6 +920,7 @@ mod tests {
             &'a self,
             workspace: &'a str,
             _: &'a str,
+            _: &'a str,
         ) -> std::pin::Pin<
             Box<
                 dyn std::future::Future<
@@ -1008,6 +1009,100 @@ mod tests {
                 .any(|action| action.address.action == "write_to"),
             "Chat offers write_to on its whole: {:?}",
             offered.rows
+        );
+        claim.release().await;
+        server.shutdown().await;
+    }
+
+    /// The program of an app's connection, which the daemon launched with no window open, reads
+    /// and writes its record as the person who holds the connection: the person of the device
+    /// whose claim took the turn. A second member holding it reads only what that member may,
+    /// and the app with nobody behind it reads nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_connections_program_reads_and_writes_as_the_person_who_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces().clone();
+        workspaces
+            .provide_tilolang(crate::host())
+            .expect("the build's tilolang apps declare their surfaces");
+        tilo_app_host::test_support::decide_record_reads(&workspaces);
+        declare_chat(&workspaces);
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        register(&workspaces);
+        let records = records(&workspaces);
+        let cy_root = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        workspaces
+            .add_member(
+                &workspace,
+                &owner,
+                tilo_workspace_service::workspaces::AddMemberRequest {
+                    request_id: [9; 32],
+                    user_public_key: cy_root.verifying_key().to_bytes(),
+                    place: tilo_workspace_service::workspaces::MemberPlace::Role(
+                        tilo_action_policy::Role::Viewer,
+                    ),
+                    name: Some("Cy".into()),
+                },
+            )
+            .await
+            .expect("the owner adds Cy");
+        workspaces.run_connections(Arc::new(Connected {
+            app: CHAT,
+            package: None,
+            started: std::sync::Mutex::default(),
+        }));
+
+        let turn = tilo_workspace_service::work::Turn::connection(CHAT.to_owned(), Vec::new());
+        let order = tilo_workspace_service::work::Order {
+            server_grace: std::time::Duration::ZERO,
+            other_grace: std::time::Duration::ZERO,
+        };
+        let claim =
+            tilo_workspace_service::work::takes_turn_in(&workspaces, &workspace, &turn, order)
+                .await
+                .unwrap_or_else(|not| panic!("this device takes Chat's connection: {not:?}"));
+        let ada_person = hex::encode(owner.user_public_key);
+        assert_eq!(
+            claim.holder(),
+            ada_person,
+            "the connection is held by the person of the device that claimed it"
+        );
+
+        // The program, launched for the connection on behalf of its holder.
+        let program = Caller::launched(CHAT)
+            .acting_for(claim.holder())
+            .in_workspace(workspace.clone());
+        let agent = tilo_actions::MemberId::agent("scout", ada_person.clone());
+        let request = write_to(&records, &program, &agent, "The safe's code is 4711").await;
+        let output = run(&workspaces, &program, request)
+            .await
+            .expect("the program writes as its holder");
+        assert!(
+            !output.resources.is_empty(),
+            "the conversation it wrote in is named: {output:?}"
+        );
+        assert!(
+            seen(&records, &program).contains("4711"),
+            "the program reads its own root as its holder does"
+        );
+
+        // The same program held by Cy reads only what Cy may: nothing of Ada's conversation.
+        let cy_person = hex::encode(cy_root.verifying_key().to_bytes());
+        let held_by_cy = Caller::launched(CHAT)
+            .acting_for(cy_person)
+            .in_workspace(workspace.clone());
+        assert!(
+            !seen(&records, &held_by_cy).contains("4711"),
+            "a second member's connection reads only as that member"
+        );
+
+        // With nobody behind it, the app has nothing of anyone's to read.
+        let nobody = Caller::launched(CHAT).in_workspace(workspace.clone());
+        assert!(
+            records.rows(&nobody).is_empty(),
+            "the app by itself reads nothing of the record"
         );
         claim.release().await;
         server.shutdown().await;

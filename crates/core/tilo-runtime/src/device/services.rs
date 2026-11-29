@@ -345,6 +345,7 @@ impl Daemon {
                         app: app.to_owned(),
                         workspace: workspace.to_owned(),
                         pid,
+                        acts_for: crate::seats::ActsFor::App,
                     },
                 )
             }));
@@ -378,13 +379,13 @@ impl Daemon {
             .call_session(workspace)
             .ok_or("this computer holds no live session for the app's workspace")?;
         let daemon = Arc::downgrade(self);
-        let (app, named) = (at.app.clone(), at.workspace.clone());
+        let (app, named, launched) = (at.app.clone(), at.workspace.clone(), at.clone());
         let join: tilo_live::app_call::JoinCall = Arc::new(move |call| {
             let daemon = daemon
                 .upgrade()
                 .ok_or("this computer's daemon is stopping")?;
             let (tree, caller) = daemon
-                .app_tree(&app, &named)
+                .app_tree(&launched)
                 .map_err(|error| error.to_string())?;
             let request = match call {
                 Some(call) => super::live_speaking::request(
@@ -2288,26 +2289,27 @@ impl Daemon {
         self.person_tree_in(workspace)
     }
 
-    /// The tree an app the daemon started reaches in `workspace`, and the caller it is there:
-    /// the workspace's broker decides its calls with the app's grants, never the person's own
-    /// rights.
+    /// The tree the app the daemon started as `at` reaches in its workspace, and the caller it
+    /// is there ([`Self::app_caller`]): the workspace's broker decides its calls with the app's
+    /// grants, never the device person's own rights.
     ///
     /// # Errors
-    /// The action broker is not up, or the workspace cannot be admitted to now.
+    /// The action broker is not up, the workspace cannot be admitted to now, or the app runs a
+    /// connection nobody holds.
     pub(crate) fn app_tree(
         self: &Arc<Self>,
-        app: &str,
-        workspace: &str,
+        at: &crate::seats::AppAt,
     ) -> io::Result<(tilo_api::session::Provider, Caller)> {
+        let caller = self.app_caller(at)?;
         let broker = self
             .broker
             .app_action_broker()
             .ok_or_else(|| io::Error::other("the action broker is unavailable"))?;
         let api = self.api()?;
-        let named = workspace.to_owned();
+        let named = at.workspace.clone();
         let joined = block_on_owned(async move { api.joined(&named, broker.app_calls()).await })
             .map_err(io::Error::other)?;
-        Ok((joined, self.app_caller(app, workspace)))
+        Ok((joined, caller))
     }
 
     /// The workspaces' broker, while it serves apps.
@@ -2315,23 +2317,42 @@ impl Daemon {
         self.broker.app_action_broker()
     }
 
-    /// The caller an app's own connection is decided as in `workspace`: the app, holding the
-    /// grant its signed manifest declares where it declares that it signs in to the workspace's
-    /// accounts. The grant names the app for the accounts and nothing of a person's rights.
-    #[must_use]
-    pub(crate) fn app_caller(&self, app: &str, workspace: &str) -> Caller {
-        let caller = Caller::launched(app).in_workspace(workspace);
-        if !self.app_declares(app, tilo_app_package::manifest::ACCOUNT_SIGN_INS) {
-            return caller;
+    /// The caller the app the daemon started as `at` is decided as in its workspace: the app, on
+    /// behalf of the person who holds the connection it runs, as its launch recorded
+    /// ([`crate::seats::ActsFor`]), holding the grant its signed manifest declares where it
+    /// declares that it signs in to the workspace's accounts. The grant names the app for the
+    /// accounts and nothing of a person's rights.
+    ///
+    /// # Errors
+    /// The app runs a connection nobody holds: it acts for nobody, never the device's person.
+    pub(crate) fn app_caller(&self, at: &crate::seats::AppAt) -> io::Result<Caller> {
+        let (app, workspace) = (at.app.as_str(), at.workspace.as_str());
+        let launched = Caller::launched(app);
+        let caller = match &at.acts_for {
+            crate::seats::ActsFor::App => launched,
+            crate::seats::ActsFor::Holder(holder) => launched.acting_for(holder.as_str()),
+            crate::seats::ActsFor::Nobody => {
+                return Err(io::Error::other(crate::seats::NOBODY_HOLDS));
+            }
         }
-        caller.granting(vec![tilo_action_policy::Grant::new(
+        .in_workspace(workspace);
+        if !self.app_declares(app, tilo_app_package::manifest::ACCOUNT_SIGN_INS) {
+            return Ok(caller);
+        }
+        // Given by the person it acts for: the holder of its connection, or this device's person
+        // for the app by itself.
+        let giver = match &at.acts_for {
+            crate::seats::ActsFor::Holder(holder) => holder.clone(),
+            _ => self.person_id(),
+        };
+        Ok(caller.granting(vec![tilo_action_policy::Grant::new(
             tilo_workspace_records::accounts::sign_in_grant_id(app, workspace),
             tilo_action_policy::Grantee::app(app),
             tilo_workspace_records::accounts::sign_ins_node(workspace),
             tilo_action_types::KindSet::READ,
             tilo_action_policy::Answer::Allow,
-            tilo_action_policy::Grantee::person(self.person_id()),
-        )])
+            tilo_action_policy::Grantee::person(giver),
+        )]))
     }
 
     /// The tree `workspace` reaches for `caller`.
@@ -2394,7 +2415,10 @@ impl Daemon {
 
     /// [`Self::app_of`], for a connection process `pid` made to this device: the app it runs has
     /// connected ([`crate::apps::Apps::connected_as`]).
-    pub(crate) fn app_connected(&self, pid: u32) -> Option<(String, String)> {
+    pub(crate) fn app_connected(
+        &self,
+        pid: u32,
+    ) -> Option<(String, String, crate::seats::ActsFor)> {
         self.apps.connected_as(pid)
     }
 

@@ -250,6 +250,7 @@ impl HostConnections for MailInstalled {
         &'a self,
         _: &'a str,
         _: &'a str,
+        _: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StartRefusal>> + Send + 'a>>
     {
         Box::pin(async { Ok(()) })

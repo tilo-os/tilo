@@ -128,6 +128,7 @@ impl HostConnections for Device {
         &'a self,
         workspace: &'a str,
         app: &'a str,
+        _: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StartRefusal>> + Send + 'a>>
     {
         Box::pin(async move {

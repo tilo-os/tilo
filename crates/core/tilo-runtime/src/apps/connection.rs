@@ -58,6 +58,7 @@ impl HostConnections for Apps {
         &'a self,
         workspace: &'a str,
         app: &'a str,
+        holder: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StartRefusal>> + Send + 'a>>
     {
         Box::pin(async move {
@@ -87,7 +88,7 @@ impl HostConnections for Apps {
                     self.retry,
                 ));
             }
-            match self.start_connection(app, workspace).await {
+            match self.start_connection(app, workspace, holder).await {
                 Ok(()) => Ok(()),
                 Err(reason) => Err(self
                     .failures
@@ -189,9 +190,16 @@ impl Apps {
             })
     }
 
-    /// Start `app`'s connection in `workspace`: [`HostConnections::start`] once a failure the app
-    /// stopped here is not in the way.
-    async fn start_connection(&self, app: &str, workspace: &str) -> Result<(), String> {
+    /// Start `app`'s connection in `workspace` on behalf of `holder`, the person who holds it:
+    /// [`HostConnections::start`] once a failure the app stopped here is not in the way. What the
+    /// connection reads and writes is decided by what they may and the app's grants together;
+    /// the program never says whom it acts for, its launch does.
+    async fn start_connection(
+        &self,
+        app: &str,
+        workspace: &str,
+        holder: &str,
+    ) -> Result<(), String> {
         if crate::device::package_runs::runs_in_process(app) && !self.keeps_its_own_process(app) {
             // A tilolang app's outside connection is its origin's connector.
             if crate::device::package_runs::origin_of(app)?.is_none() {
@@ -201,15 +209,18 @@ impl Apps {
                 ));
             }
             let origin = self.origin_connection(app, workspace)?;
+            let held = tilo_actions::remote::Caller::launched(app)
+                .acting_for(holder)
+                .in_workspace(workspace);
             return self
                 .instances
-                .start_with_no_view(app, workspace, origin, None)
+                .start_with_no_view(app, workspace, origin, Some(&held))
                 .map(drop);
         }
         if self.launched.no_window_running(app, workspace, None) {
             return Ok(());
         }
-        self.start_watched(app, workspace, Shows::Connection, None)
+        self.start_watched(app, workspace, (Shows::Connection, None), Some(holder))
             .await
             .map(drop)
     }

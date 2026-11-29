@@ -16,6 +16,7 @@
 //! whose account it runs as: it holds that app's grants and no more.
 
 use crate::daemon::Sockets;
+use crate::seats::ActsFor;
 
 use app_catalogue::apps::InstalledApp;
 use std::{
@@ -100,6 +101,9 @@ struct Runs {
         expect(dead_code, reason = "only a Linux seat's shell starts a window here")
     )]
     window: Option<u64>,
+    /// The person who holds the app's long-lived connection a [`Shows::Connection`] launch runs,
+    /// on whose behalf it acts.
+    holder: Option<String>,
 }
 
 /// A connection, by the workspace and the app it is.
@@ -976,10 +980,13 @@ impl Apps {
                 (None, true, None),
                 executor::Kind::Package,
             );
+            // A connector serves every instance of the app, a window's as well as its
+            // connection's: it is the app by itself.
             match self.go_on(
                 &mut launch,
                 (app_id, workspace, Shows::Connection, None),
                 ticket,
+                ActsFor::App,
             ) {
                 Ok(true) => self.tickets.here(ticket),
                 // It ended as it started: the connectors answer why from what it said.
@@ -1030,8 +1037,8 @@ impl Apps {
     /// has connected, so a start that waits for it to come up answers. An app that reaches the
     /// device on its native endpoint alone (an SDK's) never makes the window connection the
     /// start otherwise waits for.
-    pub(crate) fn connected_as(&self, pid: u32) -> Option<(String, String)> {
-        let attested = self.launched.of(pid)?;
+    pub(crate) fn connected_as(&self, pid: u32) -> Option<(String, String, ActsFor)> {
+        let attested = self.launched.acting(pid)?;
         self.launched.connects(pid);
         Some(attested)
     }
@@ -1084,10 +1091,12 @@ impl Apps {
         let ticket =
             self.tickets
                 .decide(app, workspace, (None, true, None), executor::Kind::Package);
-        if self
-            .launched
-            .record_showing(pid, app, workspace, Shows::Connection, None, ticket)
-        {
+        if self.launched.record_showing(
+            pid,
+            (app, workspace, Shows::Connection, None),
+            ticket,
+            ActsFor::App,
+        ) {
             self.tickets.here(ticket);
         } else {
             self.tickets.forget(ticket);
@@ -1305,7 +1314,19 @@ impl Apps {
         // call *with* a capture — no instance is offered, and it ends by itself — but a connection
         // refused here leaves the app's own platform readings (its journal, its sound, its
         // settings) unread, and a capture that joins its workspace unreachable.
-        match self.go_on(&mut launch, (&app.app_id, workspace, shows, open), ticket) {
+        // A held connection's launch acts for the person who holds it, and for nobody when no
+        // one does; any other launch is the app by itself.
+        let acts_for = match (shows, &runs.holder) {
+            (Shows::Connection, Some(holder)) => ActsFor::Holder(holder.clone()),
+            (Shows::Connection, None) => ActsFor::Nobody,
+            _ => ActsFor::App,
+        };
+        match self.go_on(
+            &mut launch,
+            (&app.app_id, workspace, shows, open),
+            ticket,
+            acts_for,
+        ) {
             Ok(true) => {}
             // A launcher that already ended took its hold with it: the start answers what it
             // said ([`Self::started`]), not the hold it could no longer be released by.
@@ -1335,10 +1356,11 @@ impl Apps {
         launch: &mut Launch,
         (app, workspace, shows, record): (&str, &str, Shows, Option<&str>),
         ticket: u64,
+        acts_for: ActsFor,
     ) -> Result<bool, String> {
         if !self
             .launched
-            .record_launch(launch, (app, workspace, shows, record), ticket)
+            .record_launch(launch, (app, workspace, shows, record), ticket, acts_for)
         {
             return Err(format!(
                 "refusing to keep {app} running: its process could not be identified"
@@ -1482,15 +1504,19 @@ impl Apps {
 
     /// [`Self::start_showing`] `app` in `workspace` with `shows` on `record`, its process watched
     /// and its record forgotten once it is reaped, answering once the app is up; the launch's
-    /// ticket.
+    /// ticket. A held connection's launch acts on behalf of `holder`.
     async fn start_watched(
         &self,
         app: &str,
         workspace: &str,
-        shows: Shows,
-        record: Option<&str>,
+        (shows, record): (Shows, Option<&str>),
+        holder: Option<&str>,
     ) -> Result<Option<u64>, String> {
-        let launch = self.start_showing(app, workspace, shows, record, &Runs::default())?;
+        let runs = Runs {
+            holder: holder.map(str::to_owned),
+            ..Runs::default()
+        };
+        let launch = self.start_showing(app, workspace, shows, record, &runs)?;
         let ticket = self.launched.ticket(launch.pid);
         let launch = self.started(launch, app).await?;
         // A connection of an app that keeps its own process is backed off by its own end: the
@@ -2348,6 +2374,8 @@ struct LaunchRecord {
     no_window: bool,
     /// The launch is the app's held connection.
     connection: bool,
+    /// Whom the launch acts for: what a connection from its process is decided as.
+    acts_for: ActsFor,
 }
 
 /// How a launch's record knows its process is still the one it started, and not a later process
@@ -2410,16 +2438,14 @@ pub(crate) enum ProcessOf {
 }
 
 impl Launched {
-    /// Record `pid` as `app` in `workspace` showing `shows` on `record`; `false` when its start
-    /// time cannot be read.
+    /// Record `pid` as `app` in `workspace` showing `shows` on `record`, acting for `acts_for`;
+    /// `false` when its start time cannot be read.
     fn record_showing(
         &self,
         pid: u32,
-        app: &str,
-        workspace: &str,
-        shows: Shows,
-        record: Option<&str>,
+        (app, workspace, shows, record): (&str, &str, Shows, Option<&str>),
         ticket: u64,
+        acts_for: ActsFor,
     ) -> bool {
         let Some(start_time) = process_start_time(pid) else {
             return false;
@@ -2428,7 +2454,7 @@ impl Launched {
             pid,
             Pinned::Started(start_time),
             (app, workspace, shows, record),
-            ticket,
+            (ticket, acts_for),
         );
         true
     }
@@ -2439,8 +2465,9 @@ impl Launched {
     fn record_launch(
         &self,
         launch: &Launch,
-        (app, workspace, shows, record): (&str, &str, Shows, Option<&str>),
+        showing: (&str, &str, Shows, Option<&str>),
         ticket: u64,
+        acts_for: ActsFor,
     ) -> bool {
         #[cfg(target_os = "linux")]
         if let Running::Hosted { hosted, .. } = &launch.child {
@@ -2450,12 +2477,12 @@ impl Launched {
                     process: hosted.process(),
                     stop: hosted.stopper(),
                 },
-                (app, workspace, shows, record),
-                ticket,
+                showing,
+                (ticket, acts_for),
             );
             return true;
         }
-        self.record_showing(launch.pid, app, workspace, shows, record, ticket)
+        self.record_showing(launch.pid, showing, ticket, acts_for)
     }
 
     fn insert_launch(
@@ -2463,7 +2490,7 @@ impl Launched {
         pid: u32,
         process: Pinned,
         (app, workspace, shows, record): (&str, &str, Shows, Option<&str>),
-        ticket: u64,
+        (ticket, acts_for): (u64, ActsFor),
     ) {
         self.0.lock_recover().insert(
             pid,
@@ -2476,6 +2503,7 @@ impl Launched {
                 ticket,
                 no_window: shows != Shows::Window,
                 connection: shows == Shows::Connection,
+                acts_for,
             },
         );
     }
@@ -2743,9 +2771,25 @@ impl Launched {
     /// The app and workspace `pid` runs as, while the launch it descends from is still that
     /// process: one this runtime launched, or one it started for a tilolang app.
     fn of(&self, pid: u32) -> Option<(String, String)> {
-        self.recorded_above(pid).map(|(_, process)| match process {
-            ProcessOf::Launched { app, workspace, .. }
-            | ProcessOf::Started { app, workspace, .. } => (app, workspace),
+        self.acting(pid).map(|(app, workspace, _)| (app, workspace))
+    }
+
+    /// [`Self::of`], and whom the launch `pid` is or descends from acts for: a process below a
+    /// held connection's launch acts for its holder as the launch does. A process this runtime
+    /// started for a tilolang app is the app by itself.
+    fn acting(&self, pid: u32) -> Option<(String, String, ActsFor)> {
+        let (at, process) = self.recorded_above(pid)?;
+        Some(match process {
+            ProcessOf::Launched { app, workspace, .. } => {
+                let acts_for = self
+                    .0
+                    .lock_recover()
+                    .get(&at)
+                    .filter(|record| record.process.is(at))
+                    .map(|record| record.acts_for.clone())?;
+                (app, workspace, acts_for)
+            }
+            ProcessOf::Started { app, workspace, .. } => (app, workspace, ActsFor::App),
         })
     }
 

@@ -484,7 +484,12 @@ impl super::Apps {
                 super::Shows::Window
             };
             self.launched
-                .record_showing(pid, &launch.app, &launch.workspace, shows, None, ticket)
+                .record_showing(
+                    pid,
+                    (&launch.app, &launch.workspace, shows, None),
+                    ticket,
+                    crate::seats::ActsFor::App,
+                )
                 .then(|| self.launched.recorded_start(pid))
                 .flatten()
         });

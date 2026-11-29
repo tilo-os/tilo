@@ -194,8 +194,12 @@ fn launched(apps: &Apps, app: &str, workspace: &str) -> Result<Launch, String> {
     tilo_rt::app().handle().block_on(apps.start(app, workspace))
 }
 
-/// [`HostConnections::start`] waited for on a test's own thread: what a device's turn of a held
-/// connection answers.
+/// The person who holds the connections a test starts: the person of the device whose claim took
+/// the turn.
+const HOLDER: &str = "a11ce000a11ce000a11ce000a11ce000a11ce000a11ce000a11ce000a11ce000";
+
+/// [`HostConnections::start`] waited for on a test's own thread, held by [`HOLDER`]: what a
+/// device's turn of a held connection answers.
 fn connection_started(
     apps: &Apps,
     workspace: &str,
@@ -204,7 +208,7 @@ fn connection_started(
     use tilo_workspace_service::work::HostConnections;
     tilo_rt::app()
         .handle()
-        .block_on(HostConnections::start(apps, workspace, app))
+        .block_on(HostConnections::start(apps, workspace, app, HOLDER))
 }
 
 /// The apps installed in `store`, before the workspace service answers what they are granted.
@@ -1442,6 +1446,10 @@ tilo_test_env::scenario! {
 // each bound to the launch it recorded: the app reaches no socket of the daemon's by path.
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flow, from the start to the stop"
+)]
 fn a_held_connection_runs_at_the_app_host() {
     use tilo_workspace_service::work::HostConnections;
     const BRIDGE: &str = "so.tilo.bridge";
@@ -1486,6 +1494,11 @@ fn a_held_connection_runs_at_the_app_host() {
             connection: true,
         }),
         "a connection from it is admitted as the app's held connection"
+    );
+    assert_eq!(
+        apps.launched.acting(pid).map(|(_, _, acts_for)| acts_for),
+        Some(crate::seats::ActsFor::Holder(HOLDER.to_owned())),
+        "on behalf of the person who holds the connection, as its launch recorded"
     );
     assert_eq!(
         *lines.lock().unwrap(),
@@ -1955,7 +1968,7 @@ tilo_test_env::scenario! {
             !launched.attest(pid, VIEWER, WORKSPACE),
             "unknown until recorded"
         );
-        assert!(launched.record_showing(pid, VIEWER, WORKSPACE, Shows::Window, None, 1));
+        assert!(launched.record_showing(pid, (VIEWER, WORKSPACE, Shows::Window, None), 1, crate::seats::ActsFor::App));
         assert!(launched.attest(pid, VIEWER, WORKSPACE));
         assert!(!launched.attest(pid, "so.tilo.other", WORKSPACE));
         assert!(!launched.attest(pid, VIEWER, "another-workspace"));
@@ -1966,7 +1979,7 @@ tilo_test_env::scenario! {
         launched.0.lock().unwrap().get_mut(&pid).unwrap().process = super::Pinned::Started(u64::MAX);
         assert!(!launched.attest(pid, VIEWER, WORKSPACE));
         launched.forget(pid);
-        assert!(launched.record_showing(pid, VIEWER, WORKSPACE, Shows::Window, None, 1));
+        assert!(launched.record_showing(pid, (VIEWER, WORKSPACE, Shows::Window, None), 1, crate::seats::ActsFor::App));
 
         child.kill().unwrap();
         child.wait().unwrap();
@@ -1995,8 +2008,8 @@ tilo_test_env::scenario! {
             .spawn_locked()
             .unwrap();
         let ours = std::process::id();
-        assert!(apps.launched.record_showing(ours, VIEWER, WORKSPACE, Shows::Window, None, 1));
-        assert!(apps.launched.record_showing(child.id(), VIEWER, WORKSPACE, Shows::Window, None, 2));
+        assert!(apps.launched.record_showing(ours, (VIEWER, WORKSPACE, Shows::Window, None), 1, crate::seats::ActsFor::App));
+        assert!(apps.launched.record_showing(child.id(), (VIEWER, WORKSPACE, Shows::Window, None), 2, crate::seats::ActsFor::App));
         let ticket = |pid| {
             apps.authenticated_launch(pid, VIEWER, WORKSPACE, None)
                 .unwrap()
@@ -2040,6 +2053,74 @@ tilo_test_env::scenario! {
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(ticket(child.id()), None, "a reaped process presents none");
+    }
+
+    phase a_held_connections_launch_acts_for_the_person_who_holds_it;
+    // The daemon records whom a held connection's launch acts for as it starts it: the person who
+    // holds the connection, whom a process below the launch acts for too, or nobody. A window's
+    // launch is the app by itself. The program never says it.
+    {
+        let root = std::env::temp_dir();
+        let apps = Apps::new(
+            None,
+            &root,
+            crate::daemon::Sockets::in_dir(&root),
+            PathBuf::new(),
+            Vec::new(),
+        );
+        let ada = "ada".repeat(21);
+        let ours = std::process::id();
+        assert!(apps.launched.record_showing(
+            ours,
+            (VIEWER, WORKSPACE, Shows::Connection, None),
+            1,
+            crate::seats::ActsFor::Holder(ada.clone()),
+        ));
+        assert_eq!(
+            apps.connected_as(ours),
+            Some((
+                VIEWER.to_owned(),
+                WORKSPACE.to_owned(),
+                crate::seats::ActsFor::Holder(ada.clone()),
+            )),
+            "the connection's program acts for its holder"
+        );
+        let mut below = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn_locked()
+            .unwrap();
+        assert_eq!(
+            apps.connected_as(below.id()).map(|(_, _, acts_for)| acts_for),
+            Some(crate::seats::ActsFor::Holder(ada)),
+            "a process below the connection's launch acts for its holder too"
+        );
+        below.kill().unwrap();
+        below.wait().unwrap();
+        apps.launched.forget(ours);
+        assert!(apps.launched.record_showing(
+            ours,
+            (VIEWER, WORKSPACE, Shows::Connection, None),
+            2,
+            crate::seats::ActsFor::Nobody,
+        ));
+        assert_eq!(
+            apps.connected_as(ours).map(|(_, _, acts_for)| acts_for),
+            Some(crate::seats::ActsFor::Nobody),
+            "a connection nobody holds acts for nobody, never the device's person"
+        );
+        apps.launched.forget(ours);
+        assert!(apps.launched.record_showing(
+            ours,
+            (VIEWER, WORKSPACE, Shows::Window, None),
+            3,
+            crate::seats::ActsFor::App,
+        ));
+        assert_eq!(
+            apps.connected_as(ours).map(|(_, _, acts_for)| acts_for),
+            Some(crate::seats::ActsFor::App),
+            "a window's launch is the app by itself"
+        );
+        apps.launched.forget(ours);
     }
 
     phase a_process_start_time_is_stable_and_absent_for_no_process;

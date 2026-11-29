@@ -200,10 +200,19 @@ impl Frames {
     /// of a vault item is answered for the very process the connection is
     /// ([`super::vault_release`]), on this connection alone.
     pub(crate) fn of_an_app(daemon: &Arc<Daemon>, at: &crate::seats::AppAt) -> Self {
+        // The app, on behalf of the person who holds the connection it runs, holding the grant
+        // its signed manifest declares where it signs in to the workspace's accounts. A
+        // connection nobody holds acts for nobody: every call it makes is told so, never
+        // answered as the device's person.
+        let caller = match daemon.app_caller(at) {
+            Ok(caller) => caller,
+            Err(nobody) => {
+                let why = nobody.to_string();
+                return Self::new(move |_| Err(io::Error::other(why.clone())))
+                    .answering_as(daemon, &at.app);
+            }
+        };
         let own = super::vault_release::OwnProcess::new(daemon, at.pid, &at.app, &at.workspace);
-        // The app, holding the grant its signed manifest declares where it signs in to the
-        // workspace's accounts: the one its connection holds, never a person's.
-        let caller = daemon.app_caller(&at.app, &at.workspace);
         let lane = daemon.app_call_setup(at);
         let audio = super::audio_output::lane_for(daemon, at).map(Arc::new);
         let media = super::call_media::connection_for(daemon, at);
@@ -234,17 +243,19 @@ impl Frames {
                 })
             }) as RunsHere
         };
-        let (weak, app, workspace) = (Arc::downgrade(daemon), at.app.clone(), at.workspace.clone());
+        let (weak, launched, workspace) =
+            (Arc::downgrade(daemon), at.clone(), at.workspace.clone());
         let mut frames = Self::new(move |named| {
             if named.is_some_and(|named| named != workspace) {
                 return Err(io::Error::other(format!(
-                    "{app} was started in another workspace and acts only there"
+                    "{} was started in another workspace and acts only there",
+                    launched.app
                 )));
             }
             let daemon = weak
                 .upgrade()
                 .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
-            let (provider, caller) = daemon.app_tree(&app, &workspace)?;
+            let (provider, caller) = daemon.app_tree(&launched)?;
             let paths: Tree = Arc::new(super::paths::Paths::wrapping(provider, workspace.clone()));
             Ok((paths, caller))
         })
@@ -625,6 +636,7 @@ impl Daemon {
                 app: app.to_owned(),
                 workspace: workspace.to_owned(),
                 pid,
+                acts_for: crate::seats::ActsFor::App,
             },
         );
         let reader = ours.try_clone()?;

@@ -108,6 +108,7 @@ fn an_app_granted_the_call_joins_it_with_no_window_and_carries_audio_without_a_k
         app: APP.to_owned(),
         workspace: workspace.clone(),
         pid: std::process::id(),
+        acts_for: crate::seats::ActsFor::App,
     };
     let lines: Arc<Mutex<Vec<String>>> = Arc::default();
     let out = {
@@ -217,6 +218,7 @@ fn a_join_given_once_joins_the_call_once() {
         app: APP.to_owned(),
         workspace: workspace.clone(),
         pid: std::process::id(),
+        acts_for: crate::seats::ActsFor::App,
     };
     let lane = || {
         let out = Arc::new(|_: String| {}) as tilo_live::app_call::Out;
@@ -542,6 +544,7 @@ fn asking() -> Option<Asking> {
         app: APP.to_owned(),
         workspace: workspace.clone(),
         pid: std::process::id(),
+        acts_for: crate::seats::ActsFor::App,
     };
     Some(Asking {
         daemon,

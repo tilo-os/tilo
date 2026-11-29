@@ -267,7 +267,7 @@ const fn withheld(admitted: Admitted) -> Admitted {
 
 /// What finds the app and workspace the daemon started process `pid` as: the daemon's launch
 /// records, walked up the process's parents where a sandbox put it below its launcher.
-pub(crate) type AppOf = Arc<dyn Fn(u32) -> Option<(String, String)> + Send + Sync>;
+pub(crate) type AppOf = Arc<dyn Fn(u32) -> Option<(String, String, ActsFor)> + Send + Sync>;
 
 /// What records a shell the device's shell runtime started for an app: its pid, the start time the
 /// runtime read, the app and the workspace it named. Answers the workspace it was recorded in, or
@@ -290,7 +290,27 @@ pub(crate) struct AppAt {
     /// The process the daemon recorded, which a release of a vault item is answered to
     /// ([`crate::device::vault_release`]).
     pub(crate) pid: u32,
+    /// Whom the launch acts for, as the daemon recorded it when it started the process.
+    pub(crate) acts_for: ActsFor,
 }
+
+/// Whom a process the daemon started acts for, as its launch record says: the program never
+/// says it itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ActsFor {
+    /// The app by itself, with only the grants that name it: a launch for a window, a call, an
+    /// origin's connector or a shell.
+    App,
+    /// The person who holds the app's long-lived connection this launch runs: it acts on their
+    /// behalf, decided by what they may and the app's grants together.
+    Holder(String),
+    /// The app's long-lived connection, which nobody holds: it acts for nobody, and every call
+    /// it makes is refused ([`NOBODY_HOLDS`]).
+    Nobody,
+}
+
+/// What a connection's program is told when nobody holds the connection it runs.
+pub(crate) const NOBODY_HOLDS: &str = "nobody holds this connection";
 
 /// One connection's account, and what it is admitted as.
 #[derive(Clone, Debug)]
@@ -658,15 +678,15 @@ impl Seats {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone();
-                app_of
-                    .and_then(|app_of| app_of(pid))
-                    .map(|(app, workspace)| (app, workspace, pid))
+                app_of.and_then(|app_of| app_of(pid))
             })
             .filter(|(app, _, _)| !app.is_empty())
-            .map(|(app, workspace, pid)| AppAt {
+            .zip(peer.pid)
+            .map(|((app, workspace, acts_for), pid)| AppAt {
                 app,
                 workspace,
                 pid,
+                acts_for,
             });
         // The session a sign-in answered a founding link is its own connection, never an app's
         // or another program's of the account: it reaches the device's actions about the person

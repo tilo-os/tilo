@@ -2577,7 +2577,13 @@ fn a_process_the_daemon_started_is_its_app_and_another_process_of_the_account_is
     );
     let started = 424_242;
     seats.follow_launches(std::sync::Arc::new(move |pid| {
-        (pid == started).then(|| ("so.tilo.notes".to_owned(), "a-workspace".to_owned()))
+        (pid == started).then(|| {
+            (
+                "so.tilo.notes".to_owned(),
+                "a-workspace".to_owned(),
+                crate::seats::ActsFor::App,
+            )
+        })
     }));
     let (_ours, theirs) = UnixStream::pair().unwrap();
 
@@ -2589,6 +2595,7 @@ fn a_process_the_daemon_started_is_its_app_and_another_process_of_the_account_is
             app: "so.tilo.notes".to_owned(),
             workspace: "a-workspace".to_owned(),
             pid: started,
+            acts_for: crate::seats::ActsFor::App,
         }),
         "the process the daemon started is the app it runs"
     );
@@ -2874,7 +2881,13 @@ fn person_served_as_the_kernel_says(
     native
         .seats
         .follow_launches(std::sync::Arc::new(move |pid| {
-            (pid == launched).then(|| ("so.tilo.notes".to_owned(), "a-workspace".to_owned()))
+            (pid == launched).then(|| {
+                (
+                    "so.tilo.notes".to_owned(),
+                    "a-workspace".to_owned(),
+                    crate::seats::ActsFor::App,
+                )
+            })
         }));
     let socket = dir.join("native.sock");
     let listener = tilo_files::native::private::bind_socket(&socket).unwrap();
@@ -3651,7 +3664,13 @@ fn a_founding_link_is_never_an_apps_or_another_programs() {
     let native = std::sync::Arc::new(super::Native::new(answers, peer, admission));
     // The process at `APP` is one the daemon started, as an app of Ada's.
     native.seats.follow_launches(std::sync::Arc::new(|pid| {
-        (pid == APP).then(|| ("so.tilo.notes".to_owned(), "a-workspace".to_owned()))
+        (pid == APP).then(|| {
+            (
+                "so.tilo.notes".to_owned(),
+                "a-workspace".to_owned(),
+                crate::seats::ActsFor::App,
+            )
+        })
     }));
     // The app's connection is served as the app: the seats answer the link it asks, which is no
     // session's, and the device's own actions answer what it asks of them.

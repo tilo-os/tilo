@@ -1557,6 +1557,7 @@ fn shell_lines(session: &Arc<Daemon>) -> crate::seats::ShellLines {
             app: app.to_owned(),
             workspace: workspace.clone(),
             pid: 0,
+            acts_for: crate::seats::ActsFor::App,
         };
         // Closed when the person's part ends, as every connection it serves is.
         let held = session.connections().hold(&ours);
@@ -1681,6 +1682,7 @@ pub(crate) fn own_lines(session: &Arc<Daemon>) -> crate::device::processes::OwnL
             app: app.to_owned(),
             workspace: workspace.to_owned(),
             pid,
+            acts_for: crate::seats::ActsFor::App,
         };
         // Closed when the person's part ends, as every connection it serves is.
         let held = session.connections().hold(&ours);

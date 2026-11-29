@@ -30,6 +30,7 @@ fn a_window_reads_what_its_device_says_of_each_action_it_shows() {
         app: "so.tilo.notes".to_owned(),
         workspace: workspace.clone(),
         pid: std::process::id(),
+        acts_for: crate::seats::ActsFor::App,
     };
     let line = super::live_speaking::tests::app_connection(&daemon, &at);
     let caller = Caller::launched("so.tilo.notes").in_workspace(&workspace);
@@ -100,9 +101,13 @@ fn the_apps_tree_answers_what_its_window_shows() {
     };
     let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
     let workspace = daemon.workspace().expect("the person's workspace");
-    let (tree, caller) = daemon
-        .app_tree("so.tilo.notes", &workspace)
-        .expect("the app's tree");
+    let at = crate::seats::AppAt {
+        app: "so.tilo.notes".to_owned(),
+        workspace: workspace.clone(),
+        pid: std::process::id(),
+        acts_for: crate::seats::ActsFor::App,
+    };
+    let (tree, caller) = daemon.app_tree(&at).expect("the app's tree");
     let need = ActionNeed::of(ActionKind::Undoable);
     let here = ShownAction::new(
         Some(&workspace),
@@ -131,5 +136,123 @@ fn the_apps_tree_answers_what_its_window_shows() {
         said,
         Some(ActionVerdict::Allowed),
         "the app's tree decides the record's own action: {decisions:?}"
+    );
+}
+
+/// The program of an app's held connection, which the daemon launched with no window open, is
+/// decided as the person who holds the connection, as its launch recorded: an action of a record
+/// its holder owns is theirs to run, one held by a person who is no member of the workspace is
+/// refused, and a connection nobody holds is told so on every call, never answered as this
+/// device's person.
+#[test]
+#[expect(clippy::too_many_lines, reason = "one connection, held three ways")]
+fn a_connections_program_is_decided_as_the_person_who_holds_it() {
+    const TEST: &str =
+        "device::shown_tests::a_connections_program_is_decided_as_the_person_who_holds_it";
+    const APP: &str = "so.tilo.notes";
+    let Some(root) = isolated_root(TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let holder = daemon.person_id();
+    let stranger = hex::encode([7_u8; 32]);
+    let held_by = |acts_for| crate::seats::AppAt {
+        app: APP.to_owned(),
+        workspace: workspace.clone(),
+        pid: std::process::id(),
+        acts_for,
+    };
+    let need = ActionNeed::of(ActionKind::Undoable);
+    let here = ShownAction::new(
+        Some(&workspace),
+        APP,
+        ("test.playback", "person:test.playback", "mute"),
+        &need,
+    );
+    let ask = ShownAsk {
+        actions: vec![here.clone()],
+        after: None,
+        wait_ms: None,
+    };
+    // What the program's own connection is told of the record's action.
+    let verdict = |at: &crate::seats::AppAt| {
+        let line = super::live_speaking::tests::app_connection(&daemon, at);
+        let caller = Caller::launched(APP).in_workspace(&workspace);
+        let deadline = Instant::now() + tilo_test_env::hang_bound();
+        loop {
+            let answer = line
+                .shown_actions(&caller, ask.clone())
+                .wait_timeout(tilo_test_env::hang_bound())
+                .ok()
+                .flatten();
+            match answer {
+                Some(Ok(decisions)) => {
+                    break Ok(decisions
+                        .into_iter()
+                        .find(|decision| decision.action == here)
+                        .map(|decision| decision.verdict));
+                }
+                Some(Err(error)) if Instant::now() >= deadline => break Err(error.to_string()),
+                other => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "the connection was never answered: {other:?}"
+                    );
+                    std::thread::park_timeout(Duration::from_millis(50));
+                }
+            }
+        }
+    };
+
+    let held = held_by(crate::seats::ActsFor::Holder(holder.clone()));
+    let caller = daemon
+        .app_caller(&held)
+        .expect("a held connection has a caller");
+    assert_eq!(
+        caller.launched_app().map(ToString::to_string).as_deref(),
+        Some(APP),
+        "it is still the app the daemon launched"
+    );
+    assert_eq!(
+        caller.acting().person_id(),
+        Some(holder.as_str()),
+        "on behalf of the person who holds its connection"
+    );
+    assert_eq!(
+        verdict(&held),
+        Ok(Some(ActionVerdict::Allowed)),
+        "its holder owns the workspace that keeps the record"
+    );
+
+    let held_by_stranger = held_by(crate::seats::ActsFor::Holder(stranger.clone()));
+    assert_eq!(
+        daemon
+            .app_caller(&held_by_stranger)
+            .expect("a held connection has a caller")
+            .acting()
+            .person_id(),
+        Some(stranger.as_str()),
+        "another holder's connection acts for them, never this device's person"
+    );
+    assert_ne!(
+        verdict(&held_by_stranger),
+        Ok(Some(ActionVerdict::Allowed)),
+        "a holder who is no member of the workspace runs nothing of its record"
+    );
+
+    let unheld = held_by(crate::seats::ActsFor::Nobody);
+    assert_eq!(
+        daemon
+            .app_caller(&unheld)
+            .map_err(|error| error.to_string())
+            .err()
+            .as_deref(),
+        Some(crate::seats::NOBODY_HOLDS),
+    );
+    let refused = verdict(&unheld).expect_err("a connection nobody holds is answered nothing");
+    assert!(
+        refused.contains(crate::seats::NOBODY_HOLDS),
+        "it is told why in those words: {refused}"
     );
 }

@@ -504,12 +504,23 @@ pub struct Claim {
     workspace: String,
     lease: String,
     device: [u8; 32],
+    /// The person who holds the turn: the person of the device whose claim
+    /// took it, by their id. What a connection's program acts for.
+    holder: String,
     /// Whether a renewal that was not written loses the turn: a connection
     /// must not run on where no device reads that it still does.
     written_only: bool,
 }
 
 impl Claim {
+    /// The person who holds the turn ([`Self::holder`]): the person of the
+    /// device that claimed it. A connection's program runs on their behalf,
+    /// decided by what they may and the app's grants together.
+    #[must_use]
+    pub fn holder(&self) -> &str {
+        &self.holder
+    }
+
     /// Push the claim out again. `false` once another device claimed the turn,
     /// as it does after two devices claimed it at once and their claims met:
     /// the device that renews then stops the work. For a connection turn,
@@ -634,6 +645,7 @@ pub async fn takes_turn_in(
                 workspace: workspace.to_owned(),
                 lease,
                 device,
+                holder: hex::encode(workspaces.device_cert().user_public_key),
                 written_only: matches!(turn, Turn::Connection { .. }),
             })
         }
@@ -1044,7 +1056,10 @@ pub trait HostConnections: Send + Sync {
     fn on_power(&self) -> bool;
 
     /// Start `app`'s process in `workspace` with no window, unless it runs
-    /// there already, answering once the app is up.
+    /// there already, answering once the app is up. It runs on behalf of
+    /// `holder`, the person who holds the connection ([`Claim::holder`]):
+    /// whatever it reads or writes is decided by what they may and what the
+    /// app is granted, both.
     ///
     /// # Errors
     /// Why the process did not start ([`StartRefusal`]), and when this device may try again.
@@ -1052,6 +1067,7 @@ pub trait HostConnections: Send + Sync {
         &'a self,
         workspace: &'a str,
         app: &'a str,
+        holder: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StartRefusal>> + Send + 'a>>;
 
     /// Whether the process this device started for `app` in `workspace` runs.

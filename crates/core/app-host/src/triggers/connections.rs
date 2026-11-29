@@ -125,7 +125,7 @@ impl Connections {
                 return;
             }
             tracing::warn!(workspace = %key.0, app = %key.1, "an app's connection ended, so this device starts it again");
-            match host.start(&key.0, &key.1).await {
+            match host.start(&key.0, &key.1, holding.claim.holder()).await {
                 Ok(()) => {
                     self.again_at_ms.remove(key);
                     self.reported.remove(key);
@@ -160,7 +160,9 @@ impl Connections {
         match takes_turn_in(workspaces, &key.0, &turn, order).await {
             Ok(claim) => {
                 self.free_since.remove(&key);
-                if let Err(refusal) = host.start(&key.0, &key.1).await {
+                // Its program runs on behalf of the person who holds it: the person of this
+                // device, whose claim took the turn.
+                if let Err(refusal) = host.start(&key.0, &key.1, claim.holder()).await {
                     self.refused(&key, &refusal, now_ms);
                     claim.release().await;
                     return;
