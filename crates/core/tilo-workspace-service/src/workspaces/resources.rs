@@ -1101,8 +1101,14 @@ impl HostedWorkspace {
             .or(named_in_document)
             .ok_or("a write of a resource document of readers this device never met")?;
         let Some(action) = action.filter(|action| !whole && action.parts.len() > 1) else {
-            self.receive_changes(author, (app, doc), envelope, &readers, changes)?;
-            return Ok(Taken::Kept);
+            // A change the store refused is no change this device holds: it is not taken.
+            return Ok(
+                if self.receive_changes(author, (app, doc), envelope, &readers, changes)? {
+                    Taken::Kept
+                } else {
+                    Taken::Partial
+                },
+            );
         };
         let id = action.id();
         self.resources
@@ -1120,8 +1126,10 @@ impl HostedWorkspace {
         if !self.action_here(&action, &id) {
             return Ok(Taken::Partial);
         }
+        let mut kept = true;
         for write in self.resources.actions.remove(&id).unwrap_or_default() {
-            self.receive_changes(
+            // A part the store refused is no change this device holds: the action is not whole.
+            kept &= self.receive_changes(
                 write.author,
                 (&write.app, &write.doc),
                 &write.envelope,
@@ -1129,7 +1137,7 @@ impl HostedWorkspace {
                 write.changes,
             )?;
         }
-        Ok(Taken::Kept)
+        Ok(if kept { Taken::Kept } else { Taken::Partial })
     }
 
     /// The bytes of `envelope`, a write of `doc` of `app`: its own when it is written in the
