@@ -873,6 +873,15 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// The content frames this reader would bring, taken out of it: they come
+    /// through the receiver answered, at their own pace, and [`Self::recv`]
+    /// brings the workspace's writes alone from here on. A write never waits
+    /// behind a crowd of content frames its reader has yet to take in.
+    pub fn take_content(&mut self) -> tokio::sync::mpsc::Receiver<Heard> {
+        let (_, closed) = tokio::sync::mpsc::channel(1);
+        std::mem::replace(&mut self.content, closed)
+    }
+
     /// The next frame the link brought, or `None` once the link is gone.
     /// Cancel-safe: a catch-up cut short is taken again on the next call.
     pub async fn recv(&mut self) -> Option<Heard> {

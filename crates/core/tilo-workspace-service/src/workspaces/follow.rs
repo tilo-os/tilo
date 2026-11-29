@@ -689,6 +689,18 @@ impl Workspaces {
         // every frame the link admits from here on is this reader's, and what
         // the replica held before is not read again.
         let mut reader = link.reader();
+        // Content goes its own way, to its intake and its answering: a member's write is taken
+        // in at once while thousands of files' pieces wait for the store.
+        let mut content = reader.take_content();
+        let (content_intake, content_asks) = (intake.clone(), asks.clone());
+        tokio::spawn(async move {
+            while let Some(frame) = content.recv().await {
+                if !take_content(&content_intake, &content_asks, frame.author, frame.message).await
+                {
+                    return;
+                }
+            }
+        });
         let (follower, mut asked) = tokio::sync::mpsc::unbounded_channel();
         self.inner
             .followers
@@ -713,24 +725,8 @@ impl Workspaces {
                 let Some(workspaces) = workspaces.upgrade() else {
                     return;
                 };
-                let asking = matches!(frame.message, NeighbourMsg::DocumentContentWants { .. });
-                let answering = matches!(
-                    frame.message,
-                    NeighbourMsg::DocumentContentPieces { .. }
-                        | NeighbourMsg::DocumentContentLacks { .. }
-                        | NeighbourMsg::DocumentContentRefused { .. }
-                        | NeighbourMsg::DocumentContentReleased { .. }
-                        | NeighbourMsg::DocumentContentKept { .. }
-                );
-                // What a member pushes or answers the host with, and what it
-                // lets go of, is the host's to keep: a device that keeps
-                // its workspace's files reads the pieces here
-                // ([`Self::content_for_host`]). Asks and answers are no record
-                // writes: they go to the content's own intake, as they came,
-                // never through the host's copy.
-                if answering {
-                    // The intake's thread is gone only with the host.
-                    if intake.send((frame.author, frame.message)).await.is_err() {
+                if is_content(&frame.message) {
+                    if !take_content(&intake, &asks, frame.author, frame.message).await {
                         return;
                     }
                     continue;
@@ -738,13 +734,6 @@ impl Workspaces {
                 let Ok(body) = postcard::to_allocvec(&frame.message) else {
                     continue;
                 };
-                if asking {
-                    // The answering is gone only with the host.
-                    if asks.send((frame.author, body)).await.is_err() {
-                        return;
-                    }
-                    continue;
-                }
                 if let Err(error) = workspaces.absorb(&name, frame.author, &body).await {
                     tracing::warn!(%name, %error, "the host did not keep what its link admitted");
                 }
@@ -1571,6 +1560,45 @@ impl Workspaces {
             }
         }
     }
+}
+
+/// Whether `message` is content: an ask for it, or what answers, pushes or lets go of it.
+fn is_content(message: &NeighbourMsg) -> bool {
+    matches!(
+        message,
+        NeighbourMsg::DocumentContentWants { .. }
+            | NeighbourMsg::DocumentContentPieces { .. }
+            | NeighbourMsg::DocumentContentLacks { .. }
+            | NeighbourMsg::DocumentContentRefused { .. }
+            | NeighbourMsg::DocumentContentReleased { .. }
+            | NeighbourMsg::DocumentContentKept { .. }
+    )
+}
+
+/// Hand `message`, a content frame `author` sent on a hosted workspace's link, to where it goes:
+/// an ask to the link's answering ([`Workspaces::content_asks`]), and what a member pushes or
+/// answers the host with, and what it lets go of, to the host's intake
+/// ([`Workspaces::content_intake`]), as they came, never through the host's copy: a device that
+/// keeps its workspace's files reads the pieces there. Anything else is passed over. Whether the
+/// host still takes content.
+async fn take_content(
+    intake: &tokio::sync::mpsc::Sender<([u8; 32], NeighbourMsg)>,
+    asks: &tokio::sync::mpsc::Sender<([u8; 32], Vec<u8>)>,
+    author: [u8; 32],
+    message: NeighbourMsg,
+) -> bool {
+    if matches!(message, NeighbourMsg::DocumentContentWants { .. }) {
+        let Ok(body) = postcard::to_allocvec(&message) else {
+            return true;
+        };
+        // The answering is gone only with the host.
+        return asks.send((author, body)).await.is_ok();
+    }
+    if !is_content(&message) {
+        return true;
+    }
+    // The intake's thread is gone only with the host.
+    intake.send((author, message)).await.is_ok()
 }
 
 /// Whether `message`, which the server's device wrote, is a write of a record
