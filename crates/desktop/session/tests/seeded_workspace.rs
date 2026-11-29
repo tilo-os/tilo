@@ -13,7 +13,6 @@
 )]
 
 use serde_json::json;
-use tilo_desktop_model::TileContent;
 use tilo_session::{Options, Session};
 use tilo_session_core::desktop::state::ACTIVITY_APP;
 use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
@@ -53,21 +52,14 @@ fn shown(session: &Session) -> String {
         .expect("a workspace is in front")
 }
 
-/// The workspace the place of `app` (or a place a person reads as `label`) stands in: the window
-/// the open made, whether its app has started in it yet or its place still says what is coming.
-fn place_in(session: &Session, app: &str, label: &str) -> Option<String> {
-    session.handle().read(|tree| {
-        tree.workspaces.iter().find_map(|workspace| {
-            let stands = workspace.tabs().any(|tab| match &tab.tile {
-                TileContent::Foreign { app_id, .. }
-                | TileContent::LocalApp { app_id, .. }
-                | TileContent::HostedWindow { app_id, .. } => app_id == app,
-                TileContent::AppPlaceholder { label: shown, .. }
-                | TileContent::Stub { label: shown, .. } => shown == label,
-            });
-            stands.then(|| workspace.id().to_string())
-        })
-    })
+/// The workspace the place of `app` stands in, as the shell publishes its layout: the window the
+/// open made, whether its app has started in it yet or its place still says what is coming. The
+/// shell names a place by its app once one runs and by the app's name while one comes.
+fn place_in(session: &Session, app: &str, name: &str) -> Option<String> {
+    let place = crate::common::places(session)
+        .into_iter()
+        .find(|place| place.shows == app || place.name == name)?;
+    crate::common::strip(session, place.strip.parse().ok()?).map(|strip| strip.workspace)
 }
 
 /// An app the person opens before their daemon names the workspace they start in is held in its
