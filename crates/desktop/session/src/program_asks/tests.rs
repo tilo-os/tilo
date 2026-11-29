@@ -79,6 +79,11 @@ struct Device {
     /// Whether the device's dispatch is up: a device's dispatch comes up after the shell's link,
     /// and a call before that is answered as the device answers one that early.
     up: AtomicBool,
+    /// Moves as the dispatch comes up or a provider it serves is offered: what a shell waits on
+    /// instead of a clock.
+    moved: tokio::sync::watch::Sender<u64>,
+    /// How many calls the device was asked, refused ones included.
+    puts: AtomicUsize,
     /// How many calls the device answered while it was not up.
     not_up: AtomicUsize,
     /// How many calls the device took up to the end: kept, or refused.
@@ -107,6 +112,8 @@ impl Device {
             keeps: Mutex::default(),
             waits_to_keep: AtomicBool::default(),
             up: AtomicBool::new(true),
+            moved: tokio::sync::watch::channel(0).0,
+            puts: AtomicUsize::default(),
             not_up: AtomicUsize::default(),
             taken_up: AtomicUsize::default(),
         });
@@ -117,6 +124,25 @@ impl Device {
             caller: Caller::local_system(),
         });
         device
+    }
+
+    /// The dispatch comes up now, and every wait on its move goes.
+    fn comes_up(&self) {
+        self.up.store(true, Ordering::SeqCst);
+        self.moved
+            .send_modify(|moved| *moved = moved.wrapping_add(1));
+    }
+
+    /// The dispatch moves: it serves calls now, or a provider it serves was offered.
+    fn moved(&self) -> Pending<()> {
+        let mut seen = self.moved.subscribe();
+        let (done, moved) = pending();
+        tokio::spawn(async move {
+            if seen.changed().await.is_ok() {
+                done.complete(());
+            }
+        });
+        moved
     }
 
     /// The call `invocation` stands as `update` now.
@@ -194,6 +220,7 @@ impl ActionProvider for Device {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        self.puts.fetch_add(1, Ordering::SeqCst);
         // A device's dispatch comes up after its shell's link: what it answers a call asked
         // before then, in its own words.
         if !self.up.load(Ordering::SeqCst) {
@@ -304,6 +331,11 @@ impl ActionProvider for Device {
             },
         );
         Pending::ready(Ok(()))
+    }
+
+    /// The dispatch's next move: the test brings it up, or offers a provider again.
+    fn session_state_changed(&self, _: &Caller) -> Option<Pending<()>> {
+        Some(self.moved())
     }
 }
 
@@ -771,11 +803,11 @@ fn settled(future: &mut (impl std::future::Future + Unpin)) -> bool {
     std::future::Future::poll(std::pin::Pin::new(future), &mut context).is_ready()
 }
 
-/// A question raised before the device's dispatch is up waits there: a dispatch that cannot be
-/// asked yet is no answer the person gave, so the question is put again and again rather than its
-/// program told no, and the person's answer reaches it once the dispatch takes the call.
+/// A question the device's dispatch cannot take yet waits for the dispatch to move, never on a
+/// clock: it is put once, nothing asks again while the dispatch is down, and it is put exactly
+/// once more when the dispatch comes up, whose call the person answers.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_question_raised_before_the_dispatch_is_up_waits_for_the_person() {
+async fn a_question_waits_for_the_dispatch_and_is_put_once_more_when_it_comes_up() {
     let (sender, receiver) = tilo_service::asks::channel();
     let asks = ProgramAsks::over(&receiver, tokio::runtime::Handle::current(), || {});
     asks.in_front(Some(WORKSPACE.to_owned()));
@@ -784,15 +816,22 @@ async fn a_question_raised_before_the_dispatch_is_up_waits_for_the_person() {
     let question = network_question("tube", "so.tilo.tube");
     let handle = question.handle.clone();
     let mut answer = sender.in_workspace("tube").ask(question);
-    // The session puts it more times than any waiting may end it: a device's dispatch comes up
-    // after its shell's link, and no count of tries is the person's answer.
+    // The session puts it once, and the dispatch answers it is not up yet: no answer the person
+    // gave, so the question waits for the dispatch to move.
     tokio::time::timeout(WAIT, async {
-        while device.not_up.load(Ordering::SeqCst) <= 25 {
+        while device.not_up.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     })
     .await
-    .expect("the question is put again");
+    .expect("the question is put");
+    // Nothing asks again while the dispatch is down: the question waits on its move, not a clock.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        device.puts.load(Ordering::SeqCst),
+        1,
+        "a question the dispatch cannot take waits for it instead of being put again and again"
+    );
     assert!(
         receiver.question(&handle).is_some(),
         "the person is still asked: no answer they did not give ended the question"
@@ -802,10 +841,15 @@ async fn a_question_raised_before_the_dispatch_is_up_waits_for_the_person() {
         "the program waits for the person, and is told nothing yet"
     );
 
-    // The dispatch is up: the call is kept as the person's asked record, and their yes reaches
+    // The dispatch comes up: the question is put exactly once more, and the person's yes reaches
     // the program that waits.
-    device.up.store(true, Ordering::SeqCst);
+    device.comes_up();
     let asked = device.asked().await;
+    assert_eq!(
+        device.puts.load(Ordering::SeqCst),
+        2,
+        "the question is put once more when the dispatch moves"
+    );
     device.resolve(&asked, approve(&[])).await.unwrap();
     let answered = tokio::time::timeout(WAIT, answer)
         .await

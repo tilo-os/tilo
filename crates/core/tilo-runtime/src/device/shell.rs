@@ -25,7 +25,7 @@ use serde_json::{Map, Value};
 use tilo_actions::InvocationUpdate;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, InvocationReceipt,
-    InvocationState, InvokeArgument, InvokeRequest, Pending, ReceiptStatus,
+    InvocationState, InvokeArgument, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReceiptStatus,
 };
 use tilo_app_host::services::{PublishedResources, Reading, ResourceWatch};
 use tilo_app_host::shell::{ShellActions, ShellCaller, ShellDispatch, ShellLinks, ShellServices};
@@ -201,11 +201,13 @@ pub(crate) fn services(
 
 /// The one dispatch the person's calls reach, once the daemon's broker serves it, and Tilo's API
 /// their own programs reach, once the daemon serves that.
-#[derive(Default)]
 pub(crate) struct Dispatching {
     /// The one dispatch the person's own calls reach, filled as the part's broker serves it and
     /// let go of as the part ends: it reaches the broker back, which serves these shell services.
     person: std::sync::RwLock<Option<PersonDispatch>>,
+    /// Moves as the person's dispatch starts or stops serving calls, and as a provider a shell
+    /// serves is offered again: what a shell waits on instead of a clock of its own.
+    moved: tokio::sync::watch::Sender<u64>,
     /// The person whose programs the API is served to, and the daemon that serves it.
     api: OnceLock<([u8; 32], std::sync::Weak<super::services::Daemon>)>,
     /// What serves an agent program's MCP connection as the person's agent for that program.
@@ -215,6 +217,18 @@ pub(crate) struct Dispatching {
     /// next, and never for another run, which the person's yes did not cover. Gone once the run
     /// ends.
     programs: Arc<Mutex<HashMap<ProgramRun, Arc<tilo_api::direct::Direct>>>>,
+}
+
+impl Default for Dispatching {
+    fn default() -> Self {
+        Self {
+            person: std::sync::RwLock::default(),
+            moved: tokio::sync::watch::channel(0).0,
+            api: OnceLock::default(),
+            agents: OnceLock::default(),
+            programs: Arc::default(),
+        }
+    }
 }
 
 /// One run of a program a seat handed over: the seat, the process as the kernel names the peer of
@@ -238,12 +252,41 @@ impl Dispatching {
     /// The person's calls reach `person` from now on.
     pub(crate) fn serve(&self, person: PersonDispatch) {
         *self.person.write().unwrap_or_else(PoisonError::into_inner) = Some(person);
+        self.moved();
     }
 
     /// Let go of the person's dispatch, as the part that served it ends: it reaches the part's
     /// app broker back, so the broker outlives the part while the dispatch is kept.
     pub(crate) fn forget_person(&self) {
         *self.person.write().unwrap_or_else(PoisonError::into_inner) = None;
+        self.moved();
+    }
+
+    /// The dispatch moved: it serves calls now, serves none any more, or a provider a shell serves
+    /// was offered again.
+    pub(crate) fn moved(&self) {
+        self.moved
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    /// The dispatch's counter now, or once it differs from `after`, waiting at most `wait_ms`:
+    /// what [`crate::device::shell::Actions::dispatch_state`] answers.
+    pub(crate) fn state(&self, after: Option<u64>, wait_ms: u32) -> Pending<u64> {
+        let mut seen = self.moved.subscribe();
+        let now = *seen.borrow_and_update();
+        if after.is_none_or(|after| after != now) {
+            return Pending::ready(now);
+        }
+        let (done, state) = tilo_actions::remote::pending();
+        let held = std::time::Duration::from_millis(u64::from(wait_ms)).min(MAX_REMOTE_WAIT);
+        tokio::spawn(async move {
+            let _ = tilo_failure::ignored!(
+                "the wait's bound passed without a move, and the counter is read as it stands",
+                tokio::time::timeout(held, seen.changed()).await
+            );
+            done.complete(*seen.borrow());
+        });
+        state
     }
 
     /// The connections the shell of `person` takes for their programs are served by `daemon`
@@ -491,6 +534,14 @@ impl ShellActions for Actions {
                 caller,
             )
         })))
+    }
+
+    fn dispatch_state(&self, after: Option<u64>, wait_ms: u32) -> Pending<u64> {
+        self.dispatching.state(after, wait_ms)
+    }
+
+    fn moved(&self) {
+        self.dispatching.moved();
     }
 }
 

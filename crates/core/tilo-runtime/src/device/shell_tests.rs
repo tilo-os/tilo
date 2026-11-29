@@ -215,3 +215,33 @@ fn asking_for_the_first_workspace_waits_on_its_founding_and_founds_no_second() {
         "no second workspace is founded beside it"
     );
 }
+
+/// The dispatch's counter: a waiter on the state as it stood waits until the dispatch moves —
+/// the person's part serving calls, or a provider its shell serves offered again — and is answered
+/// with the state now. The state as it stands is answered at once, never waited for.
+#[test]
+fn a_waiter_on_the_dispatch_hears_it_move_and_never_waits_on_a_clock() {
+    tilo_rt::app()
+        .block_on(async {
+            let dispatching = Dispatching::default();
+            let now = dispatching
+                .state(None, 0)
+                .await
+                .expect("the state as it stands is answered at once");
+            let mut waiting = Box::pin(dispatching.state(
+                Some(now),
+                u32::try_from(tilo_actions::remote::MAX_REMOTE_WAIT.as_millis()).expect("millis"),
+            ));
+            assert!(
+                futures::poll!(waiting.as_mut()).is_pending(),
+                "nothing moved, so the waiter waits"
+            );
+            dispatching.moved();
+            assert_eq!(
+                waiting.await,
+                Some(now.wrapping_add(1)),
+                "the dispatch's move answers the wait"
+            );
+        })
+        .expect("the runtime runs");
+}

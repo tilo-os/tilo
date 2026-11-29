@@ -1730,6 +1730,30 @@ impl ShellClient {
         }
     }
 
+    /// The device's dispatch of this shell's person's calls, as a counter: its value now when
+    /// `after` names another, and otherwise once the dispatch moves, waiting at most `wait`. It
+    /// moves as the person's part starts or stops serving the calls, and as a provider this shell
+    /// serves is offered again.
+    ///
+    /// # Errors
+    /// The link is down.
+    pub async fn dispatch_state(
+        &self,
+        after: Option<u64>,
+        wait: std::time::Duration,
+    ) -> Result<u64, NotAvailable> {
+        let wait_ms = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX);
+        match self
+            .call(crate::wire::shell::ShellCall::DispatchState { after, wait_ms })
+            .await?
+        {
+            crate::wire::shell::ShellReply::DispatchState(state) => Ok(state),
+            other => Err(NotAvailable::Refused(format!(
+                "the daemon answered a dispatch's state with {other:?}"
+            ))),
+        }
+    }
+
     /// The launches the daemon ordered this shell to start, waited for until there is one.
     ///
     /// # Errors

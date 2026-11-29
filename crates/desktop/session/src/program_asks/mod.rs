@@ -59,18 +59,10 @@ pub(crate) const PROVIDER: &str = "session.asks";
 /// The action that answers a question, on the question's handle.
 pub(crate) const ANSWER: &str = "answer";
 
-/// How long a question waits before it is put again, when the device's dispatch could not be asked
-/// yet (it is still coming up) or does not offer the asked record yet (its provider list is still
-/// settling). Neither is the person declining, so the question waits and is put again.
-#[cfg(not(test))]
-const RAISE_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
-/// The same wait in the unit tests, which count tries rather than wait for them.
-#[cfg(test)]
-const RAISE_AGAIN: std::time::Duration = std::time::Duration::from_millis(1);
-
-/// How many tries double the wait between them: a dispatch that stays unreachable for a while is
-/// not asked four times a second, and the question is still put as soon as it can be.
-const RAISE_BACKOFF_TRIES: u8 = 4;
+/// The longest a question waits on the dispatch's signal before it is put once more: the bound a
+/// session-state wait may hold ([`ActionProvider::session_state_changed`]), so the question is put
+/// again where the signal cannot say, never on a clock of its own.
+const WAIT_ON_MOVED: std::time::Duration = tilo_actions::remote::MAX_REMOTE_WAIT;
 
 /// What the dispatch is reached through, as the session calls it: the device's one dispatch, and
 /// who the session calls it as.
@@ -110,9 +102,6 @@ struct Inner {
     raised: Mutex<BTreeMap<String, Raised>>,
     /// What asks nothing, by its question's handle: told in a notice.
     shown: Mutex<BTreeMap<String, (Question, Shown)>>,
-    /// The questions the dispatch did not take yet, by handle, and how many times they were put:
-    /// what sets the wait before the next try.
-    tries: Mutex<BTreeMap<String, u8>>,
     /// The allowances the person gave beyond this session, not yet told.
     granted: Mutex<Vec<Grant>>,
     dispatch: OnceLock<Dispatch>,
@@ -254,7 +243,7 @@ impl ProgramAsks {
     /// What was put under its handle before is taken back first: it showed what no longer stands.
     #[expect(
         clippy::too_many_lines,
-        reason = "one question's raise: its record, its call, and the retries the dispatch needs"
+        reason = "one question's raise: its record, its call, and its wait on the dispatch"
     )]
     fn raise(&self, dispatch: &Dispatch, question: Question, retry: Option<Retry>) {
         let handle = question.handle.clone();
@@ -339,27 +328,31 @@ impl ProgramAsks {
             {
                 tracing::warn!(%error, "a program's question is offered to nobody");
             }
+            // Subscribed before the call is made: a dispatch that moves while the call is on its
+            // way wakes this at once, and one that moved before it was asked has already taken
+            // the call.
+            let moved = dispatch
+                .actions
+                .session_state_changed(&dispatch.caller);
             let admitted = dispatch.actions.invoke(&dispatch.caller, request).await;
             match &admitted {
                 // The dispatch took the call: it answered already, or kept it as the person's
                 // asked record, whose answer is the record's own.
-                Some(Ok(_) | Err(ActionCallError::ConfirmationRequired(_))) => {
-                    asks.inner.tries.lock_recover().remove(&handle);
-                }
+                Some(Ok(_) | Err(ActionCallError::ConfirmationRequired(_))) => {}
                 // The dispatch could not be asked: its own dispatch is still coming up, or its
                 // provider list does not offer the asked record yet. That is no answer the person
-                // gave, so the question is put again; a program told no here would be told an
-                // answer nobody gave.
+                // gave, so the question waits on the dispatch's next move and is put once more
+                // after it; a program told no here would be told an answer nobody gave.
                 Some(Err(error)) => {
-                    tracing::info!(%error, "a program's question is put again");
-                    asks.raise_again(&handle, invocation);
+                    tracing::info!(%error, "a program's question waits for the dispatch to move");
+                    asks.put_again_when_moved(&handle, invocation, moved);
                     return;
                 }
                 None => {
                     tracing::info!(
-                        "the dispatch did not answer a program's question, which is put again"
+                        "the dispatch did not answer a program's question, which waits for it to move"
                     );
-                    asks.raise_again(&handle, invocation);
+                    asks.put_again_when_moved(&handle, invocation, moved);
                     return;
                 }
             }
@@ -392,23 +385,32 @@ impl ProgramAsks {
         });
     }
 
-    /// Put the question `handle` raised in `invocation` once more after a wait: the dispatch could
-    /// not be asked, which is no answer the person gave. It is put again until the dispatch takes
-    /// it or its program stops asking; a program is never told no for want of an answer nobody
-    /// gave.
-    fn raise_again(&self, handle: &str, invocation: InvocationId) {
-        let wait = {
-            let mut tries = self.inner.tries.lock_recover();
-            let count = tries.entry(handle.to_owned()).or_insert(0);
-            *count = count.saturating_add(1);
-            let count = (*count).min(RAISE_BACKOFF_TRIES);
-            drop(tries);
-            RAISE_AGAIN.saturating_mul(2_u32.pow(u32::from(count)))
-        };
+    /// Put the question `handle` raised in `invocation` once more when the dispatch moves: the
+    /// dispatch could not take it, which is no answer the person gave. The move is the dispatch
+    /// serving calls again or a provider it serves being offered; where a dispatch cannot tell,
+    /// the question is put once more at the bound a session-state wait may hold. It waits in
+    /// between: nothing is asked on a clock, and a program is never told no for want of an answer
+    /// nobody gave.
+    fn put_again_when_moved(
+        &self,
+        handle: &str,
+        invocation: InvocationId,
+        moved: Option<Pending<()>>,
+    ) {
         let asks = self.clone();
         let handle = handle.to_owned();
         self.runtime.spawn(async move {
-            tokio::time::sleep(wait).await;
+            if let Some(moved) = moved {
+                let _ = tilo_failure::ignored!(
+                    "the dispatch's signal outlasts the bound, and the question is put again then",
+                    tokio::time::timeout(WAIT_ON_MOVED, moved).await
+                );
+            } else {
+                tracing::info!(
+                    "the dispatch cannot tell when it moves; the question is put again after the bound"
+                );
+                tokio::time::sleep(WAIT_ON_MOVED).await;
+            }
             let stands = asks
                 .inner
                 .raised
@@ -478,7 +480,6 @@ impl ProgramAsks {
         {
             raised.remove(handle);
             drop(raised);
-            self.inner.tries.lock_recover().remove(handle);
             self.questions.decline(handle);
         }
     }
@@ -488,7 +489,6 @@ impl ProgramAsks {
         if self.inner.shown.lock_recover().remove(handle).is_some() {
             self.wake();
         }
-        self.inner.tries.lock_recover().remove(handle);
         let Some(was) = self.inner.raised.lock_recover().remove(handle) else {
             return;
         };
@@ -533,7 +533,6 @@ impl ProgramAsks {
             Ok(answer) => {
                 let grant = grant.filter(|_| answer.choice.is_some_and(Grant::kept_by));
                 self.inner.raised.lock_recover().remove(handle);
-                self.inner.tries.lock_recover().remove(handle);
                 if !self.questions.answer(handle, answer) {
                     return Err(gone());
                 }

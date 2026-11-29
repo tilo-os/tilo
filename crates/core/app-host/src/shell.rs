@@ -13,7 +13,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use tilo_actions::remote::{ActionProvider, Caller};
+use tilo_actions::remote::{ActionProvider, Caller, Pending};
 use tilo_peer_state::workspace_documents::{DeviceDocuments, DeviceWrites};
 
 use super::services::PublishedResources;
@@ -343,6 +343,26 @@ pub trait ShellActions: Send + Sync {
         workspace: Option<String>,
         pressed: Option<runtime_collab::wire::shell::ShellPress>,
     ) -> ShellDispatch;
+
+    /// The device's dispatch of the shell's person's calls, as a counter
+    /// ([`runtime_collab::wire::shell::ShellCall::DispatchState`]): it moves as the person's part
+    /// starts or stops serving the calls, and as a provider this shell serves is offered again.
+    /// Answered at once where `after` names another value, and otherwise once it moves, waiting at
+    /// most `wait_ms`: what a shell holds a question on rather than a clock of its own. A stand-in
+    /// that cannot tell keeps one state and answers it after the wait.
+    fn dispatch_state(&self, after: Option<u64>, wait_ms: u32) -> Pending<u64> {
+        let (done, state) = tilo_actions::remote::pending();
+        let now = after.unwrap_or_default();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(u64::from(wait_ms))).await;
+            done.complete(now);
+        });
+        state
+    }
+
+    /// A provider this shell serves was offered, or offered again: the dispatch's counter moves,
+    /// so a caller waiting on a record it has yet to take asks again.
+    fn moved(&self) {}
 }
 
 /// The device's one launcher, as a person's shell reaches it: the daemon decides and records

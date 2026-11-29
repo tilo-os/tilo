@@ -567,6 +567,12 @@ pub enum ShellCall {
     /// it reads are. No key leaves the daemon, and the answer is the one the same session would
     /// give it.
     Agent(AgentMcp),
+    /// The device's dispatch of this shell's person's calls, as a counter that moves when the
+    /// person's part starts or stops serving them and when a provider this shell serves is offered
+    /// again: answered [`ShellReply::DispatchState`] at once where `after` names another value,
+    /// and otherwise once it moves, waiting at most `wait_ms`. A shell holds what it has to raise
+    /// on the dispatch on this signal, never on a clock of its own.
+    DispatchState { after: Option<u64>, wait_ms: u32 },
 }
 
 /// One MCP request of an agent the device runs, asked of the daemon by the person's session
@@ -932,6 +938,8 @@ pub enum ShellReply {
     /// A [`ShellCall::Agent`]: the session's answer as JSON-RPC, `None` for a notification, or why
     /// the daemon could not ask the session.
     Agent(Result<Option<String>, String>),
+    /// A [`ShellCall::DispatchState`]: the counter now.
+    DispatchState(u64),
 }
 
 /// One change of a workspace's members as its governance names it: the change's hash, the

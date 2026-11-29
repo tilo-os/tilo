@@ -1494,6 +1494,7 @@ impl WireConnection {
             .find(|(_, served)| served.provider() == provider);
         if let Some((handle, served)) = found {
             served.publish(catalogue)?;
+            shell.services.actions.moved();
             return Ok(*handle);
         }
         drop(served);
@@ -1522,6 +1523,7 @@ impl WireConnection {
         )?;
         self.next_handle.set(handle.0.wrapping_add(1));
         self.served.borrow_mut().insert(handle, served);
+        shell.services.actions.moved();
         Ok(handle)
     }
 

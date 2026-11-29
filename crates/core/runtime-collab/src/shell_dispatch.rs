@@ -681,6 +681,28 @@ impl ActionProvider for ShellDispatch {
         }
     }
 
+    /// The dispatch's next move: the person's part starts or stops serving the shell's calls, or
+    /// a provider this shell serves is offered again. It resolves then, and at the bound the daemon
+    /// holds the wait, as a waiter may not wait on a clock of its own.
+    fn session_state_changed(&self, _caller: &Caller) -> Option<Pending<()>> {
+        let dispatch = self.clone();
+        let (done, changed) = tilo_actions::remote::pending();
+        self.0.runtime.spawn(async move {
+            let shell = dispatch.0.shell.clone();
+            let Ok(now) = shell.dispatch_state(None, std::time::Duration::ZERO).await else {
+                return;
+            };
+            if shell
+                .dispatch_state(Some(now), MAX_REMOTE_WAIT)
+                .await
+                .is_ok()
+            {
+                done.complete(());
+            }
+        });
+        Some(changed)
+    }
+
     /// A wait the daemon holds until the call moves past where it was last seen.
     fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {
         let seen = self

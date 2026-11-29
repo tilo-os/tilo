@@ -580,6 +580,10 @@ fn asking(call: &ShellCall) -> String {
 }
 
 /// [`answer`], unwatched.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per call the person's shell makes, each answered where it is decided"
+)]
 fn answered(shell: Option<Shell>, call: ShellCall) -> ShellAnswer {
     Box::pin(async move {
         let shell = shell.ok_or("this connection is not the person's shell")?;
@@ -646,6 +650,9 @@ fn answered(shell: Option<Shell>, call: ShellCall) -> ShellAnswer {
             | ShellCall::LaunchEvent { .. }
             | ShellCall::Adopt(_)) => launching(&shell, &services, call).await?,
             ShellCall::Processes => hand_over(&shell)?,
+            ShellCall::DispatchState { after, wait_ms } => {
+                dispatch_state_reply(&services, after, wait_ms).await?
+            }
             ShellCall::Agent(asked) => agent_mcp(&shell, asked).await?,
             ShellCall::Action {
                 workspace,
@@ -687,6 +694,19 @@ fn answered(shell: Option<Shell>, call: ShellCall) -> ShellAnswer {
         };
         Ok(Reply::Shell(reply))
     })
+}
+
+/// What [`ShellCall::DispatchState`] answers: the device's dispatch counter, held until it differs
+/// from `after` or the wait ends, as the shell asked.
+async fn dispatch_state_reply(
+    services: &ShellServices,
+    after: Option<u64>,
+    wait_ms: u32,
+) -> Result<ShellReply, String> {
+    let state = services.actions.dispatch_state(after, wait_ms).await;
+    Ok(ShellReply::DispatchState(
+        state.ok_or("the dispatch answered no state of itself")?,
+    ))
 }
 
 /// What the device's documents say of `app`'s resource `resource` in `workspace`, as their
