@@ -53,6 +53,11 @@ pub fn run() -> std::process::ExitCode {
     unsafe {
         std::env::set_var("WAYLAND_SOCKET", wayland.into_raw_fd().to_string());
     }
+    // The platform's published resources — this device's journal, its disks, its sound, Settings
+    // and the workspace's models — are read from the session's services over the connection the
+    // window's instance joins: installed before a window runs, or every root a view reads
+    // answers the type's defaults and says the device publishes nothing.
+    crate::session_readings::install();
     ui::launch::warm_window_process();
     // A spare says what it costs where it waits: its own resident memory, which no other account
     // can read off it. Written to its stderr, which the session keeps in its log.

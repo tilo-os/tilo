@@ -54,6 +54,39 @@ fn models(ada: &Replica, configured: bool) {
     );
 }
 
+/// The workspace's model providers as the host publishes them with the providers a person may add.
+fn models_with_presets(ada: &Replica) {
+    reading(
+        ada,
+        "models",
+        "tilo.models#ModelProviders",
+        &json!({
+            "providers": [],
+            "defaultProvider": null,
+            "assignments": [],
+            "presets": [{
+                "preset": "openai", "name": "OpenAI", "protocol": "open-ai-compatible",
+                "description": "OpenAI's own API",
+            }],
+            "local": null,
+        }),
+    );
+}
+
+/// The providers a person may add reach a window already asking for a model, as the host
+/// publishes the workspace's reading after it.
+#[test]
+fn a_reading_that_arrives_later_offers_the_providers_it_names() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, false);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    assert_shows(&mut open, "Sign in with ChatGPT");
+    models_with_presets(&ada);
+    open.poll_patches().expect("the reading reaches the window");
+    assert_shows(&mut open, "Use an API key");
+}
+
 /// The workspace's record of its agents, holding the assistant or nobody.
 fn agents(ada: &Replica, assistant: bool) {
     let agents = if assistant {
