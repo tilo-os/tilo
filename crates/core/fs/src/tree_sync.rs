@@ -620,6 +620,8 @@ impl TreeSync {
             pacing: Paced::new(KEEP_EVERY),
             counting: Paced::new(COUNT_EVERY),
             counted_heads: None,
+            counted_now: Arc::default(),
+            counting_now: Arc::default(),
             status: Arc::clone(&status),
             files: Arc::new(Vec::new()),
             local_counted: None,
@@ -824,6 +826,22 @@ impl Paced {
         let wait = self.floor.max(took.saturating_mul(PACE));
         self.next = ended.checked_add(wait).unwrap_or(ended);
     }
+
+    /// [`Self::ran`] for a step whose duration is what it answered rather than two instants.
+    fn ran_for(&mut self, took: Duration) {
+        let wait = self.floor.max(took.saturating_mul(PACE));
+        let now = Instant::now();
+        self.next = now.checked_add(wait).unwrap_or(now);
+    }
+}
+
+/// What counting the tree answered: the heads it counted at, the files it found, the bytes this
+/// computer holds, and how long counting took.
+struct Counted {
+    heads: Vec<automerge::ChangeHash>,
+    files: Arc<Vec<FileBytes>>,
+    local: u64,
+    took: Duration,
 }
 
 /// A document of the tree that does not read here: since when, and when it is asked again.
@@ -981,6 +999,10 @@ struct Sync {
     counting: Paced,
     /// The heads the files and bytes in `status` were counted at.
     counted_heads: Option<Vec<automerge::ChangeHash>>,
+    /// What a count going on beside the passes answered, for the next pass to publish.
+    counted_now: Arc<std::sync::Mutex<Option<Counted>>>,
+    /// Whether a count is under way: one at a time.
+    counting_now: Arc<AtomicBool>,
     status: Arc<Shown>,
     /// The files the tree names as last counted, each with the hash of its content and its size:
     /// what the bytes this computer holds are counted again from as content arrives, without
@@ -1691,40 +1713,16 @@ impl Sync {
             };
             (namespace.heads(), namespace.document_heads())
         };
-        let counting =
-            self.counted_heads.as_ref() != Some(&heads) && self.counting.due(Instant::now());
-        let counted = if counting {
-            // Counting the files walks every node of the tree, and the bytes this computer holds
-            // are asked of the content store a file at a time: off the runtime's workers, like a
-            // merge and a keep, so a client's status is answered meanwhile.
-            let store = self.content.clone();
-            let started = Instant::now();
-            let count = match files_of(&self.namespace).await {
-                Ok(named) => {
-                    tokio::task::spawn_blocking(move || {
-                        let local = local_bytes(store.as_deref(), &named);
-                        (Arc::new(named), local)
-                    })
-                    .await
-                }
-                Err(error) => Err(error),
-            };
-            match count {
-                Ok((named, local)) => {
-                    self.counting.ran(started, Instant::now());
-                    self.counted_heads = Some(heads);
-                    self.local_counted = Some(Instant::now());
-                    self.files = named;
-                    Some((self.files.len(), total_bytes(&self.files), local))
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "counting the workspace's files could not be done");
-                    None
-                }
-            }
-        } else {
-            self.count_local_again().await
-        };
+        let counted = self.take_counted().or(self.count_local_again().await);
+        // Counting the files walks every node of the tree, and the bytes this computer holds are
+        // asked of the content store a file at a time: counted off the passes, so a write made
+        // while the count goes does not wait for it to end before it is said to have gone out.
+        if self.counted_heads.as_ref() != Some(&heads)
+            && self.counting.due(Instant::now())
+            && !self.counting_now.swap(true, Ordering::AcqRel)
+        {
+            self.count_files(heads);
+        }
         let sent = records.iter().all(|(chunk, heads)| {
             self.documents
                 .get(chunk)
@@ -1748,6 +1746,52 @@ impl Sync {
         status.state = status.folder_state();
         drop(status);
         self.status.publish();
+    }
+
+    /// What counting the tree answered since the last pass, published now: the heads it counted
+    /// at, the files it found, the bytes this computer holds, and how long it took.
+    fn take_counted(&mut self) -> Option<(usize, u64, u64)> {
+        let counted = self.counted_now.lock_recover().take()?;
+        self.counting.ran_for(counted.took);
+        self.counted_heads = Some(counted.heads);
+        self.local_counted = Some(Instant::now());
+        self.files = counted.files;
+        Some((self.files.len(), total_bytes(&self.files), counted.local))
+    }
+
+    /// Count the tree's files and the bytes this computer holds, at `heads`, beside the passes:
+    /// walking every node of a large tree is nobody's write to wait on. The sync is woken once
+    /// the count is in, so the next pass publishes it.
+    fn count_files(&self, heads: Vec<automerge::ChangeHash>) {
+        let namespace = Arc::clone(&self.namespace);
+        let store = self.content.clone();
+        let counted = Arc::clone(&self.counted_now);
+        let counting = Arc::clone(&self.counting_now);
+        let wake = Arc::clone(&self.wake);
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let outcome = match files_of(&namespace).await {
+                Ok(named) => tokio::task::spawn_blocking(move || {
+                    let local = local_bytes(store.as_deref(), &named);
+                    (Arc::new(named), local)
+                })
+                .await
+                .ok()
+                .map(|(files, local)| Counted {
+                    heads,
+                    files,
+                    local,
+                    took: started.elapsed(),
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, "counting the workspace's files could not be done");
+                    None
+                }
+            };
+            *counted.lock_recover() = outcome;
+            counting.store(false, Ordering::Release);
+            wake.notify_one();
+        });
     }
 
     /// The files, bytes and local bytes as last counted, with the local bytes counted again when
