@@ -20,8 +20,9 @@
 //! ([`LINK_THIS_COMPUTER`]), so a workspace keeps one choice of model.
 //!
 //! What this declaration publishes ([`surface`]) is written beside this crate as
-//! `models-surface.json`: a tilolang view compiles against it, and a crate that does not depend
-//! on this one calls the actions through `tilo_resource::bindings!` of that file.
+//! `models-surface.json`: a crate that does not depend on this one calls the actions through
+//! `tilo_resource::bindings!` of that file. A tilolang view compiles against the package
+//! ([`package`]), whose surface is [`package_surface`].
 
 use serde::{Deserialize, Serialize};
 use tilo_actions::ActionAddress;
@@ -1041,9 +1042,8 @@ mod tests {
 
     use super::*;
 
-    /// The file a tilolang view compiles the workspace's model providers against, and a crate
-    /// that does not depend on this one binds its calls to, is what this crate declares.
-    /// `UPDATE_SNAPSHOTS=1` writes it.
+    /// The file a crate that does not depend on this one binds the workspace's providers' calls
+    /// to is what this crate declares. `UPDATE_SNAPSHOTS=1` writes it.
     #[test]
     fn the_models_surface_file_is_what_this_crate_publishes() {
         let text =

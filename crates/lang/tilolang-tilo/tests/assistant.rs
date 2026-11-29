@@ -49,8 +49,8 @@ fn models(ada: &Replica, configured: bool) {
     reading(
         ada,
         "models",
-        "tilo.models#Models",
-        &json!({"providers": providers, "default_provider": null, "assignments": [], "presets": [], "local": null}),
+        "tilo.models#ModelProviders",
+        &json!({"providers": providers, "defaultProvider": null, "assignments": [], "presets": [], "local": null}),
     );
 }
 

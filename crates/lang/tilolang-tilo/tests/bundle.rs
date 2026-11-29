@@ -172,8 +172,8 @@ fn the_mcp_server_is_a_platform_package_an_app_reads() {
 }
 
 /// A workspace's model providers are one of the platform's packages: a window reads the
-/// providers, their models and what runs where as `models.models`, and changes them through the
-/// resource's own verbs.
+/// providers, their models and what runs where as `models.models`, a `ModelProviders` the
+/// package declares, and changes them through the package's verbs.
 #[test]
 fn the_workspaces_model_providers_are_a_platform_package_an_app_reads() {
     let platform =
@@ -191,8 +191,8 @@ fn the_workspaces_model_providers_are_a_platform_package_an_app_reads() {
         models
             .types
             .iter()
-            .any(|ty| ty.id == root.ty && ty.name == "Models"),
-        "the root is the models' own type"
+            .any(|ty| ty.id == root.ty && ty.name == "ModelProviders"),
+        "the root is the type the package declares"
     );
     for verb in [
         "set-key",

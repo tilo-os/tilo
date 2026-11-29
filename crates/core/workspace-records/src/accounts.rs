@@ -20,8 +20,9 @@
 //! page reads the newer answer.
 //!
 //! What this declaration publishes ([`surface`]) is written beside this crate as
-//! `accounts-surface.json`: a tilolang view compiles against it, and a crate that does not
-//! depend on this one calls the actions through `tilo_resource::bindings!` of that file.
+//! `accounts-surface.json`: a crate that does not depend on this one calls the actions through
+//! `tilo_resource::bindings!` of that file. A tilolang view compiles against the package
+//! ([`package`]), whose surface is [`package_surface`].
 
 use serde::{Deserialize, Serialize};
 use tilo_actions::ActionAddress;
@@ -1490,9 +1491,8 @@ mod tests {
 
     use super::*;
 
-    /// The file a tilolang view compiles the workspace's accounts against, and a crate that does
-    /// not depend on this one binds its calls to, is what this crate declares.
-    /// `UPDATE_SNAPSHOTS=1` writes it.
+    /// The file a crate that does not depend on this one binds the workspace's accounts' calls
+    /// to is what this crate declares. `UPDATE_SNAPSHOTS=1` writes it.
     #[test]
     fn the_accounts_surface_file_is_what_this_crate_publishes() {
         let text =
