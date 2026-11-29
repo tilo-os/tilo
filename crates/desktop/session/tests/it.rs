@@ -324,8 +324,6 @@ mod startup_timeline;
 #[path = "strips_tabs.rs"]
 mod strips_tabs;
 
-#[path = "store_answer_waits.rs"]
-mod store_answer_waits;
 #[path = "strips_gestures.rs"]
 mod strips_gestures;
 #[path = "style_packages.rs"]

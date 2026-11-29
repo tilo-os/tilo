@@ -1070,3 +1070,54 @@ fn a_listing_counts_only_places_it_can_show() {
     };
     assert_eq!(seen, 0, "the listing counts no place it could not show");
 }
+
+/// A store whose next reads answer on their way, as the device's daemon answers a read it has not
+/// answered yet ([`NOT_ANSWERED`](tilolang_runtime::store::NOT_ANSWERED)): the answer comes on a
+/// later ask.
+struct ComingIn(Rc<dyn tilo_resource_store::Port>, Cell<usize>);
+
+impl tilo_resource_store::Port for ComingIn {
+    fn command(
+        &self,
+        command: collab_types::store::wire::Command,
+    ) -> Result<collab_types::store::wire::Reply, String> {
+        let on_its_way = self.1.get();
+        if on_its_way > 0 && !command.writes() {
+            self.1.set(on_its_way.saturating_sub(1));
+            return Ok(collab_types::store::wire::Reply::Pending);
+        }
+        self.0.command(command)
+    }
+}
+
+/// A read the store has not answered is not one that failed: the view that made it draws its
+/// waiting state, and draws what the store answered on the pass after it comes, with nothing
+/// pressed. A device slow to answer costs the view a wait, never a trap.
+#[test]
+fn a_read_the_store_has_not_answered_leaves_the_view_waiting_and_it_draws_the_answer() {
+    let port = Rc::new(ComingIn(
+        Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        Cell::new(0),
+    ));
+    let store = ResourceStore::new(port.clone());
+    let todos = Todo::over(store.clone(), compile());
+    todos.add("one");
+    todos.add("two");
+    // What the writes read here is read from the store again, and its answer is on its way.
+    store.moved();
+    port.1.set(1);
+    let mut view = todos.view();
+    assert_eq!(
+        view.tree().kind,
+        "ui.Skeleton",
+        "a read on its way is drawn as the view waiting"
+    );
+    // The store answers: the view that waited runs again on it, and draws what it answered.
+    todos.rt.store_answered();
+    view.poll_patches().expect("the view runs again");
+    assert_eq!(
+        titles(view.tree()),
+        vec!["one".to_owned(), "two".to_owned()],
+        "the answer is drawn with nothing pressed"
+    );
+}

@@ -519,6 +519,10 @@ impl Shell {
     /// A part of the shell over its record at `scale`, which makes and seeds the shell's roots when
     /// `seed`, drawing the shell's theme and the windows' pictures.
     fn part(&self, compositor: &Compositor, scale: f64, seed: bool) -> ShellPart {
+        // Opening the shell and making the roots it draws reads and writes the person's own
+        // record: the device's answers are waited for here, as at the move, because a root left
+        // unmade is one the shell never writes, and the screen never shows.
+        let _waits = crate::app_stores::waits_for_answers();
         let wake = compositor.waker();
         let mut part = ShellPart::new(
             crate::platform::surfaces::ShellIdentity {

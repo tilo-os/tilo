@@ -317,9 +317,10 @@ struct HeldStore {
 const COMMAND_WAIT: std::time::Duration = std::time::Duration::from_millis(10);
 
 std::thread_local! {
-    /// Whether a command on this thread waits for the device's answer rather than a pass's
-    /// patience: set while the apps' records move into the workspace.
-    static WAITS_FOR_ANSWERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many steps on this thread wait for the device's answers rather than a pass's
+    /// patience: the apps' records moving into the workspace, and the shell opening the record it
+    /// draws, each add one while they run.
+    static WAITS_FOR_ANSWERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Commands on this thread wait for the device's answers until this is dropped.
@@ -327,20 +328,27 @@ struct WaitsForAnswers;
 
 impl WaitsForAnswers {
     fn now() -> Self {
-        WAITS_FOR_ANSWERS.set(true);
+        WAITS_FOR_ANSWERS.set(WAITS_FOR_ANSWERS.get().saturating_add(1));
         Self
     }
 }
 
 impl Drop for WaitsForAnswers {
     fn drop(&mut self) {
-        WAITS_FOR_ANSWERS.set(false);
+        WAITS_FOR_ANSWERS.set(WAITS_FOR_ANSWERS.get().saturating_sub(1));
     }
+}
+
+/// Commands this thread makes until the given value is dropped wait for the device's answers,
+/// however slow it is: what a step says that must not go on without one — a root left unmade, or
+/// a record refused on an answer still on its way, is one the session never makes again.
+pub(crate) fn waits_for_answers() -> impl Drop {
+    WaitsForAnswers::now()
 }
 
 /// How long a command on this thread waits for the device now.
 fn patience() -> std::time::Duration {
-    if WAITS_FOR_ANSWERS.get() {
+    if WAITS_FOR_ANSWERS.get() > 0 {
         std::time::Duration::MAX
     } else {
         COMMAND_WAIT
