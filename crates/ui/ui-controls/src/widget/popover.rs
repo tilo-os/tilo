@@ -1720,6 +1720,20 @@ impl crate::widget::Button {
     }
 }
 
+/// The button a `PopoverButton` is: a header row folds it as it folds the button alone, the
+/// panel it opens standing behind its own face.
+impl<C: Widget + 'static> tilo_ui_base::widget::Decorated for PopoverButton<C> {
+    fn decorated(&self) -> &dyn Widget {
+        &self.button
+    }
+}
+
+impl<C: Widget + 'static> tilo_ui_base::widget::DecoratedMut for PopoverButton<C> {
+    fn decorated_mut(&mut self) -> &mut dyn Widget {
+        &mut self.button
+    }
+}
+
 impl<C: Widget + 'static> PopoverButton<C> {
     /// Prefer opening on `side` of the button.
     #[must_use]

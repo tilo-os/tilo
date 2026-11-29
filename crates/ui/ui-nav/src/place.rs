@@ -390,7 +390,16 @@ fn place_header(
     };
     // What the row never gives up stands, whatever form it settled on: the primary and the
     // control it hosts keep their place in the row.
-    let shown = shown.max(must);
+    let mut shown = shown.max(must);
+    // A title the row first gave no width at all is never left unnamed for actions that could
+    // wait in the row's menu: those that do not fit beside the least width its words read in fold
+    // there, so the column keeps the title it has.
+    if title_starved && least > 0.0 {
+        let room = (band - least - gap).max(0.0);
+        let beside =
+            tilo_ui::widget::plan_overflow(room, compact.iter().copied(), gap, gap + more_w);
+        shown = shown.min(beside).max(must);
+    }
     // What each action takes: the row's narrower width, but for the primary where it says its words.
     let mut widths: Vec<f64> = (0..items.len())
         .map(|i| {
