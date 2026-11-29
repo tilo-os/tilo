@@ -2025,3 +2025,31 @@ fn the_centre_keeps_the_people_whose_messages_may_break_through() {
         "a message from an address the person starred breaks through"
     );
 }
+
+/// A read of the person's log the daemon refuses is not asked again on the next pass: the reads
+/// pause, twice as long after each refusal up to a minute, so a refusal that stands settles to one
+/// ask a minute instead of many a second, and an answer brings the reads back live.
+#[test]
+fn a_refused_read_of_the_log_pauses_longer_each_time_and_an_answer_ends_the_pause() {
+    use std::time::Duration;
+    let reading = super::telling::Reading::default();
+    let mut pauses = Vec::new();
+    for _ in 0..8 {
+        reading.begin();
+        pauses.push(reading.refused());
+        assert!(reading.out(), "nothing is asked while the reads pause");
+        reading.resume();
+        assert!(!reading.out(), "the pause over, the next pass asks");
+    }
+    let secs: Vec<u64> = pauses.iter().map(Duration::as_secs).collect();
+    assert_eq!(secs, [1, 2, 4, 8, 16, 32, 60, 60]);
+    reading.begin();
+    reading.answered();
+    assert!(!reading.out());
+    reading.begin();
+    assert_eq!(
+        reading.refused(),
+        Duration::from_secs(1),
+        "an answer ended the long pause"
+    );
+}

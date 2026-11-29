@@ -1792,17 +1792,21 @@ impl crate::Shared {
         let Some(view) = self.view.as_deref() else {
             return;
         };
-        // The log belongs to the person, and the daemon answers it in a workspace they act in:
-        // the one in front, or the first of theirs while none is.
-        let mut workspace = self.active_workspace_id();
-        if workspace.is_empty() {
-            workspace = view
-                .workspaces()
-                .first()
-                .map(ToString::to_string)
-                .unwrap_or_default();
-        }
-        let Some(workspace) = tilo_desktop_model::WorkspaceId::parse(&workspace) else {
+        // The log belongs to the person, and is read in their own workspace, which only they
+        // read: another member's workspace in front refuses it. A computer with no identity yet
+        // has no workspace of the person's, and reads it in the one in front, or the first.
+        let workspace = crate::identity::persons_workspace(&self.person).or_else(|| {
+            let mut workspace = self.active_workspace_id();
+            if workspace.is_empty() {
+                workspace = view
+                    .workspaces()
+                    .first()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+            }
+            tilo_desktop_model::WorkspaceId::parse(&workspace)
+        });
+        let Some(workspace) = workspace else {
             return;
         };
         let reading_in = workspace.to_string();
@@ -1823,24 +1827,32 @@ impl crate::Shared {
         ));
         let notifications = Rc::clone(&self.notifications);
         let reading = self.telling_read.clone();
-        self.landings.then(answer, move |answer| {
-            reading.end();
-            match answer {
-                Some(Ok(value)) => {
-                    match serde_json::from_value::<tilo_person_services::person_telling::ToldList>(
-                        value,
-                    ) {
-                        Ok(list) => notifications.borrow().take_told(list, &reading_in),
-                        Err(error) => {
-                            tracing::warn!(%error, "what the person was told does not read");
-                        }
+        let landings = Rc::clone(&self.landings);
+        self.landings.then(answer, move |answer| match answer {
+            Some(Ok(value)) => {
+                reading.answered();
+                match serde_json::from_value::<tilo_person_services::person_telling::ToldList>(
+                    value,
+                ) {
+                    Ok(list) => notifications.borrow().take_told(list, &reading_in),
+                    Err(error) => {
+                        tracing::warn!(%error, "what the person was told does not read");
                     }
                 }
-                Some(Err(error)) => {
-                    tracing::warn!(%error, "the person's log of what they were told is not read");
-                }
-                None => {}
             }
+            Some(Err(error)) => {
+                let pause = reading.refused();
+                tracing::warn!(
+                    %error,
+                    pause_ms = pause.as_millis(),
+                    "the person's log of what they were told is not read"
+                );
+                let resumed = reading.clone();
+                landings.then(crate::landing::off_loop(tilo_rt::sleep(pause)), move |_| {
+                    resumed.resume();
+                });
+            }
+            None => reading.resume(),
         });
         self.telling_read.begin();
     }

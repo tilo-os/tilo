@@ -317,14 +317,25 @@ impl Telling {
 }
 
 /// What the session's loop follows the person's log with: one held ask at a time, so the log is
-/// read live without asking again while an answer is still on its way.
+/// read live without asking again while an answer is still on its way, and a pause after a read
+/// the daemon refused, longer each time it refuses again. A read refused at once and asked again
+/// on the next pass asks many times a second, and the workspace's limit on how fast a member may
+/// ask then refuses every other call of theirs too.
 #[derive(Clone, Default)]
 pub(crate) struct Reading {
     out: Rc<Cell<bool>>,
+    /// How long the last refusal paused the reads, `ZERO` once a read is answered.
+    paused: Rc<Cell<std::time::Duration>>,
 }
 
+/// The pause after the first refused read.
+const FIRST_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+/// The longest pause between refused reads: a refusal that ends (the person's workspace arrived
+/// on this device) is read past within it.
+const LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl Reading {
-    /// Whether an ask is on its way.
+    /// Whether an ask is on its way, or the reads are paused after a refusal.
     pub(crate) fn out(&self) -> bool {
         self.out.get()
     }
@@ -334,8 +345,26 @@ impl Reading {
         self.out.set(true);
     }
 
-    /// Its answer landed, or was given up: the next pass asks again.
-    pub(crate) fn end(&self) {
+    /// Its answer landed: the next pass asks again.
+    pub(crate) fn answered(&self) {
+        self.paused.set(std::time::Duration::ZERO);
+        self.out.set(false);
+    }
+
+    /// It was refused: how long the reads pause before the next, twice the last pause, up to
+    /// [`LONGEST_PAUSE`]. Nothing is asked until [`Self::resume`].
+    pub(crate) fn refused(&self) -> std::time::Duration {
+        let pause = self
+            .paused
+            .get()
+            .saturating_mul(2)
+            .clamp(FIRST_PAUSE, LONGEST_PAUSE);
+        self.paused.set(pause);
+        pause
+    }
+
+    /// The pause after a refusal is over: the next pass asks again.
+    pub(crate) fn resume(&self) {
         self.out.set(false);
     }
 }
