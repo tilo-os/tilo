@@ -37,14 +37,20 @@ pub struct Proposal<'a> {
 /// change's author may invoke its verb on the resources it touches in the document's reader set,
 /// as of the membership its stamp names. It must answer alike on every holder. That what the
 /// change touches lies within what its verb declares it writes the store checks itself, from
-/// the declared schema ([`crate::Schema::verbs`]).
+/// the declared schema ([`crate::Schema::verbs`]). A refusal says which check failed, in the
+/// words the holder logs it with.
 pub trait Admit {
-    fn admit(&self, proposal: &Proposal<'_>) -> bool;
+    fn admit(&self, proposal: &Proposal<'_>) -> Result<(), String>;
 }
 
+/// A check that only answers yes or no: its refusal names no reason of its own.
 impl<F: Fn(&Proposal<'_>) -> bool> Admit for F {
-    fn admit(&self, proposal: &Proposal<'_>) -> bool {
-        self(proposal)
+    fn admit(&self, proposal: &Proposal<'_>) -> Result<(), String> {
+        if self(proposal) {
+            Ok(())
+        } else {
+            Err("its author may not make it".to_owned())
+        }
     }
 }
 
@@ -69,8 +75,8 @@ pub enum Refusal {
     Unplaced,
     /// The declared types do not allow it.
     Undeclared(String),
-    /// Its author may not make it.
-    NotPermitted,
+    /// Its author may not make it, and the check that said so.
+    NotPermitted(String),
     /// It writes records of other kinds than the op that carried it claims.
     Misclaimed(String),
     /// The call it names by digest is not kept by its document, or is not the one it keeps.

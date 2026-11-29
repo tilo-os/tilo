@@ -1204,12 +1204,14 @@ impl HostedWorkspace {
         let permissions = self.peer().permissions(author, now);
         let placed = self.peer().placed_device(&author, now).is_some();
         let permitted = if placed {
-            self.may_start(author, (app, doc), now).is_ok()
+            self.may_start(author, (app, doc), now)
         } else {
-            permissions
-                .as_ref()
-                .is_ok_and(|member| Self::member_may_start(member, (app, doc), now).is_ok())
-        };
+            match &permissions {
+                Ok(member) => Self::member_may_start(member, (app, doc), now),
+                Err(error) => Err(error.to_string()),
+            }
+        }
+        .map_err(|why| format!("its author may not write {doc} of {app}: {why}"));
         let author_person = match permissions {
             Ok(member) => member
                 .acting
@@ -1238,25 +1240,12 @@ impl HostedWorkspace {
         };
         // Every other change is its author's to make: the grant the governance it was written
         // under gives them at its verb and each kind it touches, read once for the batch.
-        let grants = self.verb_grants(app, doc, envelope, author, now);
-        let admit = move |proposal: &tilo_resource_store::Proposal<'_>| {
-            if proposal
-                .stamp
-                .is_some_and(|stamp| stamp.verb == collab_types::Stamp::ORIGIN_VERB)
-            {
-                origin.as_ref().is_some_and(|leave| leave.admits(proposal))
-            } else {
-                permitted
-                    && platform_write_belongs(proposal.stamp, author_person)
-                    && proposal.stamp.as_ref().is_none_or(|stamp| {
-                        proposal.touched.resources.iter().all(|(_, touch)| {
-                            touch.kind.as_deref().is_none_or(|kind| {
-                                grants.may(&author, &stamp.verb, kind)
-                                    && grants.may_take_back(&author, stamp, kind)
-                            })
-                        })
-                    })
-            }
+        let admit = WriteAdmission {
+            origin,
+            permitted,
+            author,
+            author_person,
+            grants: self.verb_grants(app, doc, envelope, author, now),
         };
         // A sealed write was decided, by members without its key, by the kinds its claims name;
         // the store refuses each change unless they are the kinds it reads. A claim that names no
@@ -1399,7 +1388,7 @@ impl HostedWorkspace {
         let access = self
             .peer()
             .permissions_as_written(app, doc, envelope, now)
-            .ok();
+            .map_err(|error| error.to_string());
         VerbGrants::of(access, app, author, now)
     }
 
@@ -2682,7 +2671,9 @@ impl Workspaces {
             proposal
                 .stamp
                 .is_none_or(|stamp| stamp.verb != collab_types::Stamp::ORIGIN_VERB)
-                || leave.as_ref().is_some_and(|leave| leave.admits(proposal))
+                || leave
+                    .as_ref()
+                    .is_some_and(|leave| leave.admits(proposal).is_ok())
         };
         let write = self.store_of(&mut *hosted).draft_field_update(
             (kind, id),
@@ -3964,16 +3955,56 @@ fn platform_write_belongs(
 fn admits_origin(
     origin: &std::collections::HashMap<String, OriginLeave>,
     proposal: &tilo_resource_store::Proposal<'_>,
-) -> bool {
+) -> Result<(), String> {
     if proposal
         .stamp
         .is_some_and(|stamp| stamp.verb == collab_types::Stamp::ORIGIN_VERB)
     {
-        origin
-            .get(proposal.doc)
-            .is_some_and(|leave| leave.admits(proposal))
+        origin.get(proposal.doc).map_or_else(
+            || Err("no origin's write of its document was looked for".to_owned()),
+            |leave| leave.admits(proposal),
+        )
     } else {
-        true
+        Ok(())
+    }
+}
+
+/// What a member's write is admitted by ([`HostedWorkspace::receive_changes`]): an origin's change by
+/// the origin's leave, and every other change by whether its author may write the document,
+/// whether a platform verb's stamp names them, and the grant at its verb and each kind it
+/// touches. A refusal names the first of those that failed.
+struct WriteAdmission {
+    origin: Option<OriginLeave>,
+    permitted: Result<(), String>,
+    author: [u8; 32],
+    author_person: Option<[u8; 32]>,
+    grants: VerbGrants,
+}
+
+impl tilo_resource_store::Admit for WriteAdmission {
+    fn admit(&self, proposal: &tilo_resource_store::Proposal<'_>) -> Result<(), String> {
+        let Some(stamp) = proposal.stamp else {
+            return self.permitted.clone();
+        };
+        if stamp.verb == collab_types::Stamp::ORIGIN_VERB {
+            return self.origin.as_ref().map_or_else(
+                || Err("no writer of the origin's write was read".to_owned()),
+                |leave| leave.admits(proposal),
+            );
+        }
+        self.permitted.clone()?;
+        if !platform_write_belongs(Some(stamp), self.author_person) {
+            return Err(format!(
+                "its `{}` names no person its author's device is, and carries no call of theirs",
+                stamp.verb
+            ));
+        }
+        for touch in proposal.touched.resources.values() {
+            if let Some(kind) = touch.kind.as_deref() {
+                self.grants.judge(&self.author, stamp, kind)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -3983,7 +4014,7 @@ struct OriginAdmission<'a> {
 }
 
 impl tilo_resource_store::Admit for OriginAdmission<'_> {
-    fn admit(&self, proposal: &tilo_resource_store::Proposal<'_>) -> bool {
+    fn admit(&self, proposal: &tilo_resource_store::Proposal<'_>) -> Result<(), String> {
         admits_origin(self.origin, proposal)
     }
 }
@@ -4047,13 +4078,16 @@ impl OriginLeave {
     /// Whether the origin's write `proposal` is one its writer may make: it names the person it
     /// wrote for, the device it names is one of that person's (or an agent they run), the reader
     /// set includes that person, and every record it touches stands in an origin account's place.
-    fn admits(&self, proposal: &tilo_resource_store::Proposal<'_>) -> bool {
+    fn admits(&self, proposal: &tilo_resource_store::Proposal<'_>) -> Result<(), String> {
         let Some(stamp) = proposal.stamp else {
-            return false;
+            return Err("the origin's write names no action".to_owned());
         };
         let device = device_of(stamp).unwrap_or(*proposal.author);
         let Some(access) = self.writers.get(&device) else {
-            return false;
+            return Err(format!(
+                "the device it names, {}, has no access to the workspace here",
+                hex::encode(device)
+            ));
         };
         // The change names the person it wrote for, or, for an app's own process taking in what
         // its service said, the person whose device holds the sign-in it used.
@@ -4062,7 +4096,7 @@ impl OriginLeave {
             .and_then(|invoker| invoker.person_id().map(str::to_owned))
             .or_else(|| access.person_id().map(str::to_owned));
         let Some(person) = named else {
-            return false;
+            return Err("the origin's write names no person it wrote for".to_owned());
         };
         // The device named wrote for the person, or, on the device that carried a command for
         // the caller it certified, it is that device's own write of what they asked for. That
@@ -4074,26 +4108,41 @@ impl OriginLeave {
         if access.invoked_by(&named_person).is_none()
             && !(self.carried && device == *proposal.author)
         {
-            return false;
+            return Err(format!(
+                "the device it names, {}, does not write for {person}, the person it names",
+                hex::encode(device)
+            ));
         }
         let Some(key) = person_bytes(&person) else {
-            return false;
+            return Err(format!("{person}, the person it names, is no person's key"));
         };
         let Some(readers) = collab_types::Readers::parse(proposal.readers) else {
-            return false;
+            return Err(format!(
+                "its readers, {}, are no reader set",
+                proposal.readers
+            ));
         };
         // Every member reads a document written for the workspace; a named set reads it where
         // it names the person, by their key or by a role theirs includes.
         if let Some(named) = readers.named()
             && !named.includes(&key, access.policy.role_of(&person))
         {
-            return false;
+            return Err(format!(
+                "its readers, {}, leave out {person}, the person it wrote for",
+                proposal.readers
+            ));
         }
-        proposal
+        match proposal
             .touched
             .resources
             .iter()
-            .all(|(id, touch)| self.in_place(id, touch, proposal.touched))
+            .find(|(id, touch)| !self.in_place(id, touch, proposal.touched))
+        {
+            Some((id, _)) => Err(format!(
+                "the record {id} stands in no account of the service it is an origin's of"
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Whether the record `id` the change `touch` makes stands where its service keeps it: a
@@ -4491,13 +4540,25 @@ mod origin_tests {
     }
 
     fn admits(leave: &OriginLeave, stamp: &Stamp, touched: &Touched, readers: &str) -> bool {
-        leave.admits(&Proposal {
-            doc: "*/tl.mail#0",
-            readers,
-            author: &DEVICE,
-            stamp: Some(stamp),
-            touched,
-        })
+        refusal(leave, stamp, touched, readers).is_none()
+    }
+
+    /// Why `leave` refuses the write, or `None` when it admits it.
+    fn refusal(
+        leave: &OriginLeave,
+        stamp: &Stamp,
+        touched: &Touched,
+        readers: &str,
+    ) -> Option<String> {
+        leave
+            .admits(&Proposal {
+                doc: "*/tl.mail#0",
+                readers,
+                author: &DEVICE,
+                stamp: Some(stamp),
+                touched,
+            })
+            .err()
     }
 
     #[test]
@@ -4597,6 +4658,39 @@ mod origin_tests {
         let mut account = touched("account", Some("mail"));
         account.resources.get_mut("account").unwrap().kind = Some("tl.mail.Account".to_owned());
         assert!(admits(&here, &own, &account, "*"));
+    }
+
+    /// An origin's refused write says which check refused it, as the holder logs it.
+    #[test]
+    fn an_origin_refusal_names_the_check_that_failed() {
+        let here = leave(PERSON);
+        let in_account = touched("message", Some("account"));
+        let only_other = hex::encode([9_u8; 32]);
+        let rows = [
+            (stamp(OTHER, DEVICE), &in_account, "*", "does not write for"),
+            (
+                stamp(PERSON, OTHER_DEVICE),
+                &in_account,
+                "*",
+                "has no access to the workspace here",
+            ),
+            (
+                stamp(PERSON, DEVICE),
+                &touched("top", None),
+                "*",
+                "the record top stands in no account",
+            ),
+            (
+                stamp(PERSON, DEVICE),
+                &in_account,
+                only_other.as_str(),
+                "leave out",
+            ),
+        ];
+        for (stamp, touched, readers, why) in rows {
+            let refused = refusal(&here, &stamp, touched, readers).unwrap_or_default();
+            assert!(refused.contains(why), "{why:?} is not in {refused:?}");
+        }
     }
 
     #[test]

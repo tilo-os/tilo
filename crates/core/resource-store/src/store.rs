@@ -3541,18 +3541,15 @@ impl Store {
             }
         }
         self.judge_readers(doc_id, readers, &touched, &received.change)?;
-        let admitted = admit.admit(&Proposal {
-            doc: doc_id,
-            readers,
-            author: &received.author,
-            stamp: stamp.as_ref(),
-            touched: &touched,
-        });
-        if admitted {
-            Ok(())
-        } else {
-            Err(Refusal::NotPermitted)
-        }
+        admit
+            .admit(&Proposal {
+                doc: doc_id,
+                readers,
+                author: &received.author,
+                stamp: stamp.as_ref(),
+                touched: &touched,
+            })
+            .map_err(Refusal::NotPermitted)
     }
 
     /// Refuses a change that names one app and writes a kind that app does not declare: every

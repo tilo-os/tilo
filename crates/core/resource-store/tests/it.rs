@@ -3196,7 +3196,9 @@ mod store {
             .unwrap();
         assert_eq!(
             deliver(&closed, &mut there, &admit),
-            [Refusal::NotPermitted]
+            [Refusal::NotPermitted(
+                "its author may not make it".to_owned()
+            )]
         );
         let renamed = here
             .put(
@@ -4161,7 +4163,9 @@ mod store {
         let rewrite_change = made(&mut rewritten, options);
         assert_eq!(
             deliver(&[content(rewrite_change.clone())], &mut there, &nobody),
-            [Refusal::NotPermitted]
+            [Refusal::NotPermitted(
+                "its author may not make it".to_owned()
+            )]
         );
         assert_eq!(deliver(&[content(rewrite_change)], &mut there, &anyone), []);
         // A write of the record's content naming no verb stays refused.
@@ -4333,7 +4337,7 @@ mod store {
         assert_eq!(deliver(&made, &mut guarded, &anyone), []);
         assert!(matches!(
             deliver(&[checkpoint], &mut guarded, &reader_only).as_slice(),
-            [Refusal::NotPermitted]
+            [Refusal::NotPermitted(_)]
         ));
 
         // A history verb that writes is refused, whatever it writes.

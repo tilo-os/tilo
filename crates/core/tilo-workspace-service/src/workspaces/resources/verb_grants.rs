@@ -18,7 +18,8 @@ use tilo_resource_store::Schema;
 /// The grant lookup for one proposal batch: the author's access at the governance the batch's
 /// write names, and the app whose kinds its verbs are judged on.
 pub(super) struct VerbGrants {
-    access: Option<MemberAccess>,
+    /// The author's access, or why the governance the write names gives them none here.
+    access: Result<MemberAccess, String>,
     app: String,
     author: [u8; 32],
     now: SystemTime,
@@ -26,9 +27,10 @@ pub(super) struct VerbGrants {
 
 impl VerbGrants {
     /// The lookup for a write of `app` by `author`, its access `access` as the governance the
-    /// write was made under names it. No access refuses every change but a platform verb's.
+    /// write was made under names it, or why it names none. No access refuses every change but a
+    /// platform verb's.
     pub(super) fn of(
-        access: Option<MemberAccess>,
+        access: Result<MemberAccess, String>,
         app: &str,
         author: [u8; 32],
         now: SystemTime,
@@ -62,7 +64,7 @@ impl VerbGrants {
         if *author != self.author {
             return false;
         }
-        let Some(access) = &self.access else {
+        let Ok(access) = &self.access else {
             return false;
         };
         // The apps the workspace runs are installed by whoever it lets install apps, whatever the
@@ -108,6 +110,40 @@ impl VerbGrants {
             return true;
         }
         self.may(author, &step.verb, kind)
+    }
+
+    /// Whether `author` may make the change `stamp` names on a record of `kind`, both by its verb
+    /// and by the step it takes back ([`Self::may`], [`Self::may_take_back`]), and if not, why.
+    pub(super) fn judge(
+        &self,
+        author: &[u8; 32],
+        stamp: &collab_types::Stamp,
+        kind: &str,
+    ) -> Result<(), String> {
+        let refused = |verb: &str| match &self.access {
+            _ if *author != self.author => "another device's change is not this write's".to_owned(),
+            Err(why) => format!(
+                "the governance it was written under gives its author no access here: {why}"
+            ),
+            Ok(_) => format!(
+                "the governance it was written under grants its author no `{verb}` on `{kind}`"
+            ),
+        };
+        if !self.may(author, &stamp.verb, kind) {
+            return Err(refused(&stamp.verb));
+        }
+        if !self.may_take_back(author, stamp, kind) {
+            let step = match stamp
+                .context
+                .as_deref()
+                .and_then(|context| context.what.as_ref())
+            {
+                Some(tilo_actions::Did::History(step)) => step.verb.as_str(),
+                _ => "",
+            };
+            return Err(format!("taking back a step: {}", refused(step)));
+        }
+        Ok(())
     }
 }
 
@@ -167,7 +203,7 @@ mod tests {
 
     fn grants(policy: WorkspacePolicy) -> VerbGrants {
         let access = MemberAccess::person(Arc::new(policy), EDITOR);
-        VerbGrants::of(Some(access), APP, DEVICE, tilo_clock::wall())
+        VerbGrants::of(Ok(access), APP, DEVICE, tilo_clock::wall())
     }
 
     #[test]
@@ -209,7 +245,7 @@ mod tests {
         let policy = policy(Answer::Deny);
         let access = MemberAccess::person(Arc::new(policy), EDITOR)
             .acting_as(Actor::Member(MemberId::agent("scout", EDITOR)), Vec::new());
-        let grants = VerbGrants::of(Some(access), APP, DEVICE, tilo_clock::wall());
+        let grants = VerbGrants::of(Ok(access), APP, DEVICE, tilo_clock::wall());
         assert!(
             !grants.may(&DEVICE, VERB, KIND),
             "an agent does no more than the person it acts for"
@@ -224,7 +260,12 @@ mod tests {
 
     #[test]
     fn a_platform_verb_keeps_its_own_check() {
-        let no_access = VerbGrants::of(None, APP, DEVICE, tilo_clock::wall());
+        let no_access = VerbGrants::of(
+            Err("its governance is not here yet".to_owned()),
+            APP,
+            DEVICE,
+            tilo_clock::wall(),
+        );
         for verb in [
             "$create", "$move", "$branch", "$origin", "$settle", "migrate",
         ] {
@@ -287,6 +328,49 @@ mod tests {
         // A restore names no verb it takes back: its own check stands.
         let restoring = undo_stamp("$restore", "");
         assert!(refused.may_take_back(&DEVICE, &restoring, KIND));
+    }
+
+    /// A refused change says which check refused it: the grant its verb lacks, the step it takes
+    /// back, or the access the governance it was written under gives its author none of.
+    #[test]
+    fn a_refusal_says_which_check_failed() {
+        let made = |verb: &str| collab_types::Stamp {
+            verb: verb.to_owned(),
+            ..collab_types::Stamp::default()
+        };
+        let no_access = VerbGrants::of(
+            Err("its governance is not here yet".to_owned()),
+            APP,
+            DEVICE,
+            tilo_clock::wall(),
+        );
+        let rows = [
+            (
+                grants(policy(Answer::Deny)),
+                made(VERB),
+                "the governance it was written under grants its author no `archive` on \
+                 `tl.so.tilo.tasks.Task`",
+            ),
+            (
+                grants(policy(Answer::Deny)),
+                undo_stamp("$undo", VERB),
+                "taking back a step: the governance it was written under grants its author no \
+                 `archive` on `tl.so.tilo.tasks.Task`",
+            ),
+            (
+                no_access,
+                made(VERB),
+                "the governance it was written under gives its author no access here: its \
+                 governance is not here yet",
+            ),
+        ];
+        for (grants, stamp, why) in rows {
+            assert_eq!(grants.judge(&DEVICE, &stamp, KIND), Err(why.to_owned()));
+        }
+        assert_eq!(
+            grants(policy(Answer::Allow)).judge(&DEVICE, &made(VERB), KIND),
+            Ok(())
+        );
     }
 
     /// The lookup's cost on a realistic batch: one access read, then a grant question per
