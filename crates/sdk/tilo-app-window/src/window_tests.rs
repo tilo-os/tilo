@@ -6279,3 +6279,110 @@ fn a_declared_modal_in_a_short_window_keeps_its_body() {
         );
     }
 }
+
+/// A filling panel whose body scroll holds a group heading that reports its toggle, standing over
+/// a page in the same layers, as the shell's notification centre stands over its desktop.
+fn centre_over_a_page() -> Vec<ToUi> {
+    let mut heading = UiNode::empty(&kind("DisclosureRow"), "group");
+    heading
+        .props
+        .insert("title".to_owned(), Value::text("Fieldwork"));
+    heading
+        .props
+        .insert("expanded".to_owned(), Value::Bool(false));
+    heading
+        .events
+        .insert("toggle".to_owned(), wire::Event::default());
+    let mut said = UiNode::empty(&kind("Text"), "group~line");
+    said.props
+        .insert("value".to_owned(), Value::text("Three threads filed"));
+    heading.children.push(said);
+    let mut rows = UiNode::empty("stack", "centre#rows");
+    rows.children.push(heading);
+    let mut panel = UiNode::empty(&kind("FloatingPanel"), "centre");
+    panel
+        .props
+        .insert("fill_height".to_owned(), Value::Bool(true));
+    panel.props.insert("width".to_owned(), Value::Float(360.0));
+    panel
+        .props
+        .insert("height.dp".to_owned(), Value::Float(360.0));
+    panel
+        .events
+        .insert("dismiss".to_owned(), wire::Event::default());
+    panel.children.push(rows);
+    let mut desktop = UiNode::empty("stack", "desktop");
+    desktop.props.insert("fill".to_owned(), Value::Int(1));
+    for index in 0..40 {
+        let mut line = UiNode::empty(&kind("Text"), &format!("desktop~line{index}"));
+        line.props
+            .insert("value".to_owned(), Value::text("The desktop stands behind"));
+        desktop.children.push(line);
+    }
+    let mut layers = UiNode::empty("layers", "shell");
+    layers.props.insert("fill".to_owned(), Value::Int(1));
+    layers.children = vec![desktop, panel];
+    vec![ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree: layers,
+        front: None,
+        capture_protected: false,
+    }]
+}
+
+/// A widget's box, by the name it gives itself, in the tree the window built.
+fn laid_rect(harness: &ui::headless::Driver, name: &str) -> Option<ui::vello::kurbo::Rect> {
+    fn walk(
+        widget: &dyn tilo_ui_base::widget::Widget,
+        name: &str,
+        out: &mut Option<ui::vello::kurbo::Rect>,
+    ) {
+        if widget.name() == name {
+            *out = Some(widget.get_rect());
+        }
+        widget.for_each_child(&mut |child| walk(child, name, out));
+    }
+    let mut found = None;
+    walk(harness.root_widget(), name, &mut found);
+    found
+}
+
+/// A press on a heading a view declares inside a filling panel's body scroll reaches it: the row
+/// is reported open, and the press is not taken as one off the panel.
+#[test]
+fn a_press_on_a_row_a_view_declares_in_a_filling_panel_reports_its_toggle() {
+    let (mut app, mut window) = window();
+    send(&mut app, &centre_over_a_page());
+    window.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (400, 620));
+    for _ in 0..8 {
+        drawn_window(&mut harness).flush();
+        harness.recompose().expect("a frame");
+        if laid_rect(&harness, "DisclosureRow").is_some() {
+            break;
+        }
+    }
+    drawn_window(&mut harness).flush();
+    harness.recompose().expect("a frame");
+    assert!(
+        window_of(&mut harness).failed().is_none(),
+        "the window took the page: {:?}",
+        window_of(&mut harness).failed()
+    );
+    let row = laid_rect(&harness, "DisclosureRow").expect("the heading is laid out");
+    harness.click_at(row.x0 + 40.0, row.y0 + 24.0);
+    drawn_window(&mut harness).flush();
+    let toggles: Vec<Option<Value>> = fired(&mut app)
+        .into_iter()
+        .filter_map(|message| match message {
+            ToApp::Fire { event, value, .. } if event == "toggle" => Some(value),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        toggles,
+        vec![Some(Value::Bool(true))],
+        "the press reaches the heading and opens it: {toggles:?}"
+    );
+}

@@ -145,6 +145,8 @@ mod process_entry_points;
 mod remote_cursor_presence;
 #[path = "screenshot_test.rs"]
 mod screenshot_test;
+#[path = "scroll_body_press.rs"]
+mod scroll_body_press;
 #[path = "scrollable_test.rs"]
 mod scrollable_test;
 #[path = "scrollbar_render_test.rs"]
