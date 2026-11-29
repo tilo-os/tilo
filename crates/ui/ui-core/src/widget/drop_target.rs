@@ -2,10 +2,12 @@
 //! item) and reports it as one event.
 //!
 //! A drop target reads the drag bus ([`crate::widget::drag_bus`]): while a drag is in flight it
-//! shows the toolkit's drop line over itself, and when the drag is let go inside its box it
-//! fires `drop` with the resource the drag carried and the point inside it the person let go
-//! at. Nothing is taken that the target's view did not ask for: a drag let go elsewhere is left
-//! for whatever target does hold the pointer.
+//! shows the toolkit's drop answer over itself — a wash of the accent, a line clear of what it
+//! holds, a slot where the thing would come to rest and a lifted card of the thing itself under
+//! the pointer — and when the drag is let go inside its box it fires `drop` with the resource the
+//! drag carried and the point inside it the person let go at. Nothing is taken that the target's
+//! view did not ask for: a drag let go elsewhere is left for whatever target does hold the
+//! pointer.
 
 use std::collections::HashMap;
 
@@ -15,11 +17,31 @@ use vello::kurbo::{Point, Rect, RoundedRect, Stroke};
 use winit::event::WindowEvent;
 
 use tilo_ui_base::component::Event;
+use tilo_ui_base::motion::{Direction, MotionSpec, MotionValue, Pace, Reduced, Shortcut};
+use tilo_ui_base::tokens::MotionSource;
 
 use crate::widget::arrange::{Part, Stack};
+use tilo_ui_base::surface::shadow;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::Rhythm;
 use tilo_ui_base::{widget::Decorator, widget::DrawChild, widget::Element, widget::Widget};
+
+/// How a drag's lift opens over a target: quickly, and at once for a person who asked for less
+/// motion, so the ghost and the slot are there when the hand is.
+const LIFT: MotionSpec = MotionSpec {
+    enter: Pace::Fast,
+    exit: Pace::Fast,
+    reduced: Reduced::Lands,
+    shortcut: Shortcut::Lands,
+};
+
+/// How the insertion slot opens where a drop would land.
+const SLOT: MotionSpec = MotionSpec {
+    enter: Pace::Base,
+    exit: Pace::Fast,
+    reduced: Reduced::Lands,
+    shortcut: Shortcut::Lands,
+};
 
 /// What a drop carries a target's view: a resource, or device files a source of this window stood
 /// for.
@@ -85,6 +107,13 @@ pub struct DropTarget {
     cursor: Point,
     /// Whether the desktop carries files over the window now.
     files_over: bool,
+    /// How far the target's tint, its insertion slot and the lifted ghost have opened: `0` while
+    /// no drag is over it, `1` while one is.
+    reveal: MotionValue<f64>,
+    /// How far the insertion slot has opened toward the size of what would land in it.
+    slot: MotionValue<f64>,
+    /// Whether a drag was over the target when its motion was last set.
+    over_now_drawn: bool,
     dirty: bool,
 }
 
@@ -121,6 +150,9 @@ impl DropTarget {
             rect: Rect::ZERO,
             cursor: Point::ZERO,
             files_over: false,
+            reveal: MotionValue::new(0.0),
+            slot: MotionValue::new(0.0),
+            over_now_drawn: false,
             dirty: true,
         }
     }
@@ -264,65 +296,170 @@ impl Decorator for DropTarget {
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
         self.column.draw_child(scene, transform, text, theme, &env);
-        if let Some(label) = self.hovered.as_deref().filter(|label| !label.is_empty())
-            && self.rect.width() > 0.0
-        {
-            // The same line every drop indicator draws: your colour on the edge.
-            let line = f64::from(theme.tokens.metrics.drag_line_px).max(1.0);
-            let radius = f64::from(theme.tokens.radii.control);
-            let shape = RoundedRect::from_rect(self.rect.inflate(-line / 2.0, -line / 2.0), radius);
-            scene.stroke(
-                &Stroke::new(line),
-                transform,
-                theme.tokens.colors.intent.accent,
-                None,
-                &shape,
+        let now = tilo_ui_base::motion::frame_now();
+        let motion = theme.motion();
+        let source = tilo_ui_base::motion::recent_input(now).unwrap_or(MotionSource::Action);
+        let over = self
+            .hovered
+            .as_deref()
+            .is_some_and(|label| !label.is_empty());
+        if over != self.over_now_drawn {
+            self.over_now_drawn = over;
+            let target = if over { 1.0 } else { 0.0 };
+            self.reveal.set(
+                target,
+                LIFT.timing(Direction::of(over), motion, source),
+                now,
             );
-            // What the drag carries follows the pointer, over the target: the person sees the tab
-            // or the window they hold where it would land, under their hand.
-            let pointer = crate::widget::drag_bus::current()
-                .map_or(self.cursor, |in_flight| in_flight.pointer);
-            let size = 12.0 * theme.text_scale;
-            let (said, said_height) = text.measure(label, size, None);
-            let pad = 8.0;
-            let width = f64::from(said) + 2.0 * pad;
-            let height = f64::from(said_height) + 2.0 * pad;
-            // Before the pointer: a target drawn after this one (the window after a gap) covers
-            // what this draws, so the card stands over the ground already drawn.
-            let x1 = (pointer.x - 14.0).max(width + 8.0);
-            let y0 = pointer.y + 18.0;
-            let chip = Rect::new(x1 - width, y0, x1, y0 + height);
-            let ground = RoundedRect::from_rect(chip, radius);
-            scene.fill(
-                vello::peniko::Fill::NonZero,
-                transform,
-                theme.tokens.colors.surfaces.overlay,
-                None,
-                &ground,
-            );
-            scene.stroke(
-                &Stroke::new(1.0),
-                transform,
-                theme.tokens.colors.intent.accent,
-                None,
-                &ground,
-            );
-            let budget = tilo_ui_base::num::f32_of_f64((width - 2.0 * pad).max(0.0));
-            let said = text.elide_to_width(label, size, budget);
-            text.draw_text(
-                scene,
-                &said,
-                size,
-                theme.tokens.colors.text_primary,
-                transform.pre_translate(vello::kurbo::Vec2::new(chip.x0 + pad, chip.y0 + pad)),
-                None,
+            self.slot.set(
+                target,
+                SLOT.timing(Direction::of(over), motion, source),
+                now,
             );
         }
-        self.dirty = false;
+        let reveal = self.reveal.get(now).clamp(0.0, 1.0);
+        self.dirty = self.reveal.is_moving(now) || self.slot.is_moving(now);
+        let Some(label) = self.hovered.as_deref().filter(|label| !label.is_empty()) else {
+            return;
+        };
+        if self.rect.width() <= 0.0 || self.rect.height() <= 0.0 {
+            return;
+        }
+        // A theme that holds still shows the target's answer at once, never a half-open one.
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a reveal is clamped to 0..=1 before it narrows to an alpha"
+        )]
+        let alpha = if motion.still() { 1.0 } else { reveal as f32 };
+        let line = f64::from(theme.tokens.metrics.drag_line_px).max(1.0);
+        let radius = f64::from(theme.tokens.radii.control);
+        let inset = f64::from(theme.tokens.spacing.rhythm.related);
+        // The line stands clear of the target's edge, and of what it holds: a well's own
+        // content never sits on the outline that took it.
+        let target = self.rect.inset(inset);
+        if target.width() <= 0.0 || target.height() <= 0.0 {
+            return;
+        }
+        let accent = theme.tokens.colors.intent.accent;
+        // The target is where the thing would land: a wash of the accent over its own ground.
+        scene.fill(
+            vello::peniko::Fill::NonZero,
+            transform,
+            accent.with_alpha(0.07 * alpha),
+            None,
+            &RoundedRect::from_rect(target, radius),
+        );
+        scene.stroke(
+            &Stroke::new(line),
+            transform,
+            accent,
+            None,
+            &RoundedRect::from_rect(target.inflate(-line / 2.0, -line / 2.0), radius),
+        );
+        // Where it would come to rest: a slot of its size that opens at the target's trailing end.
+        let in_flight = crate::widget::drag_bus::current();
+        let carried = in_flight
+            .as_ref()
+            .and_then(|flight| flight.runs.first())
+            .map(|(_, rect)| rect.size());
+        let pointer = in_flight
+            .as_ref()
+            .map_or(self.cursor, |flight| flight.pointer);
+        if let Some(size) = carried
+            && self.slot.get(now) > 0.0
+            && target.width() >= 48.0
+            && target.height() >= 72.0
+        {
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "the slot's share is clamped to 0..=1 before it narrows"
+            )]
+            let open = self.slot.get(now).clamp(0.0, 1.0) as f64;
+            let width = (size.width.min(target.width() * 0.7)).max(24.0) * open;
+            let height = size.height.min(target.height() - 2.0 * inset).max(24.0);
+            let slot = Rect::new(
+                target.x1 - inset - width,
+                target.center().y - height / 2.0,
+                target.x1 - inset,
+                target.center().y + height / 2.0,
+            );
+            if width > 0.5 {
+                let shape = RoundedRect::from_rect(slot, radius);
+                scene.fill(
+                    vello::peniko::Fill::NonZero,
+                    transform,
+                    accent.with_alpha(0.14 * alpha),
+                    None,
+                    &shape,
+                );
+                scene.stroke(&Stroke::new(line), transform, accent, None, &shape);
+            }
+        }
+        // What the person holds, lifted under the pointer: a real card of the thing's size, its
+        // shadow and its name, never a thin label that covers what it is over.
+        let Some(size) = carried else {
+            return;
+        };
+        let width = size.width.min(self.rect.width()).max(48.0);
+        let height = size.height.min(self.rect.height().max(48.0));
+        let ghost = Rect::new(
+            pointer.x - width / 2.0,
+            pointer.y - height / 2.0,
+            pointer.x + width / 2.0,
+            pointer.y + height / 2.0,
+        );
+        scene.push_layer(
+            vello::peniko::Fill::NonZero,
+            vello::peniko::BlendMode::default(),
+            alpha,
+            transform,
+            &ghost.inflate(inset + 48.0, inset + 48.0),
+        );
+        shadow(
+            scene,
+            transform,
+            ghost,
+            radius,
+            &theme.tokens.elevation.floating,
+        );
+        let ground = RoundedRect::from_rect(ghost, radius);
+        scene.fill(
+            vello::peniko::Fill::NonZero,
+            transform,
+            theme.tokens.colors.surfaces.overlay,
+            None,
+            &ground,
+        );
+        scene.stroke(&Stroke::new(line), transform, accent, None, &ground);
+        let size_text = theme.text(tilo_ui_base::tokens::TextRole::Label).size;
+        let pad = inset;
+        let budget = tilo_ui_base::num::f32_of_f64((ghost.width() - 2.0 * pad).max(0.0));
+        let said = text.elide_to_width(label, size_text, budget);
+        text.draw_text(
+            scene,
+            &said,
+            size_text,
+            theme.tokens.colors.text_primary,
+            transform.pre_translate(vello::kurbo::Vec2::new(
+                ghost.x0 + pad,
+                ghost.center().y - f64::from(size_text) / 2.0,
+            )),
+            None,
+        );
+        scene.pop_layer();
     }
 
     fn needs_redraw(&self) -> bool {
-        self.dirty || self.column.needs_redraw()
+        let now = tilo_ui_base::motion::frame_now();
+        self.dirty
+            || self.reveal.is_moving(now)
+            || self.slot.is_moving(now)
+            || self.column.needs_redraw()
+    }
+
+    fn needs_animation_frame(&self) -> bool {
+        let now = tilo_ui_base::motion::frame_now();
+        self.reveal.is_moving(now) || self.slot.is_moving(now)
     }
 
     fn next_wake_deadline(&self) -> Option<Instant> {
