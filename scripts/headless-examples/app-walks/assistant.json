@@ -8,6 +8,7 @@
     "package": "assistant"
   },
   "packages": [
+    "chat",
     "settings",
     "tasks"
   ],
