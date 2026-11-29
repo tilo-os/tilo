@@ -99,6 +99,9 @@ Options:
   --gpu               render on this machine's GPU instead of the CPU
   --ready FILE        write {control, runtime, state, bin} to FILE as JSON once
                       the session answers: a script waits for this file
+                      (STATE/ready.json is always written; a FILE in the
+                      checkout outside target/ is an untracked file every
+                      build reads, so none is cached across worktrees)
   --install-tapp FILE, --community SITE, --model-provider SPEC
                       passed to dist/dev/nested-session.sh (see its --help)
   --check             smoke test: start it, list its actions through
@@ -117,7 +120,7 @@ Environment: TILO_HEADLESS_SIZE=WxH sizes the output (default 1280x800).
 Logs: STATE/logs/session.log.
 
 Examples:
-  cargo headless --apps notes --ready s.json &   # then: tilo-control snapshot
+  cargo headless --apps notes &   # up once target/headless/ready.json exists
   cargo headless swap notes                      # after editing apps/tl/notes
   cargo headless --check --apps notes
 ";

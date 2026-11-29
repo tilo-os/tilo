@@ -136,10 +136,11 @@ ask whether the larger thing could be done a better way; if it could, say so bef
 ## Run and inspect
 
 - Tilo is primarily a native desktop/OS. Run it headless from your worktree, one
-  session per worktree (its state in `target/headless`, ended with the command):
+  session per worktree (its state in `target/headless`, ended with the command;
+  it is up once `target/headless/ready.json` exists):
 
   ```
-  cargo headless --apps notes --ready s.json &   # t builds; it runs here
+  cargo headless --apps notes &                  # t builds; it runs here
   tilo-control snapshot                          # the screen's targets as text
   tilo-control screenshot shot.png               # a PNG, rendered on the CPU
   tilo-control click "New note"; tilo-control type "hello"
