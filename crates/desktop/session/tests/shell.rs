@@ -2493,23 +2493,38 @@ fn a_row_nobody_named_says_when_they_joined() {
     );
 }
 
-/// Another of the person's devices, from their own card: the session's own sheet, whose link a
-/// new device's camera reads.
+/// Another of the person's devices, from their own card: pressing "Add a device" opens Settings'
+/// devices page, which prints the link a new device's camera reads.
 #[test]
 fn the_persons_own_card_adds_a_device() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
+    let apps = Rc::new(Apps::default());
+    let mut session = Session::headless(
+        Options {
+            sync: Some(crate::common::untethered(PERSON)),
+            apps: Some(Rc::clone(&apps) as Rc<dyn tilo_session::AppActions>),
+            ..options()
+        },
+        &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+    )
+    .expect("session");
     until(&mut session, |session| says(session, &time(session).clock));
+    // The face is named for the person once the layout names them, and "You" before.
     press_where(&mut session, "the person's own face", |session| {
         bar_control(session, &format!("{PERSON}: open your card"))
+            .or_else(|| bar_control(session, "You: open your card"))
     });
     until(&mut session, |session| {
         session.shell_control("Add a device").is_some()
     });
-    // The action the button runs: the session's own sheet asks for the new device's link.
-    session
-        .invoke("session:people", "pair-device", &serde_json::Map::new())
-        .expect("another device is asked for");
+    press(&mut session, "Add a device");
+    until(&mut session, |_| !apps.invoked.borrow().is_empty());
+    assert_eq!(
+        apps.invoked.borrow()[0].address.action,
+        "open_pane",
+        "the press opens Settings at its devices page: {:?}",
+        apps.invoked.borrow()
+    );
     assert!(
         session.shell_refusals().is_empty(),
         "adding a device is not refused: {:?}",
