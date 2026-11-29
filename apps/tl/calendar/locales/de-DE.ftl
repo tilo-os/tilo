@@ -1104,9 +1104,6 @@ d-kergju7m = Account notices
     .w-open-account-settings = Kontoeinstellungen öffnen
 d-uc6iwdpn = Agenda
     .w-new-event = Neuer Termin
-    .w-previous-week = Vorherige Woche
-    .w-today = Heute
-    .w-next-week = Nächste Woche
     .w-nothing-scheduled-in-the-next-three = In den nächsten drei Wochen ist nichts geplant
     .w-all-day = Ganztägig
 

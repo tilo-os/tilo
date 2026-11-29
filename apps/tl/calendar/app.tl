@@ -194,6 +194,7 @@ type Event (origin: caldav.event, title: title, untitled: "New event") {
         filter recurrence_of
         sort start a_z
         hide timezone
+        hide repeat
         hide recurrence
         hide exdates
     }
@@ -2547,6 +2548,29 @@ view window(c: Calendars) {
             ) {
                 on press: set(help, true)
             }
+            if place == "agenda" {
+                ui.Button(
+                    "",
+                    icon: .chevron_left,
+                    icon_only: true,
+                    accessible_name: std.say("Previous week"),
+                    keys: ["ArrowLeft", "["],
+                ) {
+                    on press: previous_week(c)
+                }
+                ui.Button(std.say("Today"), icon: .calendar) {
+                    on press: show_today(c)
+                }
+                ui.Button(
+                    "",
+                    icon: .chevron_right,
+                    icon_only: true,
+                    accessible_name: std.say("Next week"),
+                    keys: ["ArrowRight", "]"],
+                ) {
+                    on press: next_week(c)
+                }
+            }
             ui.Button("Quick add", icon: .plus, key: "Shift+N") {
                 on press: set(quick, "").then(set(quick_open, true))
             }
@@ -2917,33 +2941,45 @@ view timeline(
                     on choose: next_week(c)
                 }
             }
-            ui.DatePicker(
-                bind: picked,
-                label: std.say("Pick a day"),
-                marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
+            ui.PopoverButton(
+                std.say("Pick a day"),
+                icon: .calendar,
+                icon_only: true,
+                side: .below,
             ) {
-                on change(at): go_to_day(c, at)
+                ui.DatePicker(
+                    bind: picked,
+                    label: std.say("Pick a day"),
+                    marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
+                ) {
+                    on change(at): go_to_day(c, at)
+                }
             }
         }
         // A line typed here becomes an event where the window stands: "Lunch with Sam Friday
         // 1pm" names the day and the hour, and the words nothing else takes are its title.
         std.add_entry(std.say("New event, such as Lunch with Sam Friday at 1pm"), new_event(c))
-        // The timeline draws the hours, the all-day lane, the month's bars and the now line.
-        ui.Timeline(
-            label: std.say("Calendar"),
-            range: if place == "day" { .day } else if place == "month" { .month } else { .week },
-            start: c.anchor_at,
-            zoom: zoom,
-        ) {
-            on created(start: Time, end: Time): new_between(c, start, end)
-            on open_day(day: Time): set(place, "day").then(go_to_day(c, day))
-            on zoomed(z: Float): set(zoom, z)
-            for e in shown {
-                timeline_item(e, place, asked, asked_from, asked_to, asked_end)
-            }
-            for e in repeats {
-                for at in meets(e, first, last).filter(t -> t != starts(e)) {
-                    timeline_occurrence(e, at, asked, asked_from, asked_to, asked_end)
+        // The timeline draws the hours, the all-day lane, the month's bars and the now line; in a
+        // window too short for all its hours it scrolls under the bar that keeps it there.
+        ui.Scroll(fill: 1.0) {
+            ui.Timeline(
+                label: std.say("Calendar"),
+                range: if place == "day" {
+                    .day
+                } else if place == "month" { .month } else { .week },
+                start: c.anchor_at,
+                zoom: zoom,
+            ) {
+                on created(start: Time, end: Time): new_between(c, start, end)
+                on open_day(day: Time): set(place, "day").then(go_to_day(c, day))
+                on zoomed(z: Float): set(zoom, z)
+                for e in shown {
+                    timeline_item(e, place, asked, asked_from, asked_to, asked_end)
+                }
+                for e in repeats {
+                    for at in meets(e, first, last).filter(t -> t != starts(e)) {
+                        timeline_occurrence(e, at, asked, asked_from, asked_to, asked_end)
+                    }
                 }
             }
         }
@@ -3071,70 +3107,48 @@ view agenda(c: Calendars, chosen: Option<Calendar>, searched: Text, hidden: Text
     let due = c.tasks.filter(
         t -> t.parent == .none and task_in(t, from, to) and task_named(t, searched),
     )
-    ui.Docked {
-        foot: {
-            stack {
-                std.add_entry(std.say("New event"), new_event(c))
-            }
-        }
-        stack(gap: .group) {
-            // Walking the agenda a week at a time, as the week and month are walked.
-            row(gap: .tight) {
-                ui.Button(
-                    "",
-                    icon: .chevron_left,
-                    icon_only: true,
-                    accessible_name: std.say("Previous week"),
-                    keys: ["ArrowLeft", "["],
-                ) {
-                    on press: previous_week(c)
-                }
-                ui.Button(std.say("Today"), icon: .calendar) {
-                    on press: show_today(c)
-                }
-                ui.Button(
-                    "",
-                    icon: .chevron_right,
-                    icon_only: true,
-                    accessible_name: std.say("Next week"),
-                    keys: ["ArrowRight", "]"],
-                ) {
-                    on press: next_week(c)
-                }
-                ui.Text("{from} – {to}", role: .caption, secondary: true, fill: 1.0)
-            }
-            if shown.is_empty() and due.is_empty() {
-                ui.EmptyState(std.say("Nothing scheduled in the next three weeks"), icon: .calendar)
-            } else {
-                // One band per day, its events at their own moments and its tasks beside them,
-                // each opening where it stands.
-                for day in days_between(from, to) {
-                    let on_day = shown.filter(r -> r.day == day).sort_by(.at)
-                    let due_on = due.filter(t -> t.due == .some(day))
-                    if not on_day.is_empty() or not due_on.is_empty() {
-                        section("{day}") {
-                            for r in on_day {
-                                ui.ListRow(
-                                    title: r.event.title,
-                                    secondary: r.event.location,
-                                    item: r.event,
-                                    icon: .calendar,
-                                    meta: if r.event.all_day {
-                                        std.say("All day")
-                                    } else { r.at.clock() },
-                                    motion: .brisk,
-                                ) {
-                                    on activate: open(r.event)
+    stack(gap: .group, fill: true) {
+        ui.Scroll(fill: 1.0) {
+            page {
+                if shown.is_empty() and due.is_empty() {
+                    ui.EmptyState(
+                        std.say("Nothing scheduled in the next three weeks"),
+                        icon: .calendar,
+                    )
+                } else {
+                    // One band per day, its events at their own moments and its tasks beside
+                    // them, each opening where it stands.
+                    stack(gap: .group) {
+                        for day in days_between(from, to) {
+                            let on_day = shown.filter(r -> r.day == day).sort_by(.at)
+                            let due_on = due.filter(t -> t.due == .some(day))
+                            if not on_day.is_empty() or not due_on.is_empty() {
+                                section("{day}") {
+                                    for r in on_day {
+                                        ui.ListRow(
+                                            title: r.event.title,
+                                            secondary: r.event.location,
+                                            item: r.event,
+                                            icon: .calendar,
+                                            meta: if r.event.all_day {
+                                                std.say("All day")
+                                            } else { r.at.clock() },
+                                            motion: .brisk,
+                                        ) {
+                                            on activate: open(r.event)
+                                        }
+                                    }
+                                    for t in due_on {
+                                        agenda_task(t)
+                                    }
                                 }
-                            }
-                            for t in due_on {
-                                agenda_task(t)
                             }
                         }
                     }
                 }
             }
         }
+        std.add_entry(std.say("New event"), new_event(c))
     }
 }
 
@@ -3663,10 +3677,10 @@ scenario "a week of work" {
     let standup = calendar.events.insert(
         Event(
             title: "Standup",
-            start: "2026-11-24T09:00:00",
-            end: "2026-11-24T09:15:00",
-            day: Date("2026-11-24"),
-            end_day: Date("2026-11-24"),
+            start: "2026-06-29T09:00:00",
+            end: "2026-06-29T09:15:00",
+            day: Date("2026-06-29"),
+            end_day: Date("2026-06-29"),
             calendar: .some(work),
             recurrence: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
             repeat: .weekdays,
@@ -3678,10 +3692,10 @@ scenario "a week of work" {
     let review = calendar.events.insert(
         Event(
             title: "Design review",
-            start: "2026-11-25T14:00:00",
-            end: "2026-11-25T15:00:00",
-            day: Date("2026-11-25"),
-            end_day: Date("2026-11-25"),
+            start: "2026-06-30T14:00:00",
+            end: "2026-06-30T15:00:00",
+            day: Date("2026-06-30"),
+            end_day: Date("2026-06-30"),
             timezone: "Europe/Berlin",
             location: "Room 2",
             calendar: .some(work),
@@ -3691,11 +3705,11 @@ scenario "a week of work" {
     calendar.events.insert(
         Event(
             title: "Offsite",
-            start: "2026-11-26T00:00:00",
-            end: "2026-11-27T00:00:00",
+            start: "2026-07-01T00:00:00",
+            end: "2026-07-02T00:00:00",
             all_day: true,
-            day: Date("2026-11-26"),
-            end_day: Date("2026-11-26"),
+            day: Date("2026-07-01"),
+            end_day: Date("2026-07-01"),
             location: "Riverside",
             calendar: .some(work),
         ),
@@ -3704,7 +3718,7 @@ scenario "a week of work" {
     let notes = calendar.tasks.insert(
         Task(
             title: "Draft the release notes",
-            due: .some(Date("2026-11-25")),
+            due: .some(Date("2026-06-30")),
             priority: .high,
             project: .some(website),
         ),
@@ -3712,9 +3726,9 @@ scenario "a week of work" {
     calendar.tasks.insert(
         Task(title: "Book the room", project: .some(website), parent: .some(notes)),
     )
-    calendar.tasks.insert(Task(title: "Send the invite", due: .some(Date("2026-11-24"))))
+    calendar.tasks.insert(Task(title: "Send the invite", due: .some(Date("2026-06-29"))))
     // The window stands on the week the review is in.
-    calendar.anchor_at = Time("2026-11-24T00:00:00Z")
+    calendar.anchor_at = Time("2026-06-29T00:00:00Z")
 }
 
 /// One event on its own, open: the page a person reads of it.
@@ -3722,10 +3736,10 @@ scenario "an event" -> Event {
     let e = calendar.events.insert(
         Event(
             title: "Design review",
-            start: "2026-11-25T14:00:00",
-            end: "2026-11-25T15:00:00",
-            day: Date("2026-11-25"),
-            end_day: Date("2026-11-25"),
+            start: "2026-06-30T14:00:00",
+            end: "2026-06-30T15:00:00",
+            day: Date("2026-06-30"),
+            end_day: Date("2026-06-30"),
             location: "Room 2",
         ),
     )
@@ -3739,7 +3753,7 @@ scenario "a task" -> Task {
     let t = calendar.tasks.insert(
         Task(
             title: "Draft the release notes",
-            due: .some(Date("2026-11-25")),
+            due: .some(Date("2026-06-30")),
             priority: .high,
             project: .some(website),
         ),
