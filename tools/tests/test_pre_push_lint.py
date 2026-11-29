@@ -1744,7 +1744,7 @@ class AppGateTests(unittest.TestCase):
         self.assertEqual(
             self.names("crates/core/workspace-records/accounts-package.json"),
             [f"app-lints/tl/{app}" for app in
-             ("backups", "files", "mail", "messages", "migrate", "settings")])
+             ("backups", "calendar", "files", "mail", "messages", "migrate", "settings")])
 
     def test_a_host_kept_package_no_app_uses_names_nothing(self):
         self.assertEqual(self.names("crates/core/workspace-records/search-surface.json"), [])

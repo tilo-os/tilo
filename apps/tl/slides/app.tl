@@ -2464,7 +2464,7 @@ view presenter_view(d: Deck, shown: Option<Slide>, current: State<Text>, typed: 
             stack(gap: .related, fill) {
                 if let s = shown {
                     ui.Text(
-                        "Slide {(d.slides.index_of(s) ?? 0) + 1} / {d.slides.len()}",
+                        "Slide {(d.slides.index_of(s) ?? 0) + 1} of {d.slides.len()}",
                         role: .subheading,
                         numeric: true,
                     )

@@ -70,7 +70,7 @@ ash = { version = "0.38", optional = true }
 
 [dev-dependencies]
 # A widget stands in for the app's root in the worker's admission tests.
-tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
+tilo-ui = { path = "../ui-core", default-features = false }
 tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
 tilo-test-env = { path = "../../../tools/test-env" }
 # The admission tests' document and widget tree.

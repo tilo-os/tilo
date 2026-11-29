@@ -64,6 +64,15 @@ ignore = [
     # key-group's one MLS ciphersuite is X25519/Ed25519. The bans below
     # keep crypto-bigint 0.5 behind elliptic-curve and refuse vulnerable 0.7.
     "RUSTSEC-2026-0387",
+    # curve25519-dalek's AVX-512 backend can compute a scalar multiplication
+    # wrongly; its serial, fiat and AVX2 backends are unaffected. Nothing here
+    # selects that backend: no curve25519_dalek_backend cfg and no
+    # +avx512ifma/+avx512vl target feature is set, and the toolchain is stable.
+    # The 5.x line is on fixed 5.1.0; the 4.x line remains only through the
+    # Noise crate snow, whose current release still requires curve25519-dalek
+    # ^4.1.3 and x25519-dalek ^2, so no patched 4.x release exists to move to.
+    # The bans below refuse 5.0.x anywhere and keep 4.x behind snow alone.
+    "RUSTSEC-2026-0620",
 ]
 # Maintenance notices remain actionable when Tilo selects the crate directly.
 # Transitive maintenance changes require their owning upstream to migrate, and
@@ -199,6 +208,8 @@ deny = [
     { crate = "crypto_box" },
     { crate = "crypto_secretbox" },
     { crate = "curve25519-dalek", wrappers = ["ed25519-dalek", "frost-ed25519", "iroh-base", "russh", "snow", "wacore-libsignal", "x25519-dalek"] },
+    { crate = "curve25519-dalek:>=5.0.0, <5.1.0", reason = "RUSTSEC-2026-0620: 5.1.0 fixes the AVX-512 backend" },
+    { crate = "curve25519-dalek:>=4, <5", wrappers = ["ed25519-dalek", "snow", "x25519-dalek"], reason = "RUSTSEC-2026-0620 has no patched 4.x release; only the old RustCrypto generation through snow, ed25519-dalek 2 and x25519-dalek 2 may keep it" },
     { crate = "hpke" },
     { crate = "hpke-rs", wrappers = ["openmls_rust_crypto", "tilo-seal"] },
     { crate = "hpke-rs-crypto", wrappers = ["hpke-rs", "hpke-rs-rust-crypto", "openmls_rust_crypto", "tilo-seal"] },

@@ -205,7 +205,7 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         self.assertEqual(siblings["command"][:2], ["bash", "tools/build-sibling-binaries.sh"])
         self.assertEqual(siblings["command"][2:], [
             "tilolang-process:tilolang-process=tilolang-process/app-launch", "launcher:tilo-launcher=launcher/dev-overrides",
-            "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents",
+            "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents", "tilo-cli:tilo",
         ])
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]

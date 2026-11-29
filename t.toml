@@ -538,7 +538,7 @@ isolation = { nested = ["tilo-session", "tilo-daemon"] }
 needs = ["font-seed", "test-assets", "session-host", "app-open-tilolang"]
 # The programs it times are the ci profile's `timed-programs` setup step, not this family's
 # environment: there they would key every build script's and proc macro's cache entry by them.
-starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@test=app-launch"] }
+starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@test=app-launch", "tilo-cli:tilo"] }
 heavy = true
 on = ["dispatch", "idle", "stable"]
 
