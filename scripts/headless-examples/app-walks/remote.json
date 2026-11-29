@@ -70,6 +70,11 @@
             "type": "Build box"
           },
           {
+            "wait_for": {
+              "shown": "Build box"
+            }
+          },
+          {
             "click_any": [
               {
                 "prefix": "Host name or IP address"
@@ -80,6 +85,11 @@
             "type": "build.lan"
           },
           {
+            "wait_for": {
+              "shown": "build.lan"
+            }
+          },
+          {
             "click_any": [
               {
                 "prefix": "User name"
@@ -88,6 +98,11 @@
           },
           {
             "type": "ada"
+          },
+          {
+            "wait_for": {
+              "shown": "ada"
+            }
           },
           {
             "wait_for": "Kept in the workspace's vault."
