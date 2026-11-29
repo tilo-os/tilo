@@ -343,7 +343,11 @@ fn enter_asks_and_escape_lets_go() {
         [fired("find", "submit", Some(text("ShipBug")))]
     );
     harness.key("Escape");
-    assert_eq!(queue.take(), [fired("find", "close", None)]);
+    assert_eq!(
+        queue.take(),
+        [fired("find", "close", Some(text("ShipBug")))],
+        "the field hands its words with the close, so the bar keeps what was typed and can reopen on it"
+    );
 }
 
 /// A find opened to replace carries what is typed in the replacement with the press, for the
