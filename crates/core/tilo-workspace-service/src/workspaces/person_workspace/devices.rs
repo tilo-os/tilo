@@ -596,10 +596,6 @@ pub struct Device {
     pub facts: std::collections::BTreeMap<String, String>,
     /// How the person's session on it stands, as it said last ([`Devices::say_session`]).
     pub session: OwnerSession,
-    /// The person runs none of their work here ([`Devices::set_device_work`]): their shortcuts,
-    /// their agents' turns and the actions their other devices offload wait for another device
-    /// they allow.
-    pub excluded_from_work: bool,
 }
 
 /// How the person's session on one of their devices stands: what their other devices follow, so
@@ -719,12 +715,6 @@ impl Devices {
             session.active_ms,
             session.using,
         ))
-    }
-
-    /// The action that runs the person's work on `device` again, or stops running it there.
-    #[must_use]
-    pub fn setting_work(device: &[u8; 32], runs: bool) -> tilo_resource::Invoke<Self> {
-        Self::SET_DEVICE_WORK.with((hex::encode(device), runs))
     }
 
     /// The action that asks to drive `driven` from `driver` at `asked_ms`.
@@ -1014,16 +1004,6 @@ impl Devices {
             })
             .collect()
     }
-
-    /// Whether the person runs none of their work on `device`: its entry says so
-    /// ([`Devices::set_device_work`]). A device the record does not list is no device of theirs,
-    /// and is not theirs to run their work anyway.
-    #[must_use]
-    pub fn excludes_work(&self, device: &[u8; 32]) -> bool {
-        self.devices
-            .get(&Id::from_raw(hex::encode(device)))
-            .is_some_and(|entry| entry.excluded_from_work)
-    }
 }
 
 /// One network's passphrase, sealed to the devices that may open it.
@@ -1247,19 +1227,6 @@ impl Devices {
             .get_mut(&Id::from_raw(device))
             .ok_or_else(|| Refusal::new("that key is not one of your devices"))?;
         kept.name = Some(name);
-        Ok(())
-    }
-
-    /// Run the person's work on `device` again (`runs`), or stop running it there: their
-    /// shortcuts, their agents' turns and the actions their other devices offload wait for another
-    /// device they allow ([`crate::work`]).
-    #[action]
-    pub fn set_device_work(&mut self, device: String, runs: bool) -> Result<(), Refusal> {
-        let kept = self
-            .devices
-            .get_mut(&Id::from_raw(device))
-            .ok_or_else(|| Refusal::new("that key is not one of your devices"))?;
-        kept.excluded_from_work = !runs;
         Ok(())
     }
 

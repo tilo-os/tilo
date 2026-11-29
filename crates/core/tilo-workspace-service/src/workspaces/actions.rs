@@ -111,6 +111,7 @@ pub const CANCEL_INVITATION: &str = "invitation.cancel";
 pub(crate) const REVOKE_KEY: &str = "key.revoke";
 pub use tilo_peer_state::signed_actions::ADD_MEMBER;
 pub(crate) use tilo_peer_state::signed_actions::NAME_SELF as NAME;
+pub(crate) use tilo_peer_state::signed_actions::SET_DEVICE_WORK;
 pub(crate) use tilo_peer_state::signed_actions::{
     ADD_ATTESTOR, ADD_REGISTRY, DISABLE_REGISTRY, ENABLE_REGISTRY, PIN_APP, PUBLISH,
     REGISTRY_CHANNEL, REMOVE_ATTESTOR, REMOVE_REGISTRY, REVOKE_PUBLISHER, SET_CONTENT_POLICY,
@@ -218,7 +219,7 @@ pub struct Verb {
 }
 
 /// What the workspaces serve, in catalogue order.
-const VERBS: [Verb; 56] = [
+const VERBS: [Verb; 57] = [
     Verb {
         id: WORKSPACE_INVITE,
         label: "Invite",
@@ -372,6 +373,15 @@ const VERBS: [Verb; 56] = [
         check: "",
         kind: roles::GOVERNANCE_KIND,
         params: name_params,
+    },
+    Verb {
+        id: SET_DEVICE_WORK,
+        label: "Run your work on a device or not",
+        // Nothing checks it: where a person's own work runs is theirs to say. Whoever asks says
+        // it of their own work, in every workspace their device is in, or is refused.
+        check: "",
+        kind: roles::GOVERNANCE_KIND,
+        params: device_work_params,
     },
     Verb {
         id: governance::UNBAN,
@@ -759,6 +769,23 @@ fn name_params() -> Vec<ActionParam> {
         ParamType::Text,
         "How the workspace shows you from now on, in its member list and on the invitations you make.",
     )]
+}
+
+fn device_work_params() -> Vec<ActionParam> {
+    vec![
+        ActionParam::required(
+            "person",
+            ParamType::Text,
+            "You, by your person id: nobody says where anyone else's work runs.",
+        ),
+        ActionParam::required("device", ParamType::Text, "The device's key, in hex."),
+        ActionParam::required(
+            "runs",
+            ParamType::Boolean,
+            "Whether your shortcuts, your agents' turns and the calls your other devices hand on \
+             run on it.",
+        ),
+    ]
 }
 
 fn rename_params() -> Vec<ActionParam> {
@@ -2453,7 +2480,7 @@ impl Workspaces {
         };
         let generation = || json!({ "generation": done.as_ref().map(|done| done.generation) });
         match action {
-            WORKSPACE_INVITE | INVITATIONS | CANCEL_INVITATION | NAME => {
+            WORKSPACE_INVITE | INVITATIONS | CANCEL_INVITATION | NAME | SET_DEVICE_WORK => {
                 self.governance_invitations(action, call).await
             }
             ADD_MEMBER | governance::REMOVE_MEMBER => Ok(self
@@ -2570,7 +2597,7 @@ impl Workspaces {
     > {
         use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
         let command = match action {
-            NAME => return Ok(None),
+            NAME | SET_DEVICE_WORK => return Ok(None),
             _ => match WorkspaceMembershipCommand::of_action(action, &call.args.0)
                 .map_err(ActionCallError::invalid_request)?
             {
@@ -3071,7 +3098,7 @@ impl Workspaces {
             // shows them.
             return matches!(
                 verb.id,
-                NAME | TRUSTED_ATTESTORS | REVOKED_PUBLISHERS | REGISTRIES
+                NAME | SET_DEVICE_WORK | TRUSTED_ATTESTORS | REVOKED_PUBLISHERS | REGISTRIES
             ) && caller.acting().is_person();
         }
         if grants
@@ -3254,6 +3281,27 @@ impl Workspaces {
                 };
                 let named = self.name_self(workspace, ask, args.required_text("name")?);
                 Self::signed_change(named.await).map(|_| json!({}))
+            }
+            SET_DEVICE_WORK => {
+                // Said of the asking person's own work: naming anyone else is refused, as
+                // every host replaying it refuses it.
+                if args.required_text("person")? != hex::encode(device.user_public_key) {
+                    return Err(ActionCallError::refused(
+                        "only you say which devices run your work",
+                    ));
+                }
+                let ask = super::collaboration::SignedAsk {
+                    device,
+                    request_id,
+                    signed: args.signed()?,
+                };
+                let said = self.set_device_work(
+                    workspace,
+                    ask,
+                    args.required_text("device")?,
+                    args.flag("runs")?,
+                );
+                Self::signed_change(said.await).map(|changed| json!({ "changed": changed }))
             }
             CANCEL_INVITATION => {
                 self.cancel(

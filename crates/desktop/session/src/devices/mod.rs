@@ -210,13 +210,15 @@ fn read(
 }
 
 /// Every key that may act as the person, as the record of their own workspace lists it, with
-/// whether the fabric reaches each right now. A key whose certificate the person's root did not
-/// sign, or one whose revocation does not verify, is none of theirs and is left out: the record
-/// says who may act as them, and its own signatures are what a reader trusts.
+/// whether the fabric reaches each right now, and whether it runs their work: a key in `excluded`
+/// runs none of it. A key whose certificate the person's root did not sign, or one whose
+/// revocation does not verify, is none of theirs and is left out: the record says who may act as
+/// them, and its own signatures are what a reader trusts.
 fn access(
     record: Option<&(FollowedResource<DevicesRecord>, [u8; 32])>,
     servers: Option<&FollowedResource<Servers>>,
     devices: &[PersonalDevice],
+    excluded: &std::collections::BTreeSet<String>,
 ) -> Vec<AccessKey> {
     let Some((kept, person)) = record.map(|(record, person)| (record.get(), *person)) else {
         return Vec::new();
@@ -261,7 +263,7 @@ fn access(
                 revoked: listed.device.revoked(cert),
                 online: reaching.is_some_and(|device| device.online),
                 nearby: reaching.is_some_and(|device| device.nearby),
-                runs_work: !listed.device.excluded_from_work,
+                runs_work: !excluded.contains(&listed.key),
                 offers_compute: compute,
                 keeps: kept_here,
                 fingerprint: cert
@@ -449,10 +451,27 @@ impl Served {
         // A device the fabric knows this session as is one a person's certificate names it: their
         // device, logged in.
         reading.signed_in = self.fabric.local_device_fabric_identity().is_some();
+        // Where the person's work runs is their say in each workspace they are in: a device any
+        // of them excludes is one their work there waits past.
+        let excluded = self
+            .record
+            .as_ref()
+            .map_or_else(Default::default, |(_, person)| {
+                let person = hex::encode(person);
+                self.handle.read(|tree| {
+                    tree.workspaces
+                        .iter()
+                        .filter_map(|workspace| workspace.policy.excluded_from_work.get(&person))
+                        .flatten()
+                        .cloned()
+                        .collect()
+                })
+            });
         reading.access = access(
             self.record.as_ref(),
             self.servers.as_ref(),
             &reading.devices,
+            &excluded,
         );
         (reading.workspaces, reading.workspace) = self.handle.read(|tree| {
             let listed = tree
@@ -585,11 +604,16 @@ impl Service for Served {
                     Arc::clone(&self.refused),
                 )));
             }
-            // Whether the person's work runs on one of their devices is written to the same
-            // record, so their other devices wait for another one they allow as the change reaches
-            // them.
+            // Whether the person's work runs on one of their devices is their say in each
+            // workspace they are in, so every host there waits for another device they allow.
             DevicesAction::RunWork { device, runs } => {
+                let Some((_, person)) = self.record.as_ref() else {
+                    return Err(ApiError::Failed(
+                        "this computer holds no record of your devices yet".to_owned(),
+                    ));
+                };
                 return Ok(Started::Later(run_work(
+                    *person,
                     device,
                     runs,
                     Arc::clone(&self.refused),
@@ -678,15 +702,18 @@ fn rename(
     crate::landing::off_loop(async move { answered(rename_with(&device, &name).await, &refused) })
 }
 
-/// Run the person's work on `device` (its key, in hex) again, or stop running it there: this
-/// computer's daemon writes the record of the person's devices, and every device of theirs waits
-/// for another they allow as the change reaches it.
+/// Run `person`'s work on `device` (its key, in hex) again, or stop running it there: this
+/// computer's daemon says it in every workspace their device here is in, and every host of each
+/// waits for another device they allow as the change reaches it.
 fn run_work(
+    person: [u8; 32],
     device: String,
     runs: bool,
     refused: Arc<Mutex<String>>,
 ) -> tilo_actions::remote::Pending<Result<tilo_actions::ActionOutput, ApiError>> {
-    crate::landing::off_loop(async move { answered(run_work_with(&device, runs).await, &refused) })
+    crate::landing::off_loop(async move {
+        answered(run_work_with(person, &device, runs).await, &refused)
+    })
 }
 
 /// What the daemon answered `outcome`, kept in `refused` (cleared when it went through), which
@@ -772,24 +799,30 @@ async fn rename_with(device: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// [`run_work`] through this computer's daemon: the record of the person's devices is one of their
-/// own workspace's, so its `set-device-work` action is asked there.
-async fn run_work_with(device: &str, runs: bool) -> Result<(), String> {
+/// [`run_work`] through this computer's daemon: asked in the person's own workspace, it is said in
+/// every workspace their device here is in, where every host of each reads it.
+async fn run_work_with(person: [u8; 32], device: &str, runs: bool) -> Result<(), String> {
     let said = |error: anyhow::Error| format!("{error:#}");
     let calls = tilo_api::calls::Calls::open(tilo_api::calls::Reach::default())
         .await
         .map_err(said)?;
     let workspace = calls.founded_workspace().await.map_err(said)?;
+    let target = tilo_actions::remote::RemoteActionTarget::workspace_governance(
+        &workspace,
+        tilo_action_policy::roles::governance::SET_DEVICE_WORK,
+    );
     calls
-        .act(
+        .act_on(
             Some(&workspace),
-            "so.tilo.devices/devices",
-            "set-device-work",
-            &serde_json::json!({"device": device.trim(), "runs": runs}),
-            "Run work on a device",
+            &target,
+            &serde_json::json!({
+                "person": hex::encode(person),
+                "device": device.trim(),
+                "runs": runs,
+            }),
         )
         .await
-        .map_err(said)?;
+        .map_err(|refused| refused.to_string())?;
     Ok(())
 }
 

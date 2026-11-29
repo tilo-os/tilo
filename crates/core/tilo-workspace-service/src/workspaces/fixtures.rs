@@ -2163,6 +2163,34 @@ pub async fn made_as(
     as_device(device, |ask| workspaces.govern(workspace, ask, &command)).await
 }
 
+/// `device`'s person says in `workspace`, from that device, whether their work runs on `device`
+/// (`runs`) ([`tilo_action_policy::Change::SetDeviceWork`]).
+///
+/// # Panics
+///
+/// The workspace refuses it.
+pub async fn setting_work(
+    workspaces: &Workspaces,
+    workspace: &str,
+    device: &DeviceCert,
+    runs: bool,
+) {
+    made_as(
+        workspaces,
+        workspace,
+        device,
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Member {
+            change: tilo_action_policy::Change::SetDeviceWork {
+                person: hex::encode(device.user_public_key),
+                device: hex::encode(device.device_public_key),
+                runs,
+            },
+        },
+    )
+    .await
+    .expect("a person says where their own work runs");
+}
+
 /// `grants` given in `workspace` as `device` gives them, each a change it makes ([`made_as`]).
 ///
 /// # Panics

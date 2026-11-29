@@ -14,6 +14,9 @@ use crate::workspace_membership::{
 /// The calling person's own name in the workspace: what its member list and the invitations
 /// they make show for them. Every member names themself, so no grant checks it.
 pub const NAME_SELF: &str = "member.name";
+/// Whether one device runs the calling person's own work in the workspace: theirs to say of their
+/// own work, so no grant checks it, and nobody else's.
+pub const SET_DEVICE_WORK: &str = governance::SET_DEVICE_WORK;
 /// Holding a person in the workspace at a place: a role, an administrator's or an owner's.
 pub const ADD_MEMBER: &str = "member.add";
 /// Keeping the version of an app the workspace runs: an update is refused until it is unpinned.
@@ -213,6 +216,13 @@ impl WorkspaceMembershipCommand {
                     allowed,
                 }
             }
+            SET_DEVICE_WORK => Self::Member {
+                change: Change::SetDeviceWork {
+                    person: args.text("person")?.to_ascii_lowercase(),
+                    device: args.text("device")?.trim().to_ascii_lowercase(),
+                    runs: args.flag_or("runs", false)?,
+                },
+            },
             governance::RENAME => Self::Settings(SettingsChange::Rename {
                 name: args.text("name")?.to_owned(),
             }),

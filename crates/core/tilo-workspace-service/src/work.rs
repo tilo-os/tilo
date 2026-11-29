@@ -434,8 +434,8 @@ pub enum Ineligible {
     OnBattery,
     /// The workspace does not let this device read the sealed records the app keeps.
     CannotReadSealed,
-    /// The person runs none of their work here: their own record of their devices excluded this
-    /// one ([`crate::workspaces::person_workspace::devices::Devices::set_device_work`]).
+    /// The person runs none of their work here: they excluded this device in the workspace
+    /// ([`tilo_action_policy::Change::SetDeviceWork`]).
     Excluded,
 }
 
@@ -779,16 +779,16 @@ pub async fn offers_compute(workspaces: &Workspaces) -> bool {
         .is_some_and(|entry| entry.compute && !entry.retired)
 }
 
-/// Whether this device's person excluded it from running their work, as their record of their
-/// devices says ([`crate::workspaces::person_workspace::devices::Devices::set_device_work`]): their
-/// shortcuts, their agents' turns and the actions their other devices offload then wait for
-/// another device they allow.
-pub async fn excluded_from_work(workspaces: &Workspaces) -> bool {
-    use crate::workspaces::person_workspace::{self, devices};
+/// Whether `person` runs none of their own work on this device, as they said in `workspace`
+/// ([`tilo_action_policy::Change::SetDeviceWork`]): their shortcuts, their agents' turns and the
+/// actions their other devices offload then wait for another device they allow. Every host of
+/// the workspace reads the same say, whoever's device it is.
+pub async fn excluded_from_work(workspaces: &Workspaces, workspace: &str, person: &str) -> bool {
     let device = workspaces.device_cert().device_public_key;
-    person_workspace::read::<devices::Devices>(workspaces, devices::DEVICES)
+    workspaces
+        .policy_of(workspace)
         .await
-        .is_ok_and(|record| record.excludes_work(&device))
+        .is_some_and(|policy| policy.excludes_work(person, &device))
 }
 
 /// This device's entry among the servers of the person whose root is `person`.
@@ -827,7 +827,13 @@ async fn eligibility(
             if !offers_compute(workspaces).await {
                 return Err(Ineligible::OffersNoCompute);
             }
-            if excluded_from_work(workspaces).await {
+            // The device that asked is its person's: their say over where their work runs holds.
+            let asked_for = workspaces
+                .device_in(workspace, requester)
+                .map(|cert| hex::encode(cert.user_public_key));
+            if let Some(person) = asked_for
+                && excluded_from_work(workspaces, workspace, &person).await
+            {
                 return Err(Ineligible::Excluded);
             }
             if !workspaces.serves_turn(workspace, job) {
@@ -923,37 +929,41 @@ async fn once_eligible(
         return Err(Ineligible::CannotOpen);
     }
     match actor {
-        Some(Actor::Person(person)) => once_as_person(workspaces, person).await,
+        Some(Actor::Person(person)) => once_as_person(workspaces, workspace, person).await,
         Some(Actor::Agent(agent)) => once_as_agent(workspaces, workspace, agent).await,
         None => once_unattributed_eligible(workspaces, workspace, device, address).await,
     }
 }
 
-/// Whether this device may run the workspace's work as `person`: their own device runs it unless
-/// their record of their devices excludes this one, and a server runs a member's shortcuts for
-/// them as their saved proof says, so their automations go on while none of their own devices is up.
-async fn once_as_person(workspaces: &Workspaces, person: &str) -> Result<(), Ineligible> {
+/// Whether this device may run the workspace's work as `person`: never one they excluded from
+/// their work in the workspace, whoever's device it is; else their own device runs it, and a
+/// server runs a member's shortcuts for them as their saved proof says, so their automations go on
+/// while none of their own devices is up.
+async fn once_as_person(
+    workspaces: &Workspaces,
+    workspace: &str,
+    person: &str,
+) -> Result<(), Ineligible> {
+    if excluded_from_work(workspaces, workspace, person).await {
+        return Err(Ineligible::Excluded);
+    }
     let serving = hex::encode(workspaces.device_cert().user_public_key);
-    if person == serving {
-        if excluded_from_work(workspaces).await {
-            return Err(Ineligible::Excluded);
-        }
-        Ok(())
-    } else if hosts_shortcuts(workspaces).await {
+    if person == serving || hosts_shortcuts(workspaces).await {
         Ok(())
     } else {
         Err(Ineligible::CannotActAs)
     }
 }
 
-/// Whether this device may take an agent's turn: it acts only for its own person's agents, so that
-/// person's record of their devices decides whether their work runs here.
+/// Whether this device may take an agent's turn: it acts only for its own person's agents, so
+/// that person's say in the workspace decides whether their work runs here.
 async fn once_as_agent(
     workspaces: &Workspaces,
     workspace: &str,
     agent: &str,
 ) -> Result<(), Ineligible> {
-    if excluded_from_work(workspaces).await {
+    let person = hex::encode(workspaces.device_cert().user_public_key);
+    if excluded_from_work(workspaces, workspace, &person).await {
         return Err(Ineligible::Excluded);
     }
     let engine = workspaces.agent_keys().ok_or(Ineligible::RunsNoAgents)?;

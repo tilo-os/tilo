@@ -12,8 +12,6 @@ use tilo_server_protocol::servers::person_workspace_id;
 use tilo_server_protocol::workspaces::Role;
 
 use super::fixtures::entry_join_as;
-use super::person_workspace;
-use super::person_workspace::devices::{DEVICES, Devices};
 use super::servers::{self, Servers};
 use super::tests::{guest_device, hosting_device, test_host};
 use super::*;
@@ -820,23 +818,10 @@ async fn the_person_can_stop_their_work_running_on_a_device() {
         "their own device takes their shortcut"
     );
 
-    // Their record of their devices keeps the device, and they stop running their work there.
-    let own = person_workspace_id(&cert.user_public_key);
-    workspaces
-        .create_workspace("Servers", Some(&own))
+    // They stop running their work there, saying so in the workspace from their own device.
+    set_work(workspaces, &workspace, &cert, &cert, false)
         .await
         .unwrap();
-    person_workspace::apply(workspaces, DEVICES, Devices::keeping(&cert).unwrap())
-        .await
-        .unwrap();
-    person_workspace::apply(
-        workspaces,
-        DEVICES,
-        Devices::setting_work(&cert.device_public_key, false),
-    )
-    .await
-    .unwrap();
-
     assert_eq!(
         takes_turn(
             workspaces,
@@ -850,13 +835,9 @@ async fn the_person_can_stop_their_work_running_on_a_device() {
     );
 
     // Allowed again, it runs there once more.
-    person_workspace::apply(
-        workspaces,
-        DEVICES,
-        Devices::setting_work(&cert.device_public_key, true),
-    )
-    .await
-    .unwrap();
+    set_work(workspaces, &workspace, &cert, &cert, true)
+        .await
+        .unwrap();
     assert!(
         takes_turn(
             workspaces,
@@ -866,6 +847,126 @@ async fn the_person_can_stop_their_work_running_on_a_device() {
         .await
         .is_ok(),
         "their device runs their work again"
+    );
+    host.shutdown().await;
+}
+
+/// `by`'s person says, in `workspace`, whether `cert`'s person's work runs on the device of `cert`
+/// (`runs`): a member-list change `by`'s device signs, as the workspace takes it from anyone.
+async fn set_work(
+    workspaces: &Workspaces,
+    workspace: &str,
+    by: &DeviceCert,
+    cert: &DeviceCert,
+    runs: bool,
+) -> Result<GovernanceCompletion, CollaborationError> {
+    set_work_of(
+        workspaces,
+        workspace,
+        by,
+        &hex::encode(by.user_public_key),
+        cert,
+        runs,
+    )
+    .await
+}
+
+/// [`set_work`] said for `person`, whoever `by` is.
+async fn set_work_of(
+    workspaces: &Workspaces,
+    workspace: &str,
+    by: &DeviceCert,
+    person: &str,
+    cert: &DeviceCert,
+    runs: bool,
+) -> Result<GovernanceCompletion, CollaborationError> {
+    super::fixtures::made_as(
+        workspaces,
+        workspace,
+        by,
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Member {
+            change: tilo_action_policy::Change::SetDeviceWork {
+                person: person.to_owned(),
+                device: hex::encode(cert.device_public_key),
+                runs,
+            },
+        },
+    )
+    .await
+}
+
+/// A member's say over where their work runs is kept in the workspace, so a server that is none
+/// of theirs honours it: another person's server that runs their shortcuts for them stops once
+/// they exclude it. Nobody else says it for them, the workspace's owner included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_s_exclusion_holds_on_another_s_server_and_is_theirs_alone_to_say() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_host(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Shared").await.unwrap().workspace;
+    offer_compute(&host, &cert, true).await;
+    // A member of the workspace, whose own devices are none of this server's.
+    let (_, member) = super::fixtures::admit_device(workspaces, &workspace, &cert, 7).await;
+    assert_ne!(member.user_public_key, cert.user_public_key);
+    let theirs = || {
+        Turn::once(
+            "shortcuts.shortcut:tidy#run",
+            serde_json::json!({ "invocation": uuid::Uuid::new_v4().to_string() }),
+        )
+        .acting_as(Actor::Person(hex::encode(member.user_public_key)))
+        .started(cert.device_public_key, tilo_clock::unix_now_ms_i64())
+    };
+    assert!(
+        takes_turn(workspaces, &workspace, &theirs()).await.is_ok(),
+        "the server runs the member's shortcut for them"
+    );
+
+    // The workspace's owner, whose server it is, cannot exclude it from the member's work.
+    let refused = set_work_of(
+        workspaces,
+        &workspace,
+        &cert,
+        &hex::encode(member.user_public_key),
+        &cert,
+        false,
+    )
+    .await;
+    assert!(
+        refused.is_err(),
+        "only the member says where their work runs: {refused:?}"
+    );
+    assert!(
+        takes_turn(workspaces, &workspace, &theirs()).await.is_ok(),
+        "and their work runs on as before"
+    );
+
+    // The member excludes it, from their own device: the server honours it.
+    set_work(workspaces, &workspace, &member, &cert, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        takes_turn(workspaces, &workspace, &theirs()).await.err(),
+        Some(NotTaken::Ineligible(Ineligible::Excluded)),
+        "a server that is not theirs runs none of their work once they exclude it"
+    );
+    assert!(
+        takes_turn(
+            workspaces,
+            &workspace,
+            &firing(&cert, cert.device_public_key, 0)
+        )
+        .await
+        .is_ok(),
+        "its own person's work runs there as before"
+    );
+
+    set_work(workspaces, &workspace, &member, &cert, true)
+        .await
+        .unwrap();
+    assert!(
+        takes_turn(workspaces, &workspace, &theirs()).await.is_ok(),
+        "allowed again, it runs their work"
     );
     host.shutdown().await;
 }

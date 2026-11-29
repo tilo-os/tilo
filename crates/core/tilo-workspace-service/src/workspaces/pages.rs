@@ -481,6 +481,66 @@ impl Workspaces {
         Ok(Signing::Done(WorkspacesReply::Named))
     }
 
+    /// Run `ask`'s person's own work on the device whose key is `device` again (`runs`), or run
+    /// none of it there, asked in `workspace`: said there and in every other workspace kept here
+    /// that their asking device is a member of, each a change that device signs in turn. Every
+    /// host of each workspace reads the person's say from its own copy, whoever's device it is
+    /// ([`crate::work`]). Answers how many workspaces the say changed.
+    pub(crate) async fn set_device_work(
+        &self,
+        workspace: &str,
+        ask: SignedAsk<'_>,
+        device: &str,
+        runs: bool,
+    ) -> Result<Signing<usize>, CollaborationError> {
+        let asking = ask.device;
+        let person = hex::encode(asking.user_public_key);
+        let key: [u8; 32] = hex::decode(device.trim())
+            .ok()
+            .and_then(|key| key.try_into().ok())
+            .ok_or_else(|| CollaborationError::new(format!("{device} is no device's key")))?;
+        let now = tilo_clock::unix_now_ns();
+        if !self.names_themself(workspace, asking, None, now).await? {
+            return Err(CollaborationError::new(
+                "only a person says where their own work runs, in a workspace they are a member of",
+            ));
+        }
+        let said_in: Vec<String> = {
+            let held = self.inner.workspaces.lock().await;
+            std::iter::once(workspace.to_owned())
+                .chain(held.keys().filter(|other| *other != workspace).cloned())
+                .collect()
+        };
+        let command = WorkspaceMembershipCommand::Member {
+            change: tilo_action_policy::Change::SetDeviceWork {
+                person: person.clone(),
+                device: hex::encode(key),
+                runs,
+            },
+        };
+        let mut signed = ask.signed;
+        let mut changed = 0_usize;
+        for said in &said_in {
+            let differs = self
+                .policy_of(said)
+                .await
+                .is_some_and(|policy| policy.excludes_work(&person, &key) == runs);
+            if !differs || !self.names_themself(said, asking, None, now).await? {
+                continue;
+            }
+            let ask = SignedAsk {
+                device: asking,
+                request_id: ask.request_id,
+                signed: signed.take(),
+            };
+            if let Signing::Sign(facts) = self.govern(said, ask, &command).await? {
+                return Ok(Signing::Sign(facts));
+            }
+            changed = changed.saturating_add(1);
+        }
+        Ok(Signing::Done(changed))
+    }
+
     /// Whether `device` names its own person in `workspace`, one they are a member of through
     /// it, and, given `name`, calls them something else there now. An agent's grant, a stand-in
     /// and a bot act as members of their own: they never name the person they act for.

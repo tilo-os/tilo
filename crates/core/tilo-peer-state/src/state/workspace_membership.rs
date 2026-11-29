@@ -157,7 +157,8 @@ impl StatePeer {
             }
             Change::DefineRole { .. }
             | Change::RemoveRole { .. }
-            | Change::SetScopedRole { .. } => {
+            | Change::SetScopedRole { .. }
+            | Change::SetDeviceWork { .. } => {
                 self.governance_mut()
                     .change_member_list(change.clone(), key, now)
             }

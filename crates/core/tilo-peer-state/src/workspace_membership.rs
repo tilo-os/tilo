@@ -729,6 +729,7 @@ fn validate_member_change(change: &tilo_action_policy::Change) -> Result<(), Str
         | Change::Unrestrict { person }
         | Change::SetRole { person, .. }
         | Change::SetMemberCustomRole { person, .. }
+        | Change::SetDeviceWork { person, .. }
         | Change::TransferOwnership { person } => person,
         Change::RetiredSetMemberRoles { .. } => {
             return Err("roles are assigned one at a time".into());

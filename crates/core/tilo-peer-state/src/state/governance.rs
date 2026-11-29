@@ -900,8 +900,13 @@ impl PeerGovernanceMut<'_> {
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {
-        if !change.is_custom_role_change() && !matches!(change, Change::SetScopedRole { .. }) {
-            return Err("expected a custom role change or a share".into());
+        if !change.is_custom_role_change()
+            && !matches!(
+                change,
+                Change::SetScopedRole { .. } | Change::SetDeviceWork { .. }
+            )
+        {
+            return Err("expected a custom role change, a share or where one's work runs".into());
         }
         self.peer.require_member_writer(key, now)?;
         let document = self

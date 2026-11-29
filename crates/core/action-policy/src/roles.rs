@@ -207,6 +207,10 @@ pub mod governance {
     /// is granted it, so it is not among [`ALL`]; it names the change for
     /// whoever reads the workspace's members.
     pub const JOIN: &str = "join";
+    /// Say whether one device runs a person's own work in the workspace (their shortcuts, their
+    /// agents' turns, the calls their other devices offload). Each person says it of their own
+    /// work, and nobody of anyone else's: nobody is granted it, so it is not among [`ALL`].
+    pub const SET_DEVICE_WORK: &str = "set-device-work";
 
     pub const ALL: [&str; 15] = [
         ADD_MEMBER,

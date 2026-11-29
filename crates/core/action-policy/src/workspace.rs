@@ -50,6 +50,11 @@ pub struct WorkspacePolicy {
     /// The custom roles assigned to each member, in addition to their preset.
     #[serde(default)]
     pub assigned_roles: BTreeMap<String, BTreeSet<String>>,
+    /// The devices each person runs none of their own work on here, by person id, each device by
+    /// its key in lowercase hex ([`Change::SetDeviceWork`]): the person's own say, which every
+    /// host of the workspace reads, whoever's device it is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub excluded_from_work: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A [`WorkspacePolicy`] as written, before its built-in roles are brought to
@@ -68,6 +73,8 @@ struct StoredWorkspacePolicy {
     custom_roles: BTreeMap<String, String>,
     #[serde(default)]
     assigned_roles: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    excluded_from_work: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A member's roles as written: one role over the whole workspace, as policies were written
@@ -97,6 +104,7 @@ impl From<StoredWorkspacePolicy> for WorkspacePolicy {
             grants: stored.grants,
             custom_roles: stored.custom_roles,
             assigned_roles: stored.assigned_roles,
+            excluded_from_work: stored.excluded_from_work,
         }
         .with_current_roles()
     }
@@ -176,6 +184,14 @@ pub enum Change {
         scope: TreePath,
         role: Option<Role>,
     },
+    /// Run `person`'s own work on the device whose key is `device` (lowercase hex) again
+    /// (`runs`), or run none of it there: the person alone says it, of their own work, with no
+    /// grant, and every host of the workspace reads it ([`WorkspacePolicy::excludes_work`]).
+    SetDeviceWork {
+        person: String,
+        device: String,
+        runs: bool,
+    },
 }
 
 impl Change {
@@ -200,6 +216,7 @@ impl Change {
             Self::Unrestrict { .. } => governance::UNRESTRICT,
             Self::SetRole { .. } => governance::SET_ROLE,
             Self::TransferOwnership { .. } => governance::TRANSFER_OWNERSHIP,
+            Self::SetDeviceWork { .. } => governance::SET_DEVICE_WORK,
             Self::Grant(_)
             | Self::DefineRole { .. }
             | Self::RetiredSetMemberRoles { .. }
@@ -227,6 +244,7 @@ impl Change {
             | Self::SetRole { person, .. }
             | Self::RetiredSetMemberRoles { person, .. }
             | Self::SetMemberCustomRole { person, .. }
+            | Self::SetDeviceWork { person, .. }
             | Self::TransferOwnership { person } => Some(person),
             Self::SetScopedRole { grantee, .. } => grantee.person_id(),
             Self::Grant(_)
@@ -408,6 +426,7 @@ impl WorkspacePolicy {
             grants,
             custom_roles: BTreeMap::new(),
             assigned_roles: BTreeMap::new(),
+            excluded_from_work: BTreeMap::new(),
         }
     }
 
@@ -425,6 +444,7 @@ impl WorkspacePolicy {
             grants,
             custom_roles: BTreeMap::new(),
             assigned_roles: BTreeMap::new(),
+            excluded_from_work: BTreeMap::new(),
         }
     }
 
@@ -612,6 +632,43 @@ impl WorkspacePolicy {
                 Lifetime::Until(at) => Some(at),
                 _ => None,
             })
+    }
+
+    /// Run a person's own work on a device again, or none of it there
+    /// ([`Change::SetDeviceWork`]; `apply` hands it nothing else).
+    fn set_work(&mut self, work: Change) {
+        let Change::SetDeviceWork {
+            person,
+            device,
+            runs,
+        } = work
+        else {
+            return;
+        };
+        if runs {
+            if let std::collections::btree_map::Entry::Occupied(mut entry) =
+                self.excluded_from_work.entry(person)
+            {
+                entry.get_mut().remove(&device);
+                if entry.get().is_empty() {
+                    entry.remove();
+                }
+            }
+        } else {
+            self.excluded_from_work
+                .entry(person)
+                .or_default()
+                .insert(device);
+        }
+    }
+
+    /// Whether `person` runs none of their own work on the device whose key is `device`, as they
+    /// said in this workspace ([`Change::SetDeviceWork`]).
+    #[must_use]
+    pub fn excludes_work(&self, person: &str, device: &[u8; 32]) -> bool {
+        self.excluded_from_work
+            .get(person)
+            .is_some_and(|devices| devices.contains(&hex::encode(device)))
     }
 
     #[must_use]
@@ -1142,6 +1199,16 @@ impl WorkspacePolicy {
         if is_leaving(actor_person, change) {
             return Ok(Vec::new());
         }
+        // Where a person's own work runs is theirs to say, and nobody else's: no grant gives it.
+        if let Change::SetDeviceWork { person, .. } = change {
+            return if person == actor_person {
+                Ok(Vec::new())
+            } else {
+                Err(Refusal::NotPermitted(format!(
+                    "only {person} says which devices run their work"
+                )))
+            };
+        }
         // A person may always write what their own agent may do, and what it
         // may not, in a workspace they take part in: their say over their own
         // agent needs no governance there, so a stop
@@ -1390,6 +1457,7 @@ impl WorkspacePolicy {
             }
             // Refused by `check_change` before it is reached.
             Change::RetiredSetMemberRoles { .. } => {}
+            work @ Change::SetDeviceWork { .. } => self.set_work(work),
             Change::SetMemberCustomRole {
                 person,
                 role,
@@ -1602,6 +1670,7 @@ impl WorkspacePolicy {
                 scope,
                 role,
             } => self.check_scoped_role(actor, grantee, scope, *role, cx),
+            Change::SetDeviceWork { device, .. } => Self::check_device_key(device),
         }
     }
 
@@ -1794,6 +1863,21 @@ impl WorkspacePolicy {
             Self::check_within(actor, grant, cx)?;
         }
         Ok(())
+    }
+
+    /// Whether `device` names a device as a change keeps it: its 32-byte key in lowercase hex.
+    fn check_device_key(device: &str) -> Result<(), Refusal> {
+        let key = device.len() == 64
+            && device
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if key {
+            Ok(())
+        } else {
+            Err(Refusal::NotPermitted(format!(
+                "{device} is no device's key"
+            )))
+        }
     }
 
     fn check_administration_change(

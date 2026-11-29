@@ -45,6 +45,7 @@ fn decide_at(grants: &[Grant], node: &TreePath, kind: ActionKind, consequential:
         grants: grants.to_vec(),
         custom_roles: std::collections::BTreeMap::default(),
         assigned_roles: std::collections::BTreeMap::default(),
+        excluded_from_work: std::collections::BTreeMap::default(),
     };
     let verdict = Authority::person(policy.party_of_agent(AGENT, PERSON)).decide(node, kind, &cx());
     verdict.parts.first().map_or(Answer::Deny, |decision| {
@@ -440,6 +441,7 @@ fn policy_with(grants: Vec<Grant>) -> WorkspacePolicy {
         grants,
         custom_roles: std::collections::BTreeMap::default(),
         assigned_roles: std::collections::BTreeMap::default(),
+        excluded_from_work: std::collections::BTreeMap::default(),
     }
 }
 
@@ -654,6 +656,7 @@ fn the_workspaces_denial_of_an_agent_reaches_it_for_every_person() {
         ],
         custom_roles: std::collections::BTreeMap::default(),
         assigned_roles: std::collections::BTreeMap::default(),
+        excluded_from_work: std::collections::BTreeMap::default(),
     };
     let agent_part = |node: &TreePath, kind| {
         let mut verdict =

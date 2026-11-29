@@ -1094,29 +1094,16 @@ async fn a_paused_shortcut_fires_nothing_until_it_is_resumed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_firing_no_allowed_device_takes_waits_in_sight_and_runs_once_one_is_allowed() {
     use tilo_action_services::workspace_invocations::{Origin, WaitingReason};
-    use tilo_workspace_service::workspaces::person_workspace;
-    use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices};
 
     let dir = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
     let host = test_host(dir.path(), &key, &cert).await;
     let workspaces = host.workspaces();
     let workspace = workspaces.create("Waiting").await.unwrap().workspace;
-    let own = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
-    workspaces
-        .create_workspace("Servers", Some(&own))
-        .await
-        .unwrap();
-    person_workspace::apply(workspaces, DEVICES, Devices::keeping(&cert).unwrap())
-        .await
-        .unwrap();
-    person_workspace::apply(
-        workspaces,
-        DEVICES,
-        Devices::setting_work(&cert.device_public_key, false),
+    tilo_workspace_service::workspaces::fixtures::setting_work(
+        workspaces, &workspace, &cert, false,
     )
-    .await
-    .unwrap();
+    .await;
     let moment = tilo_clock::unix_now_ms_i64() - 1_000;
     save_signed(
         workspaces,
@@ -1163,13 +1150,8 @@ async fn a_firing_no_allowed_device_takes_waits_in_sight_and_runs_once_one_is_al
     );
     assert!(waiting.ended_ms.is_none());
 
-    person_workspace::apply(
-        workspaces,
-        DEVICES,
-        Devices::setting_work(&cert.device_public_key, true),
-    )
-    .await
-    .unwrap();
+    tilo_workspace_service::workspaces::fixtures::setting_work(workspaces, &workspace, &cert, true)
+        .await;
     run_once(&mut runner).await;
     assert_eq!(
         started.0.lock().unwrap().len(),

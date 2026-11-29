@@ -19,8 +19,6 @@ use tilo_workspace_service::workspaces::fixtures::{
     admit, agents_listed as agents, ask_agents as ask, hosting_device, offered_agents as offered,
     test_host,
 };
-use tilo_workspace_service::workspaces::person_workspace;
-use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices};
 
 use crate::agents::agent_keys::AgentKeys;
 use crate::agents::triggered;
@@ -224,23 +222,12 @@ async fn an_agent_installs_with_its_triggers_pauses_resumes_and_leaves_with_them
         "a resumed agent's trigger starts its turn"
     );
 
-    // The person can stop this device running their work: their own record of their devices
-    // excludes it, and the agent's turn then waits for a device they allow.
-    let own = tilo_server_protocol::servers::person_workspace_id(&owner.user_public_key);
-    workspaces
-        .create_workspace("Servers", Some(&own))
-        .await
-        .unwrap();
-    person_workspace::apply(workspaces, DEVICES, Devices::keeping(&owner).unwrap())
-        .await
-        .unwrap();
-    person_workspace::apply(
-        workspaces,
-        DEVICES,
-        Devices::setting_work(&owner.device_public_key, false),
+    // The person can stop this device running their work: they say so in the workspace, and the
+    // agent's turn then waits for a device they allow.
+    tilo_workspace_service::workspaces::fixtures::setting_work(
+        workspaces, &workspace, &owner, false,
     )
-    .await
-    .unwrap();
+    .await;
     let excluded = triggered::started_here(workspaces, &scout, &place("m-excluded"));
     assert_eq!(
         work::takes_turn(workspaces, &workspace, &excluded)
@@ -249,13 +236,10 @@ async fn an_agent_installs_with_its_triggers_pauses_resumes_and_leaves_with_them
         Some(NotTaken::Ineligible(Ineligible::Excluded)),
         "an excluded device takes no agent turn"
     );
-    person_workspace::apply(
-        workspaces,
-        DEVICES,
-        Devices::setting_work(&owner.device_public_key, true),
+    tilo_workspace_service::workspaces::fixtures::setting_work(
+        workspaces, &workspace, &owner, true,
     )
-    .await
-    .unwrap();
+    .await;
     let allowed = triggered::started_here(workspaces, &scout, &place("m-allowed"));
     assert!(
         work::takes_turn(workspaces, &workspace, &allowed)
