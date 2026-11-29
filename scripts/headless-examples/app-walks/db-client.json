@@ -53,13 +53,13 @@
           "press_any": ["SQLite"]
         },
         {
-          "click_any": ["Connection name"]
+          "press_any": ["Connection name"]
         },
         {
           "type": "Walk database"
         },
         {
-          "click_any": ["~/Documents/app.sqlite"]
+          "press_any": ["~/Documents/app.sqlite"]
         },
         {
           "type": "~/db-client-walk.sqlite"
@@ -88,7 +88,7 @@
       "said": "Run a statement that makes a table, confirming it first",
       "ops": [
         {
-          "click_any": ["Write a SQL query", "SQL"]
+          "press_any": ["Write a SQL query", "SQL"]
         },
         {
           "chord": ["Control", "a"]
@@ -122,7 +122,7 @@
       "said": "Write rows and read them back in the result grid",
       "ops": [
         {
-          "click_any": ["Write a SQL query", "SQL"]
+          "press_any": ["Write a SQL query", "SQL"]
         },
         {
           "chord": ["Control", "a"]
@@ -140,7 +140,7 @@
           "wait_for": { "prefix": "Changed 2" }
         },
         {
-          "click_any": ["Write a SQL query", "SQL"]
+          "press_any": ["Write a SQL query", "SQL"]
         },
         {
           "chord": ["Control", "a"]
