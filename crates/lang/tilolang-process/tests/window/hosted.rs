@@ -93,6 +93,8 @@ mod chat;
 mod api;
 #[path = "hosted/books.rs"]
 mod books;
+#[path = "hosted/calculator.rs"]
+mod calculator;
 #[path = "hosted/counter.rs"]
 mod counter;
 #[path = "hosted/history.rs"]
