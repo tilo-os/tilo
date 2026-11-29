@@ -65,6 +65,25 @@ impl ControlSocket {
     }
 }
 
+/// Where in a checkout `cargo headless` says how to reach the session it runs there.
+pub const CHECKOUT_SESSION: &str = "target/headless/ready.json";
+
+/// The control socket of the headless session started from the checkout `dir` is in (`cargo
+/// headless`, which writes it to [`CHECKOUT_SESSION`]), when one is running: so `tilo-control
+/// snapshot` or `tilo open` run anywhere in a worktree reaches that worktree's session, and an
+/// agent beside another agent reaches its own, with nothing to set.
+#[must_use]
+pub fn checkout_session(dir: &std::path::Path) -> Option<PathBuf> {
+    dir.ancestors().find_map(|dir| {
+        let ready = std::fs::read_to_string(dir.join(CHECKOUT_SESSION)).ok()?;
+        let ready: serde_json::Value = serde_json::from_str(&ready).ok()?;
+        let control = PathBuf::from(ready.get("control")?.as_str()?);
+        // A session that stopped leaves its file; its socket went with its runtime directory.
+        std::os::unix::fs::FileTypeExt::is_socket(&std::fs::metadata(&control).ok()?.file_type())
+            .then_some(control)
+    })
+}
+
 /// The sockets a semantic request may go through, in the order to try them:
 /// the named development socket alone when `$TILO_TEST_CONTROL` is set;
 /// where a desktop session serves its admin socket in the private runtime
@@ -95,11 +114,18 @@ pub fn semantic_sockets(
     }
 }
 
-/// The sockets of this process's own environment.
+/// The sockets of this process's own environment: a development session it names, or the one
+/// started from the checkout it runs in ([`checkout_session`]), before any other.
 #[must_use]
 pub fn sockets_from_env() -> Vec<ControlSocket> {
+    let named = std::env::var_os(crate::TEST_CONTROL_ENV)
+        .filter(|named| !named.is_empty())
+        .or_else(|| {
+            let here = std::env::current_dir().ok()?;
+            checkout_session(&here).map(PathBuf::into_os_string)
+        });
     semantic_sockets(
-        std::env::var_os(crate::TEST_CONTROL_ENV),
+        named,
         std::env::var_os("XDG_RUNTIME_DIR"),
         daemon_socket(std::env::var_os(tilo_machine::DAEMON_PROFILE_VAR)),
     )

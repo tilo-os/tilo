@@ -25,7 +25,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use tilo_control::client::{connect, round_trip};
+use tilo_control::client::{checkout_session, connect, round_trip};
 use tilo_control::{TEST_CONTROL_ENV, admin_socket_path, default_socket_path};
 
 /// Which socket a command was routed to, so a failure to reach it can say
@@ -71,23 +71,6 @@ fn resolve_socket(
 
 /// Where `cargo headless` keeps a session it started from a checkout: its state directory under
 /// the checkout's target directory, and in it the file the session writes once it answers.
-const CHECKOUT_SESSION: &str = "target/headless/ready.json";
-
-/// The control socket of the headless session started from the checkout `dir` is in (`cargo
-/// headless`, which writes it to [`CHECKOUT_SESSION`]), when one is running: so `tilo-control
-/// snapshot` run anywhere in a worktree reaches that worktree's session, and an agent beside
-/// another agent reaches its own, with nothing to set.
-fn checkout_session(dir: &std::path::Path) -> Option<PathBuf> {
-    dir.ancestors().find_map(|dir| {
-        let ready = std::fs::read_to_string(dir.join(CHECKOUT_SESSION)).ok()?;
-        let ready: serde_json::Value = serde_json::from_str(&ready).ok()?;
-        let control = PathBuf::from(ready.get("control")?.as_str()?);
-        // A session that stopped leaves its file; its socket went with its runtime directory.
-        std::os::unix::fs::FileTypeExt::is_socket(&std::fs::metadata(&control).ok()?.file_type())
-            .then_some(control)
-    })
-}
-
 /// What to do when the socket cannot be reached: what it is, why it may be
 /// missing, and the route that works.
 fn connect_hint(kind: SocketKind, error: &std::io::Error) -> String {
@@ -233,7 +216,91 @@ impl Command {
             Self::StateDump { .. } | Self::Windows { .. } | Self::Raw { .. }
         )
     }
+
+    /// Whether the command is input the desktop answers on screen: the command returns once the
+    /// screen shows its effect ([`settle`]), so the next command acts on what it changed (a
+    /// `type` after the `click` that opens a field types into that field).
+    const fn is_input(&self) -> bool {
+        matches!(
+            self,
+            Self::Click { .. }
+                | Self::ClickAt { .. }
+                | Self::Drag { .. }
+                | Self::Wheel { .. }
+                | Self::Key { .. }
+                | Self::Type { .. }
+                | Self::Swipe { .. }
+                | Self::Pinch { .. }
+        )
+    }
 }
+
+/// How many frames the session has presented, as its `windows` op counts them.
+fn frames_presented(stream: &mut tilo_files::native::socket::Stream) -> Option<u64> {
+    round_trip(stream, r#"{"op":"windows","rows":false}"#)
+        .ok()?
+        .pointer("/answer/frames")?
+        .as_u64()
+}
+
+/// Wait until the screen shows what the input just sent did: the desktop draws its first frame
+/// after `before`, then draws no new one for [`SETTLED`]. Input that changes nothing on screen
+/// draws nothing, so the first frame is waited for only [`FIRST_FRAME`]; an animation that never
+/// rests (a spinner) is waited out for [`LONGEST`] at most.
+fn settle(stream: &mut tilo_files::native::socket::Stream, before: u64) {
+    use std::time::{Duration, Instant};
+    /// How long the desktop has to start answering input on screen.
+    const FIRST_FRAME: Duration = Duration::from_millis(500);
+    /// How long without a new frame is a screen at rest: several refreshes.
+    const SETTLED: Duration = Duration::from_millis(120);
+    /// The longest a command waits for the screen to come to rest.
+    const LONGEST: Duration = Duration::from_secs(3);
+    let began = Instant::now();
+    let (mut seen, mut changed) = (before, None::<Instant>);
+    while began.elapsed() < LONGEST {
+        let Some(now) = frames_presented(stream) else {
+            return;
+        };
+        if now != seen {
+            seen = now;
+            changed = Some(Instant::now());
+        }
+        match changed {
+            Some(at) if at.elapsed() >= SETTLED => return,
+            None if began.elapsed() >= FIRST_FRAME => return,
+            _ => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
+/// The session's answer to `cmd_json`. A click on a target by name that the screen does not show
+/// yet is asked again until it does, for [`TARGET_APPEARS_WITHIN`] at most: a window that has just
+/// opened draws its frame before its controls are laid out, and the person waits for the button
+/// they mean as well.
+fn answer_once_shown(
+    stream: &mut tilo_files::native::socket::Stream,
+    command: &Command,
+    cmd_json: &str,
+) -> std::io::Result<serde_json::Value> {
+    let began = std::time::Instant::now();
+    loop {
+        let response = round_trip(stream, cmd_json)?;
+        let unknown = response
+            .pointer("/err/code")
+            .and_then(serde_json::Value::as_str)
+            == Some("unknown_target");
+        if !(unknown
+            && matches!(command, Command::Click { .. })
+            && began.elapsed() < TARGET_APPEARS_WITHIN)
+        {
+            return Ok(response);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
+/// The longest a click waits for the target it names to be on screen.
+const TARGET_APPEARS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Top-level CLI invocation — the `--socket` override, if given, + the
 /// parsed subcommand. The effective path is settled by [`resolve_socket`].
@@ -1012,13 +1079,23 @@ fn main() -> ExitCode {
         }
     };
 
-    let response = match round_trip(&mut stream, &cmd_json) {
+    let before = if invocation.command.is_input() {
+        frames_presented(&mut stream)
+    } else {
+        None
+    };
+    let response = match answer_once_shown(&mut stream, &invocation.command, &cmd_json) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("tilo-control: socket round-trip: {e}");
             return ExitCode::from(2);
         }
     };
+    if let Some(before) = before
+        && response.get("ok").is_some()
+    {
+        settle(&mut stream, before);
+    }
     if let Some(refusal) = admin_socket_refusal(kind, &response) {
         eprintln!("{refusal}");
         return ExitCode::from(1);
@@ -1293,7 +1370,7 @@ mod tests {
         std::fs::create_dir_all(&deep).unwrap();
         let socket = state.join("c.sock");
         let ready = format!("{{\"control\": {:?}}}", socket.display().to_string());
-        std::fs::write(checkout.join(CHECKOUT_SESSION), ready).unwrap();
+        std::fs::write(checkout.join(tilo_control::client::CHECKOUT_SESSION), ready).unwrap();
         assert_eq!(
             checkout_session(&deep),
             None,
