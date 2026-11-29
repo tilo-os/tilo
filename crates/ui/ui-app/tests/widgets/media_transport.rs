@@ -225,7 +225,10 @@ fn a_narrow_transport_folds_the_rest_behind_more() {
     }
     let more = control(&h, "transport.more").expect("More is there");
     let play = control(&h, "transport.play").expect("play stays");
-    assert!((more.center().y - play.center().y).abs() < 1.0, "one row");
+    assert!(
+        more.center().y < play.center().y - 1.0,
+        "the fold stands with the words on the line above the controls"
+    );
     press(&mut h, "transport.more");
     let events = feed.take_events();
     let [TransportEvent::More(at)] = events.as_slice() else {
@@ -495,6 +498,45 @@ fn a_narrow_band_leaves_an_empty_cover_out() {
         empty[SONG].width(),
         covered[SONG].width()
     );
+}
+
+/// A narrow band stacks the cover and the words over the controls, and the controls stand in the
+/// middle of the band: the play button's centre is the band's, and the title is whole.
+#[test]
+fn a_narrow_band_stacks_its_song_over_centred_controls() {
+    use tilo_ui_base::text_render::{TextRenderer, TextWeight};
+    use tilo_ui_base::tokens::TextRole;
+
+    let theme = Theme::dark();
+    let mut m = Metrics::of(&theme);
+    m.time = 32.0;
+    m.target = 48.0;
+    let mut text = TextRenderer::new();
+    let style = theme.text(TextRole::Body).with_weight(TextWeight::Medium);
+    let (title, _) = text.measure_style("Clair de lune", None, &style);
+    for width in [320.0, 300.0] {
+        let (form, rects, _) = layout_for_test(&playing(), &handed_for_test(&actions()), &m, width);
+        assert_eq!(form, Form::Compact);
+        let centre = width / 2.0;
+        assert!(
+            (rects[PLAY].center().x - centre).abs() < 0.5,
+            "at {width}: the play button stands in the middle ({:.0} against {centre:.0})",
+            rects[PLAY].center().x
+        );
+        assert!(
+            rects[SONG].width() >= f64::from(title),
+            "at {width}: the title is whole ({:.0} for its {title:.0})",
+            rects[SONG].width()
+        );
+        assert!(
+            rects[SONG].y1 <= rects[PLAY].y0 + 0.5,
+            "at {width}: the words stand on their own line above the controls"
+        );
+        assert!(
+            rects[ART].y1 <= rects[PLAY].y0 + 0.5 || rects[ART].area() <= 0.0,
+            "at {width}: the cover stands above the controls"
+        );
+    }
 }
 
 /// A band never lays one control over another, however narrow it is and however large the type:

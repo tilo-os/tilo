@@ -244,7 +244,19 @@ pub(crate) mod metrics_local {
         }
 
         pub fn height(&self, form: Form) -> f64 {
-            2.0 * self.sibling + self.top(form) + self.tight + self.scrub()
+            let controls = self.control_side().max(self.play);
+            if form == Form::Compact {
+                // The cover and the words stand on their own line, the controls centred under
+                // them, and the rail under those.
+                2.0 * self.sibling
+                    + self.top(form)
+                    + self.related
+                    + controls
+                    + self.tight
+                    + self.scrub()
+            } else {
+                2.0 * self.sibling + self.top(form) + self.tight + self.scrub()
+            }
         }
     }
     /// The bands a transport lays its controls in at `width`: what a test outside this crate
@@ -1160,7 +1172,11 @@ const LIKE: usize = 2;
 const LYRICS: usize = 3;
 const SHUFFLE: usize = 4;
 const PREVIOUS: usize = 5;
+#[cfg(not(any(test, feature = "test-support")))]
 const PLAY: usize = 6;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub const PLAY: usize = 6;
 const NEXT: usize = 7;
 const REPEAT: usize = 8;
 #[cfg(not(any(test, feature = "test-support")))]
@@ -1753,6 +1769,9 @@ fn layout(
     let mid = y0 + top / 2.0;
     let scrub_y = y0 + top + m.tight;
     if form == Form::Compact {
+        // A narrow band stacks: the cover with the words that say what plays on top, and the
+        // controls centred under them, so neither takes the other's room.
+        let controls_h = m.control_side().max(m.play);
         let mut run = Run {
             rects: &mut rects,
             on,
@@ -1761,13 +1780,22 @@ fn layout(
         };
         run.push_back(MORE, m.control_side(), m.control_side(), m.sibling);
         run.push_back(VOLUME_MENU, m.control_side(), m.control_side(), m.sibling);
-        run.push_back(NEXT, m.skip, m.skip, m.related);
-        run.push_back(PLAY, m.play, m.play, m.related);
-        run.push_back(PREVIOUS, m.skip, m.skip, m.related);
-        let end = run.x;
-        place_song(&mut rects, on, m, (x0, end), top, mid);
+        let text_end = run.x;
+        place_song(&mut rects, on, m, (x0, text_end), top, mid);
+        let controls_y = y0 + top + m.related;
+        let controls_mid = controls_y + controls_h / 2.0;
+        let row = 2.0 * m.skip + m.play + 2.0 * m.related;
+        let mut run = Run {
+            rects: &mut rects,
+            on,
+            x: f64::midpoint(x0, x1) - row / 2.0,
+            mid: controls_mid,
+        };
+        run.push(PREVIOUS, m.skip, m.related);
+        run.push(PLAY, m.play, m.related);
+        run.push(NEXT, m.skip, 0.0);
         if known {
-            place_scrub(&mut rects, m, x0, x1, scrub_y);
+            place_scrub(&mut rects, m, x0, x1, controls_y + controls_h + m.tight);
         }
         return (form, rects, height);
     }
