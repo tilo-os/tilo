@@ -883,6 +883,68 @@ tilo_test_env::scenario! {
     }
 }
 
+tilo_test_env::scenario! {
+    /// E151: an action's address names a package, and a call reaches only the packages the
+    /// code names with `use` (or is, for its own). A raw address of a package this compile was
+    /// given and the code never names is one nothing reaches, so it is refused where it is
+    /// written, saying the `use` it needs. An id no package of the compile has is a device's
+    /// provider, answered however the app names it.
+    fn a_raw_address_names_a_package_the_code_uses_e151;
+
+    phase an_address_of_an_unnamed_package_is_refused_by_name;
+    {
+        let refused = compile_with(
+            "app t.x \"X\"\nfn f() -> Text {\n    return \"so.tilo.todo/todo-list#add\"\n}\n",
+            &[todo_meta()],
+        )
+        .expect_err("an address of an unnamed package reaches nothing");
+        let said = refused
+            .iter()
+            .find(|d| d.code == "E151")
+            .unwrap_or_else(|| panic!("{refused:#?}"));
+        assert!(
+            said.message.contains("use so.tilo.todo as todo"),
+            "{}",
+            said.message
+        );
+    }
+
+    phase an_address_a_verb_completes_names_its_package_too;
+    {
+        // `"tilo.vault/vault#{verb}"`: the leading words are the address, and the verb
+        // completed where the call runs names no other package.
+        let got = codes_with(
+            "fn f(verb: Text) -> Text {\n    return \"so.tilo.todo/todo-list#{verb}\"\n}\n",
+            &[todo_meta()],
+        );
+        assert!(got.iter().any(|code| code == "E151"), "{got:?}");
+    }
+
+    phase a_package_the_code_names_may_be_addressed;
+    {
+        let got = codes_with(
+            "use so.tilo.todo as todo\nfn f() -> Text {\n    return \"so.tilo.todo/todo-list#add\"\n}\n",
+            &[todo_meta()],
+        );
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    phase the_codes_own_address_is_no_unnamed_package;
+    {
+        // An app addressing its own actions names a package it is.
+        let got = codes("fn f() -> Text {\n    return \"t.x/things#act\"\n}\n");
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    phase an_id_no_package_of_this_compile_has_is_a_providers;
+    {
+        // A device's own provider answers calls addressed at it, package or no package: the
+        // address of an id this compile was given nothing under is left as it is written.
+        let got = codes("fn f() -> Text {\n    return \"tilo.device/devices#identities\"\n}\n");
+        assert!(got.is_empty(), "{got:?}");
+    }
+}
+
 /// Each error code, reported for a source that makes it.
 #[test]
 fn each_error_code_is_reported_for_a_source_that_makes_it() {

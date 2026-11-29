@@ -127,7 +127,10 @@ impl Checker<'_> {
             }
             ExprKind::Bool(b) => Ex::new(Ek::Bool(*b), Ty::Bool),
             ExprKind::Str(parts) if self.shows(e.span) => self.words(parts),
-            ExprKind::Str(parts) => self.string(parts),
+            ExprKind::Str(parts) => {
+                self.raw_address(parts, e.span);
+                self.string(parts)
+            }
             ExprKind::Ref(r) => self.ref_lit(r, e.span),
             ExprKind::Ident(name) => self.ident(name, e.span, exp),
             ExprKind::Tuple(items) => self.tuple(items, exp),
@@ -525,6 +528,51 @@ impl Checker<'_> {
             });
         }
         acc.unwrap_or_else(|| Ex::str(""))
+    }
+
+    /// A string literal holding an action's address — `<app>/<resource>#<action>`, the form
+    /// `actions.call` takes as `address` — names the package it calls. A package this module
+    /// neither is nor `use`s is one no call reaches: the workspace offers a program the actions
+    /// of the packages it names alone, so the raw address could only fail at its call. The
+    /// leading words are what is read, so an address a verb completes (`"tilo.vault/vault#{verb}"`)
+    /// still names its package. Words a person reads are not addresses, and are left alone.
+    /// An id this compile was given no package of is no package: a device's own provider answers
+    /// its address however the app names it, so that stays as it is.
+    fn raw_address(&mut self, parts: &[StrPart], span: Span) {
+        let Some(StrPart::Lit(lead)) = parts.first() else {
+            return;
+        };
+        let Some((app, rest)) = lead.split_once('/') else {
+            return;
+        };
+        // An address names a package (its id has a dot), a resource and the action after `#`:
+        // a web address, a path or a sentence is none of the three.
+        if app.is_empty()
+            || !app.contains('.')
+            || app.contains(':')
+            || app.contains(char::is_whitespace)
+            || rest.is_empty()
+            || !rest.contains('#')
+        {
+            return;
+        }
+        let named =
+            app == self.env.app
+                || self.env.imports.iter().any(|import| {
+                    import.app == app || import.previously.iter().any(|was| was == app)
+                });
+        if named || !self.env.known_packages.contains(app) {
+            return;
+        }
+        let alias = app.rsplit('.').next().unwrap_or(app);
+        self.err(
+            "E151",
+            span,
+            format!(
+                "`{app}` is called by its address, and this package never names it: a call \
+                 reaches only the packages it `use`s, so add `use {app} as {alias}`"
+            ),
+        );
     }
 
     /// `v` (a `Date` or `Time`) as a sentence that names it reads it, in the person's formats: a

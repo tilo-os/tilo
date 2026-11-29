@@ -77,6 +77,9 @@ pub struct Env {
     /// finds its own by this and never by its name.
     pub actions: HashMap<ast::NodeId, usize>,
     pub imports: Vec<Import>,
+    /// The ids of every package this compile was given, named with `use` or not: the packages a
+    /// raw action address could name, which one it does not `use` is a call nothing reaches.
+    pub known_packages: BTreeSet<String>,
     /// The apps the module names with `use`: an unqualified type name one of them declares is what
     /// the module means before one a package the platform put in scope declares, and one of the
     /// module's own is what it means before either.
@@ -755,6 +758,7 @@ pub fn resolve(
 ) -> Env {
     let env = Env {
         app: app.map_or_else(|| module.app.id.clone(), str::to_owned),
+        known_packages: imports.iter().map(|meta| meta.app.clone()).collect(),
         ..Env::default()
     };
     let mut r = Resolver {
