@@ -14,6 +14,9 @@ pub(crate) struct ResolvedAction {
     /// The path to the resource it is published on.
     pub(super) path: String,
     pub(super) descriptor: ActionDescriptor,
+    /// Whether a provider registered on this device answers it at the device's own address
+    /// ([`McpServer::device_action`]): no app's record, so its change shows no app's window.
+    pub(super) device_own: bool,
 }
 
 /// Paths a session keeps resolved at most: a session naming ever new paths
@@ -152,6 +155,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 provider,
                 path: resource,
                 descriptor,
+                device_own: true,
             },
             arguments,
         )))
@@ -197,7 +201,15 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             path: known.path,
             descriptor: Box::new(known.descriptor),
             provider: known.provider,
-            app_id: known.app_id,
+            // A device's own provider is registered under its own name (`tilo.device`, which
+            // signs a device in and renews its certificates), which reads as an app's: named
+            // as no app's, its change opens no window ("Device — not installed") in front of
+            // the person for a call that changed no record of theirs.
+            app_id: if known.device_own {
+                String::new()
+            } else {
+                known.app_id
+            },
         })
     }
 
@@ -265,6 +277,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     provider: call.provider,
                     path: call.path,
                     descriptor: call.action,
+                    device_own: false,
                 }),
                 arguments,
             )),

@@ -265,3 +265,116 @@ fn a_create_answers_the_link_minted_with_it_and_a_second_asks_only_the_invocatio
         );
     });
 }
+
+/// A device's own provider, registered under its own name as `tilo.device` is: it publishes
+/// `devices#renew`, and records what it is asked.
+#[derive(Clone, Default)]
+struct Device {
+    invoked: Arc<Mutex<Vec<InvokeRequest>>>,
+}
+
+impl Device {
+    const PROVIDER: &'static str = "tilo.device";
+}
+
+impl ActionProvider for Device {
+    fn query(
+        &self,
+        _caller: &Caller,
+        query: CatalogueQuery,
+    ) -> Pending<Result<CataloguePage, ActionCallError>> {
+        let mut renew = row(
+            "devices",
+            "",
+            Some(descriptor("devices", "renew", OperationKind::Document)),
+        );
+        renew.provider = Self::PROVIDER.into();
+        renew.app_id = Self::PROVIDER.into();
+        let rows = if query.provider.is_some() || query.target.is_some() {
+            vec![renew]
+        } else {
+            Vec::new()
+        };
+        let mut page = CataloguePage::from_rows("1".into(), rows, &query);
+        page.providers = vec![CatalogueProvider {
+            provider: Self::PROVIDER.into(),
+            app_id: Self::PROVIDER.into(),
+            workspace: "workspace".into(),
+            document_id: String::new(),
+            browsable: true,
+        }];
+        Pending::ready(Ok(page))
+    }
+
+    fn invoke(
+        &self,
+        _caller: &Caller,
+        request: InvokeRequest,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let invocation = request.invocation;
+        self.invoked.lock().unwrap().push(request);
+        Pending::ready(Ok(InvocationReceipt {
+            invocation,
+            status: ReceiptStatus::Accepted,
+        }))
+    }
+
+    fn observe(
+        &self,
+        _caller: &Caller,
+        id: &tilo_actions::InvocationId,
+    ) -> Option<InvocationState> {
+        self.invoked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.invocation == *id)
+            .then_some(())?;
+        Some(InvocationState::new(
+            *id,
+            InvocationUpdate::Succeeded {
+                invocation: *id,
+                output: tilo_actions::ActionOutput::default(),
+            },
+        ))
+    }
+
+    fn cancel(
+        &self,
+        _caller: &Caller,
+        _id: &tilo_actions::InvocationId,
+    ) -> Pending<Result<(), ActionCallError>> {
+        Pending::ready(Ok(()))
+    }
+}
+
+/// A change an agent makes of the device itself (as the person's session renews the device's
+/// certificates when it starts) is the device's, not an app's: it opens no window, where a
+/// "Device — not installed" one would stand in front of the person.
+#[test]
+fn a_change_of_the_device_itself_opens_no_window() {
+    let device = Device::default();
+    run(async {
+        let server = McpServer::for_agent(device.clone(), "workspace".into(), "claude-code", "ada")
+            .with_agent_session("mcp:test");
+        let (text, failed) = tool(&server, "tilo_do", json!({"path": "devices#renew"})).await;
+        assert!(!failed, "{text}");
+        let asked: Vec<String> = device
+            .invoked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| {
+                format!(
+                    "{}#{}",
+                    request.target.address.resource, request.target.address.action
+                )
+            })
+            .collect();
+        assert_eq!(
+            asked,
+            ["devices#renew"],
+            "only the device's own action was asked: {text}"
+        );
+    });
+}
