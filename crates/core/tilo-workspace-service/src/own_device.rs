@@ -26,6 +26,7 @@ use crate::workspaces::{
     KeysFuture, MemberDevice,
 };
 
+#[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
 pub use crate::workspaces::sealed_documents::OPEN_WAIT;
 
 /// The device a service is opened for: the certificate its person issued it, and what signs as

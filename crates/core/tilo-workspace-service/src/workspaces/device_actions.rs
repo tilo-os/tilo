@@ -1987,17 +1987,6 @@ async fn served_invocation_running(
     }
 }
 
-/// A device that runs no apps runs no connection an app's call could be forwarded for, and so
-/// serves none.
-#[cfg(not(all(feature = "apps", not(target_arch = "wasm32"))))]
-async fn serves_live(
-    _: &Arc<DeviceWork>,
-    _: &Caller,
-    _: &InvokeRequest,
-) -> Result<(), ActionCallError> {
-    Err(not_served())
-}
-
 /// Whether `apps.0`'s own grants in `workspace` let it run `request`, an action of `apps.1`:
 /// what an app's call for someone is bounded by beside that person's access.
 #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
@@ -2051,6 +2040,10 @@ async fn app_may(
 /// it.
 #[cfg(not(all(feature = "apps", not(target_arch = "wasm32"))))]
 impl Answers {
+    #[expect(
+        clippy::unused_self,
+        reason = "the stand-in refuses every call without reading what the answers hold"
+    )]
     fn served(
         &self,
         caller: &Caller,

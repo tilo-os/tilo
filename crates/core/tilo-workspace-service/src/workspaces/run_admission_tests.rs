@@ -185,9 +185,11 @@ async fn a_run_under_another_devices_certificate_is_a_foreign_devices() {
 }
 
 /// What a host's dispatch is handed back once its person answers: the calls it runs again.
+#[cfg(feature = "apps")]
 #[derive(Default)]
 struct Handed(std::sync::Mutex<Vec<tilo_actions::InvocationId>>);
 
+#[cfg(feature = "apps")]
 impl tilo_actions::remote::asked::AskedDispatch for Handed {
     fn context(&self, invocation: tilo_actions::InvocationId) -> serde_json::Value {
         serde_json::json!({ "invocation": invocation.0.to_string() })

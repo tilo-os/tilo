@@ -73,6 +73,7 @@ impl HostedWorkspace {
 
 /// What a workspace says, in its catalogue, when an app is not in it and could not be added for
 /// what was about to write its records there.
+#[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
 const NOT_ADDED: &str = "app-import-not-added";
 
 /// The arguments of the workspace's own install of `release`, leaving a version it already runs
@@ -200,6 +201,7 @@ impl Workspaces {
     /// no version of it, the release this device can install it at (`releases`) goes in through
     /// the workspace's own install, as this device's person, if they may add apps. Otherwise
     /// nothing of the app is written, and the reason names it.
+    #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
     pub(super) async fn runs_or_installs(
         &self,
         workspace: &str,

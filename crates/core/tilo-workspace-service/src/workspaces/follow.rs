@@ -64,6 +64,13 @@ impl Workspaces {
     /// against the writes it stands in for now. The stores keep those writes until every device
     /// with the record's keys has checked it, so a copy that took one on a replay and never
     /// checked it would keep them everywhere for good.
+    #[cfg_attr(
+        not(feature = "device-keys"),
+        expect(
+            clippy::needless_pass_by_ref_mut,
+            reason = "a device that keeps keys checks a compaction's writes through it"
+        )
+    )]
     pub(super) async fn follow_kept_checked(
         &self,
         workspace: &mut HostedWorkspace,

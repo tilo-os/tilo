@@ -26,6 +26,7 @@ use automerge::{Automerge, Change as AmChange, ChangeHash, ROOT, ReadDoc as _};
 use collab_types::is_store_document;
 use tilo_resource_store::{Admit, Received, Refusal, Schema, Store};
 
+#[cfg(any(feature = "apps", feature = "agents"))]
 use super::wanted_keys::write_with_keys;
 use super::wanted_keys::{Unkept, WantedKeys};
 use super::{HostedWorkspace, Workspaces};
@@ -609,6 +610,7 @@ impl Resources {
 
     /// Holds `query` open as `reader` may read it: its first page now, then each page a change
     /// makes different, until the receiver is dropped.
+    #[cfg(feature = "apps")]
     fn open_query(
         &mut self,
         query: collab_types::store::Query,
@@ -1787,6 +1789,7 @@ impl Workspaces {
 
     /// Commit an existing, staged resource update while the workspace remains held.
     /// Check the same store and peer admissions that will take the retained frame.
+    #[cfg(any(feature = "apps", feature = "agents"))]
     async fn commit_resource_update(
         &self,
         hosted: &mut HostedWorkspace,
@@ -2021,6 +2024,7 @@ impl Workspaces {
     /// the workspace once it holds it: a frame is carried only after the write is kept, so a
     /// write the store or the workspace refuses leaves nothing of it on the wire, under the
     /// numbers its store's next draft takes again.
+    #[cfg(any(feature = "apps", feature = "agents"))]
     async fn keep_resource_write(
         &self,
         hosted: &mut HostedWorkspace,
@@ -2208,6 +2212,7 @@ impl Workspaces {
     /// what search reads of one document at a time, from the store the workspace is read
     /// through, without its lock. `None` when this server does not know what the workspace is
     /// read through yet.
+    #[cfg(any(feature = "apps", feature = "agents"))]
     pub(crate) fn held_resources(
         &self,
         workspace: &str,
@@ -2545,6 +2550,7 @@ pub(crate) struct AgentRow {
 impl Workspaces {
     /// Commit `command` as an update of the fields of a resource every member reads that stays
     /// where it is, when it is one: `false` for any other command, which is drafted whole.
+    #[cfg(any(feature = "apps", feature = "agents"))]
     async fn put_in_place(
         &self,
         hosted: &mut HostedWorkspace,
@@ -2869,6 +2875,7 @@ impl Workspaces {
     /// workspace has taken in yet, and those the workspace refused, as this device's sync keeps
     /// them ([`tilo_peer_state::reach`]): what the app's views read as `reach(r)`. An app asks
     /// only of its own records.
+    #[cfg(any(feature = "apps", feature = "agents"))]
     fn record_reach(
         &self,
         workspace: &str,
@@ -2905,6 +2912,7 @@ impl Workspaces {
     /// Whether this device runs `app`'s action `address` on `inputs`, which runs once in
     /// `workspace` ([`crate::work::Turn::Once`]); with `done`, keep that it ran and let the turn
     /// go. Asking again while this device runs it renews its claim.
+    #[cfg(any(feature = "apps", feature = "agents"))]
     pub(crate) async fn once_turn(
         &self,
         workspace: &str,
@@ -3667,6 +3675,7 @@ fn writes_kind(command: &collab_types::store::wire::Command, kind: &str) -> bool
 /// # Errors
 /// An app's write that names a person other than the one whose session the route is certified
 /// for, or on a kind that is not its own author-only one.
+#[cfg(feature = "apps")]
 fn stamp_resource_invoker(
     command: &mut collab_types::store::wire::Command,
     device: &(String, String),
@@ -3754,6 +3763,7 @@ pub fn person_reading(caller: &tilo_actions::remote::Caller) -> String {
 /// Refuse the writes `unserved` (each a resource type and the verb the app named it by) that the
 /// caller `viewer`, whom the device opened this view of `app` for, may not make: a view runs
 /// with its viewer's permissions, never the device's.
+#[cfg(feature = "apps")]
 fn may_write_as_viewer(
     hosted: &HostedWorkspace,
     viewer: &tilo_actions::remote::Caller,
@@ -4134,6 +4144,7 @@ fn all_places(store: &Store) -> std::collections::HashMap<String, RecordPlace> {
 
 /// [`indexed_place`] and each record above it, by id: the chain an origin's write of `id` of
 /// `kind` stands in.
+#[cfg(any(feature = "apps", feature = "agents"))]
 fn chain_places(
     store: &Store,
     places: &mut std::collections::HashMap<String, RecordPlace>,

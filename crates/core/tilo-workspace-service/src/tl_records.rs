@@ -358,6 +358,13 @@ pub struct Record {
     reader: String,
     /// The reactor a command waits on. A record without one only reads, waiting as a search
     /// does.
+    #[cfg_attr(
+        not(feature = "apps"),
+        expect(
+            dead_code,
+            reason = "the reactor an app's record writes run on; no app writes without `apps`"
+        )
+    )]
     runtime: Option<tokio::runtime::Handle>,
     /// The first write the workspace refused, as it said why: shared by every copy, so a
     /// program that ran on one learns its run was refused ([`Self::refused`]).

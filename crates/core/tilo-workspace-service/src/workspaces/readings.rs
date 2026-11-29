@@ -37,10 +37,24 @@ pub(super) struct Reading {
     pub(super) root: std::path::PathBuf,
     /// The workspace as its document described it last, by that document's heads: what every
     /// command an app sends is admitted against, built again only once the document changes.
+    #[cfg_attr(
+        not(any(feature = "apps", test)),
+        expect(
+            dead_code,
+            reason = "read by the workspace authority tests build; no app reads it without `apps`"
+        )
+    )]
     described: Arc<std::sync::Mutex<Option<Described>>>,
 }
 
 /// A workspace's description, and the heads of the document and the apps it was built from.
+#[cfg_attr(
+    not(any(feature = "apps", test)),
+    expect(
+        dead_code,
+        reason = "built and read by the workspace authority tests; no app reads it without `apps`"
+    )
+)]
 struct Described {
     heads: Option<Vec<automerge::ChangeHash>>,
     /// The apps the copy read the workspace running, which its description's rights name and
@@ -240,6 +254,13 @@ impl Reading {
     /// The workspace `id` as its document describes it now ([`super::describe`]). Its document's
     /// heads are read under the replica's lock; the description is built again only when they
     /// or the apps the copy read it running moved, from the replica borrowed, never a copy of it.
+    #[cfg_attr(
+        not(any(feature = "apps", test)),
+        expect(
+            dead_code,
+            reason = "read by the workspace authority tests; no app reads it without `apps`"
+        )
+    )]
     fn described(&self, id: WorkspaceId) -> Option<Arc<tilo_desktop_model::Workspace>> {
         let peer = self.replica.lock();
         let heads = peer.workspace_heads();

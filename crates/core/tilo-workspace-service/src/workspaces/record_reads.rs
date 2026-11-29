@@ -658,6 +658,10 @@ impl RecordReads {
 
     /// Without the apps' policy a device acts by its membership alone, and nothing else does.
     #[cfg(not(all(feature = "apps", not(target_arch = "wasm32"))))]
+    #[expect(
+        clippy::unused_self,
+        reason = "the stand-in decides by membership alone, reading nothing of the reader"
+    )]
     fn actor_decides(
         &self,
         _state: &StatePeer,

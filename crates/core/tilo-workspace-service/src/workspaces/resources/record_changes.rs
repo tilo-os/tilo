@@ -131,6 +131,7 @@ impl Workspaces {
     /// bring it to: none of a record the store holds nothing of. A head the record lacks is one
     /// of the app's own changes it has not handed over yet, and says nothing of what it holds
     /// besides.
+    #[cfg(any(feature = "apps", test))]
     pub(in crate::workspaces) async fn opened_record_changes(
         &self,
         workspace: &str,
@@ -193,6 +194,7 @@ impl Workspaces {
 
     /// The ids of `app`'s records `workspace`'s store holds: each resource of a kind the app
     /// declares.
+    #[cfg(any(feature = "apps", feature = "agents"))]
     pub(in crate::workspaces) async fn app_records(
         &self,
         workspace: &str,
@@ -279,6 +281,7 @@ impl Workspaces {
     /// `action` is the action the changes are one part of when it wrote other records of the app
     /// too, which come as writes of their own: the store takes the record's changes once every
     /// record's are here, so a refused or lost write of one leaves every record as it was.
+    #[cfg(feature = "apps")]
     pub(in crate::workspaces) async fn opened_record_change(
         &self,
         workspace: &str,
@@ -829,7 +832,7 @@ impl Workspaces {
     ///
     /// # Errors
     /// The workspace is not held here, or its store refuses the record.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
     pub(in crate::workspaces) async fn found_record(
         &self,
         workspace: &str,
