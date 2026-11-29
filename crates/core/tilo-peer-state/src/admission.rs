@@ -589,8 +589,10 @@ pub(crate) fn index_of_one_settled_map(bytes: &[u8]) -> std::borrow::Cow<'_, [u8
 /// One entry of an index: the write's key and the hash of its bytes.
 pub(crate) type Entry<'a> = (&'a AdmissionKey, &'a [u8; 32]);
 
-/// Entries an index keeps apart before it settles them.
-const RECENT_ADMISSIONS: usize = 256;
+/// Entries an index keeps apart before it settles them. Every write copies them with the state
+/// it is checked on and keeps them again with its own change, so they stay few; an entry is
+/// merged into a larger run only each time the entries settled after it double.
+const RECENT_ADMISSIONS: usize = 32;
 fn count_bytes(mut count: usize) -> usize {
     let mut bytes = 1usize;
     while count >= 128 {
@@ -1206,7 +1208,7 @@ mod tests {
             };
             let mut index = ExactAdmissions::default();
             // Out of key order, past three settlings.
-            for sequence in (0..3 * RECENT_ADMISSIONS as u64 + 40).rev() {
+            for sequence in (0..3 * RECENT_ADMISSIONS as u64 + 20).rev() {
                 index.insert(&admission(sequence)).unwrap();
             }
             let copy = index.clone();
@@ -1218,7 +1220,7 @@ mod tests {
             let mut sorted = keys.clone();
             sorted.sort();
             assert_eq!(keys, sorted);
-            assert_eq!(keys.len(), 3 * RECENT_ADMISSIONS + 40);
+            assert_eq!(keys.len(), 3 * RECENT_ADMISSIONS + 20);
             let bytes = index.encode().unwrap();
             let runs: Vec<_> = index.settled.iter().map(|run| &run.entries).collect();
             let marks = BTreeMap::<WriterKey, u64>::new();
@@ -1235,7 +1237,7 @@ mod tests {
             // settling merges it.
             let parts = index.encode_parts().unwrap();
             let again = copy.encode_parts().unwrap();
-            assert_eq!(parts.runs.len(), 2, "768 settled entries are runs of 512 and 256");
+            assert_eq!(parts.runs.len(), 2, "three settlings are a run of two and a run of one");
             for (run, shared) in parts.runs.iter().zip(&again.runs) {
                 assert!(std::sync::Arc::ptr_eq(run, shared));
             }
@@ -1243,7 +1245,7 @@ mod tests {
             for sequence in 1000..1000 + RECENT_ADMISSIONS as u64 {
                 grown.insert(&admission(sequence)).unwrap();
             }
-            // The new run merged with the run of 256, and then with the run of 512: one run.
+            // The new run merged with the run of one settling, and then with the run of two: one run.
             let resettled = grown.encode_parts().unwrap();
             assert_eq!(resettled.runs.len(), 1);
             assert!(!std::sync::Arc::ptr_eq(&parts.runs[0], &resettled.runs[0]));

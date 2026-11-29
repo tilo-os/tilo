@@ -80,7 +80,17 @@ enum Appending<'a> {
 /// A [`PeerPart`] as a change is appended: always [`PeerPart::Inline`].
 #[derive(Serialize)]
 enum AppendedPart<'a> {
-    Inline(&'a [u8]),
+    Inline(Bytes<'a>),
+}
+
+/// Bytes written whole, as a `Vec<u8>` reads them back: postcard writes both as their length
+/// and then the bytes, but a slice serialized element by element costs a call per byte.
+struct Bytes<'a>(&'a [u8]);
+
+impl Serialize for Bytes<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(self.0)
+    }
 }
 
 /// A workspace's parts directory and what this process knows it holds.
@@ -451,7 +461,7 @@ impl PeerParts {
                     // The list names a large part by its file, which the next whole write
                     // writes: the change holds its bytes until then.
                     change.push(Step::Part(self.name_part(part, &mut staged)));
-                    appending.push(Appending::Part(AppendedPart::Inline(part.as_ref())));
+                    appending.push(Appending::Part(AppendedPart::Inline(Bytes(part.as_ref()))));
                 }
             }
         }
