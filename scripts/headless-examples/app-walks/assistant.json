@@ -1,0 +1,94 @@
+{
+  "app": "assistant",
+  "said": "Assistant",
+  "family": "apps",
+  "live": "tl",
+  "tl": {
+    "id": "so.tilo.assistant",
+    "package": "assistant"
+  },
+  "steps": [
+    {
+      "id": "setup",
+      "said": "Open Assistant with no model set up: it asks for one in the window",
+      "ops": [
+        {"theme": false},
+        {"serve": {"model-providers": true}},
+        {"launch": true},
+        {"wait_for": "window"},
+        {"wait_for": "actions"},
+        {
+          "must": {
+            "see": ["Choose the AI your assistant uses", "Sign in with ChatGPT", "Use an API key"],
+            "within": 20
+          }
+        },
+        {"targets": true}
+      ],
+      "dark": true,
+      "budget_ms": 30000
+    },
+    {
+      "id": "provider",
+      "said": "A provider with its key and model is kept in Settings' store: the assistant is made with nothing to press",
+      "ops": [
+        {
+          "act": {
+            "do": [
+              "models",
+              "add-provider",
+              {
+                "name": "Fake",
+                "protocol": "open-ai-compatible",
+                "endpoint": {"served": "openai-api"}
+              }
+            ],
+            "as": "provider"
+          }
+        },
+        {"act": ["models", "set-key", {"provider": {"served": "provider.id"}, "key": "sk-fake"}]},
+        {"act": ["models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
+        {"act": ["models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
+        {
+          "must": {
+            "see": ["What can I do for you?", "Ask your assistant"],
+            "within": 40
+          }
+        }
+      ],
+      "dark": true,
+      "budget_ms": 60000
+    },
+    {
+      "id": "ask",
+      "said": "Ask a question: the answer comes from the model",
+      "ops": [
+        {"click_any": [{"prefix": "Ask your assistant"}]},
+        {"type": "What can you do?"},
+        {"key": "Enter"},
+        {"must": {"see": ["What can you do?"], "within": 20}},
+        {"must": {"see": ["fake-model"], "within": 90}}
+      ],
+      "budget_ms": 120000
+    },
+    {
+      "id": "act",
+      "said": "Ask for a task: the answer shows the step it took and the app it acted in",
+      "ops": [
+        {"click_any": [{"prefix": "Ask your assistant"}]},
+        {"type": "do tilo_do {\"path\": \"so.tilo.tasks#new_task\", \"args\": {\"title\": \"Buy milk\"}}"},
+        {"key": "Enter"},
+        {"must": {"see": ["Tasks"], "within": 90}}
+      ],
+      "dark": true,
+      "budget_ms": 120000
+    },
+    {
+      "id": "dark",
+      "said": "The conversation in the dark theme",
+      "ops": [
+        {"theme": true}
+      ]
+    }
+  ]
+}

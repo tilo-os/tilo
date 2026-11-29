@@ -3307,23 +3307,42 @@ fn turn_said(t: host.Invoked) -> Text {
     "{state}{model}{cost}"
 }
 
-/// One step of an agent's turn: what it did, and, for one that asks the person, Allow, Always
-/// and Deny, answered through the system's ask-answer action on its record.
+/// One step of an agent's turn: what it did, with the app it acted in as a chip that opens that
+/// app, and, for one that asks the person, Allow, Always and Deny, answered through the system's
+/// ask-answer action on its record.
 view turn_step(s: host.Invoked) {
-    stack(gap: .none) {
+    let place = acted_in(s)
+    stack(gap: .tight) {
         row(gap: .tight, align: .center) {
-            ui.Text(
-                if s.title != "" {
-                    s.title
-                } else if s.summary != "" { s.summary } else { s.action },
-                role: .caption,
-                secondary: s.state != "waiting",
-                fill: 1.0,
-                truncate,
-            )
             if s.state == "running" {
-                ui.Text("Working…", role: .caption, secondary: true)
-            } else if s.state == "failed" {
+                ui.Spinner(label: step_said(s, place), beside: .caption)
+                spacer()
+            } else {
+                ui.Icon(
+                    if s.state == "failed" {
+                        .triangle_alert
+                    } else if s.state == "waiting" {
+                        .hand
+                    } else if s.state == "cancelled" { .circle_x } else { .circle_check },
+                    size: .small,
+                    tone: if s.state == "failed" {
+                        .danger
+                    } else if s.state == "waiting" { .warning } else { .neutral },
+                )
+                ui.Text(
+                    step_said(s, place),
+                    role: .caption,
+                    secondary: s.state != "waiting",
+                    fill: 1.0,
+                    truncate,
+                )
+            }
+            if let a = place {
+                ui.Chip(a.name, icon: a.icon) {
+                    on press: session.open_app(app: a.key)
+                }
+            }
+            if s.state == "failed" {
                 ui.Text("Failed", role: .caption)
             }
         }
@@ -3340,6 +3359,28 @@ view turn_step(s: host.Invoked) {
                 }
             }
         }
+    }
+}
+
+/// What a step did, in a line: what it was called, else what its change did, else the app it
+/// acted in. Never the call itself, which is code rather than words.
+fn step_said(s: host.Invoked, place: Option<device.App>) -> Text {
+    if s.title != "" {
+        s.title
+    } else if s.summary != "" {
+        s.summary
+    } else if let a = place { "Used {a.name}" } else { "A step" }
+}
+
+/// The installed app a step acted in, as its call names it (`<app>#<action>`): none for a step
+/// of no app this device has.
+fn acted_in(s: host.Invoked) -> Option<device.App> {
+    let named = s.action.split("#").first() ?? ""
+    let key = if named.starts_with("tl.") { named.slice(3, named.len()) } else { named }
+    if key == "" {
+        .none
+    } else {
+        device.apps.installed.find(a -> a.key == key)
     }
 }
 

@@ -923,7 +923,6 @@ d-zprw5jt4 = Konto
 d-lzqy37mf = Zugschritte
 
 d-wysicvmq = Zugschritt
-    .w-working = Arbeitet…
     .w-failed = Fehlgeschlagen
     .w-allow = Erlauben
     .w-always = Immer
@@ -1311,3 +1310,7 @@ d-ouqueh6j = Sprachkanal beitreten~present
 d-y357bfk2 = Anhang speichern
     .doc = Übergibt den Anhang einer Nachricht an das eine Export… des Systems, das die Kopie dort speichert, wo die Person es sagt: die Datei ist die, die die Nachricht trägt, unter dem Namen, unter dem sie ankam.
     .export = Datei
+
+d-sodl6jf3 = Schritt beschrieben
+    .w-used = { $name } verwendet
+    .w-a-step = Ein Schritt
