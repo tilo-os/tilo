@@ -15,6 +15,11 @@
         { "theme": false },
         { "launch": true },
         { "wait_for": "actions" },
+        { "wait_for": { "shown": "New artwork" } },
+        { "press_any": ["New artwork"] },
+        { "wait_for": { "shown": { "prefix": "Untitled artwork" } } },
+        { "press_any": [{ "prefix": "Untitled artwork" }] },
+        { "wait_for": "Add layer" },
         { "targets": true }
       ]
     },
@@ -42,11 +47,10 @@
     {
       "id": "export",
       "said": "Export the artwork as a picture",
-      "ops": {
-        "tl": [
-          { "press_any": ["Export"] }
-        ]
-      }
+      "ops": [
+        { "press_any": ["Export"] },
+        { "wait_for": { "shown": { "prefix": "Format:" } } }
+      ]
     }
   ]
 }

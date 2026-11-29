@@ -478,36 +478,9 @@ default view library for Library
 view library(lib: Library) {
     stack(gap: .related) {
         row(gap: .related, align: .center) {
-            // The sizes an artwork starts at, as a print shop or a screen hands them out.
-            ui.MenuButton("New artwork", icon: .plus) {
-                ui.MenuItem("Screen, 1920 × 1080", key: "Ctrl+N") {
-                    on choose: new_artwork(lib, "Untitled artwork", 1920.0, 1080.0)
-                }
-                ui.MenuItem("A4, 2480 × 3508") {
-                    on choose: new_artwork(lib, "Untitled artwork", 2480.0, 3508.0)
-                }
-                ui.MenuItem("Letter, 2550 × 3300") {
-                    on choose: new_artwork(lib, "Untitled artwork", 2550.0, 3300.0)
-                }
-                ui.MenuItem("Square, 2048 × 2048") {
-                    on choose: new_artwork(lib, "Untitled artwork", 2048.0, 2048.0)
-                }
-                ui.MenuItem("Poster, 3600 × 5400") {
-                    on choose: new_artwork(lib, "Untitled artwork", 3600.0, 5400.0)
-                }
-                ui.MenuItem("Icon, 1024 × 1024") {
-                    on choose: new_artwork(lib, "Untitled artwork", 1024.0, 1024.0)
-                }
-                ui.MenuSeparator()
-                ui.MenuItem("Sprite, 32 × 32") {
-                    on choose: new_artwork(lib, "Untitled artwork", 32.0, 32.0)
-                }
-                ui.MenuItem("Sprite, 64 × 64") {
-                    on choose: new_artwork(lib, "Untitled artwork", 64.0, 64.0)
-                }
-                ui.MenuItem("Scene, 128 × 128") {
-                    on choose: new_artwork(lib, "Untitled artwork", 128.0, 128.0)
-                }
+            // A blank artwork at the size a person usually starts: a sheet on paper.
+            ui.Button("New artwork", icon: .plus, key: "Ctrl+N") {
+                on press: new_artwork(lib, "Untitled artwork", 1024.0, 768.0)
             }
             ui.Button("Open an artwork…", icon: .file_plus, key: "Ctrl+O") {
                 on press: file.choose(
@@ -557,6 +530,36 @@ view library(lib: Library) {
                     "smooth",
                     "#00000000",
                 )
+            }
+            ui.MenuSeparator()
+            // The sizes an artwork starts at, as a print shop or a screen hands them out.
+            ui.MenuItem("Screen, 1920 × 1080") {
+                on choose: new_artwork(lib, "Untitled artwork", 1920.0, 1080.0)
+            }
+            ui.MenuItem("A4, 2480 × 3508") {
+                on choose: new_artwork(lib, "Untitled artwork", 2480.0, 3508.0)
+            }
+            ui.MenuItem("Letter, 2550 × 3300") {
+                on choose: new_artwork(lib, "Untitled artwork", 2550.0, 3300.0)
+            }
+            ui.MenuItem("Square, 2048 × 2048") {
+                on choose: new_artwork(lib, "Untitled artwork", 2048.0, 2048.0)
+            }
+            ui.MenuItem("Poster, 3600 × 5400") {
+                on choose: new_artwork(lib, "Untitled artwork", 3600.0, 5400.0)
+            }
+            ui.MenuItem("Icon, 1024 × 1024") {
+                on choose: new_artwork(lib, "Untitled artwork", 1024.0, 1024.0)
+            }
+            ui.MenuSeparator()
+            ui.MenuItem("Sprite, 32 × 32") {
+                on choose: new_artwork(lib, "Untitled artwork", 32.0, 32.0)
+            }
+            ui.MenuItem("Sprite, 64 × 64") {
+                on choose: new_artwork(lib, "Untitled artwork", 64.0, 64.0)
+            }
+            ui.MenuItem("Scene, 128 × 128") {
+                on choose: new_artwork(lib, "Untitled artwork", 128.0, 128.0)
             }
         }
         ui.MenuButton("Samples", icon: .sparkles) {
@@ -4509,7 +4512,7 @@ view artwork(a: Artwork) {
     }
     std.page(a, canvas: true, fill: true) {
         header: {
-            artwork_head(a, show_layers, chart_open, help)
+            artwork_head(a, show_layers, chart_open, help, exporting)
         }
         if a.notice != "" {
             ui.Banner(a.notice, kind: .warning) {
@@ -4611,6 +4614,7 @@ view artwork_head(
     show_layers: State<Bool>,
     chart_open: State<Bool>,
     help: State<Bool>,
+    exporting: State<Bool>,
 ) {
     ui.Toolbar {
         ui.ToolbarButton("New artwork", icon: .plus, priority: 6) {
@@ -4633,6 +4637,9 @@ view artwork_head(
         }
         ui.ToolbarButton("Chart", icon: .bar_chart, priority: 4) {
             on press: set(chart_open, true)
+        }
+        ui.ToolbarButton("Export", icon: .download, priority: 4) {
+            on press: set(exporting, true)
         }
         ui.ToolbarButton("Look", icon: .eye, priority: 2) {
             on press: draw_look(a)
