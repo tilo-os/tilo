@@ -534,6 +534,13 @@ impl DisclosureRow {
         self.laid_reveal != self.reveal_layout()
     }
 
+    /// Whether the body stands under the row: a row that is closed and at rest lays it out hidden,
+    /// so what walks what a row shows — assistive technology, a query, a press — never reaches the
+    /// rows under it.
+    fn body_shown(&self) -> bool {
+        !self.reveal_layout().1
+    }
+
     fn face(&self) -> TextStackFace<'_> {
         TextStackFace::new(&self.title)
             .secondary(&self.secondary)
@@ -1108,9 +1115,14 @@ impl Widget for DisclosureRow {
         }
     }
 
-    // In the order of the row's layout nodes: the body, then the control.
+    // In the order of the row's layout nodes: the body, then the control. A shut row keeps its
+    // body laid out hidden to reopen at its height, but names it to no walk: what a row shows is
+    // what a person and a reader meet.
     fn children(&self) -> Vec<&dyn Widget> {
-        let mut children: Vec<&dyn Widget> = vec![self.body.as_ref()];
+        let mut children: Vec<&dyn Widget> = Vec::new();
+        if self.body_shown() {
+            children.push(self.body.as_ref());
+        }
         if let Some(control) = &self.trailing {
             children.push(control.as_ref());
         }
@@ -1118,10 +1130,22 @@ impl Widget for DisclosureRow {
     }
 
     fn for_each_child(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.body_shown() {
+            visitor(self.body.as_ref());
+        }
+        if let Some(control) = &self.trailing {
+            visitor(control.as_ref());
+        }
+    }
+
+    /// Its body is laid out whether it shows or not, so a shut row reopens at the height it had:
+    /// the layout walk meets it, while what walks what a row shows does not.
+    fn for_each_layout_child(&self, visitor: &mut dyn FnMut(&dyn Widget)) -> bool {
         visitor(self.body.as_ref());
         if let Some(control) = &self.trailing {
             visitor(control.as_ref());
         }
+        true
     }
 
     fn children_mut(&mut self) -> Vec<&mut (dyn Widget + '_)> {
@@ -1268,8 +1292,21 @@ mod tests {
             );
         }
 
-
-
-
+        // A shut row lays its body out hidden: what walks what it shows — a reader, a query, a
+        // press — meets nothing under it, and meets the body again when it opens.
+        phase a_shut_row_shows_nothing_under_it;
+        {
+            let _settled = tilo_ui_base::motion::testing::settled();
+            let body = || Box::new(tilo_ui_base::widget::Spacer::fixed(40.0)) as Box<dyn Widget>;
+            let mut row = DisclosureRow::new("Fieldwork", body());
+            let walk = |row: &DisclosureRow| {
+                let mut seen: Vec<String> = Vec::new();
+                row.for_each_child(&mut |child| seen.push(child.name().to_owned()));
+                seen
+            };
+            assert!(walk(&row).is_empty(), "a shut row shows nothing under it");
+            row.set_open(true);
+            assert_eq!(walk(&row), vec!["Spacer"], "an open row shows its body");
+        }
     }
 }
