@@ -892,8 +892,12 @@ class MachineDaemon:
         else:
             publishers.touch()
         # The person's store is the person's: the session installs there, and the store chmods
-        # what it makes. Every account reads the system store, and what the image ships stays the
-        # image's. The daemon runs as root and reads or writes the person's store beside them.
+        # what it makes. Every account reads the system store and the publishers file, as every
+        # account reads /usr/share/tilo-apps and /etc/tilo on a device, and what the image ships
+        # stays the image's: root's, written by no one. The app host's account (`tilo-app`) is in
+        # no group of the person's, and a launch it starts reads the publishers file before it
+        # trusts any runtime. The daemon runs as root and reads or writes the person's store
+        # beside them.
         owner = self.account.pw_uid if self.account is not None else os.getuid()
         group = self.account.pw_gid if self.account is not None else os.getgid()
         for path in [self.IMAGE, *self.IMAGE.rglob("*")]:
