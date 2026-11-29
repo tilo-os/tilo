@@ -14,7 +14,7 @@ script = "main.js"
 connection = true
 
 [sandbox.services]
-native = "required@68"
+native = "required@69"
 
 # What a device must give before it takes the held connection.
 [capabilities]

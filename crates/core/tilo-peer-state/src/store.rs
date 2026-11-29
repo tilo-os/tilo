@@ -2445,7 +2445,9 @@ const WORKSPACES: &str = "workspaces";
 /// The layout of the frames a store keeps: segments of records, each frame one
 /// [`NeighbourMsg`] whose claims carry the caller's signed call, which the claim's signature
 /// covers, and whose identity hello may name a placed device's certificate or a placement grant
-/// ([`tilo_user_identity::DeviceCapabilities::records`]). Version 15 is version 14's layout,
+/// ([`tilo_user_identity::DeviceCapabilities::records`]). Version 16 is version 15's layout, a
+/// piece's bytes written as one byte string rather than a sequence, which changes no byte a frame
+/// holds; version 15 is version 14's layout,
 /// whose messages may be the word that many pushed contents are kept
 /// ([`NeighbourMsg::DocumentContentKeptMany`]), which a build of version 14 refuses; version 14
 /// is version 13's layout,
@@ -2463,10 +2465,10 @@ const WORKSPACES: &str = "workspaces";
 /// build of version 9 refuses; version 9 is version 8's, whose messages may be the content asked
 /// for and answered with many at a time ([`NeighbourMsg::DocumentContentWants`] and
 /// [`NeighbourMsg::DocumentContentPieces`]); version 8 is version 7's, whose identity hello a
-/// build of version 7 refuses. A store of version 7 to 14 is relabelled as it opens, its frames
+/// build of version 7 refuses. A store of version 7 to 15 is relabelled as it opens, its frames
 /// left as they are; one of version 1 to 6 has its frames written again ([`WRITTEN_AGAIN`]). A
 /// store of a later version is refused as it opens, by its version, and left as it is.
-pub(crate) const FRAMES_VERSION: u32 = 15;
+pub(crate) const FRAMES_VERSION: u32 = 16;
 /// The versions whose frames' claims name no call: 5, and 6, which differs from it only in the
 /// definitions a certificate's capabilities are pinned by. A store of either is written again as
 /// it opens, every frame kept with the signature its author made ([`Store::pack_earlier`]).

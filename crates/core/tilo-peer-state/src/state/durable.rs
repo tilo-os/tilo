@@ -19,16 +19,17 @@ use automerge::transaction::Transactable as _;
 /// stored bumps this: a build refuses state of another version by name
 /// rather than reading it as this one's, except the versions from 10 on,
 /// which it brings up ([`brought_up`]).
-pub const DURABLE_VERSION: u32 = 25;
+pub const DURABLE_VERSION: u32 = 26;
 
-/// The version before [`DURABLE_VERSION`]: the same layout but for its exact admission index,
-/// which keeps its settled entries as one map where this build keeps them in runs
-/// ([`crate::admission::index_of_one_settled_map`]), so a build of version 24 refuses this one's
-/// rather than reading its index wrong ([`brought_up`]).
-pub(super) const PREVIOUS: u32 = 24;
+/// The version before [`DURABLE_VERSION`]: this build's layout under another number, a piece's
+/// bytes written as one byte string rather than a sequence, which changes no byte a state holds,
+/// so a state of version 25 reads as this one's once relabelled ([`brought_up`]).
+pub(super) const PREVIOUS: u32 = 25;
 
 /// The oldest version before [`PREVIOUS`] that reads as this build's layout once its version is
-/// relabelled and its exact admission index put in runs: version 23 differs from version 24
+/// relabelled and its exact admission index put in runs: version 24 differs from version 25 only
+/// in how its exact admission index keeps its settled entries (one map where this build keeps
+/// runs); version 23 differs from version 24
 /// only in a message a waiting write may be; version 22 differs only in the reason an app may name that it runs not yet;
 /// version 21 stores the same bytes; version 20 differs only in the message a waiting write may be, which this build
 /// appends; version 19 stores the same bytes, naming the types its claims hold by the crates
@@ -37,11 +38,18 @@ pub(super) const PREVIOUS: u32 = 24;
 /// governance row carries ([`brought_up`]).
 pub(super) const RELABELLED: u32 = 14;
 
-/// `bytes`, a durable state, in this build's layout: versions 24 ([`PREVIOUS`]) to 14
-/// ([`RELABELLED`]) relabelled, their exact admission index's settled entries made its one run,
-/// any other as it is, for [`Durable::read`] to read or refuse.
+/// The version whose exact admission index first kept its settled entries in runs: a state of a
+/// version before it comes up with the one map they were in as this build's one run
+/// ([`exact_index_in_runs`]).
+pub(super) const RUNS: u32 = 25;
+
+/// `bytes`, a durable state, in this build's layout: versions 25 ([`PREVIOUS`]) to 14
+/// ([`RELABELLED`]) relabelled, the exact admission index of a version before 25 made its one
+/// run, any other as it is, for [`Durable::read`] to read or refuse.
 ///
-/// Version 24 differs from this one only in its exact admission index, which keeps its settled
+/// Version 25 is this build's layout under another number: a piece's bytes are written as one
+/// byte string rather than a sequence, which changes no byte a state holds. Version 24 differs
+/// from version 25 only in its exact admission index, which keeps its settled
 /// entries in one map ([`exact_index_in_runs`]). Version 23 differs from version 24 only in
 /// what a write waiting to be sent may be: this build
 /// appends the word that many pushed contents are kept
@@ -75,10 +83,15 @@ pub(super) fn brought_up(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, Str
         // This build's layout with its version relabelled: the messages, a
         // placed device's certificate and the mark a removed device's row
         // carries need no other change to read, and the bytes a version since
-        // 14 wrote read as this build's.
+        // 14 wrote read as this build's. A version before 25 kept its exact
+        // admission index's settled entries in one map, which comes up as this
+        // build's one run; a version since then keeps them in runs already.
         let mut kept = postcard::to_allocvec(&DURABLE_VERSION).map_err(err)?;
         kept.extend_from_slice(rest);
-        return exact_index_in_runs(kept).map(Into::into);
+        if version < RUNS {
+            return exact_index_in_runs(kept).map(Into::into);
+        }
+        return Ok(kept.into());
     }
     if super::durable_before_own_removal::BEFORE_OWN_REMOVAL.contains(&version) {
         // Layouts 10 and 11, the released build's: written as layout 12 without the member's own

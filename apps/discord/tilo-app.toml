@@ -67,7 +67,7 @@ hosts = [
 secrets = "via-host"
 
 [sandbox.services]
-collab = "optional@68"
+collab = "optional@69"
 
 [entrypoint]
 bin             = "bin/discord"
