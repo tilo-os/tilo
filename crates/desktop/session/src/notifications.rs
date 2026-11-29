@@ -373,6 +373,14 @@ enum Ask {
     DeclineCall(u64),
 }
 
+impl SessionNotifications {
+    /// Replace the people whose messages may break through focus and Do Not Disturb: what
+    /// Contacts hands over, each with the addresses their messages come from.
+    fn replace_priority_contacts(&self, contacts: &[ContactProjection]) -> Result<usize, String> {
+        self.daemon.priority_contacts().replace_verified(contacts)
+    }
+}
+
 /// What ties the daemon, the desktop's log and the banners the shell draws together.
 pub(crate) struct SessionNotifications {
     daemon: Notifications,
@@ -1730,7 +1738,11 @@ impl Service for Served {
                             .unwrap_or_default(),
                     })
                     .collect();
-                if let Err(error) = self.daemon.priority_contacts().replace_verified(&contacts) {
+                if let Err(error) = self
+                    .notifications
+                    .borrow()
+                    .replace_priority_contacts(&contacts)
+                {
                     tracing::warn!(%error, "the priority contacts were not kept");
                 }
             }

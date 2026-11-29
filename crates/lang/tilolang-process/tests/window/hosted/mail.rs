@@ -5303,12 +5303,14 @@ fn an_agents_search_narrows_messages_by_sender_subject_date_and_file() {
 #[test]
 fn the_conversation_list_steps_on_j_and_k() {
     let servers = servers();
-    let (_connector, session) = window_of(account(&servers));
+    let (_connector, mut session) = window_of(account(&servers));
+    synced(&mut session);
     let account = session.accounts().remove(0);
-    let view = session
+    let mut view = session
         .instance_host()
         .open_resource(&account, None)
         .expect("the account's window opens");
+    view.poll_patches().expect("the window shows its list");
     let list = view
         .tree()
         .of_kind("ui.VirtualList")
