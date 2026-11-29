@@ -25,6 +25,10 @@ impl ReadsThreads {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(THREADS)
             .thread_name("tilo-ws-reads")
+            // Every app's reads the index does not answer run here, on two threads: a read of a
+            // store a write holds waits for it on the runtime's blocking threads, leaving these
+            // two to the reads of every other workspace and record.
+            .on_thread_start(super::waits_for_no_store)
             .enable_all()
             .build()?;
         let handle = runtime.handle().clone();
