@@ -54,8 +54,21 @@ impl Computer {
         }
     }
 
-    /// A headless session on this computer, keeping `state`: the device started again.
+    /// A headless session on this computer, keeping `state`: the device started again. It starts
+    /// in the workspace the daemon names, so it waits for that as the shell does before it returns.
     fn session(&self, state: &Path) -> Session {
+        let mut session = self.coming_up(state);
+        crate::common::until(
+            &mut session,
+            "the workspace the person starts in",
+            |session| settled(session),
+        );
+        session
+    }
+
+    /// A session on this computer as it comes up, before the daemon names the workspace the person
+    /// starts in.
+    fn coming_up(&self, state: &Path) -> Session {
         let within = tilo_test_env::hang_bound();
         let link = self
             .daemon
@@ -74,6 +87,12 @@ impl Computer {
         )
         .expect("a session")
     }
+}
+
+/// Whether the session shows the workspace the daemon named: it waits for no other, and one is in
+/// front.
+fn settled(session: &Session) -> bool {
+    !session.layout_reading().waiting && !held(session).is_empty()
 }
 
 /// The workspaces on this session: id, name, the id it has on every device, in order.
@@ -97,8 +116,7 @@ fn a_fresh_device_starts_from_the_persons_workspace_and_keeps_it() {
     let computer = Computer::start();
     let state = tempfile::tempdir().expect("a state directory");
     let started = {
-        let mut session = computer.session(state.path());
-        session.step(Duration::from_millis(1)).expect("a frame");
+        let session = computer.session(state.path());
         let held = held(&session);
         assert_eq!(held.len(), 1, "a fresh device starts from one workspace");
         let (id, name, workspace) = held[0].clone();
@@ -113,8 +131,7 @@ fn a_fresh_device_starts_from_the_persons_workspace_and_keeps_it() {
         (name, workspace.to_string())
     };
 
-    let mut again = computer.session(state.path());
-    again.step(Duration::from_millis(1)).expect("a frame");
+    let again = computer.session(state.path());
     let held = held(&again);
     assert_eq!(
         held.len(),
@@ -125,6 +142,44 @@ fn a_fresh_device_starts_from_the_persons_workspace_and_keeps_it() {
         (held[0].1.clone(), held[0].2.clone()),
         started,
         "the same workspace, by name and by id"
+    );
+}
+
+/// A device's session starts in the workspace its daemon founds for its person: the shell shows
+/// that one, reads its layout, and holds none the session made for itself beside it.
+#[test]
+fn a_session_reads_the_layout_of_the_workspace_its_daemon_founded() {
+    let computer = Computer::start();
+    let state = tempfile::tempdir().expect("a state directory");
+    let session = computer.session(state.path());
+    let held = held(&session);
+    assert_eq!(
+        held.len(),
+        1,
+        "one workspace, the person's, and not one the session made: {held:?}"
+    );
+    let reading = session.layout_reading();
+    assert!(
+        !reading.waiting,
+        "the daemon answered the workspace the person starts in"
+    );
+    let read: Vec<String> = reading
+        .workspaces
+        .iter()
+        .map(|workspace| workspace.key.clone())
+        .collect();
+    assert_eq!(
+        read,
+        vec![held[0].2.clone()],
+        "the layout the session reads is that workspace's, and no other's: {reading:?}"
+    );
+    // Its layout reads: a row stands where the shell draws the person's strips, and every row is
+    // that workspace's. A workspace nothing opened in yet holds no window column, so `strips` is
+    // empty until an app opens.
+    assert!(!reading.rows.is_empty(), "its layout reads: {reading:?}");
+    assert!(
+        reading.rows.iter().all(|row| row.workspace == held[0].2),
+        "every row the session draws is that workspace's: {reading:?}"
     );
 }
 
@@ -174,11 +229,7 @@ fn a_branch_of_a_workspace_holds_what_it_held_and_the_person_goes_there() {
     let computer = Computer::start();
     let state = tempfile::tempdir().expect("a state directory");
     let mut session = computer.session(state.path());
-    // The workspace a device holds, once the daemon names it: the shell shows one of its own until
-    // then, and a branch of that one is no branch of the person's.
-    let front = crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
-        session.workspace_in_front()
-    });
+    session.step(Duration::from_millis(1)).expect("a frame");
     session
         .invoke(
             CHROME_RESOURCE,
@@ -186,10 +237,7 @@ fn a_branch_of_a_workspace_holds_what_it_held_and_the_person_goes_there() {
             &serde_json::Map::from_iter([("name".to_owned(), "Reading".into())]),
         )
         .expect("a strip of its own");
-    let (_, source_name, source) = held(&session)
-        .into_iter()
-        .find(|(_, _, id)| *id == front)
-        .expect("the workspace in front is the person's own");
+    let (_, source_name, source) = held(&session)[0].clone();
 
     let started = session
         .invoke(
@@ -299,11 +347,7 @@ fn a_branch_of_no_workspace_here_is_refused() {
     let computer = Computer::start();
     let state = tempfile::tempdir().expect("a state directory");
     let mut session = computer.session(state.path());
-    // What "nothing was made" compares is a settled shell: until the daemon names the workspace
-    // the person starts in, the shell shows one of its own, which the person's own replaces.
-    crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
-        session.workspace_in_front()
-    });
+    session.step(Duration::from_millis(1)).expect("a frame");
     let before = held(&session);
     assert!(
         session
