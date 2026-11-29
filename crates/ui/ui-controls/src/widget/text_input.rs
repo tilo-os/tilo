@@ -3721,11 +3721,11 @@ impl TextInput {
     }
 
     /// The room a message line takes under a field: one caption line and the rhythm's tight
-    /// gap between it and the field.
+    /// gap between it and the field, on whole device pixels so the field's own edge lands on one.
     #[must_use]
     pub fn message_room(theme: &Theme) -> f64 {
         let line = f64::from(theme.text(TextRole::Caption).line_height_px());
-        line + f64::from(theme.tokens.spacing.rhythm.tight)
+        (line + f64::from(theme.tokens.spacing.rhythm.tight)).ceil()
     }
 
     /// Where the message's words begin: the field's own text inset, past the glyph when it has
