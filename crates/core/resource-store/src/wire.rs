@@ -89,13 +89,21 @@ pub fn retire(
     if running != own {
         return Ok((Vec::new(), 0, true));
     }
+    // A kind a pass already left with none of the fields is not looked at again: an open of the
+    // app reads none of its records for it.
+    let plans = store.retire_plan(app, active_ids, active_names, retired);
+    if plans.is_empty() {
+        return Ok((Vec::new(), 0, false));
+    }
     let scope = DraftScope {
         undo: true,
         ..DraftScope::default()
     };
-    let (writes, dropped) = store.stage(&scope, |staged| {
-        staged.retire_writes(app, active_ids, active_names, retired, invoker)
-    })?;
+    let (writes, dropped) =
+        store.stage(&scope, |staged| staged.retire_writes(app, &plans, invoker))?;
+    if writes.is_empty() {
+        store.retired_clean(&plans);
+    }
     Ok((writes, dropped, false))
 }
 

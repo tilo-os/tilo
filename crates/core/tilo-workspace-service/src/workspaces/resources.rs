@@ -3299,6 +3299,12 @@ impl Workspaces {
         if matches!(command, collab_types::store::wire::Command::RecordSealed) {
             return Ok(self.record_sealed(context.workspace_id()).await);
         }
+        if self.retire_waits(context, &command).await {
+            return Ok(collab_types::store::wire::Reply::Retire {
+                dropped: 0,
+                waiting: true,
+            });
+        }
         let items = command.moves().filter(|_| command.writes());
         // Boxed, so the scope adds nothing to the size of every caller's future.
         let answer = Box::pin(self.answer_resource_command(context, command));
@@ -3310,6 +3316,25 @@ impl Workspaces {
                 tilo_peer_state::reach::writing(writing, answer).await
             }
             None => answer.await,
+        }
+    }
+
+    /// Whether `command` drops retired fields the workspace does not yet run the build that
+    /// retired: such a drop waits, and the app asks again as it runs. That is read without the
+    /// workspace's lock, so an ask that waits never queues behind a write for a lock it does not
+    /// need, nor holds up the writes behind it.
+    #[cfg(feature = "apps")]
+    pub async fn retire_waits(
+        &self,
+        context: &tilo_broker_core::services::ResourceRequestContext,
+        command: &collab_types::store::wire::Command,
+    ) -> bool {
+        let collab_types::store::wire::Command::Retire { app, surface, .. } = command else {
+            return false;
+        };
+        match self.reading_of(context.workspace_id()).await {
+            Some(reading) => reading.replica.read(|peer| peer.running_surface(app)) != *surface,
+            None => false,
         }
     }
 

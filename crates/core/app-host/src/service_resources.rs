@@ -57,8 +57,20 @@ impl ResourceServices for ServiceResources {
                 Box::pin(workspaces.resource_command(&context, command)).await
             });
         }
-        Box::pin(on_the_service(self.runtime.clone(), async move {
-            Box::pin(workspaces.resource_command(&context, command)).await
-        }))
+        let runtime = self.runtime.clone();
+        Box::pin(async move {
+            // A drop of retired fields that must wait is answered here too: the app asks again
+            // as it runs, and each such ask would otherwise wait its turn behind every write.
+            if workspaces.retire_waits(&context, &command).await {
+                return Ok(collab_types::store::wire::Reply::Retire {
+                    dropped: 0,
+                    waiting: true,
+                });
+            }
+            on_the_service(runtime, async move {
+                Box::pin(workspaces.resource_command(&context, command)).await
+            })
+            .await
+        })
     }
 }

@@ -314,6 +314,19 @@ pub struct Store {
     /// The calls the changes taken in lately keep, by digest: what a change that names its call
     /// by digest is read with, its call kept by an earlier change of its document.
     calls: tilo_actions::stamp::KeptCalls,
+    /// Each kind, with the retire mark of the fields dropped from it, that a pass found nothing
+    /// left of ([`Self::retire_plan`]), and those fields' names: a later open of the app looks at
+    /// none of its records again. A record of the kind taken in that holds one of the fields (an
+    /// older build's write) forgets it, so the next pass looks again.
+    retired_clean: BTreeMap<(String, String), Vec<String>>,
+}
+
+/// What dropping retired fields from one kind takes: the kind, the retired field names, and the
+/// mark each record it is done in keeps, which names the retired ids.
+pub(crate) struct RetirePlan {
+    pub(crate) kind: String,
+    pub(crate) names: Vec<String>,
+    pub(crate) mark: String,
 }
 
 /// A resource that is live now (a track playing, a timer running): its type's condition holds
@@ -366,6 +379,7 @@ impl Store {
             recent: std::sync::Mutex::default(),
             called: None,
             calls: tilo_actions::stamp::KeptCalls::default(),
+            retired_clean: BTreeMap::new(),
         }
     }
 
@@ -945,10 +959,10 @@ impl Store {
         holders
     }
 
-    /// Hands `commit` to the index and notes the watches it concerns. Each resource it puts is
-    /// indexed with the times its history gives it ([`Self::reflected`]).
-    fn commit(&mut self, commit: &Commit<'_>) {
-        let mut changes: Vec<Change> = commit
+    /// `commit`'s changes, each resource it puts with the times its history gives it
+    /// ([`Self::reflected`]).
+    fn reflecting(&self, commit: &Commit<'_>) -> Vec<Change> {
+        commit
             .changes
             .iter()
             .map(|change| match change {
@@ -971,7 +985,13 @@ impl Store {
                 }
                 Change::Remove { .. } => change.clone(),
             })
-            .collect();
+            .collect()
+    }
+
+    /// Hands `commit` to the index and notes the watches it concerns. Each resource it puts is
+    /// indexed with the times its history gives it ([`Self::reflected`]).
+    fn commit(&mut self, commit: &Commit<'_>) {
+        let mut changes = self.reflecting(commit);
         let mut holders = self.moved_holders(commit.doc, &changes);
         // A holder this commit puts itself is put with the time that moved.
         for change in &mut changes {
@@ -994,8 +1014,11 @@ impl Store {
         };
         for change in commit.changes {
             let kind = match change {
-                Change::Put { kind, id, .. } => {
+                Change::Put {
+                    kind, id, fields, ..
+                } => {
                     self.unremove(kind, id);
+                    self.retired_held_again(kind, fields);
                     kind
                 }
                 Change::Remove { kind, id } => {
@@ -1422,17 +1445,15 @@ impl Store {
         })
     }
 
-    /// Drop the fields `ids` retires from every record that holds them: one marked change each.
-    pub(crate) fn retire_writes(
-        &mut self,
+    /// What dropping the fields `retired` retires from `app`'s records takes, kind by kind, but
+    /// the kinds a pass already left with none of them ([`Self::retired_clean`]).
+    pub(crate) fn retire_plan(
+        &self,
         app: &str,
         active_ids: &[String],
         active_names: &[String],
         retired: &[(String, String)],
-        invoker: &str,
-    ) -> Result<(Vec<Written>, usize), String> {
-        let mut writes = Vec::new();
-        let mut dropped: usize = 0;
+    ) -> Vec<RetirePlan> {
         let active_ids: BTreeSet<&str> = active_ids.iter().map(String::as_str).collect();
         let active_names: BTreeSet<&str> = active_names.iter().map(String::as_str).collect();
         let kinds: BTreeMap<&str, &str> = self
@@ -1460,8 +1481,46 @@ impl Store {
             entry.0.push(id.to_owned());
             entry.1.push(field.to_owned());
         }
-        for (kind, (retired_ids, names)) in by_kind {
-            let mark = format!("retire:{}", retired_ids.join("+"));
+        by_kind
+            .into_iter()
+            .map(|(kind, (ids, names))| {
+                let mark = format!("retire:{}", ids.join("+"));
+                RetirePlan { kind, names, mark }
+            })
+            .filter(|plan| {
+                !self
+                    .retired_clean
+                    .contains_key(&(plan.kind.clone(), plan.mark.clone()))
+            })
+            .collect()
+    }
+
+    /// A record of `kind` was written with `fields`: a kind a pass left with none of the retired
+    /// fields it holds now is looked at again ([`Self::retired_clean`]).
+    fn retired_held_again(&mut self, kind: &str, fields: &BTreeMap<String, Cell>) {
+        self.retired_clean.retain(|(cleared, _), names| {
+            cleared != kind || !names.iter().any(|name| fields.contains_key(name))
+        });
+    }
+
+    /// A pass over `plans` found no record holding any of their fields: later passes skip them.
+    pub(crate) fn retired_clean(&mut self, plans: &[RetirePlan]) {
+        for plan in plans {
+            self.retired_clean
+                .insert((plan.kind.clone(), plan.mark.clone()), plan.names.clone());
+        }
+    }
+
+    /// Drop the fields `plans` retire from every record that holds them: one marked change each.
+    pub(crate) fn retire_writes(
+        &mut self,
+        app: &str,
+        plans: &[RetirePlan],
+        invoker: &str,
+    ) -> Result<(Vec<Written>, usize), String> {
+        let mut writes = Vec::new();
+        let mut dropped: usize = 0;
+        for RetirePlan { kind, names, mark } in plans {
             let stamp = Stamp {
                 verb: tilo_actions::stamp::Stamp::PLATFORM_VERBS[0].to_owned(),
                 invoker: invoker.to_owned(),
@@ -1477,10 +1536,10 @@ impl Store {
             // Whether this store knows what nests in the kind: a store that declares no type of
             // it cannot tell a live collection's items from a retired one's.
             let known = declared.is_some();
-            let records: Vec<String> = self.index.ids(&kind);
+            let records: Vec<String> = self.index.ids(kind);
             for id in records {
                 let (record, hit) =
-                    self.retire_record(&kind, &id, &names, &mark, &live, known, &stamp)?;
+                    self.retire_record(kind, &id, names, mark, &live, known, &stamp)?;
                 if hit {
                     dropped = dropped.saturating_add(1);
                 }

@@ -220,3 +220,39 @@ fn two_devices_converge_with_the_field_gone_once_the_workspace_agrees() {
     assert!(bob.host.runtime().read(&letter, "title").is_err());
     assert!(!indexed(&bob, &letter).fields.contains_key("title"));
 }
+
+/// A kind the drop left with none of the retired fields is not read again on the next open, but
+/// a record of it that arrives holding one, written by a device still on the earlier version, is
+/// dropped from by the next pass.
+#[test]
+fn a_dropped_kind_is_looked_at_again_only_for_a_record_that_holds_a_retired_field() {
+    let (earlier, packages, letter) = furnished();
+    let ids = packages[0].ids.clone();
+    let bob = earlier.fork("bob", &[(V1, ids.as_str())]);
+    let ada = earlier.fork("ada", &[(V2, ids.as_str())]);
+    ada.doc
+        .set_running_surface(APP, collab_types::app_surface::hash_of(APP));
+    assert_eq!(ada.host.migrate(), 1);
+    assert_eq!(
+        ada.host.migrate(),
+        0,
+        "a kind left clean is not dropped from again"
+    );
+
+    let desk = bob.host.root_of(APP).unwrap();
+    let late = target(&bob.call(
+        APP,
+        "add",
+        vec![Value::resource(&desk), Value::Text("Late".into())],
+    ));
+    bob.commit();
+    ada.sync_with(&bob);
+    assert!(indexed(&ada, &late).fields.contains_key("title"));
+    assert_eq!(
+        ada.host.migrate(),
+        1,
+        "the late record's retired field is dropped"
+    );
+    assert!(!indexed(&ada, &late).fields.contains_key("title"));
+    assert!(!indexed(&ada, &letter).fields.contains_key("title"));
+}
