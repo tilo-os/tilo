@@ -16,6 +16,8 @@ use std::time::Duration;
 use cloud_source::{CloudSource, Credential, StaticCredential};
 use cloud_source_dav::DavSource;
 use cloud_source_dav::fake::{FakeDav, PASSWORD, USER};
+use cloud_source_sftp::fake::{FakeSftp, PASSWORD as SFTP_PASSWORD, USER as SFTP_USER};
+use cloud_source_sftp::{SftpConfig, SftpSource};
 use runtime_fs::cloud::{
     CloudClient, CloudMount, CloudRequest, CloudResponse, CloudSocket, FileReply, FileRequest,
     MountHealth,
@@ -1607,4 +1609,56 @@ fn posix_tools_see_the_account_through_the_kernel_mount() {
 
     service.shutdown();
     assert!(!mount.exists());
+}
+
+/// An SFTP account as a mounted folder: the server's files list, a write
+/// lands on the server, and a file that arrives there appears after a poll.
+#[test]
+fn an_sftp_volume_lists_writes_and_sees_a_change_from_the_server() {
+    let server = FakeSftp::start();
+    std::fs::write(server.root().join("hello.txt"), b"hi from the server").unwrap();
+    let mut config = SftpConfig::new(server.url());
+    config.host_key = Some(server.fingerprint().to_owned());
+    let source = SftpSource::new(
+        config,
+        Arc::new(StaticCredential(Credential::Basic {
+            username: SFTP_USER.into(),
+            password: zeroize::Zeroizing::new(SFTP_PASSWORD.to_owned()),
+        })),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let health = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&health);
+    let volume = CloudVolume::open(
+        Arc::new(source) as Arc<dyn CloudSource>,
+        VolumeConfig {
+            dir: dir.path().to_path_buf(),
+            cache_budget: 64 << 20,
+            poll_interval: Duration::from_secs(30),
+            idle_poll_max: DEFAULT_IDLE_POLL_MAX,
+        },
+        Box::new(move |h| seen.lock().unwrap().push(h)),
+    )
+    .unwrap();
+
+    volume.sync_once().unwrap();
+    assert_eq!(names(&volume, ""), ["hello.txt"]);
+    assert_eq!(read_all(&volume, "hello.txt"), b"hi from the server");
+
+    write_file(&volume, "made.txt", b"from Tilo");
+    volume.upload_pending().unwrap();
+    assert_eq!(
+        std::fs::read(server.root().join("made.txt")).unwrap(),
+        b"from Tilo",
+        "the write landed on the server"
+    );
+
+    std::fs::write(server.root().join("arrived.txt"), b"new on the server").unwrap();
+    volume.sync_once().unwrap();
+    let mut listed = names(&volume, "");
+    listed.sort();
+    assert_eq!(listed, ["arrived.txt", "hello.txt", "made.txt"]);
+    assert_eq!(read_all(&volume, "arrived.txt"), b"new on the server");
+    assert_eq!(health.lock().unwrap().last(), Some(&MountHealth::Healthy));
 }

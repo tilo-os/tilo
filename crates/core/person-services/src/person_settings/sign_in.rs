@@ -30,8 +30,8 @@ use account_credentials::{
 use serde_json::{Value, json};
 use tilo_net::Url;
 use tilo_workspace_records::accounts::{
-    AccountServices, AccountsAction, BeginCloudSignIn, BeginSignIn, CloudKind, Provider,
-    SignInStep, SigningIn,
+    AccountServices, AccountsAction, BeginCloudSignIn, BeginSignIn, CloudKind, HostKeyStep,
+    Provider, SignInStep, SigningIn,
 };
 use zeroize::Zeroizing;
 
@@ -329,6 +329,7 @@ impl crate::PersonServices {
             id,
             open,
             code: String::new(),
+            host_key: None,
         })
     }
 
@@ -435,6 +436,7 @@ impl crate::PersonServices {
             id,
             open,
             code: String::new(),
+            host_key: None,
         })
     }
 
@@ -508,6 +510,10 @@ impl crate::PersonServices {
     /// Begin a drive's sign-in on its provider's page: the loopback waits for
     /// the browser, or, where no port is free, the person pastes the code the
     /// provider shows ([`SUBMIT_SIGN_IN_CODE`]).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the loopback and the pasted-code arms share one registration per provider"
+    )]
     fn begin_oauth_cloud(
         &self,
         (person, workspace): ([u8; 32], &str),
@@ -611,7 +617,12 @@ impl crate::PersonServices {
             });
             String::new()
         };
-        Ok(SignInStep { id, open, code })
+        Ok(SignInStep {
+            id,
+            open,
+            code,
+            host_key: None,
+        })
     }
 
     /// Begin an `Apple ID`'s sign-in: Apple sends a verification code to the
@@ -663,6 +674,7 @@ impl crate::PersonServices {
                     id,
                     open: APPLE_SIGN_IN.to_owned(),
                     code: "Enter the verification code Apple sent to your devices.".to_owned(),
+                    host_key: None,
                 })
             }
             ICloudSignIn::Complete(session) => {
@@ -674,6 +686,7 @@ impl crate::PersonServices {
                     id: String::new(),
                     open: APPLE_SIGN_IN.to_owned(),
                     code: String::new(),
+                    host_key: None,
                 })
             }
         }
@@ -788,11 +801,7 @@ impl crate::PersonServices {
                     Some(authorization) => Finish::Pasted(authorization, *cloud, name.clone()),
                     None => Finish::None,
                 },
-                Flow::Sftp { pending } => match pending.take() {
-                    Some(pending) => Finish::Sftp(pending),
-                    None => Finish::None,
-                },
-                Flow::Nextcloud { .. } | Flow::OauthMail { .. } => Finish::None,
+                Flow::Sftp { .. } | Flow::Nextcloud { .. } | Flow::OauthMail { .. } => Finish::None,
             };
             drop(entries);
             finish
@@ -818,11 +827,17 @@ impl crate::PersonServices {
                 keep_oauth_account(vault, cloud, &name, &tokens, root).await?;
                 begun().remove(sign_in);
             }
-            Finish::Sftp(pending) => {
-                finish_sftp_sign_in(vault, sign_in, pending, &code).await?;
-            }
             Finish::None => {
-                return Err("That sign-in does not wait for a code".to_owned());
+                return Err(
+                    if begun()
+                        .get(sign_in)
+                        .is_some_and(|entry| matches!(entry.flow, Flow::Sftp { .. }))
+                    {
+                        "That sign-in waits for the server's key to be trusted".to_owned()
+                    } else {
+                        "That sign-in does not wait for a code".to_owned()
+                    },
+                );
             }
         }
         self.person_settings_changed();
@@ -832,6 +847,108 @@ impl crate::PersonServices {
         ))
     }
 
+    /// Confirm the key an SFTP server presented ([`TRUST_HOST_KEY`]): the
+    /// account and its sign-in are kept, with that key pinned, and the
+    /// accounts are answered as they now are.
+    ///
+    /// # Errors
+    /// No such sign-in was begun here, or it waits on a code rather than a key.
+    pub(super) async fn trust_host_key(
+        &self,
+        person: [u8; 32],
+        (workspace, root): (&str, &Path),
+        call: Option<&tilo_actions::remote::InvokeRequest>,
+        sign_in: &str,
+    ) -> Result<super::MailAccounts, String> {
+        let pending = {
+            let mut entries = begun();
+            let theirs = entries
+                .get(sign_in)
+                .is_some_and(|entry| entry.person == person);
+            if !theirs {
+                return Err("That sign-in was not begun here".to_owned());
+            }
+            let Some(entry) = entries.get_mut(sign_in) else {
+                return Err("That sign-in was not begun here".to_owned());
+            };
+            let taken = match &mut entry.flow {
+                Flow::Sftp { pending } => pending.take(),
+                Flow::Icloud { .. }
+                | Flow::Oauth { .. }
+                | Flow::OauthMail { .. }
+                | Flow::Nextcloud { .. } => None,
+            };
+            drop(entries);
+            taken
+        };
+        let Some(pending) = pending else {
+            return Err("That sign-in does not wait for a server's key".to_owned());
+        };
+        let acting = tilo_member_types::Acting::person(hex::encode(person));
+        let vault = call.map_or_else(
+            || self.vault_for(workspace, &acting),
+            |call| self.vault_for(workspace, &acting).serving(call),
+        );
+        finish_sftp_sign_in(vault, sign_in, pending).await?;
+        self.person_settings_changed();
+        Ok(crate::person_settings::mail_accounts(
+            &self.workspace_accounts(workspace).await?,
+            root,
+        ))
+    }
+
+    /// Read the key an SFTP account's server presents now, beside the one the
+    /// account trusts ([`CHECK_HOST_KEY`]). Answers a step whose `host_key`
+    /// says whether it changed; nothing is written and the account is sent no
+    /// password.
+    ///
+    /// # Errors
+    /// The account is not kept here or is no SFTP server, its settings do not
+    /// name a usable server, or the server could not be reached.
+    pub(super) async fn check_host_key(
+        &self,
+        person: [u8; 32],
+        workspace: &str,
+        call: Option<&tilo_actions::remote::InvokeRequest>,
+        account: &str,
+    ) -> Result<SignInStep, String> {
+        let acting = tilo_member_types::Acting::person(hex::encode(person));
+        let vault = call.map_or_else(
+            || self.vault_for(workspace, &acting),
+            |call| self.vault_for(workspace, &acting).serving(call),
+        );
+        let held = vault.accounts().await?;
+        let account = held
+            .account(account)
+            .ok_or_else(|| "That account is not kept here".to_owned())?;
+        let (config, _) =
+            cloud_source_sftp::config_for_account(accounts::cloud_types::SFTP, &account.config)
+                .map_err(|_| "That account's settings do not name a server".to_owned())?;
+        let host = config.host().unwrap_or_default().to_owned();
+        let port = config.port();
+        let probed = config.server.clone();
+        let presented =
+            tokio::task::spawn_blocking(move || cloud_source_sftp::host_key_of(&probed))
+                .await
+                .map_err(|_| "The server's key was not read to the end".to_owned())?
+                .map_err(|error| error.to_string())?;
+        let changed = config
+            .host_key
+            .as_deref()
+            .is_some_and(|pinned| pinned != presented);
+        Ok(SignInStep {
+            id: String::new(),
+            open: String::new(),
+            code: String::new(),
+            host_key: Some(HostKeyStep {
+                host,
+                port,
+                fingerprint: Some(presented),
+                pinned: config.host_key,
+                changed,
+            }),
+        })
+    }
     /// What a sign-in with a provider's own page is begun with.
     #[cfg_attr(
         not(any(test, feature = "test-support")),
@@ -888,7 +1005,6 @@ impl crate::PersonServices {
 enum Finish {
     Icloud(ICloudChallenge, String, String),
     Pasted(Box<Authorization>, OAuthCloud, String),
-    Sftp(Box<PendingServer>),
     None,
 }
 
@@ -1033,6 +1149,16 @@ pub(super) async fn accounts_sign_in(
                     Some(request),
                     (&sign_in, &code),
                 )
+                .await,
+        ),
+        AccountsAction::TrustHostKey { sign_in } => super::answer(
+            &workspaces
+                .trust_host_key(person, (workspace, &root()), Some(request), &sign_in)
+                .await,
+        ),
+        AccountsAction::CheckHostKey { account } => super::answer(
+            &workspaces
+                .check_host_key(person, workspace, Some(request), &account)
                 .await,
         ),
         AccountsAction::CancelSignIn { sign_in } => super::answer(
@@ -1400,6 +1526,7 @@ const fn kept() -> SignInStep {
         id: String::new(),
         open: String::new(),
         code: String::new(),
+        host_key: None,
     }
 }
 
@@ -1424,6 +1551,16 @@ async fn keep_share(
     if !asking.guest && (fields.username.is_empty() || fields.secret.is_empty()) {
         return Err("Enter the share's user name and password, or choose a guest share".to_owned());
     }
+    let mut mount = cloud_source_smb::SmbConfig::new(fields.url.clone(), &share);
+    mount.guest = asking.guest;
+    let (username, secret) = if asking.guest {
+        (String::new(), String::new())
+    } else {
+        (fields.username.clone(), fields.secret.to_string())
+    };
+    tokio::task::spawn_blocking(move || cloud_source_smb::verify(&mount, &username, &secret))
+        .await
+        .map_err(|_| "The share's answer was not read to the end".to_owned())??;
     let config = json!({
         "server_url": fields.address,
         "share": share,
@@ -1465,6 +1602,11 @@ async fn keep_ftps(
     if fields.username.is_empty() || fields.secret.is_empty() {
         return Err("Enter the FTPS server's user name and password".to_owned());
     }
+    let mount = cloud_source_ftps::FtpsConfig::new(fields.url.clone());
+    let (username, secret) = (fields.username.clone(), fields.secret.to_string());
+    tokio::task::spawn_blocking(move || cloud_source_ftps::verify(&mount, &username, &secret))
+        .await
+        .map_err(|_| "The server's answer was not read to the end".to_owned())??;
     let config = json!({
         "server_url": fields.address,
         "username": &fields.username,
@@ -1503,6 +1645,26 @@ async fn hold_sftp_for_trust(
         .await
         .map_err(|_| "The server's key was not read to the end".to_owned())?
         .map_err(|error| error.to_string())?;
+    // The account is checked before the person is asked to trust the key: a
+    // wrong password or an unreachable server is said now, and a key is worth
+    // confirming only for a server that takes this account.
+    let checking = (
+        fields.url.clone(),
+        if asking.key {
+            cloud_source_sftp::SftpAuth::Key
+        } else {
+            cloud_source_sftp::SftpAuth::Password
+        },
+        fields.username.clone(),
+        fields.secret.to_string(),
+        fingerprint.clone(),
+    );
+    tokio::task::spawn_blocking(move || {
+        let (url, auth, username, secret, fingerprint) = checking;
+        cloud_source_sftp::verify(&url, auth, &username, &secret, &fingerprint)
+    })
+    .await
+    .map_err(|_| "The server's answer was not read to the end".to_owned())??;
     let id = tilo_oauth::random_token().map_err(|error| error.to_string())?;
     begun().insert(
         id.clone(),
@@ -1533,24 +1695,25 @@ async fn hold_sftp_for_trust(
     Ok(SignInStep {
         id,
         open: String::new(),
-        code: format!(
-            "The server's key is {fingerprint}. Check it against the one your server's administrator gave you, then type trust."
-        ),
+        code: String::new(),
+        host_key: Some(HostKeyStep {
+            host: fields.url.host_str().unwrap_or_default().to_owned(),
+            port: fields.url.port().unwrap_or(cloud_source_sftp::DEFAULT_PORT),
+            fingerprint: Some(fingerprint),
+            pinned: None,
+            changed: false,
+        }),
     })
 }
 
-/// Finish an SFTP sign-in whose server's key the person confirmed by typing
-/// `trust`: the key is written into the account's settings, and the account
-/// and its sign-in are kept.
+/// Finish an SFTP sign-in whose server's key the person confirmed: the key is
+/// written into the account's settings, and the account and its sign-in are
+/// kept.
 async fn finish_sftp_sign_in(
     vault: VaultAt<'_>,
     sign_in: &str,
     pending: Box<PendingServer>,
-    code: &str,
 ) -> Result<(), String> {
-    if !code.eq_ignore_ascii_case("trust") {
-        return Err("Type trust to confirm the server's key, or cancel the sign-in".to_owned());
-    }
     let mut config = pending.config;
     if let Some(config) = config.as_object_mut() {
         config.insert("host_key".to_owned(), json!(pending.fingerprint));

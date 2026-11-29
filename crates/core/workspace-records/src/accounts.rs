@@ -36,7 +36,7 @@ use tilo_resource::Effect as _;
 /// the first one included. In the accounts record, an account added or changed is kept
 /// (`save-account`), a removed one goes (`remove-account`), and a sign-in says how it went
 /// (`report-sync`). An action not named writes nothing besides.
-pub const ACCOUNT_STEPS: [(&str, &[&str], &[&str]); 19] = {
+pub const ACCOUNT_STEPS: [(&str, &[&str], &[&str]); 20] = {
     const SAVE: &str = "save-account";
     const REMOVE: &str = "remove-account";
     const REPORT: &str = "report-sync";
@@ -50,6 +50,8 @@ pub const ACCOUNT_STEPS: [(&str, &[&str], &[&str]); 19] = {
         // leaves in the vault once it finishes, and one finished with a code the same.
         ("begin-cloud-sign-in", &[KEEP_SEALED], &[SAVE]),
         ("submit-sign-in-code", &[KEEP_SEALED], &[SAVE]),
+        // Confirming a server's key keeps the account and its sign-in, as a code does.
+        ("trust-host-key", &[KEEP_SEALED], &[SAVE]),
         ("remove", &[REMOVE_SEALED], &[REMOVE]),
         ("add-mail-with-item", &[KEEP_USES, REMOVE_SEALED], &[SAVE]),
         ("discover-calendars", &[KEEP_USES, REMOVE_SEALED], &[SAVE]),
@@ -467,6 +469,25 @@ pub enum AccountsAction {
         #[param(secret, "The code the provider sent or showed.")]
         code: String,
     },
+    /// Trust the key an SFTP server presents
+    ///
+    /// Keeps the SFTP account whose server's key the person checked against the
+    /// one the server's administrator gave them. Nothing is typed.
+    #[effect(kind = "undoable")]
+    TrustHostKey {
+        #[param("The sign-in's id, as beginning it answered.", name = "signIn")]
+        sign_in: String,
+    },
+    /// Check a server's host key
+    ///
+    /// Reads the key an SFTP server presents now, beside the one the account
+    /// trusts: a different key is answered as changed, and the account is sent
+    /// nothing. Nothing is written.
+    #[effect(kind = "read", returns = SignInStep)]
+    CheckHostKey {
+        #[param("The account's id, as the accounts list names it.")]
+        account: String,
+    },
     /// Connect an account at an app's issuer
     ///
     /// Connects the person's account at an issuer an app describes, so the app can tell who
@@ -544,7 +565,8 @@ ids! {
     LIST, WATCH, ADD_MAIL, ADD_MAIL_WITH_ITEM, ADD_CALENDAR, RECONNECT, CHECK, REPLACE_PASSWORD, REMOVE,
     DISCOVER_CALENDARS, SET_CALENDARS, FIND_SERVERS, BEGIN_SIGN_IN, CANCEL_SIGN_IN, SET_SERVICES,
     SIGN_INS, SET_FILES_MODE, CLOUD_ACCOUNTS, CLOUD_CREDENTIAL, REPORT_SYNC, SYNC_NOW, PAUSE_SYNC,
-    RESUME_SYNC, BEGIN_CLOUD_SIGN_IN, SUBMIT_SIGN_IN_CODE, CONNECT_ACCOUNT, FINISH_CONNECT_ACCOUNT,
+    RESUME_SYNC, BEGIN_CLOUD_SIGN_IN, SUBMIT_SIGN_IN_CODE, TRUST_HOST_KEY, CHECK_HOST_KEY,
+    CONNECT_ACCOUNT, FINISH_CONNECT_ACCOUNT,
     ADD_WEBSITE_SESSION,
     FORGET_CONNECTED_ACCOUNT
 }
@@ -1082,6 +1104,28 @@ pub struct SignInStep {
     /// showed instead of redirecting back. Empty when it needs none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub code: String,
+    /// An SFTP server's key, for the person to check and confirm: a sign-in
+    /// that waits on [`TRUST_HOST_KEY`] rather than on a typed code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_key: Option<HostKeyStep>,
+}
+
+/// The server key an SFTP sign-in waits on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKeyStep {
+    /// The server's name, as the person typed it.
+    pub host: String,
+    pub port: u16,
+    /// The key the server presents now, as `SHA256:…`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// The key the account already trusts, when it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<String>,
+    /// The server presents another key than the one the account trusts. The
+    /// account is never sent a password; the person can only leave it be.
+    pub changed: bool,
 }
 
 /// An issuer an app describes, to connect a person's account there ([`CONNECT_ACCOUNT`]): its

@@ -481,6 +481,90 @@ fn item_from(root: &str, id: &ItemId, ftp: &mut RustlsFtpStream) -> Result<Item>
     })
 }
 
+/// Check what a person typed for an FTPS account before it is kept: the
+/// server offers explicit TLS, its certificate checks out, and it takes that
+/// user name and password. Answers words a person can act on; the password
+/// never appears in them.
+pub fn verify(
+    config: &FtpsConfig,
+    username: &str,
+    password: &str,
+) -> std::result::Result<(), String> {
+    #[cfg(feature = "test-support")]
+    if let Some(tls) = test_trust() {
+        return verify_trusting(config, username, password, (*tls).clone());
+    }
+    probe(FtpsSource::new(
+        config.clone(),
+        basic_credential(username, password),
+    ))
+}
+
+/// The certificate authorities a test trusts: the in-process server's own.
+/// Compiled out of every other build.
+#[cfg(feature = "test-support")]
+static TEST_TRUST: std::sync::OnceLock<std::sync::Mutex<Option<Arc<rustls::ClientConfig>>>> =
+    std::sync::OnceLock::new();
+
+/// What this process's tests trust in place of the system's authorities.
+#[cfg(feature = "test-support")]
+pub fn trust_for_tests(tls: rustls::ClientConfig) {
+    let slot = TEST_TRUST.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut slot) = slot.lock() {
+        *slot = Some(Arc::new(tls));
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn test_trust() -> Option<Arc<rustls::ClientConfig>> {
+    TEST_TRUST
+        .get()
+        .and_then(|slot| slot.lock().ok().and_then(|slot| slot.clone()))
+}
+
+/// [`verify`] against `tls`'s own certificate authorities, for a test's
+/// in-process server. A mount never creates one.
+#[cfg(feature = "test-support")]
+pub fn verify_trusting(
+    config: &FtpsConfig,
+    username: &str,
+    password: &str,
+    tls: rustls::ClientConfig,
+) -> std::result::Result<(), String> {
+    probe(FtpsSource::trusting(
+        config.clone(),
+        basic_credential(username, password),
+        tls,
+    ))
+}
+
+fn basic_credential(username: &str, password: &str) -> Arc<dyn CredentialSource> {
+    Arc::new(cloud_source::StaticCredential(Credential::Basic {
+        username: username.to_owned(),
+        password: zeroize::Zeroizing::new(password.to_owned()),
+    }))
+}
+
+fn probe(source: Result<FtpsSource>) -> std::result::Result<(), String> {
+    let source = source.map_err(|error| error.to_string())?;
+    match source.list(&source.root()) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(sign_in_words(error)),
+    }
+}
+
+fn sign_in_words(error: Error) -> String {
+    match error {
+        Error::Unauthorized => "The server rejected that user name and password.".to_owned(),
+        Error::Unsupported(detail) => format!("The server does not offer FTPS: {detail}."),
+        Error::Offline | Error::Io(_) => "The server could not be reached.".to_owned(),
+        Error::NotFound => {
+            "The sign-in was accepted, but the server shows no home folder.".to_owned()
+        }
+        other => format!("The server refused the sign-in: {other}"),
+    }
+}
+
 fn transport(error: FtpError) -> Error {
     match error {
         FtpError::ConnectionError(io)

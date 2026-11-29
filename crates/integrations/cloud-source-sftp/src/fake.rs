@@ -40,8 +40,20 @@ pub struct FakeSftp {
     address: SocketAddr,
     fingerprint: String,
     root: tempfile::TempDir,
-    _runtime: Arc<tokio::runtime::Runtime>,
+    runtime: Option<Arc<tokio::runtime::Runtime>>,
     _shutdown: russh::server::RunningServerHandle,
+}
+
+impl Drop for FakeSftp {
+    fn drop(&mut self) {
+        // A test may drop the server from inside an async test, where a runtime
+        // that blocks while shutting down would panic.
+        if let Some(runtime) = self.runtime.take()
+            && let Ok(runtime) = Arc::try_unwrap(runtime)
+        {
+            runtime.shutdown_background();
+        }
+    }
 }
 
 impl FakeSftp {
@@ -85,7 +97,7 @@ impl FakeSftp {
             address,
             fingerprint,
             root,
-            _runtime: runtime,
+            runtime: Some(runtime),
             _shutdown: shutdown,
         }
     }

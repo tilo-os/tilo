@@ -287,6 +287,35 @@ impl SmbSource {
     }
 }
 
+/// Check what a person typed for a share before it is kept: the share is
+/// there and takes that user name and password, or its guests. Answers words a
+/// person can act on; the password never appears in them.
+pub fn verify(
+    config: &SmbConfig,
+    username: &str,
+    password: &str,
+) -> std::result::Result<(), String> {
+    let credentials = Arc::new(cloud_source::StaticCredential(Credential::Basic {
+        username: username.to_owned(),
+        password: zeroize::Zeroizing::new(password.to_owned()),
+    }));
+    let source = SmbSource::new(config.clone(), credentials).map_err(|error| error.to_string())?;
+    match source.list(&source.root()) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(sign_in_words(error)),
+    }
+}
+
+fn sign_in_words(error: Error) -> String {
+    match error {
+        Error::NotFound => "The share was not found.".to_owned(),
+        Error::Unauthorized => "The share rejected that user name and password.".to_owned(),
+        Error::Forbidden => "That account may not open the share.".to_owned(),
+        Error::Offline | Error::Io(_) => "The server could not be reached.".to_owned(),
+        other => format!("The server refused the share: {other}"),
+    }
+}
+
 /// The provider error an SMB failure is, without the account's own policy
 /// (whether a rejected sign-in is worth reporting).
 #[allow(

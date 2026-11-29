@@ -30,6 +30,15 @@ view accounts_pane() {
     state sign_in_code: Text = ""
     state sign_in_item: Text = ""
     state sign_in_choices: List<accounts.MailSignIn> = []
+    // An SFTP server's key, as the sign-in or the account's check answered it.
+    state host_key_host: Text = ""
+    state host_key_port: Int = 0
+    state host_key_fingerprint: Text = ""
+    state host_key_pinned: Text = ""
+    state host_key_changed: Bool = false
+    // The key waits on a sign-in that can trust it; a check of an account's
+    // key only reads it.
+    state host_key_trust: Bool = false
     let a = accounts.accounts
     ui.Section("Connected accounts") {
         if a.accounts.is_empty() and a.connected.is_empty() {
@@ -147,6 +156,41 @@ view accounts_pane() {
                                         accounts.accounts,
                                         account: account.id,
                                     )
+                                }
+                                if account.provider == "sftp" {
+                                    ui.MenuItem("Check the server's key") {
+                                        on choose: {
+                                            let step = accounts.check_host_key(
+                                                accounts.accounts,
+                                                account: account.id,
+                                            )
+                                            set(host_key_host, step.host_key?.host ?? "")
+                                                .then(
+                                                    set(host_key_port, step.host_key?.port ?? 0),
+                                                )
+                                                .then(
+                                                    set(
+                                                        host_key_fingerprint,
+                                                        step.host_key?.fingerprint ?? "",
+                                                    ),
+                                                )
+                                                .then(
+                                                    set(
+                                                        host_key_pinned,
+                                                        step.host_key?.pinned ?? "",
+                                                    ),
+                                                )
+                                                .then(
+                                                    set(
+                                                        host_key_changed,
+                                                        step.host_key?.changed ?? false,
+                                                    ),
+                                                )
+                                                .then(
+                                                    set(host_key_trust, false),
+                                                )
+                                        }
+                                    }
                                 }
                                 if account.provider == "google" or account.provider == "icloud" {
                                     ui.MenuItem(
@@ -616,6 +660,12 @@ view accounts_pane() {
                             .then(set(cloud_share, ""))
                             .then(set(cloud_guest, false))
                             .then(set(cloud_key, false))
+                            .then(set(host_key_host, ""))
+                            .then(set(host_key_port, 0))
+                            .then(set(host_key_fingerprint, ""))
+                            .then(set(host_key_pinned, ""))
+                            .then(set(host_key_changed, false))
+                            .then(set(host_key_trust, false))
                             .then(set(sign_in, ""))
                             .then(set(sign_in_open, ""))
                             .then(set(sign_in_prompt, ""))
@@ -800,6 +850,28 @@ view accounts_pane() {
                                         set(sign_in_prompt, step.code),
                                     )
                                     .then(
+                                        set(host_key_host, step.host_key?.host ?? ""),
+                                    )
+                                    .then(
+                                        set(host_key_port, step.host_key?.port ?? 0),
+                                    )
+                                    .then(
+                                        set(host_key_fingerprint, step.host_key?.fingerprint ?? ""),
+                                    )
+                                    .then(
+                                        set(host_key_pinned, step.host_key?.pinned ?? ""),
+                                    )
+                                    .then(
+                                        set(host_key_changed, step.host_key?.changed ?? false),
+                                    )
+                                    .then(
+                                        set(
+                                            host_key_trust,
+                                            step.id != ""
+                                                and (step.host_key?.fingerprint ?? "") != "",
+                                        ),
+                                    )
+                                    .then(
                                         set(cloud_password, ""),
                                     )
                                     .then(
@@ -823,7 +895,7 @@ view accounts_pane() {
             if sign_in_open != "" {
                 ui.Link(sign_in_open, label: "Open the sign-in page")
             }
-            if sign_in != "" {
+            if sign_in != "" and host_key_fingerprint == "" {
                 ui.Text(
                     if sign_in_prompt == "" {
                         "Waiting for you to approve it in your browser. Nothing more is kept until you do."
@@ -834,13 +906,7 @@ view accounts_pane() {
             }
             if sign_in_prompt != "" {
                 row(gap: .related, align: .center, wrap: true) {
-                    ui.TextInput(
-                        bind: sign_in_code,
-                        placeholder: if cloud_kind == "sftp" {
-                            "Trust"
-                        } else { "The code you were sent" },
-                        fill,
-                    )
+                    ui.TextInput(bind: sign_in_code, placeholder: "The code you were sent", fill)
                     ui.Button("Finish signing in", role: .primary) {
                         on press: accounts
                             .submit_sign_in_code(
@@ -857,7 +923,7 @@ view accounts_pane() {
                     }
                 }
             }
-            if sign_in != "" {
+            if sign_in != "" and host_key_fingerprint == "" {
                 ui.Button("Cancel the sign-in") {
                     on press: accounts
                         .cancel_sign_in(accounts.accounts, signIn: sign_in)
@@ -865,6 +931,91 @@ view accounts_pane() {
                         .then(set(sign_in_open, ""))
                         .then(set(sign_in_prompt, ""))
                         .then(set(sign_in_code, ""))
+                }
+            }
+        }
+    }
+    if host_key_fingerprint != "" {
+        ui.Card {
+            if host_key_changed {
+                ui.Text("This is not {host_key_host}'s key", role: .label)
+                ui.Text(
+                    "The key {host_key_host} presents has changed. Nothing was sent to the server.",
+                    role: .body,
+                )
+                ui.Text("The key this account trusts", role: .caption, secondary: true)
+                ui.Text(host_key_pinned, role: .code)
+                ui.Text("The key the server presents now", role: .caption, secondary: true)
+                ui.Text(host_key_fingerprint, role: .code)
+                row(gap: .related, align: .center) {
+                    ui.Button("Close") {
+                        on press: set(host_key_fingerprint, "")
+                            .then(set(host_key_pinned, ""))
+                            .then(set(host_key_changed, false))
+                            .then(set(host_key_trust, false))
+                    }
+                }
+            } else if host_key_trust {
+                ui.Text("Check that this is {host_key_host}'s key", role: .label)
+                ui.Text("{host_key_host}:{host_key_port}", role: .code)
+                ui.Text(host_key_fingerprint, role: .code)
+                ui.Text(
+                    "Compare it with the key your server's administrator gave you. Nothing is sent until you trust it.",
+                    role: .caption,
+                    secondary: true,
+                )
+                row(gap: .related, align: .center) {
+                    ui.Button("Trust", role: .primary) {
+                        on press: accounts
+                            .trust_host_key(
+                                accounts.accounts,
+                                signIn: sign_in,
+                            )
+                            .then(set(cloud_kind, ""))
+                            .then(set(sign_in, ""))
+                            .then(set(sign_in_open, ""))
+                            .then(set(sign_in_prompt, ""))
+                            .then(set(sign_in_code, ""))
+                            .then(set(host_key_host, ""))
+                            .then(set(host_key_port, 0))
+                            .then(set(host_key_fingerprint, ""))
+                            .then(set(host_key_pinned, ""))
+                            .then(set(host_key_changed, false))
+                            .then(set(host_key_trust, false))
+                    }
+                    ui.Button("Cancel") {
+                        on press: accounts
+                            .cancel_sign_in(
+                                accounts.accounts,
+                                signIn: sign_in,
+                            )
+                            .then(set(cloud_kind, ""))
+                            .then(set(sign_in, ""))
+                            .then(set(sign_in_open, ""))
+                            .then(set(sign_in_prompt, ""))
+                            .then(set(sign_in_code, ""))
+                            .then(set(host_key_host, ""))
+                            .then(set(host_key_port, 0))
+                            .then(set(host_key_fingerprint, ""))
+                            .then(set(host_key_pinned, ""))
+                            .then(set(host_key_changed, false))
+                            .then(set(host_key_trust, false))
+                    }
+                }
+            } else {
+                ui.Text(
+                    "The key {host_key_host} presents is the one this account trusts",
+                    role: .label,
+                )
+                ui.Text("{host_key_host}:{host_key_port}", role: .code)
+                ui.Text(host_key_fingerprint, role: .code)
+                row(gap: .related, align: .center) {
+                    ui.Button("Close") {
+                        on press: set(host_key_fingerprint, "")
+                            .then(set(host_key_pinned, ""))
+                            .then(set(host_key_changed, false))
+                            .then(set(host_key_trust, false))
+                    }
                 }
             }
         }

@@ -20,6 +20,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "ti
 # A maintained, pure-Rust SMB2/3 client: no libsmbclient, no -sys crate, and
 # pipelined reads so large files are not read one request at a time.
 smb2 = "0.43.2"
+zeroize.workspace = true
 
 [dev-dependencies]
 cloud-source = { package = "tilo-cloud-source", path = "../cloud-source", features = ["conformance"] }

@@ -387,6 +387,7 @@ impl crate::PersonServices {
             id,
             open,
             code: String::new(),
+            host_key: None,
         })
     }
 

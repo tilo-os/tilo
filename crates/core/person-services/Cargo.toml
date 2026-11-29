@@ -51,7 +51,6 @@ hex.workspace = true
 hmac.workspace = true
 rand.workspace = true
 sha2.workspace = true
-rustls.workspace = true
 uuid.workspace = true
 form_urlencoded.workspace = true
 tokio = { workspace = true, features = ["full"] }
@@ -62,7 +61,7 @@ tilo-model-gateway = { path = "../../integrations/model-gateway", default-featur
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../collaboration", optional = true }
 tilo-app-id = { version = "0.1.0", path = "../tilo-app-id" }
 zeroize.workspace = true
-wire-frame = { package = "tilo-wire-frame", path = "../../platform/wire-frame", features = ["tokio"] }
+rustls.workspace = true
 runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", features = ["settings-host"] }
 workspace-hack = { version = "0.1" }
 russh = { version = "0.65.1", default-features = false, features = ["ring"] }
@@ -73,6 +72,8 @@ settings-store = { package = "tilo-settings-store", path = "../../desktop/settin
 tilo-account-probe = { path = "../../integrations/account-probe" }
 account-credentials = { path = "../../integrations/account-credentials", features = ["store"] }
 cloud-source-sftp = { package = "tilo-cloud-source-sftp", version = "0.1.0", path = "../../integrations/cloud-source-sftp" }
+cloud-source-smb = { package = "tilo-cloud-source-smb", version = "0.1.0", path = "../../integrations/cloud-source-smb" }
+cloud-source-ftps = { package = "tilo-cloud-source-ftps", version = "0.1.0", path = "../../integrations/cloud-source-ftps" }
 # A website sign-in the person keeps is the session vocabulary Browser reads back.
 browser-continuity-core = { package = "tilo-browser-continuity-core", path = "../browser-continuity-core" }
 tilo-oauth = { path = "../../integrations/tilo-oauth" }
@@ -82,6 +83,8 @@ tilo-net = { path = "../../platform/tilo-net", features = ["http", "proxy-host",
 tilo-resource = { path = "../tilo-resource" }
 tilo-workspace-agent = { path = "../../sdk/tilo-workspace-agent" }
 
+# The hub's RPC framing: the crate's model hub reads it.
+wire-frame = { package = "tilo-wire-frame", version = "0.1.0", path = "../../platform/wire-frame", features = ["tokio"] }
 [dev-dependencies]
 tilo-workspace-service = { path = "../tilo-workspace-service", features = ["test-support"] }
 tilo-automerge-isolate.workspace = true
@@ -105,6 +108,15 @@ key-group = { package = "tilo-key-group", path = "../key-group" }
 tilo-formats = { path = "../../ui/tilo-formats" }
 # The rule a shortcut fires on, as a test names the action it admits.
 tilo-automation = { path = "../automation" }
+# The servers a sign-in test connects to: in-process SFTP and FTPS.
+tilo-cloud-source-sftp = { path = "../../integrations/cloud-source-sftp", features = ["fake-server"] }
+tilo-cloud-source-ftps = { path = "../../integrations/cloud-source-ftps", features = ["test-support"] }
+libunftp = { version = "0.25.1", default-features = false, features = ["ring"] }
+unftp-sbe-fs = "0.4.1"
+unftp-core = "0.1.1"
+rcgen.workspace = true
+async-trait = "0.1"
+zeroize.workspace = true
 
 [lints]
 workspace = true

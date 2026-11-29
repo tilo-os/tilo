@@ -31,6 +31,7 @@ russh-sftp = "=2.1.1"
 rand = { workspace = true, optional = true }
 # The fake server keeps its tree in a temporary directory.
 tempfile = { workspace = true, optional = true }
+zeroize.workspace = true
 
 [features]
 # `cloud_source_sftp::fake::FakeSftp`, an in-process SFTP server over a

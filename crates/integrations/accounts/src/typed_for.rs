@@ -84,10 +84,7 @@ pub fn servers_of(account: &Account) -> BTreeSet<String> {
             continue;
         };
         servers.insert(
-            Place::parse(address)
-                .ok()
-                .filter(Place::is_web)
-                .map_or_else(|| format!("unread:{address}"), String::from),
+            Place::parse(address).map_or_else(|_| format!("unread:{address}"), String::from),
         );
     }
     servers

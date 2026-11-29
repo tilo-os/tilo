@@ -24,6 +24,7 @@ uuid.workspace = true
 suppaftp = { version = "13.1.0", default-features = false, features = ["rustls-ring"] }
 rustls = { workspace = true }
 tilo-net.workspace = true
+zeroize.workspace = true
 tempfile.workspace = true
 
 [features]

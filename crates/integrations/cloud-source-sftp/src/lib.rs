@@ -391,6 +391,51 @@ impl SftpSource {
     }
 }
 
+/// Check what a person typed for an SFTP account before it is kept: the
+/// server's key is the one shown to them, and the server takes that user name
+/// and secret. Answers words a person can act on; the secret never appears in
+/// them.
+pub fn verify(
+    server: &Url,
+    auth: SftpAuth,
+    username: &str,
+    secret: &str,
+    host_key: &str,
+) -> std::result::Result<(), String> {
+    let mut config = SftpConfig::new(server.clone());
+    config.auth = auth;
+    config.host_key = Some(host_key.to_owned());
+    let credentials = cloud_source::StaticCredential(Credential::Basic {
+        username: username.to_owned(),
+        password: zeroize::Zeroizing::new(secret.to_owned()),
+    });
+    let source =
+        SftpSource::new(config, Arc::new(credentials)).map_err(|error| error.to_string())?;
+    match source.list(&source.root()) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(sign_in_words(error, auth)),
+    }
+}
+
+fn sign_in_words(error: Error, auth: SftpAuth) -> String {
+    match error {
+        Error::Unauthorized => if auth == SftpAuth::Key {
+            "The server rejected that user name or private key."
+        } else {
+            "The server rejected that user name or password."
+        }
+        .to_owned(),
+        Error::ServerIdentityChanged => {
+            "The server presents a different key than the one shown.".to_owned()
+        }
+        Error::Offline | Error::Io(_) => "The server could not be reached.".to_owned(),
+        Error::NotFound => {
+            "The sign-in was accepted, but the server shows no home folder.".to_owned()
+        }
+        other => format!("The server refused the sign-in: {other}"),
+    }
+}
+
 fn transport(error: russh::Error) -> Error {
     match error {
         russh::Error::UnknownKey => Error::ServerIdentityChanged,

@@ -471,6 +471,8 @@ impl crate::PersonServices {
             AccountsAction::BeginSignIn { .. }
             | AccountsAction::BeginCloudSignIn { .. }
             | AccountsAction::SubmitSignInCode { .. }
+            | AccountsAction::TrustHostKey { .. }
+            | AccountsAction::CheckHostKey { .. }
             | AccountsAction::CancelSignIn { .. } => {
                 sign_in::accounts_sign_in(self, reach.person, &here, (request, asked)).await
             }
@@ -2147,6 +2149,9 @@ pub(crate) mod calendar_accounts_tests;
 #[cfg(all(test, feature = "agents"))]
 #[path = "calendars_turn_tests.rs"]
 pub(crate) mod calendars_turn_tests;
+#[cfg(test)]
+#[path = "cloud_server_sign_in_tests.rs"]
+pub(crate) mod cloud_server_sign_in_tests;
 #[cfg(test)]
 #[path = "connected_accounts_tests.rs"]
 pub(crate) mod connected_accounts_tests;

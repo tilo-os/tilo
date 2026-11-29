@@ -381,6 +381,15 @@ d-ifgepts4 = Accounts pane
     .w-such-as-smb-files-example-org = Etwa smb://files.example.org und Freigabe docs
     .w-such-as-ftps-files-example-org = Etwa ftps://files.example.org:21
     .w-trust = Vertrauen
+    .w-check-the-server-s-key = Den Schlüssel des Servers prüfen
+    .w-this-is-not-s-key = Dies ist nicht der Schlüssel von { $host_key_host }
+    .w-the-key-presents-has-changed-nothing = Der Schlüssel, den { $host_key_host } jetzt zeigt, hat sich geändert. An den Server wurde nichts gesendet.
+    .w-the-key-this-account-trusts = Der Schlüssel, dem dieses Konto vertraut
+    .w-the-key-the-server-presents-now = Der Schlüssel, den der Server jetzt zeigt
+    .w-close = Schließen
+    .w-check-that-this-is-s-key = Prüfe, ob dies der Schlüssel von { $host_key_host } ist
+    .w-compare-it-with-the-key-your = Vergleiche ihn mit dem Schlüssel, den dir die Administration des Servers gegeben hat. Bis du ihm vertraust, wird nichts gesendet.
+    .w-the-key-presents-is-the-one = Der Schlüssel, den { $host_key_host } zeigt, ist der, dem dieses Konto vertraut
 
 d-epn7dy5e = Agent models pane
     .w-agents-answer-with = Agenten antworten mit
