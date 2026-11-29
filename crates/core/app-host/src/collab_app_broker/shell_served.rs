@@ -427,9 +427,17 @@ impl ActionProvider for LinkProvider {
             return Pending::ready(Err(ActionCallError::NotPermitted));
         }
         let offered = self.catalogue.read_recover();
+        // Only the rows the query admits are copied out: the shell offers about a thousand, and
+        // a window asks for the few that cannot run now every few seconds.
+        let admitted = offered
+            .rows
+            .iter()
+            .filter(|row| query.admits(row))
+            .cloned()
+            .collect();
         Pending::ready(Ok(CataloguePage::from_rows(
             offered.revision.clone(),
-            offered.rows.clone(),
+            admitted,
             &query,
         )))
     }

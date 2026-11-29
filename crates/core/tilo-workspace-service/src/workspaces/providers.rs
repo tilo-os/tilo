@@ -1364,16 +1364,21 @@ impl Providers {
     }
 
     /// What `registered` lists for `caller`, as it answers at once: a registered provider lists
-    /// what it already keeps, never what it must first go and ask.
+    /// what it already keeps, never what it must first go and ask. With `unavailable_only`, only
+    /// the actions it publishes as unable to run now, at every level
+    /// ([`CatalogueQuery::unavailable_only`]): what a window asks again and again to draw its
+    /// controls, which must not cost every row the provider keeps.
     #[must_use]
     pub fn rows(
         registered: &Registered,
         caller: &Caller,
+        unavailable_only: bool,
     ) -> Vec<tilo_actions::remote::CatalogueRow> {
         let mut rows = Vec::new();
         let mut query = CatalogueQuery {
             provider: Some(registered.provider.to_string()),
             max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+            unavailable_only,
             ..CatalogueQuery::default()
         };
         loop {

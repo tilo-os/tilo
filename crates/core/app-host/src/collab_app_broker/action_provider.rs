@@ -1271,7 +1271,7 @@ impl AppBrokerState {
         caller: &Caller,
         scope: RowScope<'_>,
     ) -> (Vec<CatalogueRow>, Vec<CatalogueProvider>) {
-        self.eager_catalogue_with_origin(caller, None, scope, false)
+        self.eager_catalogue_with_origin(caller, None, (scope, false), false)
     }
 
     /// [`Self::eager_catalogue`] for a caller that acts on this device whatever path brought the
@@ -1284,18 +1284,21 @@ impl AppBrokerState {
         caller: &Caller,
         scope: RowScope<'_>,
     ) -> (Vec<CatalogueRow>, Vec<CatalogueProvider>) {
-        self.eager_catalogue_with_origin(caller, None, scope, true)
+        self.eager_catalogue_with_origin(caller, None, (scope, false), true)
     }
 
     #[expect(
         clippy::too_many_lines,
         reason = "the catalogue is built in one pass over every provider so installed apps and shortcut settings are read at most once and each row passes the same checks"
     )]
+    /// `unavailable_only` is the query's ([`CatalogueQuery::unavailable_only`]): a registered
+    /// provider is asked for those rows alone, as every tilolang window asks for them every few
+    /// seconds, and the rest of what it keeps is neither built nor checked.
     fn eager_catalogue_with_origin(
         &self,
         caller: &Caller,
         origin: Option<&super::InvocationCaller>,
-        scope: RowScope<'_>,
+        (scope, unavailable_only): (RowScope<'_>, bool),
         on_this_device: bool,
     ) -> (Vec<CatalogueRow>, Vec<CatalogueProvider>) {
         // Retained surfaces of closed apps are the launchable catalogue's,
@@ -1437,7 +1440,7 @@ impl AppBrokerState {
                     if scope.wants(&registered.provider) && scope.wants_app(&registered.app) {
                         self.registered_rows(
                             (&workspace, &policy, now),
-                            registered,
+                            (registered, unavailable_only),
                             caller,
                             &mut rows,
                         );
@@ -1644,19 +1647,34 @@ impl AppBrokerState {
     /// The rows of the registered provider `registered` that `actor` is offered, appended to
     /// `rows`, each marked where it asks first. One of the person's device settings is decided
     /// in their own workspace, where it is kept; every other row where the caller stands.
+    /// With `unavailable_only`, only the rows whose action cannot run now: the checks leave a
+    /// row's availability as it is, so no other row could be one the query admits.
     fn registered_rows(
         &self,
         (workspace, actor, now): (&Workspace, &BrokerActor, u64),
-        registered: &tilo_workspace_service::workspaces::providers::Registered,
+        (registered, unavailable_only): (
+            &tilo_workspace_service::workspaces::providers::Registered,
+            bool,
+        ),
         caller: &Caller,
         rows: &mut Vec<CatalogueRow>,
     ) {
-        for row in
-            tilo_workspace_service::workspaces::providers::Providers::rows(registered, caller)
-        {
+        for row in tilo_workspace_service::workspaces::providers::Providers::rows(
+            registered,
+            caller,
+            unavailable_only,
+        ) {
             let Some(action) = row.action.as_ref() else {
                 continue;
             };
+            if unavailable_only
+                && !matches!(
+                    action.contract.availability,
+                    tilo_actions::Availability::Unavailable { .. }
+                )
+            {
+                continue;
+            }
             let kept = super::provided::device_settings_workspace(caller, registered, action)
                 .and_then(|own| {
                     let confined = caller.clone().in_workspace(own.clone());
@@ -1961,7 +1979,12 @@ impl AppBrokerState {
         let scope = RowScope::asked(query);
         // Every row is named in the language the query asks in, whichever provider builds it.
         let (rows, providers) = tilo_resource::label::reading_in(query.language.as_deref(), || {
-            self.eager_catalogue_with_origin(caller, origin, scope, on_this_device)
+            self.eager_catalogue_with_origin(
+                caller,
+                origin,
+                (scope, query.unavailable_only),
+                on_this_device,
+            )
         });
         // Nothing at all may mean the workspace holds nothing, or that this
         // agent cannot reach it: only the first is an empty page.
