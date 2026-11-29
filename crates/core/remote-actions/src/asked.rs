@@ -1284,18 +1284,29 @@ impl Record {
     fn row(&self) -> Asked {
         let target = &self.request.target;
         let app = app_of(target).to_owned();
+        let facts = named(&self.facts, &target.address.action);
         Asked {
             record: self.at.clone(),
             workspace: self.at.workspace.clone(),
             workspace_name: self.at.workspace.clone(),
             action: format!("{app}#{}", target.address.action),
-            name: answer_name(&self.facts, &target.address.action),
+            name: facts.name.clone(),
             app,
             asked_at_ms: self.asked_at_ms,
             pressed: self.pressed.clone(),
             offers: Offer::of(&self.facts),
-            facts: self.facts.clone(),
+            facts,
         }
+    }
+}
+
+/// `facts` with the name its answer reads ([`answer_name`]). A row carries its facts flattened
+/// beside its own name, so the two are one key on the wire: facts that named no answer would
+/// otherwise write theirs empty over the row's, and the asking card's answer would read nothing.
+fn named(facts: &AskedFacts, action: &str) -> AskedFacts {
+    AskedFacts {
+        name: answer_name(facts, action),
+        ..facts.clone()
     }
 }
 
@@ -1460,7 +1471,39 @@ impl ApprovalsHanded for AskedStore {
 
 #[cfg(test)]
 mod answer_name_tests {
-    use super::{AskedFacts, answer_name};
+    use super::{AskedFacts, answer_name, named};
+    use tilo_actions::remote::asked::{Asked, RecordRef};
+
+    /// A question the session asks with only its yes ("Allow", the network a program may reach):
+    /// the row a reader gets names its answer by that word, never by the empty name of its facts.
+    #[test]
+    fn a_row_whose_facts_name_nothing_reads_its_answer_on_the_wire() {
+        let facts = named(
+            &AskedFacts {
+                verb: "Allow".to_owned(),
+                ..AskedFacts::default()
+            },
+            "answer",
+        );
+        let row = Asked {
+            record: RecordRef {
+                workspace: "w".to_owned(),
+                record: "r".to_owned(),
+                device: None,
+            },
+            workspace: "w".to_owned(),
+            workspace_name: "w".to_owned(),
+            app: "so.tilo.discord".to_owned(),
+            action: "so.tilo.discord#answer".to_owned(),
+            name: facts.name.clone(),
+            asked_at_ms: 0,
+            pressed: None,
+            offers: Vec::new(),
+            facts,
+        };
+        let wire = serde_json::to_value(&row).expect("a row serializes");
+        assert_eq!(wire["name"], "Allow", "{wire}");
+    }
 
     /// A device asking to add one of the person's: its answer is named by the action, while the
     /// verb and its plural stay the words of the grant line ("Always let <asker> add devices for
