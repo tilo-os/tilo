@@ -24,13 +24,24 @@ tools/android-walk/emulator.sh image          # once: the emulator image, with t
 tools/android-walk/emulator.sh start          # boot it (KVM needed; SwiftShader draws)
 
 # The APK, at the head of the tree the walk is of:
-t test android-apk                            # writes target/android-apk/tilo-phone-x86_64.apk
+t test android-apk                            # writes /target/android-apk/tilo-phone-x86_64.apk
+```
 
+The host runs on the computer the emulator runs on, so that its `10.0.2.2` is this computer's
+loopback. A test run on a build server runs there instead, where the emulator is not, so build
+the host here and start it here:
+
+```bash
 # The host, in another terminal. It builds Notes and Files first, which takes a few minutes.
+cargo build -p tilo-phone --test walk_host
 mkdir -p .claude/scratch/walk
 WALK_DIR=$PWD/.claude/scratch/walk WALK_TL_APPS=$PWD/apps/tl \
-  t cargo test -p tilo-phone --test walk_host -- --ignored --nocapture
+  target/debug/deps/walk_host-* --ignored --nocapture
 ```
+
+Where the build ran on a server, the APK is on that server: run
+`t exec --needs android-apk -- bash -lc 'cp /target/android-apk/*.apk .'` with
+`--fetch target/android-apk` to bring it back.
 
 When the host prints `READY` and writes `$WALK_DIR/ticket`, install and start the app:
 
