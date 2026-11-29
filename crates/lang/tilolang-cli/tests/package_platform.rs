@@ -52,11 +52,7 @@ fn desktop_packages_ship_one_executable_under_a_signed_target() {
     let mut permissions = std::fs::metadata(&cargo).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
     std::fs::set_permissions(&cargo, permissions).unwrap();
-    let created = tilo_app(
-        dir.path(),
-        &cargo,
-        &["new", "notes", "--template", "starter"],
-    );
+    let created = tilo_app(dir.path(), &cargo, &["new", "notes", "--rust"]);
     assert!(
         created.status.success(),
         "{}",
@@ -159,8 +155,7 @@ fn this_machines_libraries_are_named_only_when_the_build_fails() {
         &[
             "new",
             "notes",
-            "--template",
-            "starter",
+            "--rust",
             "--ui-path",
             ui.to_str().expect("a UTF-8 checkout path"),
         ],
@@ -216,11 +211,7 @@ fn build_run_and_dev_take_the_package_platforms() {
     let mut permissions = std::fs::metadata(&cargo).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
     std::fs::set_permissions(&cargo, permissions).unwrap();
-    let created = tilo_app(
-        dir.path(),
-        &cargo,
-        &["new", "notes", "--template", "starter"],
-    );
+    let created = tilo_app(dir.path(), &cargo, &["new", "notes", "--rust"]);
     assert!(
         created.status.success(),
         "{}",
