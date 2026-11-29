@@ -3730,6 +3730,13 @@ impl Store {
             self.calls.keep(&stamp);
         }
         let doc = self.doc(doc_id)?;
+        // A document of one record's content holds no resources of the store's and names no
+        // content of one: what it indexes is the document alone, so its changes are applied
+        // without reading back every patch of them.
+        if collab_types::touch::content_of(doc_id).is_some() && content_resource(doc_id).is_none() {
+            doc.apply_changes(vec![change])?;
+            return self.index_resources(doc_id, readers, Some((BTreeSet::new(), &[])));
+        }
         let mut log = PatchLog::active();
         doc.apply_changes_log_patches(vec![change], &mut log)?;
         let patches = doc.make_patches(&mut log);

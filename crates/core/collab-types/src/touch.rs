@@ -102,12 +102,26 @@ pub fn touches(doc: &Automerge, doc_id: &str, change: &AmChange) -> Option<Touch
 }
 
 /// What `change` touches in `doc`, the document it is applied to, and each scalar it writes to a
-/// field; `None` when it writes where the store writes nothing.
+/// field; `None` when it writes where the store writes nothing. A content document's changes are
+/// its content's wherever they land, so they are answered from its id without reading them.
 pub fn touched(
     doc: &Automerge,
     doc_id: &str,
     change: &AmChange,
 ) -> Option<(Touched, Vec<FieldWrite>)> {
+    let mut touched = Touched::default();
+    // A content document holds one resource and no keys of the store's: every operation it
+    // carries is a write of that content, wherever in the document it lands. Reading each
+    // operation's path would walk the document once per operation to learn what the document's
+    // own id already says.
+    if let Some((kind, id)) = content_of(doc_id) {
+        let touch = touched.resources.entry(id).or_default();
+        if !kind.is_empty() {
+            touch.kind = Some(kind);
+        }
+        touch.content = true;
+        return Some((touched, Vec::new()));
+    }
     let expanded = change.decode();
     let actor = expanded.actor_id.to_hex_string();
     let start = expanded.start_op.get();
@@ -115,8 +129,6 @@ pub fn touched(
         doc,
         made: HashMap::new(),
     };
-    let content = content_of(doc_id);
-    let mut touched = Touched::default();
     let mut writes = Vec::new();
     for (at, op) in (0_u64..).zip(&expanded.operations) {
         let mut path = paths.of(&op.obj.to_string())?;
@@ -138,22 +150,14 @@ pub fn touched(
                 _ => keys.push(key),
             }
         }
-        match (content.as_ref(), keys.as_slice()) {
-            (Some((kind, id)), _) => {
-                let touch = touched.resources.entry(id.clone()).or_default();
-                // A feed names the record, not the kind its document is of.
-                if !kind.is_empty() {
-                    touch.kind = Some(kind.clone());
-                }
-                touch.content = true;
-            }
-            (None, ["w"]) => match &op.action {
+        match keys.as_slice() {
+            ["w"] => match &op.action {
                 OpType::Put(ScalarValue::Str(readers)) => {
                     touched.readers = Some(readers.to_string());
                 }
                 _ => return None,
             },
-            (None, ["r", id]) => {
+            ["r", id] => {
                 let touch = touched.resources.entry((*id).to_owned()).or_default();
                 match op.action {
                     OpType::Make(_) => touch.made = true,
@@ -161,14 +165,14 @@ pub fn touched(
                     _ => return None,
                 }
             }
-            (None, ["r", id, "k"]) => {
+            ["r", id, "k"] => {
                 let touch = touched.resources.entry((*id).to_owned()).or_default();
                 match &op.action {
                     OpType::Put(ScalarValue::Str(kind)) => touch.kind = Some(kind.to_string()),
                     _ => return None,
                 }
             }
-            (None, ["r", id, place @ ("p" | "o")]) => {
+            ["r", id, place @ ("p" | "o")] => {
                 let touch = touched.resources.entry((*id).to_owned()).or_default();
                 touch.placed = true;
                 if *place == "p"
@@ -177,8 +181,8 @@ pub fn touched(
                     touch.parent = Some(parent.to_string());
                 }
             }
-            (None, ["r", _, "f"]) => {}
-            (None, ["r", id, "f", field, rest @ ..]) => {
+            ["r", _, "f"] => {}
+            ["r", id, "f", field, rest @ ..] => {
                 touched
                     .resources
                     .entry((*id).to_owned())
@@ -198,9 +202,7 @@ pub fn touched(
             _ => return None,
         }
     }
-    if content.is_none() {
-        held_kinds(doc, change.deps(), &mut touched);
-    }
+    held_kinds(doc, change.deps(), &mut touched);
     Some((touched, writes))
 }
 
