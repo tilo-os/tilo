@@ -2034,6 +2034,7 @@ mod tests {
         }
     }
 
+    mod driven;
     mod stream_end;
 
     /// What the windowless instance of `APP` is handed, and each app and workspace the host was

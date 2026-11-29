@@ -147,11 +147,17 @@ impl AppBrokerState {
     /// The broker actor `caller` is, in any workspace.
     pub(crate) fn caller_actor(&self, caller: &tilo_actions::remote::Caller) -> BrokerActor {
         let actor = BrokerActor::for_caller(caller).capped(caller.is_foreign_device());
-        match caller.acting().app() {
+        let actor = match caller.acting().app() {
             Some(app) => match self.app_resource_kinds(app.as_str()) {
                 Some(kinds) => actor.in_app(app.clone(), kinds),
                 None => actor.through_app(app.clone()),
             },
+            None => actor,
+        };
+        // A call another device sent through an app reaches here what this device's workspace
+        // grants the app on this device's node, besides the app's own node.
+        match self.driven_device(caller) {
+            Some(here) => actor.driving(tilo_action_services::own_device::drive_node(&here)),
             None => actor,
         }
     }

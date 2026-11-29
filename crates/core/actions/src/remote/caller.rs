@@ -758,16 +758,6 @@ impl Caller {
         self
     }
 
-    /// The caller as the person using the app it acts through, once the host deciding a call
-    /// from another of their devices found that app may ask it there: its own action, or another
-    /// app's where the workspace grants it on this device. Their call is then the person's, as
-    /// the same app's call on its own device is. Set only by that host, never from a payload.
-    #[must_use]
-    pub fn as_its_person(mut self) -> Self {
-        self.acting.app = None;
-        self
-    }
-
     /// This person's own device hands the connection to agent `agent_id`, acting for them: a
     /// program in the workspace's machine its person let in, which has no key of its own yet.
     /// The agent is the actor, and it may do only what both the person and the delegation a

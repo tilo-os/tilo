@@ -49,6 +49,10 @@ pub struct BrokerActor {
     pub app: Option<AppId>,
     /// The resource kinds `app` declares, when the host holds its manifest.
     app_kinds: Option<Vec<String>>,
+    /// The node of the device deciding, in its workspace, when another of the person's devices
+    /// sent this actor's call through `app` ([`Self::driving`]): `app` reaches, besides its own
+    /// node, only what the workspace grants it there.
+    driving: Option<String>,
     /// The agent session the agent works in: the answers its person gave it decide for it as
     /// the agent's own grants do.
     session: Option<String>,
@@ -61,6 +65,39 @@ pub struct BrokerActor {
     own_connection: bool,
     /// The program the call came from (`Caller::handed_program`): never the person's own act.
     program: Option<String>,
+}
+
+/// What `app` reaches in `workspace` on the device whose node there is `device`: its own node,
+/// and whatever the workspace grants it on that device's node, as though granted at the
+/// workspace: a grant of every kind of action is all its person may do there, a narrower one
+/// only those kinds.
+fn app_reach(workspace: &Workspace, app: &AppId, device: &str) -> Vec<tilo_action_policy::Grant> {
+    use tilo_action_policy::{Answer, Grant, Grantee};
+    use tilo_action_types::KindSet;
+    let at = workspace.policy.node();
+    let on_device = at.clone().resource(device);
+    let grantee = Grantee::app(app.as_str());
+    let own = Grant::new(
+        format!("app-reach:{app}"),
+        grantee.clone(),
+        at.clone().app(app.as_str()),
+        KindSet::ALL,
+        Answer::Allow,
+        grantee.clone(),
+    );
+    std::iter::once(own)
+        .chain(
+            workspace
+                .policy
+                .grants
+                .iter()
+                .filter(|grant| grant.grantee == grantee && grant.node == on_device)
+                .map(|grant| Grant {
+                    node: at.clone(),
+                    ..grant.clone()
+                }),
+        )
+        .collect()
 }
 
 impl BrokerActor {
@@ -96,6 +133,7 @@ impl BrokerActor {
             shortcut: None,
             app: None,
             app_kinds: None,
+            driving: None,
             session: None,
             ceiling: None,
             own_connection: false,
@@ -286,6 +324,16 @@ impl BrokerActor {
         self
     }
 
+    /// The same actor, its call sent from another of its person's devices through its app, to
+    /// the device whose node in the workspace is `device` (`devices/<key>`): the app reaches its
+    /// own node and what the workspace grants it on that node, and nothing more. It stays the
+    /// person through the app, as history names it.
+    #[must_use]
+    pub fn driving(mut self, device: impl Into<String>) -> Self {
+        self.driving = Some(device.into());
+        self
+    }
+
     /// The same actor, acting through `app`, whose declared kinds this host
     /// does not hold.
     #[must_use]
@@ -362,6 +410,9 @@ impl BrokerActor {
             .within_shortcut(self.shortcut.as_deref());
         if let Some(kinds) = &self.app_kinds {
             access = access.in_app(kinds.clone());
+        }
+        if let (Some(app), Some(device)) = (&self.app, &self.driving) {
+            access = access.within_app_reach(app_reach(workspace, app, device));
         }
         if self.capped {
             access.on_foreign_device()

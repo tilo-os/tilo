@@ -489,6 +489,7 @@ pub struct Effective {
     app: Option<AppId>,
     app_kinds: Option<Vec<String>>,
     shortcut: Option<EffectiveParty>,
+    app_reach: Option<EffectiveParty>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -520,6 +521,9 @@ pub struct Authority<'g> {
     pub app_kinds: Option<&'g [String]>,
     /// The rules the person saved with the Shortcut whose run this is ([`Self::within_shortcut`]).
     pub shortcut: Option<Party<'g>>,
+    /// What the app it acts through may reach, where the device deciding holds it to that
+    /// ([`Self::within_app_reach`]).
+    pub app_reach: Option<Party<'g>>,
 }
 
 impl<'g> Authority<'g> {
@@ -529,6 +533,7 @@ impl<'g> Authority<'g> {
     pub fn nodes(&self) -> Vec<&TreePath> {
         std::iter::once(&self.person)
             .chain(&self.bounds)
+            .chain(self.app_reach.as_ref())
             .flat_map(|party| {
                 party
                     .grants
@@ -552,6 +557,7 @@ impl<'g> Authority<'g> {
             app: None,
             app_kinds: None,
             shortcut: None,
+            app_reach: None,
         }
     }
 
@@ -563,6 +569,28 @@ impl<'g> Authority<'g> {
     pub fn within_shortcut(mut self, rules: Party<'g>) -> Self {
         self.shortcut = Some(rules);
         self
+    }
+
+    /// The same authority, the app it acts through held to what `reach` allows: every action,
+    /// wherever it is, is decided within it as well, as a Shortcut's run is within its rules. What a device decides a call another of the
+    /// person's devices sent through an app by: the app's own node, and what the workspace
+    /// grants the app on the deciding device.
+    #[must_use]
+    pub fn within_app_reach(mut self, reach: Party<'g>) -> Self {
+        self.app_reach = Some(reach);
+        self
+    }
+
+    /// What the rules this authority is held to answer at `node`: a Shortcut's run's
+    /// ([`Self::within_shortcut`]) and the app's reach ([`Self::within_app_reach`]).
+    fn held_answer(&self, node: &TreePath, kind: ActionKind, cx: &Context<'_>) -> Answer {
+        let reach = match &self.app_reach {
+            Some(reach) if node.id_at(Level::Action).is_some() => {
+                reach.decide(node, kind, cx).answer
+            }
+            _ => Answer::Allow,
+        };
+        self.shortcut_answer(node, kind, cx).min(reach)
     }
 
     /// What the Shortcut's rules this run is held to answer at `node` ([`Self::within_shortcut`]).
@@ -602,6 +630,7 @@ impl<'g> Authority<'g> {
             app: self.app.cloned(),
             app_kinds: self.app_kinds.map(<[String]>::to_vec),
             shortcut: self.shortcut.as_ref().map(Party::effective),
+            app_reach: self.app_reach.as_ref().map(Party::effective),
         }
     }
 
@@ -624,7 +653,7 @@ impl<'g> Authority<'g> {
                 .min()
                 .unwrap_or(Answer::Deny)
         }
-        .min(self.shortcut_answer(node, kind, cx));
+        .min(self.held_answer(node, kind, cx));
         if let (Some(app), Some(kinds)) = (self.app, self.app_kinds)
             && node.id_at(Level::App) == Some(app.as_str())
             && match node.id_at(Level::Kind) {
@@ -701,14 +730,14 @@ impl Authority<'_> {
                 bound.decide(node, kind, cx),
             ];
             if self.answers_in_advance(&parts) {
-                return self.shortcut_answer(node, kind, cx);
+                return self.held_answer(node, kind, cx);
             }
         }
         self.bounds
             .iter()
             .map(|bound| bound.decide(node, kind, cx).answer)
             .fold(person, Answer::min)
-            .min(self.shortcut_answer(node, kind, cx))
+            .min(self.held_answer(node, kind, cx))
     }
 
     /// Whether `verdict` allows the call by the answer the person gave their agent in advance

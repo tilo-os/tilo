@@ -39,6 +39,12 @@ pub struct MemberAccess {
     /// its caller; never encoded, so no access read from elsewhere says it is bounded or not.
     #[serde(skip)]
     pub shortcut: Option<Vec<Grant>>,
+    /// What the app in `acting` may reach, where the device deciding holds it to that: a call
+    /// another of the person's devices sent through the app is decided within these grants as
+    /// well ([`Authority::within_app_reach`]). Set only in process by the host deciding it, from
+    /// its own workspace's grants naming the app; never encoded.
+    #[serde(skip)]
+    pub app_reach: Option<Vec<Grant>>,
 }
 
 impl MemberAccess {
@@ -53,6 +59,7 @@ impl MemberAccess {
             app_kinds: None,
             confined_to: None,
             shortcut: None,
+            app_reach: None,
         }
     }
 
@@ -212,6 +219,13 @@ impl MemberAccess {
         self
     }
 
+    /// The same access, the app in it held to what `grants` allow ([`Self::app_reach`]).
+    #[must_use]
+    pub fn within_app_reach(mut self, grants: Vec<Grant>) -> Self {
+        self.app_reach = Some(grants);
+        self
+    }
+
     /// The same access, with `grants` for its software.
     #[must_use]
     pub fn granted(mut self, grants: impl IntoIterator<Item = Grant>) -> Self {
@@ -274,6 +288,12 @@ impl MemberAccess {
         if let Some(rules) = &self.shortcut {
             authority = authority.within_shortcut(crate::Rule::bound_party(rules));
         }
+        if let (Some(app), Some(reach)) = (self.acting.app.as_ref(), &self.app_reach) {
+            authority = authority.within_app_reach(crate::Party::new(
+                vec![crate::Grantee::app(app.as_str())],
+                reach,
+            ));
+        }
         match (self.acting.app.as_ref(), self.app_kinds.as_deref()) {
             (Some(_), Some(kinds)) => authority.in_app(kinds),
             _ => authority,
@@ -312,6 +332,7 @@ impl MemberAccess {
     pub fn role(&self, cx: &Context<'_>) -> crate::Role {
         let whole = Self {
             app_kinds: None,
+            app_reach: None,
             ..self.clone()
         };
         let authority = whole.authority();

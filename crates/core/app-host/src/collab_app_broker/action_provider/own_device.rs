@@ -34,7 +34,8 @@ pub(super) fn is_person_here(
 
 impl AppBrokerState {
     /// Whether the workspace's policy grants `app` the right to drive `device`, as the person
-    /// made it in Settings › Access: one ordinary grant naming the app on the device's node.
+    /// made it in Settings › Access: a live grant naming the app on the device's node, of any
+    /// kinds of action. Which kinds it covers decides each call there ([`Self::driven_device`]).
     fn drive_granted(
         &self,
         caller: &Caller,
@@ -43,62 +44,63 @@ impl AppBrokerState {
         device: &[u8; 32],
     ) -> bool {
         self.decide_for(caller, workspace, |workspace, _actor, now| {
-            let node = tilo_action_policy::TreePath::workspace(workspace.id().to_string())
-                .resource(own_device::drive_node(device));
-            workspace
+            let node = workspace
                 .policy
-                .party_of(tilo_action_policy::Grantee::app(app.to_owned()))
-                .decide(
-                    &node,
-                    tilo_action_types::ActionKind::Undoable,
-                    &tilo_action_policy::Context::at_secs(now),
-                )
-                .answer
-                == tilo_action_policy::Answer::Allow
+                .node()
+                .resource(own_device::drive_node(device));
+            let grantee = tilo_action_policy::Grantee::app(app.to_owned());
+            let cx = tilo_action_policy::Context::at_secs(now);
+            workspace.policy.grants.iter().any(|grant| {
+                grant.grantee == grantee
+                    && grant.node == node
+                    && grant.answer == tilo_action_policy::Answer::Allow
+                    && grant.is_live(&cx)
+            })
         })
         .unwrap_or(false)
     }
 
-    /// Who `caller`, the person on another of their devices asking through an app, is decided as
-    /// for `request`, an app's action on this device: the person, where the app asks its own
-    /// action or the workspace grants it on this device's node, as the sending device decided it
-    /// too. This device decides it by its own workspace's grants, never by the sender's word, and
-    /// refuses a missing grant in words naming it. `None` for any other caller or call, decided
-    /// as it is.
-    pub(in super::super) fn driven_here(
+    /// This device's key, when `caller` drives it from another device: a call another of its
+    /// person's devices sent here through an app, which names the app it was signed through
+    /// ([`tilo_server_protocol::invocation::signed_app`]). Such a caller stays whoever acts
+    /// through that app, and the app reaches here its own node and what this device's workspace
+    /// grants it on this device's node ([`tilo_broker_core::actor::BrokerActor::driving`]).
+    pub(in super::super) fn driven_device(&self, caller: &Caller) -> Option<[u8; 32]> {
+        caller.acting().app()?;
+        let here = self
+            .certificate_authority
+            .get()
+            .and_then(|authority| authority.device())?;
+        caller
+            .device_public_key()
+            .is_some_and(|device| *device != here)
+            .then_some(here)
+    }
+
+    /// Refuse `request`, another app's action on this device that `caller` asks from another
+    /// device through its app, where this device's workspace holds no grant naming that app
+    /// here: in words naming the grant, never as an action that does not exist. The grant's kinds
+    /// decide the calls it lets through, as any decision of the caller here does.
+    pub(in super::super) fn refuse_undriven(
         &self,
         caller: &Caller,
         request: &InvokeRequest,
-    ) -> Result<Option<Caller>, ActionCallError> {
-        let Some(app) = caller.acting().app() else {
-            return Ok(None);
+    ) -> Result<(), ActionCallError> {
+        let (Some(here), Some(app)) = (self.driven_device(caller), caller.acting().app()) else {
+            return Ok(());
         };
         let Some((workspace, target_app)) =
             tilo_actions::remote::application_provider(&request.target.provider)
         else {
-            return Ok(None);
+            return Ok(());
         };
-        let Some(here) = self
-            .certificate_authority
-            .get()
-            .and_then(|authority| authority.device())
-        else {
-            return Ok(None);
-        };
-        if !caller.acting().is_person()
-            || caller
-                .device_public_key()
-                .is_none_or(|device| *device == here)
+        if target_app == app.as_ref() || self.drive_granted(caller, workspace, app.as_ref(), &here)
         {
-            return Ok(None);
+            return Ok(());
         }
-        if target_app != app.as_ref() && !self.drive_granted(caller, workspace, app.as_ref(), &here)
-        {
-            return Err(ActionCallError::Refused {
-                reason: own_device::missing_drive_grant(app.as_ref(), &here),
-            });
-        }
-        Ok(Some(caller.clone().as_its_person()))
+        Err(ActionCallError::Refused {
+            reason: own_device::missing_drive_grant(app.as_ref(), &here),
+        })
     }
 
     /// Admit one own-device invocation for `caller` and send it on.
@@ -920,89 +922,5 @@ mod tests {
                 other => panic!("a device that is not theirs is refused: {other:?}"),
             }
         }
-    }
-
-    /// This device's own authority, in a test: it runs on device `[42; 32]`, the one the
-    /// granting workspace names, and admits every certificate.
-    struct Here;
-
-    impl crate::certificate_authority::CertificateAuthority for Here {
-        fn authorize(
-            &self,
-            _: uuid::Uuid,
-            _: &tilo_user_identity::DeviceCert,
-        ) -> Result<(), String> {
-            Ok(())
-        }
-
-        fn device(&self) -> Option<[u8; 32]> {
-            Some([42; 32])
-        }
-    }
-
-    /// The device a call from another of the person's devices reaches decides it by its own
-    /// workspace's grant, whatever the sending device decided: through an app that holds no
-    /// grant here, another app's action is refused in words naming the grant; with the grant, or
-    /// for the app's own action, it is decided as the person's own call.
-    #[test]
-    fn another_devices_call_through_an_app_is_decided_by_this_devices_grant() {
-        const FILES: &str = "so.tilo.files";
-        let status = |state: &Arc<AppBrokerState>, workspace: &str, caller: &Caller| {
-            let asked = InvokeRequest {
-                target: tilo_actions::remote::application_action_target(
-                    workspace,
-                    SETTINGS,
-                    "settings.root",
-                    "storage-summary",
-                ),
-                ..request(&invocation(SETTINGS))
-            };
-            invoked(state, caller, &asked).map(|receipt| receipt.status)
-        };
-        let from_laptop = |workspace: &str| {
-            Caller::authenticated([41; 32], [7; 32]).in_workspace(workspace.to_owned())
-        };
-
-        // No grant here names Files, whatever the laptop holds: refused in words naming it.
-        let (state, _, workspace) = broker(Arc::new(Network::default()));
-        assert!(state.certificate_authority.set(Arc::new(Here)).is_ok());
-        let person = status(&state, &workspace, &from_laptop(&workspace));
-        assert_eq!(
-            status(
-                &state,
-                &workspace,
-                &from_laptop(&workspace).through_app(FILES)
-            ),
-            Err(ActionCallError::Refused {
-                reason: own_device::missing_drive_grant(FILES, &[42; 32]),
-            })
-        );
-        assert_ne!(
-            person,
-            Err(ActionCallError::Refused {
-                reason: own_device::missing_drive_grant(FILES, &[42; 32]),
-            })
-        );
-        // Settings asks its own action, as its person.
-        assert_eq!(
-            status(
-                &state,
-                &workspace,
-                &from_laptop(&workspace).through_app(SETTINGS)
-            ),
-            person
-        );
-
-        // This device's workspace grants Files the device: the call is the person's.
-        let (granted, _, workspace) = granting_state(Arc::new(Network::default()), FILES);
-        assert!(granted.certificate_authority.set(Arc::new(Here)).is_ok());
-        assert_eq!(
-            status(
-                &granted,
-                &workspace,
-                &from_laptop(&workspace).through_app(FILES)
-            ),
-            status(&granted, &workspace, &from_laptop(&workspace))
-        );
     }
 }

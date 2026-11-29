@@ -2120,17 +2120,13 @@ impl AppBrokerState {
             return self.invoke_directory(caller, root, origin, request);
         }
         // A call to an app runs where the app runs: placed first, by where its connection is.
-        // One another of the person's devices sent through an app is decided here first.
+        // One another of the person's devices sent through an app needs a grant naming the app
+        // here to reach another app's action.
         if application_provider(&request.target.provider).is_some() {
-            let driven = match self.driven_here(caller, request) {
-                Ok(driven) => driven,
-                Err(refused) => return Pending::ready(Err(refused)),
-            };
-            return self.invoke_application(
-                driven.as_ref().unwrap_or(caller),
-                (origin, serving),
-                request,
-            );
+            if let Err(refused) = self.refuse_undriven(caller, request) {
+                return Pending::ready(Err(refused));
+            }
+            return self.invoke_application(caller, (origin, serving), request);
         }
         if is_launchable_provider(&request.target.provider)
             || super::windowless_instances::started_app(request).is_some()

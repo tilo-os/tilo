@@ -150,6 +150,7 @@ impl<'a> Authority<'a> {
             app: acting.app.as_ref(),
             app_kinds: None,
             shortcut: None,
+            app_reach: None,
         }
     }
 }
