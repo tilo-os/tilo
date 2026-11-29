@@ -14,6 +14,7 @@ use std::path::PathBuf;
 
 use tilo_app_launch::plan::{PlanContext, Planned};
 use tilo_app_launch::{SessionEnvironment, Workspace};
+use tilo_test_env::SpawnUnderEnvLock as _;
 
 /// The launcher's answer to the arguments a spare host is planned with: whether it takes them.
 fn launcher_takes(host: bool) -> bool {
@@ -43,7 +44,7 @@ fn launcher_takes(host: bool) -> bool {
     let asked = std::process::Command::new(&planned.program)
         .args(&planned.args)
         .arg("--help")
-        .output()
+        .output_locked()
         .expect("the launcher runs");
     assert!(
         asked.status.success(),

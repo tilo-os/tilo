@@ -1790,7 +1790,7 @@ fn a_grant_to_a_program_names_the_image_it_runs_not_its_path_alone() {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut child = std::process::Command::new(&program)
             .arg("30")
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let image = image_of(child.id()).expect("the running image");
         child.kill().unwrap();
@@ -1834,7 +1834,7 @@ fn the_seat_refuses_a_session_surface_running_another_binary_at_the_path() {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let child = std::process::Command::new(&program)
             .arg("30")
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let image = image_of(child.id()).expect("the running image");
         (image, child)
