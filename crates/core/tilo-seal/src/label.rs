@@ -135,7 +135,7 @@ impl Label {
             Self::ReleasedPageText => "tilo-seal/v1/released-page-text",
             Self::RollbackFloorKey => "tilo-seal/v1/rollback-floor-key",
             Self::WorkspaceBackup => "tilo-seal/v1/workspace-backup",
-            Self::WorkspaceBackupKey => "tilo-seal/v1/workspace-backup-key",
+            Self::WorkspaceBackupKey => "tilo-seal/v1/backup-key",
         }
     }
 
