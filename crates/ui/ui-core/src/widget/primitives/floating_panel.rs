@@ -1018,7 +1018,10 @@ impl Widget for FloatingPanel {
         let style = Style {
             display: taffy::Display::Flex,
             flex_direction: taffy::FlexDirection::Column,
-            flex_shrink: 0.0,
+            // A panel that fills a side takes that room; one that hugs its content gives way to
+            // the room it is given rather than standing past the window's edge, down to the least
+            // its content needs, where what does not fit elides inside it.
+            flex_shrink: if self.fill_width { 0.0 } else { 1.0 },
             // A panel that fills a side takes that room, never the least its content needs:
             // what does not fit elides or scrolls inside the body it was given.
             min_size: taffy::Size {

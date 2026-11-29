@@ -238,6 +238,87 @@ fn a_card_leads_with_its_icon_and_its_title_and_detail_follow_it() {
 }
 
 #[test]
+fn a_card_with_long_names_fills_a_narrow_line_and_the_names_elide() {
+    let name = "Release planning for the next quarter and everything after it";
+    let card = Card::new(Box::new(
+        Column::new().with_no_padding().push(Box::new(
+            Row::new()
+                .push(Box::new(
+                    Container::new()
+                        .with_width(120.0)
+                        .with_child(Box::new(Text::new("Notes"))),
+                ))
+                .push(Box::new(
+                    Column::new()
+                        .with_no_padding()
+                        .with_gap(4.0)
+                        .push(Box::new(
+                            Text::new(name)
+                                .with_role(TextRole::Label)
+                                .with_lines(Some(1))
+                                .with_truncate(true),
+                        ))
+                        .push(Box::new(
+                            Text::new("Notes")
+                                .with_role(TextRole::Caption)
+                                .with_lines(Some(1))
+                                .with_truncate(true),
+                        )),
+                )),
+        )),
+    ));
+    // The card a row holds gives way to the row's room down to the least it asks for, as the
+    // shell's switcher gives its cards: the line is 240 wide and the face keeps its 120.
+    let line = Row::new().push(Box::new(
+        Container::new()
+            .with_no_padding()
+            .with_min_width(120.0)
+            .with_child(Box::new(card)),
+    ));
+    let harness = Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(
+            Container::new()
+                .with_no_padding()
+                .with_width(240.0)
+                .with_child(Box::new(line)),
+        ),
+        (240, 300),
+        Theme::dark(),
+    );
+    let root = harness.inspection().root;
+    let mut cards = Vec::new();
+    collect_named(&root, "Card", &mut cards);
+    let card = rect(cards[0]);
+    let mut rows = Vec::new();
+    collect_named(&root, "Row", &mut rows);
+    fn holds_a_card(node: &InspectionNode) -> bool {
+        node.widget == "Card" || node.children.iter().any(holds_a_card)
+    }
+    let slot = rows[0]
+        .children
+        .iter()
+        .find(|child| holds_a_card(child))
+        .expect("the line holds the card");
+    let slot = rect(slot);
+    assert!(
+        (card.width() - slot.width()).abs() < 0.5,
+        "the card fills the line: {card:?} in {slot:?}"
+    );
+    let mut texts = Vec::new();
+    collect_named(&root, "Text", &mut texts);
+    let title = rect(texts[0]);
+    assert!(
+        title.width() < card.width() - 120.0,
+        "the long name elides inside the line rather than widening it: {title:?} in {card:?}"
+    );
+    assert!(
+        title.x1 <= card.x1 + 0.5,
+        "the name ends inside the card: {title:?} in {card:?}"
+    );
+}
+
+#[test]
 fn scrolling_reaches_the_last_scaled_action() {
     let root = Scrollable::new_vertical().with_child(long_fixture());
     let mut harness = Driver::new_with_theme(

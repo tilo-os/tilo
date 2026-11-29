@@ -182,14 +182,22 @@ fn wrapped(mut style: Style, child: &Style) -> Style {
     // A part whose child never shrinks keeps its wrapper's share: a wrapper squeezed under a
     // child that stays its size lets the child spill into the part after it (an icon over the
     // words beside it). The row goes on past the room it was given instead, which the layout
-    // shows, rather than drawing two parts over each other.
+    // shows, rather than drawing two parts over each other. A child that states its own least
+    // width — `min: 0`, or a card's `min: 5rem` — may give way down to it, so a card whose
+    // words elide takes the room the row has instead of running past the row's edge.
     let floored = child
         .min_size
         .width
         .into_option()
         .is_some_and(|min| min > 0.0);
     if child.flex_shrink == 0.0 || floored {
-        style.flex_shrink = 0.0;
+        match child.min_size.width.into_option() {
+            Some(min) => {
+                style.flex_shrink = 1.0;
+                style.min_size.width = taffy::style_helpers::length(min);
+            }
+            None => style.flex_shrink = 0.0,
+        }
     }
     let full = taffy::style_helpers::percent(1.0_f32);
     let clips = child.overflow.x != taffy::Overflow::Visible
