@@ -378,8 +378,6 @@ d-il4udwem = Planseite
     .w-need-a-look = Brauchen einen Blick
     .w-what-the-check-found = Was die Prüfung gefunden hat
     .w-no-runs-yet = Noch keine Läufe
-    .w-back-up-now-to-make-the = Sichere jetzt, um den ersten anzulegen.
-    .w-the-first-one-runs-or-back = Der erste läuft { $next_run_line }, oder du sicherst jetzt.
     .w-newest-first = Neueste zuerst
     .w-oldest-first = Älteste zuerst
     .w-name-the-next-run-optional = Name des nächsten Laufs (optional)
@@ -519,13 +517,21 @@ d-4l7ipfc7 = Gerätename
     .w-another-device = ein anderes Gerät
 
 d-yffvq77n = Titel des Wartens
-    .w-plug-in-on-to-back-up = Schließe { $account_name } an { $device_name } an, um zu sichern
-    .w-sign-in-on-to-back-up = Melde dich an { $device_name } an, um zu sichern
+    .w-plug-in-on-to-back-up = Schließe { $account_name } an { $name } an, um zu sichern
+    .w-plug-in-to-back-up = Schließe { $account_name } an, um zu sichern
+    .w-sign-in-on-to-back-up = Melde dich an { $name } an, um zu sichern
+    .w-sign-in-where-is-plugged-in = Melde dich dort an, wo { $account_name } angeschlossen ist, um zu sichern
     .w-the-backup-could-not-reach = Die Sicherung hat { $account_name } nicht erreicht
 
 d-dzr2vjub = Text des Wartens
-    .w-the-backup-runs-by-itself-once = Die Sicherung läuft von selbst, sobald das Laufwerk dort angeschlossen ist. Wartet seit { $when }.
+    .w-the-backup-runs-by-itself-once = Die Sicherung läuft von selbst, sobald das Laufwerk angeschlossen ist. Wartet seit { $when }.
     .w-is-reached-only-while-you-are = { $account_name } ist nur erreichbar, solange du dort angemeldet bist. Wartet seit { $when }.
+
+d-yxekxs3f = Erster Lauf
+    .w-it-runs-once-is-reached-or = Sie läuft, sobald { $account_name } erreichbar ist, oder du sicherst jetzt.
+    .w-nothing-runs-while-it-is-paused = Solange sie pausiert, läuft nichts. Sichere jetzt, um den ersten anzulegen.
+    .w-back-up-now-to-make-the = Sichere jetzt, um den ersten anzulegen.
+    .w-the-first-one-runs-or-back = Der erste läuft { $when }, oder du sicherst jetzt.
 
 d-6tjbu3uz = Fortschritt
     .w-of-items-of-on = { $done_items } von { $total_items } Einträgen, { $size } von { $size2 }, auf { $working_device }

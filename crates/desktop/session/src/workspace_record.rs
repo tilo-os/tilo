@@ -35,7 +35,7 @@ pub(crate) struct Published {
     /// The app that keeps it, and its id in the workspace.
     pub(crate) app: &'static str,
     pub(crate) id: fn() -> String,
-    /// What a workspace that keeps none yet reads as: its list empty, so a view reads its
+    /// What it reads as before it was read here: its list empty, so a view reads its
     /// fields as absent rather than failing on one.
     pub(crate) empty: fn() -> Value,
     /// What a reader is told while it is not read here.
@@ -114,8 +114,9 @@ impl<R: Resource> WorkspaceRecord<R> {
             .read(|tree| tree.active_workspace().map(|held| held.id().to_string()))
     }
 
-    /// The record of the workspace the person is in, followed where it is not. `None` where the
-    /// workspace keeps none or it was not read yet.
+    /// The record of the workspace the person is in, followed where it is not: its first state
+    /// while the workspace keeps none, which the workspace founds when it is first changed (a
+    /// first backup plan, a first contact). `None` while it was not read yet.
     fn record(&self) -> Option<FollowedResource<R>> {
         let workspace = self.workspace()?;
         let mut open = self.open.borrow_mut();
@@ -127,11 +128,11 @@ impl<R: Resource> WorkspaceRecord<R> {
                 std::sync::Arc::clone(&self.wake),
             )
         });
-        (followed.held() == Some(true)).then(|| followed.clone())
+        followed.held().is_some().then(|| followed.clone())
     }
 
-    /// What the record reads as now, as a view of another language reads it. `None` where the
-    /// workspace keeps none.
+    /// What the record reads as now, as a view of another language reads it. `None` while it was
+    /// not read yet.
     fn reading(&self) -> Option<Value> {
         let record = self.record()?;
         Some(tilo_resource::read::reading::<R>(&*record.get()))

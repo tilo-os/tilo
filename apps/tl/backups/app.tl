@@ -191,17 +191,29 @@ fn waiting_on(p: plans.Plan) -> Option<plans.Waiting> {
     if let w = p.waiting.find(w -> w.id() == last) { .some(w) } else { p.waiting.first() }
 }
 
+/// A device of the person's, by the name they gave it; `none` for one this device does not list.
+fn device_label(id: Text) -> Option<Text> {
+    if let d = device.devices.devices.find(d -> d.id == id) { .some(d.label) } else { .none }
+}
+
 /// A device of the person's, by the name they gave it.
 fn device_name(id: Text) -> Text {
-    device.devices.devices.find(d -> d.id == id)?.label ?? "another device"
+    device_label(id) ?? "another device"
 }
 
 /// What the person does so the backup runs.
 fn waiting_title(p: plans.Plan, w: plans.Waiting) -> Text {
+    let on = device_label(w.id())
     if w.why == "unplugged" {
-        "Plug in {p.account_name} on {device_name(w.id())} to back up"
+        if let name = on {
+            "Plug in {p.account_name} on {name} to back up"
+        } else { "Plug in {p.account_name} to back up" }
     } else if w.why == "unanswered" {
-        "Sign in on {device_name(w.id())} to back up"
+        if let name = on {
+            "Sign in on {name} to back up"
+        } else {
+            "Sign in where {p.account_name} is plugged in to back up"
+        }
     } else {
         "The backup could not reach {p.account_name}"
     }
@@ -209,11 +221,24 @@ fn waiting_title(p: plans.Plan, w: plans.Waiting) -> Text {
 
 fn waiting_message(p: plans.Plan, w: plans.Waiting) -> Text {
     if w.why == "unplugged" {
-        "The backup runs by itself once the drive is plugged in there. Waiting since {when(w.since_ms)}."
+        "The backup runs by itself once the drive is plugged in. Waiting since {when(w.since_ms)}."
     } else if w.why == "unanswered" {
         "{p.account_name} is reached only while you are signed in there. Waiting since {when(w.since_ms)}."
     } else {
         "{w.said} ({device_name(w.id())}, {when(w.since_ms)})"
+    }
+}
+
+/// When the first run comes, in a sentence of the empty list of runs.
+fn first_run_words(p: plans.Plan) -> Text {
+    if not p.waiting.is_empty() {
+        "It runs once {p.account_name} is reached, or back up now."
+    } else if p.paused {
+        "Nothing runs while it is paused. Back up now to make the first one."
+    } else if p.every == "" or p.next_ms == 0 {
+        "Back up now to make the first one."
+    } else {
+        "The first one runs {when(p.next_ms)}, or back up now."
     }
 }
 
@@ -431,11 +456,11 @@ fn place_name(id: Text) -> Text {
 
 /// The workspace the window is in: the one a new plan keeps.
 fn here_id() -> Text {
-    if let one = workspace.access.workspaces.first() { one.id } else { "" }
+    if let gov = workspace.access.governance { gov.workspace } else { "" }
 }
 
 fn here_name() -> Text {
-    if let one = workspace.access.workspaces.first() { one.name } else { "This workspace" }
+    if let gov = workspace.access.governance { gov.name } else { "This workspace" }
 }
 
 /// The open run's records, read back from the place, when the plan holds them.
@@ -956,16 +981,7 @@ view plan_page(b: Backups, p: plans.Plan) {
     }
     ui.Section(title: "Runs") {
         if p.runs.is_empty() {
-            ui.EmptyState(
-                "No runs yet",
-                message: if p.every == "" {
-                    "Back up now to make the first one."
-                } else {
-                    "The first one runs {next_run_line(p)}, or back up now."
-                },
-                icon: .archive,
-                inline: true,
-            )
+            ui.EmptyState("No runs yet", message: first_run_words(p), icon: .archive, inline: true)
         } else {
             row(gap: .related, align: .center) {
                 ui.Button(

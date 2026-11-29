@@ -3,6 +3,13 @@
   "said": "Backups",
   "family": "backups",
   "live": "tl",
+  "packages": [
+    "notes",
+    "tasks",
+    "calendar",
+    "contacts",
+    "photos"
+  ],
   "tl": {
     "id": "so.tilo.backups",
     "package": "backups"
@@ -39,7 +46,7 @@
     },
     {
       "id": "setup",
-      "said": "Setting one up opens one sheet, on what it keeps: everything, or the apps chosen",
+      "said": "Setting one up opens one sheet, on what it keeps: everything, or the apps on this device chosen",
       "ops": {
         "tl": [
           {
@@ -53,7 +60,10 @@
           {
             "must": {
               "see": [
-                "Choose what to back up"
+                "Choose what to back up",
+                "Notes",
+                "Tasks",
+                "Calendar"
               ]
             }
           }
@@ -102,20 +112,92 @@
       }
     },
     {
-      "id": "dark",
-      "said": "The setup sheet in the dark theme",
+      "id": "waiting",
+      "said": "A backup set up on a drive that is not plugged in says so on its page when it is run, naming the drive and the device to plug it into",
+      "ops": {
+        "tl": [
+          {
+            "do_app": {
+              "app": "so.tilo.backups",
+              "operation": "new_plan"
+            }
+          },
+          {
+            "do_app": {
+              "app": "so.tilo.backups",
+              "operation": "choose_place",
+              "args": {
+                "place": "drive",
+                "account": "0000-NOT-HERE",
+                "name": "Backup drive"
+              }
+            }
+          },
+          {
+            "do_app": {
+              "app": "so.tilo.backups",
+              "operation": "finish_setup"
+            }
+          },
+          {
+            "press": "Back up now"
+          },
+          {
+            "must": {
+              "see": [
+                {
+                  "prefix": "Plug in Backup drive"
+                }
+              ],
+              "within": 60
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "waiting-dark",
+      "said": "The drive's banner in the dark theme",
       "ops": {
         "tl": [
           {
             "theme": true
           },
           {
+            "must": {
+              "see": [
+                {
+                  "prefix": "Plug in Backup drive"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "dark",
+      "said": "The setup sheet in the dark theme, on what it keeps",
+      "ops": {
+        "tl": [
+          {
             "press_any": [
-              "Set up a backup"
+              "Set up a backup",
+              "New backup"
             ]
           },
           {
             "wait_for": "No keys of devices or people are ever in a backup."
+          },
+          {
+            "must": {
+              "see": [
+                "Choose what to back up",
+                "Notes",
+                "Tasks",
+                "Calendar"
+              ]
+            }
           }
         ]
       }

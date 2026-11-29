@@ -439,10 +439,17 @@ impl SessionControls {
 impl Service for SessionControls {
     fn resources(&self) -> Vec<ResourceSpec> {
         // What the controls change is this device's own state, not anyone's content: only a caller
-        // whose declared kinds reach the session's reads it.
+        // whose declared kinds reach the session's reads it. Which apps are here is no one's
+        // private state: an app reads it as the launcher lists it, to name or offer other apps.
         resources()
             .into_iter()
-            .map(ResourceSpec::with_personal_reading)
+            .map(|resource| {
+                if resource.id.as_str() == APPS_RESOURCE {
+                    resource
+                } else {
+                    resource.with_personal_reading()
+                }
+            })
             .collect()
     }
 
@@ -674,6 +681,15 @@ mod tests {
                 Some(json!({ "on": true, "zoom": 3 }))
             );
             assert!(controls.read(APPS_RESOURCE).is_some());
+            // An app reads which apps are here; the rest is the session's own programs' alone.
+            for resource in controls.resources() {
+                assert_eq!(
+                    resource.personal,
+                    resource.id.as_str() != APPS_RESOURCE,
+                    "{}",
+                    resource.id.as_str()
+                );
+            }
             assert_eq!(controls.read("session:nothing"), None);
             assert!(controls.poll(), "a reader is told what it was not told");
             assert!(!controls.poll(), "an unchanged reading is no revision");
