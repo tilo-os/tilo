@@ -197,6 +197,11 @@ view permissions_pane() {
                                 )
                             }
                             ui.Chip(grant.section, tone: .neutral)
+                            if grant.can_revoke {
+                                ui.Button("Take back", size: .small, role: .destructive) {
+                                    on press: workspace.access.revoke(id: grant.id)
+                                }
+                            }
                         }
                     }
                 }
