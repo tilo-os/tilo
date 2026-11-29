@@ -388,8 +388,13 @@ impl Roots {
         // none of the session's controls asks for nothing.
         for target in self.declared_resources.clone() {
             let id = target.id_string();
+            // The reading is kept by the type the view reads it as and its id: a root followed
+            // under another type is no reading for this view.
             if self.refused.contains(&id)
-                || self.followed.iter().any(|(held, _)| held.id_string() == id)
+                || self
+                    .followed
+                    .iter()
+                    .any(|(held, _)| held.id_string() == id && held.ty == target.ty)
             {
                 continue;
             }
