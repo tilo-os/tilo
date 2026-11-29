@@ -147,10 +147,10 @@ mod branching {
             tilo_server_protocol::workspaces::AdminRefusal::from_reason(&refused),
             Some(
                 tilo_server_protocol::workspaces::AdminRefusal::BranchNotMade {
-                    part: "its Linux machine".into(),
+                    part: "its Linux machine (tilo-vm-host-0 refused it: no room)".into(),
                 }
             ),
-            "the refusal names the machine as what did not come: {refused}"
+            "the refusal names the machine, and why it did not come: {refused}"
         );
         assert_eq!(
             asked(&noted),
