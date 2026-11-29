@@ -371,10 +371,16 @@ impl DesktopPass {
                 .activity
                 .as_ref()
                 .is_some_and(|model| model.offers_focus());
-        let workspace = self.handle.shared.borrow().tree.active;
+        // The workspace whose history is in front, when a device holds it: a shell whose own
+        // workspace stands for the person's own answers none, and what the windows asked waits for
+        // the pass that opens it in the workspace taking its place.
+        let workspace = self
+            .history
+            .as_ref()
+            .and_then(|source| source.workspace_in_front(&self.handle.shared.borrow().tree));
         if let Some(mut old) = self
             .activity
-            .take_if(|model| !wanted || model.workspace() != workspace)
+            .take_if(|model| !wanted || workspace != Some(model.workspace()))
         {
             old.finish();
         }
@@ -383,6 +389,11 @@ impl DesktopPass {
         }
         let Some(source) = self.history.as_mut() else {
             unavailable(&requests);
+            return;
+        };
+        // Nothing is read or answered while the shell shows no workspace a device holds: what the
+        // windows asked is served by the pass that opens the person's own, which takes its place.
+        let Some(workspace) = workspace else {
             return;
         };
         if self.activity.is_none() {

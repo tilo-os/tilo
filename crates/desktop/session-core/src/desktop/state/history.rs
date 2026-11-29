@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use serde_json::{Map, Value};
-use tilo_desktop_model::{Layout, TabId, WorkspaceId};
+use tilo_desktop_model::{Layout, TabId, Workspace, WorkspaceId};
 
 use crate::desktop::activity::{
     ActivityHost, ActivitySnapshot, ActivityView as PaneView, DetachedRecordHistory,
@@ -24,6 +24,14 @@ use crate::desktop::session::ActivityReads;
 /// Where a surface's workspace history comes from. Without one, Catch up,
 /// Explore and Replay stay unavailable.
 pub trait HistorySource {
+    /// The workspace whose history is in front, when one a device holds is: the tree's active
+    /// workspace by default. A host whose shell shows a workspace of its own until a device names
+    /// one answers `None` meanwhile, so an activity opened then waits for the workspace that takes
+    /// its place rather than reading a workspace nothing keeps.
+    fn workspace_in_front(&self, tree: &Layout) -> Option<WorkspaceId> {
+        tree.active_workspace().map(Workspace::id)
+    }
+
     /// `workspace` 's admitted history: the desktop together with the workspace document whose
     /// changes are its history. `None` when the host retains none for it.
     fn workspace_history(

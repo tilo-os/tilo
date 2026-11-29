@@ -89,3 +89,49 @@ fn an_app_opened_before_the_daemon_names_the_workspace_opens_in_the_one_it_holds
         "Notes opened in the workspace a device holds, not the one the shell started with"
     );
 }
+
+/// The history opened before the daemon names the workspace the person starts in reads it once the
+/// person's own workspace takes its place: the view stays open, and its first reading is
+/// the held workspace's, never a workspace nothing keeps.
+#[test]
+fn a_history_opened_before_the_daemon_names_the_workspace_reads_it_after() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = crate::common::private_home();
+    let mut session = session(root.path());
+    let pressed_in = shown(&session);
+    session
+        .invoke(
+            CHROME_RESOURCE,
+            "activity",
+            json!({ "workspace": pressed_in, "view": "catch-up" })
+                .as_object()
+                .expect("an object"),
+        )
+        .expect("the history opens");
+    let held = crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
+        session.workspace_in_front()
+    });
+    assert_ne!(
+        pressed_in, held,
+        "the history opened before the daemon named the workspace"
+    );
+    let read = crate::common::wait_for(&mut session, "the history to read", |session| {
+        session.settle_services();
+        session
+            .read("workspace.activity")
+            .filter(|read| read.get("feed").is_some_and(|feed| !feed.is_null()))
+    });
+    assert!(
+        read["feed"]["total"].is_number(),
+        "the history reads the workspace's changes: {read}"
+    );
+    let activity = crate::common::wait_for(&mut session, "the history's window", |session| {
+        crate::common::windows(session)
+            .into_iter()
+            .find(|window| window.app_key == ACTIVITY_APP)
+    });
+    assert_eq!(
+        activity.workspace_key, held,
+        "the history's window stands in the workspace a device holds"
+    );
+}

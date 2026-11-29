@@ -843,6 +843,17 @@ impl Activity {
 }
 
 impl HistorySource for Activity {
+    fn workspace_in_front(&self, tree: &Layout) -> Option<WorkspaceId> {
+        let active = tree.active_workspace().map(Workspace::id)?;
+        let held = self
+            .0
+            .view
+            .borrow()
+            .as_ref()
+            .is_none_or(|view| view.holds(active));
+        held.then_some(active)
+    }
+
     fn workspace_history(
         &mut self,
         tree: &Layout,
