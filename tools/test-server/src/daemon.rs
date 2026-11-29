@@ -162,6 +162,13 @@ impl ServerDaemon {
         self.home.path().join("runtime/tilo/native.sock")
     }
 
+    /// The process id of the daemon, while it runs: what a test holds still with `SIGSTOP` and
+    /// lets go with `SIGCONT`, as a machine that stops answering for a while.
+    #[must_use]
+    pub fn pid(&self) -> Option<u32> {
+        self.child.as_ref().map(Child::id)
+    }
+
     /// The `.tapp` of `app` this server has installed: the package a test hands a workspace and
     /// installs there, as a person's own install does. `None` for an app it does not have.
     #[must_use]
