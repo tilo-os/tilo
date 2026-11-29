@@ -518,6 +518,31 @@ pub fn derive_edge_on(surface: Color) -> Color {
     last
 }
 
+/// The edge of a pressable surface standing on `ground`: the card's own hairline where it reads
+/// against the ground, and otherwise the faintest rule that reaches the 3:1 non-text contrast a
+/// control's rest boundary needs (WCAG 1.4.11), measured where it is painted: over the ground.
+#[must_use]
+pub fn edge_on_ground(fill: Color, ground: Color) -> Color {
+    use crate::a11y::{contrast_ratio, relative_luminance};
+    let own = edge_on(fill);
+    const CONTROL_EDGE: f64 = 3.0;
+    if contrast_ratio(crate::tokens::colors::composite(own, ground), ground) >= CONTROL_EDGE {
+        return own;
+    }
+    let on_light = relative_luminance(ground) > 0.5;
+    for alpha in [96u8, 128, 160, 192, 224, 255] {
+        let rule = if on_light {
+            Color::from_rgba8(0, 0, 0, alpha)
+        } else {
+            Color::from_rgba8(255, 255, 255, alpha)
+        };
+        if contrast_ratio(crate::tokens::colors::composite(rule, ground), ground) >= CONTROL_EDGE {
+            return rule;
+        }
+    }
+    if on_light { Color::BLACK } else { Color::WHITE }
+}
+
 /// A frame asks for the edge of the same three or four theme constants hundreds of times
 /// (every row, card and rule), and each derivation is a handful of `powf` calls per
 /// ladder step. `edge_on` is a pure function of its 8-bit input, so the last few answers
@@ -538,8 +563,7 @@ thread_local! {
     };
 }
 
-/// [`edge_on`] at a fixed alpha, for callers that want the control hairline
-/// (`HAIRLINE_ALPHA`) or the panel edge (`PANEL_BORDER_ALPHA`) exactly.
+/// [`edge_on`] at a fixed alpha, for callers that want the control hairline/// (`HAIRLINE_ALPHA`) or the panel edge (`PANEL_BORDER_ALPHA`) exactly.
 #[must_use]
 pub fn edge_on_with(surface: Color, alpha: u8) -> Color {
     Colors::hairline_on(surface, alpha)
@@ -606,6 +630,36 @@ pub fn card(scene: &mut Scene, transform: Affine, rect: Rect, radius: f64, fill:
     );
 }
 
+/// [`card`] standing on `ground`: its edge reaches the 3:1 rest boundary a pressable control
+/// needs against that ground ([`edge_on_ground`]).
+pub fn card_on_ground(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    radius: f64,
+    fill: Color,
+    ground: Color,
+) {
+    let rect = snap(rect);
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    scene.fill(
+        Fill::NonZero,
+        transform,
+        fill,
+        None,
+        &RoundedRect::from_rect(rect, radius),
+    );
+    scene.stroke(
+        &Stroke::new(1.0),
+        transform,
+        edge_on_ground(fill, ground),
+        None,
+        &edge_outline(rect, radius),
+    );
+}
+
 /// Clip what is painted next to the inside of a [`card`] at `rect` with `radius`, until
 /// the caller's `scene.pop_layer()`: content held past the card's edge (a dragged marker,
 /// a scrolled drawing) is cut there instead of spilling over what surrounds the card.
@@ -645,7 +699,7 @@ pub fn card_on(
     scene.stroke(
         &Stroke::new(1.0),
         transform,
-        edge_on(seen),
+        edge_on_ground(seen, ground),
         None,
         &edge_outline(rect, radius),
     );
@@ -773,6 +827,37 @@ pub fn floating_edge(scene: &mut Scene, transform: Affine, rect: Rect, radius: f
     floating_edge_unsnapped(scene, transform, snap(rect), radius, theme);
 }
 
+/// [`floating_edge`] over `ground`, the surface it covers: a floating bar or dock over a
+/// wallpaper reads as a surface above it, so its rule is measured where it is painted rather
+/// than taken from the theme's declared panel border.
+pub fn floating_edge_over(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    radius: f64,
+    theme: &Theme,
+    ground: Color,
+) {
+    let rect = snap(rect);
+    if paint_border(
+        scene,
+        transform,
+        &RoundedRect::from_rect(rect, radius),
+        theme,
+    ) || rect.width() <= 1.0
+        || rect.height() <= 1.0
+    {
+        return;
+    }
+    scene.stroke(
+        &Stroke::new(1.0),
+        transform,
+        edge_on_ground(theme.tokens.colors.surfaces.raised, ground),
+        None,
+        &edge_outline(rect, radius),
+    );
+}
+
 /// [`floating_edge`] exactly where the surface stands, without snapping it to the pixel
 /// grid (see [`panel_unsnapped`]).
 fn floating_edge_unsnapped(
@@ -842,7 +927,14 @@ pub fn selectable_card(
     theme: &Theme,
 ) {
     if !selected {
-        card(scene, transform, rect, radius, fill);
+        card_on_ground(
+            scene,
+            transform,
+            rect,
+            radius,
+            fill,
+            theme.tokens.colors.surfaces.content,
+        );
         return;
     }
     let rect = snap(rect);
@@ -1093,4 +1185,24 @@ pub fn control_face(
         );
     }
     paint_border(scene, transform, body, theme)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Theme;
+
+    /// A pressable card's rest edge reads against the ground it stands on, in both themes: the
+    /// theme's own hairline where that moves enough, and a heavier rule where it does not, so a
+    /// person can see where the control begins (WCAG 1.4.11's 3:1 for a control's boundary).
+    #[test]
+    fn a_cards_rest_edge_reads_against_its_ground() {
+        for theme in [Theme::light(), Theme::dark()] {
+            let ground = theme.tokens.colors.surfaces.content;
+            let fill = theme.tokens.colors.surfaces.raised;
+            let painted = crate::tokens::colors::composite(edge_on_ground(fill, ground), ground);
+            let ratio = crate::a11y::contrast_ratio(painted, ground);
+            assert!(ratio >= 3.0, "the card's rest edge reads {ratio:.2}:1");
+        }
+    }
 }
