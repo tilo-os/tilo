@@ -254,6 +254,12 @@ fn a_stop_at_any_step_keeps_every_answered_write() {
             std::mem::forget(resources);
 
             let reopened = super::Resources::open(&file, id);
+            let named = format!("stopped at step {stop}, running on: {runs_on}");
+            assert_eq!(
+                partial_files(dir.path()),
+                Vec::<std::path::PathBuf>::new(),
+                "{named}: the start removed what a stopped compaction wrote beside its files"
+            );
             let store = reopened.store();
             let holds = |index: usize| {
                 store
@@ -262,7 +268,6 @@ fn a_stop_at_any_step_keeps_every_answered_write() {
                         held.scalar("title") == Value::Text(format!("Task {index}"))
                     })
             };
-            let named = format!("stopped at step {stop}, running on: {runs_on}");
             for index in 0..3 {
                 assert!(holds(index), "{named}: the answered write {index} is there");
             }
@@ -288,6 +293,79 @@ fn a_stop_at_any_step_keeps_every_answered_write() {
             break;
         }
     }
+}
+
+/// What a compaction a stop cut short wrote beside the files it was putting in place is
+/// removed by the next start, of documents the log holds nothing more of too, and every
+/// document reads as its files hold it.
+#[test]
+fn a_start_removes_what_a_stopped_compaction_left_beside_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = tilo_server_protocol::WorkspaceId::new();
+    let file = dir.path().join("workspace.workspace");
+    let kind = "task";
+    let doc = format!("*/{kind}#0");
+    let mut resources = super::Resources::open(&file, id);
+    let before = resources.heads(&doc);
+    let resource = Resource {
+        readers: "*".into(),
+        parent: None,
+        order: None,
+        fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text("Task".into())))]),
+    };
+    resources
+        .store()
+        .put(kind, "t0", resource, &Stamp::default())
+        .unwrap();
+    resources.kept(&doc, &before).unwrap();
+    let log = resources.change_log();
+    log.sync(log.appended()).unwrap();
+    let compaction = resources.compaction();
+    let written = compaction.write();
+    resources.compacted(written);
+    drop(resources);
+    // A later compaction stopped once it had written its files beside theirs.
+    let files = std::fs::read_dir(dir.path().join(id.to_string()).join("store"))
+        .unwrap()
+        .flatten()
+        .flat_map(|held| std::fs::read_dir(held.path()).unwrap().flatten())
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    assert!(
+        !files.is_empty(),
+        "the compaction wrote the document's files"
+    );
+    for path in &files {
+        let mut partial = path.clone().into_os_string();
+        partial.push(".partial");
+        std::fs::write(&partial, b"half").unwrap();
+    }
+
+    let reopened = super::Resources::open(&file, id);
+    assert_eq!(
+        partial_files(dir.path()),
+        Vec::<std::path::PathBuf>::new(),
+        "the start removed what the stopped compaction wrote"
+    );
+    let read = reopened
+        .store()
+        .get(kind, "t0", &|_| true)
+        .is_some_and(|held| held.scalar("title") == Value::Text("Task".into()));
+    assert!(read, "the document reads as its files hold it");
+}
+
+/// Every file below `dir` a compaction wrote beside the one it replaces.
+fn partial_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(partial_files(&path));
+        } else if path.to_string_lossy().ends_with(".partial") {
+            found.push(path);
+        }
+    }
+    found
 }
 
 /// A document whose id is longer than a file system names one file is kept, and read again by

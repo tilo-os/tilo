@@ -141,6 +141,27 @@ fn kept_docs(dir: &Path, named: &str, docs: &mut Vec<(String, PathBuf)>) {
     }
 }
 
+/// The ending of a file written beside the one it replaces ([`put_in_place`]).
+const PARTIAL: &str = ".partial";
+
+/// Remove every file below `dir` written beside the one it was to replace and never put in its
+/// place ([`PARTIAL`]).
+fn remove_partial(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_partial(&path);
+        } else if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.ends_with(PARTIAL))
+            && let Err(error) = fs::remove_file(&path)
+        {
+            tracing::warn!(path = %path.display(), %error, "a file a stopped compaction left was not removed");
+        }
+    }
+}
+
 /// The document a file keeps.
 fn doc_of(file: &str) -> Option<String> {
     tilo_failure::ignored!(
@@ -362,6 +383,12 @@ impl Resources {
         // indexed from its snapshot: a workspace keeps a chain of parts, each with the
         // documents of its resources, and one read after another made a start wait for all
         // of them.
+        // What a compaction a stop cut short wrote beside the files it was putting in place, and
+        // never put there, is no file of the store's.
+        if log.writes() {
+            remove_partial(&docs);
+            remove_partial(&root.join(INDEX));
+        }
         let mut files = Vec::new();
         kept_docs(&docs, "", &mut files);
         // Each document to read whole: where the log's newest record of it ends, and its bytes.
@@ -1138,7 +1165,7 @@ fn put_in_place(root: &Path, files: &[File]) -> Result<(), String> {
     // Not named for a document, so a start passes over one a stop left.
     let partial = |path: &Path| {
         let mut name = path.file_name().unwrap_or_default().to_owned();
-        name.push(".partial");
+        name.push(PARTIAL);
         path.with_file_name(name)
     };
     if files.is_empty() {
