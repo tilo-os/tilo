@@ -445,10 +445,13 @@ impl NavItem {
     }
 
     /// One `Caption` line under the label (a host and port, a schedule).
-    /// It elides; the row grows to hold it.
+    /// It elides; the row grows to hold it. An empty line is no line: an app that says
+    /// `secondary: if hidden { "Hidden" } else { "" }` keeps the list's own rhythm while nothing
+    /// is hidden.
     #[must_use]
     pub fn secondary(mut self, text: impl Into<String>) -> Self {
-        self.secondary = Some(text.into());
+        let text = text.into();
+        self.secondary = (!text.trim().is_empty()).then_some(text);
         self
     }
 
@@ -2566,5 +2569,25 @@ impl NavList {
         let model = self.list.model();
         let row = model.row_of(key)?;
         self.paint.borrow().section_action_rect(row, header)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NavItem;
+
+    /// An app says what it explains of a row under its name in one expression
+    /// (`secondary: if hidden { "Hidden" } else { "" }`): an empty answer asks for no line, so the
+    /// row keeps the list's own height rather than standing a caption high with nothing in it.
+    #[test]
+    fn an_empty_secondary_line_is_no_line() {
+        let plain = NavItem::new("all", "All calendars");
+        assert_eq!(plain.secondary, None);
+        assert_eq!(plain.clone().secondary("").secondary, None);
+        assert_eq!(plain.clone().secondary("   ").secondary, None);
+        assert_eq!(
+            plain.secondary("Hidden").secondary.as_deref(),
+            Some("Hidden")
+        );
     }
 }
