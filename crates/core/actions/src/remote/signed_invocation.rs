@@ -22,6 +22,12 @@ use serde::{Deserialize, Serialize};
 /// Domain separator for a caller's signature over one invocation.
 pub const INVOCATION_SIGNATURE_DOMAIN: &[u8] = b"tilo-invocation-v1\0";
 
+/// Domain separator for a signature over one invocation an app asked for: the statement's bytes
+/// and then the app's id. A call an app runtime makes is signed by the device that runs it, never
+/// by the app, and names the app under the signature, so the device that decides it decides it as
+/// the person through that app ([`InvocationStatement::signing_message_through`]).
+pub const APP_INVOCATION_SIGNATURE_DOMAIN: &[u8] = b"tilo-invocation-v2\0";
+
 /// How far a signed invocation's issue time may lie from the verifier's
 /// clock, either way. Wide enough for a retry after a reconnect and for the
 /// clocks of a phone and a server to disagree; an older statement is refused
@@ -127,12 +133,30 @@ impl InvocationStatement {
         self
     }
 
-    /// The bytes the signer's key signs: the domain separator and the BLAKE3
-    /// hash of the statement's exact encoding.
+    /// The bytes the signer's key signs for a call the person made themselves: the domain
+    /// separator and the BLAKE3 hash of the statement's exact encoding.
     #[must_use]
     pub fn signing_message(&self) -> Vec<u8> {
-        let mut message = INVOCATION_SIGNATURE_DOMAIN.to_vec();
-        message.extend_from_slice(blake3::hash(&self.encode()).as_bytes());
+        self.signing_message_through(None)
+    }
+
+    /// The bytes the signer's key signs for a call made through `app`, or by the person
+    /// themselves where `app` is `None` ([`Self::signing_message`]). The app is not a field of
+    /// the statement: a verifier reads it from who the request or the change names as acting
+    /// ([`signed_through`]), and a signature made through one app checks as no other, nor as
+    /// the person's own.
+    #[must_use]
+    pub fn signing_message_through(&self, app: Option<&str>) -> Vec<u8> {
+        let (domain, encoded) = match app {
+            None => (INVOCATION_SIGNATURE_DOMAIN, self.encode()),
+            Some(app) => {
+                let mut encoded = self.encode();
+                text(&mut encoded, app);
+                (APP_INVOCATION_SIGNATURE_DOMAIN, encoded)
+            }
+        };
+        let mut message = domain.to_vec();
+        message.extend_from_slice(blake3::hash(&encoded).as_bytes());
         message
     }
 
@@ -146,10 +170,6 @@ impl InvocationStatement {
     /// The statement's one encoding: every field in order, each text length
     /// prefixed, so two statements encode alike only when they are alike.
     fn encode(&self) -> Vec<u8> {
-        fn text(out: &mut Vec<u8>, text: &str) {
-            out.extend_from_slice(&u64::try_from(text.len()).unwrap_or(u64::MAX).to_le_bytes());
-            out.extend_from_slice(text.as_bytes());
-        }
         let mut out = Vec::with_capacity(256);
         text(&mut out, &self.workspace);
         out.extend_from_slice(self.invocation.0.as_bytes());
@@ -168,6 +188,20 @@ impl InvocationStatement {
         out.extend_from_slice(&self.signer);
         out
     }
+}
+
+/// `text`, length prefixed.
+fn text(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&u64::try_from(text.len()).unwrap_or(u64::MAX).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+/// The app `request` names its caller as acting through, in who its context says acts: what its
+/// signature is made through ([`InvocationStatement::signing_message_through`]). Context grants
+/// nothing by itself; a verifier reads the app from it only to check the signature that binds it.
+#[must_use]
+pub fn signed_through(request: &InvokeRequest) -> Option<&str> {
+    request.context.as_ref()?.acting()?.app().map(AsRef::as_ref)
 }
 
 /// The BLAKE3 hash of an invocation's argument in its canonical form: a tag
@@ -636,6 +670,30 @@ mod tests {
         let mut later = statement.clone();
         later.issued_at_ns += 1;
         assert_ne!(statement.signing_message(), later.signing_message());
+    }
+
+    /// A call made through an app is signed over the app's id under its own domain: the same
+    /// statement through another app, or as the person's own, asks for other bytes. A call made
+    /// by the person keeps the bytes every earlier build signed.
+    #[test]
+    fn a_statement_signed_through_an_app_is_signed_for_that_app_alone() {
+        let statement = InvocationStatement::of("w1", &request(InvokeArgument::None), 9, [5; 32]);
+        let notes = statement.signing_message_through(Some("so.tilo.notes"));
+        assert!(notes.starts_with(APP_INVOCATION_SIGNATURE_DOMAIN));
+        assert_ne!(
+            notes,
+            statement.signing_message_through(Some("so.tilo.files"))
+        );
+        assert_ne!(notes, statement.signing_message());
+        assert!(
+            statement
+                .signing_message()
+                .starts_with(INVOCATION_SIGNATURE_DOMAIN)
+        );
+        assert_eq!(
+            statement.signing_message_through(None),
+            statement.signing_message()
+        );
     }
 
     #[test]

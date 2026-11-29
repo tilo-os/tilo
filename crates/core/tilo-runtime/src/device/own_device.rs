@@ -72,27 +72,12 @@ impl OwnDeviceActions for AnotherDevice {
         let addr = Self::addr(checked.device)?;
         let actions = self.workspaces.copies().action_service();
         let device = Arc::new(actions.remote(&self.workspaces.endpoint(), &addr, workspace));
-        // The device signs for its person, whose call this is: the other device decides it as
-        // theirs from the signature, and never meets a forward it cannot check.
-        let mut forwarded = checked.forwarded(workspace, request);
-        let signed = tilo_server_protocol::invocation::sign_invocation_now(
-            workspace,
-            &forwarded,
+        let forwarded = proven(
+            (workspace, checked, request),
+            caller,
             &self.workspaces.device_cert(),
             self.workspaces.signer().as_ref(),
-            tilo_clock::unix_now_ns(),
-        )
-        .map_err(|error| ActionCallError::Unavailable {
-            reason: format!("the call could not be signed for its person: {error}"),
-        })?;
-        forwarded.signed = Some(Box::new(signed));
-        tilo_server_protocol::invocation::sign_parts_now(
-            &mut forwarded,
-            self.workspaces.signer().as_ref(),
-        )
-        .map_err(|error| ActionCallError::Unavailable {
-            reason: format!("the call could not be signed for its person: {error}"),
-        })?;
+        )?;
         let (complete, outcome) = pending();
         device
             .invoke_until_settled(forwarded, FOLLOW_DEADLINE)
@@ -101,6 +86,35 @@ impl OwnDeviceActions for AnotherDevice {
             });
         Ok(outcome)
     }
+}
+
+/// `request`, which `checked` admitted for `caller`, as the other device is sent it: signed by
+/// this device for its person, whose call this is, so the other device decides it as theirs from
+/// the signature and never meets a forward it cannot check. An app runtime's call names the app
+/// as acting and is signed through it ([`own_device::Checked::forwarded`]): the other device
+/// decides it as the person through that app, by its own grants.
+fn proven(
+    (workspace, checked, request): (&str, &own_device::Checked, &InvokeRequest),
+    caller: &Caller,
+    certificate: &tilo_user_identity::DeviceCert,
+    signer: &dyn collab_types::signer::DeviceSigner,
+) -> Result<InvokeRequest, ActionCallError> {
+    let unsigned =
+        |error: tilo_server_protocol::invocation::InvocationError| ActionCallError::Unavailable {
+            reason: format!("the call could not be signed for its person: {error}"),
+        };
+    let mut forwarded = checked.forwarded(workspace, request, caller.acting());
+    let proof = tilo_server_protocol::invocation::sign_invocation_now(
+        workspace,
+        &forwarded,
+        certificate,
+        signer,
+        tilo_clock::unix_now_ns(),
+    )
+    .map_err(unsigned)?;
+    forwarded.signed = Some(Box::new(proof));
+    tilo_server_protocol::invocation::sign_parts_now(&mut forwarded, signer).map_err(unsigned)?;
+    Ok(forwarded)
 }
 
 /// What the other device's answer comes to: the outcome the app on this device observes as its
@@ -249,7 +263,8 @@ fn hold(remote: RemoteUse) {
 #[cfg(test)]
 mod tests {
     //! A request from another of the person's own devices holds suspend off for a lease, renewed
-    //! in place, and nothing else does.
+    //! in place, and nothing else does; a request this device sends another names and is signed
+    //! through the app that asked.
 
     use std::time::Duration;
 
@@ -409,6 +424,95 @@ mod tests {
         for (row, answer, expected) in rows {
             assert_eq!(super::outcome_of(answer), expected, "{row}");
         }
+    }
+
+    /// The proof this device sends for an app runtime's call is signed through that app, and
+    /// checks as no other app's call and not as the person's own; the person's own call binds no
+    /// app.
+    #[test]
+    fn an_app_runtimes_call_is_proven_through_that_app() {
+        use tilo_actions::remote::InvokeRequest;
+        use tilo_server_protocol::invocation::{InvocationError, signed_app, verify_invocation};
+        let root = ed25519_dalek::SigningKey::from_bytes(&[0x61; 32]);
+        let key = ed25519_dalek::SigningKey::from_bytes(&[0x62; 32]);
+        let mut certificate = tilo_user_identity::DeviceCert {
+            user_public_key: root.verifying_key().to_bytes(),
+            device_public_key: key.verifying_key().to_bytes(),
+            device_label: "laptop".into(),
+            capabilities: tilo_user_identity::DeviceCapabilities::primary(),
+            issued_at_ns: 1,
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        tilo_user_identity::sign_device_cert(&mut certificate, &root).unwrap();
+        let workspace = "6f1d2c3b-4a59-4e7f-8a1b-2c3d4e5f6a7b";
+        let checked = tilo_action_services::own_device::Invocation {
+            device: hex::encode([0x63; 32]),
+            app: "so.tilo.settings".into(),
+            resource: "settings.root".into(),
+            action: "storage-summary".into(),
+            arguments: None,
+        }
+        .check()
+        .unwrap();
+        let asked = InvokeRequest {
+            asks: false,
+            on_behalf_of: None,
+            invocation: tilo_actions::InvocationId::new(),
+            target: tilo_action_services::own_device::target(),
+            argument: tilo_actions::remote::InvokeArgument::None,
+            context: None,
+            confirmation: None,
+            revision: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        let person = Caller::authenticated(certificate.user_public_key, [0x64; 32]);
+        let none = tilo_user_identity::RevocationList::new();
+        let now = tilo_clock::unix_now_ns();
+        for app in ["so.tilo.files", "so.tilo.settings"] {
+            let caller = person.clone().through_app(app);
+            let sent =
+                super::proven((workspace, &checked, &asked), &caller, &certificate, &key).unwrap();
+            assert_eq!(
+                verify_invocation(workspace, &sent, &none, now),
+                Ok(certificate.clone())
+            );
+            assert_eq!(
+                signed_app(&sent),
+                Some(app),
+                "the app that asked is the one signed"
+            );
+            // A device that left the app out, or named another, would not hold the signature.
+            for claimed in [None, Some("so.tilo.notes")] {
+                let mut altered = sent.clone();
+                let acting = match claimed {
+                    Some(other) => {
+                        tilo_actions::Acting::person(person.acting().person_id().unwrap())
+                            .in_app(other)
+                    }
+                    None => person.acting().clone(),
+                };
+                altered.context = Some(tilo_actions::ActionContext {
+                    invoker: Some(tilo_actions::ActionInvoker::admitted(&acting)),
+                    ..Default::default()
+                });
+                assert_eq!(
+                    verify_invocation(workspace, &altered, &none, now),
+                    Err(InvocationError::Signature),
+                    "{app} as {claimed:?}"
+                );
+            }
+        }
+        let own =
+            super::proven((workspace, &checked, &asked), &person, &certificate, &key).unwrap();
+        assert_eq!(
+            verify_invocation(workspace, &own, &none, now),
+            Ok(certificate)
+        );
+        assert_eq!(signed_app(&own), None);
     }
 
     #[test]

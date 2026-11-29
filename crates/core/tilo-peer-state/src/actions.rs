@@ -1197,6 +1197,20 @@ impl ActionService {
         if let RemoteActionMessage::Invoke(request) = &action.message {
             self.admit_invocation(&action.workspace, request)?;
         }
+        // The app a call was signed through: its person asks through that app, and this device
+        // decides it so, by its own workspace's grants, never by the word of the device that
+        // sent it. A call an app runtime asked for is signed through the app by the device that
+        // runs it, so it never arrives here as its person's own.
+        let signed_app = match &action.message {
+            RemoteActionMessage::Invoke(request) => {
+                tilo_server_protocol::invocation::signed_app(request).map(str::to_owned)
+            }
+            _ => None,
+        };
+        let through = |caller: Caller| match &signed_app {
+            Some(app) => caller.through_app(app.clone()),
+            None => caller,
+        };
         // A key the workspace holds no certificate for is a visitor: it acts for nobody, and is
         // admitted only to what the workspace's grants to any key open, decided here, so no
         // dispatcher behind this one ever meets a caller off the roster it did not open to.
@@ -1206,12 +1220,12 @@ impl ActionService {
         if let Some(placed) = placed {
             let placed = placed.map_err(|error| refusal_of(&error))?;
             return Ok(Decided::Serve(Box::new(Admitted {
-                caller: forwarded(own_call(carrying(Caller::placed(
+                caller: through(forwarded(own_call(carrying(Caller::placed(
                     acting,
                     placed.person,
                     action.workspace.clone(),
                     placed.records.channels().iter().copied(),
-                )))?),
+                )))?)),
                 dispatcher: Arc::clone(&self.0.dispatcher),
             })));
         }
@@ -1223,9 +1237,9 @@ impl ActionService {
                 ));
             }
             return Ok(Decided::Serve(Box::new(Admitted {
-                caller: forwarded(own_call(carrying(
+                caller: through(forwarded(own_call(carrying(
                     Caller::visitor(acting).in_workspace(action.workspace.clone()),
-                ))?),
+                ))?)),
                 dispatcher: Arc::clone(&self.0.dispatcher),
             })));
         };
@@ -1269,7 +1283,7 @@ impl ActionService {
             .map_err(|reason| ActionCallError::Refused { reason })?,
         };
         Ok(Decided::Serve(Box::new(Admitted {
-            caller: forwarded(own_call(carrying(caller))?)
+            caller: through(forwarded(own_call(carrying(caller))?))
                 .in_workspace(action.workspace.clone())
                 .from_foreign_device(authority.acting.foreign_device),
             dispatcher: Arc::clone(&self.0.dispatcher),

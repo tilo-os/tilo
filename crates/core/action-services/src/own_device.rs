@@ -144,8 +144,19 @@ impl Checked {
     /// workspace `workspace`, which both devices share, under the original
     /// invocation's id so a retry there observes the first run, carrying the
     /// confirmation the original carried.
+    ///
+    /// It names `acting`, the caller this device admitted, as who acts: the person, through the
+    /// app whose runtime asked where one did. The device signs the request as it names it, so an
+    /// app's call is signed through that app and the other device decides it as the person
+    /// through the app by its own grants; a call the app made never reaches it as the person's
+    /// own.
     #[must_use]
-    pub fn forwarded(&self, workspace: &str, original: &InvokeRequest) -> InvokeRequest {
+    pub fn forwarded(
+        &self,
+        workspace: &str,
+        original: &InvokeRequest,
+        acting: &tilo_actions::Acting,
+    ) -> InvokeRequest {
         let confirmation = original.confirmation.clone();
         InvokeRequest {
             asks: false,
@@ -158,7 +169,10 @@ impl Checked {
                 self.address.action.clone(),
             ),
             argument: self.argument.clone(),
-            context: None,
+            context: Some(tilo_actions::ActionContext {
+                invoker: Some(tilo_actions::ActionInvoker::admitted(acting)),
+                ..Default::default()
+            }),
             confirmation,
             revision: None,
             wait_ms: None,
@@ -277,7 +291,13 @@ mod tests {
                 appearance: None,
                 signed: None,
             };
-            let forwarded = checked.forwarded("workspace-1", &original);
+            let through = tilo_actions::Acting::person("person").in_app("so.tilo.files");
+            let forwarded = checked.forwarded("workspace-1", &original, &through);
+            assert_eq!(
+                tilo_actions::remote::signed_invocation::signed_through(&forwarded),
+                Some("so.tilo.files"),
+                "the app that asked is named as acting, and so signed through"
+            );
             assert_eq!(forwarded.invocation, original.invocation);
             assert_eq!(
                 application_provider(&forwarded.target.provider),

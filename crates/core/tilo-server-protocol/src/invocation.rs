@@ -22,7 +22,7 @@ use collab_types::signer::DeviceSigner;
 use tilo_actions::remote::InvokeRequest;
 use tilo_actions::remote::signed_invocation::{
     INVOCATION_SIGNATURE_TOLERANCE_NS, InvocationStatement, MAX_SIGNER_CERT_BYTES,
-    StatementMismatch,
+    StatementMismatch, signed_through,
 };
 use tilo_user_identity::{DeviceCert, DeviceCertError, RevocationList, verify_device_cert_at};
 
@@ -119,7 +119,7 @@ pub async fn sign_invocation(
 ) -> Result<SignedInvocation, InvocationError> {
     let (statement, encoded_cert) = statement_for(workspace, request, cert, signer, now_ns)?;
     let signature = signer
-        .sign(statement.signing_message())
+        .sign(statement.signing_message_through(signed_through(request)))
         .await
         .map_err(|error| InvocationError::Signer(error.0))?;
     Ok(SignedInvocation::new(statement, signature, encoded_cert))
@@ -140,8 +140,11 @@ pub fn sign_invocation_now(
     now_ns: u64,
 ) -> Result<SignedInvocation, InvocationError> {
     let (statement, encoded_cert) = statement_for(workspace, request, cert, signer, now_ns)?;
-    let signature = collab_types::signer::sign_now(signer, statement.signing_message())
-        .map_err(|error| InvocationError::Signer(error.0))?;
+    let signature = collab_types::signer::sign_now(
+        signer,
+        statement.signing_message_through(signed_through(request)),
+    )
+    .map_err(|error| InvocationError::Signer(error.0))?;
     Ok(SignedInvocation::new(statement, signature, encoded_cert))
 }
 
@@ -162,7 +165,7 @@ pub async fn sign_parts(
 ) -> Result<(), InvocationError> {
     let (statement, salt) = parts_statement(request)?;
     let signature = signer
-        .sign(statement.signing_message())
+        .sign(statement.signing_message_through(signed_through(request)))
         .await
         .map_err(|error| InvocationError::Signer(error.0))?;
     carry_parts(request, statement, signature, &salt);
@@ -179,8 +182,11 @@ pub fn sign_parts_now(
     signer: &dyn DeviceSigner,
 ) -> Result<(), InvocationError> {
     let (statement, salt) = parts_statement(request)?;
-    let signature = collab_types::signer::sign_now(signer, statement.signing_message())
-        .map_err(|error| InvocationError::Signer(error.0))?;
+    let signature = collab_types::signer::sign_now(
+        signer,
+        statement.signing_message_through(signed_through(request)),
+    )
+    .map_err(|error| InvocationError::Signer(error.0))?;
     carry_parts(request, statement, signature, &salt);
     Ok(())
 }
@@ -235,7 +241,7 @@ fn check_parts(request: &InvokeRequest, whole: &SignedInvocation) -> Result<(), 
         .and_then(|context| context.signed.as_deref())
     {
         Some(over_parts) if over_parts.carries_parts_of(whole, &request.argument) => {
-            check_signature(&over_parts.signed)
+            check_signature(&over_parts.signed, signed_through(request))
         }
         _ => Ok(()),
     }
@@ -282,7 +288,7 @@ pub fn verify_invocation(
     now_ns: u64,
 ) -> Result<DeviceCert, InvocationError> {
     let signed = request.signed.as_ref().ok_or(InvocationError::Unsigned)?;
-    check_signature(signed)?;
+    check_signature(signed, signed_through(request))?;
     signed.statement().covers(workspace, request)?;
     check_parts(request, signed)?;
     if !signed.statement().fresh_at(now_ns) {
@@ -307,7 +313,7 @@ pub fn verify_host_invocation(
     now_ns: u64,
 ) -> Result<DeviceCert, InvocationError> {
     let signed = request.signed.as_ref().ok_or(InvocationError::Unsigned)?;
-    check_signature(signed)?;
+    check_signature(signed, signed_through(request))?;
     let signed_for = crate::workspaces::invitation_scope(request).unwrap_or_default();
     signed.statement().covers(signed_for, request)?;
     if !signed.statement().fresh_at(now_ns) {
@@ -343,7 +349,9 @@ pub fn verify_served(
     if !signed.serves(request) {
         return Err(InvocationError::Mismatch(StatementMismatch::OnBehalfOf));
     }
-    check_signature(signed)?;
+    // The invocation it serves was signed by its own caller, through the app this call names or
+    // by the person themselves: the call an app makes names the app it runs in.
+    check_signature_named(signed, signed_through(request))?;
     if signed.statement().workspace != workspace {
         return Err(InvocationError::Mismatch(StatementMismatch::Workspace));
     }
@@ -391,7 +399,12 @@ pub fn verify_recorded(
         };
     };
     let signed = &call.signed;
-    check_signature(signed)?;
+    check_signature_named(
+        signed,
+        invoker
+            .and_then(tilo_member_types::Acting::app)
+            .map(AsRef::as_ref),
+    )?;
     let statement = signed.statement();
     if statement.workspace != workspace {
         return Err(StatementMismatch::Workspace.into());
@@ -658,7 +671,14 @@ pub fn verify_carried(
     revocations: &RevocationList,
     published_name: Option<PublishedName<'_>>,
 ) -> Result<DeviceCert, InvocationError> {
-    check_signature(signed)?;
+    check_signature_named(
+        signed,
+        claim
+            .invoker
+            .as_deref()
+            .and_then(tilo_member_types::Acting::app)
+            .map(AsRef::as_ref),
+    )?;
     let statement = signed.statement();
     if statement.workspace != workspace {
         return Err(StatementMismatch::Workspace.into());
@@ -905,7 +925,7 @@ pub fn verify_page_call(
         action: crate::page::PageAction,
     }
     let signed = &call.signed;
-    check_signature(signed)?;
+    check_signature(signed, None)?;
     let statement = signed.statement();
     if statement.workspace != workspace {
         return Err(StatementMismatch::Workspace.into());
@@ -1064,16 +1084,42 @@ pub fn signs_for(acting: &tilo_member_types::Acting, signed: &SignedInvocation) 
     acting.people().contains(&person.as_str()) && agent_signed(Some(acting), &cert).is_ok()
 }
 
-/// That `signed`'s signature verifies under the key it names.
-fn check_signature(signed: &SignedInvocation) -> Result<(), InvocationError> {
+/// The app `request`'s caller acts through, as the signature it carries binds it: the app its
+/// context names, where its signature was made through that app
+/// ([`InvocationStatement::signing_message_through`]). `None` for a call the person made
+/// themselves, and for one whose signature binds no app. What a host decides a verified call as:
+/// the person through this app, by its own workspace's grants, never by the sender's.
+#[must_use]
+pub fn signed_app(request: &InvokeRequest) -> Option<&str> {
+    let app = signed_through(request)?;
+    let signed = request.signed.as_deref()?;
+    check_signature(signed, Some(app)).is_ok().then_some(app)
+}
+
+/// That `signed`'s signature verifies under the key it names, as made through `app`, or by the
+/// person themselves where `app` is `None`.
+fn check_signature(signed: &SignedInvocation, app: Option<&str>) -> Result<(), InvocationError> {
     let statement = signed.statement();
     let key = ed25519_dalek::VerifyingKey::from_bytes(&statement.signer)
         .map_err(|_| InvocationError::Signature)?;
     key.verify_strict(
-        &statement.signing_message(),
+        &statement.signing_message_through(app),
         &ed25519_dalek::Signature::from_bytes(signed.signature()),
     )
     .map_err(|_| InvocationError::Signature)
+}
+
+/// That `signed` verifies as made through `named`, the app who a call or a change names as acting
+/// through, or as the person's own: a host may name the app a call ran in beside a call the person
+/// made, but never leave out, or change, the app a call was signed through.
+fn check_signature_named(
+    signed: &SignedInvocation,
+    named: Option<&str>,
+) -> Result<(), InvocationError> {
+    match named {
+        Some(app) => check_signature(signed, Some(app)).or_else(|_| check_signature(signed, None)),
+        None => check_signature(signed, None),
+    }
 }
 
 /// The certificate `signed` carries, checked: it certifies the signing key,
@@ -1333,6 +1379,54 @@ mod tests {
             assert_eq!(
                 verify_invocation(WORKSPACE, &request(), &none, NOW),
                 Err(InvocationError::Unsigned)
+            );
+        }
+
+        phase a_call_signed_through_an_app_verifies_as_that_app_alone;
+        {
+            let (root, _) = UserIdentity::generate("Alice", 1);
+            let key = SigningKey::from_bytes(&[7; 32]);
+            let cert = cert_of(&root, &key, None);
+            let none = RevocationList::new();
+            let person = hex::encode(root.verifying_key().to_bytes());
+            let through = |app: Option<&str>| {
+                let mut asked = request();
+                let acting = Acting::person(person.clone());
+                let acting = match app {
+                    Some(app) => acting.in_app(app),
+                    None => acting,
+                };
+                asked.context = Some(tilo_actions::ActionContext {
+                    invoker: Some(tilo_actions::ActionInvoker::admitted(&acting)),
+                    ..Default::default()
+                });
+                asked
+            };
+            let asked = signed(&through(Some("so.tilo.notes")), &cert, &key, NOW);
+            assert_eq!(verify_invocation(WORKSPACE, &asked, &none, NOW), Ok(cert.clone()));
+            assert_eq!(signed_app(&asked), Some("so.tilo.notes"));
+            // Named as another app, or as the person alone, it is not the call that was signed.
+            for renamed in [Some("so.tilo.files"), None] {
+                let mut claimed = through(renamed);
+                claimed.invocation = asked.invocation;
+                claimed.signed.clone_from(&asked.signed);
+                assert_eq!(
+                    verify_invocation(WORKSPACE, &claimed, &none, NOW),
+                    Err(InvocationError::Signature),
+                    "{renamed:?}"
+                );
+                assert_eq!(signed_app(&claimed), None, "{renamed:?}");
+            }
+            // The person's own call binds no app, and no app named after it is one it bound.
+            let own = signed(&through(None), &cert, &key, NOW);
+            assert_eq!(verify_invocation(WORKSPACE, &own, &none, NOW), Ok(cert));
+            assert_eq!(signed_app(&own), None);
+            let mut renamed = through(Some("so.tilo.notes"));
+            renamed.invocation = own.invocation;
+            renamed.signed.clone_from(&own.signed);
+            assert_eq!(
+                verify_invocation(WORKSPACE, &renamed, &none, NOW),
+                Err(InvocationError::Signature)
             );
         }
 

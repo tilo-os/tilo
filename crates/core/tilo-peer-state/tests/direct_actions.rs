@@ -1771,6 +1771,84 @@ async fn a_device_signs_only_its_persons_own_calls_as_theirs() {
     assert_eq!(dispatcher.asked().len(), asked_before, "nothing ran");
 }
 
+/// A call the sending device signed through an app runs here as its person through that app,
+/// decided by this device's own grants; a call that names an app its signature does not bind is
+/// refused, and the person's own call names none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_signed_through_an_app_runs_here_through_that_app() {
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let a = certify(&root, 2, DeviceCapabilities::member());
+    let b = certify(&root, 3, DeviceCapabilities::member());
+    let roster = vec![a.1.clone(), b.1.clone()];
+    let dispatcher = Arc::new(TestProvider::new());
+    let engine = Engine::serving(
+        Replica::new(workspace(WORKSPACE, &a, &roster)),
+        a.0.clone(),
+        dispatcher.clone(),
+        Bounds::default(),
+    )
+    .await;
+    let (b_endpoint, b_service) = asking(&b.0).await;
+    let remote = b_service.remote(&b_endpoint, &engine.addr(), WORKSPACE);
+    let person = hex::encode(root.verifying_key().to_bytes());
+    let caller = Caller::authenticated(root.verifying_key().to_bytes(), b.1.device_public_key);
+    let naming = |app: Option<&str>| {
+        let mut request = invoke(InvocationId::new());
+        let acting = tilo_actions::Acting::person(person.clone());
+        let acting = match app {
+            Some(app) => acting.in_app(app),
+            None => acting,
+        };
+        request.context = Some(tilo_actions::ActionContext {
+            invoker: Some(tilo_actions::ActionInvoker::admitted(&acting)),
+            ..Default::default()
+        });
+        request
+    };
+
+    let through = signed_request(&naming(Some("so.tilo.files")), &b.1, &b.0);
+    match invoke_as(&remote, &caller, through).await {
+        Ok(ReceiptStatus::Completed { .. }) => {}
+        other => panic!("the call through the app runs, got {other:?}"),
+    }
+    let ran = dispatcher.callers().pop().unwrap();
+    assert_eq!(ran.acting().person_id(), Some(person.as_str()));
+    assert_eq!(
+        ran.acting().app().map(AsRef::as_ref),
+        Some("so.tilo.files"),
+        "the call is decided here as the person through the app it was signed through"
+    );
+
+    let own = signed_request(&naming(None), &b.1, &b.0);
+    match invoke_as(&remote, &caller, own).await {
+        Ok(ReceiptStatus::Completed { .. }) => {}
+        other => panic!("the person's own call runs, got {other:?}"),
+    }
+    assert_eq!(dispatcher.callers().pop().unwrap().acting().app(), None);
+
+    // Signed as the person's own and sent naming an app, or through one app and sent naming
+    // another: neither is the call that was signed.
+    let ran_before = dispatcher.asked().len();
+    for (signed_as, named) in [
+        (None, "so.tilo.files"),
+        (Some("so.tilo.files"), "so.tilo.notes"),
+    ] {
+        let mut altered = signed_request(&naming(signed_as), &b.1, &b.0);
+        altered.context = naming(Some(named)).context;
+        let refused = invoke_as(&remote, &caller, altered)
+            .await
+            .expect_err("a call naming an app its signature does not bind is refused");
+        assert!(
+            refusal(&refused).contains("invocation_signature_invalid"),
+            "{signed_as:?} as {named}: {refused:?}"
+        );
+    }
+    assert_eq!(dispatcher.asked().len(), ran_before, "nothing ran");
+    drop(b_service);
+    engine.close().await;
+    b_endpoint.close().await;
+}
+
 /// An invocation runs as the key that signed it: one whose invocation was changed after signing
 /// is refused, the same id for another request is a conflict, and an invocation
 /// signed under a revoked or expired certificate runs nothing.

@@ -1134,7 +1134,12 @@ impl ActionProvider for HostOperations {
                 &certificate.user_public_key,
             )));
         }
+        // A call signed through an app is its person's through that app, decided so here.
         let caller = tilo_peer_state::key_caller::caller_of_key_here(&certificate);
+        let caller = match tilo_server_protocol::invocation::signed_app(&request) {
+            Some(app) => caller.through_app(app),
+            None => caller,
+        };
         let server = Arc::clone(&self.server);
         let followed = Arc::clone(&self.followed);
         let (completer, answer) = tilo_actions::remote::pending();
