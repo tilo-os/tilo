@@ -1039,8 +1039,9 @@ mod tests {
         assert!(row.controls.pill.area() == 0.0);
         let band = row.shown.as_ref().expect("the row shows").1;
         assert!(
-            (row.search.anchor().x1 - band.x1).abs() < 1.0,
-            "the search ends the row: {:?} in {band:?}",
+            (row.search.anchor().x1 - (band.x1 - crate::widget::window_controls::EDGE_INSET)).abs()
+                < 1.0,
+            "the search ends the row's content, one inset before the bar's cap: {:?} in {band:?}",
             row.search.anchor()
         );
     }
