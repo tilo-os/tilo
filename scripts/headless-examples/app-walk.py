@@ -2293,9 +2293,15 @@ class Walk:
         took = {**self.session.opened_took, "asked_ms": asked}
         if answer is not None:
             selector = {"prefix": answer}
-            until_value(f"the question {answer!r} before {self.v['id']} starts",
-                        lambda: control(self.session, selector), deadline)
-            press(self.session, selector)
+            # The question is the shell app's own sheet, and its answer is the person's click
+            # where it stands: the window's action route does not reach that press.
+            target = until_value(
+                f"the question {answer!r} before {self.v['id']} starts",
+                lambda: (lambda found: found if found is not None and drawn(found) else None)(
+                    control(self.session, selector)),
+                deadline)
+            x, y, w, h = target["rect"]
+            self.session.click_at(x + w / 2, y + h / 2)
         if wait:
             until_value(f"the window of {self.v['id']}", self.window_of, deadline)
             # The app's own process in the session's store, where the launcher
