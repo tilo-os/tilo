@@ -5,7 +5,10 @@
 //! ([`super::resources`]). A record is framed with its length, the first eight bytes of its
 //! BLAKE3 hash and its kind; it is on disk once [`ChangeLog::sync`] answers for it, and one flush
 //! keeps every record appended while the one before it was flushed, so writers that wait at the
-//! same time share it. What the records changed is written into the workspace file, the store's
+//! same time share it. An append only takes the record in, under the workspace's lock: the flush
+//! writes it out with the others and waits for the disk without that lock, as a write to the
+//! file can wait on the filesystem's own log for a long time, and every writer of the workspace
+//! would wait with it. What the records changed is written into the workspace file, the store's
 //! documents and their snapshots later, away from the writes, and a segment is removed only once
 //! everything that reads it at a start holds what it kept elsewhere.
 //!
@@ -322,10 +325,10 @@ pub(super) struct Log {
     pub(super) dir: PathBuf,
     /// The segment records are appended to now.
     pub(super) segment: u64,
-    /// Its file, once a record was appended to it, and how long it is.
-    file: Option<(std::fs::File, u64)>,
+    /// Its file, once a record was appended to it.
+    file: Option<Segment>,
     /// Segments records were appended to that are not flushed yet.
-    unflushed: Vec<std::fs::File>,
+    unflushed: Vec<Segment>,
     /// A segment file was made since the directory was flushed.
     unflushed_dir: bool,
     /// The segments on disk.
@@ -336,6 +339,8 @@ pub(super) struct Log {
     /// Records appended, and of them flushed, in this process.
     appended: u64,
     flushed: u64,
+    /// Records up to this one were not written: a flush of them failed.
+    lost: u64,
     /// Bytes of the host's copy appended since the workspace file was last written whole, and
     /// its size then.
     pub(super) logged: u64,
@@ -352,6 +357,23 @@ pub(super) struct Log {
     /// The file counting the parts that opened the workspace (`<workspace>.opened`), and the
     /// count this part's opening made: none for a log no part counted itself in.
     opened: Option<(PathBuf, u64)>,
+}
+
+/// A segment's file as records are appended to it.
+struct Segment {
+    file: std::fs::File,
+    /// How long it is with every record appended to it, and how much of that is written.
+    len: u64,
+    written: u64,
+    /// The records appended and not written yet.
+    unwritten: Vec<u8>,
+}
+
+/// What a flush writes into a segment's file: `bytes`, at `at`.
+struct Unwritten {
+    file: std::fs::File,
+    at: u64,
+    bytes: Vec<u8>,
 }
 
 /// How far the store's documents lag behind the records it appended to the log.
@@ -426,6 +448,7 @@ impl ChangeLog {
                 pinned: BTreeMap::new(),
                 appended: 0,
                 flushed: 0,
+                lost: 0,
                 logged: 0,
                 whole: 0,
                 writing_whole: false,
@@ -465,7 +488,7 @@ impl ChangeLog {
     }
 
     /// Append `framed`, a record, to the log's segment: on disk once [`Self::sync`] answers for
-    /// it. A segment an append failed in takes no more: the next record starts the next.
+    /// it, which writes it out with every record appended before it.
     #[expect(
         clippy::significant_drop_tightening,
         reason = "the log is held from the segment's opening to its count: an append is one step"
@@ -487,36 +510,36 @@ impl ChangeLog {
                 })
                 .map_err(|error| format!("{}: {error}", path.display()))?;
             let len = file.metadata().map_err(|error| error.to_string())?.len();
-            log.file = Some((file, len));
+            log.file = Some(Segment {
+                file,
+                len,
+                written: len,
+                unwritten: Vec::new(),
+            });
             log.segments.insert(log.segment);
             log.unflushed_dir = true;
         }
-        let Some((file, len)) = log.file.as_mut() else {
+        step("appending to the change log")
+            .map_err(|error| format!("the workspace's change was not logged: {error}"))?;
+        let Some(segment) = log.file.as_mut() else {
             return Err("the workspace's change log has no segment open".into());
         };
-        if let Err(error) = step("appending to the change log")
-            .map_err(std::io::Error::other)
-            .and_then(|()| file.write_all(framed))
-        {
-            // What was appended of this record is cut, so a start reads every record before it;
-            // the segment takes nothing more either way, as a record after one cut short would
-            // never be read.
-            let _ = file.set_len(*len);
-            if let Some((file, _)) = log.file.take() {
-                log.unflushed.push(file);
-            }
-            log.segment = log.segment.saturating_add(1);
-            return Err(format!("the workspace's change was not logged: {error}"));
-        }
-        *len = len.saturating_add(framed.len() as u64);
+        segment.unwritten.extend_from_slice(framed);
+        segment.len = segment.len.saturating_add(framed.len() as u64);
         log.appended = log.appended.saturating_add(1);
         Ok((
             Appended(log.appended),
             Position {
                 segment: log.segment,
-                end: *len,
+                end: segment.len,
             },
         ))
+    }
+
+    /// The last record a failed flush lost, counted as [`Self::appended`] counts them: zero
+    /// while none was lost.
+    pub(super) fn lost(&self) -> u64 {
+        self.lock().lost
     }
 
     /// Everything appended so far, for [`Self::sync`].
@@ -524,35 +547,76 @@ impl ChangeLog {
         Appended(self.lock().appended)
     }
 
-    /// Make `record` durable: every record appended before it is flushed with it, so writers
-    /// that append while another flushes are kept by the next flush, one for them all.
+    /// Make `record` durable: every record appended before it is written out and flushed with
+    /// it, so writers that append while another flushes are kept by the next flush, one for them
+    /// all. A flush that fails loses every record appended up to then, which is cut back off its
+    /// segment: none of them is answered, and the next record starts the next segment.
     #[expect(
         clippy::significant_drop_tightening,
         reason = "the count of what is flushed moves under the log's hold"
     )]
     pub(super) fn sync(&self, record: Appended) -> Result<(), String> {
         let _one = self.syncing.lock_recover();
-        let (files, upto, dir) = {
+        let (writes, upto, dir) = {
             let mut log = self.lock();
             if log.flushed >= record.0 {
                 return Ok(());
             }
-            let mut files = std::mem::take(&mut log.unflushed);
-            if let Some((file, _)) = &log.file {
-                files.push(file.try_clone().map_err(|error| error.to_string())?);
+            if record.0 <= log.lost {
+                return Err("the workspace's change was not logged: a flush of it failed".into());
+            }
+            let mut segments = std::mem::take(&mut log.unflushed);
+            let mut writes = Vec::with_capacity(segments.len().saturating_add(1));
+            for segment in &mut segments {
+                writes.push(Unwritten {
+                    file: segment
+                        .file
+                        .try_clone()
+                        .map_err(|error| error.to_string())?,
+                    at: segment.written,
+                    bytes: std::mem::take(&mut segment.unwritten),
+                });
+            }
+            if let Some(segment) = log.file.as_mut() {
+                writes.push(Unwritten {
+                    file: segment
+                        .file
+                        .try_clone()
+                        .map_err(|error| error.to_string())?,
+                    at: segment.written,
+                    bytes: std::mem::take(&mut segment.unwritten),
+                });
+                segment.written = segment.len;
             }
             let dir = std::mem::take(&mut log.unflushed_dir).then(|| log.dir.clone());
-            (files, log.appended, dir)
+            (writes, log.appended, dir)
         };
-        let flushed = step("flushing the change log")
+        let flushed = step("writing the change log")
             .map_err(std::io::Error::other)
-            .and_then(|()| files.iter().try_for_each(std::fs::File::sync_data))
+            .and_then(|()| {
+                writes
+                    .iter()
+                    .filter(|write| !write.bytes.is_empty())
+                    .try_for_each(|write| (&write.file).write_all(&write.bytes))
+            })
+            .and_then(|()| step("flushing the change log").map_err(std::io::Error::other))
+            .and_then(|()| writes.iter().try_for_each(|write| write.file.sync_data()))
             .and_then(|()| match &dir {
                 Some(dir) => std::fs::File::open(dir).and_then(|dir| dir.sync_all()),
                 None => Ok(()),
             });
         let mut log = self.lock();
         if let Err(error) = flushed {
+            // What was written of them is cut, so a start reads every record before them; the
+            // records appended since follow them, and are lost with them.
+            for write in &writes {
+                let _ = write.file.set_len(write.at);
+            }
+            log.lost = log.appended;
+            log.unflushed.clear();
+            if log.file.take().is_some() {
+                log.segment = log.segment.saturating_add(1);
+            }
             log.unflushed_dir |= dir.is_some();
             return Err(format!("the workspace's change was not flushed: {error}"));
         }
@@ -573,8 +637,8 @@ impl ChangeLog {
     pub(super) fn next_segment(&self) -> u64 {
         let mut log = self.lock();
         let holds = log.segment;
-        if let Some((file, _)) = log.file.take() {
-            log.unflushed.push(file);
+        if let Some(segment) = log.file.take() {
+            log.unflushed.push(segment);
         }
         log.segment = log.segment.saturating_add(1);
         holds
@@ -768,9 +832,10 @@ mod tests {
             whole,
             "the cut record is cut off"
         );
-        reopened
+        let (four, _) = reopened
             .append(&frame(Kind::Peer, b"four").unwrap())
             .unwrap();
+        reopened.sync(four).unwrap();
         let bodies: Vec<(Kind, Vec<u8>)> = reopened
             .records()
             .unwrap()
@@ -793,7 +858,8 @@ mod tests {
     fn a_damaged_record_before_others_is_refused() {
         let (_dir, log) = log();
         for body in [b"one".as_slice(), b"two", b"three"] {
-            log.append(&frame(Kind::Documents, body).unwrap()).unwrap();
+            let (appended, _) = log.append(&frame(Kind::Documents, body).unwrap()).unwrap();
+            log.sync(appended).unwrap();
         }
         let path = log.dir().join("0");
         let mut bytes = std::fs::read(&path).unwrap();

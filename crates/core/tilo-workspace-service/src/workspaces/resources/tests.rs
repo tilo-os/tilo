@@ -50,7 +50,10 @@ fn a_store_a_hard_stop_left_answers_from_its_index() {
         let doc = format!("*/{kind}#0");
         resources.kept(&doc, &before).unwrap();
     }
-    // A hard stop: the process is killed, so nothing writes the store out.
+    // Every write answered, as a write is once the log is flushed; then a hard stop: the
+    // process is killed, so nothing writes the store out.
+    let log = resources.change_log();
+    log.sync(log.appended()).unwrap();
     std::mem::forget(resources);
 
     let started = std::time::Instant::now();
@@ -83,7 +86,7 @@ fn a_store_a_hard_stop_left_answers_from_its_index() {
 
 /// A batch of writes to one record keeps each write as it is taken and the record's snapshot
 /// once, as the batch ends: a process killed inside the batch starts again with every write it
-/// took, read from the document, and one killed after it starts from the snapshot.
+/// answered, read from the document, and one killed after it starts from the snapshot.
 #[test]
 fn a_batch_keeps_each_write_and_the_snapshot_once() {
     const WRITES: usize = 50;
@@ -119,7 +122,9 @@ fn a_batch_keeps_each_write_and_the_snapshot_once() {
     for index in 1..WRITES {
         put(&mut resources, index);
     }
-    // Killed inside the batch.
+    // Killed inside the batch, with every write answered.
+    let log = resources.change_log();
+    log.sync(log.appended()).unwrap();
     std::mem::forget(resources);
     let mut reopened = super::Resources::open(&file, id);
     assert_eq!(
@@ -131,6 +136,8 @@ fn a_batch_keeps_each_write_and_the_snapshot_once() {
     reopened.batch();
     put(&mut reopened, WRITES);
     reopened.batch_kept();
+    let log = reopened.change_log();
+    log.sync(log.appended()).unwrap();
     std::mem::forget(reopened);
     let reopened = super::Resources::open(&file, id);
     let (in_memory, kept) = {
@@ -169,8 +176,11 @@ fn a_write_in_the_change_log_is_there_after_a_start() {
             .unwrap();
         resources.kept(&doc, &before).unwrap();
     }
+    let log = resources.change_log();
+    log.sync(log.appended()).unwrap();
     std::mem::forget(resources);
-    // Killed before any document's file or snapshot was written: a write writes neither.
+    // Killed once every write was answered, before any document's file or snapshot was
+    // written: a write writes neither.
     assert!(
         !dir.path().join(id.to_string()).join("store").exists(),
         "a write wrote a document's file"
@@ -295,6 +305,66 @@ fn a_stop_at_any_step_keeps_every_answered_write() {
     }
 }
 
+/// A flush the disk failed loses the records it was to write, and its write is refused; a
+/// document's next record does not follow what was lost, so the write after it is there after a
+/// start, before any document's file holds it.
+#[test]
+fn a_write_after_a_failed_flush_is_there_after_a_start() {
+    use super::super::change_log::stops;
+    let dir = tempfile::tempdir().unwrap();
+    let id = tilo_server_protocol::WorkspaceId::new();
+    let file = dir.path().join("workspace.workspace");
+    let kind = "task";
+    let doc = format!("*/{kind}#0");
+    let put = |resources: &mut super::Resources, index: usize| -> bool {
+        let before = resources.heads(&doc);
+        let resource = Resource {
+            readers: "*".into(),
+            parent: None,
+            order: None,
+            fields: BTreeMap::from([(
+                "title".to_owned(),
+                Cell::One(Value::Text(format!("Task {index}"))),
+            )]),
+        };
+        resources
+            .store()
+            .put(kind, &format!("t{index}"), resource, &Stamp::default())
+            .unwrap();
+        let log = resources.change_log();
+        let kept = resources.kept(&doc, &before);
+        // The disk fails the flush of the write in the middle: its record was appended.
+        if index == 1 {
+            stops::after(1);
+        }
+        let flushed = log.sync(log.appended());
+        if index == 1 {
+            assert!(stops::release(), "the flush failed");
+        }
+        kept.is_ok() && flushed.is_ok()
+    };
+    let mut resources = super::Resources::open(&file, id);
+    assert!(put(&mut resources, 0));
+    assert!(
+        !put(&mut resources, 1),
+        "a write whose flush failed is refused"
+    );
+    assert!(put(&mut resources, 2));
+    std::mem::forget(resources);
+
+    let reopened = super::Resources::open(&file, id);
+    let store = reopened.store();
+    for index in [0, 2] {
+        assert!(
+            store
+                .get(kind, &format!("t{index}"), &|_| true)
+                .is_some_and(|held| held.scalar("title") == Value::Text(format!("Task {index}"))),
+            "the answered write {index} is there"
+        );
+    }
+    drop(store);
+}
+
 /// What a compaction a stop cut short wrote beside the files it was putting in place is
 /// removed by the next start, of documents the log holds nothing more of too, and every
 /// document reads as its files hold it.
@@ -396,6 +466,8 @@ fn a_document_with_a_long_id_is_kept_across_a_start() {
         "the id is longer than a name"
     );
     resources.kept(&doc, &[]).unwrap();
+    let log = resources.change_log();
+    log.sync(log.appended()).unwrap();
     std::mem::forget(resources);
 
     let reopened = super::Resources::open(&file, id);

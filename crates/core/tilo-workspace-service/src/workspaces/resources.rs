@@ -197,6 +197,9 @@ pub(super) struct Resources {
     logged_at: BTreeMap<String, Position>,
     /// The heads the log holds of each document in memory: what its next record follows.
     logged_heads: BTreeMap<String, Vec<ChangeHash>>,
+    /// The log's [`ChangeLog::lost`] when these heads were last true to it: a flush that failed
+    /// since lost records they follow, and each document is logged whole next.
+    lost: u64,
     /// The heads each document's file holds, where this process knows them: what writing it
     /// again appends to it.
     filed: BTreeMap<String, Vec<ChangeHash>>,
@@ -437,6 +440,7 @@ impl Resources {
             log,
             logged_at,
             logged_heads: BTreeMap::new(),
+            lost: 0,
             filed: file_heads,
             used,
             unsnapshotted,
@@ -638,6 +642,13 @@ impl Resources {
     fn kept(&mut self, doc: &str, before: &[ChangeHash]) -> Result<(), String> {
         // The document is saved while the store's lock is held: what is appended is what the
         // store has now, not what it had when the lock was taken.
+        let lost = self.log.lost();
+        if lost != self.lost {
+            self.lost = lost;
+            for heads in self.logged_heads.values_mut() {
+                heads.clear();
+            }
+        }
         let (bytes, heads) = {
             let store = self.store_mut();
             let Some(document) = store.document(doc) else {
