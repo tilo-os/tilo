@@ -212,6 +212,14 @@ fn read_whole(
     fds: &mut Vec<OwnedFd>,
 ) -> io::Result<bool> {
     use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
+    // `MSG_CMSG_CLOEXEC` marks the descriptors close-on-exec as they arrive: marked a moment
+    // later, a process this one starts from another thread in between took them with it and held
+    // the links they are open after this end closed them. A platform without it (macOS) marks
+    // them below instead.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let flags = RecvFlags::CMSG_CLOEXEC;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let flags = RecvFlags::empty();
     let mut read = 0;
     while read < buffer.len() {
         let mut space = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
@@ -221,7 +229,7 @@ fn read_whole(
             socket,
             &mut [io::IoSliceMut::new(rest)],
             &mut control,
-            RecvFlags::empty(),
+            flags,
         ) {
             Err(rustix::io::Errno::INTR) => continue,
             other => other?,
@@ -229,6 +237,7 @@ fn read_whole(
         for message in control.drain() {
             if let RecvAncillaryMessage::ScmRights(rights) = message {
                 for fd in rights {
+                    #[cfg(not(any(target_os = "linux", target_os = "android")))]
                     rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC)?;
                     fds.push(fd);
                 }
