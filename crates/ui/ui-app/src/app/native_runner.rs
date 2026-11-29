@@ -1391,17 +1391,10 @@ impl AppHandler {
         #[cfg(target_os = "linux")]
         let attributes = {
             use winit::platform::wayland::WindowAttributesExtWayland;
-            let package_id = std::env::var("TILO_PACKAGE_ID").ok();
-            let app_id = resolve_app_id(
-                self.app.window.app_id.as_deref().or(package_id.as_deref()),
-                std::env::current_exe()
-                    .ok()
-                    .and_then(|path| {
-                        path.file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                    })
-                    .as_deref(),
-            );
+            // The presenter's own id, as its window announced it: the compositor pairs the
+            // audience with the window whose id this one's is with the suffix, so a window
+            // process bound to its app after it started (a spare) names that app here too.
+            let app_id = primary_window_app_id(self.app.window.app_id.as_deref());
             // A role-like suffix keeps a compositor from mistaking the
             // audience output for a duplicate editor surface.
             attributes.with_name(format!("{app_id}.audience"), "")
