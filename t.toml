@@ -8546,12 +8546,15 @@ on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 
 # The same programs, for the checks that run them directly (e2e, the tilo.sh
 # stack): the profile Cargo.toml's `lounge-check` describes, which is release optimisation
-# without the whole-program link. A check starts from an empty build directory, so a run takes
-# every unit it reuses from the compiler cache, recompiles the crates the change touched and the
-# crates above them, and links whole — for a binary no check reads the speed of.
+# without the whole-program link. Its `cargo` names the build, so its job starts on the node's
+# kept build holding the most of its units and keeps its own: a change to a crate the programs
+# carry compiles that crate and what is above it, and links, instead of the check holding the
+# daemon's whole graph in a build directory of its own. The command then copies the three
+# programs out (its own build is a no-op on the kept one).
 [[check]]
 name = "lounge-check-binaries"
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked --profile lounge-check -p tilo-daemon -p discord-worker -p tilo-cli --features tilo-daemon/agents --bin tilo-runtime --bin discord-worker --bin tilo"
 run = "bash tools/ci/publish/lounge-binaries.sh /target/publish/lounge-check/binaries lounge-check"
 env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]
