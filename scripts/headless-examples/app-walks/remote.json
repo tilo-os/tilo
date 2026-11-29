@@ -137,7 +137,7 @@
     },
     {
       "id": "protocols",
-      "said": "The form offers SSH, VNC and RDP, and no Tilo device: desktop control is the system's",
+      "said": "The form offers SSH, VNC, RDP, and another of the person's Tilo devices, never a streamed screen",
       "ops": {
         "tl": [
           {
@@ -149,17 +149,69 @@
             "must": [
               "SSH",
               "VNC",
-              "RDP"
-            ]
-          },
-          {
-            "must_not": [
+              "RDP",
               "Tilo device"
             ]
           },
           {
             "press_any": [
               "Back"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tilo",
+      "said": "A Tilo device is kept by its endpoint id, and its view opens from the system, never a stream",
+      "ops": {
+        "tl": [
+          {
+            "press_any": [
+              "New connection"
+            ]
+          },
+          {
+            "press_any": [
+              "Tilo device"
+            ]
+          },
+          {
+            "wait_for": {
+              "shown": "Device endpoint id"
+            }
+          },
+          {
+            "click_any": [
+              {
+                "prefix": "Home server"
+              }
+            ]
+          },
+          {
+            "type": "Studio"
+          },
+          {
+            "click_any": [
+              {
+                "prefix": "Device endpoint id"
+              }
+            ]
+          },
+          {
+            "type": "studio.local"
+          },
+          {
+            "press_any": [
+              "Save"
+            ]
+          },
+          {
+            "wait_for": "Studio"
+          },
+          {
+            "must_not": [
+              "No saved connections"
             ]
           }
         ]

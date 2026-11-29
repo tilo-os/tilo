@@ -197,6 +197,17 @@ mod cases {
             for action in app.meta().actions.iter().map(|a| a.name.clone()) {
                 authority.grant_outside(&app.action(&action));
             }
+            // The person's devices, as the session publishes them: the reading a Tilo device's view
+            // reads instead of a stream of its screen.
+            let devices = ResourceRef::parse_id("session:devices", "so.tilo.device#Devices")
+                .expect("the devices' address");
+            rt.set_reading(
+                &devices,
+                r#"{"devices":[
+                    {"id":"studio.local","label":"Studio","online":true,"nearby":true,"local":false,"display":true,"wakeable":false,"audio_output":false,"seen_ms":0,"storage":[],"displays":[{"output":"DP-1","name":"Studio screen","builtin":false,"x":0,"y":0,"width":1920,"height":1080,"connected":true,"enabled":true}]}
+                ]}"#,
+            )
+            .expect("the person's devices read");
             Self {
                 rt,
                 app,
@@ -672,6 +683,76 @@ mod cases {
             let shown = page(&desk, &rdp);
             assert!(shows(&shown, "Remote can't open RDP connections"), "{}", dump(shown.tree()));
             assert!(shows(&shown, "Choose SSH or VNC"));
+        }
+
+        phase a_tilo_device_opens_its_view_and_never_streams;
+        {
+            let desk = Desk::new();
+            // Another of the person's Tilo devices is named by its endpoint id and signs in as
+            // itself; it has no port and keeps no secret.
+            let studio = desk.add(&[
+                ("name", Value::text("Studio")),
+                ("host", Value::text("studio.local")),
+                ("kind", desk.case("ConnectionKind", "tilo")),
+            ]);
+            assert_eq!(desk.field(&studio, "port"), Value::Int(0));
+            assert_eq!(
+                desk.field(&studio, "auth"),
+                desk.case("AuthMethod", "device_identity")
+            );
+            // A name that is no endpoint id is refused in the device's own words.
+            let refused = desk.refused(
+                "add_connection",
+                &[
+                    ("r", Value::resource(&desk.root)),
+                    ("name", Value::text("Bench")),
+                    ("host", Value::text("bench local")),
+                    ("kind", desk.case("ConnectionKind", "tilo")),
+                ],
+            );
+            assert!(
+                refused.contains("exact endpoint id"),
+                "a device is named by its endpoint id: {refused}"
+            );
+            // Opening the device shows its resource view, from what the system says of it, and
+            // streams nothing: a Tilo device's screen never crosses devices.
+            let shown = page(&desk, &studio);
+            assert!(
+                desk.device.streams.borrow().is_empty(),
+                "no stream is opened for a Tilo device"
+            );
+            assert!(
+                shows(&shown, "Studio"),
+                "the device's name reads: {}",
+                dump(shown.tree())
+            );
+            assert!(
+                shows(&shown, "On your network"),
+                "and where it is: {}",
+                dump(shown.tree())
+            );
+            assert!(
+                shows(&shown, "never sent"),
+                "and that its desktop is never sent: {}",
+                dump(shown.tree())
+            );
+            // A device that is not one of the person's says so in words: roles never reach it.
+            let stranger = desk.add(&[
+                ("name", Value::text("Stranger")),
+                ("host", Value::text("not-mine")),
+                ("kind", desk.case("ConnectionKind", "tilo")),
+            ]);
+            let shown = page(&desk, &stranger);
+            assert!(
+                shows(&shown, "isn't one of yours"),
+                "a device the person holds no access to is refused: {}",
+                dump(shown.tree())
+            );
+            assert!(
+                shows(&shown, "roles never reach a device"),
+                "and says why: {}",
+                dump(shown.tree())
+            );
         }
 
         phase a_connection_opens_on_its_own_as_a_search_hit_does;

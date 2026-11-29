@@ -7,6 +7,8 @@ app so.tilo.remote "Remote Desktop" (
     web: ["*"],
 )
 
+use so.tilo.device as device
+
 op "keep-secret"
 op "ssh"
 op "vnc"
@@ -22,6 +24,8 @@ enum ConnectionKind {
     vnc
     /// Remote Desktop Protocol: kept and edited with the others, but Remote opens none.
     rdp
+    /// Another of the person's Tilo devices: its view is reached through the system, never streamed.
+    tilo
 }
 
 /// How a connection signs in. The secret itself is never here: a password or a key's passphrase
@@ -29,6 +33,8 @@ enum ConnectionKind {
 enum AuthMethod {
     password
     public_key
+    /// A Tilo device signs in as itself, with the identity this device holds.
+    device_identity
 }
 
 /// One saved machine: where it is and how to reach it. Everyone the connections are shared with
@@ -171,16 +177,20 @@ type TransferAsk {
 
 // ---------------------------------------------------------------- what a connection is
 fn auth_word(auth: AuthMethod) -> Text {
-    if auth == .password { "Password" } else { "Public key" }
+    if auth == .password {
+        "Password"
+    } else if auth == .public_key { "Public key" } else { "Device identity" }
 }
 
 fn default_port(kind: ConnectionKind) -> Int {
-    if kind == .ssh { 22 } else if kind == .vnc { 5900 } else { 3389 }
+    if kind == .ssh { 22 } else if kind == .vnc { 5900 } else if kind == .rdp { 3389 } else { 0 }
 }
 
 /// The sign-in methods a protocol takes, so the form never offers one its transport ignores.
 fn methods_of(kind: ConnectionKind) -> List<AuthMethod> {
-    if kind == .ssh { [.password, .public_key] } else { [.password] }
+    if kind == .ssh {
+        [.password, .public_key]
+    } else if kind == .tilo { [.device_identity] } else { [.password] }
 }
 
 /// How a protocol signs in unless the person picks another way.
@@ -195,7 +205,11 @@ fn port_fits(port: Int) -> Bool {
 /// What a connection's secret is for. It is short: with the connection's id it names the vault
 /// item, which takes a purpose of one short line.
 fn secret_purpose(kind: ConnectionKind, auth: AuthMethod) -> Text {
-    if kind == .vnc { "vnc" } else if auth == .public_key { "passphrase" } else { "password" }
+    if kind == .tilo {
+        "device"
+    } else if kind == .vnc {
+        "vnc"
+    } else if auth == .public_key { "passphrase" } else { "password" }
 }
 
 /// Where a connection goes, as a row says it: `user@host:port`, the port left out where it is the
@@ -213,12 +227,18 @@ fn name_problem(name: Text) -> Text {
     if name.trim() == "" { "A connection needs a name" } else { "" }
 }
 
-fn host_problem(host: Text) -> Text {
-    if host.trim() == "" { "A connection needs an address" } else { "" }
+fn host_problem(host: Text, kind: ConnectionKind) -> Text {
+    if host.trim() == "" {
+        "A connection needs an address"
+    } else if kind == .tilo and host.trim().contains(" ") {
+        "A Tilo device is named by its exact endpoint id"
+    } else { "" }
 }
 
-fn port_problem(port: Text) -> Text {
-    if let n = port.trim().to_int() {
+fn port_problem(port: Text, kind: ConnectionKind) -> Text {
+    if kind == .tilo {
+        ""
+    } else if let n = port.trim().to_int() {
         if n >= 1 and n <= 65535 { "" } else { "A port is 1–65535" }
     } else { "A port is 1–65535" }
 }
@@ -230,6 +250,8 @@ fn auth_problem(kind: ConnectionKind, auth: AuthMethod) -> Text {
         "SSH signs in with a password or a key"
     } else if kind == .vnc {
         "VNC signs in with a password"
+    } else if kind == .tilo {
+        "A Tilo device signs in by its identity"
     } else { "RDP signs in with a password" }
 }
 
@@ -242,15 +264,15 @@ fn form_problem(
     auth: AuthMethod,
 ) -> Bool {
     name_problem(name) != ""
-        or host_problem(host) != ""
-        or port_problem(port) != ""
+        or host_problem(host, kind) != ""
+        or port_problem(port, kind) != ""
         or auth_problem(kind, auth) != ""
 }
 
 /// Why a saved connection cannot be opened, or empty when it can.
 fn profile_problem(c: Connection) -> Text {
     let auth = auth_problem(c.kind, c.auth)
-    if auth != "" { auth } else { host_problem(c.host) }
+    if auth != "" { auth } else { host_problem(c.host, c.kind) }
 }
 
 /// What a row says on its trailing edge when the connection cannot be opened as it stands.
@@ -273,13 +295,13 @@ primary action add_connection(
     group: Text = "",
 ) -> Connection (icon: .plus, label: "Add connection", did: "added a connection") {
     require name_problem(name) == "" name_problem(name)
-    require host_problem(host) == "" host_problem(host)
-    require port_fits(port ?? default_port(kind)) "A port is 1–65535"
+    require host_problem(host, kind) == "" host_problem(host, kind)
+    require kind == .tilo or port_fits(port ?? default_port(kind)) "A port is 1–65535"
     require auth_problem(kind, auth ?? first_method(kind)) == "" auth_problem(
         kind,
         auth ?? first_method(kind),
     )
-    let p = port ?? default_port(kind)
+    let p = if kind == .tilo { 0 } else { port ?? default_port(kind) }
     let method = auth ?? first_method(kind)
     r.connections.insert(
         Connection(
@@ -307,8 +329,8 @@ action change_connection(
     group: Text,
 ) (icon: .pencil, label: "Change connection", did: "changed a connection") {
     require name_problem(name) == "" name_problem(name)
-    require host_problem(host) == "" host_problem(host)
-    require port >= 1 and port <= 65535 "A port is 1–65535"
+    require host_problem(host, kind) == "" host_problem(host, kind)
+    require kind == .tilo or port >= 1 and port <= 65535 "A port is 1–65535"
     require auth_problem(kind, auth) == "" auth_problem(kind, auth)
     if c.name != name.trim() {
         c.name = name.trim()
@@ -319,8 +341,9 @@ action change_connection(
     if c.kind != kind {
         c.kind = kind
     }
-    if c.port != port {
-        c.port = port
+    let p = if kind == .tilo { 0 } else { port }
+    if c.port != p {
+        c.port = p
     }
     let u = if kind == .ssh { user.trim() } else { "" }
     if c.user != u {
@@ -410,6 +433,11 @@ action connect(c: Connection) -> Session uses time (
     let s = here.sessions.insert(Session(connection: c.id, name: c.name, kind: c.kind))
     if unreachable(c) != "" {
         s.trouble = unreachable(c)
+        return s
+    }
+    // Another Tilo device's view is the system's to show: Remote never streams its screen. The
+    // page reads the device from the system's reading of the person's devices instead.
+    if c.kind == .tilo {
         return s
     }
     let started = if c.kind == .ssh {
@@ -709,21 +737,23 @@ view window(r: Remote) {
                         } else { set(checking, true) }
                     }
                 }
-            } else if place == "session" and session != .none {
+            } else if place == "session" {
                 if let c = shown {
-                    if c.kind != .ssh {
-                        ui.Button(
-                            if actual_size { "Fit to window" } else { "Actual size" },
-                            icon: if actual_size { .minimize_2 } else { .square },
-                        ) {
-                            on press: set(actual_size, not actual_size)
+                    if session != .none {
+                        if c.kind != .ssh {
+                            ui.Button(
+                                if actual_size { "Fit to window" } else { "Actual size" },
+                                icon: if actual_size { .minimize_2 } else { .square },
+                            ) {
+                                on press: set(actual_size, not actual_size)
+                            }
+                            ui.Button("Full screen", icon: .maximize_2, key: "F11") {
+                                on press: set(full, true)
+                            }
                         }
-                        ui.Button("Full screen", icon: .maximize_2, key: "F11") {
-                            on press: set(full, true)
+                        ui.Button("Disconnect", icon: .unlink) {
+                            on press: set(asking, "disconnect").then(set(asked, c.id))
                         }
-                    }
-                    ui.Button("Disconnect", icon: .unlink) {
-                        on press: set(asking, "disconnect").then(set(asked, c.id))
                     }
                 }
             } else if not r.connections.is_empty() {
@@ -763,7 +793,9 @@ view window(r: Remote) {
                     )
                 } else if place == "session" {
                     if let c = shown {
-                        if let s = session {
+                        if c.kind == .tilo {
+                            tilo_device_view(c)
+                        } else if let s = session {
                             session_view(c, s, actual_size, full, asking, asked)
                         } else {
                             ui.EmptyState(
@@ -802,6 +834,8 @@ view window(r: Remote) {
                         auth,
                         checking,
                         screen,
+                        open,
+                        place,
                     )
                 }
                 confirmation(r, asking, asked, place, open)
@@ -840,14 +874,18 @@ action save_form(
     if form_problem(name, host, port, kind, auth) {
         return false
     }
-    let p = port.trim().to_int() ?? default_port(kind)
+    let p = if kind == .tilo {
+        0
+    } else {
+        port.trim().to_int() ?? default_port(kind)
+    }
     let c = if let was = editing {
         change_connection(was, name, host, kind, p, user, auth, group)
         was
     } else {
         add_connection(r, name, host, kind, .some(p), .some(user), .some(auth), group)
     }
-    if secret != "" { keep_secret(c, secret) }
+    if secret != "" and kind != .tilo { keep_secret(c, secret) }
     true
 }
 
@@ -869,12 +907,14 @@ view connection_list(
     auth: State<AuthMethod>,
     checking: State<Bool>,
     screen: State<Text>,
+    open: State<Text>,
+    session_place: State<Text>,
 ) {
     if r.connections.is_empty() {
         ui.EmptyState(
             "No saved connections",
             icon: .monitor,
-            message: "Save a machine to reach it over SSH or VNC.",
+            message: "Save a machine to reach it over SSH or VNC, or another of your Tilo devices.",
             action: "New connection",
         ) {
             on act: set(editing, .none)
@@ -922,6 +962,8 @@ view connection_list(
                                 auth,
                                 checking,
                                 screen,
+                                open,
+                                session_place,
                             )
                         }
                     }
@@ -943,6 +985,8 @@ view connection_list(
                                 auth,
                                 checking,
                                 screen,
+                                open,
+                                session_place,
                             )
                         }
                     }
@@ -963,6 +1007,8 @@ view connection_list(
                                 auth,
                                 checking,
                                 screen,
+                                open,
+                                session_place,
                             )
                         }
                     }
@@ -989,6 +1035,8 @@ view connection_row(
     auth: State<AuthMethod>,
     checking: State<Bool>,
     screen: State<Text>,
+    open: State<Text>,
+    session_place: State<Text>,
 ) {
     ui.ListRow(
         c.name,
@@ -1013,6 +1061,9 @@ view connection_row(
                 .then(set(auth, c.auth))
                 .then(set(checking, true))
                 .then(set(screen, "form"))
+        } else if c.kind == .tilo {
+            // Opening a Tilo device opens its resource view: nothing is streamed to open it.
+            set(open, c.id).then(set(screen, "list")).then(set(session_place, "session"))
         } else {
             set(asking, "connect").then(set(asked, c.id))
         }
@@ -1025,8 +1076,16 @@ view connection_row(
         }
     }
     ui.ContextMenu {
-        ui.MenuItem("Connect", icon: .plug) {
-            on choose: set(asking, "connect").then(set(asked, c.id))
+        if c.kind == .tilo {
+            ui.MenuItem("Open device", icon: .monitor_smartphone) {
+                on choose: set(open, c.id)
+                    .then(set(screen, "list"))
+                    .then(set(session_place, "session"))
+            }
+        } else {
+            ui.MenuItem("Connect", icon: .plug) {
+                on choose: set(asking, "connect").then(set(asked, c.id))
+            }
         }
         ui.MenuItem("Edit connection", icon: .pencil, key: "F2") {
             on choose: set(editing, .some(c))
@@ -1062,7 +1121,7 @@ view connection_form(
     asking: State<Text>,
     asked: State<Text>,
 ) {
-    let kinds = [ConnectionKind.ssh, ConnectionKind.vnc, ConnectionKind.rdp]
+    let kinds = [ConnectionKind.ssh, ConnectionKind.vnc, ConnectionKind.rdp, ConnectionKind.tilo]
     let methods = methods_of(kind)
     scroll {
         page {
@@ -1073,6 +1132,7 @@ view connection_form(
                             ui.Segment("SSH")
                             ui.Segment("VNC")
                             ui.Segment("RDP")
+                            ui.Segment("Tilo device")
                             on change(i: Int): set(kind, kinds.at(i) ?? .ssh)
                                 .then(
                                     set(port, "{default_port(kinds.at(i) ?? .ssh)}"),
@@ -1090,19 +1150,30 @@ view connection_form(
                             }
                         }
                     }
-                    field("Host") {
-                        stack(gap: .tight) {
-                            ui.TextInput(bind: host, placeholder: "Host name or IP address")
-                            if checking and host_problem(host) != "" {
-                                ui.StatusLine(host_problem(host), status: .error)
+                    if kind == .tilo {
+                        field("Device") {
+                            stack(gap: .tight) {
+                                ui.TextInput(bind: host, placeholder: "Device endpoint id")
+                                if checking and host_problem(host, kind) != "" {
+                                    ui.StatusLine(host_problem(host, kind), status: .error)
+                                }
                             }
                         }
-                    }
-                    field("Port") {
-                        stack(gap: .tight) {
-                            ui.TextInput(bind: port, placeholder: "Port")
-                            if checking and port_problem(port) != "" {
-                                ui.StatusLine(port_problem(port), status: .error)
+                    } else {
+                        field("Host") {
+                            stack(gap: .tight) {
+                                ui.TextInput(bind: host, placeholder: "Host name or IP address")
+                                if checking and host_problem(host, kind) != "" {
+                                    ui.StatusLine(host_problem(host, kind), status: .error)
+                                }
+                            }
+                        }
+                        field("Port") {
+                            stack(gap: .tight) {
+                                ui.TextInput(bind: port, placeholder: "Port")
+                                if checking and port_problem(port, kind) != "" {
+                                    ui.StatusLine(port_problem(port, kind), status: .error)
+                                }
                             }
                         }
                     }
@@ -1124,15 +1195,17 @@ view connection_form(
                             }
                         }
                     }
-                    field(
-                        if auth == .public_key { "Key passphrase" } else { "Password" },
-                        help: "Kept in the workspace's vault.",
-                    ) {
-                        ui.TextInput(
-                            bind: secret,
-                            placeholder: if auth == .public_key { "Optional" } else { "" },
-                            secret: true,
-                        )
+                    if kind != .tilo {
+                        field(
+                            if auth == .public_key { "Key passphrase" } else { "Password" },
+                            help: "Kept in the workspace's vault.",
+                        ) {
+                            ui.TextInput(
+                                bind: secret,
+                                placeholder: if auth == .public_key { "Optional" } else { "" },
+                                secret: true,
+                            )
+                        }
                     }
                     field("Group") {
                         ui.TextInput(bind: group, placeholder: "Optional")
@@ -1352,40 +1425,84 @@ view connection_page(c: Connection) {
     state open: Text = ""
     std.page(c) {
         stack(gap: .related, fill) {
-            row(gap: .tight, wrap: true, align: .center) {
-                ui.Text(address(c), role: .code)
-                if session_of(c) == .none {
-                    ui.Button("Connect", icon: .plug, role: .primary) {
-                        on press: set(asking, "connect").then(set(asked, c.id))
-                    }
-                } else {
-                    ui.Button("Disconnect", icon: .unlink) {
-                        on press: set(asking, "disconnect").then(set(asked, c.id))
-                    }
-                }
-                if trusted_key(c) != .none {
-                    ui.Button("Forget key", icon: .shield_alert) {
-                        on press: forget_host_key(c)
-                    }
-                }
-            }
-            if let s = session_of(c) {
-                session_view(c, s, actual_size, full, asking, asked)
-            } else if unreachable(c) != "" {
-                ui.EmptyState(
-                    "Remote can't open RDP connections",
-                    icon: .monitor,
-                    message: unreachable(c),
-                    error: true,
-                )
+            if c.kind == .tilo {
+                tilo_device_view(c)
             } else {
-                ui.EmptyState(
-                    "Not connected",
-                    icon: if c.kind == .ssh { .square_terminal } else { .screen_share },
-                    message: "No session to {c.name} is open.",
-                )
+                row(gap: .tight, wrap: true, align: .center) {
+                    ui.Text(address(c), role: .code)
+                    if session_of(c) == .none {
+                        ui.Button("Connect", icon: .plug, role: .primary) {
+                            on press: set(asking, "connect").then(set(asked, c.id))
+                        }
+                    } else {
+                        ui.Button("Disconnect", icon: .unlink) {
+                            on press: set(asking, "disconnect").then(set(asked, c.id))
+                        }
+                    }
+                    if trusted_key(c) != .none {
+                        ui.Button("Forget key", icon: .shield_alert) {
+                            on press: forget_host_key(c)
+                        }
+                    }
+                }
+                if let s = session_of(c) {
+                    session_view(c, s, actual_size, full, asking, asked)
+                } else if unreachable(c) != "" {
+                    ui.EmptyState(
+                        "Remote can't open RDP connections",
+                        icon: .monitor,
+                        message: unreachable(c),
+                        error: true,
+                    )
+                } else {
+                    ui.EmptyState(
+                        "Not connected",
+                        icon: if c.kind == .ssh { .square_terminal } else { .screen_share },
+                        message: "No session to {c.name} is open.",
+                    )
+                }
+                confirmation(remote, asking, asked, place, open)
             }
-            confirmation(remote, asking, asked, place, open)
+        }
+    }
+}
+
+/// A Tilo device's resource view: what the system says of the device, never a stream of its
+/// screen. Its windows open here as the person's own when their apps draw from synced state; an
+/// app with no Tilo view of its own is shared one window at a time, never the whole desktop.
+view tilo_device_view(c: Connection) {
+    let held = device.devices.devices.find(d -> d.id == c.host)
+    stack(gap: .related, fill) {
+        row(gap: .tight, wrap: true, align: .center) {
+            ui.Text(c.host, role: .code)
+        }
+        if let d = held {
+            ui.Section("This device") {
+                ui.Property("Name", d.label)
+                ui.Property(
+                    "Here now",
+                    if d.local {
+                        "This device"
+                    } else if d.nearby {
+                        "On your network"
+                    } else if d.online { "Over the internet" } else { "Away" },
+                )
+                if d.display {
+                    ui.Property("Screens", "{d.displays.len()}")
+                }
+            }
+            ui.Text(
+                "Its windows open here as your own, drawn from what the device syncs; an app with no Tilo view of its own is shared one window at a time. Its whole desktop is never sent.",
+                role: .caption,
+                secondary: true,
+            )
+        } else {
+            ui.EmptyState(
+                "This device isn't one of yours",
+                icon: .monitor_smartphone,
+                message: "Add it from Settings ▸ Devices, or its access was removed there. A workspace's roles never reach a device.",
+                error: true,
+            )
         }
     }
 }

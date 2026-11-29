@@ -403,12 +403,14 @@ d-4flbj2vt-secret = Geheimnis
 d-2hsyunxv = Anmeldewort
     .w-password = Passwort
     .w-public-key = Öffentlicher Schlüssel
+    .w-device-identity = Geräteidentität
 
 d-bj7owich = Namensproblem
     .w-a-connection-needs-a-name = Eine Verbindung braucht einen Namen
 
 d-txir7jwg = Hostproblem
     .w-a-connection-needs-an-address = Eine Verbindung braucht eine Adresse
+    .w-a-tilo-device-is-named-by = Ein Tilo-Gerät wird durch seine exakte Endpunkt-Kennung benannt
 
 d-fdzed5uz = Portproblem
     .w-a-port-is-1-65535 = Ein Port ist 1–65535
@@ -417,6 +419,7 @@ d-52xljp76 = Anmeldeproblem
     .w-ssh-signs-in-with-a-password = SSH meldet sich mit einem Passwort oder einem Schlüssel an
     .w-vnc-signs-in-with-a-password = VNC meldet sich mit einem Passwort an
     .w-rdp-signs-in-with-a-password = RDP meldet sich mit einem Passwort an
+    .w-a-tilo-device-signs-in-by = Ein Tilo-Gerät meldet sich durch seine Identität an
 
 d-fhnzw225 = Zeileninfo
     .w-rdp-isn-t-supported = RDP wird nicht unterstützt
@@ -499,7 +502,7 @@ d-bccnijkx = Fenster
     .w-this-connection-was-deleted = Diese Verbindung wurde gelöscht
     .w-someone-you-share-your-connections-with = Jemand, mit dem du deine Verbindungen teilst, hat sie entfernt.
     .w-no-saved-connections = Keine gespeicherten Verbindungen
-    .w-save-a-machine-to-reach-it = Speichere eine Maschine, um sie über SSH oder VNC zu erreichen.
+    .w-save-a-machine-to-reach-it = Speichere eine Maschine, um sie über SSH oder VNC zu erreichen, oder ein weiteres deiner Tilo-Geräte.
     .w-no-pinned-connections = Keine angehefteten Verbindungen
     .w-pin-the-machines-you-use-most = Hefte die Maschinen an, die du am meisten nutzt, damit sie hier bleiben.
     .w-no-connections-match = Keine passenden Verbindungen
@@ -516,6 +519,10 @@ d-bccnijkx = Fenster
     .w-delete = Löschen
     .w-the-saved-connection-is-removed-for = Die gespeicherte Verbindung wird für alle entfernt, mit denen du sie teilst. Die Maschine selbst bleibt unverändert.
     .w-waiting-for-the-first-screen-update = Warte auf die erste Bildschirmaktualisierung
+    .w-tilo-device = Tilo-Gerät
+    .w-device = Gerät
+    .w-device-endpoint-id = Endpunkt-Kennung des Geräts
+    .w-open-device = Gerät öffnen
 d-sx7ujhdz = Neue Verbindung
 
 d-gysfxinv = Verbindungsseite
@@ -546,3 +553,21 @@ d-gysfxinv = Verbindungsseite
     .w-trust-the-ssh-key-of = Dem SSH-Schlüssel von { $name } vertrauen?
     .w-check-this-key-with-the-machine = Prüfe diesen Schlüssel mit dem Besitzer der Maschine, bevor du ihm vertraust. Nur dieses Gerät merkt sich ihn.
     .w-waiting-for-the-first-screen-update = Warte auf die erste Bildschirmaktualisierung
+
+d-tilodevw = Ansicht eines Tilo-Geräts
+    .w-this-device = Dieses Gerät
+    .w-name = Name
+    .w-here-now = Jetzt hier
+    .w-on-your-network = In deinem Netzwerk
+    .w-over-the-internet = Über das Internet
+    .w-away = Nicht erreichbar
+    .w-screens = Bildschirme
+    .w-its-windows-open-here-as-your = Seine Fenster öffnen sich hier als deine eigenen, gezeichnet aus dem, was das Gerät synchronisiert; eine App ohne eigene Tilo-Ansicht wird Fenster für Fenster geteilt. Sein ganzer Desktop wird nie gesendet.
+    .w-this-device-isn-t-one-of = Dieses Gerät gehört nicht dir
+    .w-add-it-from-settings-devices-or = Füge es unter Einstellungen ▸ Geräte hinzu, oder sein Zugang wurde dort entfernt. Die Rollen eines Arbeitsbereichs erreichen ein Gerät nie.
+
+d-64wgm7nd = Ein weiteres Tilo-Gerät der Person: seine Ansicht wird über das System erreicht, nie gestreamt.
+    .doc = Ein Profil hier hält das Gerät unter den Maschinen, die eine Person erreicht; Remote führt seinen Bildschirm nicht aus.
+
+d-pct2lsa5 = Ein Tilo-Gerät meldet sich als es selbst an, mit der Identität, die dieses Gerät hält.
+    .doc = Es nutzt die Identität, die dieses Gerät hält, niemals ein Passwort.
