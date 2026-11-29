@@ -1897,6 +1897,31 @@ impl Device {
         own[own.len().saturating_sub(40)..].join("\n")
     }
 
+    /// Every panic the session logged, and the crash report it wrote, from the whole log: the
+    /// window [`Self::sessions_own_lines`] takes of its own last lines can end before a panic whose
+    /// output the daemon's lines pushed past it.
+    fn panics_logged(&self) -> String {
+        let log = self.log();
+        let lines: Vec<&str> = log.lines().collect();
+        let mut kept: Vec<&str> = Vec::new();
+        let mut at = 0;
+        while at < lines.len() {
+            let line = lines[at];
+            if line.contains("panicked at")
+                || line.contains("crash log")
+                || line.contains("aborting: the panic")
+            {
+                // A panic's own words, its note and the backtrace follow it.
+                let end = (at + 32).min(lines.len());
+                kept.extend_from_slice(&lines[at..end]);
+                at = end;
+            } else {
+                at += 1;
+            }
+        }
+        kept.join("\n")
+    }
+
     /// What this device shows and logged, for a step that never happened.
     pub fn diagnostic(&self) -> String {
         let mut apps = String::new();
@@ -2173,11 +2198,19 @@ impl Device {
         }
         // An answer is one line of JSON: a control socket that closed before answering says which
         // socket it was, what was asked of it, and how the session it belonged to ended — the
-        // daemon writes the session's own last words and its exit to the same log.
+        // daemon writes the session's own last words and its exit to the same log. Every panic it
+        // logged is said in full: the window of its last own lines can close before one.
         if line.trim().is_empty() {
+            let panics = self.panics_logged();
+            let panics = if panics.is_empty() {
+                "none".to_owned()
+            } else {
+                panics
+            };
             panic!(
                 "{}'s control socket {} answered nothing to {request}: it closed before answering. \
-                 What its session last said and how it ended:\n{}\nIts threads:\n{}",
+                 What its session last said and how it ended:\n{}\nEvery panic it logged, and the \
+                 crash log it wrote:\n{panics}\nIts threads:\n{}",
                 self.label,
                 self.control.display(),
                 self.sessions_own_lines(),
