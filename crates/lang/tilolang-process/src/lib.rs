@@ -948,6 +948,7 @@ impl TilolangProcess {
                     opening.reached("module");
                     opening.stage =
                         self.join(request, broker, opening.identity.as_ref(), bundle, sealed)?;
+                    opening.reached("joining");
                 }
                 Stage::Joining {
                     spec,
@@ -1080,6 +1081,7 @@ impl TilolangProcess {
             .surface()
             .map_err(|error| AdmitError::Module(error.to_string()))?;
         collab_types::app_surface::register_package(&bundle.meta.app, &surface);
+        opening.reached("surface");
         // The documents the route names: the app's own, or those of the id it had before, kept
         // where that app kept them. The changes made there name the app's surface too.
         let route = manager
@@ -1104,6 +1106,7 @@ impl TilolangProcess {
         let store = tilolang_tilo::resources::ResourceStore::new(Rc::new(
             connection.port(self.arrived.clone()),
         ));
+        opening.reached("connection");
         // A window's instance draws and hears its window; one that shows nothing sends its
         // patches nowhere and hears nothing.
         let (transport, watched): (Box<dyn tilo_render_protocol::patch::Transport>, _) = match spec
@@ -1119,6 +1122,7 @@ impl TilolangProcess {
             }
             Shows::Nothing => (Box::new(hosted::NoView), None),
         };
+        opening.reached("transport");
         let content = instance_content(&kept, &spec.workspace);
         let mut hosted = Hosted::new(
             spec,
@@ -1130,6 +1134,7 @@ impl TilolangProcess {
             (&self.phrases, &self.formats),
             Arc::clone(&self.wake),
         );
+        opening.reached("hosted");
         hosted.arrived_early(std::mem::take(&mut opening.early));
         if opening.person_changed {
             hosted.person_changed();
@@ -1142,6 +1147,7 @@ impl TilolangProcess {
             Some(identity) => hosted.holding_identity(identity),
             None => hosted,
         };
+        opening.reached("identity");
         // What a window was asked to show: an instance that shows nothing opens on nothing.
         if hosted.spec().shows == Shows::View {
             // The item its window was asked to open on, shown as its `open` shows one.
@@ -1160,6 +1166,7 @@ impl TilolangProcess {
                 None => {}
             }
         }
+        opening.reached("opening");
         self.attach_origin(opening, &mut hosted)?;
         opening.reached("opened");
         // An instance with no window is open for its callers the moment it is admitted: it offers
