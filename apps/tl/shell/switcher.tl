@@ -121,7 +121,9 @@ view window_card(w: device.Window, at: Int, compact: Bool) {
     ui.Card(item: w, selected: w.focused, min: if compact { 5rem } else { 11rem }) {
         if compact {
             row(gap: .tight, align: .center) {
-                window_face(w, compact)
+                // The picture keeps its own slot; the names stand right after it, in the room
+                // the slot leaves.
+                window_face(w, compact, fill: 0)
                 window_names(w)
             }
         } else {
@@ -167,15 +169,15 @@ view window_face(w: device.Window, compact: Bool) {
 /// the overview's places, so the same window never looks like two things.
 view window_picture(w: device.Window) {
     layers {
-        ui.WindowPreview(w.key)
-        if w.preview != "live" {
-            row(fill, align: .center, distribute: .center) {
-                ui.Icon(
-                    if w.preview == "withheld" { .eye_off } else { w.icon },
-                    size: .large,
-                    secondary: true,
-                )
-            }
+        // The app's glyph stands under the picture: a window the compositor has no picture of
+        // yet shows it, where a live picture covers it.
+        row(fill, align: .center, distribute: .center) {
+            ui.Icon(
+                if w.preview == "withheld" { .eye_off } else { w.icon },
+                size: .large,
+                secondary: true,
+            )
         }
+        ui.WindowPreview(w.key)
     }
 }
