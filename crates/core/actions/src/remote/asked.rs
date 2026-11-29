@@ -910,11 +910,55 @@ impl KeptAsk {
 /// written, and forgotten once it is answered, in that order. The host reads what it kept back
 /// when it starts (tilo-remote-actions' `AskedStore::keep_through`).
 pub trait AskedKeeping: Send + Sync {
-    /// Keep `ask`, in place of the one kept under its record.
-    fn keep(&self, ask: &KeptAsk);
+    /// Keep `ask`'s `parts` beside the one kept under its record: the call as the device that
+    /// asks writes it, once, and each mark a device puts beside it. A device writes only what it
+    /// is saying, so two devices marking one call never rewrite each other's.
+    fn keep(&self, ask: &KeptAsk, parts: KeptParts);
 
     /// Forget the record `at`: it waits no more.
     fn forget(&self, at: &RecordRef);
+}
+
+/// Which parts of a kept call [`AskedKeeping::keep`] writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeptParts(u8);
+
+impl KeptParts {
+    /// The call itself, as the device that asks writes it: once, and never replaced.
+    pub const ASKED: Self = Self(1 << KeptPart::Asked as u8);
+    /// The device that took it in and asks the person there.
+    pub const SEEN: Self = Self(1 << KeptPart::Seen as u8);
+    /// The device that takes it to run it.
+    pub const TAKEN: Self = Self(1 << KeptPart::Taken as u8);
+    /// It ended there, with the arguments the person ran it with.
+    pub const ENDED: Self = Self(
+        (1 << KeptPart::Taken as u8)
+            | (1 << KeptPart::Outcome as u8)
+            | (1 << KeptPart::Edited as u8),
+    );
+    /// The person's arguments, written or cleared, with nothing else.
+    pub const ANSWERED: Self = Self(1 << KeptPart::Edited as u8);
+
+    /// Whether this write says `part`.
+    #[must_use]
+    pub fn has(self, part: KeptPart) -> bool {
+        self.0 & (1 << part as u8) != 0
+    }
+}
+
+/// One part of a kept call's record, as [`AskedKeeping::keep`] writes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeptPart {
+    /// The call itself, as the device that asks writes it.
+    Asked,
+    /// The device that took it in and asks the person there.
+    Seen,
+    /// The device that takes it to run it.
+    Taken,
+    /// How it ended.
+    Outcome,
+    /// The arguments its person changed when they answered.
+    Edited,
 }
 
 /// What writes the grant a person gives with an approve

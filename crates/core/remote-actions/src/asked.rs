@@ -21,8 +21,8 @@ use zeroize::Zeroizing;
 use tilo_actions::outcome::InvocationId;
 use tilo_actions::remote::asked::{
     Approval, ApprovalsHanded, Asked, AskedBy, AskedDispatch, AskedFacts, AskedGrants,
-    AskedKeeping, AskedRecords, DEVICE_ADD_SPAN_MS, DEVICES_KIND, Giving, KeptAsk, Offer,
-    RecordRef, Resolve, answering_person, asked_person,
+    AskedKeeping, AskedRecords, DEVICE_ADD_SPAN_MS, DEVICES_KIND, Giving, KeptAsk, KeptParts,
+    Offer, RecordRef, Resolve, answering_person, asked_person,
 };
 use tilo_actions::remote::secret_arguments::{
     SecretParameters, restore, secret_arguments, without_secrets,
@@ -393,10 +393,11 @@ impl AskedStore {
             .unwrap_or_else(|| -> Weak<dyn AskedDispatch> { Weak::<Gone>::new() })
     }
 
-    /// Keep `record` where the host keeps the records that wait, if it keeps them anywhere.
-    fn keep(&self, record: &KeptAsk) {
+    /// Keep `parts` of `record` where the host keeps the records that wait, if it keeps them
+    /// anywhere.
+    fn keep(&self, record: &KeptAsk, parts: KeptParts) {
         if let Some(keeping) = self.keeping.get() {
-            keeping.keep(record);
+            keeping.keep(record, parts);
         }
     }
 
@@ -484,7 +485,7 @@ impl AskedStore {
             held: Held::of(sealed),
             digest: digest_of(sealed),
         };
-        self.keep(&record.kept());
+        self.keep(&record.kept(), KeptParts::ASKED);
         kept.records.push(record);
         kept.moved();
         drop(kept);
@@ -887,7 +888,7 @@ impl AskedStore {
     pub fn take(&self, invocation: InvocationId) {
         if let Some(mut ask) = self.kept_of(invocation) {
             ask.taken = self.here.get().cloned();
-            self.keep(&ask);
+            self.keep(&ask, KeptParts::TAKEN);
         }
     }
 
@@ -896,7 +897,7 @@ impl AskedStore {
     pub fn seen(&self, at: &RecordRef) {
         if let Some(mut ask) = self.kept_ask(at) {
             ask.seen = self.here.get().cloned();
-            self.keep(&ask);
+            self.keep(&ask, KeptParts::SEEN);
         }
     }
 
@@ -924,7 +925,7 @@ impl AskedStore {
             }
             outcome => outcome,
         });
-        self.keep(&ask);
+        self.keep(&ask, KeptParts::ENDED);
         let mut kept = self.kept.lock_recover();
         kept.records.retain(|record| record.at != ask.at);
         kept.moved();
@@ -992,7 +993,7 @@ impl AskedStore {
             let ask = record.kept();
             kept.moved();
             drop(kept);
-            self.keep(&ask);
+            self.keep(&ask, KeptParts::ANSWERED);
         }
     }
 }

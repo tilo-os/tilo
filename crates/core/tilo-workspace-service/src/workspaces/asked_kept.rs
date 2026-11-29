@@ -16,7 +16,7 @@ use automerge::transaction::Transactable as _;
 use automerge::{ObjType, ROOT, ReadDoc as _, Value};
 use tilo_action_services::workspace_invocations::PROVIDER;
 use tilo_actions::remote::asked::{
-    AT_ROOT, AskedDispatch, AskedFacts, AskedKeeping, KeptAsk, RecordRef,
+    AT_ROOT, AskedDispatch, AskedFacts, AskedKeeping, KeptAsk, KeptPart, KeptParts, RecordRef,
 };
 use tilo_actions::remote::{Caller, InvokeRequest};
 use tilo_actions::{InvocationId, InvocationUpdate};
@@ -29,8 +29,21 @@ use super::{WeakWorkspaces, Workspaces};
 pub(crate) const RECORD: &str = "asked";
 /// The kind the record is, as [`surface`] declares it.
 pub(crate) const KIND: &str = "tilo.invocations.asked";
-/// Where the record keeps the calls: each one's id to the call as it was asked, as JSON.
+/// Where the record keeps the calls: each one's id to the call as it was asked, as JSON,
+/// written once by the device that asks and never replaced.
 const CALLS: &str = "calls";
+/// The device that keeps the person's root and asks them the call, by its key, once it took the
+/// record in: what tells the device that asked the call reached the root.
+const SEEN: &str = "seen";
+/// The device that takes the call to run it, by its key, written before it runs.
+const TAKEN: &str = "taken";
+/// How the call ended where it ran, as JSON.
+const OUTCOME: &str = "outcome";
+/// The arguments its person changed when they answered, as JSON: what runs, and what a device
+/// that takes the call again after a restart runs.
+const EDITED: &str = "edited";
+/// Every part of the record, by the name it keeps them under.
+const PARTS: [&str; 5] = [CALLS, SEEN, TAKEN, OUTCOME, EDITED];
 /// What [`PROVIDER`] declares its records are, so every holder's store keeps them: the
 /// surface's compiled form.
 pub(crate) fn surface() -> String {
@@ -39,8 +52,11 @@ pub(crate) fn surface() -> String {
         "resources": [{
             "kind": KIND,
             "label": "Asked calls",
-            "version": 1,
-            "fields": [{ "path": CALLS, "type": { "map": "text" } }],
+            "version": 2,
+            "fields": PARTS
+                .iter()
+                .map(|part| serde_json::json!({ "path": part, "type": { "map": "text" } }))
+                .collect::<Vec<_>>(),
             "verbs": [{ "id": "type", "kind": "undoable" }],
         }],
     }))
@@ -105,14 +121,24 @@ impl Drop for Awaited<'_> {
 
 /// One change to a workspace's record of the calls that wait.
 enum Change {
-    Keep(Box<KeptAsk>),
+    /// `parts` of the call, written by the device that says them: the ask itself, once, and each
+    /// mark beside it.
+    Keep(Box<KeptAsk>, KeptParts),
     Forget(RecordRef),
 }
 
 impl Change {
+    /// The record this change is kept under, in `at`'s workspace.
+    fn record(&self) -> &str {
+        match self {
+            Self::Keep(ask, _) => &ask.at.record,
+            Self::Forget(at) => &at.record,
+        }
+    }
+
     fn workspace(&self) -> &str {
         match self {
-            Self::Keep(ask) => &ask.at.workspace,
+            Self::Keep(ask, _) => &ask.at.workspace,
             Self::Forget(at) => &at.workspace,
         }
     }
@@ -125,10 +151,10 @@ struct KeptInRecords {
 }
 
 impl AskedKeeping for KeptInRecords {
-    fn keep(&self, ask: &KeptAsk) {
+    fn keep(&self, ask: &KeptAsk, parts: KeptParts) {
         if self
             .changes
-            .send(Change::Keep(Box::new(ask.clone())))
+            .send(Change::Keep(Box::new(ask.clone()), parts))
             .is_err()
         {
             tracing::error!(record = %ask.at.record, "the host's workspaces stopped: an asked call is not kept across a restart");
@@ -223,37 +249,147 @@ async fn write_as(
     // The device that writes the call signs it, so a device that keeps the root knows who asks.
     let stamped;
     let change = match change {
-        Change::Keep(ask) if ask.written_by.is_none() => {
+        Change::Keep(ask, parts) if ask.written_by.is_none() => {
             let mut ask = ask.clone();
             let signature = device.signer.sign(ask.signed_bytes()).await;
             let signature = signature.map_err(|error| error.to_string())?;
             ask.written_by = Some((hex::encode(device.device()), hex::encode(signature)));
-            stamped = Change::Keep(ask);
+            stamped = Change::Keep(ask, *parts);
             &stamped
         }
         change => change,
     };
     workspaces
         .author_record_as(device, &workspace, (PROVIDER, KIND, RECORD), |doc| {
-            let calls = match doc.get(ROOT, CALLS).map_err(|error| error.to_string())? {
-                Some((Value::Object(ObjType::Map), calls)) => calls,
-                _ => doc
-                    .put_object(ROOT, CALLS, ObjType::Map)
-                    .map_err(|error| error.to_string())?,
-            };
+            let record = change.record();
             match change {
-                Change::Keep(ask) => {
-                    let text = serde_json::to_string(ask).map_err(|error| error.to_string())?;
-                    doc.put(&calls, ask.at.record.as_str(), text)
+                Change::Keep(ask, parts) => {
+                    if parts.has(KeptPart::Asked) {
+                        // The call as its asker wrote it, once: the marks beside it are other
+                        // devices' to write, and its own copy of them is none of the record's.
+                        let mut asked = ask.as_ref().clone();
+                        asked.seen = None;
+                        asked.taken = None;
+                        asked.outcome = None;
+                        asked.edited = None;
+                        let text =
+                            serde_json::to_string(&asked).map_err(|error| error.to_string())?;
+                        let calls = part(doc, CALLS)?;
+                        doc.put(&calls, record, text)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    if parts.has(KeptPart::Seen)
+                        && let Some(seen) = &ask.seen
+                    {
+                        let side = part(doc, SEEN)?;
+                        doc.put(&side, record, seen.clone())
+                            .map_err(|error| error.to_string())?;
+                    }
+                    if parts.has(KeptPart::Taken)
+                        && let Some(taken) = &ask.taken
+                    {
+                        let side = part(doc, TAKEN)?;
+                        doc.put(&side, record, taken.clone())
+                            .map_err(|error| error.to_string())?;
+                    }
+                    if parts.has(KeptPart::Outcome)
+                        && let Some(outcome) = &ask.outcome
+                    {
+                        let text =
+                            serde_json::to_string(outcome).map_err(|error| error.to_string())?;
+                        let side = part(doc, OUTCOME)?;
+                        doc.put(&side, record, text)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    if parts.has(KeptPart::Edited) {
+                        match &ask.edited {
+                            Some(edited) => {
+                                let text = serde_json::to_string(edited)
+                                    .map_err(|error| error.to_string())?;
+                                let side = part(doc, EDITED)?;
+                                doc.put(&side, record, text)
+                                    .map_err(|error| error.to_string())?;
+                            }
+                            None => {
+                                // The person's arguments are gone with the call that ended or
+                                // was put back: the key goes, and a record that never had one
+                                // writes nothing.
+                                if let Some(edited) = kept_map(doc, EDITED)?
+                                    && doc
+                                        .get(&edited, record)
+                                        .map_err(|error| error.to_string())?
+                                        .is_some()
+                                {
+                                    doc.delete(&edited, record)
+                                        .map_err(|error| error.to_string())?;
+                                }
+                            }
+                        }
+                    }
+                    Ok(())
                 }
-                Change::Forget(at) => doc.delete(&calls, at.record.as_str()),
+                Change::Forget(_) => {
+                    for named in PARTS {
+                        let Some(side) = kept_map(doc, named)? else {
+                            continue;
+                        };
+                        if doc
+                            .get(&side, record)
+                            .map_err(|error| error.to_string())?
+                            .is_some()
+                        {
+                            doc.delete(&side, record)
+                                .map_err(|error| error.to_string())?;
+                        }
+                    }
+                    Ok(())
+                }
             }
-            .map_err(|error| error.to_string())
         })
         .await
 }
 
-/// The calls `bytes`, a workspace's record of them, keeps.
+/// The map `doc` keeps `part` under, made where it has none.
+fn part(doc: &mut automerge::AutoCommit, part: &str) -> Result<automerge::ObjId, String> {
+    match doc.get(ROOT, part).map_err(|error| error.to_string())? {
+        Some((Value::Object(ObjType::Map), map)) => Ok(map),
+        _ => doc
+            .put_object(ROOT, part, ObjType::Map)
+            .map_err(|error| error.to_string()),
+    }
+}
+
+/// The map `doc` keeps `part` under, where it has one.
+fn kept_map(doc: &automerge::AutoCommit, part: &str) -> Result<Option<automerge::ObjId>, String> {
+    Ok(
+        match doc.get(ROOT, part).map_err(|error| error.to_string())? {
+            Some((Value::Object(ObjType::Map), map)) => Some(map),
+            _ => None,
+        },
+    )
+}
+
+/// The text `doc` keeps under `key` of `map`, where it keeps one.
+fn text_of(
+    doc: &automerge::AutoCommit,
+    map: Option<&automerge::ObjId>,
+    key: &str,
+) -> Result<Option<String>, String> {
+    let Some(map) = map else {
+        return Ok(None);
+    };
+    match doc.get(map, key).map_err(|error| error.to_string())? {
+        Some((Value::Scalar(value), _)) => match value.as_ref() {
+            automerge::ScalarValue::Str(text) => Ok(Some(text.to_string())),
+            _ => Err(format!("{key} is no kept call")),
+        },
+        Some(_) => Err(format!("{key} is no kept call")),
+        None => Ok(None),
+    }
+}
+
+/// The calls `bytes`, a workspace's record of them, keeps: the call as it was asked, with each
+/// mark written beside it by the device that said it.
 fn read(bytes: &[u8]) -> Result<Vec<KeptAsk>, String> {
     let doc = automerge::AutoCommit::load(bytes).map_err(|error| error.to_string())?;
     let Some((Value::Object(ObjType::Map), calls)) =
@@ -261,18 +397,36 @@ fn read(bytes: &[u8]) -> Result<Vec<KeptAsk>, String> {
     else {
         return Ok(Vec::new());
     };
+    let (seen, taken, outcome, edited) = (
+        kept_map(&doc, SEEN)?,
+        kept_map(&doc, TAKEN)?,
+        kept_map(&doc, OUTCOME)?,
+        kept_map(&doc, EDITED)?,
+    );
     let mut kept = Vec::new();
     for key in doc.keys(&calls) {
-        let Some((Value::Scalar(value), _)) = doc
-            .get(&calls, key.as_str())
-            .map_err(|error| error.to_string())?
-        else {
+        let Some(text) = text_of(&doc, Some(&calls), key.as_str())? else {
             return Err(format!("{key} is no kept call"));
         };
-        let automerge::ScalarValue::Str(text) = value.as_ref() else {
-            return Err(format!("{key} is no kept call"));
-        };
-        kept.push(serde_json::from_str(text).map_err(|error| format!("{key}: {error}"))?);
+        let mut ask: KeptAsk =
+            serde_json::from_str(&text).map_err(|error| format!("{key}: {error}"))?;
+        // The marks are the record's own keys: a call written before them keeps none of what it
+        // once carried inside itself.
+        ask.seen = None;
+        ask.taken = None;
+        ask.outcome = None;
+        ask.edited = None;
+        ask.seen = text_of(&doc, seen.as_ref(), key.as_str())?;
+        ask.taken = text_of(&doc, taken.as_ref(), key.as_str())?;
+        ask.outcome = text_of(&doc, outcome.as_ref(), key.as_str())?
+            .map(|text| serde_json::from_str(&text))
+            .transpose()
+            .map_err(|error| format!("{key}: {error}"))?;
+        ask.edited = text_of(&doc, edited.as_ref(), key.as_str())?
+            .map(|text| serde_json::from_str(&text))
+            .transpose()
+            .map_err(|error| format!("{key}: {error}"))?;
+        kept.push(ask);
     }
     Ok(kept)
 }
@@ -290,11 +444,11 @@ impl Workspaces {
                     return;
                 };
                 let record = match &change {
-                    Change::Keep(ask) => ask.at.record.clone(),
+                    Change::Keep(ask, _) => ask.at.record.clone(),
                     Change::Forget(at) => at.record.clone(),
                 };
                 let kept = match &change {
-                    Change::Keep(ask) => Some(ask.clone()),
+                    Change::Keep(ask, _) => Some(ask.clone()),
                     Change::Forget(_) => None,
                 };
                 if let Err(why) = write(&workspaces, change).await {

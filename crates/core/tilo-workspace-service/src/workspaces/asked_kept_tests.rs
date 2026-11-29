@@ -2,6 +2,11 @@
 //! calls reaches the device that asked: the record is how the answer travels, so a mark that
 //! stays where it was written leaves the asker waiting for a root that already ran the call.
 
+#![allow(
+    clippy::too_many_lines,
+    reason = "one test is one transcript between two devices, read in the order it happened"
+)]
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,6 +17,14 @@ use crate::workspaces::fixtures::{
     RootIn, TestGroupKeys, device_cert, hosting_device, persons_root, test_host_holding,
     test_host_holding_as_member,
 };
+
+/// The call this test keeps for the root, as the asker asks it, and the invocation it is.
+fn asked_request() -> tilo_actions::remote::InvokeRequest {
+    tilo_actions::remote::InvokeRequest::plain(
+        tilo_server_protocol::device_tickets::target("issue"),
+        serde_json::Map::new(),
+    )
+}
 
 /// The device that asks keeps a call for the person's root, the root's device takes it and marks
 /// it, and the asker reads that mark.
@@ -100,5 +113,121 @@ async fn a_mark_the_root_writes_reaches_the_device_that_asked() {
     assert!(
         reached,
         "the mark the root wrote into the asked record reached the device that asked"
+    );
+}
+
+/// The asker and the root mark one call each, both writes made before the other's reaches its
+/// device, and the merge keeps both: a mark is a change of its own, never a replacement of the
+/// call it is written beside.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn marks_written_at_once_by_the_asker_and_the_root_are_both_read() {
+    let asking_state = tempfile::tempdir().unwrap();
+    let (asking_key, asking_cert) = hosting_device();
+    let asking_keys = Arc::new(TestGroupKeys::default());
+    let asking = test_host_holding(
+        asking_state.path(),
+        &asking_key,
+        &asking_cert,
+        Arc::clone(&asking_keys),
+    )
+    .await;
+    let workspace = asking.workspaces().create("Mine").await.unwrap().workspace;
+    let id = tilo_server_protocol::WorkspaceId::parse(&workspace).unwrap();
+    let (root_key, root_cert) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "desk",
+        DeviceCapabilities::primary(),
+    );
+    asking
+        .workspaces()
+        .enter(&workspace, (&root_cert, &root_key))
+        .await
+        .expect("the root's device is admitted to the workspace");
+    let at = asking
+        .workspaces()
+        .hosts(&workspace)
+        .await
+        .expect("the host says where it reaches the root's device")
+        .remove(0);
+    let root_state = tempfile::tempdir().unwrap();
+    let root_keys = Arc::new(TestGroupKeys::default());
+    let root = test_host_holding_as_member(
+        root_state.path(),
+        &root_key,
+        &root_cert,
+        Arc::clone(&root_keys),
+    )
+    .await;
+    root.workspaces().hold_as_members([(id, vec![at])]).await;
+    root_keys.hand_every_member_of(&asking_keys, &workspace);
+    root.workspaces()
+        .serve_at_root(Arc::new(RootIn(persons_root())))
+        .expect("the root's device runs what waits for it");
+    // The asker keeps the call, and the root's mark reaches it.
+    let request = asked_request();
+    let invocation = request.invocation;
+    let caller = tilo_actions::remote::Caller::authenticated(
+        asking_cert.user_public_key,
+        asking_cert.device_public_key,
+    );
+    let facts = tilo_actions::remote::asked::AskedFacts::default();
+    let waiting = {
+        let workspaces = asking.workspaces().clone();
+        let workspace = workspace.clone();
+        tokio::spawn(async move {
+            let _ = workspaces
+                .ask_at_root(
+                    &workspace,
+                    (&caller, &request),
+                    &facts,
+                    (Duration::from_secs(60), Duration::from_secs(300)),
+                )
+                .await;
+        })
+    };
+    let reached = asking
+        .workspaces()
+        .reached_at_root(&workspace, invocation, Duration::from_secs(20))
+        .await;
+    // The asker stops waiting, so the end it writes below is this test's own.
+    waiting.abort();
+    assert!(reached, "the root's mark reaches the asker");
+    // The root's link goes: the asker ends the call on the copy it holds, without the mark the
+    // root wrote, and only then do the two copies meet again.
+    root.workspaces().set_member_link(id, false);
+    asking
+        .workspaces()
+        .asked_store()
+        .expect("the asker keeps asked calls")
+        .settle_for(
+            invocation,
+            tilo_actions::InvocationUpdate::Cancelled {
+                invocation,
+                message: Some("the answer took longer than the caller waits".to_owned()),
+            },
+        );
+    root.workspaces().set_member_link(id, true);
+    let merged = tilo_test_env::within("the asker reads both marks", async {
+        loop {
+            if let Some(ask) = asking
+                .workspaces()
+                .asked_record(&workspace, invocation)
+                .await
+                && ask.seen.is_some()
+                && ask.outcome.is_some()
+            {
+                break ask;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        merged.seen.is_some(),
+        "the mark the root wrote is on the call the asker reads"
+    );
+    assert!(
+        merged.outcome.is_some(),
+        "the end the asker wrote is on the call the asker reads"
     );
 }

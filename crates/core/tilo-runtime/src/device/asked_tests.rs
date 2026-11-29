@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::asked::{
-    self, AskedFacts, AskedKeeping, AskedRecords as _, KeptAsk, Offer, RecordRef, Resolve,
+    self, AskedFacts, AskedKeeping, AskedRecords as _, KeptAsk, KeptParts, Offer, RecordRef,
+    Resolve,
 };
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, Confirmation,
@@ -156,7 +157,8 @@ impl Workspace {
 struct Kept(Mutex<Vec<KeptAsk>>);
 
 impl AskedKeeping for Kept {
-    fn keep(&self, ask: &KeptAsk) {
+    fn keep(&self, ask: &KeptAsk, _parts: KeptParts) {
+        // This test's host keeps the whole call as it stands, marks and all.
         let mut kept = self.0.lock().unwrap();
         kept.retain(|kept| kept.at != ask.at);
         kept.push(ask.clone());

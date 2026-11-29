@@ -19,7 +19,8 @@ use tilo_actions::InvocationId;
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::asked::{
     AT_ROOT, ApprovalsHanded, AskedBy, AskedDispatch, AskedFacts, AskedGrants, AskedKeeping,
-    AskedRecords, Giving, KeptAsk, Named, Offer, RecordRef, Resolve, admit_frame, asked_person,
+    AskedRecords, Giving, KeptAsk, KeptParts, Named, Offer, RecordRef, Resolve, admit_frame,
+    asked_person,
 };
 use tilo_actions::remote::{
     ActionCallError, Caller, Confirmation, InvokeArgument, InvokeRequest, Pending,
@@ -132,8 +133,11 @@ fn host_on(store: Arc<AskedStore>) -> Host {
 struct State(Mutex<Vec<KeptAsk>>);
 
 impl AskedKeeping for State {
-    fn keep(&self, ask: &KeptAsk) {
+    fn keep(&self, ask: &KeptAsk, parts: KeptParts) {
         let mut kept = self.0.lock().unwrap();
+        // The whole call as this test's host holds it: it keeps no marks apart, so every write
+        // replaces what it kept as a record does.
+        let _ = parts;
         kept.retain(|kept| kept.at != ask.at);
         kept.push(ask.clone());
     }

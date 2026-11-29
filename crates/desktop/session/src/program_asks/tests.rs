@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use tilo_actions::remote::asked::{
-    Asked, AskedDispatch, AskedKeeping, AskedRecords, KeptAsk, Offer, RecordRef, Resolve,
+    Asked, AskedDispatch, AskedKeeping, AskedRecords, KeptAsk, KeptParts, Offer, RecordRef, Resolve,
 };
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, Completer,
@@ -46,7 +46,8 @@ fn ada() -> Caller {
 struct Kept(Mutex<Vec<KeptAsk>>);
 
 impl AskedKeeping for Kept {
-    fn keep(&self, ask: &KeptAsk) {
+    fn keep(&self, ask: &KeptAsk, _parts: KeptParts) {
+        // This test's host keeps the whole call as it stands, marks and all.
         let mut kept = self.0.lock().unwrap();
         kept.retain(|kept| kept.at != ask.at);
         kept.push(ask.clone());
