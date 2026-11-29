@@ -237,6 +237,7 @@ impl AppBrokerState {
             current
                 .worker_registration
                 .clone_from(&admitted.worker_registration);
+            current.agent_grant.clone_from(&admitted.agent_grant);
             if let Some(agent_id) = &admitted.agent_id {
                 let roster = self
                     .services

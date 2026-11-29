@@ -242,16 +242,18 @@ impl AppBrokerState {
     ///
     /// # Errors
     /// The admission does not verify or names another caller, or the record lists no such
-    /// agent.
+    /// agent, or the person's device is one the workspace caps and `grant`, the agent key's
+    /// certificate, is no grant their root signed for that agent here.
     pub fn certified_agent_run(
         self: &Arc<Self>,
         caller: &Caller,
         presentation: &[u8],
-        agent: &str,
+        (agent, grant): (&str, Option<&tilo_user_identity::DeviceCert>),
     ) -> Result<Arc<dyn ActionProvider + Send + Sync>, String> {
         let checked = self.checked_local_host(caller, presentation, false)?;
         let workspace = checked.admission.workspace.clone();
         let mut admitted = checked.admission.admitted.clone();
+        admitted.agent_grant = grant.cloned();
         let roster = self
             .services
             .agents

@@ -508,6 +508,7 @@ impl LocalDirectoryFixture {
                     agent_id: None,
                     session_delegated: false,
                     link_verified: false,
+                    agent_grant: None,
                 }
             }),
             resource_type: None,

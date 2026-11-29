@@ -155,6 +155,10 @@ impl AppBrokerState {
 /// ([`roles::agent_policy::ROLE_CAP`]), so the workspace's grants decide what
 /// it does. A record that no
 /// longer lists it refuses the join and every later revalidation of it.
+///
+/// A device the workspace caps runs an agent only under the grant its person's root signed for
+/// that agent in this workspace ([`root_granted`]), and the agent stays within that device's
+/// cap as well as its own.
 pub(super) fn admit_listed_agent(
     roster: &dyn crate::services::AgentRoster,
     workspace: &str,
@@ -162,7 +166,7 @@ pub(super) fn admit_listed_agent(
     agent_id: &str,
 ) -> Result<(), String> {
     tilo_peer_state::workspace_membership::valid_agent_id(agent_id)?;
-    if admitted.verified.capped {
+    if admitted.verified.capped && !root_granted(admitted, workspace, agent_id) {
         return Err(format!(
             "the agent {agent_id} runs only on a member's own device, not on one the workspace caps"
         ));
@@ -177,4 +181,19 @@ pub(super) fn admit_listed_agent(
     admitted.agent_id = Some(agent_id.to_string());
     admitted.session_delegated = true;
     Ok(())
+}
+
+/// Whether `admitted` carries a grant its person's root signed, in force now, for the agent
+/// `agent_id` in `workspace`: the person's yes, given when they let in the computer the agent
+/// runs on, which is often no device of Tilo's and so one the workspace caps.
+fn root_granted(admitted: &AdmittedJoinIdentity, workspace: &str, agent_id: &str) -> bool {
+    admitted.agent_grant.as_ref().is_some_and(|grant| {
+        grant.user_public_key == admitted.verified.user_public_key
+            && tilo_workspace_service::workspace_access::granted_agent_key(grant, workspace)
+            && matches!(
+                &grant.capabilities.agent,
+                Some(tilo_user_identity::AgentScope::Agent(scope)) if scope.agent == agent_id
+            )
+            && tilo_user_identity::verify_device_cert_at(grant, tilo_clock::unix_now_ns()).is_ok()
+    })
 }

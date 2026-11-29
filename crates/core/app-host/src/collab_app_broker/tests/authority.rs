@@ -326,6 +326,34 @@ tilo_test_env::scenario! {
             admit_listed_agent(&kept, &workspace_id, &mut admitted, "scribe").is_err(),
             "an agent runs on a member's own device, not on one the workspace caps"
         );
+        // Under the grant the person's root signed for that agent here, the capped device runs
+        // it, still held to its cap; a grant for another agent lets nothing in.
+        let grant = |agent: &str| {
+            let id = uuid::Uuid::parse_str(&workspace_id).unwrap();
+            let scope = tilo_user_identity::AgentScope::agent_in(*id.as_bytes(), agent);
+            let now = tilo_clock::unix_now_ns();
+            let mut cert = tilo_user_identity::DeviceCert {
+                user_public_key: root.verifying_key().to_bytes(),
+                device_public_key: SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes(),
+                device_label: "Reviewer".into(),
+                capabilities: tilo_user_identity::DeviceCapabilities::agent_grant(scope),
+                issued_at_ns: now - 1_000_000_000,
+                expires_at_ns: Some(now + 3_600_000_000_000),
+                signature: [0; 64],
+                issuer: None,
+            };
+            tilo_user_identity::sign_device_cert(&mut cert, &root).unwrap();
+            cert
+        };
+        let mut run = admit_verified_join(&tree, &route, foreign.clone()).unwrap();
+        run.agent_grant = Some(grant("someone-else"));
+        assert!(admit_listed_agent(&kept, &workspace_id, &mut run, "scribe").is_err());
+        run.agent_grant = Some(grant("scribe"));
+        let capped_role = run.role;
+        admit_listed_agent(&kept, &workspace_id, &mut run, "scribe")
+            .expect("the root's grant lets the capped device run its agent");
+        assert!(run.verified.capped, "the agent stays held to the device's cap");
+        assert_eq!(run.role, roles::agent_policy::role(capped_role));
         let changes = |admitted: &AdmittedJoinIdentity, tree: &WorkspaceTree| {
             admitted
                 .with_authority(Some(&tree.desktop), &route.cluster_id, |access| {

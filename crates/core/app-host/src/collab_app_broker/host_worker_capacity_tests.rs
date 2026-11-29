@@ -44,6 +44,7 @@ fn host_worker(record: usize) -> AdmittedJoinIdentity {
         agent_id: None,
         session_delegated: false,
         link_verified: false,
+        agent_grant: None,
     }
 }
 fn retained(state: &AppBrokerState) -> usize {

@@ -4103,10 +4103,11 @@ fn admits_again(
             .map_err(|refusal| refusal.to_string())?;
         // Admitted again as a run of the person's admission delegated to this agent, as its
         // session first was ([`RuntimeActionProvider::agent_session`]).
+        let (grant, _) = signer.signing()?;
         let delegated = broker.certified_agent_run(
             admission.caller(),
             admission.presentation(),
-            delegated_agent(&agent)?,
+            (delegated_agent(&agent)?, Some(&grant)),
         )?;
         let provider: Arc<dyn ActionProvider + Send + Sync> = Arc::new(AdmittedAgain {
             provider: Arc::new(Signed::new(delegated, Some(signer))),
@@ -7620,7 +7621,10 @@ impl RuntimeActionProvider {
             .certified_agent_run(
                 admission.caller(),
                 admission.presentation(),
-                delegated_agent(&agent).map_err(io::Error::other)?,
+                (
+                    delegated_agent(&agent).map_err(io::Error::other)?,
+                    Some(&cert),
+                ),
             )
             .map_err(io::Error::other)?;
         let run = self.run_as(AdmittedRuntimeSession {

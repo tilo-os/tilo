@@ -91,6 +91,10 @@ pub(crate) struct AdmittedJoinIdentity {
     /// and its person's root's, and that person's place in the workspace, never as an enrolled
     /// device.
     pub(super) link_verified: bool,
+    /// The grant the person's root signed for the agent this admission runs, where its key
+    /// carries one: what lets a device the workspace caps run that agent
+    /// ([`super::agent_cert::admit_listed_agent`]).
+    pub(super) agent_grant: Option<tilo_user_identity::DeviceCert>,
 }
 
 impl AdmittedJoinIdentity {
@@ -273,6 +277,7 @@ pub(super) fn admit_verified_join_at(
             agent_id: None,
             session_delegated: false,
             link_verified: false,
+            agent_grant: None,
         });
     }
     let workspace = workspace
@@ -295,6 +300,7 @@ pub(super) fn admit_verified_join_at(
         agent_id: None,
         session_delegated: false,
         link_verified: false,
+        agent_grant: None,
     })
 }
 

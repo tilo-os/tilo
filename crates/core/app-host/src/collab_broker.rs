@@ -640,7 +640,7 @@ impl AppActionBroker {
         &self,
         caller: &tilo_actions::remote::Caller,
         presentation: &[u8],
-        agent: &str,
+        agent: (&str, Option<&tilo_user_identity::DeviceCert>),
     ) -> Result<Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>, String> {
         self.state.certified_agent_run(caller, presentation, agent)
     }
