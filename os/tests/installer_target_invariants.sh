@@ -702,4 +702,23 @@ else
   bad "the server destination can seed or launch a login account on a headless image"
 fi
 
+# The live installer runs the desktop image's units. A drop-in only the server
+# image (Containerfile.host) takes would change them there: the server's daemon
+# drop-in made the live daemon end once the machine joined its person. The
+# installer overlay, a copy of the checkout's os/usr, leaves each of them out.
+leaked=""
+cd "$repo_root"
+for dropin in os/usr/lib/systemd/system/*.d/*; do
+  grep -Fq "$dropin" os/Containerfile.host || continue
+  grep -rFq "$dropin" os/Containerfile os/image os/Containerfile.installer && continue
+  grep -Fq "    ${dropin#os/usr/lib/systemd/system/}" os/dev/build-custom-installer.sh \
+    || leaked="$leaked ${dropin#os/usr/lib/systemd/system/}"
+done
+cd - >/dev/null
+if [ -z "$leaked" ]; then
+  ok "the live installer carries none of the server image's own drop-ins"
+else
+  bad "the live installer would carry the server image's drop-ins:$leaked"
+fi
+
 exit "$fail"

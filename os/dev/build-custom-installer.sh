@@ -145,6 +145,18 @@ mkdir -p "$INSTALLER_CONTEXT/rootfs/usr" \
          "$INSTALLER_CONTEXT/rootfs/etc/greetd" \
          "$INSTALLER_CONTEXT/rootfs/usr/share/tilo"
 cp -a "$TILO_OS_DIR/usr/." "$INSTALLER_CONTEXT/rootfs/usr/"
+# The checkout's tree also holds what only the server image (Containerfile.host)
+# configures its units with. The live installer runs the desktop image's units:
+# with the server's daemon drop-in its daemon reads a server configuration the
+# live medium does not have, and ends as soon as the machine joins its person.
+for server_only in \
+    bootc-fetch-apply-updates.service.d/15-tilo-server-window.conf \
+    getty@.service.d/10-tilo-no-credentials.conf \
+    serial-getty@.service.d/10-tilo-no-credentials.conf \
+    tilo-boot-health.service.d/10-tilo-server.conf \
+    tilo-runtime.service.d/50-server.conf; do
+  rm -f "$INSTALLER_CONTEXT/rootfs/usr/lib/systemd/system/$server_only"
+done
 # The base image's Containerfile assigns executable modes to its libexec
 # programs. This overlay replaces those files from the checkout, whose Git
 # modes (or Windows filesystem) may omit the execute bits. Normalize scripts
