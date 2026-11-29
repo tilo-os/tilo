@@ -19,6 +19,7 @@
 
 use app_cli::config::RegistriesFile;
 use tilo_app_package::version::ReleaseChannel;
+use tilo_lock::MutexRecover as _;
 use tilo_peer_state::PackageRegistry;
 use tilo_peer_state::workspace_membership::AppRelease;
 
@@ -56,17 +57,36 @@ fn on_this_device(registries: &RegistriesFile) -> Vec<AppRelease> {
     )
 }
 
-/// [`resolve`] in one [`package_store::Catalog`] for every app, when there is one: a catalog
-/// built per lookup re-reads the system store each time, and a founding looks up every default
-/// app.
+/// [`resolve`] in one [`package_store::Catalog`] for every app, when there is one: a founding
+/// looks up every default app, and a read of the store per app re-reads the registry that names
+/// them each time.
 fn resolve_in(
     defaults: &[&str],
     offered: &[Offered],
     catalog: Option<&package_store::Catalog>,
 ) -> Vec<AppRelease> {
-    resolve(defaults, offered, &|app| {
-        catalog.and_then(|catalog| cached(catalog, app))
-    })
+    let held = catalog.map(held_releases).unwrap_or_default();
+    resolve(defaults, offered, &|app| held.get(app).cloned())
+}
+
+/// The release of every app this device's stores hold, by the id the stores list it under: one
+/// read of the user store's registry, rather than one per app a founding looks up.
+fn held_releases(
+    catalog: &package_store::Catalog,
+) -> std::collections::BTreeMap<String, AppRelease> {
+    match catalog.list() {
+        Ok(rows) => rows
+            .into_iter()
+            .filter_map(|package| {
+                let release = release_of_held(&package)?;
+                Some((package.id, release))
+            })
+            .collect(),
+        Err(error) => {
+            tracing::warn!(%error, "the package store's apps did not read; a workspace founds with the releases its cache answers");
+            std::collections::BTreeMap::new()
+        }
+    }
 }
 
 /// [`on_this_device`] on a thread of its own, its answer awaited.
@@ -182,21 +202,28 @@ fn from_cache(app: &str, cached: &dyn Fn(&str) -> Option<AppRelease>) -> Option<
 #[must_use]
 pub fn held_release(app: &str) -> Option<AppRelease> {
     let catalog = package_store::Catalog::from_env().ok()?;
-    from_cache(app, &|app| cached(&catalog, app))
+    from_cache(app, &|app| release_of_held(&catalog.find(app).ok()??))
 }
 
-/// The release of `app` this device's package cache holds: the version installed, its signed
+/// The release of one app this device's package cache holds: the version installed, its signed
 /// package root and publisher, and the compiled surface its signed payload ships.
-fn cached(catalog: &package_store::Catalog, app: &str) -> Option<AppRelease> {
-    let package = catalog.find(app).ok()??;
+fn release_of_held(package: &package_store::InstalledPackage) -> Option<AppRelease> {
     if package.package_id_hex.is_empty() || package.publisher_key_hex.is_empty() {
         // A development fixture names no signed root: nothing a workspace can bind to.
         return None;
     }
-    let surface = match package_store::integrity::signed_surface(&package) {
+    let surface = match package_store::integrity::signed_surface(package) {
         Some(bytes) => {
-            collab_types::surface::SurfaceFile::compiled(&bytes).ok()?;
             let hash = blake3::hash(&bytes).to_hex().to_string();
+            // The bytes a surface's hash names are the same bytes at every founding, so each is
+            // parsed as a compiled surface once here rather than once per workspace founded.
+            {
+                let mut validated = VALIDATED.lock_recover();
+                if !validated.contains(&hash) {
+                    collab_types::surface::SurfaceFile::compiled(&bytes).ok()?;
+                    validated.push(hash.clone());
+                }
+            }
             // A workspace founded with this release runs the app from its first frame, before any
             // member could answer for the surface: keep the bytes here, so the store that judges
             // the app's records declares its types rather than refusing them as undeclared. A
@@ -209,13 +236,17 @@ fn cached(catalog: &package_store::Catalog, app: &str) -> Option<AppRelease> {
     };
     Some(AppRelease {
         app: package.id.to_ascii_lowercase(),
-        version: package.version,
+        version: package.version.clone(),
         surface,
         package: package.package_id_hex.to_ascii_lowercase(),
         publisher: package.publisher_key_hex.to_ascii_lowercase(),
         ..AppRelease::default()
     })
 }
+
+/// The surfaces this process parsed as compiled surfaces, by hash: a founding looks up every
+/// default app, and a surface's bytes do not change between foundings.
+static VALIDATED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// The release `app` resolves to among `offered`, or `None` when no registry offers it.
 fn release_of(app: &str, offered: &[Offered]) -> Option<AppRelease> {

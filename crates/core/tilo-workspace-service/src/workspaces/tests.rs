@@ -1926,6 +1926,13 @@ async fn a_workspace_made_with_no_catalogue_starts_with_the_defaults_the_cache_h
         .create_workspace("First", None)
         .await
         .unwrap();
+    // A make answers with the workspace founded, and the records of the apps it runs follow
+    // with the workspace's serving: this waits for that bring-over.
+    server
+        .workspaces()
+        .bring_apps_over(&made.workspace)
+        .await
+        .unwrap();
     let running = server
         .workspaces()
         .app_versions(&made.workspace)

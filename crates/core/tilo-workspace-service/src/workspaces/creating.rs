@@ -430,8 +430,11 @@ impl super::Workspaces {
         hosted.keep_followed()?;
         drop(hosted);
         // The apps it was founded with are written to its store, by the founder who installed
-        // them, and each has its root from that bring-over on: a founding is an install.
-        self.bring_apps_over(&summary.workspace).await?;
+        // them, and each has its root from that bring-over on: a founding is an install. The
+        // records are sealed under keys the device's key service opens, which a busy key service
+        // takes its time over: the make answers with the workspace that runs them, and the
+        // records land with the serving of the workspace this create already began.
+        self.bring_apps_over_soon(&summary.workspace).await?;
         self.keep_reading(&workspace).await;
         tracing::info!(workspace = %summary.workspace, workspace_id = %summary.workspace_id, "hosted workspace created");
         // The person's list names the workspace they now have, where this device holds their own
