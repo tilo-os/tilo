@@ -361,7 +361,11 @@ fn probe_manifest(package: &RuntimePackage, script_name: &str) -> launcher::mani
     m.required_runtimes = vec![package.provides.clone()];
     m.sandbox.services.insert(
         launcher::services::NATIVE_SERVICE.to_owned(),
-        ServiceReq::parse("", "required@40").expect("a requirement"),
+        ServiceReq::parse(
+            "",
+            &format!("required@{}", runtime_interface::RUNTIME_INTERFACE_VERSION),
+        )
+        .expect("a requirement"),
     );
     m
 }
