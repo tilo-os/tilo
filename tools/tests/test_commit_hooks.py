@@ -484,6 +484,35 @@ class CommitHookTests(unittest.TestCase):
         staged = self.git("show", ":apps/tl/one/app.tl").stdout
         self.assertEqual(staged, "view formatted() { }\n")
 
+    def test_an_answer_keeps_the_files_mode(self):
+        """A formatted file stays as executable as it was, in the index and on disk."""
+        package = self.root / "apps/tl/one"
+        package.mkdir(parents=True)
+        (package / "app.tl").write_text("view one() { }\n")
+        (package / "run.tl").write_text("view run() { }\n")
+        (package / "run.tl").chmod(0o755)
+        self.git("add", "--", "apps/tl/one")
+        self.git("commit", "--no-verify", "-qm", "test: a package")
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        (out / "apps/tl/one").mkdir(parents=True)
+        (out / "apps/tl/one/app.tl").write_text("view formatted() { }\n")
+        (out / "apps/tl/one/run.tl").write_text("view ran() { }\n")
+        result = subprocess.run(
+            [shutil.which("bash"), str(ROOT / "tools/hooks/restage_package.sh"), "apps/tl/one", str(out)],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((package / "app.tl").read_text(), "view formatted() { }\n")
+        modes = {
+            line.split("\t")[1]: line.split()[0]
+            for line in self.git("ls-files", "-s", "--", "apps/tl/one").stdout.splitlines()
+        }
+        self.assertEqual(modes, {"apps/tl/one/app.tl": "100644", "apps/tl/one/run.tl": "100755"})
+        self.assertEqual((package / "app.tl").stat().st_mode & 0o777, 0o644)
+        self.assertEqual((package / "run.tl").stat().st_mode & 0o777, 0o755)
+        self.assertEqual(self.git("diff", "--name-only").stdout, "", "the working files match the index")
+
 @unittest.skipIf(
     any(Path(p).exists() for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3")),
     "the hook looks at these by absolute path, so this machine always has a python3 for it",

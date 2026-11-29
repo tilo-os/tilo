@@ -19,8 +19,15 @@ while IFS= read -r -d '' f; do
     staged=$(git rev-parse -q --verify ":$f" || true)
     wrote=$(git hash-object -w -- "$out/$f")
     if [ "$staged" != "$wrote" ]; then
-        git update-index --cacheinfo "100644,$wrote,$f"
-        install -D -- "$out/$f" "$f"
+        # The file keeps the mode it is staged with, in the index and on disk: an answer changes
+        # what a file says, never whether it runs.
+        mode=$(git ls-files -s -- "$f" | cut -d' ' -f1)
+        git update-index --cacheinfo "${mode:-100644},$wrote,$f"
+        if [ -e "$f" ]; then
+            cat -- "$out/$f" > "$f"
+        else
+            install -D -m 644 -- "$out/$f" "$f"
+        fi
     fi
 done < <(cd "$out" && find "$dir" -type f -print0)
 if [ -n "$dirty" ]; then
