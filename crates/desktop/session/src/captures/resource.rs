@@ -51,11 +51,16 @@ pub enum CaptureEffect {
     #[effect(own_device, attended, icon = "camera")]
     Screenshot {
         /// What is captured: `display`, `window` or `region`
-        /// (the last selection made in the studio).
+        /// (the region drawn in the studio when left out).
         source: Option<String>,
         /// The window, by the identifier the compositor lists it under
         /// (the focused one when left out).
         window: Option<String>,
+        /// The areas of the display a region capture takes, each
+        /// `x,y,width,height` in the display's own logical pixels. The
+        /// selection the person drew is used when left out.
+        #[param("The areas to capture, each x,y,width,height in the display's pixels")]
+        regions: Option<Vec<String>>,
         /// Whether the pointer is drawn into what is captured.
         #[param("Whether the pointer is drawn into what is captured")]
         pointer: Option<bool>,
@@ -68,11 +73,16 @@ pub enum CaptureEffect {
     #[effect(own_device, attended, icon = "circle-dot")]
     Record {
         /// What is recorded: `display`, `window` or `region`
-        /// (the last selection made in the studio).
+        /// (the region drawn in the studio when left out).
         source: Option<String>,
         /// The window, by the identifier the compositor lists it under
         /// (the focused one when left out).
         window: Option<String>,
+        /// The areas of the display a region recording takes, each
+        /// `x,y,width,height` in the display's own logical pixels. The
+        /// selection the person drew is used when left out.
+        #[param("The areas to record, each x,y,width,height in the display's pixels")]
+        regions: Option<Vec<String>>,
         /// What sound is recorded with it: `none`, `system`, `microphone` or
         /// `system-and-microphone`.
         #[param("What sound is recorded: none, system, microphone or system-and-microphone")]
@@ -204,12 +214,14 @@ mod tests {
             CaptureEffect::Screenshot {
                 source: None,
                 window: None,
+                regions: None,
                 pointer: None,
                 destination: None,
             },
             CaptureEffect::Record {
                 source: None,
                 window: None,
+                regions: None,
                 audio: None,
                 pointer: None,
             },

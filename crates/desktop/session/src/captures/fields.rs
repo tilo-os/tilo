@@ -107,8 +107,11 @@ pub(crate) fn fields(types: &mut TypeSet) -> Vec<TypeField> {
     vec![
         flag("open"),
         int("opening"),
+        field("display", FieldType::List(Box::new(FieldType::Int))),
         text("asking"),
+        text("opens_on"),
         field("windows", FieldType::List(Box::new(window))),
+        field("scope", FieldType::List(Box::new(FieldType::Int))),
         flag("system_audio"),
         flag("microphone"),
         field("kept", FieldType::Option(Box::new(kept))),

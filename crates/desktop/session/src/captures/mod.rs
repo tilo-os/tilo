@@ -25,14 +25,12 @@
 )]
 
 pub(crate) mod fields;
-pub(crate) mod i18n;
 pub(crate) mod layer;
 pub(crate) mod link;
 pub(crate) mod presentation;
 pub mod resource;
 pub(crate) mod service;
 pub(crate) mod shown;
-pub(crate) mod surface;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -67,10 +65,6 @@ use crate::nearby_send::Served;
 /// One frame every this long: the replay buffer's rate, so a recording and a clip of what just
 /// happened share one encode.
 const FRAME_INTERVAL: Duration = Duration::from_millis(1_000 / 30);
-
-/// How long a screenshot's receipt stays on the bar: as long as the widget that draws it keeps it,
-/// so the studio goes when it has been read whether or not a frame draws it.
-const RECEIPT_SHOWN: Duration = Duration::from_millis(5_500);
 
 /// Frames dropped in a row before the person is told again that the encoder cannot keep up.
 const FALLING_BEHIND: u64 = 30;
@@ -126,9 +120,6 @@ pub(crate) struct CaptureStudio {
     sent: Option<Sent>,
     /// Why the last capture the person took did not come out, while the bar says so.
     failed: Option<Failed>,
-    /// When a screenshot's receipt went up on the bar: it is read long enough after, and the
-    /// studio goes then, whether or not a frame drew the receipt since.
-    receipt_read_at: Option<Instant>,
     /// How many of the person's captures did not come out: what tells two alike failures apart, so
     /// taking the same capture again says it again.
     failures: u64,
@@ -169,6 +160,11 @@ pub(crate) struct CaptureStudio {
     /// The shot from the shell that could not be saved, while its card says so and offers to copy
     /// what it caught.
     failed_shot: Option<FailedShot>,
+    /// When the receipt on the bar was last put up, while one is: the bar goes away once it has
+    /// been up long enough to read, as it did when the studio drew it itself.
+    receipt_at: Option<Instant>,
+    /// Whether the receipt up is a failure's, which stays longer than a shot's.
+    receipt_long: bool,
 }
 
 /// A screenshot being written off the loop.
@@ -264,7 +260,12 @@ pub(crate) fn mount(
     board: &Arc<runtime_collab::LiveActivities>,
     state: Studio,
 ) -> CaptureStudio {
-    let layer = layer::layer(state.clone(), options.scale);
+    let layer = layer::layer(
+        state.clone(),
+        options.scale,
+        &options.person,
+        compositor.waker(),
+    );
     compositor.add_surface(layer.clone());
     surfaces.add(Rc::clone(&layer) as _);
     CaptureStudio {
@@ -286,7 +287,6 @@ pub(crate) fn mount(
         nearby: nearby.cloned(),
         sent: None,
         failed: None,
-        receipt_read_at: None,
         failures: 0,
         unread_said: None,
         asking: None,
@@ -303,6 +303,8 @@ pub(crate) fn mount(
         shown_shot: None,
         shots_shown: 0,
         failed_shot: None,
+        receipt_at: None,
+        receipt_long: false,
     }
 }
 
@@ -392,18 +394,8 @@ impl CaptureStudio {
         // stands for.
         self.take_presses(compositor);
         self.publish_activity();
-        // A receipt read long enough takes the studio with it: what the person kept is said, and
-        // the desktop comes back without a press.
-        if let Some(at) = self.receipt_read_at
-            && at.elapsed() >= RECEIPT_SHOWN
-        {
-            self.receipt_read_at = None;
-            // The bar says when its receipt is done being read; one the person is
-            // choosing where to send is not, and stays.
-            if self.layer.borrow_mut().expire_receipt() {
-                self.presentation().dismissed();
-            }
-        }
+        // A receipt that has been up long enough takes the bar down by itself.
+        self.close_when_read();
     }
 
     /// Take up what became of the recorder's work since the last pass.
@@ -458,6 +450,7 @@ impl CaptureStudio {
                             skipped: dropped,
                             failure: None,
                         });
+                        self.receipt_open(false);
                     }
                     Ok(None) => {}
                     Err(unfinished) => {
@@ -474,6 +467,7 @@ impl CaptureStudio {
                             skipped: dropped,
                             failure: Some(unfinished.error),
                         });
+                        self.receipt_open(false);
                     }
                 },
             }
@@ -536,6 +530,11 @@ impl CaptureStudio {
                     // A shot that came out supersedes the one whose card says it could not be
                     // saved.
                     self.failed_shot = None;
+                    // The receipt on the bar is read and gone after a while: the studio takes
+                    // itself down, as it did when it drew the receipt itself.
+                    if !receipt.floating {
+                        self.receipt_open(false);
+                    }
                     // The person took it from outside the studio: its card says so, with what it
                     // caught.
                     if receipt.floating {
@@ -620,6 +619,34 @@ impl CaptureStudio {
             number: self.failures,
             failure,
         });
+        self.receipt_open(true);
+    }
+
+    /// A receipt was put up on the bar: the bar goes away once it has been up long enough to
+    /// read, as the studio's own did.
+    fn receipt_open(&mut self, long: bool) {
+        self.receipt_at = Some(Instant::now());
+        self.receipt_long = long;
+    }
+
+    /// Take the bar down once the receipt it shows has been up long enough, unless something is
+    /// still running there.
+    fn close_when_read(&mut self) {
+        let Some(at) = self.receipt_at else {
+            return;
+        };
+        if self.asking.is_some() || self.recording.is_some() || !self.presentation().is_open() {
+            return;
+        }
+        let shown = if self.receipt_long {
+            FAILED_SHOWN
+        } else {
+            SHOT_SHOWN
+        };
+        if at.elapsed() >= shown {
+            self.receipt_at = None;
+            self.presentation().dismissed();
+        }
     }
 
     /// Say that a screenshot the person took was not saved: the bar says it in their words where
@@ -885,7 +912,6 @@ impl CaptureStudio {
             reply: None,
             answer,
         });
-        self.receipt_read_at = Some(Instant::now());
     }
 
     /// Put the marked picture on the clipboard.
@@ -1037,10 +1063,15 @@ impl CaptureStudio {
             .failed_shot
             .as_ref()
             .and_then(|shot| shot.at.checked_add(FAILED_SHOWN));
-        // A receipt on the bar is read long enough: the pass that puts the studio away is due then.
-        let receipt = self
-            .receipt_read_at
-            .and_then(|at| at.checked_add(RECEIPT_SHOWN));
+        // A receipt on the bar takes it down once it has been up long enough to read: the pass
+        // that takes it down is due then, rather than waiting for the person to touch something.
+        let receipt = self.receipt_at.and_then(|at| {
+            at.checked_add(if self.receipt_long {
+                FAILED_SHOWN
+            } else {
+                SHOT_SHOWN
+            })
+        });
         feeding
             .into_iter()
             .chain(shot)
@@ -1139,6 +1170,9 @@ impl CaptureStudio {
                 reply: Some(asked.reply),
                 answer,
             });
+            // The app asked and has its picture on the way: the selector comes down, as it did
+            // once the person took what it named.
+            self.presentation().dismissed();
             return;
         }
         self.screenshot(take, compositor);
@@ -1240,6 +1274,8 @@ impl CaptureStudio {
         let scene = Scene {
             windows: windows(compositor, self.presentation().place()),
             asking: self.asking.as_ref().map(|asked| asked.selection),
+            scope: self.scope_rects(compositor),
+            opens_on: self.state.link().open_on_mode(),
             system_audio: audio.system,
             microphone: audio.microphone,
             kept: self.last.clone(),
@@ -1263,6 +1299,48 @@ impl CaptureStudio {
             ..Scene::default()
         };
         self.state.link().publish(scene);
+    }
+
+    /// What a recording outlines, as `[x, y, width, height]` in the desktop's
+    /// logical pixels: the displays it takes, or the selections, or the windows,
+    /// as the take that started it named them. Nothing while nothing records.
+    fn scope_rects(&self, compositor: &Compositor) -> Vec<[i32; 4]> {
+        let Some(feeding) = &self.feeding else {
+            return Vec::new();
+        };
+        let take = &feeding.take;
+        let place = self.presentation().place();
+        let rect = |r: Rect| -> [i32; 4] {
+            [
+                r.x0 as i32,
+                r.y0 as i32,
+                r.width() as i32,
+                r.height() as i32,
+            ]
+        };
+        match take.source {
+            SourceMode::Display => compositor
+                .outputs()
+                .iter()
+                .filter_map(|output| output.rect)
+                .map(|(x, y, w, h)| [x, y, w, h])
+                .collect(),
+            SourceMode::Region => {
+                let (ox, oy) = place.map_or((0, 0), |(x, y, _, _)| (x, y));
+                take.regions
+                    .iter()
+                    .map(|region| {
+                        let [x, y, w, h] = rect(*region);
+                        [x + ox, y + oy, w, h]
+                    })
+                    .collect()
+            }
+            SourceMode::Window | SourceMode::Strip => windows(compositor, place)
+                .into_iter()
+                .filter(|target| take.targets.contains(&target.id))
+                .map(|target| rect(target.visible_rect))
+                .collect(),
+        }
     }
 
     /// What the person pressed on the floating layer's card, as the ask the button it stands for
@@ -1586,13 +1664,20 @@ impl CaptureStudio {
 /// that says what happened.
 fn failed_words(why: &WriteFailed) -> String {
     let key = format!("capture-failed-not-saved-{}", why.cause.words());
-    crate::i18n::t_args(
-        &key,
-        &[(
-            "folder",
-            crate::captures::i18n::folder_words(&why.folder).into(),
-        )],
-    )
+    crate::i18n::t_args(&key, &[("folder", folder_words(&why.folder).into())])
+}
+
+/// The folder a file goes in, as a person names it: their home is `~`.
+fn folder_words(folder: &Path) -> String {
+    if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from)
+        && let Ok(rest) = folder.strip_prefix(&home)
+    {
+        if rest.as_os_str().is_empty() {
+            return String::from("~");
+        }
+        return format!("~/{}", rest.display());
+    }
+    folder.display().to_string()
 }
 
 /// Minutes and seconds, as a card counts them.
@@ -2178,11 +2263,6 @@ mod tests {
                 ..
             }
         ));
-        let words = crate::captures::i18n::failed(&failed.failure);
-        assert!(
-            words.starts_with("Couldn't save the screenshot") && !words.contains("os error"),
-            "the bar says what it means for the person, not what the system said: {words}"
-        );
 
         // Its card says the same, heads itself with the picture, and offers the one thing that
         // keeps it.
@@ -2235,46 +2315,21 @@ mod tests {
         );
     }
 
-    /// The studio's surface over `state`, as the session drives it.
-    fn surface_over(state: &Studio) -> ui::headless::Driver {
-        ui::headless::Driver::for_root(
-            ui::state::State::new(),
-            crate::captures::surface::StudioSurface::new(Some(state.clone())),
-            (1280, 800),
-            ui::Theme::dark(),
-        )
-    }
-
-    /// The surface as an action reaches it: what a key, the palette or an
-    /// agent asks runs here, as the layer runs it.
-    struct Surface<'a>(&'a mut ui::headless::Driver);
-
-    impl Surface<'_> {
-        fn effect(
-            &mut self,
-            effect: crate::captures::resource::CaptureEffect,
-        ) -> Result<(), String> {
-            self.0
-                .with_widget_mut::<crate::captures::surface::StudioSurface, _>(|surface| {
-                    surface.effect(effect)
-                })
-                .unwrap_or_else(|| Err("the studio's bar is not on its tree".to_owned()))
-        }
-
-        fn redraw(&mut self) {
-            self.0.relayout();
-        }
-    }
-
-    /// The controls the studio draws now, by their ids.
-    fn editor_controls(frame: &ui::headless::Driver) -> Vec<String> {
-        use tilo_ui_base::widget::Widget as _;
-        frame
-            .root::<crate::captures::surface::StudioSurface>()
-            .test_rects()
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect()
+    /// The studio's layer over `state`, over one 1280×800 display, as the
+    /// session drives it.
+    fn layer_over(state: &Studio) -> crate::captures::layer::Layer {
+        use tilo_session_core::surface::ShellSurface as _;
+        let mut layer = crate::captures::layer::Layer::new(
+            state.clone(),
+            1.0,
+            "person",
+            std::task::Waker::noop().clone(),
+        );
+        layer.outputs_changed(&[tilo_session_core::surface::SurfaceOutput {
+            rect: (0, 0, 1280, 800),
+            scale: 1.0,
+        }]);
+        layer
     }
 
     /// A screenshot taken, marked up with one stroke given as an action, and
@@ -2288,44 +2343,48 @@ mod tests {
     )]
     fn a_stroke_an_action_draws_is_in_the_picture_the_studio_keeps() {
         use crate::captures::resource::CaptureEffect;
+        use tilo_session_core::surface::ShellSurface as _;
+        use tilo_session_core::surfaces::Published as _;
 
         let pictures = tempfile::tempdir().expect("a folder");
         let state = Studio::new();
         let (mut studio, mut compositor, _said) = studio_with(pictures.path(), state.clone());
-        let mut frame = surface_over(&state);
-        let mut app = Surface(&mut frame);
+        let mut layer = layer_over(&state);
 
         // A screenshot, through the action the palette and an agent take. The
         // worker writes it off the pass: the session is served until it is
         // kept.
-        app.effect(CaptureEffect::Screenshot {
-            source: Some("display".to_owned()),
-            window: None,
-            pointer: None,
-            destination: None,
-        })
-        .expect("the screenshot action");
+        layer
+            .effect(CaptureEffect::Screenshot {
+                source: Some("display".to_owned()),
+                window: None,
+                regions: None,
+                pointer: None,
+                destination: None,
+            })
+            .expect("the screenshot action");
         tilo_test_env::wait_until("the shot is kept", || {
             studio.serve(&mut compositor);
             studio.last.is_some()
         });
         let kept = studio.last.clone().expect("the shot is kept");
-        // The bar reads what the session published: the shot its editor opens on.
-        app.redraw();
+        // The view reads what the session published: the shot its editor opens on.
+        layer.prepare_frame();
         let before = image::open(&kept.path)
             .expect("the shot's file")
             .into_rgba8();
 
         // The editor opens on it: the studio has shown the shot the action
         // marks up.
-        app.effect(CaptureEffect::Annotate {
-            shape: None,
-            color: None,
-            width: None,
-            points: None,
-            keep: None,
-        })
-        .expect("the annotate action");
+        layer
+            .effect(CaptureEffect::Annotate {
+                shape: None,
+                color: None,
+                width: None,
+                points: None,
+                keep: None,
+            })
+            .expect("the annotate action");
         studio.serve(&mut compositor);
         assert!(
             !studio.marking.is_empty(),
@@ -2335,23 +2394,28 @@ mod tests {
             studio.serve(&mut compositor);
             studio.marking.is_empty()
         });
-        app.redraw();
-        let editor = editor_controls(app.0);
+        layer.prepare_frame();
+        let editor: Vec<String> = layer
+            .controls()
+            .into_iter()
+            .map(|control| control.name)
+            .collect();
         assert!(
-            editor.iter().any(|id| id.starts_with("markup.")),
+            editor.iter().any(|name| name == "Pen tools"),
             "the editor is up with its tools: {editor:?}"
         );
 
         // One stroke across the picture, kept at once, as the same action
         // does for a shortcut or an agent.
-        app.effect(CaptureEffect::Annotate {
-            shape: Some("pen".to_owned()),
-            color: Some("#ff0000".to_owned()),
-            width: Some(6.0),
-            points: Some(vec!["40,40".to_owned(), "400,40".to_owned()]),
-            keep: Some(true),
-        })
-        .expect("the stroke action");
+        layer
+            .effect(CaptureEffect::Annotate {
+                shape: Some("pen".to_owned()),
+                color: Some("#ff0000".to_owned()),
+                width: Some(6.0),
+                points: Some(vec!["40,40".to_owned(), "400,40".to_owned()]),
+                keep: Some(true),
+            })
+            .expect("the stroke action");
         tilo_test_env::wait_until("the marked picture is kept", || {
             studio.serve(&mut compositor);
             studio
@@ -2401,7 +2465,7 @@ mod tests {
                 break;
             }
             studio.serve(&mut compositor);
-            app.redraw();
+            layer.prepare_frame();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(

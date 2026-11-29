@@ -1,61 +1,118 @@
-//! The capture studio's layer over the desktop: the bar, its receipts and its
-//! markup editor, drawn by the session itself.
+//! The capture studio's layer over the desktop: the bar, its selection, and the
+//! markup editor.
 //!
-//! The studio is no app of the framework's: its views are the session's own
-//! ([`StudioSurface`]), on a layer of its own over the display the person works on,
-//! as the shell's chrome is. The layer takes the pointer and the keys while the studio is
-//! drawn — a press beside the bar is the bar's, as it was on a sheet — and it
-//! answers the studio's actions while it is down, so the key that takes a
-//! screenshot works with nothing of the studio on screen.
+//! The bar is this build's own view written in tilolang (`apps/tl/captures`),
+//! run in the session's process over the studio's reading as the lock screen is
+//! ([`PartView`]): every control it draws asks an action of the studio, and the
+//! session answers it as it answers the same action from a key, the palette or
+//! an agent. The view draws the whole studio — the bar, the rectangle the person
+//! drags, the receipt of a shot and what became of a recording — and the session
+//! lends it what only it knows: the windows, the displays and what came of every
+//! capture.
 //!
-//! What the person chose reaches the session as the studio's asks
-//! ([`crate::captures::link::Ask`]), and what came of a capture reaches the
-//! studio as its scene, so the layer holds no capture of its own.
+//! The markup editor is still the toolkit's shared editor, on a layer of its own
+//! above the view while it is up ([`ScreenshotMarkup`]): the picture read back
+//! from a screenshot, its toolbar, its tools. Its Save, Copy, Open and Cancel
+//! reach the session as the studio's own asks, and what it keeps is a capture
+//! like any other.
+//!
+//! The layer takes the pointer and the keys while the studio is drawn — a press
+//! beside the bar is the bar's, as it was on a sheet — and it answers the
+//! studio's actions while it is down, so the key that takes a screenshot works
+//! with nothing of the studio on screen. What the person chose reaches the
+//! session as the studio's asks ([`crate::captures::link::Ask`]), and what came
+//! of a capture reaches the view as its reading, so the layer holds no capture of
+//! its own.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use tilo_session_core::surface::{
-    Scroll, ShellSurface, SurfaceIme, SurfaceKey, SurfaceLayer, SurfaceTextInput,
+    Placement, Scroll, ShellSurface, SurfaceIme, SurfaceKey, SurfaceLayer, SurfaceOutput,
+    SurfaceTextInput,
 };
 use tilo_session_core::surfaces::{Look, Published};
 use tilo_ui_base::host_operation::ResourceOperationStart;
+use tilo_ui_capture::{
+    AudioCaptureMode, CaptureDestination, MarkupExport, MarkupStroke, MarkupTool, ScreenshotMarkup,
+    ScreenshotMarkupCommand, SourceMode,
+};
 use ui::tilo_actions::{ActionAddress, ApiError, ResourceSpec};
+use ui::vello::kurbo::{Point, Rect};
 
-use crate::captures::link::Studio;
+use crate::captures::link::{Ask, Selection, Studio, Take};
 use crate::captures::presentation::Phase;
-use crate::captures::resource::CaptureEffect;
-use crate::captures::surface::StudioSurface;
-use tilo_session_core::surface::SurfaceOutput;
+use crate::captures::resource::{CaptureEffect, resource_spec};
+use crate::captures::shown::shown;
+use crate::platform::surfaces::WidgetSurface;
+use crate::shell::part_view::{PartSurface, PartView, Spec};
 
-use crate::platform::surfaces::{Placement, WidgetSurface};
+/// The studio's part, as the overlay stack and assistive technology name it.
+const PART: &str = "captures";
 
-/// The capture studio on its layer: the surface that draws it, and the state
-/// the session and its services keep of it.
+/// The studio's layer over the desktop, drawn by this build's view.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is a different thing the studio may have to say of the editor"
+)]
 pub(crate) struct Layer {
-    widgets: WidgetSurface,
+    /// The view: the bar and everything it draws over the display.
+    part: PartView,
+    /// The prepared view, or why it could not be: a session whose studio cannot
+    /// run still answers its actions, so the key takes a screenshot.
+    spec: Result<Spec, String>,
+    /// The reading the view has now.
+    reading: String,
+    /// The studio's state the session and the view share.
     state: Studio,
+    /// The person whose studio this is, as the view reads itself.
+    person: String,
+    /// Wakes the session's loop when the view has something to ask.
+    waker: std::task::Waker,
     /// The displays as the compositor last said they are.
     outputs: Vec<SurfaceOutput>,
-    /// Where the layer stands now, so a display that did not move is not
-    /// placed again.
-    placed: Option<Placement>,
+    /// Where the layer stands now, so a display that did not move is not placed
+    /// again.
+    placed: Option<SurfaceOutput>,
+    /// Where a layer is drawn now, logical pixels and scale.
+    placement: Placement,
+    /// The theme the person chose: what the view and the editor draw in.
+    theme: tilo_ui_base::Theme,
+    /// The markup editor, while the last screenshot is being marked up.
+    markup: Option<WidgetSurface>,
+    /// The file the editor opened: keeping its marks writes a screenshot of its own, which is
+    /// what tells the editor its work is done.
+    markup_path: PathBuf,
+    /// The session is still reading the picture the editor draws on.
+    markup_wanted: bool,
+    /// Where the editor grows from: the receipt's thumbnail the person pressed.
+    markup_from: Option<Rect>,
+    /// The marks an action asked for before the picture was there to draw them
+    /// on.
+    pending_marks: Vec<MarkupStroke>,
+    /// The marked picture is to be kept once its marks are on.
+    keeping: bool,
+    /// The marked picture is on its way to its file: a second Save while that
+    /// runs asks for no second file.
+    saving: bool,
     /// Something of the studio changed: the bar was put up or taken down, or a
     /// scene arrived. A studio nobody sees and nothing changed for costs the
     /// loop no frame.
-    dirty: Rc<std::cell::Cell<bool>>,
+    dirty: Rc<Cell<bool>>,
     /// The compositor is reading a frame of the desktop: the studio is not drawn
-    /// for it, so nothing of the bar, its receipts or the outline of what a
-    /// recording takes is in a capture or a stream. The person's own eye never
-    /// sees the difference: the read happens between two frames.
-    hidden: std::cell::Cell<bool>,
+    /// for it, so nothing of the bar, its receipts or the rectangle the person
+    /// draws is in a capture or a stream. The person's own eye never sees the
+    /// difference: the read happens between two frames.
+    hidden: Cell<bool>,
 }
 
 std::thread_local! {
-    /// The studio's layer on this thread's session, to be drawn in the theme the
+    /// The studio's layers on this thread's session, to be drawn in the theme the
     /// person chooses: a bar that comes up in it as the shell around it does.
-    static MOUNTED: std::cell::RefCell<Vec<std::rc::Weak<std::cell::RefCell<Layer>>>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    static MOUNTED: RefCell<Vec<std::rc::Weak<RefCell<Layer>>>> = const {
+        RefCell::new(Vec::new())
+    };
 }
 
 /// Draw the studio's bar in `theme`: the person changed their appearance.
@@ -63,7 +120,7 @@ pub(crate) fn set_theme(theme: &tilo_ui_base::Theme) {
     MOUNTED.with_borrow_mut(|mounted| {
         mounted.retain(|layer| {
             layer.upgrade().is_some_and(|layer| {
-                layer.borrow_mut().widgets.set_theme(theme.clone());
+                layer.borrow_mut().set_theme(theme.clone());
                 true
             })
         });
@@ -71,87 +128,74 @@ pub(crate) fn set_theme(theme: &tilo_ui_base::Theme) {
 }
 
 impl Layer {
-    /// The studio's layer over the desktop, lent `state` and drawn at `scale`.
+    /// The studio's layer over the desktop for `person`, drawing at `scale` and
+    /// waking `waker` when its view has something to ask.
+    ///
+    /// The view is prepared now, so the first opening finds it ready.
     #[must_use]
-    pub(crate) fn new(state: Studio, scale: f64) -> Self {
-        let mut widgets = WidgetSurface::new(
-            Box::new(StudioSurface::new(Some(state.clone()))),
-            Placement {
+    pub(crate) fn new(state: Studio, scale: f64, person: &str, waker: std::task::Waker) -> Self {
+        let spec = tilolang_tilo::captures::compile().and_then(|compiled| {
+            let dir = crate::parts::shipped_package(&compiled, PART)
+                .ok_or("this build's capture studio could not be written to run")?;
+            Ok(Spec {
+                app: tilolang_tilo::captures::CAPTURES_APP.to_owned(),
+                view: tilolang_tilo::captures::CAPTURES_VIEW.to_owned(),
+                dir,
+                surface: PartSurface {
+                    id: crate::captures::resource::RESOURCE.to_owned(),
+                    kind: crate::captures::resource::KIND.to_owned(),
+                    app: tilolang_tilo::platform::SESSION_APP.to_owned(),
+                    title: "Captures".to_owned(),
+                    text: String::new(),
+                },
+            })
+        });
+        if let Err(why) = &spec {
+            tracing::error!(%why, "the capture studio cannot be prepared: its actions still answer");
+        }
+        let presentation = state.presentation().clone();
+        let part = PartView::new(PART, scale, Rc::new(move || presentation.is_drawn()));
+        let dirty = Rc::new(Cell::new(true));
+        state.marked(Rc::clone(&dirty));
+        Self {
+            part,
+            spec,
+            reading: String::new(),
+            state,
+            person: person.to_owned(),
+            waker,
+            outputs: Vec::new(),
+            placed: None,
+            placement: Placement {
                 origin: (0, 0),
                 size: (1, 1),
                 scale,
             },
-            false,
-        )
-        .named("Captures");
-        // What the session changes of the studio — a scene, the bar put up or
-        // taken down — wakes the surface for the frame that shows it.
-        widgets.set_theme(ui::Theme::dark());
-        let dirty = Rc::new(std::cell::Cell::new(true));
-        state.marked(Rc::clone(&dirty));
-        Self {
-            widgets,
-            state,
-            outputs: Vec::new(),
-            placed: None,
+            theme: tilo_ui_base::Theme::dark(),
+            markup: None,
+            markup_path: PathBuf::new(),
+            markup_wanted: false,
+            markup_from: None,
+            pending_marks: Vec::new(),
+            keeping: false,
+            saving: false,
             dirty,
-            hidden: std::cell::Cell::new(false),
+            hidden: Cell::new(false),
+        }
+    }
+
+    /// Draw the studio in `theme`, and the editor with it.
+    pub(crate) fn set_theme(&mut self, theme: tilo_ui_base::Theme) {
+        self.theme.clone_from(&theme);
+        self.part.set_theme(theme.clone());
+        if let Some(markup) = self.markup.as_mut() {
+            markup.set_theme(theme);
         }
     }
 
     /// The bar is up, or on its way out: something of the studio is drawn.
     fn drawn(&self) -> bool {
         self.state.presentation().is_drawn()
-    }
-
-    /// Stand the layer on the display the person works on, as the sheet stood:
-    /// the one the presentation names while it is still there, else the first
-    /// in reading order, left to right and top to bottom. A display unplugged
-    /// from under the bar takes it to the one the person's eye starts at rather
-    /// than leaving it on nothing.
-    fn follow_place(&mut self) {
-        let shown = || {
-            self.outputs
-                .iter()
-                .map(|output| output.rect)
-                .filter(|(_, _, w, h)| *w > 0 && *h > 0)
-        };
-        let named = self.state.presentation().place();
-        let Some((x, y, width, height)) = named
-            .filter(|place| self.outputs.iter().any(|output| output.rect == *place))
-            .or_else(|| shown().min_by_key(|(x, y, _, _)| (*x, *y)))
-        else {
-            return;
-        };
-        let scale = SurfaceOutput::scale_at(
-            &self.outputs,
-            (
-                f64::from(x) + f64::from(width) / 2.0,
-                f64::from(y) + f64::from(height) / 2.0,
-            ),
-        );
-        let placement = Placement {
-            origin: (x, y),
-            size: (
-                u32::try_from(width.max(1)).unwrap_or(1),
-                u32::try_from(height.max(1)).unwrap_or(1),
-            ),
-            scale,
-        };
-        if self.placed == Some(placement) {
-            return;
-        }
-        self.placed = Some(placement);
-        self.widgets.set_placement(placement);
-    }
-
-    /// Put the bar's screenshot receipt away once it has been read long enough.
-    /// Whether it went.
-    pub(crate) fn expire_receipt(&mut self) -> bool {
-        self.widgets
-            .host_mut()
-            .widget_mut::<StudioSurface>()
-            .is_some_and(StudioSurface::expire_receipt)
     }
 
     /// Draw nothing of the studio until [`Self::shown`]: the compositor is
@@ -165,15 +209,846 @@ impl Layer {
         self.hidden.set(false);
     }
 
+    /// The reading the view shows now.
+    fn current_reading(&self) -> String {
+        tilo_service::reading(&shown(
+            &self.state.link().scene(),
+            self.state.presentation(),
+        ))
+        .to_string()
+    }
+
+    /// Stand the layer on the display the person works on, as the sheet stood:
+    /// the one the presentation names while it is still there, else the first
+    /// in reading order, left to right and top to bottom. A display unplugged
+    /// from under the bar takes it to the one the person's eye starts at rather
+    /// than leaving it on nothing.
+    fn follow_place(&mut self) {
+        let shown = || {
+            self.outputs
+                .iter()
+                .filter(|output| output.rect.2 > 0 && output.rect.3 > 0)
+        };
+        let named = self.state.presentation().place();
+        let Some(chosen) = named
+            .and_then(|place| {
+                self.outputs
+                    .iter()
+                    .find(|output| output.rect == place)
+                    .copied()
+            })
+            .or_else(|| {
+                shown()
+                    .min_by_key(|output| (output.rect.0, output.rect.1))
+                    .copied()
+            })
+        else {
+            return;
+        };
+        let (x, y, width, height) = chosen.rect;
+        let placement = Placement {
+            origin: (x, y),
+            size: (
+                u32::try_from(width.max(1)).unwrap_or(1),
+                u32::try_from(height.max(1)).unwrap_or(1),
+            ),
+            scale: chosen.scale,
+        };
+        self.placement = placement;
+        if self.placed != Some(chosen) {
+            self.placed = Some(chosen);
+            // The view stands over exactly that display, so its own fractions
+            // are that display's pixels and its pointer is the display's.
+            self.part.outputs_changed(&[chosen]);
+        }
+        if let Some(markup) = self.markup.as_mut() {
+            markup.set_placement(placement);
+        }
+    }
+
+    /// Open the view on the reading, or hand it the one that changed.
+    fn sync_view(&mut self) {
+        // The editor is the studio while it is up: the bar stays down under it.
+        if self.markup.is_some() {
+            if self.part.is_open() {
+                self.part.close();
+            }
+            return;
+        }
+        if !self.drawn() {
+            if self.part.is_open() {
+                self.part.close();
+            }
+            self.reading.clear();
+            return;
+        }
+        self.follow_place();
+        let reading = self.current_reading();
+        if self.part.is_open() {
+            if reading != self.reading && self.part.publish(&reading) {
+                self.reading = reading;
+            }
+            return;
+        }
+        let spec = match &self.spec {
+            Ok(spec) => spec.clone(),
+            Err(why) => {
+                tracing::error!(%why, "the capture studio cannot show");
+                return;
+            }
+        };
+        let waker = self.waker.clone();
+        match self.part.open(
+            &spec,
+            &self.person,
+            std::sync::Arc::new(move || waker.wake_by_ref()),
+            &reading,
+        ) {
+            Ok(()) => self.reading = reading,
+            Err(why) => tracing::error!(%why, "the capture studio's view did not run"),
+        }
+    }
+
+    /// Run what the view asked through the studio's own actions, as a key or an
+    /// agent asks them.
+    fn take_view_effects(&mut self) {
+        let published = [resource_spec()];
+        let mut effects = Vec::new();
+        self.part.serve(|ask| {
+            let arguments: serde_json::Map<String, serde_json::Value> = ask
+                .arguments
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
+            let effect = tilo_service::decode::<CaptureEffect>(
+                &published,
+                &ask.resource,
+                &ask.action,
+                &arguments,
+            )
+            .map_err(|error| error.to_string())?;
+            effects.push(effect);
+            Ok(())
+        });
+        for effect in effects {
+            if let Err(why) = self.effect(effect) {
+                tracing::warn!(%why, "the studio refused what its bar asked");
+            }
+        }
+    }
+
+    /// The last capture: the screenshot while its receipt shows, else the
+    /// recording that ended and kept a file.
+    fn last_capture(&self) -> Option<PathBuf> {
+        let scene = self.state.link().scene();
+        if let Some(kept) = &scene.kept {
+            return Some(kept.path.clone());
+        }
+        scene
+            .finished
+            .as_ref()
+            .and_then(|finished| finished.path.clone())
+    }
+
+    /// Take the window an app's window request falls on when the person presses Enter: the window
+    /// in front, else the first the compositor lists, as the bar this build drew itself chose.
+    fn take_asked_window(&self) {
+        let scene = self.state.link().scene();
+        let Some(target) = scene
+            .windows
+            .iter()
+            .find(|window| window.focused)
+            .or_else(|| scene.windows.first())
+        else {
+            return;
+        };
+        let take = self.take_for(Some("window"), Some(&target.id), None);
+        self.state.link().ask(Ask::Screenshot(take));
+    }
+
+    /// The take `source` names, as a view asked for it: the window it named, the
+    /// selections it drew, and what it keeps with it.
+    fn take_for(
+        &self,
+        source: Option<&str>,
+        window: Option<&str>,
+        regions: Option<&[String]>,
+    ) -> Take {
+        let scene = self.state.link().scene();
+        let source = match source.map(str::trim) {
+            Some("window") => SourceMode::Window,
+            Some("region") => SourceMode::Region,
+            Some("strip") => SourceMode::Strip,
+            _ => SourceMode::Display,
+        };
+        let targets: Vec<String> = match window.map(str::trim) {
+            Some(id) => vec![id.to_owned()],
+            // The focused window when the caller named none.
+            None => scene
+                .windows
+                .iter()
+                .find(|target| target.focused)
+                .map(|target| vec![target.id.clone()])
+                .unwrap_or_default(),
+        };
+        Take {
+            source,
+            regions: if source == SourceMode::Region {
+                regions.map(regions_of).unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            anchors: Vec::new(),
+            targets,
+            include_pointer: false,
+            audio: AudioCaptureMode::None,
+            destination: CaptureDestination::File,
+        }
+    }
+
     /// Carry out `effect` on the studio, as the bar's own controls do.
     ///
     /// # Errors
     /// Why it could not be done, in the caller's words.
     pub(crate) fn effect(&mut self, effect: CaptureEffect) -> Result<(), String> {
-        self.widgets
+        match effect {
+            CaptureEffect::Open { mode } => {
+                if let Some(mode) = mode {
+                    self.state.link().open_on(mode.into());
+                }
+                self.state.presentation().open(false);
+            }
+            CaptureEffect::Screenshot {
+                source,
+                window,
+                regions,
+                pointer,
+                destination,
+            } => {
+                let mut take =
+                    self.take_for(source.as_deref(), window.as_deref(), regions.as_deref());
+                take.include_pointer = pointer.unwrap_or(false);
+                if let Some(destination) = destination.as_deref() {
+                    take.destination = destination_of(destination);
+                }
+                if nothing_in_front(&take) {
+                    // No window is in front to take: the person picks one in
+                    // the studio, as a shortcut that names no window does.
+                    self.choose_a_window();
+                    return Ok(());
+                }
+                self.state.link().ask(Ask::Screenshot(take));
+            }
+            CaptureEffect::Record {
+                source,
+                window,
+                regions,
+                audio,
+                pointer,
+            } => {
+                let mut take =
+                    self.take_for(source.as_deref(), window.as_deref(), regions.as_deref());
+                take.include_pointer = pointer.unwrap_or(false);
+                if let Some(audio) = audio.as_deref() {
+                    take.audio = audio_of(audio);
+                }
+                if nothing_in_front(&take) {
+                    self.choose_a_window();
+                    return Ok(());
+                }
+                if take.source == SourceMode::Region && take.regions.is_empty() {
+                    return Err("a region recording needs a selection made in the studio".into());
+                }
+                self.state.link().ask(Ask::StartRecording(take));
+            }
+            CaptureEffect::StopRecording => self.state.link().ask(Ask::StopRecording),
+            CaptureEffect::PauseRecording => self.state.link().ask(Ask::PauseRecording),
+            CaptureEffect::ResumeRecording => self.state.link().ask(Ask::ResumeRecording),
+            // The last half minute when a buffer keeps one. With nothing kept
+            // there is nothing to save: the person's chord starts a recording
+            // instead, unless one already runs.
+            CaptureEffect::SaveReplay => {
+                let scene = self.state.link().scene();
+                if scene.replay.is_some() {
+                    self.state.link().ask(Ask::SaveReplay);
+                } else if scene.recording.is_none() {
+                    self.state
+                        .link()
+                        .open_on(tilo_ui_capture::CaptureMode::Recording);
+                    self.state.presentation().open(false);
+                }
+            }
+            CaptureEffect::KeepReplay { audio } => {
+                let mut take = self.take_for(None, None, None);
+                take.source = SourceMode::Display;
+                take.audio = audio.as_deref().map_or(AudioCaptureMode::System, audio_of);
+                self.state.link().ask(Ask::StartReplay(take));
+            }
+            CaptureEffect::StopReplay => {
+                self.state.link().ask(Ask::StopReplay);
+            }
+            CaptureEffect::Send { to } => return self.send(&to),
+            CaptureEffect::CopyLast => {
+                if self.state.link().scene().kept.is_none() {
+                    return Err("there is no screenshot to copy: take one first".to_owned());
+                }
+                self.state.link().ask(Ask::CopyLast);
+            }
+            CaptureEffect::OpenLast => match self.last_capture() {
+                Some(path) => self.state.link().ask(Ask::Open(path)),
+                None => return Err("there is no capture to open: take one first".to_owned()),
+            },
+            CaptureEffect::RevealLast => match self.last_capture() {
+                Some(path) => self.state.link().ask(Ask::Reveal(path)),
+                None => return Err("there is no capture to show: take one first".to_owned()),
+            },
+            CaptureEffect::Dismiss => {
+                self.state.presentation().close();
+            }
+            effect @ CaptureEffect::Annotate { .. } => return self.annotate(effect),
+        }
+        Ok(())
+    }
+
+    /// The person picks a window in the studio, over the windows it lists.
+    fn choose_a_window(&self) {
+        self.state
+            .link()
+            .open_on(tilo_ui_capture::CaptureMode::Screenshot);
+        self.state.presentation().open(false);
+    }
+
+    /// Offer the last screenshot to `to`: `device:<id>`, as the reading lists
+    /// it, or `workspace` for this workspace's files.
+    fn send(&self, to: &str) -> Result<(), String> {
+        let to = to.trim();
+        if to == "workspace" {
+            self.state.link().ask(Ask::SendLastToWorkspace);
+            return Ok(());
+        }
+        let Some(id) = to.strip_prefix("device:") else {
+            return Err(format!(
+                "`{to}` names no place to send to: `device:<id>`, or `workspace`"
+            ));
+        };
+        if id.is_empty() {
+            return Err("a send names a device, or the workspace".to_owned());
+        }
+        self.state.link().ask(Ask::SendLastTo(id.to_owned()));
+        Ok(())
+    }
+
+    /// Mark the last screenshot up, as the action `effect` names: the editor
+    /// opens on it, and the stroke it gives is drawn on it as a drag with that
+    /// tool is.
+    fn annotate(&mut self, effect: CaptureEffect) -> Result<(), String> {
+        let CaptureEffect::Annotate {
+            shape,
+            color,
+            width,
+            points,
+            keep,
+        } = effect
+        else {
+            return Err("not an annotation".into());
+        };
+        if self.state.link().scene().kept.is_none() {
+            return Err("there is no screenshot to mark up: take one first".into());
+        }
+        if let Some(stroke) =
+            stroke_of(shape.as_deref(), color.as_deref(), width, points.as_deref())
+        {
+            match self.markup.as_mut() {
+                Some(markup) => add_stroke(markup, stroke),
+                None => self.pending_marks.push(stroke),
+            }
+        }
+        if keep == Some(true) {
+            self.keeping = true;
+        }
+        if self.markup.is_none() && !self.markup_wanted {
+            self.markup_wanted = true;
+            self.state.link().ask(Ask::AnnotateLast);
+        }
+        self.keep_markup_when_asked();
+        Ok(())
+    }
+
+    /// Show the picture the session read back for the markup editor, once: the
+    /// editor draws on it, with the marks an action queued for it.
+    fn take_markup_picture(&mut self) {
+        let Some(image) = self.state.link().take_markup() else {
+            return;
+        };
+        let markup = ScreenshotMarkup::new(image.rgba, image.width, image.height)
+            .with_spawn_from(self.markup_from.take());
+        let mut widgets =
+            WidgetSurface::new(Box::new(markup), self.placement, false).named("Captures markup");
+        widgets.set_theme(self.theme.clone());
+        for stroke in std::mem::take(&mut self.pending_marks) {
+            add_stroke(&mut widgets, stroke);
+        }
+        self.markup = Some(widgets);
+        self.markup_path = image.path;
+        self.markup_wanted = false;
+        self.saving = false;
+        // The editor is the studio now: the bar stays down under it.
+        self.part.close();
+        self.keep_markup_when_asked();
+    }
+
+    /// Take up the markup editor's own Save, Copy, Open and Cancel.
+    fn take_markup_commands(&mut self) {
+        let Some(markup) = self.markup.as_mut() else {
+            return;
+        };
+        let commands = markup
             .host_mut()
-            .with_widget_mut::<StudioSurface, _>(|surface| surface.effect(effect))
-            .unwrap_or_else(|| Err("the studio's bar is not on its layer".to_owned()))
+            .with_widget_mut::<ScreenshotMarkup, _>(ScreenshotMarkup::take_commands)
+            .unwrap_or_default();
+        for command in commands {
+            match command {
+                ScreenshotMarkupCommand::Save(export) => {
+                    self.keeping = true;
+                    self.save_markup(export);
+                }
+                ScreenshotMarkupCommand::Copy(export) => {
+                    self.state.link().ask(Ask::CopyMarkup(export));
+                }
+                ScreenshotMarkupCommand::OpenExternal => {
+                    if let Some(kept) = self.state.link().scene().kept {
+                        self.state.link().ask(Ask::Open(kept.path));
+                    }
+                }
+                ScreenshotMarkupCommand::Cancel => self.close_markup(),
+            }
+        }
+    }
+
+    /// Keep the marked picture once it has its marks: the person pressed Save,
+    /// or an action asked for the picture to be kept now.
+    fn keep_markup_when_asked(&mut self) {
+        if !self.keeping {
+            return;
+        }
+        let Some(markup) = self.markup.as_mut() else {
+            return;
+        };
+        let export = markup
+            .host_mut()
+            .with_widget_mut::<ScreenshotMarkup, _>(|markup| markup.flattened());
+        if let Some(export) = export {
+            self.save_markup(export);
+        }
+    }
+
+    fn save_markup(&mut self, export: MarkupExport) {
+        if self.saving {
+            return;
+        }
+        self.saving = true;
+        self.state.link().ask(Ask::SaveMarkup(export));
+    }
+
+    /// Put the editor away: nothing of the marked picture is kept.
+    fn close_markup(&mut self) {
+        if self.markup.take().is_none() && !self.markup_wanted {
+            return;
+        }
+        self.markup_wanted = false;
+        self.markup_from = None;
+        self.pending_marks.clear();
+        self.keeping = false;
+        self.saving = false;
+    }
+
+    /// The marked picture was kept as a screenshot of its own: the receipt says what became of it,
+    /// and the editor has done its work.
+    fn close_when_marked(&mut self) {
+        if self.markup.is_none() {
+            return;
+        }
+        let kept = self.state.link().scene().kept;
+        if kept.is_some_and(|kept| kept.path != self.markup_path) {
+            self.close_markup();
+        }
+    }
+
+    /// Whether the markup editor stands over the studio.
+    fn marking(&self) -> bool {
+        self.markup.is_some()
+    }
+}
+
+/// The areas a view drew, each `x,y,width,height` in the display's logical
+/// pixels, as the studio takes them; a string it cannot read names nothing.
+fn regions_of(regions: &[String]) -> Vec<Rect> {
+    regions
+        .iter()
+        .filter_map(|region| region_of(region))
+        .collect()
+}
+
+fn region_of(region: &str) -> Option<Rect> {
+    let mut parts = region.split(',').map(|part| part.trim().parse::<f64>());
+    let x = parts.next()?.ok()?;
+    let y = parts.next()?.ok()?;
+    let width = parts.next()?.ok()?;
+    let height = parts.next()?.ok()?;
+    (width > 0.0 && height > 0.0).then(|| Rect::new(x, y, x + width, y + height))
+}
+
+/// Add `stroke` to the editor's picture.
+fn add_stroke(markup: &mut WidgetSurface, stroke: MarkupStroke) {
+    let _ = markup
+        .host_mut()
+        .with_widget_mut::<ScreenshotMarkup, _>(|markup| {
+            markup.add_stroke(stroke);
+        });
+}
+
+/// Whether `take` asks for the window in front and there is none to take: the
+/// studio then comes up to choose one rather than answering with a failure the
+/// person never saw.
+fn nothing_in_front(take: &Take) -> bool {
+    take.source == SourceMode::Window && take.targets.is_empty()
+}
+
+/// The sound an action names: `none`, `system`, `microphone` or
+/// `system-and-microphone`; the system's own when it names another word.
+fn audio_of(audio: &str) -> AudioCaptureMode {
+    match audio.trim() {
+        "none" => AudioCaptureMode::None,
+        "microphone" => AudioCaptureMode::Microphone,
+        "system-and-microphone" => AudioCaptureMode::SystemAndMicrophone,
+        _ => AudioCaptureMode::System,
+    }
+}
+
+/// Where an action says what it captures goes: `file`, `clipboard` or `both`;
+/// the file's when it names another word.
+fn destination_of(destination: &str) -> CaptureDestination {
+    match destination.trim() {
+        "clipboard" => CaptureDestination::Clipboard,
+        "both" => CaptureDestination::FileAndClipboard,
+        _ => CaptureDestination::File,
+    }
+}
+
+/// The stroke an action names, in the picture's own pixels: its shape, ink,
+/// width and points. The tool's own colour and width stand where the action
+/// names none, as the toolbar would have them.
+fn stroke_of(
+    shape: Option<&str>,
+    color: Option<&str>,
+    width: Option<f32>,
+    points: Option<&[String]>,
+) -> Option<MarkupStroke> {
+    let tool = match shape?.trim().to_ascii_lowercase().as_str() {
+        "" | "pen" => MarkupTool::Pen,
+        "highlighter" => MarkupTool::Highlighter,
+        "arrow" => MarkupTool::Arrow,
+        "rectangle" => MarkupTool::Rectangle,
+        "redact" => MarkupTool::Redact,
+        _ => return None,
+    };
+    let points: Vec<Point> = points
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|point| point_of(point))
+        .collect();
+    if points.is_empty() {
+        return None;
+    }
+    let (width_px, alpha) = match tool {
+        MarkupTool::Highlighter => (18.0, 92),
+        MarkupTool::Redact => (0.0, 255),
+        MarkupTool::Pen | MarkupTool::Arrow | MarkupTool::Rectangle => (4.0, 255),
+    };
+    let mut ink = match tool {
+        // What a redaction covers with: the tool picks its own ink.
+        MarkupTool::Redact => [18, 18, 22, 255],
+        _ => color.and_then(ink_of).unwrap_or([244, 84, 92, 255]),
+    };
+    ink[3] = alpha;
+    Some(MarkupStroke {
+        tool,
+        color: ink,
+        width_px: width
+            .filter(|width| width.is_finite() && *width >= 0.0)
+            .unwrap_or(width_px),
+        points,
+    })
+}
+
+/// The ink an action names, as `#rrggbb`.
+fn ink_of(ink: &str) -> Option<[u8; 4]> {
+    let hex = ink.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |range: std::ops::Range<usize>| u8::from_str_radix(hex.get(range)?, 16).ok();
+    Some([byte(0..2)?, byte(2..4)?, byte(4..6)?, 255])
+}
+
+/// One of an action's points, as `x,y` in the picture's own pixels.
+fn point_of(point: &str) -> Option<Point> {
+    let (x, y) = point.split_once(',')?;
+    Some(Point::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
+impl ShellSurface for Layer {
+    fn layers(&self) -> Vec<SurfaceLayer> {
+        if self.hidden.get() {
+            return Vec::new();
+        }
+        if let Some(markup) = self.markup.as_ref() {
+            return markup.layers();
+        }
+        if !self.drawn() {
+            return Vec::new();
+        }
+        self.part.layers()
+    }
+
+    fn accepts_pointer(&self, _x: f64, _y: f64) -> bool {
+        if self.marking() {
+            return true;
+        }
+        // The studio is modal on its display while it is drawn: a press beside
+        // the bar is the bar's, which takes it as one outside, as a press beside
+        // a sheet's card was the sheet's.
+        self.drawn()
+    }
+
+    fn takes_fingers(&self, x: f64, y: f64) -> bool {
+        if self.marking() {
+            return true;
+        }
+        self.drawn() && self.part.takes_fingers(x, y)
+    }
+
+    fn finger(
+        &mut self,
+        slot: u32,
+        phase: tilo_session_core::surface::FingerPhase,
+        x: f64,
+        y: f64,
+    ) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.finger(slot, phase, x, y);
+        } else {
+            self.part.finger(slot, phase, x, y);
+        }
+    }
+
+    fn pointer_motion(&mut self, x: f64, y: f64) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.pointer_motion(x, y);
+        } else {
+            self.part.pointer_motion(x, y);
+        }
+    }
+
+    fn pointer_leave(&mut self) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.pointer_leave();
+        } else {
+            self.part.pointer_leave();
+        }
+    }
+
+    fn pointer_button(&mut self, button: u32, pressed: bool) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.pointer_button(button, pressed);
+        } else {
+            self.part.pointer_button(button, pressed);
+        }
+    }
+
+    fn pointer_axis(&mut self, scroll: Scroll) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.pointer_axis(scroll);
+        } else {
+            self.part.pointer_axis(scroll);
+        }
+    }
+
+    fn pointer_modifiers(&mut self, held: tilo_session_core::surface::KeyModifiers) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.pointer_modifiers(held);
+        } else {
+            self.part.pointer_modifiers(held);
+        }
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        if self.marking() {
+            return true;
+        }
+        // A studio in sight takes the keys: its chords put it away, whatever
+        // window has the focus behind it.
+        self.drawn()
+    }
+
+    fn claim_key(
+        &mut self,
+        key: &SurfaceKey,
+        locked: bool,
+        inhibited: bool,
+    ) -> tilo_session_core::surface::KeyClaim {
+        if self.marking() {
+            // The editor's own keys: Escape puts it away, the arrows nudge a
+            // selection, Enter keeps what it drew.
+            return tilo_session_core::surface::KeyClaim::Take;
+        }
+        // Escape while the studio stands is the studio's: it puts the bar away
+        // rather than reaching what lies under it, as a press beside the bar is
+        // the bar's. Enter and Space settle a choice the bar is making for an app,
+        // as they did on the bar the session drew itself.
+        if key.pressed
+            && self.drawn()
+            && matches!(
+                key.keysym,
+                xkeysym::key::Escape | xkeysym::key::Return | xkeysym::key::space
+            )
+        {
+            return tilo_session_core::surface::KeyClaim::Take;
+        }
+        if self.drawn() {
+            // What a field the view draws answers — its text, the keys that move
+            // in one — is the view's, as any part's is.
+            return ShellSurface::claim_key(&mut self.part, key, locked, inhibited);
+        }
+        tilo_session_core::surface::KeyClaim::Pass
+    }
+
+    fn key(&mut self, key: &SurfaceKey) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.key(key);
+            self.take_markup_commands();
+            return;
+        }
+        if key.pressed && self.drawn() {
+            // Escape while the studio stands puts it away: the session's layer is
+            // what the view's Escape means.
+            if key.keysym == xkeysym::key::Escape {
+                self.state.presentation().close();
+                return;
+            }
+            // Enter or Space takes what an app asked the person to pick when they
+            // pressed nothing themselves: the window in front, as the bar this
+            // build drew itself did. An area nobody drew is no selection.
+            if matches!(key.keysym, xkeysym::key::Return | xkeysym::key::space) {
+                if self.state.link().scene().asking == Some(Selection::Window) {
+                    self.take_asked_window();
+                    return;
+                }
+                if self.state.link().scene().asking == Some(Selection::Area) {
+                    return;
+                }
+            }
+        }
+        // A press that began before the studio was shown is not the person's
+        // answer to it.
+        let already_pressing = key.pressed
+            && self
+                .state
+                .presentation()
+                .opened_at()
+                .is_some_and(|shown| key.at < shown);
+        if !already_pressing {
+            self.part.key(key);
+        }
+        self.take_view_effects();
+    }
+
+    fn text_input(&self) -> Option<SurfaceTextInput> {
+        if let Some(markup) = self.markup.as_ref() {
+            return markup.text_input();
+        }
+        self.part.text_input()
+    }
+
+    fn ime(&mut self, event: SurfaceIme) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.ime(event);
+        } else {
+            self.part.ime(event);
+        }
+    }
+
+    fn prepare_frame(&mut self) -> bool {
+        // The bar on its way out has drawn its leave: only then is nothing of
+        // the studio on screen.
+        if self.state.presentation().phase() == Phase::Leaving {
+            // What the view drew is no longer drawn: the frame that clears it is owed, whether or
+            // not the view itself had anything left to draw.
+            if self.part.is_open() {
+                let _ = self.part.prepare_frame();
+                self.part.close();
+            }
+            self.state.presentation().gone();
+            self.close_markup();
+            return true;
+        }
+        let changed = self.dirty.replace(false);
+        self.sync_view();
+        self.take_markup_picture();
+        self.close_when_marked();
+        if let Some(markup) = self.markup.as_mut() {
+            let drew = markup.prepare_frame();
+            self.take_markup_commands();
+            return drew || changed;
+        }
+        if !self.drawn() {
+            return changed;
+        }
+        let drew = self.part.prepare_frame();
+        self.take_view_effects();
+        drew || changed
+    }
+
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        if let Some(markup) = self.markup.as_ref() {
+            return markup.next_deadline();
+        }
+        self.drawn().then(|| self.part.next_deadline()).flatten()
+    }
+
+    fn set_frame_interval(&mut self, interval: std::time::Duration) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.set_frame_interval(interval);
+        } else {
+            self.part.set_frame_interval(interval);
+        }
+    }
+
+    fn cursor(&self) -> tilo_session_core::surface::CursorIcon {
+        match self.markup.as_ref() {
+            Some(markup) => markup.cursor(),
+            None => self.part.cursor(),
+        }
+    }
+
+    fn backdrops(&self) -> Vec<tilo_session_core::surface::BackdropRequest> {
+        match self.markup.as_ref() {
+            Some(markup) => markup.backdrops(),
+            None => self.part.backdrops(),
+        }
+    }
+
+    fn set_backdrops(&mut self, images: Vec<Option<tilo_session_core::surface::BackdropImage>>) {
+        if let Some(markup) = self.markup.as_mut() {
+            markup.set_backdrops(images);
+        } else {
+            self.part.set_backdrops(images);
+        }
+    }
+
+    fn outputs_changed(&mut self, outputs: &[SurfaceOutput]) {
+        self.outputs = outputs.to_vec();
+        self.follow_place();
     }
 }
 
@@ -186,7 +1061,10 @@ impl Published for Layer {
     }
 
     fn revision(&self) -> Option<u64> {
-        Published::revision(&self.widgets)
+        match self.markup.as_ref() {
+            Some(markup) => Published::revision(markup),
+            None => Published::revision(&self.part),
+        }
     }
 
     fn invoke(
@@ -199,10 +1077,17 @@ impl Published for Layer {
     }
 
     fn accessible_labels(&mut self) -> Vec<String> {
+        if self.marking() {
+            return self
+                .markup
+                .as_mut()
+                .map(Published::accessible_labels)
+                .unwrap_or_default();
+        }
         if !self.drawn() {
             return Vec::new();
         }
-        Published::accessible_labels(&mut self.widgets)
+        Published::accessible_labels(&mut self.part)
     }
 
     fn offered(&self) -> bool {
@@ -212,8 +1097,11 @@ impl Published for Layer {
     }
 
     fn a11y_tree(&mut self) -> Option<ui::accesskit::TreeUpdate> {
+        if self.marking() {
+            return self.markup.as_mut().and_then(Published::a11y_tree);
+        }
         self.drawn()
-            .then(|| Published::a11y_tree(&mut self.widgets))
+            .then(|| Published::a11y_tree(&mut self.part))
             .flatten()
     }
 
@@ -226,14 +1114,27 @@ impl Published for Layer {
         target: ui::accesskit::NodeId,
         action: &tilo_ui_base::a11y::Action,
     ) -> bool {
-        self.drawn() && Published::a11y_action(&mut self.widgets, target, action)
+        if self.marking() {
+            return self
+                .markup
+                .as_mut()
+                .is_some_and(|markup| Published::a11y_action(markup, target, action));
+        }
+        self.drawn() && Published::a11y_action(&mut self.part, target, action)
     }
 
     fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
+        if self.marking() {
+            return self
+                .markup
+                .as_mut()
+                .map(Published::controls)
+                .unwrap_or_default();
+        }
         if !self.drawn() {
             return Vec::new();
         }
-        Published::controls(&mut self.widgets)
+        Published::controls(&mut self.part)
     }
 
     fn press(&mut self, name: &str) -> Result<(), String> {
@@ -245,10 +1146,15 @@ impl Published for Layer {
         name: &str,
         action: ui::window_targets::TargetAction,
     ) -> Result<(), String> {
+        if let Some(markup) = self.markup.as_mut() {
+            let pressed = Published::press_action(markup, name, action);
+            self.take_markup_commands();
+            return pressed;
+        }
         if !self.drawn() {
             return Err(format!("no control named {name}"));
         }
-        Published::press_action(&mut self.widgets, name, action)
+        Published::press_action(&mut self.part, name, action)
     }
 
     fn wants_keyboard(&self) -> bool {
@@ -256,134 +1162,15 @@ impl Published for Layer {
     }
 }
 
-impl ShellSurface for Layer {
-    fn layers(&self) -> Vec<SurfaceLayer> {
-        if !self.drawn() || self.hidden.get() {
-            return Vec::new();
-        }
-        self.widgets.layers()
-    }
-
-    fn accepts_pointer(&self, _x: f64, _y: f64) -> bool {
-        // The studio is modal on every display while it is drawn: a press
-        // beside the bar is the bar's, which takes it as one outside, as a
-        // press beside a sheet's card was the sheet's.
-        self.drawn()
-    }
-
-    fn pointer_motion(&mut self, x: f64, y: f64) {
-        self.widgets.pointer_motion(x, y);
-    }
-
-    fn pointer_leave(&mut self) {
-        self.widgets.pointer_leave();
-    }
-
-    fn pointer_button(&mut self, button: u32, pressed: bool) {
-        self.widgets.pointer_button(button, pressed);
-    }
-
-    fn pointer_axis(&mut self, scroll: Scroll) {
-        self.widgets.pointer_axis(scroll);
-    }
-
-    fn pointer_modifiers(&mut self, held: tilo_session_core::surface::KeyModifiers) {
-        self.widgets.pointer_modifiers(held);
-    }
-
-    fn wants_keyboard(&self) -> bool {
-        // A studio in sight takes the keys: its chords put it away, whatever
-        // window has the focus behind it.
-        self.drawn()
-    }
-
-    fn claim_key(
-        &mut self,
-        key: &SurfaceKey,
-        _locked: bool,
-        _inhibited: bool,
-    ) -> tilo_session_core::surface::KeyClaim {
-        // Escape while the studio stands is the studio's: it puts the bar away
-        // rather than reaching what lies under it, as a press beside the bar
-        // is the bar's. Every other key is the session's to route.
-        if key.pressed && self.drawn() && key.keysym == xkeysym::key::Escape {
-            tilo_session_core::surface::KeyClaim::Take
-        } else {
-            tilo_session_core::surface::KeyClaim::Pass
-        }
-    }
-
-    fn key(&mut self, key: &SurfaceKey) {
-        // A press that began before the studio was shown is not the person's
-        // answer to it.
-        let already_pressing = key.pressed
-            && self
-                .state
-                .presentation()
-                .opened_at()
-                .is_some_and(|shown| key.at < shown);
-        if !already_pressing {
-            self.widgets.key(key);
-        }
-    }
-
-    fn text_input(&self) -> Option<SurfaceTextInput> {
-        self.widgets.text_input()
-    }
-
-    fn ime(&mut self, event: SurfaceIme) {
-        self.widgets.ime(event);
-    }
-
-    fn prepare_frame(&mut self) -> bool {
-        // The bar on its way out has drawn its leave: only then is nothing of
-        // the studio on screen.
-        let presentation = self.state.presentation();
-        if presentation.phase() == Phase::Leaving
-            && !self.widgets.host().frame_schedule().needs_animation_frame
-        {
-            presentation.gone();
-        }
-        // The surface is driven whether or not it draws: with the bar down it
-        // still takes what the session published, so the next opening shows it.
-        self.follow_place();
-        let changed = self.dirty.replace(false);
-        if !self.drawn() && !changed {
-            return false;
-        }
-        self.widgets.prepare_frame()
-    }
-
-    fn next_deadline(&self) -> Option<std::time::Instant> {
-        self.drawn().then(|| self.widgets.next_deadline()).flatten()
-    }
-
-    fn set_frame_interval(&mut self, interval: std::time::Duration) {
-        self.widgets.set_frame_interval(interval);
-    }
-
-    fn cursor(&self) -> tilo_session_core::surface::CursorIcon {
-        self.widgets.cursor()
-    }
-
-    fn backdrops(&self) -> Vec<tilo_session_core::surface::BackdropRequest> {
-        self.widgets.backdrops()
-    }
-
-    fn set_backdrops(&mut self, images: Vec<Option<tilo_session_core::surface::BackdropImage>>) {
-        self.widgets.set_backdrops(images);
-    }
-
-    fn outputs_changed(&mut self, outputs: &[tilo_session_core::surface::SurfaceOutput]) {
-        self.outputs = outputs.to_vec();
-        self.follow_place();
-    }
-}
-
 /// The studio's layer as the session keeps it, registered for the theme the
 /// person chooses.
-pub(crate) fn layer(state: Studio, scale: f64) -> Rc<RefCell<Layer>> {
-    let layer = Rc::new(RefCell::new(Layer::new(state, scale)));
+pub(crate) fn layer(
+    state: Studio,
+    scale: f64,
+    person: &str,
+    waker: std::task::Waker,
+) -> Rc<RefCell<Layer>> {
+    let layer = Rc::new(RefCell::new(Layer::new(state, scale, person, waker)));
     MOUNTED.with_borrow_mut(|mounted| mounted.push(Rc::downgrade(&layer)));
     layer
 }
@@ -394,7 +1181,8 @@ mod tests {
 
     /// A layer whose presentation stands, over one 1280×800 display.
     fn layer() -> Layer {
-        let mut layer = Layer::new(Studio::default(), 1.0);
+        let waker = std::task::Waker::noop().clone();
+        let mut layer = Layer::new(Studio::default(), 1.0, "person", waker);
         layer.outputs_changed(&[SurfaceOutput {
             rect: (0, 0, 1280, 800),
             scale: 1.0,
@@ -402,9 +1190,8 @@ mod tests {
         layer
     }
 
-    /// The studio's layer costs the loop no frame while it is closed: nothing
-    /// draws, and a pass that changed nothing draws nothing. The bar put up owes
-    /// the one frame that shows it, and none after that one.
+    /// The layer draws nothing while the studio is down: no frame is owed and
+    /// no layer stands. The bar put up owes the frame that shows it.
     #[test]
     fn the_layer_draws_only_when_the_studio_shows_or_something_changed() {
         let mut layer = layer();
@@ -412,28 +1199,32 @@ mod tests {
             !layer.drawn(),
             "nothing of the studio is up until the session puts it up"
         );
-        // The first pass shows what stands (nothing), and every pass after it
-        // costs nothing while the bar is down.
         let _ = layer.prepare_frame();
         assert!(
             !layer.prepare_frame(),
             "an idle closed studio draws no frame"
         );
-
-        // The bar comes up: that is a change, so the pass that follows draws
-        // it; and only its own animation owes frames after that, as the sheet's
-        // did.
+        assert!(
+            layer.layers().is_empty(),
+            "nothing is drawn while it is down"
+        );
         layer.state.presentation().open(false);
         assert!(layer.drawn(), "the bar is up once the session put it up");
         assert!(
             layer.prepare_frame(),
             "the frame that shows the bar it was put up for"
         );
-        assert!(layer.drawn(), "the studio stays up");
-        // A scene published while it stands is a change too.
-        assert!(
-            !layer.prepare_frame() || layer.drawn(),
-            "a pass that changed nothing draws something only while the bar animates"
+    }
+
+    /// A view that names an area the studio could not read names nothing: the
+    /// session takes no picture of where it did not draw.
+    #[test]
+    fn a_region_a_view_names_is_read_as_the_display_pixels_it_gave() {
+        assert_eq!(
+            regions_of(&["40,30,200,120".to_owned()]),
+            [Rect::new(40.0, 30.0, 240.0, 150.0)]
         );
+        assert!(regions_of(&["nonsense".to_owned()]).is_empty());
+        assert!(regions_of(&["40,30,0,120".to_owned()]).is_empty());
     }
 }

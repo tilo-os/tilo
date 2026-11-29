@@ -343,6 +343,13 @@ pub struct Scene {
     /// What an app asked the person to select: the bar comes up choosing
     /// exactly that, and settles the app's request once they took it.
     pub asking: Option<Selection>,
+    /// The area a recording takes, as `[x, y, width, height]` in the desktop's
+    /// logical pixels, each to outline while it records: empty while nothing
+    /// does.
+    pub scope: Vec<[i32; 4]>,
+    /// What something outside the studio opened it on: the view comes up
+    /// choosing exactly that.
+    pub opens_on: Option<CaptureMode>,
     /// Whether the machine's own sound and a microphone may be taken.
     pub system_audio: bool,
     pub microphone: bool,
@@ -484,6 +491,7 @@ impl Link {
 
     /// Whether anything changed since generation `seen`.
     #[must_use]
+    #[cfg(test)]
     pub fn generation(&self) -> u64 {
         self.shared.borrow().scene.generation
     }
@@ -506,17 +514,12 @@ impl Link {
         self.shared.borrow_mut().opens_on = Some(mode);
     }
 
-    /// What the bar opens on, once: nothing after it took it.
+    /// What the bar opens on, while it is asked to: nothing after the view
+    /// opened on it (it is read, never taken, so a view that opens late still
+    /// knows).
     #[must_use]
-    pub fn take_open_on(&self) -> Option<CaptureMode> {
-        self.shared.borrow_mut().opens_on.take()
-    }
-
-    /// Whether the studio is asked to do anything yet.
-    #[must_use]
-    #[cfg(test)]
-    pub fn has_asks(&self) -> bool {
-        !self.shared.borrow().asks.is_empty()
+    pub fn open_on_mode(&self) -> Option<CaptureMode> {
+        self.shared.borrow().opens_on
     }
 
     /// Hand the markup editor the picture `image` draws on, and wake the
@@ -617,16 +620,15 @@ mod tests {
             assert_eq!(Selection::Window.source(), SourceMode::Window);
         }
 
-        phase what_an_app_opened_the_bar_for_is_taken_once;
+        phase what_an_app_opened_the_bar_for_is_what_the_view_reads;
         {
             use CaptureMode;
             let link = Link::default();
-            assert_eq!(link.take_open_on(), None, "nothing opened it yet");
+            assert_eq!(link.open_on_mode(), None, "nothing opened it yet");
             link.open_on(CaptureMode::Pip);
-            assert_eq!(link.take_open_on(), Some(CaptureMode::Pip));
-            assert_eq!(link.take_open_on(), None, "the bar opens on it once");
+            assert_eq!(link.open_on_mode(), Some(CaptureMode::Pip));
             link.open_on(CaptureMode::Recording);
-            assert_eq!(link.take_open_on(), Some(CaptureMode::Recording));
+            assert_eq!(link.open_on_mode(), Some(CaptureMode::Recording));
         }
 
         phase what_the_session_hands_is_what_the_studio_reads_back;

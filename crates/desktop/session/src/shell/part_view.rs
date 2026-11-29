@@ -376,6 +376,9 @@ pub struct PartView {
     /// keyboard. A docked view takes presses and fingers only where it draws, never the keys,
     /// and a press elsewhere is no press on it.
     dock: Option<(i32, i32, u32, u32)>,
+    /// The theme the view draws in: the person's, handed in when it changes; the toolkit's own
+    /// while nobody said.
+    theme: tilo_ui_base::Theme,
 }
 
 /// Whether the view `view` (an id) of `meta` fills a whole screen (`screen "Lock screen"`): a
@@ -396,6 +399,15 @@ impl PartView {
         }
     }
 
+    /// Draw the view and the one it next opens with in `theme`: the person's palette, tokens and
+    /// fonts, as the session's presentation settings hand them to every surface.
+    pub fn set_theme(&mut self, theme: tilo_ui_base::Theme) {
+        self.theme = theme.clone();
+        if let Some(open) = self.open.as_mut() {
+            open.widgets.set_theme(theme);
+        }
+    }
+
     /// The host of `part`'s tilolang views at `scale`, taking the pointer and the keys while
     /// `focused` says the part's surface is the one over the desktop.
     #[must_use]
@@ -410,6 +422,7 @@ impl PartView {
             pressed_outside: false,
             at: None,
             dock: None,
+            theme: tilo_ui_base::Theme::dark(),
         }
     }
 
@@ -689,6 +702,7 @@ impl PartView {
         let (x, w) = space(ax, x0, width);
         let (y, h) = space(ay, y0, height);
         if let Some(open) = self.open.as_mut() {
+            open.widgets.set_theme(self.theme.clone());
             open.widgets.set_placement(Placement {
                 origin: (x, y),
                 size: (w, h),

@@ -25,10 +25,20 @@ pub struct Shown {
     pub open: bool,
     /// Which opening this is: a view shows each one afresh.
     pub opening: u64,
+    /// The display the studio stands over, `[x, y, width, height]` in the
+    /// desktop's logical pixels, so a view turns its own fractions into the
+    /// display's pixels and names what it drew to the session.
+    pub display: [i32; 4],
     /// What an app asked the person to select: `window` or `area`, else empty.
     pub asking: String,
+    /// What the studio was opened on: `screenshot`, `recording`,
+    /// `picture_in_picture`, else empty for the last kind used.
+    pub opens_on: String,
     /// The windows a capture may take, focused first.
     pub windows: Vec<Window>,
+    /// The area a recording takes, as `x, y, width, height` in turn for each, in the
+    /// desktop's logical pixels: empty while nothing records.
+    pub scope: Vec<i32>,
     /// Whether the machine's own sound and a microphone may be taken.
     pub system_audio: bool,
     pub microphone: bool,
@@ -159,11 +169,21 @@ pub(crate) fn shown(scene: &Scene, presentation: &Presentation) -> Shown {
     Shown {
         open: presentation.is_drawn(),
         opening: presentation.openings(),
+        display: presentation
+            .place()
+            .map_or([0, 0, 0, 0], |(x, y, w, h)| [x, y, w, h]),
         asking: match scene.asking {
             Some(crate::captures::link::Selection::Window) => "window".to_owned(),
             Some(crate::captures::link::Selection::Area) => "area".to_owned(),
             None => String::new(),
         },
+        opens_on: match scene.opens_on {
+            Some(tilo_ui_capture::CaptureMode::Screenshot) => "screenshot".to_owned(),
+            Some(tilo_ui_capture::CaptureMode::Recording) => "recording".to_owned(),
+            Some(tilo_ui_capture::CaptureMode::Pip) => "picture_in_picture".to_owned(),
+            None => String::new(),
+        },
+        scope: scene.scope.iter().flatten().copied().collect(),
         windows: scene
             .windows
             .iter()

@@ -675,7 +675,20 @@ fn bar_down(session: &mut Session, display: &str, shell: &[u8]) {
             .compositor()
             .screenshot(display)
             .expect("a picture of the display");
-        if shot.rgba == shell {
+        // A frame drawn again after the studio leaves re-rasterizes the soft shadows under it and
+        // the chrome the pointer lit, a fraction of a per cent of it. What of the studio itself
+        // would remain — its dimmed display, its card — covers the display.
+        let off = |(now, was): (&[u8], &[u8])| {
+            now.iter().zip(was).any(|(now, was)| now.abs_diff(*was) > 4)
+        };
+        let total = shot.rgba.len() / 4;
+        let mismatches = shot
+            .rgba
+            .chunks_exact(4)
+            .zip(shell.chunks_exact(4))
+            .filter(|pair| off(*pair))
+            .count();
+        if mismatches * 100 <= total {
             return;
         }
         if std::time::Instant::now() >= deadline {
@@ -685,11 +698,28 @@ fn bar_down(session: &mut Session, display: &str, shell: &[u8]) {
                 .chunks_exact(4)
                 .zip(shell.chunks_exact(4))
                 .enumerate()
-                .filter(|(_, (now, was))| now != was)
+                .filter(|(_, pair)| off(*pair))
                 .map(|(at, _)| (at % width, at / width))
                 .collect();
+            let bounds = differing.iter().fold(
+                (usize::MAX, usize::MAX, 0usize, 0usize),
+                |(x0, y0, x1, y1), (x, y)| (x0.min(*x), y0.min(*y), x1.max(*x), y1.max(*y)),
+            );
+            let reading = session.read(STUDIO);
+            let open = reading.as_ref().map(|read| read["open"].clone());
+            let sample: Vec<([u8; 4], [u8; 4])> = differing
+                .iter()
+                .take(4)
+                .map(|(x, y)| {
+                    let at = (y * width + x) * 4;
+                    let four =
+                        |bytes: &[u8]| [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]];
+                    (four(&shot.rgba), four(shell))
+                })
+                .collect();
             panic!(
-                "the studio stayed on {display}: {} pixels differ, at {:?}",
+                "the studio stayed on {display}: {} pixels differ, at {:?}, bounds {bounds:?}, \
+                 open {open:?}, colours {sample:?}",
                 differing.len(),
                 &differing[..differing.len().min(8)]
             );
@@ -742,6 +772,15 @@ fn a_portal_area_request_is_the_rectangle_the_person_draws_on_that_display() {
         .expect("the compositor shows the window");
     assert!(x >= WIDTH, "the window stands on the second display");
 
+    // The shell the picture is compared against is read with the pointer where the drag will
+    // leave it, so what the pointer itself lights up is the same before and after.
+    input(
+        &mut session,
+        InputEvent::PointerMotion {
+            x: f64::from(x + 240),
+            y: f64::from(y + 150),
+        },
+    );
     let shell = quiet_shell(&mut session, "HDMI-A-1");
     let asking = ask_in_background(&capture, CaptureTarget::Area);
     bar_up(&mut session, "HDMI-A-1", &shell);
@@ -790,15 +829,24 @@ fn a_portal_window_request_is_the_window_the_person_picks() {
     settle(&mut session, 4);
     let (_, (x, y, width, height)) = window(session.compositor(), "org.example.Terminal")
         .expect("the compositor shows the window");
-
-    let shell = quiet_shell(&mut session, "eDP-1");
-    let asking = ask_in_background(&capture, CaptureTarget::Window);
-    bar_up(&mut session, "eDP-1", &shell);
-    // The person picks the window with the pointer and takes it.
     let centre = (
         f64::from(x) + f64::from(width) / 2.0,
         f64::from(y) + f64::from(height) / 2.0,
     );
+
+    // The shell the picture is compared against is read with the pointer where the press will
+    // leave it, so what the pointer itself lights up is the same before and after.
+    input(
+        &mut session,
+        InputEvent::PointerMotion {
+            x: centre.0,
+            y: centre.1,
+        },
+    );
+    let shell = quiet_shell(&mut session, "eDP-1");
+    let asking = ask_in_background(&capture, CaptureTarget::Window);
+    bar_up(&mut session, "eDP-1", &shell);
+    // The person picks the window with the pointer and takes it.
     draw(&mut session, centre, centre);
     tap(&mut session, super::keys::ENTER);
 
