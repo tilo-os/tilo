@@ -1157,9 +1157,13 @@ fn refused_the_camera(p: CapturePreferences) -> Bool {
 // ---------------------------------------------------------------- views
 view viewfinder(c: Camera) {
     // The window asks this device for its cameras, and starts the moving picture when it has one,
-    // after the frame stands: an opening the detail level causes (a place pushed over the
-    // viewfinder) never waits on a device.
-    after 0s: look_on_open(c)
+    // once the frame stands: an opening the detail level causes (a place pushed over the
+    // viewfinder) never waits on a device, and the asking does not run again for every frame the
+    // answer draws.
+    state asked: Bool = false
+    if not asked {
+        after 0s: look_on_open(c).then(set(asked, true))
+    }
     let p = prefs_read(c)
     let counting = p.shutter_at != .none
     let recording = p.recording != ""
