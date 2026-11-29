@@ -620,8 +620,14 @@ fn held_entries(store: &dyn tilo_service::WorkspaceStore) -> Result<Vec<Entry>, 
     let mut query = collab_types::store::Query::of(RECORD_KIND, MAX_ENTRIES);
     let mut held = Vec::new();
     loop {
-        let Reply::Page(page) = command(store, &Command::Query(query.clone()))? else {
-            return Err("the workspace answered a query of the deadlines with no page".into());
+        let page = match command(store, &Command::Query(query.clone()))? {
+            Reply::Page(page) => page,
+            // The store has not answered yet: the deadlines are read again on the pass after
+            // it does, as the session asks its store again then.
+            Reply::Pending => {
+                return Err("the workspace's store has not answered the deadlines yet".into());
+            }
+            _ => return Err("the workspace answered a query of the deadlines with no page".into()),
         };
         for (app, record) in page.resources {
             let entries = match record.fields.get(ENTRIES_FIELD) {

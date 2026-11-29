@@ -314,6 +314,10 @@ impl Foreign {
             .borrow()
             .iter()
             .any(|waited| error.contains(waited.as_str()))
+            // A read of the store's own resources whose answer is on its way waits too: the
+            // store names no reading to ask for, so it is kept as the store's own words
+            // ([`crate::store::NOT_ANSWERED`]) rather than remembered per read.
+            || crate::store::not_answered(error)
     }
 
     /// Forget the waiting errors gathered so far: a turn's tree is built afresh, and what it
@@ -955,6 +959,16 @@ pub fn known_key() -> StateKey {
 #[must_use]
 pub fn packages_key() -> StateKey {
     StateKey::runtime(crate::view_state::LENS_WINDOW, None, "$packages-arrived")
+}
+
+/// The view state slot that moves every time the store this runtime's resources are kept in
+/// answers a read it had not answered yet ([`crate::store::NOT_ANSWERED`]): a view that drew its
+/// waiting state for such a read runs again and draws what the store answered. The store names
+/// no record for a read, so nothing a record moving carries this; the host says it
+/// ([`crate::Runtime::store_answered`]).
+#[must_use]
+pub fn store_answered_key() -> StateKey {
+    StateKey::runtime(crate::view_state::LENS_WINDOW, None, "$store-answered")
 }
 
 /// The apps whose package a view read a resource of, or called a view of, before the package

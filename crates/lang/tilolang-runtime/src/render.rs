@@ -569,10 +569,12 @@ impl Core {
             changes_at: None,
             shown: Vec::new(),
         };
-        // The call runs again when the reading it waited on comes, or when the package of the
-        // app whose type no loaded package declared arrives ([`crate::foreign::packages_key`]).
+        // The call runs again when the reading it waited on comes, when the store it read answers
+        // a read it had not answered yet, or when the package of the app whose type no loaded
+        // package declared arrives ([`crate::foreign::packages_key`]).
         for key in [
             crate::foreign::arrived_key(),
+            crate::foreign::store_answered_key(),
             crate::foreign::packages_key(),
         ] {
             let generation = self.view_states.borrow().generation(&key);

@@ -401,6 +401,10 @@ pub trait WorkspaceStore {
     /// the app `app` in the workspace, with the reply in the same encoding. Bytes, as an app's
     /// connection carries them, so the session's services link no store of their own.
     ///
+    /// A store the device's daemon holds may answer the store's [`Pending`](collab_types::store::wire::Reply::Pending)
+    /// reply: it has not answered yet, which is not a refusal. A reader that meets it treats the
+    /// command as one to ask again, and the views that read it as waiting, never failed.
+    ///
     /// # Errors
     /// The workspace's store cannot be reached, or refused the command.
     fn command(&self, app: &str, command: &[u8]) -> Result<Vec<u8>, String>;

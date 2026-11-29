@@ -2569,7 +2569,14 @@ impl ResourceStore {
             self.inner.reach.borrow_mut().clear();
             self.inner.queried.borrow_mut().clear();
         }
-        self.inner.port.command(command).map_err(backend)
+        // A store that has not answered yet is not one that failed: the read waits, and is asked
+        // again once the answer comes, so a view draws its waiting state rather than a failure.
+        match self.inner.port.command(command) {
+            Ok(Reply::Pending) => Err(StoreError::Pending(
+                tilolang_runtime::store::NOT_ANSWERED.to_owned(),
+            )),
+            answered => answered.map_err(backend),
+        }
     }
 
     /// Sends what was committed, as one batch, unless a run or a trial run is open.

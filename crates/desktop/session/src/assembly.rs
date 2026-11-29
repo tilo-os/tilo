@@ -428,6 +428,10 @@ pub(crate) struct Shared {
     /// the session runs itself keep their resources, as the apps' windows do.
     #[cfg(target_os = "linux")]
     pub(crate) held_stores: crate::app_stores::HeldStores,
+    /// The apps whose store answered a command a pass had given up waiting for: what the views
+    /// that waited for it run again on, taken by the pass that follows the shell.
+    #[cfg(target_os = "linux")]
+    pub(crate) store_answers: crate::app_stores::StoreAnswers,
     /// The workspaces the device's daemon holds, as the session reads and writes a record of theirs
     /// itself: the record a window carries to another workspace. `None` until it holds them.
     #[cfg(target_os = "linux")]

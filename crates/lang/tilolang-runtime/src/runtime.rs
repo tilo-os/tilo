@@ -626,6 +626,17 @@ impl Runtime {
         Ok(self.core.take_reading(target, json))
     }
 
+    /// Say the store this runtime's resources are kept in answered a read it had not answered
+    /// yet ([`crate::store::NOT_ANSWERED`]): the views that drew their waiting state for it run
+    /// again, and read what the store answered.
+    ///
+    /// A host says this where its store answers a command a pass had given up waiting for: the
+    /// read is asked again, the store answers it at once, and what a view showed as waiting is
+    /// drawn as the resource it read.
+    pub fn store_answered(&self) {
+        self.core.store_answered();
+    }
+
     /// Say this host publishes nothing of `target`, and nothing is coming: a device without the
     /// resource, or a host with no service that publishes it at all.
     ///

@@ -750,6 +750,17 @@ impl Host for Core {
 }
 
 impl Core {
+    /// Say the store this runtime's resources are kept in answered a command it had not answered
+    /// yet ([`crate::store::NOT_ANSWERED`]): the views that drew their waiting state for it run
+    /// again, and read what the store answered.
+    pub(crate) fn store_answered(&self) {
+        let key = crate::foreign::store_answered_key();
+        let mut states = self.view_states.borrow_mut();
+        let moved = states.generation(&key).saturating_add(1);
+        let seen = i64::try_from(moved).unwrap_or(i64::MAX);
+        states.set(key, crate::value::Value::Int(seen));
+    }
+
     /// Take `json` as the reading of `target`, a resource of another app: the views that read it
     /// run again. Whether it differs from the reading held.
     pub(crate) fn take_reading(&self, target: &crate::value::ResourceRef, json: Json) -> bool {

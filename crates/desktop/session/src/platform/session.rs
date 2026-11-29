@@ -804,8 +804,15 @@ impl Session {
             );
         }
         // The stores of the workspaces the daemon keeps, as the apps the session runs itself read
-        // and write their resources in them.
-        let held_stores = crate::app_stores::held_stores(daemon.clone(), view.clone());
+        // and write their resources in them: an answer a pass went on without wakes the loop and
+        // the app whose store answered is told on `store_answers`, so its views run again.
+        let store_answers = crate::app_stores::StoreAnswers::default();
+        let held_stores = crate::app_stores::held_stores(
+            daemon.clone(),
+            view.clone(),
+            options.wake.handle(),
+            store_answers.clone(),
+        );
         // The content the workspaces' records reference: the device's daemon keeps it on the one
         // shelf its records' content lives on, beside their records, and serves it on its
         // document-media socket, where this session reads and keeps it.
@@ -2125,6 +2132,7 @@ impl Session {
             joins: Rc::default(),
             document_reads,
             held_stores,
+            store_answers,
             device_workspaces: RefCell::new(device_workspaces),
             app_stores: RefCell::default(),
             records_moved: changes.reader(),

@@ -591,6 +591,8 @@ impl DaemonShell {
 
 impl Inner {
     async fn ask(&self, call: ShellCall) -> Result<ShellReply, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        holds::wait(&call).await?;
         let link = self.link.as_ref().map_err(Clone::clone)?;
         match link.call(call).await {
             Ok(reply) => Ok(reply),
@@ -601,6 +603,88 @@ impl Inner {
                 Err(reconnecting(&link.link_status()))
             }
             Err(error) => Err(format!("the device's daemon: {error}")),
+        }
+    }
+}
+
+/// The daemon's answers a test holds back, and then lets through or fails: what a test of what a
+/// session draws while one of its reads is on its way waits on.
+#[cfg(any(test, feature = "test-support"))]
+pub mod holds {
+    use std::sync::{Arc, Mutex};
+
+    use runtime_collab::wire::shell::ShellCall;
+    use tilo_lock::MutexRecover as _;
+
+    /// The answers this process holds, while a test's [`Hold`] stands.
+    static HELD: Mutex<Option<Arc<Gate>>> = Mutex::new(None);
+
+    struct Gate {
+        /// What the hold answers: the calls it keeps back.
+        matching: Box<dyn Fn(&ShellCall) -> bool + Send + Sync>,
+        /// What the held calls are answered with: nothing while they wait, then the answer.
+        verdict: tokio::sync::watch::Sender<Option<Result<(), String>>>,
+        /// Kept open so the answer given before a call waits is still there when it does.
+        _kept: tokio::sync::watch::Receiver<Option<Result<(), String>>>,
+    }
+
+    /// The daemon's answers to the calls a test names, held until it says how they end. Dropping
+    /// it lets every held call through.
+    #[must_use]
+    pub struct Hold(Arc<Gate>);
+
+    impl Hold {
+        /// Let the held calls through to the daemon.
+        pub fn release(&self) {
+            let _ = self.0.verdict.send(Some(Ok(())));
+        }
+
+        /// Answer the held calls with `why` in place of the daemon's answer.
+        pub fn fail(&self, why: &str) {
+            let _ = self.0.verdict.send(Some(Err(why.to_owned())));
+        }
+    }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            self.release();
+            *HELD.lock_recover() = None;
+        }
+    }
+
+    /// Hold the daemon's answers to the calls `matching` names, from now on, until the returned
+    /// hold ends them.
+    pub fn hold(matching: impl Fn(&ShellCall) -> bool + Send + Sync + 'static) -> Hold {
+        let (verdict, kept) = tokio::sync::watch::channel(None);
+        let gate = Arc::new(Gate {
+            matching: Box::new(matching),
+            verdict,
+            _kept: kept,
+        });
+        *HELD.lock_recover() = Some(Arc::clone(&gate));
+        Hold(gate)
+    }
+
+    /// Answer `call` where a hold keeps it back: the wait, then the answer the test gave.
+    ///
+    /// # Errors
+    /// The words [`Hold::fail`] gave, once the test failed the call.
+    pub(crate) async fn wait(call: &ShellCall) -> Result<(), String> {
+        let Some(gate) = HELD.lock_recover().clone() else {
+            return Ok(());
+        };
+        if !(gate.matching)(call) {
+            return Ok(());
+        }
+        let mut verdict = gate.verdict.subscribe();
+        loop {
+            let answered = verdict.borrow().clone();
+            if let Some(answered) = answered {
+                return answered;
+            }
+            if verdict.changed().await.is_err() {
+                return Ok(());
+            }
         }
     }
 }

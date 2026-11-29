@@ -354,6 +354,11 @@ pub enum Reply {
     Sealed {
         sealed: bool,
     },
+    /// The store has not answered the command yet: its answer is on its way (the workspace is
+    /// still opening, or the device's daemon is slow to answer), and the command is asked again
+    /// once it comes. A read that meets it is waiting, never failed: the view that read draws
+    /// its waiting state, and runs again when the answer arrives.
+    Pending,
 }
 
 impl Reply {

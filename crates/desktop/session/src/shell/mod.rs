@@ -585,6 +585,17 @@ impl Shell {
         self.record_kept
     }
 
+    /// The store of `app` answered a command a pass went on without: the parts' views that drew
+    /// their waiting state for it run again, and draw what the store answered.
+    pub(crate) fn store_answered(&self, app: &str) {
+        if app != self.app {
+            return;
+        }
+        for (_, part) in &self.parts {
+            part.borrow_mut().store_answered();
+        }
+    }
+
     /// Another of the person's devices wrote the shell's record: what was read of it is read again.
     pub(crate) fn record_moved(&self) {
         self.record.moved();
@@ -2488,6 +2499,12 @@ impl crate::Session {
         let Some(shell) = self.shell.as_mut() else {
             return Ok(());
         };
+        // What the device's daemon answered a pass that went on without it: the views that
+        // waited for it run again, and this pass draws what the store answered. Nothing of the
+        // person's was pressed for it: the answer is enough.
+        for app in self.shared.store_answers.take() {
+            shell.store_answered(&app);
+        }
         // The styles the device offers, followed as its daemon publishes them, so a style a
         // person or their agent installed is offered without a restart (shell.md §6).
         shell.follow_styles();

@@ -1744,6 +1744,15 @@ impl ShellPart {
         self.again = true;
     }
 
+    /// The shell's store answered a command a pass went on without: the views that drew their
+    /// waiting state for it run again, and the part draws what the store answered.
+    pub(crate) fn store_answered(&mut self) {
+        if let Some(host) = self.instance.host() {
+            host.runtime().store_answered();
+        }
+        self.again = true;
+    }
+
     /// Whether the window holds something for the instance it has not sent: the space a layout
     /// gave a view, or what the person did. The part turns to hand it over, so a view is told
     /// the space it has without anything being touched, rather than at the person's next press.

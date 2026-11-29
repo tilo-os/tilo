@@ -239,20 +239,61 @@ pub(crate) type HeldStores = std::rc::Rc<
 
 /// The stores of the workspaces the daemon `daemon` keeps, asked on the session's link to it,
 /// each deciding what runs into it by the person's access as `view` reads the workspace's policy.
-/// None without a view: a session that reads no workspace's policy runs nothing into one.
+/// None without a view: a session that reads no workspace's policy runs nothing into one. `wake`
+/// wakes the session's loop, and the apps whose store answered a pass that went on are told on
+/// `answers`, so the views that waited for an answer run again.
 pub(crate) fn held_stores(
     daemon: tilo_session_client::daemon_documents::DaemonShell,
     view: Option<std::sync::Arc<tilo_session_client::workspace_view::WorkspaceView>>,
+    wake: tilo_service::Wake,
+    answers: StoreAnswers,
 ) -> HeldStores {
     std::rc::Rc::new(move |workspace, _runtime| {
         daemon.link().ok()?;
+        let told = std::sync::Arc::new(Told {
+            held: std::sync::Mutex::default(),
+            answers: answers.clone(),
+            wake: std::sync::Arc::clone(&wake),
+        });
         Some(std::rc::Rc::new(HeldStore {
             daemon: daemon.clone(),
             view: std::sync::Arc::clone(view.as_ref()?),
             workspace,
-            asked: std::sync::Mutex::default(),
+            asked: std::sync::Mutex::new(Asked {
+                pending: std::collections::HashMap::new(),
+                telling: Some(std::sync::Arc::clone(&told)),
+            }),
+            told,
         }))
     })
+}
+
+/// The apps whose store answered a command a pass had given up waiting for, since the session
+/// last took them: what the views that waited for it run again on.
+#[derive(Clone, Default)]
+pub(crate) struct StoreAnswers(
+    std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+);
+
+impl StoreAnswers {
+    /// Say `app`'s store answered a command a pass waited on: its views run again.
+    fn answered(&self, app: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(app.to_owned());
+    }
+
+    /// The apps whose store answered since this was last asked.
+    pub(crate) fn take(&self) -> Vec<String> {
+        let taken = std::mem::take(
+            &mut *self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        taken.into_iter().collect()
+    }
 }
 
 /// The store of one workspace the device's daemon keeps, as the apps the session runs itself
@@ -267,6 +308,8 @@ struct HeldStore {
     /// thread of its own, and the service that asked reads the answer when it asks again, so the
     /// session's loop never waits on its device.
     asked: std::sync::Mutex<Asked>,
+    /// What a pass that gave up on an answer is told when it comes ([`Told`]).
+    told: std::sync::Arc<Told>,
 }
 
 /// How long a command waits for the daemon before the loop goes on without it: a device that
@@ -304,11 +347,126 @@ fn patience() -> std::time::Duration {
     }
 }
 
+/// Why a command's answer is not here: it is on its way, and the read that asked it waits for
+/// the pass that reads it. A device that answers at once answers within a pass's patience.
+const ON_ITS_WAY: &str = "the device's answer is on its way";
+/// Why a command's answer is not here and never will be: the thread that asked it was dropped
+/// before it answered.
+const DROPPED: &str = "the device's answer was dropped";
+
 /// The answers the daemon is giving, by app and command: each asked once, read by the pass that
 /// asks again.
 #[derive(Default)]
 struct Asked {
     pending: std::collections::HashMap<String, std::sync::mpsc::Receiver<Result<Vec<u8>, String>>>,
+    /// What an answer a pass gave up on tells ([`Told`]): set by the store, and none for a
+    /// command asked with nothing to wake.
+    telling: Option<std::sync::Arc<Told>>,
+}
+
+/// The answers the daemon gave a pass that had gone on without them, and the apps that pass read
+/// again: one place, so a pass that gives up on an answer and the thread that answers it decide
+/// between them, under one lock, whether the pass is to be woken or the answer kept.
+struct Told {
+    held: std::sync::Mutex<GaveUp>,
+    /// The apps whose store answered, taken by the session's pass.
+    answers: StoreAnswers,
+    /// What wakes the session's loop for them.
+    wake: tilo_service::Wake,
+}
+
+#[derive(Default)]
+struct GaveUp {
+    /// The commands a pass gave up waiting for: their answer, when it comes, is kept for the
+    /// read that asks again, and the views that waited are woken for it.
+    waited: std::collections::BTreeSet<String>,
+    /// What the daemon answered a command a pass gave up waiting for, until the read that asks
+    /// again takes it.
+    answers: std::collections::HashMap<String, Result<Vec<u8>, String>>,
+}
+
+impl Told {
+    /// How many answers a store keeps for passes that went on: what a session's views wait on at
+    /// once, with room; past it the oldest are let go, and the read that wanted one asks again.
+    const KEPT: usize = 256;
+
+    /// The daemon answered `key`: keep it for the pass that asks again, and wake that pass when
+    /// one had given up on it.
+    fn answered(&self, key: &str, answer: &Result<Vec<u8>, String>) {
+        let waited = {
+            let mut held = self.lock();
+            if held.answers.len() >= Self::KEPT {
+                held.answers.clear();
+            }
+            held.answers.insert(key.to_owned(), answer.clone());
+            held.waited.remove(key)
+        };
+        if waited {
+            self.answers.answered(app_of(key));
+            (self.wake)();
+        }
+    }
+
+    /// A pass gave up waiting for `key`: the answer that came as it did, which the pass reads now,
+    /// or none, kept for the pass that asks again.
+    fn gave_up(&self, key: &str) -> Option<Result<Vec<u8>, String>> {
+        let mut held = self.lock();
+        if let Some(answer) = held.answers.remove(key) {
+            return Some(answer);
+        }
+        held.waited.insert(key.to_owned());
+        None
+    }
+
+    /// Where `key` stands: the answer the daemon gave since a pass took what it had, a pass
+    /// waiting for it, or neither — the command is asked now.
+    fn kept(&self, key: &str) -> Kept {
+        let mut held = self.lock();
+        if let Some(answer) = held.answers.remove(key) {
+            return Kept::Answer(answer);
+        }
+        if held.waited.contains(key) {
+            Kept::Coming
+        } else {
+            Kept::Ask
+        }
+    }
+
+    /// The answer came within the pass that asked: what it read is that answer, so nothing is kept
+    /// for a pass that asks again and no wake is owed for it.
+    fn read_by_pass(&self, key: &str) {
+        let mut held = self.lock();
+        held.answers.remove(key);
+        held.waited.remove(key);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, GaveUp> {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Where a command stands in the store ([`Told::kept`]).
+enum Kept {
+    /// The daemon answered it: what it said.
+    Answer(Result<Vec<u8>, String>),
+    /// A pass is waiting for its answer: the read waits, and that pass is woken when it comes.
+    Coming,
+    /// Nothing is waiting for it: it is asked now.
+    Ask,
+}
+
+/// The app a command's key names ([`HeldStore::command`]): the part before the first separator.
+fn app_of(key: &str) -> &str {
+    key.split('\u{0}').next().unwrap_or(key)
+}
+
+/// What the store answers a read whose answer is on its way: the read waits for it, and the view
+/// that read draws its waiting state, never a failure.
+fn pending() -> Result<Vec<u8>, String> {
+    serde_json::to_vec(&collab_types::store::wire::Reply::Pending)
+        .map_err(|error| format!("an answer on its way does not encode: {error}"))
 }
 
 /// The answer `ask` brings, if it comes within a pass's patience; else the ask is left running on
@@ -327,30 +485,56 @@ fn answered_within(
         match pending.recv_timeout(patience()) {
             Ok(answer) => return answer,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                // The pass goes on: the answer is kept for the pass that asks again, and that
+                // pass is woken for it unless it came as this one gave up. A store that keeps it
+                // keeps the ask too, so the ask that brought it is not kept here as well.
+                if let Some(telling) = &held.telling {
+                    if let Some(answer) = telling.gave_up(&key) {
+                        return answer;
+                    }
+                    return Err(ON_ITS_WAY.to_owned());
+                }
                 held.pending.insert(key, pending);
-                return Err("the device's answer is on its way".to_owned());
+                return Err(ON_ITS_WAY.to_owned());
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err("the device's answer was dropped".to_owned());
+                held.pending.remove(&key);
+                return Err(DROPPED.to_owned());
             }
         }
     }
+    let telling = held.telling.clone();
     drop(held);
+    let waking = telling.clone();
     let (done, answer) = std::sync::mpsc::channel();
+    let asked_key = key.clone();
     std::thread::spawn(move || {
-        // A caller that went on without it drops the answer; the pass that asks next asks the
-        // device again.
-        let _ = done.send(ask());
+        // A caller that went on without it finds the answer kept for it, and the session woken:
+        // the read that waited runs again and reads what the device answered.
+        let answered = ask();
+        if let Some(telling) = waking {
+            telling.answered(&asked_key, &answered);
+        }
+        let _ = done.send(answered);
     });
     if let Ok(answer) = answer.recv_timeout(patience()) {
         return answer;
+    }
+    // The pass goes on: the answer is kept for the pass that asks again, and that pass is woken
+    // for it unless it came as this one gave up. A store that keeps it keeps the ask too, so the
+    // ask that brought it is not kept here as well.
+    if let Some(telling) = &telling {
+        if let Some(answer) = telling.gave_up(&key) {
+            return answer;
+        }
+        return Err(ON_ITS_WAY.to_owned());
     }
     asked
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .pending
         .insert(key, answer);
-    Err("the device's answer is on its way".to_owned())
+    Err(ON_ITS_WAY.to_owned())
 }
 
 impl tilo_service::WorkspaceStore for HeldStore {
@@ -360,19 +544,39 @@ impl tilo_service::WorkspaceStore for HeldStore {
             .map_err(|_| "a resource command is not text".to_owned())?
             .to_owned();
         let key = format!("{app}\u{0}{command}");
+        // What the daemon answered a pass that gave up on it is read here, without asking again;
+        // one a pass still waits for is asked nowhere else, so the read waits for that answer.
+        match self.told.kept(&key) {
+            Kept::Answer(answer) => return answer,
+            Kept::Coming => return pending(),
+            Kept::Ask => {}
+        }
         let daemon = self.daemon.clone();
         let call = ShellCall::Resources {
             workspace: self.workspace.clone(),
             app: app.to_owned(),
             command,
         };
-        answered_within(&self.asked, key, move || match daemon.ask_blocking(call) {
-            Ok(ShellReply::Resources(reply)) => reply.map(String::into_bytes),
-            Ok(other) => Err(format!(
-                "the daemon answered a resource command with {other:?}"
-            )),
-            Err(error) => Err(error),
-        })
+        match answered_within(&self.asked, key.clone(), move || {
+            match daemon.ask_blocking(call) {
+                Ok(ShellReply::Resources(reply)) => reply.map(String::into_bytes),
+                Ok(other) => Err(format!(
+                    "the daemon answered a resource command with {other:?}"
+                )),
+                Err(error) => Err(error),
+            }
+        }) {
+            Ok(answer) => {
+                // The answer that came within the pass is read here: the copy kept for a pass
+                // that asks again is this one, and is not read twice.
+                self.told.read_by_pass(&key);
+                Ok(answer)
+            }
+            // The answer is on its way: the read waits, and the views that waited run again
+            // when the store answered, woken there.
+            Err(why) if why == ON_ITS_WAY => pending(),
+            Err(why) => Err(why),
+        }
     }
 
     fn access(&self) -> Option<tilo_actions::policy::MemberAccess> {

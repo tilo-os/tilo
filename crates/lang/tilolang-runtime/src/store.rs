@@ -28,6 +28,25 @@ pub enum StoreError {
     /// The app declined the write for a reason a window tells the person in their own language.
     #[error("{0}")]
     Declined(tilo_actions::Declined),
+    /// The store has not answered the command yet ([`Reply::Pending`]): its answer is on its
+    /// way, and the command is asked again once it comes. A read that meets it is waiting, never
+    /// failed, and the view that read it draws its waiting state ([`NOT_ANSWERED`]).
+    ///
+    /// [`Reply::Pending`]: collab_types::store::wire::Reply::Pending
+    #[error("{0}")]
+    Pending(String),
+}
+
+/// What a store answers a read it has not answered yet: its answer is on its way, and the read
+/// is asked again once it comes. A view that read it draws its waiting state, as one reading
+/// another app's resource that has not arrived does, and runs again when the store answers.
+pub const NOT_ANSWERED: &str = "the workspace's store has not answered yet: its answer is on its way, and is drawn when it comes";
+
+/// Whether `why` is a read whose store has not answered it yet ([`NOT_ANSWERED`]): a read a view
+/// waits on, never a fault to draw as one.
+#[must_use]
+pub fn not_answered(why: &str) -> bool {
+    why.contains(NOT_ANSWERED)
 }
 
 /// What `now` reads while the host has set no clock.
