@@ -148,6 +148,16 @@ impl Described for Button {
             group,
             press,
         } = props;
+        // A button with no name reaches the screen silently: a person cannot read what it does,
+        // and a press on it is refused with only its note to go by. Debug builds and tests stop
+        // it here, at the control, rather than draw it.
+        debug_assert!(
+            !label.trim().is_empty()
+                || accessible_name
+                    .as_deref()
+                    .is_some_and(|name| !name.trim().is_empty()),
+            "the button {key:?} reaches the screen with no name (a label or an accessible name)"
+        );
         let enabled = enabled && !press.is_none();
         let mut button = match icon {
             _ if !faces.is_empty() => Self::new(key, "")

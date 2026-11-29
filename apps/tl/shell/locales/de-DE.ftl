@@ -1905,6 +1905,7 @@ d-uahwpm3g = Gefragte Karte
 d-xfpagjt5 = Frage
 
 d-d4a7v5zp = Fragetext
+    .w-allow = Erlauben
     .w-undo-can-t-bring-this-back = Rückgängig bringt das nicht zurück
     .w-this-is-answered-on-the-device = Das wird auf dem Gerät beantwortet, das gefragt hat
     .w-fill-in-what-it-asks-for = Fülle zuerst aus, wonach es fragt

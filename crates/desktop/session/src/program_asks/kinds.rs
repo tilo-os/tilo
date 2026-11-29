@@ -556,6 +556,9 @@ fn reach(who: &str, details: Value) -> Kind {
             facts.facts.push(line(t("portal-network-calls")));
         }
     }
+    // The launch question's yes is the plain permission, named where the record is made: the
+    // person's answer never reads as the call's own `answer`.
+    facts.verb = t("portal-allow");
     Some((facts, Reply::Confirm))
 }
 
