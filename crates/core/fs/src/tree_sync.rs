@@ -684,24 +684,36 @@ impl TreeSync {
     /// # Errors
     /// The changes did not all go out within `within`.
     pub async fn wait_sent(&self, within: Duration) -> Result<(), String> {
+        let mut status = self.status_changes();
         let started = Instant::now();
+        let unsent = || {
+            format!(
+                "the workspace's tree has not taken the change within {}s",
+                within.as_secs()
+            )
+        };
         let mut seen = 0_u8;
         loop {
-            if self.status.lock_recover().sent {
+            if status.borrow_and_update().sent {
                 seen = seen.saturating_add(1);
                 if seen >= 2 {
                     return Ok(());
                 }
-                tokio::time::sleep(SETTLED_AGAIN).await;
+                let left = within.saturating_sub(started.elapsed());
+                if tokio::time::timeout(left, tokio::time::sleep(SETTLED_AGAIN))
+                    .await
+                    .is_err()
+                {
+                    return Err(unsent());
+                }
             } else {
                 seen = 0;
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            if started.elapsed() >= within {
-                return Err(format!(
-                    "the workspace's tree has not taken the change within {}s",
-                    within.as_secs()
-                ));
+                let left = within.saturating_sub(started.elapsed());
+                match tokio::time::timeout(left, status.changed()).await {
+                    Ok(Ok(())) => {}
+                    // The sync ended before the change went out: no later word comes.
+                    Ok(Err(_)) | Err(_) => return Err(unsent()),
+                }
             }
         }
     }

@@ -61,9 +61,6 @@ pub use puts::{FilesWatch, Puts};
 /// as nothing) rather than counting them held.
 const SERVED_WITHIN: Duration = Duration::from_secs(20);
 
-/// How often the workspace's holders' word on its content is read for a folder.
-const HOLDERS_EVERY: Duration = Duration::from_millis(250);
-
 /// Hold `workspace`'s tree in `workspaces`, this device's own service, kept in `kept_at` between
 /// runs, as the device whose key is `device`; its file bytes are kept in `store` and asked of
 /// the workspace through `content`, where this device keeps and asks for them.
@@ -414,34 +411,34 @@ async fn follow(
     wakes: tokio::sync::mpsc::UnboundedSender<Wake>,
 ) {
     let mut answered = copy.workspaces.member_writes_answered();
+    let mut taken_in = copy.workspaces.holds_changed();
     let mut caught_up: Option<tokio::sync::watch::Receiver<bool>> = None;
     let mut was_caught_up = copy.hosted();
     if was_caught_up && wakes.send(Wake::HostReady).is_err() {
         return;
     }
-    // What is still going to the holders is read now and then, and the sync told only when it
-    // changed.
-    let mut look = tokio::time::interval(HOLDERS_EVERY);
     loop {
+        // How much of this folder's content is still going to the holders, read before the wait
+        // and told when it moved — a Notified is made before the look, so a move between the two
+        // is not missed.
+        let moved = copy.workspaces.content_moved();
+        let lacks = copy.read_host_lacks();
+        if copy.lacks.lock_recover().replace(lacks) != Some(lacks)
+            && wakes.send(Wake::Holders).is_err()
+        {
+            return;
+        }
+        // A workspace neither hosted nor taken in as a member copy when the folder opened may be
+        // founded here since: a workspace taken in says so, and the folder then stops waiting.
+        if !copy.hosted() && caught_up.is_none() && copy.workspaces.hosts_here(copy.workspace).await
+        {
+            copy.hosted.store(true, Ordering::Release);
+        }
         let mut told = Vec::new();
         tokio::select! {
-            _ = look.tick() => {
-                let lacks = copy.read_host_lacks();
-                if copy.lacks.lock_recover().replace(lacks) != Some(lacks)
-                    && wakes.send(Wake::Holders).is_err()
-                {
-                    return;
-                }
-                // A workspace neither hosted nor taken in as a member copy when the folder opened
-                // may be founded here since: then it is here, and the folder stops waiting.
-                if copy.hosted()
-                    || caught_up.is_some()
-                    || !copy.workspaces.hosts_here(copy.workspace).await
-                {
-                    continue;
-                }
-                copy.hosted.store(true, Ordering::Release);
-            }
+            () = moved => {}
+            // A workspace was taken in here: the one this folder waits for may be it.
+            taken = taken_in.changed() => if taken.is_err() { return },
             written = writes.recv() => match written {
                 Ok(written) => {
                     // A write the store took in is told by the document it keeps the record's

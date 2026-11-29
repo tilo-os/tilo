@@ -90,16 +90,24 @@ impl TreeSync {
 
     /// Wait until the workspace's tree is read here, at most `within`.
     async fn wait_open(&self, within: Duration) -> Result<(), String> {
+        let mut status = self.status_changes();
         let started = std::time::Instant::now();
-        while !self.status().opened {
-            if started.elapsed() >= within {
-                return Err(format!(
-                    "the workspace's tree has not been read here within {}s",
-                    within.as_secs()
-                ));
+        loop {
+            if status.borrow_and_update().opened {
+                return Ok(());
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            let left = within.saturating_sub(started.elapsed());
+            match tokio::time::timeout(left, status.changed()).await {
+                Ok(Ok(())) => {}
+                // The sync ended before the tree was read here, or `within` went: no later
+                // word comes.
+                Ok(Err(_)) | Err(_) => {
+                    return Err(format!(
+                        "the workspace's tree has not been read here within {}s",
+                        within.as_secs()
+                    ));
+                }
+            }
         }
-        Ok(())
     }
 }
