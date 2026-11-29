@@ -52,6 +52,7 @@ fn a_first_phone_starts_its_person() {
     server::notes_listed(&phone, &own);
     let window = server::notes_window(&phone, &own);
     drop(window);
+    new_note_runs_before_the_surface_is_known(&phone, &own);
 
     // Starting new again is no second person: the device answers as the one it started.
     phone
@@ -67,4 +68,51 @@ fn a_first_phone_starts_its_person() {
     );
 
     phone.stop().expect("the phone's daemon stops");
+}
+
+/// A phone knows an app's surface only once the app runs, so a window it opens first is handed
+/// what the device says of the app's root actions alone, and asks of the rest as its records show
+/// them. The empty state's New note is not refused for that: a press of it makes a note.
+fn new_note_runs_before_the_surface_is_known(phone: &tilo_runtime::in_process::Device, own: &str) {
+    let mut connection = support::until("the phone opens Notes", || {
+        phone
+            .window_connection(server::NOTES, own)
+            .map_err(|error| format!("{error:#}"))
+    });
+    let root = tilo_actions::shown::declared_by(server::NOTES, &[]);
+    connection
+        .verdicts
+        .retain(|decision| root.contains(&decision.action));
+    let window = tilo_phone::view::open(
+        server::NOTES,
+        own,
+        tilo_phone::view::Records::Workspace(connection),
+    )
+    .expect("Notes opens");
+    let mut window = ui::headless::Driver::new(ui::State::new(), Box::new(window), (412, 915));
+    support::until("the empty state's New note runs", || {
+        let _ = window.poll_frame();
+        let shown = window.inspection_json().unwrap_or_default();
+        let shown = serde_json::from_str(&shown).map_err(|error| error.to_string())?;
+        window.tap_named(&control_named(&shown, "New note").ok_or("no New note")?)
+    });
+    support::until("New note made a note", || {
+        let _ = window.poll_frame();
+        let view = window
+            .widget_mut::<tilolang_process::window::hosted::HostedWindow>()
+            .ok_or("no Notes window")?;
+        server::note_in(view)
+    });
+}
+
+/// What a person operates the control they read as `name` by, in the window's tree `shown`.
+fn control_named(shown: &serde_json::Value, name: &str) -> Option<String> {
+    if shown["name"] == name {
+        return shown["action_target"].as_str().map(str::to_owned);
+    }
+    match shown {
+        serde_json::Value::Object(fields) => fields.values().find_map(|v| control_named(v, name)),
+        serde_json::Value::Array(items) => items.iter().find_map(|v| control_named(v, name)),
+        _ => None,
+    }
 }
