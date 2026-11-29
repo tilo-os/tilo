@@ -762,6 +762,10 @@ mod surface_tests {
     /// A view's fields are the section's own, under the names it publishes them by: a field the
     /// view leaves out is one a view cannot read, and one it invents is a lie.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test's whole flow, from its setup to what it proves"
+    )]
     fn the_view_reads_the_devices_the_section_publishes() {
         let reading = DevicesReading {
             devices: vec![PersonalDevice {
@@ -814,11 +818,13 @@ mod surface_tests {
                 "access",
                 "asks",
                 "chosen",
+                "connection",
                 "devices",
                 "held_back",
                 "picked",
                 "playing",
                 "refused",
+                "remote",
                 "routes",
                 "signed_in",
                 "sounds",
@@ -898,7 +904,9 @@ mod surface_tests {
                 "picked",
                 "waiting",
                 "held_back",
-                "refused"
+                "refused",
+                "connection",
+                "remote"
             ]
         );
         assert!(
