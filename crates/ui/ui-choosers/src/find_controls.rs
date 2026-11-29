@@ -381,7 +381,16 @@ impl FindControls {
             widen: None,
             close: 0,
         };
-        let mut field = TextInput::from_state(&props.query.state).with_id(&format!("{key}.query"));
+        // The field is named by what it asks the person to type, as a caption would name it: a
+        // placeholder is only a found name, which a wrapping part's words may leave blank, and a
+        // reader must still hear what the field is for.
+        let asks = props
+            .placeholder
+            .clone()
+            .unwrap_or_else(|| tr("window-search-this-window"));
+        let mut field = TextInput::from_state(&props.query.state)
+            .with_id(&format!("{key}.query"))
+            .with_accessible_name(asks);
         if let Some(placeholder) = &props.placeholder {
             field = field.with_placeholder(placeholder.clone());
         }
@@ -454,6 +463,7 @@ impl FindControls {
         if props.replaces && props.replacing {
             let mut replacement = TextInput::local()
                 .with_id(&format!("{key}.replacement"))
+                .with_accessible_name(tr("find-bar-replace-placeholder"))
                 .with_placeholder(tr("find-bar-replace-placeholder"));
             let text = Rc::clone(&self.replacement);
             replacement.set_on_change(move |value: &str| {

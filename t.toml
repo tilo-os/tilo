@@ -4359,6 +4359,18 @@ outputs = ["/target/shell-menus-shots/**"]
 timeout_secs = 3600
 default = false
 
+# Pictures of a window's find in the bar, in both appearances
+# (crates/lang/tilolang-tilo/tests/window_find_shot.rs): the matches an app found with the one it
+# stands on distinct, a search stepped on, nothing found, its options and a replacement. Only when
+# named.
+[[check]]
+name = "window-find-shots"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "rm -rf /target/window-find-shot\nTILO_WINDOW_FIND_SHOTS=/target/window-find-shot cargo test --locked -p tilolang-tilo --test it -- window_find_shot::\n"
+outputs = ["/target/window-find-shot/**"]
+timeout_secs = 1800
+default = false
+
 # Pictures of the bar a person sees between two machines
 # (crates/desktop/session/tests/people_between_devices.rs): the arrival notice, the wave notice and
 # a follower's face on their bar, in the workspace's dark theme and in the light one. Those tests
