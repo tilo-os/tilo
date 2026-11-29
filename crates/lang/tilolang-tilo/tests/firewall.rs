@@ -1099,3 +1099,34 @@ fn the_window_says_what_it_did_with_a_rule_and_the_active_zone() {
         "{said:?}"
     );
 }
+
+/// A port that does not read is said under the field that holds it: the sentence is the field's
+/// message, which the toolkit gives to accessibility as the field's description.
+#[test]
+fn a_refused_port_is_said_under_the_field() {
+    let app = installed(READING);
+    app.try_call("import_device", vec![app.root_value()])
+        .unwrap();
+    let mut window = app.window();
+    window.set_view_state("adding", Value::Bool(true));
+    window.set_view_state("as_service", Value::Bool(false));
+    window.set_view_state("draft_port", Value::text("70000"));
+    window.poll_patches().expect("the window runs again");
+    let port = crate::fixtures::nodes(window.tree())
+        .into_iter()
+        .find(|node| {
+            node.kind == "ui.TextInput"
+                && node.props.get("placeholder") == Some(&Value::text("8080 or 8000-8100"))
+        })
+        .expect("the port field stands in the rule's dialog");
+    assert_eq!(
+        port.props.get("message"),
+        Some(&Value::text("Use a port from 1 to 65535.")),
+        "the field says what it refused"
+    );
+    assert_eq!(
+        port.props.get("message_tone"),
+        Some(&Value::text("error")),
+        "and says it as the error it is"
+    );
+}

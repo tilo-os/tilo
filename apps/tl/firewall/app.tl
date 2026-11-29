@@ -1377,10 +1377,12 @@ view add_rule_dialog(
                     )
                 } else {
                     text("Port", role: .caption, secondary: true)
-                    ui.TextInput(bind: port, placeholder: "8080 or 8000-8100") {
-                    }
-                    if port_error(port) != "" {
-                        ui.StatusLine(port_error(port), status: .error)
+                    ui.TextInput(
+                        bind: port,
+                        placeholder: "8080 or 8000-8100",
+                        message: port_error(port),
+                        message_tone: .error,
+                    ) {
                     }
                     ui.ToggleGroup(
                         selected: if proto == "udp" { 1 } else { 0 },
@@ -1397,16 +1399,16 @@ view add_rule_dialog(
                     on change(index): set(verdict, if index == 1 { "deny" } else { "allow" })
                 }
                 text("Source", role: .caption, secondary: true)
-                ui.TextInput(bind: source, placeholder: "Anywhere") {
-                }
-                if source_error(source) != "" {
-                    ui.StatusLine(source_error(source), status: .error)
-                } else {
-                    ui.Text(
-                        "An IPv4 address or network, such as 192.168.1.0/24",
-                        role: .caption,
-                        secondary: true,
-                    )
+                ui.TextInput(
+                    bind: source,
+                    placeholder: "Anywhere",
+                    message: if source_error(source) != "" {
+                        source_error(source)
+                    } else {
+                        "An IPv4 address or network, such as 192.168.1.0/24"
+                    },
+                    message_tone: if source_error(source) != "" { .error } else { .neutral },
+                ) {
                 }
             }
         }
