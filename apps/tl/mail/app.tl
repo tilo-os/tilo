@@ -3238,6 +3238,28 @@ view inspect(m: Message) {
 
 /// A message being written: its window.
 view editor(d: Draft) {
+    let mail = root Mail
+    // The Send row is the composer's foot, not a line at the end of its scroll: a phone keeps it
+    // in reach however much is written above it.
+    ui.NavShell(content_kind: .document, title: meta(d).title) {
+        content: {
+            ui.Docked {
+                foot: {
+                    stack {
+                        send_row(mail, d)
+                    }
+                }
+                std.document_page {
+                    compose_form(d)
+                }
+            }
+        }
+    }
+}
+
+/// The message being written: whom it goes to, what it says, the files it carries and the
+/// conversation it answers.
+view compose_form(d: Draft) {
     // The formatting controls ask the shared editor for a command, told apart by a count so the
     // same command pressed twice is two commands.
     state formats: Int = 0
@@ -3250,290 +3272,268 @@ view editor(d: Draft) {
     // Whether the private notes show: a draft an agent left notes on opens with them beside what
     // it says, and one without grows them at the press that asks.
     state notes_open: Bool = false
-    std.document(d) {
-        if not open_to_change(d) or d.recalled {
-            field("Status") {
-                text(delivery_says(d))
+    let mail = root Mail
+    if not open_to_change(d) or d.recalled {
+        field("Status") {
+            text(delivery_says(d))
+        }
+    }
+    // It went, and the server kept no copy in Sent: what a person reads here, before they
+    // find its Sent folder missing it.
+    if unfiled(d) != "" {
+        ui.Banner(
+            "Sent, but there is no copy in Sent",
+            message: unfiled(d),
+            kind: .warning,
+            icon: .triangle_alert,
+        )
+    }
+    if can_undo(d) {
+        ui.Banner("Sending", message: "It goes in a moment.", kind: .info, action: "Undo send") {
+            on act: undo_send(d)
+        }
+    }
+    let mail = root Mail
+    let sender = mail.accounts.find(a -> a.key == d.from)
+    field("From") {
+        // One account a draft goes from is said; with more, or none of them chosen yet, each
+        // is offered. With no account at all, nothing can send it: the person is told so and
+        // offered the way to where an account is added. An account that sends as more than
+        // one name or address offers each under it: the one it hears back from is the one the
+        // person chose.
+        if mail.accounts.is_empty() {
+            stack(gap: .tight) {
+                text("No mail account to send from")
+                ui.Link("settings://external_accounts", label: "Add an account in Settings")
             }
-        }
-        // It went, and the server kept no copy in Sent: what a person reads here, before they
-        // find its Sent folder missing it.
-        if unfiled(d) != "" {
-            ui.Banner(
-                "Sent, but there is no copy in Sent",
-                message: unfiled(d),
-                kind: .warning,
-                icon: .triangle_alert,
-            )
-        }
-        if can_undo(d) {
-            ui.Banner(
-                "Sending",
-                message: "It goes in a moment.",
-                kind: .info,
-                action: "Undo send",
-            ) {
-                on act: undo_send(d)
-            }
-        }
-        let mail = root Mail
-        let sender = mail.accounts.find(a -> a.key == d.from)
-        field("From") {
-            // One account a draft goes from is said; with more, or none of them chosen yet, each
-            // is offered. With no account at all, nothing can send it: the person is told so and
-            // offered the way to where an account is added. An account that sends as more than
-            // one name or address offers each under it: the one it hears back from is the one the
-            // person chose.
-            if mail.accounts.is_empty() {
-                stack(gap: .tight) {
-                    text("No mail account to send from")
-                    ui.Link("settings://external_accounts", label: "Add an account in Settings")
-                }
-            } else if mail.accounts.len() == 1 and sender != .none {
-                if identities_of(sender).is_empty() {
-                    text(sender?.address ?? "")
-                } else {
-                    row(gap: .tight, wrap: true) {
-                        ui.Chip(sender?.address ?? "", selected: d.from_address == "") {
-                            on press: send_as(d, "")
-                        }
-                        for identity in identities_of(sender) {
-                            ui.Chip(identity, selected: d.from_address == identity) {
-                                on press: send_as(d, identity)
-                            }
-                        }
-                    }
-                }
+        } else if mail.accounts.len() == 1 and sender != .none {
+            if identities_of(sender).is_empty() {
+                text(sender?.address ?? "")
             } else {
                 row(gap: .tight, wrap: true) {
-                    for a in mail.accounts {
-                        ui.Chip(a.address, selected: a.key == d.from) {
-                            on press: send_from(d, a)
+                    ui.Chip(sender?.address ?? "", selected: d.from_address == "") {
+                        on press: send_as(d, "")
+                    }
+                    for identity in identities_of(sender) {
+                        ui.Chip(identity, selected: d.from_address == identity) {
+                            on press: send_as(d, identity)
                         }
                     }
                 }
-                if not identities_of(sender).is_empty() {
-                    row(gap: .tight, wrap: true) {
-                        for identity in identities_of(sender) {
-                            ui.Chip(identity, selected: d.from_address == identity) {
-                                on press: send_as(d, identity)
-                            }
+            }
+        } else {
+            row(gap: .tight, wrap: true) {
+                for a in mail.accounts {
+                    ui.Chip(a.address, selected: a.key == d.from) {
+                        on press: send_from(d, a)
+                    }
+                }
+            }
+            if not identities_of(sender).is_empty() {
+                row(gap: .tight, wrap: true) {
+                    for identity in identities_of(sender) {
+                        ui.Chip(identity, selected: d.from_address == identity) {
+                            on press: send_as(d, identity)
                         }
                     }
                 }
             }
         }
-        // Each recipient field is a field of its own binding, so the three are written out: what
-        // the person types there is offered the workspace's address book and the people the
-        // mailbox's own mail went to and came from, and taking one writes the address with
-        // their name beside the recipients already typed. Each offer says whose address it writes
-        // and which account the message goes from, and a name the person typed that cannot be a
-        // recipient says why.
-        let people = ranked_recipients(mail, contacts.book)
-        field("To") {
-            ui.Autocomplete(
-                bind: d.to,
-                placeholder: "name@example.org",
-                open_list: true,
-                filter: false,
-                max_visible: 6,
-            ) {
-                for person in offered_recipients(people, d.to) {
+    }
+    // Each recipient field is a field of its own binding, so the three are written out: what
+    // the person types there is offered the workspace's address book and the people the
+    // mailbox's own mail went to and came from, and taking one writes the address with
+    // their name beside the recipients already typed. Each offer says whose address it writes
+    // and which account the message goes from, and a name the person typed that cannot be a
+    // recipient says why.
+    let people = ranked_recipients(mail, contacts.book)
+    field("To") {
+        ui.Autocomplete(
+            bind: d.to,
+            placeholder: "name@example.org",
+            open_list: true,
+            filter: false,
+            max_visible: 6,
+        ) {
+            for person in offered_recipients(people, d.to) {
+                ui.Suggestion(
+                    recipient_taken(d.to, sender_name(person), sender_address(person)),
+                    label: sender_name(person),
+                    detail: recipient_detail(mail, d, person),
+                    icon: .user,
+                )
+            }
+        }
+        recipient_notice(mail, d.to, "{d.cc}, {d.bcc}")
+    }
+    if headers_open or d.cc != "" or d.bcc != "" {
+        field("Cc") {
+            ui.Autocomplete(bind: d.cc, open_list: true, filter: false, max_visible: 6) {
+                for person in offered_recipients(people, d.cc) {
                     ui.Suggestion(
-                        recipient_taken(d.to, sender_name(person), sender_address(person)),
+                        recipient_taken(d.cc, sender_name(person), sender_address(person)),
                         label: sender_name(person),
                         detail: recipient_detail(mail, d, person),
                         icon: .user,
                     )
                 }
             }
-            recipient_notice(mail, d.to, "{d.cc}, {d.bcc}")
+            recipient_notice(mail, d.cc, "{d.to}, {d.bcc}")
         }
-        if headers_open or d.cc != "" or d.bcc != "" {
-            field("Cc") {
-                ui.Autocomplete(bind: d.cc, open_list: true, filter: false, max_visible: 6) {
-                    for person in offered_recipients(people, d.cc) {
-                        ui.Suggestion(
-                            recipient_taken(d.cc, sender_name(person), sender_address(person)),
-                            label: sender_name(person),
-                            detail: recipient_detail(mail, d, person),
-                            icon: .user,
-                        )
-                    }
-                }
-                recipient_notice(mail, d.cc, "{d.to}, {d.bcc}")
-            }
-            field("Bcc") {
-                ui.Autocomplete(
-                    bind: d.bcc,
-                    placeholder: "name@example.org",
-                    open_list: true,
-                    filter: false,
-                    max_visible: 6,
-                ) {
-                    for person in offered_recipients(people, d.bcc) {
-                        ui.Suggestion(
-                            recipient_taken(d.bcc, sender_name(person), sender_address(person)),
-                            label: sender_name(person),
-                            detail: recipient_detail(mail, d, person),
-                            icon: .user,
-                        )
-                    }
-                }
-                recipient_notice(mail, d.bcc, "{d.to}, {d.cc}")
-            }
-        } else {
-            row(gap: .tight) {
-                ui.Button("Cc/Bcc", icon: .plus, role: .plain, size: .small) {
-                    on press: set(headers_open, true)
-                }
-                spacer()
-            }
-        }
-        input(bind: d.subject, placeholder: "Subject")
-        // The formatting the shared editor applies, asked of it by these controls: what a person
-        // presses reaches the words as formatting, which the message carries to its recipients
-        // as its formatted alternative beside the words themselves. A message written as plain
-        // text keeps its words alone: its formatting controls stand away until it is formatted
-        // again.
-        row(gap: .tight, align: .center, wrap: true) {
-            ui.Button(
-                "Plain text",
-                icon: .file_text,
-                role: .plain,
-                size: .small,
-                toggled: d.plain,
+        field("Bcc") {
+            ui.Autocomplete(
+                bind: d.bcc,
+                placeholder: "name@example.org",
+                open_list: true,
+                filter: false,
+                max_visible: 6,
             ) {
-                on press: plain_text(d)
+                for person in offered_recipients(people, d.bcc) {
+                    ui.Suggestion(
+                        recipient_taken(d.bcc, sender_name(person), sender_address(person)),
+                        label: sender_name(person),
+                        detail: recipient_detail(mail, d, person),
+                        icon: .user,
+                    )
+                }
             }
-            if not d.plain {
-                ui.Button("Bold", icon: .bold, icon_only: true) {
-                    on press: set(formats, formats + 1).then(set(format_ask, "bold:{formats}"))
-                }
-                ui.Button("Italic", icon: .italic, icon_only: true) {
-                    on press: set(formats, formats + 1).then(set(format_ask, "italic:{formats}"))
-                }
-                ui.Button("Underline", icon: .underline, icon_only: true) {
-                    on press: set(formats, formats + 1).then(set(format_ask, "underline:{formats}"))
-                }
-                ui.Button("Bulleted list", icon: .list, icon_only: true) {
-                    on press: set(formats, formats + 1).then(set(format_ask, "bullets:{formats}"))
-                }
-                ui.Button("Numbered list", icon: .list_ordered, icon_only: true) {
-                    on press: set(formats, formats + 1).then(set(format_ask, "numbers:{formats}"))
-                }
-                ui.Button("Heading", icon: .heading_2, icon_only: true) {
-                    on press: set(formats, formats + 1).then(set(format_ask, "heading:2:{formats}"))
-                }
-                ui.Button("Quote", icon: .quote, icon_only: true) {
-                    on press: set(formats, formats + 1)
-                        .then(set(format_ask, "style:quote:{formats}"))
-                }
-                ui.Button("Link", icon: .link, icon_only: true) {
-                    on press: set(link_open, not link_open)
-                }
+            recipient_notice(mail, d.bcc, "{d.to}, {d.cc}")
+        }
+    } else {
+        row(gap: .tight) {
+            ui.Button("Cc/Bcc", icon: .plus, role: .plain, size: .small) {
+                on press: set(headers_open, true)
             }
             spacer()
         }
-        if link_open {
-            row(gap: .tight) {
-                ui.TextInput(bind: link_target, placeholder: "https://example.org", fill) {
-                    on submit: set(formats, formats + 1)
-                        .then(
-                            set(format_ask, "link:{link_target}:{formats}"),
-                        )
-                        .then(set(link_open, false))
-                        .then(set(link_target, ""))
+    }
+    input(bind: d.subject, placeholder: "Subject")
+    // The formatting the shared editor applies, asked of it by these controls: what a person
+    // presses reaches the words as formatting, which the message carries to its recipients
+    // as its formatted alternative beside the words themselves. A message written as plain
+    // text keeps its words alone: its formatting controls stand away until it is formatted
+    // again.
+    row(gap: .tight, align: .center, wrap: true) {
+        ui.Button("Plain text", icon: .file_text, role: .plain, size: .small, toggled: d.plain) {
+            on press: plain_text(d)
+        }
+        if not d.plain {
+            ui.Button("Bold", icon: .bold, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "bold:{formats}"))
+            }
+            ui.Button("Italic", icon: .italic, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "italic:{formats}"))
+            }
+            ui.Button("Underline", icon: .underline, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "underline:{formats}"))
+            }
+            ui.Button("Bulleted list", icon: .list, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "bullets:{formats}"))
+            }
+            ui.Button("Numbered list", icon: .list_ordered, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "numbers:{formats}"))
+            }
+            ui.Button("Heading", icon: .heading_2, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "heading:2:{formats}"))
+            }
+            ui.Button("Quote", icon: .quote, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "style:quote:{formats}"))
+            }
+            ui.Button("Link", icon: .link, icon_only: true) {
+                on press: set(link_open, not link_open)
+            }
+        }
+        spacer()
+    }
+    if link_open {
+        row(gap: .tight) {
+            ui.TextInput(bind: link_target, placeholder: "https://example.org", fill) {
+                on submit: set(formats, formats + 1)
+                    .then(set(format_ask, "link:{link_target}:{formats}"))
+                    .then(set(link_open, false))
+                    .then(set(link_target, ""))
+            }
+            ui.Button("Add link", icon: .check, icon_only: true) {
+                on press: set(formats, formats + 1)
+                    .then(set(format_ask, "link:{link_target}:{formats}"))
+                    .then(set(link_open, false))
+                    .then(set(link_target, ""))
+            }
+        }
+    }
+    ui.BlockEditor(bind: d.body, placeholder: "Write your message", format: format_ask)
+    // What a person or an agent reviewing the message wrote about it: beside what it says,
+    // and never sent. A draft an agent left notes on shows them at once.
+    row(gap: .tight, align: .center) {
+        ui.Button("Private notes", icon: .file_text, role: .plain, size: .small) {
+            on press: set(notes_open, not notes_open)
+        }
+        spacer()
+    }
+    if notes_open or d.notes != "" {
+        field("Private notes") {
+            ui.TextInput(bind: d.notes, placeholder: "What to check before sending", lines: 3)
+        }
+    }
+    // While it waits for the undo window, the message as it will leave stands under what is
+    // written.
+    if can_undo(d) {
+        compose(d)
+    }
+    if not d.attachments.is_empty() {
+        row(gap: .tight, wrap: true) {
+            for f in d.attachments {
+                ui.Chip(f.name, icon: .paperclip) {
+                    on remove: detach(d, f.name)
                 }
-                ui.Button("Add link", icon: .check, icon_only: true) {
-                    on press: set(formats, formats + 1)
-                        .then(
-                            set(format_ask, "link:{link_target}:{formats}"),
-                        )
-                        .then(set(link_open, false))
-                        .then(set(link_target, ""))
-                }
             }
         }
-        ui.BlockEditor(bind: d.body, placeholder: "Write your message", format: format_ask)
-        // What a person or an agent reviewing the message wrote about it: beside what it says,
-        // and never sent. A draft an agent left notes on shows them at once.
-        row(gap: .tight, align: .center) {
-            ui.Button("Private notes", icon: .file_text, role: .plain, size: .small) {
-                on press: set(notes_open, not notes_open)
-            }
-            spacer()
-        }
-        if notes_open or d.notes != "" {
-            field("Private notes") {
-                ui.TextInput(bind: d.notes, placeholder: "What to check before sending", lines: 3)
-            }
-        }
-        // While it waits for the undo window, the message as it will leave stands under what is
-        // written.
-        if can_undo(d) {
-            compose(d)
-        }
-        if not d.attachments.is_empty() {
-            row(gap: .tight, wrap: true) {
-                for f in d.attachments {
-                    ui.Chip(f.name, icon: .paperclip) {
-                        on remove: detach(d, f.name)
-                    }
-                }
-            }
-        }
-        // The message's own Send: a composer sends from where it is written, and the window's
-        // bar keeps it once for the draft it shows. With no account to go from, the way to add
-        // one stands where Send does: pressing it opens the Settings page that adds an account,
-        // and the draft stays as it is. With one, the draft can also be kept in the account's
-        // server Drafts folder for its other mail clients.
-        // Send and what stands beside it: a phone's column holds them over more than one line,
-        // the way to add an account included, rather than letting the row run past the window.
-        row(wrap: true) {
-            ui.Button("Discard", icon: .trash, role: .plain) {
-                on press: discard(mail, d)
-            }
-            ui.Button("Attach", icon: .paperclip) {
-                on press: file.choose(attach(d))
-            }
-            if space.width >= 40.0 {
-                spacer()
-            }
-            if mail.accounts.is_empty() {
-                ui.Link(
-                    "settings://external_accounts",
-                    label: "Add an account to send",
-                    role: .label,
-                )
-            } else {
-                ui.Button("Save in Drafts", icon: .cloud) {
-                    on press: save_to_drafts(mail, d)
-                }
-                ui.Button("Send", icon: .send, key: "Ctrl+Enter") {
-                    on press: send(d)
-                }
-            }
-        }
-        // An answer shows the conversation it answers under it, so the person reads what their
-        // message goes into without leaving the draft.
-        if let t = thread_named(mail, d.conversation) {
-            std.after_body {
-                stack(gap: .group) {
-                    ui.Text("This answers {t.subject}", role: .heading)
-                    for m in t.messages {
-                        stack(gap: .tight) {
-                            row(gap: .related, align: .center) {
-                                ui.Text(
-                                    if m.from_name == "" { m.from } else { m.from_name },
-                                    role: .subheading,
-                                )
-                                ui.Time(m.received, role: .caption, past: true, secondary: true)
-                            }
-                            ui.Text(as_lines(m.body), role: .body, secondary: true)
+    }
+    // An answer shows the conversation it answers under it, so the person reads what their
+    // message goes into without leaving the draft.
+    if let t = thread_named(mail, d.conversation) {
+        std.after_body {
+            stack(gap: .group) {
+                ui.Text("This answers {t.subject}", role: .heading)
+                for m in t.messages {
+                    stack(gap: .tight) {
+                        row(gap: .related, align: .center) {
+                            ui.Text(
+                                if m.from_name == "" { m.from } else { m.from_name },
+                                role: .subheading,
+                            )
+                            ui.Time(m.received, role: .caption, past: true, secondary: true)
                         }
+                        ui.Text(as_lines(m.body), role: .body, secondary: true)
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Send and what stands beside it: a phone's column holds them over more than one line, the way to
+/// add an account included, rather than letting the row run past the window. With no account to go
+/// from, the way to add one stands where Send does, and the draft stays as it is.
+template view send_row(mail: Mail, d: Draft) {
+    row(wrap: true) {
+        ui.Button("Discard", icon: .trash, role: .plain) {
+            on press: discard(mail, d)
+        }
+        ui.Button("Attach", icon: .paperclip) {
+            on press: file.choose(attach(d))
+        }
+        if space.width >= 40.0 {
+            spacer()
+        }
+        if mail.accounts.is_empty() {
+            ui.Link("settings://external_accounts", label: "Add an account to send", role: .label)
+        } else {
+            ui.Button("Save in Drafts", icon: .cloud) {
+                on press: save_to_drafts(mail, d)
+            }
+            ui.Button("Send", icon: .send, key: "Ctrl+Enter") {
+                on press: send(d)
             }
         }
     }

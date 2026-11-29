@@ -718,7 +718,7 @@ d-b4uwyjpl = Empfängerkonflikt
 d-nxayphhi = Nachrichtendatei
     .w-message = Nachricht
 
-d-oqpazwvc = Schreiben
+d-77mrg5ld = Schreiben
     .w-status = Status
     .w-sent-but-there-is-no-copy = Gesendet, aber es gibt keine Kopie in „Gesendet“
     .w-sending = Wird gesendet
@@ -749,12 +749,14 @@ d-oqpazwvc = Schreiben
     .w-plain-text = Nur Text
     .w-private-notes = Private Notizen
     .w-what-to-check-before-sending = Was vor dem Senden zu prüfen ist
+    .w-this-answers = Dies antwortet auf { $subject }
+
+d-oqpazwvc = Senden
     .w-attach = Anhängen
     .w-discard = Verwerfen
     .w-send = Senden
     .w-add-an-account-to-send = Konto zum Senden hinzufügen
     .w-save-in-drafts = In Entwürfen speichern
-    .w-this-answers = Dies antwortet auf { $subject }
 
 d-xnczt27x-filter-latest = Empfangen
 
