@@ -12,11 +12,12 @@
 //!
 //! A member's write changes a few parts of thousands. It is kept by appending what changed to
 //! the workspace's change log (`<workspace>.changes/`), beside the workspace file: the parts
-//! the list holds now, as runs of the list before it and the parts it did not hold. The
-//! appended change is on disk before the write is answered, and one flush keeps every change
-//! appended while the one before it was flushed ([`PartFiles::sync`]). Once the log holds as
-//! much as the workspace file, the file is written again whole, away from the writes, and the
-//! log's segments it holds are removed ([`PartFiles::write`]).
+//! the list holds now, as runs of the list before it and the parts it did not hold, each of
+//! those with its bytes, large or not. The appended change is on disk before the write is
+//! answered, and one flush keeps every change appended while the one before it was flushed
+//! ([`ChangeLog::sync`]): a write writes no file of its own. Once the log holds as much as the
+//! workspace file, the file is written again whole, away from the writes, with the files of the
+//! large parts it names, and the log's segments it holds are removed ([`PartFiles::write`]).
 //!
 //! The log is in numbered segments: a whole write names the segments it holds, and the changes
 //! appended from then on go to the next. Before the workspace file is replaced, the last segment
@@ -66,6 +67,20 @@ pub(super) enum PeerPart {
 enum Step {
     Same { from: u64, len: u64 },
     Part(PeerPart),
+}
+
+/// A [`Step`] as a change is appended: a part it did not hold with its bytes, large or not, so
+/// the change needs no file of its own. Read back as a [`Step`].
+#[derive(Serialize)]
+enum Appending<'a> {
+    Same { from: u64, len: u64 },
+    Part(AppendedPart<'a>),
+}
+
+/// A [`PeerPart`] as a change is appended: always [`PeerPart::Inline`].
+#[derive(Serialize)]
+enum AppendedPart<'a> {
+    Inline(&'a [u8]),
 }
 
 /// A workspace's parts directory and what this process knows it holds.
@@ -397,12 +412,11 @@ impl PeerParts {
     }
 
     /// Append what `peer` changed since the state last named or logged to the change log, and
-    /// take it into `list`, the record's list of parts: every large part it adds in its file
-    /// first. `None` when nothing changed.
+    /// take it into `list`, the record's list of parts. `None` when nothing changed.
     ///
     /// # Errors
-    /// The list does not name the last state ([`Self::written`]), a part could not be written
-    /// or the change could not be appended: the state is written whole instead.
+    /// The list does not name the last state ([`Self::written`]), or the change could not be
+    /// appended: the state is written whole instead.
     pub(super) fn log(
         &mut self,
         peer: &StatePeer,
@@ -425,30 +439,27 @@ impl PeerParts {
         }
         let mut staged = HashMap::new();
         let mut change: Vec<Step> = Vec::with_capacity(runs.len());
-        let mut added = Vec::new();
-        for run in runs {
+        let mut appending: Vec<Appending<'_>> = Vec::with_capacity(runs.len());
+        for run in &runs {
             match run {
-                tilo_peer_state::PartRun::Same { from, len } => change.push(Step::Same {
-                    from: from as u64,
-                    len: len as u64,
-                }),
+                tilo_peer_state::PartRun::Same { from, len } => {
+                    let (from, len) = (*from as u64, *len as u64);
+                    change.push(Step::Same { from, len });
+                    appending.push(Appending::Same { from, len });
+                }
                 tilo_peer_state::PartRun::Part(part) => {
-                    let named = self.name_part(&part, &mut staged);
-                    if let PeerPart::Stored { digest, .. } = &named {
-                        added.push((*digest, Some(Arc::clone(&part))));
-                    }
-                    change.push(Step::Part(named));
+                    // The list names a large part by its file, which the next whole write
+                    // writes: the change holds its bytes until then.
+                    change.push(Step::Part(self.name_part(part, &mut staged)));
+                    appending.push(Appending::Part(AppendedPart::Inline(part.as_ref())));
                 }
             }
         }
         self.based = false;
-        let body = postcard::to_stdvec(&change).map_err(|error| error.to_string())?;
+        let body = postcard::to_stdvec(&appending).map_err(|error| error.to_string())?;
+        drop(appending);
         let framed = change_log::frame(change_log::Kind::Peer, &body)?;
-        // Its parts are written and kept from removal before the change that names them is
-        // appended, and both before a whole write's removal reads what is named.
         let appended = {
-            let mut held = self.files.held();
-            self.files.write_parts(&mut held, &added)?;
             let (appended, _) = self.files.log.append(&framed)?;
             let mut log = self.files.log.lock();
             log.logged = log.logged.saturating_add(framed.len() as u64);
