@@ -185,8 +185,10 @@ const DEVICE_ROOTS: &[(&str, &str, &str)] = &[
         "desktop:display-confirm",
     ),
     ("power_hold", "PowerHold", "desktop:power-hold"),
-    // The lock screen, which only the session's own lock view reads.
-    ("lock", "Lock", "lock"),
+    // The lock screen, which only the session's own lock view reads. Its name is not the power
+    // action `lock` a menu and an agent run: a reading and an action of one word would be the
+    // same name to a view reading `device.<name>`, and the action would take it.
+    ("lock_screen", "Lock", "lock"),
     (
         "workspace_settings",
         "WorkspaceSettings",

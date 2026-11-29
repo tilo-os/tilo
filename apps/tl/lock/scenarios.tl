@@ -39,12 +39,12 @@ fn staged_lock(
 }
 
 scenario "plain" {
-    stage(device.lock, staged_lock(staged_status(), .none, .none, false, [], false))
+    stage(device.lock_screen, staged_lock(staged_status(), .none, .none, false, [], false))
 }
 
 scenario "refused" {
     stage(
-        device.lock,
+        device.lock_screen,
         staged_lock(
             staged_status(),
             .none,
@@ -57,12 +57,12 @@ scenario "refused" {
 }
 
 scenario "checking" {
-    stage(device.lock, staged_lock(staged_status(), .none, .none, true, [], false))
+    stage(device.lock_screen, staged_lock(staged_status(), .none, .none, true, [], false))
 }
 
 scenario "playing" {
     stage(
-        device.lock,
+        device.lock_screen,
         staged_lock(
             staged_status(),
             .some(
@@ -86,7 +86,7 @@ scenario "playing" {
 
 scenario "cannot skip" {
     stage(
-        device.lock,
+        device.lock_screen,
         staged_lock(
             staged_status(),
             .some(
@@ -110,7 +110,7 @@ scenario "cannot skip" {
 
 scenario "minimal" {
     stage(
-        device.lock,
+        device.lock_screen,
         staged_lock(
             device.Status(
                 link: .none,
@@ -132,7 +132,7 @@ scenario "minimal" {
 
 scenario "failing" {
     stage(
-        device.lock,
+        device.lock_screen,
         staged_lock(
             device.Status(
                 link: .some(device.LinkStatus(kind: .wifi, name: .some("Home"))),
@@ -156,7 +156,7 @@ scenario "failing" {
 
 scenario "two displays" {
     stage(
-        device.lock,
+        device.lock_screen,
         staged_lock(
             staged_status(),
             .none,
@@ -172,5 +172,5 @@ scenario "two displays" {
 }
 
 scenario "quiet" {
-    stage(device.lock, staged_lock(staged_status(), .none, .none, false, [], true))
+    stage(device.lock_screen, staged_lock(staged_status(), .none, .none, false, [], true))
 }

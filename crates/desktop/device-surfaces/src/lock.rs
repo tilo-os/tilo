@@ -208,7 +208,7 @@ pub struct Lock {
     pub screens: Vec<LockDisplay>,
 }
 
-/// The lock screen as the device publishes it: `device.lock`.
+/// The lock screen as the device publishes it: `device.lock_screen`.
 #[must_use]
 pub fn lock_surface() -> tilo_resource::surface::Surface {
     tilo_resource::surface::reading_surface::<Lock, LockEffect>("lock", "Lock screen")
