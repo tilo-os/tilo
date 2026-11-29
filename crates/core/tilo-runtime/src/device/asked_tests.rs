@@ -437,6 +437,40 @@ fn an_agents_call_waits_and_runs_once_on_the_persons_approve() {
     );
 }
 
+/// Once Ada approves Scout's question, Scout never reads it as asked again: not on the read
+/// right after her answer, while what was heard of it before still settles, nor on any read
+/// after. The call reads as answered, ran, and no longer waiting for her.
+#[test]
+fn a_question_its_person_approved_never_reads_as_asked_again() {
+    let device = Device::start(&Arc::default(), &Arc::default());
+    let call = send_mail();
+    device.send(&call).expect("kept, not refused");
+    // Read while it waits, so what the device last heard of it is the question.
+    for _ in 0..3 {
+        assert!(
+            matches!(
+                device.standing(&call),
+                Some(InvocationUpdate::Progress { phase, .. }) if phase == asked::ASKED_PHASE
+            ),
+            "Scout reads that Ada is asked"
+        );
+    }
+    device.resolve(&call, &ada(), Offer::Approve).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    while std::time::Instant::now() < deadline {
+        assert!(
+            matches!(
+                device.standing(&call),
+                Some(InvocationUpdate::Succeeded { .. })
+            ),
+            "answered, it reads as run: {:?}",
+            device.standing(&call)
+        );
+    }
+    let recorded = device.invocations.get(&scout(), &call.invocation).unwrap();
+    assert!(!recorded.waiting, "no longer listed as waiting for Ada");
+}
+
 /// Scout asked in a turn that ended before Ada answered: her approve still runs the call once,
 /// as Scout's.
 #[test]

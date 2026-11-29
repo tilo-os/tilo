@@ -104,6 +104,9 @@ pub struct Recorded {
     /// was asked with nor what it answered, only that it was answered.
     pub secret: bool,
     route: Route,
+    /// How often the device itself said how it stands ([`Invocations::answered`]): what its
+    /// provider was asked before that says is older, and is not kept over it.
+    told: u64,
 }
 
 /// A tool call an agent's session runs, as the device keeps it: how it stands, and
@@ -416,6 +419,7 @@ impl Invocations {
             undone: false,
             secret,
             route,
+            told: 0,
         };
         let mut kept = self.kept();
         if let Some(known) = kept.by_id.get_mut(&id) {
@@ -638,7 +642,7 @@ impl Invocations {
     /// over the very link that reads these records, so asking it there would wait on the read it
     /// answers. A record already ended, or already being asked about, is not asked again.
     fn refresh(&self, ids: &[InvocationId]) {
-        let going: Vec<(InvocationId, Route, bool)> = {
+        let going: Vec<(InvocationId, Route, bool, u64)> = {
             let mut kept = self.kept();
             let mut going = Vec::new();
             for id in ids {
@@ -649,12 +653,12 @@ impl Invocations {
                     if recorded.ended_ms.is_some() {
                         continue;
                     }
-                    (recorded.route.clone(), recorded.secret)
+                    (recorded.route.clone(), recorded.secret, recorded.told)
                 };
                 if !kept.refreshing.insert(*id) {
                     continue;
                 }
-                going.push((*id, asking.0, asking.1));
+                going.push((*id, asking.0, asking.1, asking.2));
             }
             drop(kept);
             going
@@ -664,11 +668,20 @@ impl Invocations {
         }
         let kept = Arc::clone(&self.kept);
         std::thread::spawn(move || {
-            for (id, (provider, runs_as), secret) in going {
+            for (id, (provider, runs_as), secret, told) in going {
                 let state = provider.observe(&runs_as, &id);
                 let mut held = kept.lock().unwrap_or_else(PoisonError::into_inner);
                 held.refreshing.remove(&id);
-                let woken = heard(&mut held, &id, state, secret);
+                // The device said how it stands since its provider was asked: that is newer.
+                let current = held
+                    .by_id
+                    .get(&id)
+                    .is_some_and(|recorded| recorded.told == told);
+                let woken = if current {
+                    heard(&mut held, &id, state, secret)
+                } else {
+                    Vec::new()
+                };
                 drop(held);
                 for wake in woken {
                     wake.wake();
@@ -677,13 +690,25 @@ impl Invocations {
         });
     }
 
-    /// `state`, how its call stands as its provider answered it when it was sent: what the record
-    /// reads from now on. A call answered at once by a provider that keeps nothing of it to
-    /// follow ends here, rather than reading on as running at a provider that has nothing to say.
+    /// `state`, how its call stands as the device itself knows it: as its provider answered it
+    /// when it was sent, or as the device's own dispatch keeps it (asked, sent again on its
+    /// person's yes, declined). What the record reads from now on, never what its provider was
+    /// asked before: a call answered at once by a provider that keeps nothing of it to follow
+    /// ends here, and one whose person answered its question no longer reads as asking them.
     pub fn answered(&self, state: InvocationState) {
         let id = state.invocation();
         let mut kept = self.kept();
-        let secret = kept.by_id.get(&id).is_some_and(|recorded| recorded.secret);
+        let Some(recorded) = kept.by_id.get_mut(&id) else {
+            return;
+        };
+        recorded.told = recorded.told.saturating_add(1);
+        if !matches!(
+            state.update,
+            tilo_actions::InvocationUpdate::Progress { .. }
+        ) {
+            recorded.waiting = false;
+        }
+        let secret = recorded.secret;
         let woken = heard(&mut kept, &id, Some(state), secret);
         drop(kept);
         for wake in woken {

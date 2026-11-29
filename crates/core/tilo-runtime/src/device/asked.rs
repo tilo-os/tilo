@@ -166,9 +166,16 @@ struct Standing {
 }
 
 impl Standing {
-    /// Have `state`'s invocation stand at it for `acting` to read, with nothing of it running.
-    fn stand(standing: &Mutex<Self>, acting: &Caller, state: InvocationState) {
+    /// Have `state`'s invocation stand at it for `acting` to read, with nothing of it running:
+    /// read so from the device's record of it from now on ([`Invocations::answered`]).
+    fn stand(
+        standing: &Mutex<Self>,
+        invocations: &Invocations,
+        acting: &Caller,
+        state: InvocationState,
+    ) {
         let id = state.invocation();
+        invocations.answered(state.clone());
         let mut standing = standing.lock_recover();
         if standing.by_id.insert(id, (acting.clone(), state)).is_none() {
             standing.order.push_back(id);
@@ -337,7 +344,7 @@ impl DeviceAsked {
             self.handed_on.lock_recover().remove(&invocation);
             self.store.settled(&ask.at);
         }
-        Standing::stand(&self.standing, caller, state);
+        Standing::stand(&self.standing, &self.invocations, caller, state);
         receipt
     }
 
@@ -503,7 +510,7 @@ impl DeviceAsked {
         error: &ActionCallError,
     ) {
         let ended = failed(call.invocation, error);
-        Standing::stand(&self.standing, acting, ended.clone());
+        Standing::stand(&self.standing, &self.invocations, acting, ended.clone());
         self.invocations.record(
             caller,
             acting,
@@ -560,7 +567,12 @@ impl DeviceAsked {
                     read: None,
                 };
                 if let Err(error) = self.keep(waiting, &call, facts) {
-                    Standing::stand(&self.standing, acting, failed(*id, &error));
+                    Standing::stand(
+                        &self.standing,
+                        &self.invocations,
+                        acting,
+                        failed(*id, &error),
+                    );
                 }
             }
             return self.observe(acting, id);
@@ -611,7 +623,6 @@ impl DeviceAsked {
         };
         let state = InvocationState::new(invocation, record.waiting(invocation));
         let receipt = state.receipt();
-        Standing::stand(&self.standing, &acting, state);
         // Read from here while it waits, and listed as waiting for its person: synchronously,
         // so the next read sees it.
         self.invocations.record(
@@ -621,6 +632,7 @@ impl DeviceAsked {
             Some(&workspace),
             self.route(&acting),
         );
+        Standing::stand(&self.standing, &self.invocations, &acting, state);
         self.invocations.note_waiting(&invocation);
         Ok(receipt)
     }
@@ -680,6 +692,7 @@ impl DeviceAsked {
             let invocation = request.invocation;
             Standing::stand(
                 &self.standing,
+                &self.invocations,
                 &route.1,
                 InvocationState::new(
                     invocation,
@@ -697,6 +710,7 @@ impl DeviceAsked {
         let invocation = request.invocation;
         Standing::stand(
             &self.standing,
+            &self.invocations,
             &route.1,
             InvocationState::new(invocation, InvocationUpdate::Accepted { invocation }),
         );
@@ -736,7 +750,7 @@ impl DeviceAsked {
                         reason: "the workspace stopped before it answered".into(),
                     },
                     // Taken: it runs where it was sent from now on, and is read there.
-                    Some(Ok(_)) => {
+                    Some(Ok(receipt)) => {
                         invocations.record(
                             &caller,
                             &acting,
@@ -744,6 +758,10 @@ impl DeviceAsked {
                             Some(&workspace),
                             (provider, acting.clone()),
                         );
+                        // Ended as it was taken: read so at once, not as it stood before.
+                        if let Some(ended) = ended_as(invocation, &Ok(receipt)) {
+                            invocations.answered(ended);
+                        }
                         if let Some(standing) = standing.upgrade() {
                             Standing::leave(&standing, invocation);
                         }
@@ -754,7 +772,7 @@ impl DeviceAsked {
                 let (Some(standing), Some(me)) = (standing.upgrade(), me.upgrade()) else {
                     return;
                 };
-                Standing::stand(&standing, &acting, state);
+                Standing::stand(&standing, &invocations, &acting, state);
                 if let Some(recorded) = invocations.get(&caller, &invocation) {
                     invocations.record(
                         &caller,
@@ -899,7 +917,12 @@ impl AskedDispatch for DeviceAsked {
                     match me.admitted_again(&restored, &request, &context) {
                         Ok(waiting) => me.send_again(waiting, request),
                         Err(error) => {
-                            Standing::stand(&me.standing, &restored, failed(invocation, &error));
+                            Standing::stand(
+                                &me.standing,
+                                &me.invocations,
+                                &restored,
+                                failed(invocation, &error),
+                            );
                         }
                     }
                 });
@@ -918,6 +941,7 @@ impl AskedDispatch for DeviceAsked {
         };
         Standing::stand(
             &self.standing,
+            &self.invocations,
             &waiting.route.1,
             cancelled(invocation, asked::DECLINED),
         );
@@ -948,6 +972,7 @@ impl AskedDispatch for DeviceAsked {
         if let Some(waiting) = waiting {
             Standing::stand(
                 &self.standing,
+                &self.invocations,
                 &waiting.route.1,
                 cancelled(invocation, message),
             );
@@ -1166,7 +1191,12 @@ impl ActionProvider for DeviceAsked {
             };
             self.store.withdraw(&at, STOPPED);
             self.handed_on.lock_recover().remove(id);
-            Standing::stand(&self.standing, caller, cancelled(*id, STOPPED));
+            Standing::stand(
+                &self.standing,
+                &self.invocations,
+                caller,
+                cancelled(*id, STOPPED),
+            );
             return Pending::ready(Ok(()));
         }
         let Some(at) = self.store.record(&id.0.to_string()) else {
