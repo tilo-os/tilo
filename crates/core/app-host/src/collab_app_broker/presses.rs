@@ -16,7 +16,7 @@
 //! made raises stands there, whether or not the press proved the call.
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tilo_clock::time::{Duration, Instant};
 
 use tilo_actions::remote::asked::PressPoint;
@@ -36,14 +36,33 @@ const KEPT: usize = 64;
 
 /// A press of the person's in `window`, issued serial `serial` at `at`, where in the window it
 /// was `point`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Press {
     window: u64,
     serial: u32,
     point: Option<PressPoint>,
     at: Instant,
+    /// The certificate of the device the member pressed on, where the press was a signed act on
+    /// a page of theirs: what the call it proves is decided as. `None` for a press the person
+    /// made at this device's own screen.
+    signer: Option<Arc<tilo_user_identity::DeviceCert>>,
+    /// The one call a signed press is for, as [`tilo_actions::remote::press_call`] hashes it: the
+    /// action and arguments the member's browser signed with the act. `None` for a press at this
+    /// device's own screen.
+    call: Option<String>,
     /// It proved a call already, and proves no other.
     used: bool,
+}
+
+/// Who made a press that proved a call ([`super::AppBrokerState::person_pressed`]).
+#[derive(Clone, Debug)]
+pub(super) enum Pressed {
+    /// The person at this device's own screen, as its compositor attested.
+    Here,
+    /// The member who signed the press on a page, on the device this certificate names.
+    Signed(Arc<tilo_user_identity::DeviceCert>),
+    /// The member signed the press for another call: it is spent, and proves nothing.
+    Elsewhere,
 }
 
 /// What [`Presses::look`] found in its window: no press of that serial at all, or the answer
@@ -70,17 +89,25 @@ impl Presses {
     /// The person pressed in `window` at `point` in it, delivered with the input serial
     /// `serial`.
     pub(super) fn note(&self, window: u64, serial: u32, point: Option<PressPoint>, at: Instant) {
-        let Ok(mut seen) = self.seen.lock() else {
-            return;
-        };
-        seen.retain(|press| at.saturating_duration_since(press.at) <= MAX_PRESS_AGE);
-        seen.push_back(Press {
+        self.noted(Press {
             window,
             serial,
             point,
             at,
+            signer: None,
+            call: None,
             used: false,
         });
+    }
+
+    /// `press`, attested now: kept until it proves one call or grows too old.
+    fn noted(&self, press: Press) {
+        let at = press.at;
+        let Ok(mut seen) = self.seen.lock() else {
+            return;
+        };
+        seen.retain(|press| at.saturating_duration_since(press.at) <= MAX_PRESS_AGE);
+        seen.push_back(press);
         while seen.len() > KEPT {
             let _ = seen.pop_front();
         }
@@ -94,15 +121,33 @@ impl Presses {
     /// does one older than the window or already taken. A serial not attested yet is waited for
     /// [`ATTEST_WAIT`], because the shell link may still be carrying it.
     pub(super) async fn take(&self, window: Option<u64>, serial: Option<u32>) -> bool {
+        matches!(self.taken(window, serial, None).await, Some(Pressed::Here))
+    }
+
+    /// [`Self::take`] for the call that hashes to `call` ([`tilo_actions::remote::press_call`]),
+    /// answering who pressed. A press a member signed on a page is for the one call they signed
+    /// it for: named by any other, it is spent and answers [`Pressed::Elsewhere`]. `None` where
+    /// it proves nothing.
+    async fn taken(
+        &self,
+        window: Option<u64>,
+        serial: Option<u32>,
+        call: Option<&str>,
+    ) -> Option<Pressed> {
         self.wait_for(window, serial, |press| {
             if press.used {
                 return None;
             }
             press.used = true;
-            Some(())
+            Some(match &press.signer {
+                None => Pressed::Here,
+                Some(signer) if press.call.as_deref() == call && call.is_some() => {
+                    Pressed::Signed(Arc::clone(signer))
+                }
+                Some(_) => Pressed::Elsewhere,
+            })
         })
         .await
-        .is_some()
     }
 
     /// Where in `window` the person's press issued serial `serial` was, while it is kept,
@@ -218,6 +263,27 @@ impl super::AppBrokerState {
         self.presses.note(window, serial, point, tilo_clock::now());
     }
 
+    /// The member `signer` certifies pressed in `window`, as the act they signed on a page on
+    /// that device says, which the device that shows the page checked and issued `serial` for:
+    /// it proves the one call `call` hashes ([`tilo_actions::remote::press_call`]), decided as
+    /// them on that device ([`Self::person_pressed`]).
+    pub(crate) fn note_signed_press(
+        &self,
+        window: u64,
+        serial: u32,
+        (signer, call): (tilo_user_identity::DeviceCert, String),
+    ) {
+        self.presses.noted(Press {
+            window,
+            serial,
+            point: None,
+            at: tilo_clock::now(),
+            signer: Some(Arc::new(signer)),
+            call: Some(call),
+            used: false,
+        });
+    }
+
     /// A press older than the window it would prove, for a test that makes one.
     #[cfg(test)]
     pub(crate) fn note_stale_press(&self, window: u64, serial: u32) {
@@ -229,13 +295,19 @@ impl super::AppBrokerState {
         }
     }
 
-    /// Whether the request of connection `peer_id` that names `serial` is the person's own press:
-    /// issued to the window that connection is, within [`MAX_PRESS_AGE`], and not used for
-    /// another call, which this uses it up. `None` when the connection names no window, or the
-    /// call names no serial: neither followed a press.
-    pub(super) async fn person_pressed(&self, peer_id: u64, serial: Option<u32>) -> bool {
+    /// Who pressed, when the request of connection `peer_id` that names `serial`, the call `call`
+    /// hashes ([`tilo_actions::remote::press_call`]), is a person's own press: issued to the
+    /// window that connection is, within [`MAX_PRESS_AGE`], and not used for another call, which
+    /// this uses it up. `None` when the connection names no window, the call names no serial, or
+    /// the serial proves nothing.
+    pub(super) async fn person_pressed(
+        &self,
+        peer_id: u64,
+        serial: Option<u32>,
+        call: &str,
+    ) -> Option<Pressed> {
         self.presses
-            .take(self.window_of_peer(peer_id), serial)
+            .taken(self.window_of_peer(peer_id), serial, Some(call))
             .await
     }
 
@@ -312,6 +384,74 @@ mod tests {
         assert!(
             !presses.take(Some(7), None).await,
             "a call that names no serial followed no press"
+        );
+    }
+
+    /// A press a member signed on a page proves the one call they signed it for, as theirs on the
+    /// device they signed it on: the same serial named again proves nothing, and named first by
+    /// another call it is spent on that call's refusal.
+    #[tokio::test]
+    async fn a_signed_press_proves_only_the_call_it_was_signed_for() {
+        let presses = Presses::default();
+        let signer = tilo_user_identity::DeviceCert {
+            user_public_key: [1; 32],
+            device_public_key: [2; 32],
+            device_label: "Ada's browser".into(),
+            capabilities: tilo_user_identity::DeviceCapabilities::member(),
+            issued_at_ns: 0,
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        let review = tilo_actions::remote::press_call(
+            &tilo_actions::ActionAddress::new("tl:so.tilo.migrate:run-1", "review"),
+            &tilo_actions::remote::InvokeArgument::None,
+        );
+        let forget = tilo_actions::remote::press_call(
+            &tilo_actions::ActionAddress::new("tl:so.tilo.migrate:run-1", "forget"),
+            &tilo_actions::remote::InvokeArgument::None,
+        );
+        let press = |serial| Press {
+            window: 7,
+            serial,
+            point: None,
+            at: tilo_clock::now(),
+            signer: Some(Arc::new(signer.clone())),
+            call: Some(review.clone()),
+            used: false,
+        };
+        presses.noted(press(3));
+        let taken = presses.taken(Some(7), Some(3), Some(&review)).await;
+        assert!(
+            matches!(&taken, Some(Pressed::Signed(cert)) if **cert == signer),
+            "its signer's: {taken:?}"
+        );
+        assert!(
+            presses
+                .taken(Some(7), Some(3), Some(&review))
+                .await
+                .is_none(),
+            "replayed, it proves nothing"
+        );
+        presses.noted(press(4));
+        assert!(
+            matches!(
+                presses.taken(Some(7), Some(4), Some(&forget)).await,
+                Some(Pressed::Elsewhere)
+            ),
+            "spent on another action, it is refused"
+        );
+        assert!(
+            presses
+                .taken(Some(7), Some(4), Some(&review))
+                .await
+                .is_none(),
+            "and proves nothing after"
+        );
+        presses.noted(press(5));
+        assert!(
+            !presses.take(Some(7), Some(5)).await,
+            "no call of this screen's own takes a signed press"
         );
     }
 

@@ -502,9 +502,16 @@ pub(crate) fn invokes(
     if asks {
         return None;
     }
+    // The call a press of the control makes, read here from the view the host runs, never
+    // from anything the app's code says: what a page writes on the control and the person's
+    // browser signs, so the device lets that press make this call and no other.
+    let press = view
+        .event_action(key, event)
+        .and_then(|pressed| super::press::call(host, &pressed));
     Some(wire::Invoked {
         resource: on?,
         action: published,
+        press,
     })
 }
 
@@ -526,6 +533,7 @@ fn invocation_record_action(aref: &crate::runtime::ActionRef) -> Option<wire::In
         // the address a view names it by (`<workspace>/<record>`).
         resource: target.item.clone().unwrap_or_else(|| target.doc.clone()),
         action: aref.action.clone(),
+        press: None,
     })
 }
 

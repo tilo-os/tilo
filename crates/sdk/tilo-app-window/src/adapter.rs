@@ -321,6 +321,26 @@ impl Published {
         Some(self.naming(&invoked.resource, &invoked.action))
     }
 
+    /// The one call a press of the control `node` makes, as the interpreter that laid its view out
+    /// read it ([`tilo_render_protocol::patch::Invocation::press`]): what every event of it that
+    /// runs an action runs, on the arguments the view gives it, so a press anywhere on it (a row,
+    /// the box on it) makes that call or none. `None` for a control that edits a field, one whose
+    /// events run different calls, and where the view says no call.
+    pub(crate) fn press_of(node: &UiNode) -> Option<String> {
+        if Self::field_of(node).is_some() {
+            return None;
+        }
+        let mut calls = node
+            .events
+            .values()
+            .filter_map(|event| event.invokes.as_ref())
+            .map(|invoked| invoked.press.as_deref());
+        let call = calls.next()??;
+        calls
+            .all(|other| other == Some(call))
+            .then(|| call.to_owned())
+    }
+
     /// What the field a bound control edits is, as the address anyone runs its edit by: the record
     /// it is of, by the id the app publishes it under, and the field's id, which the record's API
     /// edits. `None` for a control bound to the view's own state. A control the view draws from the
@@ -382,6 +402,12 @@ impl Adapter {
     /// ([`Published::identity_of`]).
     pub(crate) fn identity_of(&self, node: &UiNode) -> Option<String> {
         self.published.borrow().identity_of(node)
+    }
+
+    /// What the control `node` says it does ([`Self::identity_of`]), and the one call a press of
+    /// it makes ([`Published::press_of`]): a control that says otherwise now is another control.
+    pub(crate) fn said_of(&self, node: &UiNode) -> (Option<String>, Option<String>) {
+        (self.identity_of(node), Published::press_of(node))
     }
 
     /// What converting `node`'s events reads of the actions the window offers now
@@ -982,7 +1008,16 @@ impl Source for NodeSource<'_> {
             if let Some(binding) = self.published(name) {
                 return Event::Action(ui::Bind::bound(binding));
             }
-            let intent = Intent::new(&self.reconciler.adapter().fired, &self.node.key, name);
+            // The one call the event makes, as the interpreter read it: a page writes it on the
+            // control the event is a press of.
+            let press = self
+                .node
+                .events
+                .get(name)
+                .and_then(|event| event.invokes.as_ref())
+                .and_then(|invoked| invoked.press.clone());
+            let intent =
+                Intent::new(&self.reconciler.adapter().fired, &self.node.key, name).pressing(press);
             Event::View(match self.named(name) {
                 Some(address) => intent.naming(address),
                 None => intent,
@@ -1111,6 +1146,10 @@ impl Source for NodeSource<'_> {
 
     fn identity(&mut self) -> Option<String> {
         self.reconciler.adapter().identity_of(self.node)
+    }
+
+    fn press(&mut self) -> Option<String> {
+        Published::press_of(self.node)
     }
 
     fn components(

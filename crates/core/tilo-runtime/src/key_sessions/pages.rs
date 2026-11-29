@@ -72,6 +72,15 @@ pub trait PageViews: Send + Sync {
         app: &str,
         opened_for: (&Caller, &DeviceCert),
     ) -> Result<WindowLink, PageRefusal>;
+
+    /// The member `signer` certifies pressed in the window of `instance`, a window of `app`, for
+    /// the one call `call` hashes ([`tilo_actions::remote::press_call`]), as the act they signed
+    /// on their device for it says, checked: the serial this device issues the press with, as a
+    /// compositor issues one to the window its person pressed in. That call names it, once, and
+    /// is decided as that member on that device. `None` where the device attests no press.
+    fn pressed(&self, _app: &str, _instance: u64, _signed: (&DeviceCert, &str)) -> Option<u32> {
+        None
+    }
 }
 
 /// The notifications the person of a page is shown on their devices, as the record of their
@@ -461,6 +470,18 @@ impl Inner {
                         self.signer(call, workspace, app, asked)
                     })
                     .transpose()?;
+                // A member signed it on their device for the call the control runs, and it
+                // checks: this device attests it as that member's press in the window, for that
+                // call alone.
+                let press = invoker
+                    .as_ref()
+                    .and_then(|(_, cert, call)| {
+                        Some((window.instance?, self.views.get()?, cert, call.as_deref()?))
+                    })
+                    .and_then(|(instance, views, cert, call)| {
+                        views.pressed(app, instance, (cert, call))
+                    });
+                let invoker = invoker.map(|(stamp, _, _)| stamp);
                 patches.extend(
                     window
                         .act(&WindowAsk::Act {
@@ -469,6 +490,7 @@ impl Inner {
                             action: act.action,
                             signed: act.signed,
                             invoker,
+                            press,
                         })
                         .map_err(unavailable)?,
                 );
@@ -558,22 +580,23 @@ impl Inner {
     }
 
     /// The member who signed `call` for an act on the page of `app` in `workspace`, as a change's
-    /// stamp names its invoker, once the call checks: a call that does not is refused, and the
-    /// act runs nowhere.
+    /// stamp names its invoker, the certificate of the device they signed it on, and the call
+    /// they signed the act for, if any, once the call checks: a call that does not is refused,
+    /// and the act runs nowhere.
     fn signer(
         &self,
         call: &tilo_actions::remote::SignedCall,
         workspace: &str,
         app: &str,
         asked: (u32, Option<&str>, &PageAction),
-    ) -> Result<String, PageRefusal> {
+    ) -> Result<(String, DeviceCert, Option<String>), PageRefusal> {
         let revocations = self
             .runs
             .get()
             .and_then(|runs| runs.devices())
             .map(|devices| devices.revocations())
             .ok_or_else(|| unavailable("this device's actions are not running yet"))?;
-        let cert = tilo_server_protocol::invocation::verify_page_call(
+        let (cert, pressed) = tilo_server_protocol::invocation::verify_page_call(
             call,
             workspace,
             app,
@@ -583,9 +606,8 @@ impl Inner {
         )
         .map_err(|error| unavailable(format!("the act's signed call does not check: {error}")))?;
         let person = tilo_member_types::MemberId::person(hex::encode(cert.user_public_key));
-        Ok(collab_types::Stamp::by(&tilo_member_types::Actor::member(
-            person,
-        )))
+        let stamp = collab_types::Stamp::by(&tilo_member_types::Actor::member(person));
+        Ok((stamp, cert, pressed))
     }
 
     /// Point the call steps of `page` at the browser that shows it: a view's call is the

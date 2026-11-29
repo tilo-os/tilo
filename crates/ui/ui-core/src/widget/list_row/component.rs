@@ -303,6 +303,7 @@ impl ListRow {
         self.dense = dense;
         self.check_binding = None;
         self.check_identity = None;
+        self.check_press = check.press().map(str::to_owned);
         self.check_action = match check.clone() {
             // The app's own action for what a check is: the box holds it, so pressing the box
             // and an agent's invocation of the action are the one route.

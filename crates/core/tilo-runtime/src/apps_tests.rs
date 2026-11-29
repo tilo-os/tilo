@@ -3105,3 +3105,50 @@ fn a_failing_apps_attempts_move_no_catalogue_revision() {
 #[cfg(target_os = "linux")]
 #[path = "apps_executor_tests.rs"]
 mod executor_tests;
+
+/// A press a member signs on an app's page runs its call as them only where the window that lays
+/// the page out is the system's tilolang interpreter, with no code of the app's in it: which an
+/// app is, the device reads from the package it installed. An app whose package runs a program
+/// of its own, or a native window, is none, and neither is one not installed here.
+#[test]
+fn only_an_app_the_interpreter_lays_out_is_one_whose_page_presses_the_device_attests() {
+    const TL: &str = "so.tilo.interpreted";
+    const NATIVE: &str = "so.tilo.native";
+    const PROGRAM: &str = "so.tilo.program";
+    let (_temp, root) = canonical_temp();
+    let mut store = Store::new(&root);
+    store.install(
+        TL,
+        &manifest(TL, "gui", "runtime = \"tilolang/1.0.0\"\n"),
+        &[("probe", b"binary"), ("app.wasm", b"module")],
+    );
+    store.install(
+        NATIVE,
+        &manifest(NATIVE, "gui", ""),
+        &[("probe", b"binary")],
+    );
+    store.install(
+        PROGRAM,
+        &manifest(
+            PROGRAM,
+            "cli",
+            "runtime = \"bun/1.4.5+bun\"\nscript = \"main.js\"\n",
+        ),
+        &[
+            ("probe", b"binary"),
+            ("app.wasm", b"module"),
+            ("main.js", b"program"),
+        ],
+    );
+    let apps = installed(&store, &root, Vec::new());
+    assert!(apps.window_is_interpreted(TL), "a tilolang package");
+    assert!(!apps.window_is_interpreted(NATIVE), "a native window");
+    assert!(
+        !apps.window_is_interpreted(PROGRAM),
+        "a package that runs a program of its own beside its module"
+    );
+    assert!(
+        !apps.window_is_interpreted("so.tilo.absent"),
+        "not installed here"
+    );
+}

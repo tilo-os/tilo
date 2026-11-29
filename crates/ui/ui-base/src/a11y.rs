@@ -440,6 +440,12 @@ pub struct AccessNode {
     /// written as [`tilo_action_types::ActionAddress`] writes an address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+    /// The one call a press of this control makes, where the host that laid its view out says:
+    /// the [`action`](Self::action) on the arguments the view gives it, as
+    /// `tilo_actions::remote::press_call` hashes them. A web page writes it on the control, and
+    /// the press a person signs there is for that call alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press: Option<String>,
     /// The files of the workspace this control can be dragged out of the window with, by the key
     /// [`crate::carry_out::Offers::offer`] gave them: a page makes its element draggable onto the
     /// computer.
@@ -530,6 +536,7 @@ impl AccessNode {
             role_description: None,
             item: None,
             action: None,
+            press: None,
             carries_out: None,
             icon: None,
             drawn: None,
@@ -553,6 +560,26 @@ impl AccessNode {
     /// field it edits, in the language of ids.
     pub fn with_action(mut self, action: impl Into<String>) -> Self {
         self.action = Some(action.into()).filter(|action| !action.is_empty());
+        self
+    }
+
+    /// Say the one call a press of this control makes ([`Self::press`]): on the node itself, and
+    /// on each part of it a press reaches (a row's box), since any press of the control makes
+    /// that call or none.
+    pub fn with_press(mut self, press: Option<String>) -> Self {
+        fn pressing(node: &mut AccessNode, press: &str) {
+            for part in &mut node.children {
+                if part.action_target.is_some() && part.press.is_none() {
+                    part.press = Some(press.to_owned());
+                }
+                pressing(part, press);
+            }
+        }
+        let Some(press) = press else {
+            return self;
+        };
+        pressing(&mut self, &press);
+        self.press = Some(press);
         self
     }
 

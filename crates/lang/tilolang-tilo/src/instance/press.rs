@@ -2,6 +2,7 @@
 //! it ([`PressCalls::begin`]) before the action runs, so what the action writes and the calls it
 //! makes are that call's, and hears how it went ([`Pressed`]) once it ran.
 
+use tilo_actions::remote::InvokeArgument;
 use tilo_actions::{ActionAddress, InvocationId};
 
 use crate::host::Host;
@@ -18,11 +19,13 @@ pub trait PressCalls {
     fn end(&self);
 }
 
-/// A press that ran as the call `invocation`: the action at `address`, and how it came out.
+/// A press that ran as the call `invocation`: the action at `address`, given `argument`, and how
+/// it came out.
 #[derive(Debug)]
 pub struct Pressed {
     pub invocation: InvocationId,
     pub address: ActionAddress,
+    pub argument: InvokeArgument,
     pub outcome: PressOutcome,
 }
 
@@ -84,19 +87,75 @@ pub(super) fn address(host: &Host, app: &str, aref: &ActionRef) -> Option<Action
     Some(ActionAddress::new(resource, name))
 }
 
+/// What the press of `aref`, an action of `app`'s, gives the action besides the resource it runs
+/// on: every argument after the first by its parameter's name, as an agent or another device
+/// calls it, and nothing for an action given nothing more.
+pub(super) fn argument(host: &Host, app: &str, aref: &ActionRef) -> InvokeArgument {
+    use crate::runtime::meta::parse_ty;
+    let Some(package) = host.package(app) else {
+        return InvokeArgument::None;
+    };
+    let meta = &package.meta;
+    let Some(declared) = meta.actions.iter().find(|action| action.id == aref.action) else {
+        return InvokeArgument::None;
+    };
+    let owner = |other: &str| {
+        host.package(other)
+            .map(|package| package.meta)
+            .ok_or_else(|| format!("no package of {other} is loaded"))
+    };
+    let mut arguments = serde_json::Map::new();
+    for (param, value) in declared.params.iter().zip(&aref.args).skip(1) {
+        if *value == Value::Missing {
+            continue;
+        }
+        let Ok(ty) = parse_ty(&param.ty, &meta.app) else {
+            continue;
+        };
+        if let Ok(value) = crate::host::argument_json(&owner, meta, value, &ty) {
+            arguments.insert(param.name.clone(), value);
+        }
+    }
+    if arguments.is_empty() {
+        InvokeArgument::None
+    } else {
+        InvokeArgument::Json(arguments)
+    }
+}
+
+/// The call a press of `aref` makes, as [`tilo_actions::remote::press_call`] hashes it: what the
+/// host that lays the app's view out writes on the control that runs it, so the press a person
+/// signs on a page is for that call and no other. `None` for an action no package of the app's
+/// declares, which no press of the app's runs.
+pub(crate) fn call(host: &Host, aref: &ActionRef) -> Option<String> {
+    let app = host.find_in_packages(|package| {
+        package
+            .meta
+            .actions
+            .iter()
+            .any(|action| action.id == aref.action)
+            .then(|| package.meta.app.clone())
+    })?;
+    let address = address(host, &app, aref)?;
+    Some(tilo_actions::remote::press_call(
+        &address,
+        &argument(host, &app, aref),
+    ))
+}
+
 /// Begin the press of `aref` through `calls`, when it is a press of `app`'s action: the call it
-/// runs as, and where it is published.
+/// runs as, where it is published, and what it is given there.
 pub(super) fn begin(
     calls: Option<&dyn PressCalls>,
     host: &Host,
     app: &str,
     aref: &ActionRef,
-) -> Option<(InvocationId, ActionAddress)> {
+) -> Option<(InvocationId, ActionAddress, InvokeArgument)> {
     let calls = calls?;
     let address = address(host, app, aref)?;
     calls
         .begin(&address)
-        .map(|invocation| (invocation, address))
+        .map(|invocation| (invocation, address, argument(host, app, aref)))
 }
 
 /// The call a press of `aref` is on the dispatch, when it is `app`'s own action on one of its own

@@ -287,6 +287,7 @@ fn access_own_eq(a: &AccessNode, b: &AccessNode) -> bool {
         role_description,
         item,
         action,
+        press,
         carries_out,
         icon,
         drawn,
@@ -311,6 +312,7 @@ fn access_own_eq(a: &AccessNode, b: &AccessNode) -> bool {
         && *role_description == b.role_description
         && *item == b.item
         && *action == b.action
+        && *press == b.press
         && *carries_out == b.carries_out
         && *icon == b.icon
         && *drawn == b.drawn

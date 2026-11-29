@@ -37,6 +37,8 @@ pub type Toggled = Option<(ResourceRef, String)>;
 pub struct Invoked {
     pub resource: String,
     pub action: String,
+    /// The one call a press of the control makes ([`super::press::call`]).
+    pub press: Option<String>,
 }
 
 /// What a conversion reads beside the tree.
@@ -122,6 +124,7 @@ impl Convert<'_> {
                         (self.invokes)(&node.key, event).map(|invoked| wire::Invocation {
                             resource: invoked.resource,
                             action: invoked.action,
+                            press: invoked.press,
                         });
                     (event.clone(), wire::Event { toggles, invokes })
                 })

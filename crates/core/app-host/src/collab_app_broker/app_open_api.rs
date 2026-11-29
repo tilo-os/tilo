@@ -185,7 +185,10 @@ impl AppBrokerState {
         if let Some(authority) = self.open_authority_continuing(peer_id, app_id, parent) {
             return Some(authority);
         }
-        self.person_pressed(peer_id, press)
+        // Only a press at this device's own screen opens an application: a press a member
+        // signed on a page is for the one call they signed it for.
+        self.presses
+            .take(self.window_of_peer(peer_id), press)
             .await
             .then_some(OpenAuthority::Press)
     }
@@ -205,13 +208,13 @@ impl AppBrokerState {
 }
 
 impl AppBrokerState {
-    /// Whether application `app_id`'s `message` is its call of its own
-    /// action, naming no invocation it continues, that the person's own press
-    /// in one of its windows made: the compositor's serial `press` the call
-    /// names, attested for the window of `peer_id` and used up here
-    /// ([`Self::person_pressed`]). That is the person's press, admitted as
-    /// theirs. An app cannot make one by itself: its call of its own action with
-    /// no attested press behind it is its own.
+    /// Who pressed, when application `app_id`'s `message` is its call of its own
+    /// action, naming no invocation it continues, that a person's own press
+    /// in one of its windows made: the serial `press` the call names, attested
+    /// for the window of `peer_id` and used up here ([`Self::person_pressed`]).
+    /// That is the press of whoever made it, admitted as theirs. An app cannot
+    /// make one by itself: its call of its own action with no attested press
+    /// behind it is its own.
     pub(super) async fn pressed_own_call(
         &self,
         peer_id: u64,
@@ -219,15 +222,19 @@ impl AppBrokerState {
         person: &Caller,
         message: &RemoteActionMessage,
         press: Option<u32>,
-    ) -> bool {
+    ) -> Option<super::presses::Pressed> {
         let RemoteActionMessage::Invoke(invoke) = message else {
-            return false;
+            return None;
         };
-        press.is_some()
-            && invoke.on_behalf_of.is_none()
-            && !opens_application(invoke, app_id)
-            && self.app_owns(person, app_id, invoke)
-            && self.person_pressed(peer_id, press).await
+        if press.is_none()
+            || invoke.on_behalf_of.is_some()
+            || opens_application(invoke, app_id)
+            || !self.app_owns(person, app_id, invoke)
+        {
+            return None;
+        }
+        let call = tilo_actions::remote::press_call(&invoke.target.address, &invoke.argument);
+        self.person_pressed(peer_id, press, &call).await
     }
 }
 

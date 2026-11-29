@@ -18,6 +18,8 @@
 //! widget's path from one render to the next. What the person does on it comes back as that
 //! node's accessibility action: `data-a` is the action (`activate`, `toggle`, `value`, `edit`,
 //! `increment`, `decrement`), `data-t` the node's action target and `data-v` the value it sets.
+//! `data-c` is the one call a press of a control makes, where the host that laid the view out
+//! says ([`AccessNode::press`]): the browser signs it with the person's press.
 //! [`Page::render`] answers the whole document body. [`Page::patch`] answers only the elements
 //! that changed since the last render, each replacing the element with its `data-p`.
 
@@ -785,6 +787,7 @@ impl Page {
                     press_of(access),
                     access.action_target.as_deref(),
                 );
+                pressed_call(&mut element, access);
             }
         }
         match (shows, semantics) {
@@ -908,6 +911,7 @@ impl Page {
             && !followed(&element, node)
         {
             act(&mut element, press_of(node), node.action_target.as_deref());
+            pressed_call(&mut element, node);
         }
         if shows == Shows::Field {
             if let Some(target) = &node.action_target {
@@ -969,6 +973,7 @@ impl Page {
                 self.semantics_attrs(&mut over, child, Shows::Paint);
                 if !child.state.disabled {
                     act(&mut over, press_of(child), Some(target));
+                    pressed_call(&mut over, child);
                 }
                 element.children.push(over);
             }
@@ -1417,6 +1422,17 @@ fn press_of(access: &AccessNode) -> &'static str {
         Role::Checkbox | Role::Switch | Role::RadioButton => "toggle",
         Role::Slider => "slider",
         _ => "activate",
+    }
+}
+
+/// `element` carries the one call a press of `access` makes, where it says one: the call the
+/// person's browser signs with their press, which the device then lets the press make and no
+/// other. It comes from the host that laid the view out (the system's tilolang interpreter reads
+/// the address and arguments from the view it runs), never from anything the app's own code
+/// writes; the device trusts it only for a window that runs no code of the app's.
+fn pressed_call(element: &mut Element, access: &AccessNode) {
+    if let Some(call) = &access.press {
+        element.attr("data-c", call);
     }
 }
 

@@ -2862,10 +2862,14 @@ impl Instance {
     /// The press `press` began ran, as far as it runs now, to `outcome`: kept for the host.
     fn pressed_ran(
         &mut self,
-        press: Option<(tilo_actions::InvocationId, ActionAddress)>,
+        press: Option<(
+            tilo_actions::InvocationId,
+            ActionAddress,
+            tilo_actions::remote::InvokeArgument,
+        )>,
         outcome: &Result<InvokeOutcome, crate::runtime::RuntimeError>,
     ) {
-        let Some((invocation, address)) = press else {
+        let Some((invocation, address, argument)) = press else {
             return;
         };
         if let Some(calls) = &self.press_calls {
@@ -2874,6 +2878,7 @@ impl Instance {
         self.pressed.push(Pressed {
             invocation,
             address,
+            argument,
             outcome: PressOutcome::of(outcome),
         });
     }
@@ -3059,13 +3064,14 @@ impl Instance {
         let target = target_title(&host, &aref);
         let press = press::begin(self.press_calls.as_deref(), &host, &self.app, &aref);
         let outcome = pending.view.borrow().invoke(&aref);
-        if let Some((invocation, address)) = press {
+        if let Some((invocation, address, argument)) = press {
             if let Some(calls) = &self.press_calls {
                 calls.end();
             }
             self.pressed.push(Pressed {
                 invocation,
                 address,
+                argument,
                 outcome: PressOutcome::of(&outcome),
             });
         }

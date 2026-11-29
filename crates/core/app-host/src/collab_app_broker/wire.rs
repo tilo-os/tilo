@@ -777,11 +777,41 @@ impl JoinedChannel {
             let app_id = route.app_id.clone();
             // The app's call of its own action that the person's press in its window made is
             // theirs: what its code asks while it runs is decided as them, not as the app.
-            let pressed = continued_origin.is_none()
-                && keeps
-                && state
+            let pressed_by = if continued_origin.is_none() && keeps {
+                state
                     .pressed_own_call(peer_id, &route.app_id, &person, &request.message, press)
-                    .await;
+                    .await
+            } else {
+                None
+            };
+            // A press a member signed on a page is decided as them, on the device they signed it
+            // on, under that device's certificate: never as the page's link, nor as whoever this
+            // device is. One whose key no longer admits them is no press of theirs, and the call
+            // is the app's own, asked as that is.
+            let signed_press = match &pressed_by {
+                Some(super::presses::Pressed::Signed(certificate)) => state
+                    .signed_press(&route.cluster_id, &app_id, certificate)
+                    .ok(),
+                _ => None,
+            };
+            let pressed = match &pressed_by {
+                Some(super::presses::Pressed::Here) => true,
+                Some(super::presses::Pressed::Signed(_)) => signed_press.is_some(),
+                // The member signed the press for another call than this one: the press is spent,
+                // and this call is refused rather than run as theirs or asked as the app's.
+                Some(super::presses::Pressed::Elsewhere) => {
+                    return match refusal(
+                        &request.message,
+                        tilo_actions::remote::ActionCallError::Refused {
+                            reason: "the press was for another action".to_owned(),
+                        },
+                    ) {
+                        Ok(answer) => answer.await,
+                        Err(error) => Err(error),
+                    };
+                }
+                None => false,
+            };
             // An application reaching for another app's action it holds no grant for waits for the
             // person using it, or is refused. A step the action of an invocation delivered to it
             // declares is not asked again: the yes that invocation was given covers it. A call the
@@ -810,11 +840,13 @@ impl JoinedChannel {
                     Err(error) => Err(error),
                 };
             }
-            let origin = match (continued_origin, &evidence) {
-                (Some(continued), _) => continued,
+            let (signed_caller, signed_origin) = signed_press.unzip();
+            let origin = match (continued_origin, signed_origin, &evidence) {
+                (Some(continued), _, _) => continued,
+                (None, Some(signed), _) => signed,
                 // Checked again as the call is made: a certificate revoked, or a person no
                 // longer in the workspace, since the page opened makes nothing here.
-                (None, Some(certificate)) => {
+                (None, None, Some(certificate)) => {
                     match state.certified_origin(&person, certificate, pressed) {
                         Ok(origin) => origin,
                         Err(reason) => {
@@ -828,7 +860,7 @@ impl JoinedChannel {
                         }
                     }
                 }
-                (None, None) => InvocationCaller::Local {
+                (None, None, None) => InvocationCaller::Local {
                     route,
                     time: original_time,
                     admitted: Box::new(current),
@@ -840,10 +872,10 @@ impl JoinedChannel {
             // The app stays the means the press went through, so history reads "you, in it". The
             // press is the one the compositor issued to this window and proved here, so an app
             // carries no standing of theirs without it.
-            let caller = if pressed {
-                person.clone().through_app(app_id.clone())
-            } else {
-                caller
+            let caller = match signed_caller {
+                Some(signed) => signed,
+                None if pressed => person.clone().through_app(app_id.clone()),
+                None => caller,
             };
             let provider = action_provider::ConnectionActionProvider {
                 state: Arc::clone(&state),

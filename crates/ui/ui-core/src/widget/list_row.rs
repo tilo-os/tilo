@@ -1200,6 +1200,9 @@ pub struct ListRow {
     /// What the box edits, when the app binds it to a field and gives it no action of its own: the
     /// identity anyone looks it up by, as the host names the field.
     check_identity: Option<String>,
+    /// The one call a press of the box makes, as the host that laid the view out said it
+    /// ([`AccessNode::press`]).
+    check_press: Option<String>,
     environment: tilo_ui_base::interaction::InteractionEnvironment,
     metrics: Option<RowMetrics>,
     theme: Option<Theme>,
@@ -1290,6 +1293,7 @@ impl ListRow {
             check_binding: None,
             check_action: None,
             check_identity: None,
+            check_press: None,
             environment: tilo_ui_base::interaction::InteractionEnvironment::default(),
             metrics: None,
             theme: None,
@@ -3622,6 +3626,7 @@ impl Widget for ListRow {
             {
                 box_node.action = Some(identity);
             }
+            box_node.press.clone_from(&self.check_press);
             node.children.push(box_node);
         }
         Some(node)

@@ -22,6 +22,9 @@ use super::{SERVING, Serving};
 #[derive(Default)]
 pub(super) struct Presses {
     open: HashMap<InvocationId, Press>,
+    /// The serial the last press began under: the device attests one press with a serial, so
+    /// only the first press that names it is that press.
+    served_press: Option<u32>,
 }
 
 /// One press on its way through the dispatch.
@@ -33,6 +36,9 @@ struct Press {
     ended: Option<InvocationUpdate>,
     /// The calls it made before the dispatch handed it back, in order.
     held: Vec<InvokeRequest>,
+    /// The serial of the input it began with, which the dispatch is told it is the press of:
+    /// the one it began under, whatever this thread handles by the time it is told.
+    serial: Option<u32>,
 }
 
 /// What the dispatch handing a press back comes to.
@@ -45,8 +51,19 @@ pub(super) struct HandedBack {
 
 impl Presses {
     /// The press `press` began.
-    fn open(&mut self, press: InvocationId) {
-        self.open.insert(press, Press::default());
+    fn open(&mut self, press: InvocationId, serial: Option<u32>) {
+        self.open.insert(
+            press,
+            Press {
+                serial,
+                ..Press::default()
+            },
+        );
+    }
+
+    /// The serial of the input `press` began with, while it is on its way.
+    pub(super) fn serial(&self, press: InvocationId) -> Option<u32> {
+        self.open.get(&press).and_then(|open| open.serial)
     }
 
     /// The child call `request`, made while `served` runs: given back to send now, unless
@@ -146,7 +163,21 @@ impl PressCalls for PressLine {
         if !self.recorded {
             return None;
         }
+        // The device attests a press with a serial, and only the first press under it is that
+        // press.
+        let serial = tilo_ui_base::press::current();
+        let served = std::mem::replace(&mut self.presses.borrow_mut().served_press, serial);
+        let attested = serial.is_some() && served != serial;
         let press = match self.store.serving() {
+            // A press the device attested, signed on a page by whichever member pressed, is a
+            // call of its own, decided as them: what they signed is the act on the page, which
+            // the device checked, never a call these writes are.
+            _ if attested => {
+                let press = InvocationId::new();
+                self.store.serve_signed(None);
+                self.store.serve(Some(press.0.to_string()));
+                press
+            }
             None => {
                 let press = InvocationId::new();
                 self.store.serve(Some(press.0.to_string()));
@@ -159,7 +190,7 @@ impl PressCalls for PressLine {
             // is that call's already.
             Some(_) => return None,
         };
-        self.presses.borrow_mut().open(press);
+        self.presses.borrow_mut().open(press, serial);
         SERVING.with(|slot| {
             *slot.borrow_mut() = Some(Serving {
                 invocation: press,

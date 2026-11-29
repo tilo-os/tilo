@@ -741,6 +741,16 @@ impl Event {
         }
     }
 
+    /// The one call the event makes, where the host that laid the view out said it
+    /// ([`Intent::press`]): what a page writes on the control the event is a press of.
+    #[must_use]
+    pub fn press(&self) -> Option<&str> {
+        match self {
+            Self::View(intent) => intent.press(),
+            Self::None | Self::Action(_) => None,
+        }
+    }
+
     /// Fire a view intent now, with `value`: what a widget reports of an event it causes itself
     /// (a secret hiding itself), never a press of its control. An event bound to an action is not
     /// fired this way; a control's press is where its action runs.
@@ -784,6 +794,9 @@ pub struct Intent {
     /// control of its own: the call gives the action arguments the view decided, so pressing the
     /// control reports this event, and the control is still where that action stands.
     names: Option<tilo_action_types::ActionAddress>,
+    /// The one call firing the event makes, as the host that laid the view out read it
+    /// ([`crate::a11y::AccessNode::press`]).
+    press: Option<String>,
 }
 
 impl Intent {
@@ -799,7 +812,21 @@ impl Intent {
                 gesture: None,
             },
             names: None,
+            press: None,
         }
+    }
+
+    /// Say the one call firing the event makes ([`crate::a11y::AccessNode::press`]).
+    #[must_use]
+    pub fn pressing(mut self, press: Option<String>) -> Self {
+        self.press = press;
+        self
+    }
+
+    /// The one call firing the event makes, when the host said it ([`Self::pressing`]).
+    #[must_use]
+    pub fn press(&self) -> Option<&str> {
+        self.press.as_deref()
     }
 
     /// Say that the event runs `address`, so the control that fires it is the action's place even
@@ -1185,6 +1212,13 @@ pub trait Source {
     fn identity(&mut self) -> Option<String> {
         None
     }
+
+    /// The one call a press of the control built from this source makes, as the host that laid
+    /// its view out read it: the action [`Self::identity`] names and the arguments it is given,
+    /// hashed ([`crate::a11y::AccessNode::press`]). `None` where the host says no call.
+    fn press(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// Rows its host renders only when the widget shows them: a loop over ten thousand items costs the rows
@@ -1464,7 +1498,9 @@ impl Registry {
         // around it, so a person, an assistive technology and an agent that names it reach the one
         // operation.
         Ok(match source.identity() {
-            Some(identity) => Box::new(crate::widget::Identified::new(built, identity)),
+            Some(identity) => {
+                Box::new(crate::widget::Identified::new(built, identity).pressing(source.press()))
+            }
             None => built,
         })
     }

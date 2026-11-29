@@ -247,7 +247,7 @@ function u64(n) {
   return out;
 }
 
-/** The call `device` signs for `act` (`{id, target, action}`) on a page of `app` (its id) in
+/** The call `device` signs for `act` (`{id, target, action}`, and the `call` a press is for) on a page of `app` (its id) in
  * `workspace`: the signed statement, as the wire carries it, with the act as its argument.
  * Its issue time is a whole second, which a number holds exactly. */
 export async function signedAct(device, workspace, app, act,
@@ -817,8 +817,12 @@ function start() {
     const by = signer;
     const app = signsFor;
     if (!app || !by) { ask({act: asked}, 0, field); return; }
+    // The call the control runs, as the page says (`data-c`), is signed with the press: the
+    // device lets the press make that call as the person, and no other.
+    const call = element.dataset.c;
+    const signs = call ? {...asked, call} : asked;
     signing = signing.then(async () => {
-      const signed = await signedAct(by, config.address.workspace, app, asked).catch(error => {
+      const signed = await signedAct(by, config.address.workspace, app, signs).catch(error => {
         console.warn('page: signing an act', error);
         return null;
       });

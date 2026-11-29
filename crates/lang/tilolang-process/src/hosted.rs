@@ -4966,6 +4966,7 @@ impl Hosted {
         let tilolang_tilo::instance::Pressed {
             invocation,
             address,
+            argument,
             outcome,
         } = pressed;
         let ran = match outcome {
@@ -4980,11 +4981,7 @@ impl Hosted {
             PressOutcome::Asked => PressRan::Done(tilo_actions::ActionOutput::default()),
             PressOutcome::Failed(why) => PressRan::Failed(Refused::new("action_failed", why)),
         };
-        self.announce_press(
-            invocation,
-            &address,
-            tilo_actions::remote::InvokeArgument::None,
-        );
+        self.announce_press(invocation, &address, argument);
         self.press_ran(invocation, ran);
     }
 
@@ -5022,7 +5019,7 @@ impl Hosted {
             .manager()
             .try_send(CollabRequest::RemoteAction {
                 message,
-                press: tilo_ui_base::press::current(),
+                press: self.presses.borrow().serial(invocation),
             })
         {
             tracing::warn!(app = self.spec.app, %error, "a press did not reach the dispatch");

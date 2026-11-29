@@ -47,7 +47,7 @@ pub mod unix;
 pub mod validate;
 
 /// The version both ends name. A newer end must still read this one's messages.
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 
 /// Whether a node of `kind` is a virtual list on the wire: a `ui.VirtualList`, a `ui.TreeView`,
 /// a `ui.MediaGrid` or a `ui.DataTable`, whose rows the app sends apart from the tree
@@ -305,6 +305,11 @@ pub struct Invocation {
     pub resource: String,
     /// The action as the app publishes it there (`new_note`).
     pub action: String,
+    /// The one call a press of the control makes, as the interpreter that laid the view out reads
+    /// it ([`tilo_actions::remote::press_call`]): the action's address and the arguments the view
+    /// gives it. A page writes it on the control, and the press a person signs there is for that
+    /// call alone. `None` where the window laying the view out does not say.
+    pub press: Option<String>,
 }
 
 /// One change of a level's tree, against the tree the ones before it left. Paths are keys from

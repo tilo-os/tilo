@@ -330,6 +330,41 @@ impl AppBrokerState {
         })
     }
 
+    /// The caller and origin of a call a press made that a member signed on a page, on the device
+    /// `certificate` names, in the window of the app `app`: that member, admitted to `workspace`
+    /// now as a current, unrevoked key of theirs, held to the cap that certificate carries, never
+    /// to the one of the link that carried the page, and acting through the app, so the call is
+    /// what both may. They are a member on another of their devices, never the person at this
+    /// one.
+    ///
+    /// # Errors
+    /// The certificate is no longer valid, its key was revoked, or the workspace does not admit
+    /// its person now.
+    pub(super) fn signed_press(
+        &self,
+        workspace: &str,
+        app: &str,
+        certificate: &tilo_user_identity::DeviceCert,
+    ) -> Result<(Caller, InvocationCaller), String> {
+        let time = self
+            .registered_policy_time()?
+            .ok_or("original policy clock unavailable")?;
+        let route = super::CrdtRoute::cluster(workspace);
+        let admitted = self
+            .admit_certificate(&route, certificate, false)
+            .map_err(|error| error.to_string())?;
+        let caller = admitted
+            .certified_caller(workspace, false)
+            .through_app(app.to_owned());
+        let origin = InvocationCaller::Local {
+            route,
+            admitted: Box::new(admitted),
+            time: Some(time),
+            pressed: true,
+        };
+        Ok((caller, origin))
+    }
+
     /// Preserve native physical intent without dropping the signed session.
     /// Network, app and delegated-MCP servers never select this entrypoint.
     #[allow(

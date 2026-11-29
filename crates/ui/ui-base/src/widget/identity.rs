@@ -677,6 +677,8 @@ decorator_trait! {
 pub struct Identified {
     content: Element,
     identity: String,
+    /// The one call a press of the control makes ([`AccessNode::press`]).
+    press: Option<String>,
 }
 
 impl Identified {
@@ -687,7 +689,15 @@ impl Identified {
         Self {
             content,
             identity: identity.into(),
+            press: None,
         }
+    }
+
+    /// The control, saying the one call a press of it makes ([`AccessNode::press`]).
+    #[must_use]
+    pub fn pressing(mut self, press: Option<String>) -> Self {
+        self.press = press;
+        self
     }
 
     /// What the control does.
@@ -724,6 +734,7 @@ impl Decorator for Identified {
                 Some(part) => node.with_action_on_child(part, self.identity.clone()),
                 None => node.with_action(self.identity.clone()),
             })
+            .map(|node| node.with_press(self.press.clone()))
     }
 
     fn identify(&mut self, identity: &str) -> bool {

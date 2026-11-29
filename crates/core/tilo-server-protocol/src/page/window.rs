@@ -37,6 +37,10 @@ pub enum WindowAsk {
         action: PageAction,
         signed: Option<Box<tilo_actions::remote::SignedCall>>,
         invoker: Option<String>,
+        /// The serial of the press the device attests the act is, when it is the page's own
+        /// person's: the window handles the act as that press.
+        #[serde(default)]
+        press: Option<u32>,
     },
     /// What changed on the page since the window last answered.
     Changed,
@@ -126,6 +130,8 @@ pub fn receive<T: serde::de::DeserializeOwned>(
 #[cfg(any(unix, windows))]
 pub struct WindowLink {
     stream: Stream,
+    /// The instance of its app the window shows, when the device started one for it.
+    pub instance: Option<u64>,
 }
 
 #[cfg(any(unix, windows))]
@@ -133,7 +139,10 @@ impl WindowLink {
     /// The window at the other end of `stream`.
     #[must_use]
     pub const fn over(stream: Stream) -> Self {
-        Self { stream }
+        Self {
+            stream,
+            instance: None,
+        }
     }
 
     fn ask(&mut self, ask: &WindowAsk) -> std::io::Result<WindowAnswer> {

@@ -2464,6 +2464,7 @@ fn chooser_shell(content: Vec<UiNode>) -> UiNode {
             invokes: Some(crate::Invocation {
                 resource: "1".to_owned(),
                 action: "new".to_owned(),
+                press: None,
             }),
             ..crate::Event::default()
         },
@@ -3620,6 +3621,7 @@ fn action_shell(listing: bool) -> Vec<ToUi> {
             invokes: Some(crate::Invocation {
                 resource: "tasks:1".to_owned(),
                 action: "new".to_owned(),
+                press: None,
             }),
             ..Event::default()
         },
@@ -3685,6 +3687,7 @@ fn late_bar_and_row() -> (Vec<ToUi>, Vec<ToUi>) {
                 invokes: Some(crate::Invocation {
                     resource: "tl:test.tasks:root-Workspace".to_owned(),
                     action: action.to_owned(),
+                    press: None,
                 }),
                 ..Event::default()
             },
@@ -5104,6 +5107,7 @@ fn a_context_menus_rows_bind_the_actions_offered_after_the_first_frame() {
             invokes: Some(crate::Invocation {
                 resource: "tl:test.tasks:root-Workspace".to_owned(),
                 action: "new".to_owned(),
+                press: None,
             }),
             ..Event::default()
         },
@@ -5166,6 +5170,7 @@ fn a_page_buttons_press_goes_at_once_before_any_actions() {
             invokes: Some(crate::Invocation {
                 resource: "tl:test.tasks:root-Workspace".to_owned(),
                 action: "go".to_owned(),
+                press: None,
             }),
             ..Event::default()
         },
@@ -5367,6 +5372,7 @@ fn a_pages_button_answers_a_pointer_press() {
             invokes: Some(crate::Invocation {
                 resource: "1".to_owned(),
                 action: "draft".to_owned(),
+                press: None,
             }),
             ..crate::Event::default()
         },
@@ -5472,6 +5478,7 @@ fn a_press_with_a_frame_before_its_release_still_runs_the_control() {
         invokes: Some(crate::Invocation {
             resource: "1".to_owned(),
             action: action.to_owned(),
+            press: None,
         }),
         ..crate::Event::default()
     };
@@ -5593,6 +5600,7 @@ fn a_press_still_runs_its_control_when_the_window_is_drawn_again_before_the_rele
                 invokes: Some(crate::Invocation {
                     resource: "1".to_owned(),
                     action: "draft".to_owned(),
+                    press: None,
                 }),
                 ..crate::Event::default()
             },
@@ -5677,6 +5685,7 @@ fn a_control_the_window_drew_again_takes_a_press_the_pointer_has_not_moved_for()
                 invokes: Some(crate::Invocation {
                     resource: "1".to_owned(),
                     action: "draft".to_owned(),
+                    press: None,
                 }),
                 ..crate::Event::default()
             },
@@ -5856,6 +5865,7 @@ fn bar_button(key: &str, label: &str, role: Option<&str>, action: &str) -> UiNod
             invokes: Some(crate::Invocation {
                 resource: "1".to_owned(),
                 action: action.to_owned(),
+                press: None,
             }),
             ..crate::Event::default()
         },
@@ -5882,6 +5892,7 @@ fn view_switch() -> UiNode {
             invokes: Some(crate::Invocation {
                 resource: "1".to_owned(),
                 action: "show".to_owned(),
+                press: None,
             }),
             ..crate::Event::default()
         },

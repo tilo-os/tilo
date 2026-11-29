@@ -769,6 +769,19 @@ impl AppActionBroker {
         Self { state }
     }
 
+    /// The member `signer` certifies pressed in the window of the instance `window`, as the act
+    /// they signed on that device for it says, which this device checked and issues `serial`
+    /// for: the one call `call` hashes ([`tilo_actions::remote::press_call`]) names it, once, and
+    /// is decided as them there.
+    pub fn note_signed_press(
+        &self,
+        window: u64,
+        serial: u32,
+        signed: (tilo_user_identity::DeviceCert, String),
+    ) {
+        self.state.note_signed_press(window, serial, signed);
+    }
+
     /// The broker state behind this facade, for the host's action host.
     #[must_use]
     pub fn state(&self) -> &Arc<AppBrokerState> {

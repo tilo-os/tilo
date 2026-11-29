@@ -562,6 +562,9 @@ impl<'a> Validator<'a> {
         if let Some(invoked) = &event.invokes {
             self.key(&invoked.resource)?;
             self.key(&invoked.action)?;
+            if let Some(press) = &invoked.press {
+                self.key(press)?;
+            }
         }
         Ok(())
     }

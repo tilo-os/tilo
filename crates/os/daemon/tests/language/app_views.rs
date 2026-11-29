@@ -163,6 +163,7 @@ fn a_view_of_chat_names_the_person_at_it_as_the_workspace_does() {
                 action: PageAction::Activate,
                 signed: None,
                 invoker: None,
+                press: None,
             })?;
             let (title, _css, body) = window.open(None)?;
             Ok::<_, std::io::Error>((window, title, body))

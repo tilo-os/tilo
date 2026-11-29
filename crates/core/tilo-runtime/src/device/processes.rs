@@ -4112,6 +4112,7 @@ mod tests {
                     patch: patch.into(),
                     page: page.into(),
                     link,
+                    instance: 1,
                 },
             )
             .expect("the page's window starts");

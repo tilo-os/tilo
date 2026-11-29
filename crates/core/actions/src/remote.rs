@@ -616,6 +616,16 @@ pub mod settings_resources {
 pub const CONFIRMED_ACTION_NEEDS_REVISION: &str =
     "a confirmed action needs the revision it was shown at";
 
+/// The one call a press on a page is for: the action's address and the arguments it carries,
+/// as one hash. The interpreter that lays the page out writes it on the control it shows, the
+/// person's browser signs it with their act, and the device that checked the act admits the press
+/// for the call that hashes the same, and for no other.
+#[must_use]
+pub fn press_call(address: &ActionAddress, argument: &InvokeArgument) -> String {
+    let bytes = serde_json::to_vec(&(address.encode(), argument)).unwrap_or_default();
+    blake3::hash(&bytes).to_hex().to_string()
+}
+
 /// What an invocation carries for the action's declared input.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InvokeArgument {

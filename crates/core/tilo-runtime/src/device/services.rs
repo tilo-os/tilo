@@ -1914,6 +1914,7 @@ impl Daemon {
     ) -> Result<tilo_socket::Stream, String> {
         self.apps
             .open_view((caller, None), app, workspace, record, reveal)
+            .map(|(link, _)| link)
     }
 
     /// What shows this device's workspaces' apps as web pages: what a page's session asks once
@@ -9672,6 +9673,11 @@ fn serve_key_sessions(
         .app_action_broker()
         .ok_or_else(|| io::Error::other("runtime action broker is unavailable"))?;
     let policy_time = policy_origin.capture().map_err(io::Error::other)?;
+    let views = AppViews(
+        Arc::clone(apps),
+        broker.clone(),
+        std::sync::atomic::AtomicU32::default(),
+    );
     let sessions: Arc<dyn crate::key_sessions::Sessions> = match founded {
         _ if serving => Arc::new(host_runs::KeptRuns {
             broker,
@@ -9706,9 +9712,7 @@ fn serve_key_sessions(
         )),
         sessions,
     );
-    key_sessions
-        .pages_served()
-        .show_through(Arc::new(AppViews(Arc::clone(apps))));
+    key_sessions.pages_served().show_through(Arc::new(views));
     key_sessions
         .pages_served()
         .notices_through(Arc::new(AppNotices {
@@ -9753,7 +9757,12 @@ pub(super) fn action_provider(
 
 /// Apps' views on this device's web pages: each an instance of the app this daemon starts for
 /// the page's person, laid out by a window process that draws nothing ([`apps::Apps::open_view`]).
-struct AppViews(Arc<apps::Apps>);
+/// The press serials it attests count up, apart from any compositor's: each names one window.
+struct AppViews(
+    Arc<apps::Apps>,
+    AppActionBroker,
+    std::sync::atomic::AtomicU32,
+);
 
 impl crate::key_sessions::PageViews for AppViews {
     fn open(
@@ -9767,8 +9776,32 @@ impl crate::key_sessions::PageViews for AppViews {
     > {
         self.0
             .open_view((caller, Some(certificate)), app, workspace, None, None)
-            .map(tilo_server_protocol::page::window::WindowLink::over)
+            .map(|(link, instance)| {
+                let mut link = tilo_server_protocol::page::window::WindowLink::over(link);
+                link.instance = Some(instance);
+                link
+            })
             .map_err(tilo_server_protocol::page::PageRefusal::Unavailable)
+    }
+
+    fn pressed(&self, app: &str, window: u64, (signer, call): (&DeviceCert, &str)) -> Option<u32> {
+        // A press a member signs on a page runs its call as them, with no yes asked, only where
+        // what the page shows is the system's interpreter laying out a tilolang package: that
+        // window process runs no code of the app's, so the call it wrote on the control (the
+        // address and arguments the browser signed) is the host's reading of the app's view.
+        // A window process with native app code in it could write any call on any element and
+        // spend the member's press on it, so a press there attests nothing and every call it
+        // leads to waits for their yes, as any app's call of its own does. Laying pages out in
+        // the daemon, apart from every app's process, is what would let this hold for them too.
+        // Which it is comes from the package as this device installed it, never from what its
+        // process says.
+        if !self.0.window_is_interpreted(app) {
+            return None;
+        }
+        let serial = self.2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.1
+            .note_signed_press(window, serial, (signer.clone(), call.to_owned()));
+        Some(serial)
     }
 }
 

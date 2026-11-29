@@ -77,6 +77,8 @@ pub(crate) struct OpenedView {
     pub page: runtime_portal::process_link::Descriptor,
     /// The device's end of the page link, which asks the window for the page.
     pub link: tilo_socket::Stream,
+    /// The instance the window shows.
+    pub instance: u64,
 }
 
 /// Whether a launch of an app shows a window, or runs the app's code with none.
@@ -598,15 +600,17 @@ impl Apps {
         workspace: &str,
         record: Option<String>,
         reveal: Option<String>,
-    ) -> Result<tilo_socket::Stream, String> {
+    ) -> Result<(tilo_socket::Stream, u64), String> {
         let view = self.instances.open_view(
             (caller, certificate),
             (app, workspace, self.origin_connection(app, workspace)?),
             record,
             reveal,
         )?;
+        let instance = view.instance;
         self.processes()?
             .show_page(app, workspace, view)
+            .map(|link| (link, instance))
             .map_err(|error| format!("the view's window: {error}"))
     }
 
@@ -745,6 +749,20 @@ impl Apps {
             .into_iter()
             .find(|app| app.app_id == app_id)
             .map(|app| app.declared_resource_kinds())
+    }
+
+    /// Whether the windows of the installed app `app_id` are the system's tilolang interpreter
+    /// alone: its package's entrypoint runs on a tilolang runtime, so no code of the app's own
+    /// runs in the process that lays its views out. `false` for any other app, and for one not
+    /// installed here.
+    #[must_use]
+    pub fn window_is_interpreted(&self, app_id: &str) -> bool {
+        self.installed()
+            .into_iter()
+            .find(|app| app.app_id == app_id)
+            .and_then(|app| launcher::manifest::read_manifest(&app.manifest_path).ok())
+            .and_then(|manifest| manifest.entrypoint.runtime)
+            .is_some_and(|runtime| launcher::manifest::is_tilolang(&runtime))
     }
 
     /// [`Self::declared_access`] as the broker asks it.

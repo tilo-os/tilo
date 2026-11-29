@@ -1372,8 +1372,11 @@ impl Reconciler {
         // another action says so by being built again. A field that edits another record does
         // something else and stays where it stands — the note a person turns to reads in the editor
         // that is there — so its control says what it does now and its props follow.
-        if self.adapter.identity_of(old_node) != self.adapter.identity_of(new_node) {
+        // Nor is the call a press of it makes: a control whose press now runs on other arguments
+        // is built again to say so.
+        if self.adapter.said_of(old_node) != self.adapter.said_of(new_node) {
             let renamed = new_node.binding.is_some()
+                && self.adapter.said_of(old_node).1 == self.adapter.said_of(new_node).1
                 && self
                     .adapter
                     .identity_of(new_node)

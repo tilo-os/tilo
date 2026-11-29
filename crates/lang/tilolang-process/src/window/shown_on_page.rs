@@ -342,6 +342,7 @@ pub fn serve(
                 action,
                 signed,
                 invoker,
+                press,
             } => {
                 if page.path(id).is_none() {
                     // An act for an element the page does not number is not an empty change: it is
@@ -350,6 +351,9 @@ pub fn serve(
                         reason: format!("this page numbers no element {id}"),
                     }
                 } else {
+                    if let Some(serial) = press {
+                        tilo_ui_base::press::note(serial);
+                    }
                     // The act serves the call its reader signed for it, and only the act does.
                     let call = signed
                         .map(|call| serde_json::to_vec(&call))

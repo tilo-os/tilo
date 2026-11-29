@@ -691,7 +691,7 @@ impl Instances {
             .map_err(|error| format!("the view's patch connection: {error}"))?;
         let (link, page) =
             tilo_socket::pair().map_err(|error| format!("the view's page link: {error}"))?;
-        self.start(
+        let instance = self.start(
             (app, workspace, origin),
             person,
             Shows::View(Box::new((caller.clone(), certificate.cloned()))),
@@ -702,6 +702,7 @@ impl Instances {
             patch: view,
             page: descriptor_of(page),
             link,
+            instance,
         })
     }
 
