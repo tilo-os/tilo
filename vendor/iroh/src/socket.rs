@@ -108,6 +108,10 @@ pub use self::metrics::Metrics;
 /// alive.
 pub(crate) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
+/// TILO PATCH ([`Socket::close_now`]): how long our own close frames are given to go out before
+/// every task is aborted. This is a wait on our side alone, never on a peer's answer.
+const FLUSH: Duration = Duration::from_millis(50);
+
 /// The maximum time a path can stay idle before being closed.
 ///
 /// 15s gives 3x [`HEARTBEAT_INTERVAL`] (5s) for multiple retry chances, and enough
@@ -1195,6 +1199,47 @@ impl EndpointInner {
 
         self.sock.shutdown.closed.store(true, Ordering::SeqCst);
 
+        trace!("socket closed");
+    }
+
+    /// TILO PATCH: closes the endpoint without waiting for the peers at its connections to
+    /// drain.
+    ///
+    /// [`Self::close`] waits for every connection to drain — for its close frame to be
+    /// acknowledged or to time out. A peer that keeps dialing, or a connection whose driver
+    /// lived on a runtime that has ended, never drains, and a daemon ending would then wait out
+    /// the caller's bound for nothing. This hands the close frames to the sockets, gives them
+    /// [`FLUSH`] of our own to go out, and ends every task: the port is free at once, and what
+    /// the peer is told at the session layer is what tells it the device has gone.
+    #[instrument(skip_all, parent = self.sock.span.clone())]
+    pub(crate) async fn close_now(&self) {
+        if self.sock.is_closed() || self.sock.is_closing() {
+            return;
+        }
+        trace!("socket closing now...");
+
+        // Cancel at_close_start token, which cancels running netreports.
+        self.sock.shutdown.at_close_start.cancel();
+
+        // Remove address lookup services
+        self.sock.address_lookup().clear();
+
+        // Initiate closing all connections, and refuse future connections: the frames the
+        // connection drivers write on their next pass.
+        self.noq_endpoint().close(0u16.into(), b"");
+
+        // Our own flush, never the peer's answer: the drivers get this long to write their
+        // close frames before every task is aborted.
+        time::sleep(FLUSH).await;
+
+        // Cancel all actors, and wait for the tasks to end so the socket, and the port it bound,
+        // are free before this returns.
+        self.sock.shutdown.at_endpoint_closed.cancel();
+        self.runtime.shutdown().await;
+
+        self.actor_task.lock().expect("poisoned").take();
+
+        self.sock.shutdown.closed.store(true, Ordering::SeqCst);
         trace!("socket closed");
     }
 

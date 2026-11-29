@@ -1717,6 +1717,17 @@ impl Endpoint {
         self.inner.close().await;
     }
 
+    /// TILO PATCH: close the endpoint without waiting for the peers at its connections to drain.
+    ///
+    /// [`Self::close`] waits for each connection's close frame to be acknowledged or to time
+    /// out; a peer that keeps dialing, or a connection whose driver lived on a runtime that has
+    /// ended, never drains. This hands the close frames to the sockets, gives them a moment of
+    /// our own to go out, and ends every task, so the port is free at once. What a daemon ending
+    /// needs; a peer is told the device has gone at the session layer.
+    pub async fn close_now(&self) {
+        self.inner.close_now().await;
+    }
+
     /// Check if this endpoint is still alive, or already closed.
     pub fn is_closed(&self) -> bool {
         self.inner.is_closed()

@@ -164,6 +164,19 @@ connection down like any other.
 `RemoteInfo` called an address `Active` after the last connection over it closed;
 closing a connection now abandons its paths as an abandoned path does.
 
+## A close need not wait for the peers at its connections (`src/endpoint.rs`, `src/socket.rs`)
+
+`Endpoint::close` waits for every connection to drain: for its close frame to be acknowledged,
+or to time out. A peer that keeps dialing the endpoint — the workspace service of the other
+device retrying its servers' document — keeps the endpoint's connections from ever draining, and
+so does a connection whose driver was spawned on a runtime that has ended in the meantime. A
+daemon ending then waits out whatever bound its caller put on the stop, for nothing.
+
+`Endpoint::close_now` (Tilo's) hands the close frames to the sockets, times out its own flush of
+50 ms (`FLUSH`), and then ends every task and waits for them, so the bound port is free at once.
+What a peer is told at Tilo's session layer is what tells it the device has gone. The daemon's
+`DeviceEndpoint` uses it at its stop (`crates/core/tilo-runtime/src/daemon.rs`).
+
 ## Upstream
 
 Prepared for an upstream issue/PR against `n0-computer/iroh` (not opened):

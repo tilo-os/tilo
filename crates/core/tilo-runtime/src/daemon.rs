@@ -1132,8 +1132,7 @@ fn serve_device(
 }
 
 /// This device's endpoint as the daemon keeps it between its person's parts: closed as the daemon
-/// ends, before the last part's runtime ends with the connections on it, so its port is free for
-/// a daemon started next, in this process or another.
+/// ends, so its port is free for a daemon started next, in this process or another.
 struct DeviceEndpoint(Option<iroh::Endpoint>);
 
 impl Drop for DeviceEndpoint {
@@ -1146,7 +1145,13 @@ impl Drop for DeviceEndpoint {
             "this device's endpoint",
             CLOSING_ENDPOINT,
             move || {
-                drop(tilo_rt::app().block_on(endpoint.close()));
+                // The close frames go out, and the endpoint's tasks end: a stop waits on its own
+                // flush, never on a peer to answer its close. A peer that keeps dialing this
+                // endpoint, or a connection whose driver lived on a runtime that has ended,
+                // never drains, and the stop would wait out this step's bound for nothing. What
+                // the peers are told the device has gone at the session layer is what tells
+                // them.
+                drop(tilo_rt::app().block_on(endpoint.close_now()));
             },
         );
     }
