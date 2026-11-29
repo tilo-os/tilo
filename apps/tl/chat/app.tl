@@ -1870,10 +1870,10 @@ view sub_agent(s: workspace.Agent) {
     }
 }
 
-/// The member an agent stands in as: an agent is a member by its id, and its display name is
-/// the record's own, which the member list does not read.
+/// The member an agent stands in as: the agent member whose own id is the record's, whatever
+/// name the workspace shows it by.
 fn agent_member(agent: workspace.Agent) -> Option<Actor> {
-    workspace.members.people.find(p -> p.kind() == .agent and p.name() == agent.id)
+    workspace.members.people.find(p -> p.kind() == .agent and p.agent() == agent.id)
 }
 
 /// Asks the assistant to start a sub-agent for `job`, in the direct conversation it answers in:

@@ -45,6 +45,19 @@ view workspace(r: Workspace) {
     }
 }
 
+/// Who each member is: an agent by its own id, and a person by none.
+view agents(r: Workspace) {
+    page {
+        for p in members(r) {
+            if p.agent() == "" {
+                text("person {p.name()}")
+            } else {
+                text("agent {p.agent()}")
+            }
+        }
+    }
+}
+
 /// The same conversation's people, at most the two newest: a view says how many it offers.
 view two(r: Workspace) {
     state draft: RichText = RichText("")
@@ -129,6 +142,20 @@ view two(r: Workspace) {
                 texts(&v, "reads "),
                 ["reads ada", "reads bo", "reads planner"],
                 "without grants that narrow it, every member reads the workspace's resources"
+            );
+        }
+
+        phase an_agent_member_reads_its_id_and_a_person_reads_none;
+        {
+            let (rt, app, open, _) = setup();
+            stage_members(&rt, membership(), None);
+            let v = rt
+                .open_view(&ada(), &app.view("agents"), vec![Value::resource(&open)])
+                .unwrap();
+            assert_eq!(
+                texts(&v, ""),
+                ["person ada", "person bo", "agent planner"],
+                "the agent by its own id, whatever it is called, and a person by none"
             );
         }
 

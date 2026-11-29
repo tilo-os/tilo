@@ -553,6 +553,12 @@ impl Core {
                 let who = self.actor_arg(a.h(0)?)?;
                 self.ret_h(Value::Text(who.person_id().unwrap_or_default().to_owned()))
             }
+            // The agent a member is: its own id, or empty for a person, a bot or an app. What
+            // finds a member by the record that names the agent, whatever it is called by.
+            Imp::ActorAgent => {
+                let who = self.actor_arg(a.h(0)?)?;
+                self.ret_h(Value::Text(who.agent_id().unwrap_or_default().to_owned()))
+            }
             // The app whose process the invoker calls through, as the action API admitted it.
             Imp::ActorApp => {
                 let who = self.actor_arg(a.h(0)?)?;

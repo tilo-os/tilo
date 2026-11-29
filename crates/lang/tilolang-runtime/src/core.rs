@@ -22,9 +22,9 @@ use crate::value::Value;
 use Imp::{
     Abort, ActAnswer, ActBlur, ActCall, ActCallInput, ActCallVolume, ActChoose, ActChooseEditing,
     ActChooseFolder, ActClose, ActKeep, ActMadeFrom, ActMany, ActOpen, ActRef, ActRunLine, ActSave,
-    ActSet, ActThen, ActUndo, Actions, ActorApp, ActorEq, ActorId, ActorKind, ActorName,
-    ActorPerson, ActorPrincipal, ActorRole, AgentNamed, ArgAt, Base64Decode, Blake3, BytesLength,
-    Call, CallFn, CallInputs, CallMembers, CanvasCombine, CanvasCompare, CanvasDiff,
+    ActSet, ActThen, ActUndo, Actions, ActorAgent, ActorApp, ActorEq, ActorId, ActorKind,
+    ActorName, ActorPerson, ActorPrincipal, ActorRole, AgentNamed, ArgAt, Base64Decode, Blake3,
+    BytesLength, Call, CallFn, CallInputs, CallMembers, CanvasCombine, CanvasCompare, CanvasDiff,
     CanvasDiffPicture, CanvasExport, CanvasFind, CanvasGrade, CanvasInspect, CanvasLook,
     CanvasMeasure, CanvasOpen, CanvasRemoveAlong, CanvasSample, CanvasSave, CanvasSelect,
     CanvasSvg, CanvasSvgImport, CanvasWand, ChangeView, ClipboardCopyImage, ClipboardCopySecret,
@@ -945,8 +945,8 @@ impl Core {
             | VersionChange | Links | RunChanges | Unreadable | Unseen | FirstUnseen | SeenBy
             | Mentions | Steps | Ranked | VersionEnd | FieldChanged | Phrase | Word
             | EntryParts => self.platform_import(imp, a),
-            Members | MayRead | Speakers | ActorId | ActorPerson | ActorKind | ActorRole
-            | ActorApp | ActorPrincipal => self.members_import(imp, a),
+            Members | MayRead | Speakers | ActorId | ActorPerson | ActorAgent | ActorKind
+            | ActorRole | ActorApp | ActorPrincipal => self.members_import(imp, a),
             EditField => self.edit_field(a),
             Print | Find | ReadText | OfType | Keep | Grep | Describe | DescribeRef | ReadWith
             | PrintRows | CountBy | GroupBy | Take | Single | Me | ForeignRef | MatchGroup

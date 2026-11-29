@@ -347,7 +347,8 @@ host serves from the member list it decides by; `members(r)` is those of them th
 grants let read `r`. A person picker and a rich input's `@` drawer with nothing to mention in
 offer the same people, so a package that has one uses the workspace's package. `invoker` is who invokes an action, and in a
 view the person it is shown to, who would invoke its actions. An actor says what it is: `p.name()`,
-`p.kind()` (`.person` or `.agent`, an `ActorKind`) and `p.role()` (`Option<Text>`, the
+`p.kind()` (`.person` or `.agent`, an `ActorKind`), `p.agent()` (an agent's own id, empty for a
+person) and `p.role()` (`Option<Text>`, the
 workspace role, `owner` or `editor`, of a member who holds one); `avatar(p)` shows it.
 `invoker.principal()` is whom the invoker writes for: the person a Shortcut's unattended run acts
 for, else the invoker. An app addresses and attributes by it (whose conversation a run writes

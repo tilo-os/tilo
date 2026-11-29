@@ -296,43 +296,11 @@ fn a_workspace_without_an_assistant_says_so_in_the_sub_agents_place() {
     );
 }
 
-#[test]
-fn starting_a_sub_agent_asks_the_assistant_in_the_conversation_it_answers_in() {
-    use tilo_action_policy::{Answer, Grant, Grantee, MemberAccess, TreePath, WorkspacePolicy};
-    use tilo_action_types::KindSet;
-
-    let mut policy = WorkspacePolicy::new("workspace", "ada");
-    // Ada's assistant, admitted by her: an agent is the pair of its id and its person.
-    policy.grants.push(Grant::new(
-        "agent-member:assistant",
-        Grantee::agent("assistant", "ada"),
-        TreePath::workspace("workspace"),
-        KindSet::READ_UNDOABLE,
-        Answer::Allow,
-        Grantee::person("ada"),
-    ));
-    let (ada, mut open) = opened_as(
-        vec![agent("assistant", "Ada's assistant", 1)],
-        "start_sub_agent",
-        Some(MemberAccess::person(policy, "ada")),
-    );
-    open.poll_patches().expect("the members reach the view");
-    let said = shown(&open);
-    assert!(
-        said.iter()
-            .any(|said| said.contains("starts it in your conversation")),
-        "{said:?}"
-    );
-    let entry = crate::tasks::key_of(&open, "ui.TextInput", &|node| {
-        node.props.get("placeholder") == Some(&Value::text("What the sub-agent should do"))
-    });
-    open.fire_with(&entry, "submit", Some(&Value::text("Find the number")))
-        .expect("the job is typed and entered");
-    open.poll_patches().expect("the window runs the ask");
+/// What the app's conversations hold, in order: each message's written words.
+fn said_in(ada: &Replica) -> Vec<String> {
     let all = ada.host.root_of(CHAT_APP).expect("the conversations");
-    let channels = ada.read(&all, "channels");
-    let said: Vec<String> = match &channels {
-        Value::List(items) => items
+    match ada.read(&all, "channels") {
+        Value::List(channels) => channels
             .iter()
             .map(target)
             .flat_map(|d| match ada.read(&d, "messages") {
@@ -348,14 +316,87 @@ fn starting_a_sub_agent_asks_the_assistant_in_the_conversation_it_answers_in() {
             })
             .collect(),
         other => panic!("the conversations' channels: {other:?}"),
-    };
+    }
+}
+
+/// Types `job` into the start view's entry and enters it, as the person does.
+fn start_sub_agent(open: &mut ViewInstance, job: &str) {
+    let entry = crate::tasks::key_of(open, "ui.TextInput", &|node| {
+        node.props.get("placeholder") == Some(&Value::text("What the sub-agent should do"))
+    });
+    open.fire_with(&entry, "submit", Some(&Value::text(job)))
+        .expect("the job is typed and entered");
+    open.poll_patches().expect("the window runs the ask");
+}
+
+/// How a real workspace names its agents: by the name it shows them by.
+struct AgentNames;
+
+impl tilolang_runtime::NameHost for AgentNames {
+    fn name(&self, who: &tilolang_runtime::Actor) -> String {
+        match who.agent_id() {
+            Some(_) => "Assistant".to_owned(),
+            None => who.id().to_owned(),
+        }
+    }
+}
+
+/// Ada's start view, in a workspace where the agent `id` working for her holds its members'
+/// grants: an agent is the pair of its id and its person.
+fn opened_with_agent(agents: Vec<Json>, id: &str) -> (Replica, ViewInstance) {
+    use tilo_action_policy::{Answer, Grant, Grantee, MemberAccess, TreePath, WorkspacePolicy};
+    use tilo_action_types::KindSet;
+
+    let mut policy = WorkspacePolicy::new("workspace", "ada");
+    policy.grants.push(Grant::new(
+        "agent-member:assistant",
+        Grantee::agent(id, "ada"),
+        TreePath::workspace("workspace"),
+        KindSet::READ_UNDOABLE,
+        Answer::Allow,
+        Grantee::person("ada"),
+    ));
+    opened_as(
+        agents,
+        "start_sub_agent",
+        Some(MemberAccess::person(policy, "ada")),
+    )
+}
+
+#[test]
+fn starting_a_sub_agent_asks_the_assistant_in_the_conversation_it_answers_in() {
+    let (ada, mut open) =
+        opened_with_agent(vec![agent("assistant", "Ada's assistant", 1)], "assistant");
+    open.poll_patches().expect("the members reach the view");
+    let said = shown(&open);
+    assert!(
+        said.iter()
+            .any(|said| said.contains("starts it in your conversation")),
+        "{said:?}"
+    );
+    start_sub_agent(&mut open, "Find the number");
     // What the app does is ask: one message, the request an assistant's turn reads. Whether it
     // answers or starts the sub-agent is that turn's decision, made in the conversation where
     // its work stands, so nothing is decided before the message is sent.
     assert_eq!(
-        said,
+        said_in(&ada),
         ["Start a sub-agent for this job: Find the number"],
-        "one request in the assistant's conversation: {channels:?}"
+        "one request in the assistant's conversation"
+    );
+}
+
+/// A workspace names its agents by the name it shows them by, never the id its record stands
+/// by: the start view finds the member by the agent's own id all the same.
+#[test]
+fn starting_a_sub_agent_finds_the_assistant_though_the_workspace_names_it_otherwise() {
+    let (ada, mut open) = opened_with_agent(vec![agent("a1b2", "Assistant", 1)], "a1b2");
+    ada.host.runtime().set_name_host(AgentNames);
+    open.poll_patches().expect("the members reach the view");
+    start_sub_agent(&mut open, "Find the number");
+    assert_eq!(
+        said_in(&ada),
+        ["Start a sub-agent for this job: Find the number"],
+        "the agent named Assistant answers where its record's id names it"
     );
 }
 

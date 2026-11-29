@@ -5262,6 +5262,9 @@ impl Checker<'_> {
             (Ty::Actor, "person") if args.is_empty() => {
                 Ex::host(Imp::ActorPerson, vec![r], Ty::Text)
             }
+            // The agent a member is, by its own id: empty for anyone who is not one. What finds
+            // an agent's member by the record that names it, whatever it is called by.
+            (Ty::Actor, "agent") if args.is_empty() => Ex::host(Imp::ActorAgent, vec![r], Ty::Text),
             (Ty::Actor, "kind") if args.is_empty() => {
                 Ex::host(Imp::ActorKind, vec![r], Ty::Choice("actor_kind"))
             }
@@ -5424,7 +5427,7 @@ impl Checker<'_> {
             (other, _) => {
                 let t = self.show(other);
                 let known = match other {
-                    Ty::Actor => "name, id, person, principal, kind, role".to_owned(),
+                    Ty::Actor => "name, id, person, agent, principal, kind, role".to_owned(),
                     Ty::Action => "then, made_from".to_owned(),
                     other => super::methods::described(other),
                 };

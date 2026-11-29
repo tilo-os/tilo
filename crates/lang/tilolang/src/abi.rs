@@ -220,6 +220,9 @@ imports! {
     // The person a member acts for: their root key in hex, or empty for software that acts for
     // no person. What tells two members apart by who they are, never by what they are called.
     ActorPerson = "actor_person" ([H] -> [H]);
+    // The agent a member is: its own id, or empty for anyone who is not one. What finds a
+    // workspace's member by the record that names the agent, whatever it is called by.
+    ActorAgent = "actor_agent" ([H] -> [H]);
     Now = "now" ([] -> [H]);
     PageCall = "page_call" ([H] -> [H]);
     Zones = "zones" ([] -> [H]);
