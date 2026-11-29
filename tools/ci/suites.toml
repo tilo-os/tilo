@@ -1048,6 +1048,9 @@ inputs = [
   "crates/core/workspace-records/models-surface.json",
   "crates/core/tilo-workspace-service/styles-surface.json",
   "crates/core/workspace-records/accounts-surface.json",
+  "crates/core/workspace-records/vault-package.json",
+  "crates/core/workspace-records/accounts-package.json",
+  "crates/core/workspace-records/models-package.json",
   "apps/tl/passwords/",
   "crates/core/actions/src/remote/invocations-surface.json",
   "crates/services/vision/surface.json",
@@ -1063,6 +1066,7 @@ inputs = [
 ]
 readers = [
   "crates/lang/tilolang-tilo/examples/write_rate.rs",
+  "crates/lang/tilolang-tilo/src/captures.rs",
   "crates/lang/tilolang-tilo/src/keyboard.rs",
   "crates/lang/tilolang-tilo/src/lib.rs",
   "crates/lang/tilolang-tilo/src/lock.rs",
