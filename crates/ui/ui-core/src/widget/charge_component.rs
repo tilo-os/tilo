@@ -7,7 +7,7 @@ use super::{Charge, ChargeFace};
 
 /// A battery's charge, drawn as a gauge at its level: the body, the fill and the bolt while it
 /// charges.
-#[derive(Component)]
+#[derive(Component, Default)]
 #[component(name = "Charge", role = "Image")]
 pub struct ChargeProps {
     /// How full it is, from 0 to 100.
@@ -19,17 +19,6 @@ pub struct ChargeProps {
     pub size: Option<IconSize>,
     /// What the reading is, where it stands without words beside it.
     pub description: Option<String>,
-}
-
-impl Default for ChargeProps {
-    fn default() -> Self {
-        Self {
-            percent: 0,
-            charging: false,
-            size: None,
-            description: None,
-        }
-    }
 }
 
 fn charge_of(percent: i64) -> u8 {
