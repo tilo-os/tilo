@@ -1082,14 +1082,29 @@ view connection_form(
                                 )
                         }
                     }
-                    field("Name", error: if checking { name_problem(name) } else { "" }) {
-                        ui.TextInput(bind: name, placeholder: "Home server", autofocus: true)
+                    field("Name") {
+                        stack(gap: .tight) {
+                            ui.TextInput(bind: name, placeholder: "Home server", autofocus: true)
+                            if checking and name_problem(name) != "" {
+                                ui.StatusLine(name_problem(name), status: .error)
+                            }
+                        }
                     }
-                    field("Host", error: if checking { host_problem(host) } else { "" }) {
-                        ui.TextInput(bind: host, placeholder: "Host name or IP address")
+                    field("Host") {
+                        stack(gap: .tight) {
+                            ui.TextInput(bind: host, placeholder: "Host name or IP address")
+                            if checking and host_problem(host) != "" {
+                                ui.StatusLine(host_problem(host), status: .error)
+                            }
+                        }
                     }
-                    field("Port", error: if checking { port_problem(port) } else { "" }) {
-                        ui.TextInput(bind: port, placeholder: "Port")
+                    field("Port") {
+                        stack(gap: .tight) {
+                            ui.TextInput(bind: port, placeholder: "Port")
+                            if checking and port_problem(port) != "" {
+                                ui.StatusLine(port_problem(port), status: .error)
+                            }
+                        }
                     }
                     if kind == .ssh {
                         field("User") {
