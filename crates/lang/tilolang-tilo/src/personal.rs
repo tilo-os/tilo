@@ -425,23 +425,18 @@ pub fn keep(port: &dyn Port, app: &str, person: &str, keeps: &[Keep]) -> Result<
 }
 
 /// The content of `person`'s state of `app`: `None` while the store holds no resource of it.
+/// What `person`'s state of `app` keeps, or `None` when the store keeps none: one read, since the
+/// content itself says whether the state is there. Asking for the resource first cost a second
+/// round trip on the path that opens every window.
 fn content(port: &dyn Port, app: &str, person: &str) -> Result<Option<Map<String, Json>>, String> {
     let id = id_of(app, person);
-    let found = port.command(Command::Get {
-        kind: KIND.to_owned(),
-        id: id.clone(),
-    })?;
-    match found {
-        Reply::Resource(None) => return Ok(None),
-        Reply::Resource(Some(_)) => {}
-        other => return Err(format!("a read answered {other:?}")),
-    }
     match port.command(Command::Content {
         kind: KIND.to_owned(),
         id,
     })? {
+        Reply::Content(None) => Ok(None),
         Reply::Content(Some(Json::Object(content))) => Ok(Some(content)),
-        Reply::Content(_) => Ok(Some(Map::new())),
+        Reply::Content(Some(_)) => Ok(Some(Map::new())),
         other => Err(format!("a read answered {other:?}")),
     }
 }
@@ -657,6 +652,33 @@ mod tests {
                 stamp.acted_for.as_deref(),
                 Some("ada"),
                 "for the person whose state it is"
+            );
+        }
+    }
+
+    /// Reading the person's state asks the store once, whether or not it keeps any: a second
+    /// read for the resource would be a round trip more on the path that opens every window.
+    #[test]
+    fn a_persons_state_is_read_in_one_round_trip() {
+        let port = Recorded::new();
+        for person in ["ada", "bo"] {
+            port.commands.borrow_mut().clear();
+            let _ = read(&port, APP, person).expect("their state reads");
+            let reads: Vec<Command> = port
+                .commands
+                .borrow()
+                .iter()
+                .filter(|command| !command.writes())
+                .cloned()
+                .collect();
+            assert_eq!(
+                reads.len(),
+                1,
+                "{person}'s state is read in one command, not {reads:?}"
+            );
+            assert!(
+                matches!(reads[0], Command::Content { .. }),
+                "the content says whether the state is kept: {reads:?}"
             );
         }
     }
