@@ -146,6 +146,9 @@ pub(crate) const SET_COPIES: &str = "copies.set";
 /// many copies it wants is its owners', reading who keeps it is every
 /// member's.
 pub(crate) const READ_COPIES: &str = "copies.read";
+/// How long a read of a workspace's keepers waits for a workspace this device has not taken in
+/// yet: its hand-over from the device that made it may still be on its way.
+const COPIES_HELD_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 /// How much of the content the workspace's records name this server keeps
 /// none of yet: what is still only on its members' devices, so a device that
 /// held the last copy is switched off only once it says none.
@@ -3472,10 +3475,30 @@ impl Workspaces {
                     && caller.user_public_key() == Some(&certificate.user_public_key)
             })
             .ok_or(ActionCallError::UnknownAction)?;
-        let hosted = self
-            .held(workspace)
-            .await
-            .ok_or(ActionCallError::UnknownAction)?;
+        // A workspace this device has not taken in yet may be one its person's other device is
+        // handing it right now: the read waits for the hand-over rather than answering as if the
+        // workspace were not theirs.
+        let held = match self.held(workspace).await {
+            Some(hosted) => Some(hosted),
+            None => {
+                let mut holds = self.holds_changed();
+                let waited = async {
+                    loop {
+                        if let Some(hosted) = self.held(workspace).await {
+                            return Some(hosted);
+                        }
+                        if holds.changed().await.is_err() {
+                            return None;
+                        }
+                    }
+                };
+                tokio::time::timeout(COPIES_HELD_WITHIN, waited)
+                    .await
+                    .ok()
+                    .flatten()
+            }
+        };
+        let hosted = held.ok_or(ActionCallError::UnknownAction)?;
         let name = {
             let hosted = hosted.lock().await;
             if !hosted.peer().is_member(&certificate.user_public_key) {
