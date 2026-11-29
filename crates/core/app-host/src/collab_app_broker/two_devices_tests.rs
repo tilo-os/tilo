@@ -53,8 +53,8 @@ fn laptop_certificate() -> tilo_user_identity::DeviceCert {
             can_admit_devices: true,
             ..tilo_user_identity::DeviceCapabilities::nothing()
         },
-        issued_at_ns: now - 1_000_000_000,
-        expires_at_ns: Some(now + 3_600_000_000_000),
+        issued_at_ns: now.saturating_sub(1_000_000_000),
+        expires_at_ns: Some(now.saturating_add(3_600_000_000_000)),
         signature: [0; 64],
         issuer: None,
     };

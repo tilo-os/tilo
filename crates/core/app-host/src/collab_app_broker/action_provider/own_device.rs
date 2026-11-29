@@ -109,6 +109,50 @@ impl AppBrokerState {
         })
     }
 
+    /// The flag that stops `admitted`, a step whose work runs on another device: its caller
+    /// cancelling it here sets the flag and tells `service`, which tells that device to stop it.
+    fn stopped_elsewhere(
+        &self,
+        admitted: &super::super::host_action_admission::AdmittedHostAction,
+        (service, caller, checked): (
+            &Arc<dyn crate::services::OwnDeviceActions>,
+            &Caller,
+            &own_device::Checked,
+        ),
+        workspace: &str,
+    ) -> Arc<AtomicBool> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let app = checked.app.clone();
+        let (service, caller, checked) = (Arc::clone(service), caller.clone(), checked.clone());
+        let invocation = admitted.invocation;
+        let tell = move || {
+            service
+                .cancel(&caller, &checked, invocation)
+                .then(|answer| {
+                    if let Some(Err(error)) = answer {
+                        tracing::warn!(%error, "the other device was not told to stop");
+                    }
+                });
+        };
+        if let Ok(mut stops) = self.host_step_stops.lock() {
+            stops.insert(
+                admitted.id,
+                super::super::HostStepStop {
+                    stop: Arc::clone(&stop),
+                    owner: admitted.owner.clone(),
+                    key: super::super::JobKey {
+                        app,
+                        workspace: workspace.to_owned(),
+                        invocation,
+                    },
+                    continues: None,
+                    elsewhere: Some(Arc::new(tell)),
+                },
+            );
+        }
+        stop
+    }
+
     /// Admit one own-device invocation for `caller` and send it on.
     ///
     /// The caller must be the person at this device, confined to a workspace
@@ -200,32 +244,8 @@ impl AppBrokerState {
             Ok(started) => {
                 // Its caller cancelling it here stops it where it runs: the other device is told,
                 // and answers it as cancelled.
-                let stop = Arc::new(AtomicBool::new(false));
-                if let Ok(mut stops) = self.host_step_stops.lock() {
-                    let (service, caller, checked) =
-                        (Arc::clone(service), caller.clone(), checked.clone());
-                    let invocation = request.invocation;
-                    stops.insert(
-                        id,
-                        super::super::HostStepStop {
-                            stop: Arc::clone(&stop),
-                            owner: admitted.owner.clone(),
-                            key: super::super::JobKey {
-                                app: checked.app.clone(),
-                                workspace: workspace.to_owned(),
-                                invocation,
-                            },
-                            continues: None,
-                            elsewhere: Some(Arc::new(move || {
-                                service.cancel(&caller, &checked, invocation).then(|answer| {
-                                    if let Some(Err(error)) = answer {
-                                        tracing::warn!(%error, "the other device was not told to stop");
-                                    }
-                                });
-                            })),
-                        },
-                    );
-                }
+                let stop =
+                    self.stopped_elsewhere(&admitted, (service, caller, &checked), workspace);
                 self.follow_admitted_host_step(admitted, started, stop);
             }
             Err(error) => {
@@ -333,7 +353,8 @@ mod tests {
             invocation: tilo_actions::InvocationId,
         ) -> Pending<Result<(), ActionCallError>> {
             self.cancelled.lock().unwrap().push(invocation);
-            if let Some(answer) = self.answers.lock().unwrap().pop() {
+            let answer = self.answers.lock().unwrap().pop();
+            if let Some(answer) = answer {
                 answer.complete(Err(Box::new(tilo_actions::ActionFailure {
                     code: "cancelled".into(),
                     message: "the action was cancelled on that device".into(),

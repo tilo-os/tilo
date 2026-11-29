@@ -344,7 +344,6 @@ mod tests {
     /// answer that was cancelled, came out of turn, was refused, or never arrived.
     #[test]
     fn every_answer_of_the_other_device_is_the_outcome_the_app_observes() {
-        use tilo_actions::remote::ActionCallError;
         use tilo_actions::{ActionFailure, ActionOutput, InvocationId, InvocationUpdate};
 
         let invocation = InvocationId::new();
@@ -364,9 +363,6 @@ mod tests {
             invocation,
             sequence: 1,
             value: serde_json::json!("a line"),
-        };
-        let unavailable = ActionCallError::Unavailable {
-            reason: "this device is not serving its actions".to_owned(),
         };
         let rows = [
             (
@@ -417,6 +413,22 @@ mod tests {
                     &format!("the action on that device did not settle: {item:?}"),
                 ),
             ),
+        ];
+        for (row, answer, expected) in rows {
+            assert_eq!(super::outcome_of(answer), expected, "{row}");
+        }
+    }
+
+    /// A device that refused the call, or whose answer never came, is named to the app in the
+    /// device's own words where it gave any.
+    #[test]
+    fn a_refusal_or_no_answer_is_the_failure_the_app_observes() {
+        use tilo_actions::remote::ActionCallError;
+
+        let unavailable = ActionCallError::Unavailable {
+            reason: "this device is not serving its actions".to_owned(),
+        };
+        let rows = [
             (
                 "refused there, in its words",
                 Some(Err(ActionCallError::Refused {

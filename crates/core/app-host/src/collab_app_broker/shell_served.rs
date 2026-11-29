@@ -179,21 +179,20 @@ pub(super) fn published(app: &str, catalogue: &CataloguePage) -> Vec<tilo_action
         );
         spec.type_mut().contract = action.contract.clone();
         let resource = &action.address.resource;
-        match resources
+        if let Some(held) = resources
             .iter_mut()
             .find(|held| held.id.as_str() == resource)
         {
-            Some(held) => held.actions.push(spec),
-            None => {
-                let mut held = tilo_actions::ResourceSpec::new(
-                    resource.clone(),
-                    action.resource_kind.clone(),
-                    action.resource_label.clone(),
-                )
-                .with_action(spec);
-                held.app_id = Some(app.to_owned());
-                resources.push(held);
-            }
+            held.actions.push(spec);
+        } else {
+            let mut held = tilo_actions::ResourceSpec::new(
+                resource.clone(),
+                action.resource_kind.clone(),
+                action.resource_label.clone(),
+            )
+            .with_action(spec);
+            held.app_id = Some(app.to_owned());
+            resources.push(held);
         }
     }
     resources

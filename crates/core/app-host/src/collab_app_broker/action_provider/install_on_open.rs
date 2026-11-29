@@ -215,10 +215,11 @@ impl AppBrokerState {
                         Some(Err(ActionCallError::UnknownInvocation)) => {
                             Err("the install is no longer known".into())
                         }
-                        Some(Err(error)) => Err(error.to_string()),
+                        Some(Err(error) | Ok(ReceiptStatus::Rejected { error })) => {
+                            Err(error.to_string())
+                        }
                         Some(Ok(ReceiptStatus::Completed { .. })) => Ok(()),
                         Some(Ok(ReceiptStatus::Failed { error })) => Err(error.message),
-                        Some(Ok(ReceiptStatus::Rejected { error })) => Err(error.to_string()),
                         Some(Ok(ReceiptStatus::Cancelled { .. })) => {
                             Err("the install was cancelled".into())
                         }

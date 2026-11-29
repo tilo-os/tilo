@@ -64,7 +64,7 @@ fn programs_of(entries: Vec<desktop_entry::DesktopEntry>) -> Vec<Program> {
             about: entry.comment.unwrap_or_default(),
         })
         .collect();
-    programs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    programs.sort_by_key(|program| program.name.to_lowercase());
     programs
 }
 
