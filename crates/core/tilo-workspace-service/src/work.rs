@@ -399,7 +399,7 @@ impl Turn {
 }
 
 /// Why a device may not take a turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ineligible {
     /// The person's entry for this device among their servers offers no
     /// compute, or it was retired, or there is no entry.
@@ -422,8 +422,9 @@ pub enum Ineligible {
     MachineElsewhere,
     /// This device runs no agent engine.
     RunsNoAgents,
-    /// This device does not act for the person the turn acts as.
-    CannotActAs,
+    /// This device does not act for whoever the turn acts as, and why: its engine told it so,
+    /// or its person's work runs on another of their devices.
+    CannotActAs(String),
     /// This device runs no app's connection.
     RunsNoConnections,
     /// The app whose connection it is is not installed on this device.
@@ -441,24 +442,39 @@ pub enum Ineligible {
 
 impl fmt::Display for Ineligible {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::OffersNoCompute => "this device offers no compute",
-            Self::CannotRun => "this device cannot run the action",
-            Self::InputsElsewhere => "this device does not keep every input",
-            Self::CannotOpen => "this device cannot open the record the work is about",
-            Self::NotPermitted => "the workspace does not let the device that asked run this",
-            Self::RunsNoLinux => "this device runs no Linux machines",
-            Self::NoRoomForLinux => "this device has no room for another Linux machine",
-            Self::MachineElsewhere => "the workspace's Linux machine is kept on another device",
-            Self::RunsNoAgents => "this device runs no agents",
-            Self::CannotActAs => "this device does not act for the person the turn acts as",
-            Self::RunsNoConnections => "this device runs no app's connection",
-            Self::NotInstalled => "the app is not installed on this device",
-            Self::LacksCapability => "this device does not give the app a capability it needs",
-            Self::OnBattery => "this device runs on its battery",
-            Self::CannotReadSealed => "this device cannot read the app's sealed records",
-            Self::Excluded => "no device you allow runs this work",
-        })
+        match self {
+            Self::CannotActAs(why) => {
+                write!(
+                    f,
+                    "this device does not act for whoever the turn acts as: {why}"
+                )
+            }
+            Self::OffersNoCompute => f.write_str("this device offers no compute"),
+            Self::CannotRun => f.write_str("this device cannot run the action"),
+            Self::InputsElsewhere => f.write_str("this device does not keep every input"),
+            Self::CannotOpen => f.write_str("this device cannot open the record the work is about"),
+            Self::NotPermitted => {
+                f.write_str("the workspace does not let the device that asked run this")
+            }
+            Self::RunsNoLinux => f.write_str("this device runs no Linux machines"),
+            Self::NoRoomForLinux => {
+                f.write_str("this device has no room for another Linux machine")
+            }
+            Self::MachineElsewhere => {
+                f.write_str("the workspace's Linux machine is kept on another device")
+            }
+            Self::RunsNoAgents => f.write_str("this device runs no agents"),
+            Self::RunsNoConnections => f.write_str("this device runs no app's connection"),
+            Self::NotInstalled => f.write_str("the app is not installed on this device"),
+            Self::LacksCapability => {
+                f.write_str("this device does not give the app a capability it needs")
+            }
+            Self::OnBattery => f.write_str("this device runs on its battery"),
+            Self::CannotReadSealed => {
+                f.write_str("this device cannot read the app's sealed records")
+            }
+            Self::Excluded => f.write_str("no device you allow runs this work"),
+        }
     }
 }
 
@@ -601,9 +617,10 @@ pub async fn takes_turn_in(
         return Err(NotTaken::Done(answer));
     }
     tracing::debug!(%workspace, %lease, "a turn's done state is read");
-    eligibility(workspaces, workspace, turn)
-        .await
-        .map_err(NotTaken::Ineligible)?;
+    eligibility(workspaces, workspace, turn).await.map_err(|why| {
+        tracing::debug!(%workspace, %lease, %why, "a turn's eligibility is decided: this device does not take it");
+        NotTaken::Ineligible(why)
+    })?;
     let device = workspaces.lease_device(workspace).await;
     tracing::debug!(%workspace, %lease, "a turn's eligibility is decided");
     let holder = workspaces
@@ -972,7 +989,11 @@ async fn once_as_person(
     if person == serving || hosts_shortcuts(workspaces).await {
         Ok(())
     } else {
-        Err(Ineligible::CannotActAs)
+        Err(Ineligible::CannotActAs(
+            "their work runs on one of their own devices, or on a server of theirs that offers \
+             it"
+            .to_owned(),
+        ))
     }
 }
 
@@ -988,11 +1009,10 @@ async fn once_as_agent(
         return Err(Ineligible::Excluded);
     }
     let engine = workspaces.agent_keys().ok_or(Ineligible::RunsNoAgents)?;
-    if engine.acts_as(workspace, agent).await {
-        Ok(())
-    } else {
-        Err(Ineligible::CannotActAs)
-    }
+    engine
+        .acts_as(workspace, agent)
+        .await
+        .map_err(Ineligible::CannotActAs)
 }
 
 /// Whether this device may run a `turn` in `workspace` once for the address `address`, which no
@@ -1105,11 +1125,15 @@ pub trait HostConnections: Send + Sync {
 pub trait AgentEngine: Send + Sync {
     /// Whether this device can act as `agent` of `workspace`: its engine holds the agent's
     /// approved key, or can make it.
+    ///
+    /// # Errors
+    /// Why it cannot, in words its person reads: no key of the agent was made here, or the
+    /// agent's person's root has not approved the one this device made for it.
     fn acts_as<'a>(
         &'a self,
         workspace: &'a str,
         agent: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>>;
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
 
     /// The public key this device makes for `agent` of `workspace`, where it runs the agent
     /// ([`Self::acts_as`]), whether or not its person's root has certified it here. The device

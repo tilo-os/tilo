@@ -289,7 +289,11 @@ async fn a_device_claims_a_turn_only_when_everything_it_needs_is_here() {
         let workspace = workspace.clone();
         async move {
             let taken = takes_turn(workspaces, &workspace, &turn).await;
-            assert_eq!(taken.err(), Some(NotTaken::Ineligible(why)), "{why}");
+            assert_eq!(
+                taken.err(),
+                Some(NotTaken::Ineligible(why.clone())),
+                "{why}"
+            );
             assert_eq!(
                 workspaces
                     .lease_holder(&workspace, &turn.lease())
@@ -397,7 +401,11 @@ async fn a_device_takes_a_linux_run_when_it_runs_linux_and_has_room() {
         let workspace = workspace.clone();
         async move {
             let taken = takes_turn(workspaces, &workspace, &turn()).await;
-            assert_eq!(taken.err(), Some(NotTaken::Ineligible(why)), "{why}");
+            assert_eq!(
+                taken.err(),
+                Some(NotTaken::Ineligible(why.clone())),
+                "{why}"
+            );
         }
     };
 
@@ -783,9 +791,11 @@ async fn a_firing_goes_to_its_starter_then_a_server_then_any_device() {
     )
     .acting_as(Actor::Person(hex::encode(stranger.user_public_key)))
     .started(cert.device_public_key, tilo_clock::unix_now_ms_i64());
-    assert_eq!(
-        takes_turn(workspaces, &workspace, &theirs).await.err(),
-        Some(NotTaken::Ineligible(Ineligible::CannotActAs)),
+    assert!(
+        matches!(
+            takes_turn(workspaces, &workspace, &theirs).await.err(),
+            Some(NotTaken::Ineligible(Ineligible::CannotActAs(_)))
+        ),
         "a device that is no server runs only its own person's automations"
     );
     offer_compute(&host, &cert, true).await;

@@ -32,7 +32,7 @@ use tilo_workspace_agent::{Agent, OWNER, WorkspaceAgents};
 
 use super::own_agent_tests::{Answers, PLAN_READY, SCOUT, argument, chat_writes, mentioning};
 use super::{govern, record_route, settled};
-use tilo_app_host::agents::agent_keys::AgentKeys;
+use tilo_app_host::agents::agent_keys::{AgentGrants, AgentKeys, DeviceMadeKeys};
 use tilo_app_host::agents::ticketed_keys::{
     AgentKeyAsk, AgentKeyTicket, AgentKeyTickets, DeviceAgentKeys,
 };
@@ -264,7 +264,17 @@ fn server_engine(
     adas: &Workspaces,
     dispatch: Arc<TestProvider>,
 ) -> (Arc<DeviceAgentKeys>, Arc<Tickets>) {
-    let keys = Arc::new(DeviceAgentKeys::of(adas, None));
+    server_engine_with(adas, dispatch, None)
+}
+
+/// [`server_engine`], whose keys are made from `roots` where the daemon holds one: how a
+/// device that keeps its person's root certifies its agents' keys.
+fn server_engine_with(
+    adas: &Workspaces,
+    dispatch: Arc<TestProvider>,
+    roots: Option<Arc<dyn AgentKeys>>,
+) -> (Arc<DeviceAgentKeys>, Arc<Tickets>) {
+    let keys = Arc::new(DeviceAgentKeys::of(adas, roots));
     let tickets = Arc::new(Tickets::default());
     let model: Model = Arc::new(|| Some(Box::new(Answers) as Box<dyn PlanTurns>));
     let agents = ServerAgents::on_device(
@@ -332,10 +342,13 @@ async fn the_server_that_keeps_the_workspace_runs_a_members_agent_she_approved()
     assert_eq!(tickets.asked(), 1, "one ticket asks for Scout");
 
     // Not approved, the server does not act as Scout.
-    assert_eq!(
-        takes_agents_turn(adas, &workspace, SCOUT).await.err(),
-        Some(NotTaken::Ineligible(Ineligible::CannotActAs)),
-        "the server takes no turn of an agent nobody approved it for"
+    let refused = takes_agents_turn(adas, &workspace, SCOUT).await.err();
+    assert!(
+        matches!(
+            refused,
+            Some(NotTaken::Ineligible(Ineligible::CannotActAs(_)))
+        ),
+        "the server takes no turn of an agent nobody approved it for: {refused:?}"
     );
 
     // Bea redeems the ticket on her device, which holds her root.
@@ -719,10 +732,13 @@ async fn the_server_that_keeps_the_workspace_runs_a_members_agent_she_approved()
         ticketed.sign(workspace_id, &key, &mut probe).is_err(),
         "the server signs nothing more with the revoked key"
     );
-    assert_eq!(
-        takes_agents_turn(adas, &workspace, SCOUT).await.err(),
-        Some(NotTaken::Ineligible(Ineligible::CannotActAs)),
-        "the server takes no turn of Scout once Bea revoked its key"
+    let refused = takes_agents_turn(adas, &workspace, SCOUT).await.err();
+    assert!(
+        matches!(
+            refused,
+            Some(NotTaken::Ineligible(Ineligible::CannotActAs(_)))
+        ),
+        "the server takes no turn of Scout once Bea revoked its key: {refused:?}"
     );
     assert_eq!(tickets.asked(), 1, "no ticket asks for a revoked key again");
     hosted.bea.shutdown().await;
@@ -776,10 +792,13 @@ async fn only_the_agents_own_person_approves_a_device_for_it() {
             "{refused:?}"
         );
     }
-    assert_eq!(
-        takes_agents_turn(adas, &workspace, SCOUT).await.err(),
-        Some(NotTaken::Ineligible(Ineligible::CannotActAs)),
-        "the server still takes no turn of Scout"
+    let refused = takes_agents_turn(adas, &workspace, SCOUT).await.err();
+    assert!(
+        matches!(
+            refused,
+            Some(NotTaken::Ineligible(Ineligible::CannotActAs(_)))
+        ),
+        "the server still takes no turn of Scout: {refused:?}"
     );
     let scout = agent_once(beas, &workspace, SCOUT, "Bea reads Scout", |_| true).await;
     assert!(
@@ -834,6 +853,117 @@ async fn an_agent_the_server_adds_is_answered_without_a_restart() {
         );
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
+    hosted.bea.shutdown().await;
+    hosted.ada.shutdown().await;
+}
+
+/// A person's root that is on another of their devices: this one keeps none, so it certifies no
+/// key of theirs, and the approval its agents' keys need is on the device that is away.
+struct AwayRoot;
+
+impl AgentGrants for AwayRoot {
+    fn keeps_root(&self, _person: [u8; 32]) -> bool {
+        false
+    }
+
+    fn certify(
+        &self,
+        _person: [u8; 32],
+        _grant: [u8; 32],
+        _workspace: WorkspaceId,
+        _agent: &str,
+        _name: &str,
+    ) -> Result<Option<DeviceCert>, String> {
+        unreachable!("a device that keeps no root asks no root to certify an agent's key")
+    }
+
+    fn revocation(
+        &self,
+        _person: &[u8; 32],
+        _key: &[u8; 32],
+    ) -> Result<Option<RevocationEntry>, String> {
+        Ok(None)
+    }
+}
+
+/// A turn of an agent this device runs is decided at once from what it holds when the person's
+/// root is on another of their devices: the approval a redeemed ticket left for this device's
+/// key, or a refusal saying the person has not approved it. It never waits on a root that is
+/// not here, as a server whose person's laptop is asleep cannot wait on the laptop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turn_is_decided_at_once_where_the_persons_root_is_away() {
+    let hosted = hosted().await;
+    let (adas, beas) = (hosted.ada.workspaces(), hosted.bea.workspaces());
+    let workspace = hosted.workspace.clone();
+    let bea_root = &hosted.bea_root;
+    let ada_device = hex::encode(hosted.ada_cert.device_public_key);
+
+    // The server's keys as its daemon starts them: a key of its own for each agent it runs,
+    // made from its device, and no root of the agent's person here to certify it.
+    let away = Arc::new(AwayRoot);
+    let roots: Arc<dyn AgentKeys> =
+        Arc::new(DeviceMadeKeys::of(Arc::clone(&away) as Arc<dyn AgentGrants>));
+    let (keys, tickets) = server_engine_with(adas, dispatch_of(adas), Some(roots));
+
+    // Scout shows the server's ticket on Bea's device while it waits for her approval.
+    let scout = agent_once(
+        beas,
+        &workspace,
+        SCOUT,
+        "Scout never showed the server's ticket",
+        |agent| agent.runs_on.iter().any(|runs| runs.device == ada_device),
+    )
+    .await;
+    assert!(scout.runs_on[0].waits_for_approval(), "{scout:?}");
+
+    // Nobody approved the server's key: the turn is decided at once, refused, and the refusal
+    // says the person's approval is what is missing.
+    let started = std::time::Instant::now();
+    let refused = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        takes_agents_turn(adas, &workspace, SCOUT),
+    )
+    .await
+    .expect("the turn is decided without waiting on a root that is not on this device");
+    let why = match refused {
+        Err(NotTaken::Ineligible(Ineligible::CannotActAs(why))) => why,
+        other => panic!("the server takes no turn of an agent nobody approved it for: {other:?}"),
+    };
+    assert!(
+        why.contains("not approved"),
+        "the refusal says the person's approval is what is missing: {why}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "the turn is decided at once, not by a wait on the root: {why}"
+    );
+
+    // Bea redeems the ticket with her root on her device, and the server runs Scout under the
+    // certificate she signed, still holding no root itself.
+    assert_eq!(tickets.asked(), 1, "one ticket asks for Scout");
+    let approved = tickets.redeem(bea_root);
+    let key = approved.device_public_key;
+    agent_once(
+        adas,
+        &workspace,
+        SCOUT,
+        "the server never kept the certificate",
+        |agent| {
+            agent
+                .runs_on
+                .iter()
+                .any(|runs| runs.device == ada_device && runs.certificate.is_some())
+        },
+    )
+    .await;
+    takes_agents_turn(adas, &workspace, SCOUT)
+        .await
+        .expect("the server takes Scout's turn once Bea approved its key");
+    assert!(
+        keys.made(&key).is_some(),
+        "the turn signs with the key the person's root certified"
+    );
+
     hosted.bea.shutdown().await;
     hosted.ada.shutdown().await;
 }

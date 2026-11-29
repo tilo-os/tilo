@@ -1646,8 +1646,8 @@ impl tilo_workspace_service::work::AgentEngine for MadeHere {
         &'a self,
         _workspace: &'a str,
         _agent: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
-        Box::pin(async { true })
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn key_here(&self, _workspace: &str, agent: &str) -> Option<[u8; 32]> {

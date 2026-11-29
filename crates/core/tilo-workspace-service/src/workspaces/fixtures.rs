@@ -1900,12 +1900,15 @@ impl crate::work::AgentEngine for ActsAs {
         &'a self,
         _workspace: &'a str,
         agent: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
             match self {
-                Self::EveryAgent => true,
-                Self::NoAgent => false,
-                Self::Only(agents) => agents.contains(&agent),
+                Self::EveryAgent => Ok(()),
+                Self::NoAgent => Err("this device takes no agent's turn".to_owned()),
+                Self::Only(agents) => agents
+                    .contains(&agent)
+                    .then_some(())
+                    .ok_or_else(|| "this device takes no turn of that agent".to_owned()),
             }
         })
     }

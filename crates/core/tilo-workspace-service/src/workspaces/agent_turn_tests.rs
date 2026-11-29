@@ -144,11 +144,14 @@ async fn only_a_device_that_acts_as_the_agent_claims_what_it_may_open() {
     let (desktop, laptop, workspace) = two_devices((one.path(), two.path()), other, 42).await;
     let desktop_cert = desktop.workspaces().device_cert().clone();
     let (turn, _) = turn_in("messages-2");
-    assert_eq!(
-        takes_turn(laptop.workspaces(), &workspace, &turn)
-            .await
-            .err(),
-        Some(NotTaken::Ineligible(Ineligible::CannotActAs)),
+    assert!(
+        matches!(
+            takes_turn(laptop.workspaces(), &workspace, &turn)
+                .await
+                .err(),
+            Some(NotTaken::Ineligible(Ineligible::CannotActAs(_)))
+        ),
+        "a device that holds no approved key for the agent takes no turn of it"
     );
     laptop.workspaces().run_agents(Arc::new(ActsAs::EveryAgent));
     takes_turn(laptop.workspaces(), &workspace, &turn)

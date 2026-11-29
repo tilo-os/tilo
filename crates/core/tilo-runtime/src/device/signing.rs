@@ -550,6 +550,10 @@ pub(crate) struct GrantsOf {
 }
 
 impl tilo_app_host::agents::agent_keys::AgentGrants for GrantsOf {
+    fn keeps_root(&self, person: [u8; 32]) -> bool {
+        super::services::root_record_for_person(person).is_ok()
+    }
+
     fn certify(
         &self,
         person: [u8; 32],

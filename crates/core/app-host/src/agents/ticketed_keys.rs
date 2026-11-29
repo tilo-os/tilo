@@ -218,6 +218,10 @@ impl TicketedAgentKeys {
 }
 
 impl AgentKeys for TicketedAgentKeys {
+    fn keeps_root(&self, _person: [u8; 32]) -> bool {
+        false
+    }
+
     fn key_here(&self, workspace: WorkspaceId, agent: &str) -> Option<[u8; 32]> {
         let workspaces = self.workspaces.upgrade()?;
         Some(
@@ -330,6 +334,12 @@ impl DeviceAgentKeys {
 }
 
 impl AgentKeys for DeviceAgentKeys {
+    fn keeps_root(&self, person: [u8; 32]) -> bool {
+        self.roots
+            .as_ref()
+            .is_some_and(|roots| roots.keeps_root(person))
+    }
+
     fn grant(
         &self,
         workspace: WorkspaceId,
@@ -351,12 +361,17 @@ impl AgentKeys for DeviceAgentKeys {
     }
 
     fn grant_for(&self, workspace: WorkspaceId, agent: &Agent) -> Result<[u8; 32], String> {
-        let from_root = match &self.roots {
-            Some(roots) => match roots.grant_for(workspace, agent) {
-                Ok(key) => return Ok(key),
-                Err(error) => Some(error),
-            },
-            None => None,
+        let from_root = match (&self.roots, super::agent_keys::root_of(agent)) {
+            // Only a device that keeps the person's root asks it: one that keeps none answers
+            // from the approval its workspace's records hold, at once.
+            (Some(roots), Some(person)) if roots.keeps_root(person) => {
+                match roots.grant_for(workspace, agent) {
+                    Ok(key) => return Ok(key),
+                    Err(error) => Some(error),
+                }
+            }
+            (Some(_), Some(_)) => Some(super::agent_keys::KEEPS_NO_ROOT.to_owned()),
+            _ => None,
         };
         self.ticketed
             .grant_for(workspace, agent)

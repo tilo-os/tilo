@@ -699,31 +699,39 @@ impl tilo_workspace_service::work::AgentEngine for EngineKeys {
         &'a self,
         workspace: &'a str,
         agent: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
             let (Some(workspaces), Some(id)) =
                 (self.workspaces.upgrade(), WorkspaceId::parse(workspace))
             else {
-                return false;
+                return Err("this device's workspaces stopped".to_owned());
             };
             let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
             let Ok(Some(agents)) = workspaces
                 .read_resource::<WorkspaceAgents>(workspace, (AGENTS_OWNER, record.as_str()))
                 .await
             else {
-                return false;
+                return Err("the workspace's list of its agents could not be read here".to_owned());
             };
             let Some(agent) = agents.agents.iter().find(|its| its.id.0 == agent) else {
-                return false;
+                return Err("the workspace keeps no such agent".to_owned());
             };
             // A paused agent's key takes no turn of it until it is resumed.
             if !agent.is_active() {
-                return false;
+                return Err("the agent is paused or retired".to_owned());
             }
             let owner = workspaces.device_cert().user_public_key;
-            agent_caller_waiting(&self.roster, id, agent, [0; 32], owner)
-                .await
-                .is_ok()
+            // Only a device that keeps the root of the agent's person certifies a key of theirs:
+            // one that keeps none answers at once with the approval its records hold, never on a
+            // thread waiting for a root that is on another of their devices.
+            let from_root =
+                agent_keys::root_of(agent).is_some_and(|person| self.roster.keeps_root(person));
+            let granted = if from_root {
+                agent_caller_waiting(&self.roster, id, agent, [0; 32], owner).await
+            } else {
+                agent_caller(&self.roster, id, agent, [0; 32], owner)
+            };
+            granted.map(drop)
         })
     }
 

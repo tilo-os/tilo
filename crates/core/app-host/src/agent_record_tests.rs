@@ -165,7 +165,7 @@ async fn an_agent_installs_with_its_triggers_pauses_resumes_and_leaves_with_them
 
     // Its key acts while it works.
     assert!(
-        engine.acts_as(&workspace, &scout).await,
+        engine.acts_as(&workspace, &scout).await.is_ok(),
         "the agent's own key takes its turn"
     );
     let place = |item: &str| work::Where {
@@ -194,14 +194,14 @@ async fn an_agent_installs_with_its_triggers_pauses_resumes_and_leaves_with_them
         "a paused agent keeps its triggers, so resuming needs nothing else"
     );
     assert!(
-        !engine.acts_as(&workspace, &scout).await,
+        engine.acts_as(&workspace, &scout).await.is_err(),
         "a paused agent's key takes no turn"
     );
     let paused = triggered::started_here(workspaces, &scout, &place("m-paused"));
     assert!(
         matches!(
             work::takes_turn(workspaces, &workspace, &paused).await,
-            Err(NotTaken::Ineligible(Ineligible::CannotActAs))
+            Err(NotTaken::Ineligible(Ineligible::CannotActAs(_)))
         ),
         "a paused agent's trigger starts no turn"
     );
@@ -211,7 +211,7 @@ async fn an_agent_installs_with_its_triggers_pauses_resumes_and_leaves_with_them
         .await
         .expect("the owner resumes it");
     assert!(
-        engine.acts_as(&workspace, &scout).await,
+        engine.acts_as(&workspace, &scout).await.is_ok(),
         "a resumed agent's key takes its turn again"
     );
     let resumed = triggered::started_here(workspaces, &scout, &place("m-resumed"));

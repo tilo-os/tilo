@@ -43,6 +43,24 @@ pub const REVOKED: &str = "This agent's access was revoked: its person took its 
                            it can't act for them any more. Ask them to connect it again if they \
                            want it back.";
 
+/// What a device that keeps none of `person`'s root answers for an agent's key: only a device
+/// holding it certifies one of theirs, and waiting for one that is elsewhere is no decision.
+pub const KEEPS_NO_ROOT: &str = "this computer keeps no root of this person's, so it cannot \
+                                 certify a key for their agent: the approval comes from a \
+                                 device of theirs that holds it";
+
+/// The root of the person `agent` acts for, where its `acts_for` names one: whose root signs for
+/// an agent's keys.
+pub(crate) fn root_of(agent: &Agent) -> Option<[u8; 32]> {
+    match tilo_member_types::PersonId::parse(&agent.acts_for) {
+        Ok(its) => its.root(),
+        Err(error) => {
+            tracing::warn!(agent = %agent.id.0, %error, "an agent's person is no person id");
+            None
+        }
+    }
+}
+
 /// What the device's agents sign with: the key of each agent of each workspace, certified.
 pub trait AgentKeys: Send + Sync {
     /// The public key `agent` signs with in `workspace`, certified by the root of `person` as a
@@ -71,6 +89,13 @@ pub trait AgentKeys: Send + Sync {
         key: &[u8; 32],
         request: &mut InvokeRequest,
     ) -> Result<(), String>;
+
+    /// Whether this device keeps the root of `person` here, and so certifies their agents' keys
+    /// itself. A device that keeps none answers from the approval its workspace's records hold,
+    /// and never waits for a root that is on one of their other devices.
+    fn keeps_root(&self, _person: [u8; 32]) -> bool {
+        true
+    }
 
     /// The public key this device makes for `agent` in `workspace`, whether or not its person's
     /// root has certified it here: the device that made an agent's key is the one that runs the
@@ -237,6 +262,13 @@ pub trait AgentGrants: Send + Sync {
         person: &[u8; 32],
         key: &[u8; 32],
     ) -> Result<Option<RevocationEntry>, String>;
+
+    /// Whether this device keeps the root of `person` here. A device that keeps none certifies
+    /// nothing of theirs, so it answers at once with what it holds rather than waiting on a root
+    /// that is on one of their other devices.
+    fn keeps_root(&self, _person: [u8; 32]) -> bool {
+        true
+    }
 }
 
 static GRANTS: std::sync::RwLock<Option<Arc<dyn AgentGrants>>> = std::sync::RwLock::new(None);
@@ -318,6 +350,10 @@ impl DeviceMadeKeys {
 }
 
 impl AgentKeys for DeviceMadeKeys {
+    fn keeps_root(&self, person: [u8; 32]) -> bool {
+        self.grants.keeps_root(person)
+    }
+
     fn key_here(&self, workspace: WorkspaceId, agent: &str) -> Option<[u8; 32]> {
         Self::key(workspace, agent)
             .ok()
@@ -345,6 +381,12 @@ impl AgentKeys for DeviceMadeKeys {
         if self.grants.revocation(&person, &public)?.is_some() {
             self.made.lock_recover().remove(&public);
             return Err(REVOKED.to_owned());
+        }
+        // Only the device that keeps the person's root certifies a key of theirs: one that keeps
+        // none answers at once with what its workspace's records hold, never waiting on a root
+        // that is on another of their devices.
+        if !self.grants.keeps_root(person) {
+            return Err(KEEPS_NO_ROOT.to_owned());
         }
         let Some(cert) = self
             .grants
@@ -445,6 +487,10 @@ impl AgentGrants for Installed {
         key: &[u8; 32],
     ) -> Result<Option<RevocationEntry>, String> {
         grants().ok_or(NO_GRANTS)?.revocation(person, key)
+    }
+
+    fn keeps_root(&self, person: [u8; 32]) -> bool {
+        grants().is_some_and(|grants| grants.keeps_root(person))
     }
 }
 
