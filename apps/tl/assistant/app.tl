@@ -206,6 +206,7 @@ view setup(a: Assistant, p: models.ModelProviders) {
                     "Sign in with an account you already have, or use an API key."
                 },
                 error: note != "",
+                inline: true,
             )
             if sign_in != "" {
                 stack(gap: .related, align: .center) {
