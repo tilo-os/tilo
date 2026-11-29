@@ -44,6 +44,7 @@ allowed_expressions = [
     "MIT/Apache-2.0",
     "MIT/BSD-3-Clause",
     "MPL-2.0",
+    "MPL-2.0+",
     "Unicode-3.0",
     "Unlicense",
     "Unlicense OR MIT",
