@@ -1558,7 +1558,7 @@ fn chosen_title(t: Tasks, chosen: Text) -> Text {
 
 /// The sidebar of a window that lists the tasks: the places the app offers, the projects above
 /// them and the labels in use, each naming the key a press chooses through `pick`.
-template view places_side(t: Tasks, chosen: State<Text>) {
+template view places_side(t: Tasks, chosen: State<Text>, clear: Option<Action> = .none) {
     let side = places(workspace.members.people.len() > 1)
     let counted = counted_places()
     ui.NavList(selected: chosen) {
@@ -1567,7 +1567,9 @@ template view places_side(t: Tasks, chosen: State<Text>) {
             ui.NavItem(f.key, f.label, icon: f.icon, count: badge) {
                 // The row names the place it chooses and never reads it: it renders when what it
                 // shows changes, not each time another place is chosen.
-                on select: set(chosen, f.key)
+                on select: if let c = clear {
+                    set(chosen, f.key).then(c)
+                } else { set(chosen, f.key) }
             }
         }
         // A group that holds no project says so under its heading, where the add beside it
@@ -1585,7 +1587,9 @@ template view places_side(t: Tasks, chosen: State<Text>) {
                     p.name,
                     icon: if p.kind == .area { .layers } else { .folder },
                 ) {
-                    on select: set(chosen, "project:{p.name}")
+                    on select: if let c = clear {
+                        set(chosen, "project:{p.name}").then(c)
+                    } else { set(chosen, "project:{p.name}") }
                 }
             }
         }
@@ -1594,7 +1598,9 @@ template view places_side(t: Tasks, chosen: State<Text>) {
             ui.NavSection("Labels") {
                 for l in labels {
                     ui.NavItem("label:{l}", l, icon: .tag) {
-                        on select: set(chosen, "label:{l}")
+                        on select: if let c = clear {
+                            set(chosen, "label:{l}").then(c)
+                        } else { set(chosen, "label:{l}") }
                     }
                 }
             }
@@ -1641,10 +1647,6 @@ view home(t: Tasks) {
     let place = chosen_filter(chosen)
     let listed = chosen_items(t, chosen)
     let found = if searched.is_empty() { listed } else { listed.matching(searched) }
-    // What the window shows beside the list: the open task while the chosen place still holds
-    // it. Choosing another place lets it go from the page without writing the open task, so the
-    // sidebar's rows change nothing of the window but the place they choose.
-    let showing = shown_task(opened, listed)
     // A place of days groups by day and a project's list folds finished work under its foot.
     let by_day = place.key == "today" or place.key == "upcoming" or project != .none
     let done_place = place.key == "done" and project == .none
@@ -1677,12 +1679,13 @@ view home(t: Tasks) {
         sidebar_title: "Tasks",
         overview_title: title,
         overview_count: header_count,
-        title: if let x = showing { meta(x).title } else { title },
+        title: if let x = opened { meta(x).title } else { title },
         actions: [new_task, clear_done],
     ) {
         on search(q: Text): set(searched, q)
         sidebar: {
-            places_side(t, chosen)
+            // Choosing a place closes the task the window showed beside the list.
+            places_side(t, chosen, .some(set(opened, .none)))
         }
         overview: {
             ui.Docked {
@@ -1706,7 +1709,7 @@ view home(t: Tasks) {
                 }
                 if all_done {
                     ui.EmptyState(phrase("tilolang-all-done"), icon: .list_checks, inline: true)
-                } else if shown.is_empty() and showing == .none {
+                } else if shown.is_empty() and opened == .none {
                     // A workspace with nothing written yet and a place that holds nothing read
                     // apart: the first says where tasks come from, the second where the rest are.
                     if t.items.is_empty() {
@@ -1731,20 +1734,13 @@ view home(t: Tasks) {
             // Nothing open: the list stands alone, as a window with one column does. An empty
             // Tasks keeps its list too, never folding into one state: the entry at the list's
             // foot is where the first task is typed, and what New task brings the keyboard to.
-            if let x = showing {
+            if let x = opened {
                 std.document_page {
                     task_body(x)
                 }
             }
         }
     }
-}
-
-/// The task a window shows beside its list: the open one while the chosen place still holds it.
-fn shown_task(opened: Option<Task>, listed: List<Task>) -> Option<Task> {
-    if let x = opened {
-        if listed.contains(x) { .some(x) } else { .none }
-    } else { .none }
 }
 
 /// The column a place's new tasks start in.
