@@ -872,6 +872,19 @@ impl SearchStream {
         !self.to_ask.is_empty() || !self.here.is_empty() || self.outstanding > 0
     }
 
+    /// The sources still to answer, by id, in the order the search asks them: what a search that
+    /// has not ended is waiting on, so one that never does says which was asked and never
+    /// answered.
+    #[must_use]
+    pub fn waiting_on(&self) -> Vec<&str> {
+        self.owed
+            .iter()
+            .enumerate()
+            .filter(|(_, owed)| **owed)
+            .filter_map(|(at, _)| self.sources.get(at).map(|(id, _)| id.as_str()))
+            .collect()
+    }
+
     /// Whether one of the first `count` sources the search was made from is
     /// still to answer it. A palette whose own sources lead the list asks
     /// this of them: their rows are the ones a typed name is for, so the

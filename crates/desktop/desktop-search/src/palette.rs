@@ -529,6 +529,17 @@ impl DesktopSearch {
         self.stream.as_ref().is_some_and(SearchStream::pending)
     }
 
+    /// The sources still to answer the open search, by id: what a search that
+    /// has not ended waits on, so one that never ends says which source was
+    /// asked and never answered.
+    #[must_use]
+    pub fn waiting_on(&self) -> Vec<String> {
+        self.stream
+            .as_ref()
+            .map(|stream| stream.waiting_on().into_iter().map(str::to_owned).collect())
+            .unwrap_or_default()
+    }
+
     /// Open over `data`, on what `data` says is typed already (an empty field when it says
     /// nothing).
     pub fn open(&mut self, mut data: SearchData) {
