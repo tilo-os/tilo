@@ -622,7 +622,8 @@ mod tests {
     /// part of every record's derivation, which the workspace refuses, with every change built
     /// on them) opens founded again: each record stands on the founding its workspace derives
     /// alone, reads as it did, names its person on what the mount wrote, and is kept whole, so
-    /// the next start reads it as it is.
+    /// the next start reads it as it is. A record that took the derived founding in beside the
+    /// old one keeps what it built on the derived one alone.
     #[test]
     fn a_tree_kept_under_foundings_its_workspace_does_not_derive_opens_founded_on_its_own() {
         use crate::namespace::MountAuthor;
@@ -639,10 +640,50 @@ mod tests {
             before.create_file(folder, "plan.md", None, 1, 1).unwrap();
             kept.keep(&Mutex::new(before)).unwrap();
         }
+        // Every record took the derived founding in too, whose containers may be the ones its
+        // merge reads; the tree's own record a change built on the derived founding alone.
+        let derived =
+            |chunk| {
+                let mut derived = automerge::AutoCommit::new();
+                tilo_automerge::ApplyIncoming::apply_incoming(
+                    &mut derived,
+                    [fs_protocol::tree::founding(
+                        "now",
+                        &fs_protocol::tree::chunk_document_id(chunk),
+                    )
+                    .unwrap()],
+                )
+                .unwrap();
+                derived
+            };
+        let mut built = None;
+        for (chunk, _) in KeptDocuments::open(dir.path()).unwrap().1 {
+            let path = file(dir.path(), chunk, SAVED);
+            let mut kept = automerge::AutoCommit::load(&std::fs::read(&path).unwrap()).unwrap();
+            let mut founded = derived(chunk);
+            if chunk == 0 {
+                automerge::transaction::Transactable::put(
+                    &mut founded,
+                    automerge::ROOT,
+                    "seen",
+                    "here",
+                )
+                .unwrap();
+                built = founded.commit();
+            }
+            tilo_automerge::ApplyIncoming::apply_incoming(&mut kept, founded.get_changes(&[]))
+                .unwrap();
+            std::fs::write(&path, kept.save()).unwrap();
+        }
+        let built = built.unwrap();
         let (kept, documents) = KeptDocuments::open(dir.path()).unwrap();
         let (mut namespace, read) =
             Namespace::from_documents_read(mount("now"), documents).unwrap();
         assert!(read.is_empty(), "no record was read as it is kept");
+        assert!(
+            namespace.holds_change(0, &built),
+            "what built on the derived founding stays"
+        );
         kept.opened(&mut namespace, read).unwrap();
         let folder = namespace.lookup(ROOT_INO, "notes").unwrap().ino.0;
         assert!(namespace.lookup(folder, "plan.md").is_some());
@@ -656,7 +697,7 @@ mod tests {
             for change in doc.get_changes(&[]) {
                 if change.deps().is_empty() {
                     assert_eq!(change.hash(), founding, "record {chunk} stands on its own");
-                } else {
+                } else if change.hash() != built {
                     let named =
                         tilo_actions::ActionContext::from_change_message(change.message().unwrap());
                     assert!(

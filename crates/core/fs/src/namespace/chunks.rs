@@ -231,37 +231,58 @@ impl Chunks {
         Ok(())
     }
 
-    /// Found each record held here again on the founding the workspace derives for it, when it
-    /// stands on another: one kept from before the workspace was part of every record's
-    /// derivation, which the workspace refuses as a founding not its own, with every change
-    /// built on it. What the record reads as is written over the derived founding as the mount's
-    /// edit. Answers the records founded again.
+    /// Found each record held here again on the founding the workspace derives for it alone, when
+    /// it stands on another as well: one kept from before the workspace was part of every
+    /// record's derivation, which the workspace refuses as a founding not its own, with every
+    /// change built on it, and one that took the derived founding in beside such a founding. What
+    /// the record reads as is written as the mount's edit over the changes it holds that build on
+    /// the derived founding alone. Answers the records founded again.
     ///
     /// # Errors
     /// What a record reads as cannot be written over its founding.
     pub(super) fn found_again(&mut self) -> Result<Vec<TreeChunk>, AutomergeError> {
         let mut again = Vec::new();
         for chunk in std::iter::once(0).chain(self.chunk_numbers()) {
-            let Some(mut founded) = super::founding_document(&self.workspace, chunk) else {
+            let Some(derived) = super::founding_document(&self.workspace, chunk) else {
+                continue;
+            };
+            // The founding's containers, holding what the record holds in each.
+            let Hydrated::Map(containers) = derived.hydrate(&ROOT, None)? else {
                 continue;
             };
             let Some(doc) = self.doc_mut(chunk) else {
                 continue;
             };
-            if founded.get_heads().iter().all(|hash| doc.has_change(hash)) {
+            let Some(mut founded) = doc.founded_apart(derived)? else {
                 continue;
-            }
-            // The founding's containers, holding what the record holds in each.
+            };
             let Hydrated::Map(mut content) = doc.hydrate(&ROOT, None)? else {
                 continue;
             };
-            let Hydrated::Map(containers) = founded.hydrate(&ROOT, None)? else {
-                continue;
-            };
+            // Each container holds what every founding's container of its name holds: the
+            // record reads the one its merge settled on, and the items of the others were made
+            // in them, never lost.
             for (key, container) in containers.iter() {
-                content
+                let mut held = match &container.value {
+                    Hydrated::Map(_) => automerge::hydrate::Map::default(),
+                    _ => continue,
+                };
+                for (value, id) in doc.get_all(&ROOT, key.as_str())? {
+                    if let (Value::Object(ObjType::Map), Hydrated::Map(items)) =
+                        (value, doc.hydrate(&id, None)?)
+                    {
+                        // The one the merge settled on comes last, and keeps its items.
+                        held.extend(
+                            items
+                                .iter()
+                                .map(|(item, value)| (item.clone(), value.clone())),
+                        );
+                    }
+                }
+                let entry = content
                     .entry(key.clone())
                     .or_insert_with(|| container.clone());
+                entry.value = Hydrated::Map(held);
             }
             founded.set_actor(doc.get_actor().clone());
             founded

@@ -288,6 +288,57 @@ impl ChangeTrackedDoc {
         self.commit_named();
         self.doc.get_change_meta_by_hash(hash).is_some()
     }
+
+    /// This document as far as it stands on `derived`'s founding alone: `None` when that
+    /// founding is its only first change, else the document of the changes that build on
+    /// nothing but it (`derived` itself when it does not hold it).
+    pub(super) fn founded_apart(
+        &mut self,
+        mut derived: AutoCommit,
+    ) -> Result<Option<AutoCommit>, automerge::AutomergeError> {
+        let Some(founding) = derived.get_heads().first().copied() else {
+            return Ok(None);
+        };
+        let founding = &founding;
+        self.commit_named();
+        let mut changes: Vec<(ChangeHash, Vec<ChangeHash>)> = self
+            .doc
+            .get_changes_meta(&[])
+            .into_iter()
+            .map(|change| (change.hash, change.deps))
+            .collect();
+        if !changes
+            .iter()
+            .any(|(hash, deps)| deps.is_empty() && hash != founding)
+        {
+            return Ok(None);
+        }
+        if !changes.iter().any(|(hash, _)| hash == founding) {
+            return Ok(Some(derived));
+        }
+        // The changes that build on the founding alone, whatever order they were listed in.
+        let mut alone = std::collections::HashSet::from([*founding]);
+        loop {
+            let before = alone.len();
+            changes.retain(|(hash, deps)| {
+                let on_it = !deps.is_empty() && deps.iter().all(|dep| alone.contains(dep));
+                if on_it {
+                    alone.insert(*hash);
+                }
+                !on_it
+            });
+            if alone.len() == before {
+                break;
+            }
+        }
+        let built_on: std::collections::HashSet<ChangeHash> = alone
+            .iter()
+            .filter_map(|hash| self.doc.get_change_meta_by_hash(hash).map(|meta| meta.deps))
+            .flatten()
+            .collect();
+        let heads: Vec<ChangeHash> = alone.difference(&built_on).copied().collect();
+        self.doc.fork_at(&heads).map(Some)
+    }
 }
 
 impl Clone for ChangeTrackedDoc {
