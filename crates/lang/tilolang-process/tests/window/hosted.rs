@@ -71,6 +71,9 @@ mod on_page;
 #[path = "hosted/typing.rs"]
 mod typing;
 
+#[path = "hosted/writing.rs"]
+mod writing;
+
 #[path = "hosted/capture.rs"]
 mod capture;
 
@@ -1457,6 +1460,14 @@ impl Session {
             .root()
             .as_any()
             .and_then(|any| any.downcast_ref::<HostedWindow>())
+            .expect("the window is the hosted window")
+    }
+
+    fn hosted_mut(&mut self) -> &mut HostedWindow {
+        self.window
+            .root()
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<HostedWindow>())
             .expect("the window is the hosted window")
     }
 

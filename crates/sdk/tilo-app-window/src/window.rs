@@ -3313,45 +3313,19 @@ impl AppWindow {
         held: &Held,
         shown: &Value,
     ) {
-        let (show_at, delete, insert) = Self::place_of(held, shown);
-        match (shown, held) {
-            (Value::Rich(before), _) => {
-                let rich = rich_spliced_at(before, show_at, delete, &insert);
-                self.bound
-                    .borrow_mut()
-                    .insert(key.to_owned(), Value::Rich(rich.clone()));
-                self.out.push(ToApp::EditRich {
-                    level,
-                    target,
-                    key: field,
-                    edits: wire::rich::RichEdits {
-                        base: before.clone(),
-                        now: rich,
-                        record: false,
-                        accepted: false,
-                    },
-                    gesture: None,
-                });
-            }
-            (Value::Text(before), _) => {
-                let text = splice_text(before, (show_at, show_at.saturating_add(delete)), &insert);
-                // Nothing of what they typed is left to make: the field shows it already.
-                if text == *before {
-                    return;
-                }
-                if let Some(message) = self.splice(key, before, text) {
-                    self.out.push(message);
-                }
-            }
-            (
-                _,
-                Held::Rich {
-                    base,
-                    now,
-                    record,
-                    accepted,
-                },
-            ) => {
+        // What a rich editor holds is the whole of what the person made of it: its paragraphs'
+        // kinds, their marks and its words. It goes on as the value it is, base and now, never as
+        // a splice of its words: a paragraph they split in two, a heading they set or a run they
+        // bolded while the press before it was still running would be lost in a splice. A text
+        // held over a rich field is spliced into it below, where the words are all the person
+        // made.
+        match held {
+            Held::Rich {
+                base,
+                now,
+                record,
+                accepted,
+            } => {
                 self.bound
                     .borrow_mut()
                     .insert(key.to_owned(), Value::Rich(now.clone()));
@@ -3368,12 +3342,46 @@ impl AppWindow {
                     gesture: None,
                 });
             }
-            (_, Held::Text { now, .. }) => self.out.push(ToApp::Edit {
-                level,
-                target,
-                key: field,
-                text: now.clone(),
-            }),
+            Held::Text { now, .. } => {
+                let (show_at, delete, insert) = Self::place_of(held, shown);
+                match shown {
+                    Value::Rich(before) => {
+                        let rich = rich_spliced_at(before, show_at, delete, &insert);
+                        self.bound
+                            .borrow_mut()
+                            .insert(key.to_owned(), Value::Rich(rich.clone()));
+                        self.out.push(ToApp::EditRich {
+                            level,
+                            target,
+                            key: field,
+                            edits: wire::rich::RichEdits {
+                                base: before.clone(),
+                                now: rich,
+                                record: false,
+                                accepted: false,
+                            },
+                            gesture: None,
+                        });
+                    }
+                    Value::Text(before) => {
+                        let text =
+                            splice_text(before, (show_at, show_at.saturating_add(delete)), &insert);
+                        // Nothing of what they typed is left to make: the field shows it already.
+                        if text == *before {
+                            return;
+                        }
+                        if let Some(message) = self.splice(key, before, text) {
+                            self.out.push(message);
+                        }
+                    }
+                    _ => self.out.push(ToApp::Edit {
+                        level,
+                        target,
+                        key: field,
+                        text: now.clone(),
+                    }),
+                }
+            }
         }
     }
 
@@ -3404,14 +3412,16 @@ impl AppWindow {
         held: &Held,
         shown: &Value,
     ) -> ToApp {
+        // A rich editor's own value is what goes to the resource it was typed into: its kinds,
+        // its marks and its words as the person left them, base and now, never a splice.
         let (show_at, delete, insert) = Self::place_of(held, shown);
         match (held, shown) {
             (
                 Held::Rich {
                     base,
+                    now,
                     record,
                     accepted,
-                    ..
                 },
                 _,
             ) => ToApp::EditRich {
@@ -3420,7 +3430,7 @@ impl AppWindow {
                 key: field,
                 edits: wire::rich::RichEdits {
                     base: base.clone(),
-                    now: rich_spliced_at(base, show_at, delete, &insert),
+                    now: now.clone(),
                     record: *record,
                     accepted: *accepted,
                 },
