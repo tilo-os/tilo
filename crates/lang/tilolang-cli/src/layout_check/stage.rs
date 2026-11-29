@@ -1015,6 +1015,7 @@ mod tests {
                     "devices": [{
                         "device": DEVICE,
                         "attached": true,
+                        "online": true,
                         "checking": false,
                         "health": "error",
                         "attemptedMs": 0,
