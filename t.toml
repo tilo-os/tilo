@@ -4203,8 +4203,9 @@ default = false
 # rather than only those a finding came from, `shot_height=2200` takes the shots in a window that
 # tall, so the lower part of a long page shows, `hover=640,980` rests the pointer there for the
 # shots (a chart's readout), `state=picked=studio` stages a view state's value before anyone
-# picks, so a screen behind a pick is the one shot, and `scenario=the overview` lays out one
-# scenario of each app alone, so an iteration reads one window instead of every scene. Strict's
+# picks, so a screen behind a pick is the one shot, `scenario=the overview` lays out one
+# scenario of each app alone, so an iteration reads one window instead of every scene, and
+# `locale=de-DE` lays the windows out for a person reading in that language. Strict's
 # whole-tree verdict (an allow-list line
 # that no longer shows, a view no scenario reaches) is the run that names no app and no press; a
 # narrowed run still fails on a finding the allow-list does not name.
