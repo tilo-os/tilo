@@ -1367,6 +1367,7 @@ fn a_press_on_a_window_menus_item_runs_it_wherever_the_menu_hangs() {
             part.control_bounds("Close this window").is_none(),
             "the menu closed with strips {strips:?}"
         );
+        the_window_menu_opens_by_its_controls_action(&mut part);
     }
 }
 
@@ -1387,6 +1388,39 @@ fn click_pressed(part: &mut ShellPart, name: &str, serial: u32) {
     for _ in 0..6 {
         part.prepare_frame();
     }
+}
+
+/// Open the window's menu by the action its own control presses, as an assistive technology, an
+/// agent and `tilo-control` do. It is the same route a point aimed at the button takes; pressing
+/// the control again closes the menu it opened.
+fn press_window_menu(part: &mut ShellPart) {
+    tilo_session_core::surfaces::Published::press(part, "This window").unwrap_or_else(|why| {
+        panic!(
+            "the bar's window menu opens: {why}; showing {:?}",
+            tilo_session_core::surfaces::Published::accessible_labels(part)
+        )
+    });
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+}
+
+/// The window menu opens and closes by the action its control presses, beside the pointer press:
+/// a reader, an agent or `tilo-control` reaches the same menu this way.
+fn the_window_menu_opens_by_its_controls_action(part: &mut ShellPart) {
+    press_window_menu(part);
+    let labels = tilo_session_core::surfaces::Published::accessible_labels(part);
+    assert!(
+        labels.iter().any(|label| label == "Close this window"),
+        "the menu opened by its control's action lists its rows: {labels:?}"
+    );
+    press_window_menu(part);
+    let labels = tilo_session_core::surfaces::Published::accessible_labels(part);
+    assert!(
+        !labels.iter().any(|label| label == "Close this window"),
+        "a second press of the same control closes the menu: {labels:?}"
+    );
 }
 
 /// A person's press on a window menu's item runs the item's call as that press, though the call
@@ -1436,6 +1470,7 @@ fn a_window_menu_item_the_person_pressed_runs_its_call_as_their_press() {
         "refusals {:?}",
         part.refusals()
     );
+    the_window_menu_opens_by_its_controls_action(&mut part);
 }
 
 /// A window's menu carries it to another row of its workspace by its place's own `move`, the row
@@ -1476,6 +1511,7 @@ fn moving_a_window_to_another_row_moves_its_place_there() {
             from: None,
         })
     );
+    the_window_menu_opens_by_its_controls_action(&mut part);
 }
 
 #[test]
