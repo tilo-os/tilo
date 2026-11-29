@@ -1339,6 +1339,43 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase a_text_field_answers_a_click_and_a_label_does_not;
+    {
+        let field = TestWidget::new(Some(
+            AccessNode::new(Role::TextInput)
+                .with_name("Connection name")
+                .with_state(AccessState::new().focusable(true)),
+        ))
+        .with_rect(0.0, 0.0, 240.0, 32.0);
+        let mut root = TestWidget::new(None).with_child(Box::new(field));
+        let (_taffy, node_map, _n) = lay_out(&mut root);
+        let update = build_tree_update(&root, &node_map, None, 1.0);
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == AkRole::TextInput)
+            .expect("a field reaches AccessKit");
+        assert!(
+            node.supports_action(AkAction::Click),
+            "a press on a field puts the keyboard in it"
+        );
+
+        let words = TestWidget::new(Some(AccessNode::new(Role::Label).with_name("Name")))
+            .with_rect(0.0, 0.0, 80.0, 16.0);
+        let mut root = TestWidget::new(None).with_child(Box::new(words));
+        let (_taffy, node_map, _n) = lay_out(&mut root);
+        let update = build_tree_update(&root, &node_map, None, 1.0);
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == AkRole::Label)
+            .expect("words reach AccessKit");
+        assert!(
+            !node.supports_action(AkAction::Click),
+            "words are not a control"
+        );
+    }
+
     phase a_table_rows_press_and_menu_reach_an_assistive_technology;
     {
         let row = TestWidget::new(Some(

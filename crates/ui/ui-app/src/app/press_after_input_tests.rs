@@ -147,3 +147,21 @@ fn a_password_typed_before_the_press_is_what_the_save_reads() {
         "the save reads the password the person typed"
     );
 }
+
+/// A field the shell presses by name takes the keyboard where it stands, as a person's click
+/// does: what is typed next is the field's, and the save beside it reads it. A screen reader, an
+/// agent and a walk reach a field this way, never by the words that name it.
+#[test]
+fn a_field_pressed_by_name_takes_the_keyboard_and_what_is_typed() {
+    let (mut app, saved) = window(false);
+    press_from_shell(&mut app, "Display name", "TextInput", None);
+    for ch in "Ada".chars() {
+        app.surface_input(&Window, char_key(&ch.to_string()), false);
+    }
+    press_from_shell(&mut app, "Save", "Button", None);
+    assert_eq!(
+        saved.borrow().as_slice(),
+        ["Ada"],
+        "the field the press named took the typing and the caret"
+    );
+}

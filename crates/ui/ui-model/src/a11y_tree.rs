@@ -960,7 +960,7 @@ fn verbs(role: Role, s: &AccessState, actionable: bool) -> Vec<SemanticAction> {
         });
     }
     if !s.disabled
-        && (tilo_ui_base::a11y::activation_role(role) || (role == Role::Row && actionable))
+        && (tilo_ui_base::a11y::clickable_role(role) || (role == Role::Row && actionable))
     {
         out.push(SemanticAction {
             name: "activate".into(),
@@ -1702,6 +1702,11 @@ mod tests {
                         .iter()
                         .any(|action| action.id == "set-value")
                 }));
+                let node = field.accessibility().expect("the field describes itself");
+                assert!(
+                    verbs_for(&node).iter().any(|verb| verb.name == "activate"),
+                    "a press on a field puts the keyboard in it"
+                );
             }
         }
 

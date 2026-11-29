@@ -629,8 +629,13 @@ fn the_box_a_send_key_opens_tells_the_shell_its_controls() {
     assert_eq!(field.role, "TextInput");
     assert!(
         field.rect[2] > field.rect[0],
-        "a field is a control where it is drawn, though a press does not operate it: {:?}",
+        "a field is a control where it is drawn: {:?}",
         field.rect
+    );
+    assert_eq!(
+        field.actions,
+        vec![TargetAction::Activate],
+        "and a press on it puts the keyboard in it"
     );
 }
 

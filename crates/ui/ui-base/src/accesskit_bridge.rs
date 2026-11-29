@@ -1158,11 +1158,13 @@ fn apply_semantics_common(ak: &mut AkNode, access: &AccessNode) {
     // target one reaches (the row a person opens); a plain settings line is
     // no control, and offering it the press would take the press a caller
     // made on the chooser it stands beside. `Row` is one as soon as it has a
-    // target an activation reaches.
+    // target an activation reaches. A field is one though the keyboard's own
+    // activation in it is typing: a click puts the keyboard there, and the
+    // window answers it where the field is drawn, as a person's pointer does.
     let actionable = access.action_target.is_some() && access.bounds.is_some();
     let clickable = match access.role {
         Role::ListItem => actionable,
-        role => crate::a11y::activation_role(role) || (role == Role::Row && actionable),
+        role => crate::a11y::clickable_role(role) || (role == Role::Row && actionable),
     };
     if !access.state.disabled && clickable {
         ak.add_action(AkAction::Click);

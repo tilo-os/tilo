@@ -277,6 +277,16 @@ pub fn activation_role(role: Role) -> bool {
     pressable_role(crate::accesskit_bridge::map_role(role))
 }
 
+/// Whether a click on a control of `role` is a thing to do: the roles that act when pressed
+/// ([`activation_role`]), and the fields a click puts the keyboard in. A field is no button — what
+/// the keyboard's own activation does there is typing — but a person, a screen reader or an agent
+/// that clicks one lands in it, so the tree offers the click, and the window answers it where the
+/// field is drawn, as it answers a person's pointer.
+#[must_use]
+pub fn clickable_role(role: Role) -> bool {
+    matches!(role, Role::TextInput | Role::MultilineTextInput) || activation_role(role)
+}
+
 /// [`activation_role`] of a role as the exported tree names it: the same roles, read back from a
 /// node a widget described ([`crate::accesskit_bridge::map_role`]).
 ///
