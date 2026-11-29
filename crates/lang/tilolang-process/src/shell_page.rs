@@ -314,13 +314,17 @@ impl ShellPage {
                 },
             });
         }
+        // The views were handed a reading that moved: the frame drawing it is a frame owed, as
+        // the desktop handed is. A reading nobody draws leaves the page as it was, however right
+        // the device's answer.
+        let told = self.untold;
         if self.untold {
             self.untold = false;
             if let Err(error) = self.tell(instance) {
                 tracing::warn!(%error, "a page's shell was not told what it reads");
             }
         }
-        self.answering.is_some()
+        self.answering.is_some() || told
     }
 
     /// Make the shell's own roots in `instance`'s store, so the package's initial actions fill
