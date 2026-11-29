@@ -169,6 +169,14 @@ def asked_rows(reading) -> list:
     return [row for row in items or [] if isinstance(row, dict)]
 
 
+def answerable_ask(questions) -> dict | None:
+    """The first call waiting for the person's yes that takes their yes alone: a
+    file chooser's `asked` names files, whatever roots it offers, and its answer
+    names what was chosen (`choose`); every other answer is the yes itself."""
+    return next((q for q in questions or [] if "files" not in (q.get("asked") or {})),
+                None)
+
+
 class LocalMailServer:
     """The tree's stand-in mail server, run beside the walk's session as the
     provider of the address a mail account is added against: the server names in
@@ -4209,6 +4217,28 @@ class Walk:
         return next((q for q in self.waiting_asks() if (q.get("asked") or {}).get("files")),
                     None)
 
+    def answerable_question(self) -> dict | None:
+        """A call waiting for the person's yes now that their yes alone answers."""
+        return answerable_ask(self.waiting_asks())
+
+    def op_answer(self, value) -> dict:
+        """Answer the question the app asks now with the person's yes: the asked
+        record's own `resolve`, as the shell's sheet answers it. `value` is the
+        answer (`"approve"`), or `{"resolution": ..}` names another."""
+        resolution = value if isinstance(value, str) else (value or {}).get("resolution", "approve")
+        question = until_value("the call waiting for the person's yes",
+                               self.answerable_question, 30)
+        invocation = question.get("id") or ""
+        if not invocation:
+            raise Failed(f"the question names no asked record: {question!r}")
+        self.session.invoke(INVOCATIONS_APP, invocation, ASKED_RESOLVE,
+                            {"resolution": resolution})
+        until("the answer to be taken",
+              lambda: self.answerable_question() is None, 30)
+        asked = question.get("asked") or {}
+        return {"answered": asked.get("words") or asked.get("action") or question.get("app") or "",
+                "resolution": resolution, "question": invocation}
+
     def op_choose(self, value) -> dict:
         """Answer the app's file request with the file it asked for: the person's
         own answer to the question's asked record, which the shell's picker and
@@ -4706,6 +4736,8 @@ def step_found(record: dict) -> str:
             said.append(f"search rows {found['rows']}")
         elif "questions" in found:
             said.append(f"asked {len(found['questions'] or [])} question(s)")
+        elif "answered" in found:
+            said.append(f"answered {found['answered']} with {found['resolution']}")
         elif "actions" in found:
             named = found["actions"]
             if isinstance(named, int):

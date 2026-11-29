@@ -331,6 +331,15 @@ class TheAsksAWalkReads(unittest.TestCase):
         # The calls a level too high, as a walk that missed the reading's records read them.
         self.assertEqual(walk.asked_rows({"items": [{"id": "a"}]}), [])
 
+    def test_the_answer_a_walk_gives_is_the_first_question_a_yes_answers(self):
+        chooser = {"id": "f", "asked": {"files": {}}}
+        sending = {"id": "s", "asked": {"words": "Send the request?"}}
+        self.assertEqual(walk.answerable_ask([chooser, sending]), sending)
+        self.assertIsNone(walk.answerable_ask([chooser]),
+                          "a file chooser's answer names what was chosen")
+        self.assertIsNone(walk.answerable_ask([]))
+        self.assertIsNone(walk.answerable_ask(None))
+
 
 class TheAppRootAWalkReads(unittest.TestCase):
     """An app publishes a read on every record it draws, and Calendar draws a contacts book
