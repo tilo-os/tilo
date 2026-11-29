@@ -74,9 +74,18 @@ pub struct Roots {
     apps: std::collections::BTreeSet<String>,
     /// The roots followed, each with the resource of the app it is.
     followed: Vec<(crate::runtime::ResourceRef, Box<dyn Reading>)>,
-    /// The roots a package declares, by id: followed for as long as the window runs. The others
-    /// are read on demand — a reading keyed by a range — and only while a view shows one.
+    /// The roots a package declares, by id: followed for as long as the window runs once a view
+    /// reads one. The others are read on demand — a reading keyed by a range — and only while a
+    /// view shows one.
     declared: std::collections::BTreeSet<String>,
+    /// The declared resources, each as the app's package publishes it: what a view reads is
+    /// followed the first time it is read, and never before.
+    declared_resources: Vec<crate::runtime::ResourceRef>,
+    /// The roots whose reading the session refused, by id: a refusal is final until what the app
+    /// declares changes, which a signed manifest does only when the app is installed again and
+    /// runs as a new process. A view that reads one is told once that it cannot be read, and the
+    /// window never asks for it again in this run.
+    refused: std::collections::BTreeSet<String>,
     /// Wakes the window when a followed root publishes a reading.
     wake: Option<tilo_rt::wake::WakeHandle>,
     /// Whether the packages and their roots were loaded from the bundle.
@@ -120,8 +129,10 @@ pub fn prefs_setter(
 }
 
 impl Roots {
-    /// The platform packages `uses` names, loaded into `host`, and each of their roots followed.
-    /// What the session does not answer is said once and left reading as it would start.
+    /// The platform packages `uses` names, loaded into `host`, and each of their roots reading as
+    /// its package declared it until a view reads it. A window follows what its code reads, never
+    /// every root a package publishes: what nobody reads is never asked of the session, and the
+    /// reading a view does read is followed the first time it reads it.
     pub fn load(
         &mut self,
         host: &crate::host::Host,
@@ -165,8 +176,11 @@ impl Roots {
                 ) else {
                     continue;
                 };
+                // A root a package declares is kept once followed, but it is followed only when a
+                // view of it is read ([`Self::read`]): an app that reads none of the session's
+                // controls asks the session for none of them.
                 self.declared.insert(target.id_string());
-                self.follow(&target, wake.clone());
+                self.declared_resources.push(target.clone());
                 Self::seed(host, &target);
             }
         }
@@ -230,11 +244,16 @@ impl Roots {
         };
         match source.follow(&address, wake) {
             Ok(reading) => self.followed.push((target.clone(), reading)),
-            Err(why) => tracing::debug!(
-                resource = %address,
-                %why,
-                "a platform root is not read here"
-            ),
+            Err(why) => {
+                // Refused now: the same refusal stands for this window's whole run, so the
+                // session is not asked again on every pass a view reads it.
+                self.refused.insert(target.id_string());
+                tracing::debug!(
+                    resource = %address,
+                    %why,
+                    "a platform root is not read here"
+                );
+            }
         }
     }
 
@@ -333,11 +352,15 @@ impl Roots {
                         });
                     }
                     Seen::Unreadable(why) => {
-                        // The device or the service did not answer: the resource could not be
-                        // read. A view reads that as it is (`unreadable(r)`) and says so, rather
-                        // than reading every field as the empty value its type starts with, which
-                        // reads as a device with no battery and no sound. A reading that answers
-                        // replaces this one.
+                        // The session refused it, or the device or the service did not answer:
+                        // the resource could not be read, and asking again would not change the
+                        // answer until what this app declares does.
+                        self.refused.insert(target.id_string());
+                        // A view reads that as it is (`unreadable(r)`) and says so, rather than
+                        // reading every field as the empty value its type starts with, which
+                        // reads as a device with no battery and no sound: a reading that answers
+                        // replaces this one, and a refusal stands until the app runs again with
+                        // a manifest that declares it.
                         let unreadable = serde_json::Value::Object(serde_json::Map::from_iter([(
                             tilolang_runtime::store::UNREADABLE.to_owned(),
                             serde_json::Value::String(why.clone()),
@@ -360,6 +383,20 @@ impl Roots {
         let Some(wake) = self.wake.clone() else {
             return moved;
         };
+        // A root a package declares is followed the first time one of the window's views reads
+        // it: a page that shows the device's sound asks the session for it, and a page that shows
+        // none of the session's controls asks for nothing.
+        for target in self.declared_resources.clone() {
+            let id = target.id_string();
+            if self.refused.contains(&id)
+                || self.followed.iter().any(|(held, _)| held.id_string() == id)
+            {
+                continue;
+            }
+            if reads(&target) {
+                self.follow(&target, wake.clone());
+            }
+        }
         for (id, ty) in wanted {
             let Some((app, _name)) = ty.split_once('#') else {
                 continue;
@@ -367,6 +404,7 @@ impl Roots {
             // The reading is kept by the type the view reads it as and its id: a root followed
             // under another type is no reading for this view.
             if !self.apps.contains(app)
+                || self.refused.contains(&id)
                 || self
                     .followed
                     .iter()
@@ -384,8 +422,11 @@ impl Roots {
         // a detail beside another change, a range another window shows. The session stops
         // publishing it here, and the runtime keeps what was read of it no longer.
         let declared = self.declared.clone();
-        self.followed
-            .retain(|(target, _)| declared.contains(&target.id_string()) || reads(target));
+        let refused = self.refused.clone();
+        self.followed.retain(|(target, _)| {
+            let id = target.id_string();
+            declared.contains(&id) || refused.contains(&id) || reads(target)
+        });
         moved
     }
 }

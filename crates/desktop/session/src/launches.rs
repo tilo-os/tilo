@@ -670,6 +670,17 @@ impl Launches {
             .is_some_and(|lists| lists.latest().files_open(app))
     }
 
+    /// A number that moves whenever the app lists are read again: an install, an update or a
+    /// removal, which may change what an app declares it reads. A reading refused at one number
+    /// is decided again at the next. Zero before any lists are read.
+    #[must_use]
+    pub fn grants(&self) -> u64 {
+        self.applications
+            .lock_recover()
+            .as_ref()
+            .map_or(0, |lists| lists.snapshot().0)
+    }
+
     /// Whether the signed manifest of the app `app` declares the resource kind `kind`
     /// (`[resources] kinds`): what a package reads of the person's own state beyond its records,
     /// as the device's list of installed apps. An app this device did not install declares none.

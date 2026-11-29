@@ -44,9 +44,6 @@ struct Watch {
     missing: Option<u64>,
     /// What it was last sent, so a change elsewhere does not re-send it.
     reading: Option<Vec<u8>>,
-    /// Whether the person keeps this reading for the session's own programs: the app is told it
-    /// has nothing to read here, once, and never sent the value.
-    denied: bool,
     /// Where its readings go.
     sink: mpsc::UnboundedSender<Event>,
 }
@@ -82,6 +79,10 @@ pub struct Link {
     /// the session runs itself, without a package's sandbox, is its own code. Set once the broker
     /// serves the link.
     launches: std::sync::OnceLock<std::sync::Arc<Launches>>,
+    /// Which refusals of a personal reading were already said, at the grants they were said
+    /// under: a refused follow is surfaced once per app and reading, never at every ask, and
+    /// what an app may read is decided again when its signed manifest changes.
+    refusals: Mutex<Refusals>,
     /// Where the Workspace package's own actions run: the device's dispatch, which runs a
     /// workspace's governance where the workspace keeps it. Set once the daemon gave this
     /// session its dispatch.
@@ -110,6 +111,22 @@ impl WorkspaceActions for runtime_collab::ShellDispatch {
         // The answer arrives on the dispatch's own runtime, told once the action ended.
         runtime_collab::ShellDispatch::follow(self, Some(workspace), request)
     }
+}
+
+/// The refusals [`Link`] surfaced, and the grants they were said under: an app that is not
+/// granted a personal reading is refused at each ask, and told once — until the app lists are
+/// read again (an install, an update, a removal), which is the only thing that can change what
+/// it declares it reads. A refused follow is final for the process that asked: the app runs a
+/// new build, and a new process, to read what its new manifest declares.
+#[derive(Default)]
+struct Refusals {
+    /// The app-list generation the refusals were said at.
+    grants: u64,
+    /// Each refusal said, by the app and the reading.
+    said: std::collections::BTreeSet<(String, String)>,
+    /// How many refusals were surfaced in all, which a test reads.
+    #[cfg(test)]
+    count: usize,
 }
 
 /// [`Link::personal`], with the services' catalogue it was read at: what a service publishes moves
@@ -161,6 +178,7 @@ impl Link {
             next_watch: AtomicU64::new(1),
             personal: Mutex::new(Personal::default()),
             launches: std::sync::OnceLock::new(),
+            refusals: Mutex::new(Refusals::default()),
             dispatch: Mutex::new(None),
             wake,
         })
@@ -188,6 +206,42 @@ impl Link {
         } else {
             Err(format!("caller does not declare reading {kind}"))
         }
+    }
+
+    /// Say `caller` may not follow `resource`, once for that app and reading at the grants in
+    /// force: a refused follow is never a loop of warnings, and a refusal at new grants is said
+    /// again, as the new refusal it is.
+    fn surface_refusal(&self, caller: &Caller, resource: &str, reason: &str) {
+        let grants = self.launches.get().map_or(0, |launches| launches.grants());
+        let said = {
+            let mut refusals = self.refusals.lock_recover();
+            if refusals.grants != grants {
+                refusals.grants = grants;
+                refusals.said.clear();
+            }
+            let said = refusals
+                .said
+                .insert((caller.app_id.clone(), resource.to_owned()));
+            #[cfg(test)]
+            if said {
+                refusals.count = refusals.count.saturating_add(1);
+            }
+            said
+        };
+        if said {
+            tracing::warn!(
+                app = %caller.app_id,
+                resource,
+                %reason,
+                "a personal reading is not this app's to follow"
+            );
+        }
+    }
+
+    /// How many refused follows were surfaced, for a test: each app and reading once per grant.
+    #[cfg(test)]
+    pub(crate) fn refusals_surfaced(&self) -> usize {
+        self.refusals.lock_recover().count
     }
 
     fn ask(&self, ask: Ask) {
@@ -369,16 +423,20 @@ impl Link {
             if watch.revision == Some(revision) {
                 return true;
             }
-            let reading = if watch.denied {
-                None
-            } else {
-                services
+            // What the person keeps for the session's own programs is decided at every pass: an
+            // app never sent it, however its grant came to be known after its watch began.
+            let reading = match self.reading_granted(&watch.caller, &watch.resource) {
+                Ok(()) => services
                     .read_for(
                         &watch.caller.app_id,
                         &watch.caller.workspace,
                         &watch.resource,
                     )
-                    .map(|value| encoded(&value))
+                    .map(|value| encoded(&value)),
+                Err(reason) => {
+                    self.surface_refusal(&watch.caller, &watch.resource, &reason);
+                    None
+                }
             };
             watch.revision = Some(revision);
             if reading.is_none() {
@@ -431,21 +489,14 @@ impl PublishedResources for Link {
         resource: &str,
         sink: mpsc::UnboundedSender<Event>,
     ) -> Result<ResourceWatch, String> {
-        // A reading the person keeps for the session's own programs is none this app follows: it
-        // reads what it would start with, as it reads a resource no service publishes, and is told
-        // so once — never asked again, and never left waiting for a reading it will not be given.
-        let denied = match self.reading_granted(caller, resource) {
-            Ok(()) => false,
-            Err(reason) => {
-                tracing::warn!(
-                    app = %caller.app_id,
-                    resource,
-                    %reason,
-                    "a personal reading is not this app's to follow"
-                );
-                true
-            }
-        };
+        // A reading the person keeps for the session's own programs is none this app follows: the
+        // follow is refused, saying why, and the refusal is surfaced once for the app and the
+        // reading however often it asks. A client that keeps a watch on it is told it has nothing
+        // to read here rather than left waiting for a value it will not be given.
+        if let Err(reason) = self.reading_granted(caller, resource) {
+            self.surface_refusal(caller, resource, &reason);
+            return Err(reason);
+        }
         let id = ResourceWatch::new(self.next_watch.fetch_add(1, Ordering::Relaxed));
         self.watches.lock_recover().push(Watch {
             id,
@@ -454,7 +505,6 @@ impl PublishedResources for Link {
             revision: None,
             missing: None,
             reading: None,
-            denied,
             sink,
         });
         (self.wake)();
@@ -760,7 +810,11 @@ mod tests {
         let (declared_sink, mut declared) = mpsc::unbounded_channel();
         let (undeclared_sink, mut undeclared) = mpsc::unbounded_channel();
         let _declared = link.watch(&caller(DECLARES), "test:apps", declared_sink);
-        let _undeclared = link.watch(&caller(UNDECLARED), "test:apps", undeclared_sink);
+        assert!(
+            link.watch(&caller(UNDECLARED), "test:apps", undeclared_sink)
+                .is_err(),
+            "an app that does not declare the list is refused following it"
+        );
         link.publish(&services);
         assert!(
             matches!(
@@ -773,12 +827,174 @@ mod tests {
             "the app that declares the list reads it"
         );
         assert!(
-            matches!(
-                undeclared.try_recv(),
-                Ok(Event::Reading { reading: None, .. })
-            ),
+            undeclared.try_recv().is_err(),
             "the app that does not declare it hears nothing of it"
         );
+    }
+
+    /// Settings reads the screen it manages: its signed manifest declares the screen's kind, so
+    /// the reading the session keeps for its own programs reaches its window, while an app that
+    /// declares no kind is refused it.
+    #[test]
+    fn settings_reads_the_screen_by_declaring_its_kind() {
+        const SETTINGS: &str = "so.tilo.settings";
+        const MAIL: &str = "so.tilo.mail";
+        let screen = <crate::controls::Screen as tilo_resource::words::RowType>::KIND;
+        let link = Link::new(std::sync::Arc::new(|| {}));
+        let launches = std::sync::Arc::new(Launches::default());
+        launches.watching(crate::lists::Lists::fixed(crate::lists::AppLists {
+            resource_kinds: [
+                (SETTINGS.to_owned(), vec![screen.to_owned()]),
+                (MAIL.to_owned(), vec!["tilo.mail.message".to_owned()]),
+            ]
+            .into(),
+            ..crate::lists::AppLists::default()
+        }));
+        link.admitting(launches);
+        let mut services = Services::default();
+        services.add(Box::new(Screen));
+        link.read_personal(&services);
+
+        let caller = |app: &str| Caller {
+            app_id: app.to_owned(),
+            workspace: String::new(),
+            opened_for: None,
+        };
+        assert_eq!(
+            link.reading_granted(&caller(SETTINGS), "session:screen"),
+            Ok(()),
+            "Settings declares the screen's kind"
+        );
+        assert!(
+            link.reading_granted(&caller(MAIL), "session:screen")
+                .is_err(),
+            "Mail declares no read of the screen"
+        );
+
+        let (sink, mut heard) = mpsc::unbounded_channel();
+        let _watch = link.watch(&caller(SETTINGS), "session:screen", sink);
+        link.publish(&services);
+        assert!(
+            matches!(
+                heard.try_recv(),
+                Ok(Event::Reading {
+                    reading: Some(_),
+                    ..
+                })
+            ),
+            "Settings reads the screen's reading"
+        );
+    }
+
+    /// A service publishing the session's screen, under the kind its row declares.
+    struct Screen;
+
+    impl tilo_service::Service for Screen {
+        fn resources(&self) -> Vec<ResourceSpec> {
+            let kind = <crate::controls::Screen as tilo_resource::words::RowType>::KIND;
+            vec![ResourceSpec::new("session:screen", kind, "Screen").with_personal_reading()]
+        }
+
+        fn read(&self, resource: &str) -> Option<serde_json::Value> {
+            (resource == "session:screen").then(|| serde_json::json!({ "output": "DP-1" }))
+        }
+
+        fn invoke(
+            &mut self,
+            _resource: &str,
+            _action: &str,
+            _: &Map<String, serde_json::Value>,
+        ) -> Result<Started, ApiError> {
+            Ok(Started::Done(tilo_actions::ActionOutput::default()))
+        }
+    }
+
+    /// An app that does not declare a personal reading is refused it at each ask, and told so
+    /// once: a window that follows it again and again makes no loop of warnings, and a watch it
+    /// asks for once its manifest declares the kind reads it.
+    #[test]
+    fn a_refused_follow_is_surfaced_once_and_reads_once_its_kind_is_declared() {
+        const APP: &str = "so.tilo.test.refused";
+        let secret = <crate::controls::Magnifier as tilo_resource::words::RowType>::KIND;
+        let link = Link::new(std::sync::Arc::new(|| {}));
+        let launches = std::sync::Arc::new(Launches::default());
+        launches.watching(crate::lists::Lists::fixed(crate::lists::AppLists {
+            resource_kinds: [(APP.to_owned(), vec!["so.tilo.test.own".to_owned()])].into(),
+            ..crate::lists::AppLists::default()
+        }));
+        link.admitting(std::sync::Arc::clone(&launches));
+        let mut services = Services::default();
+        services.add(Box::new(Secret));
+        link.read_personal(&services);
+        let caller = Caller {
+            app_id: APP.to_owned(),
+            workspace: String::new(),
+            opened_for: None,
+        };
+
+        // A window that follows the reading on every pass: each ask is refused, and the refusal
+        // is surfaced once, not once per ask.
+        for _ in 0..100 {
+            let (sink, mut heard) = mpsc::unbounded_channel();
+            assert!(
+                link.watch(&caller, "test:secret", sink).is_err(),
+                "an app that does not declare the kind is refused the reading"
+            );
+            link.publish(&services);
+            assert!(
+                heard.try_recv().is_err(),
+                "a refused follow carries no reading"
+            );
+        }
+        assert_eq!(
+            link.refusals_surfaced(),
+            1,
+            "100 follows are refused, and the refusal is said once"
+        );
+
+        // Its next manifest declares the kind: the follow it asks for is granted, and reads.
+        launches.watching(crate::lists::Lists::fixed(crate::lists::AppLists {
+            resource_kinds: [(APP.to_owned(), vec![secret.to_owned()])].into(),
+            ..crate::lists::AppLists::default()
+        }));
+        let (sink, mut heard) = mpsc::unbounded_channel();
+        let _watch = link
+            .watch(&caller, "test:secret", sink)
+            .expect("the new manifest declares the reading");
+        link.publish(&services);
+        assert!(
+            matches!(
+                heard.try_recv(),
+                Ok(Event::Reading {
+                    reading: Some(_),
+                    ..
+                })
+            ),
+            "a watch asked for once the kind is declared reads it"
+        );
+    }
+
+    /// A service publishing a personal reading the test refuses, under a kind the app may declare.
+    struct Secret;
+
+    impl tilo_service::Service for Secret {
+        fn resources(&self) -> Vec<ResourceSpec> {
+            let kind = <crate::controls::Magnifier as tilo_resource::words::RowType>::KIND;
+            vec![ResourceSpec::new("test:secret", kind, "Secret").with_personal_reading()]
+        }
+
+        fn read(&self, resource: &str) -> Option<serde_json::Value> {
+            (resource == "test:secret").then(|| serde_json::json!({ "held": true }))
+        }
+
+        fn invoke(
+            &mut self,
+            _resource: &str,
+            _action: &str,
+            _: &Map<String, serde_json::Value>,
+        ) -> Result<Started, ApiError> {
+            Ok(Started::Done(tilo_actions::ActionOutput::default()))
+        }
     }
 
     /// A service publishing the person's own list of apps, under the kind a package declares.

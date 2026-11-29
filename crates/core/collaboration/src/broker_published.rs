@@ -35,6 +35,10 @@ static PUBLISHED_COMMAND_BUDGET: std::sync::OnceLock<BridgeState> = std::sync::O
 pub struct SessionResource {
     resource: Arc<str>,
     newest: Arc<std::sync::Mutex<Option<PublishedReading>>>,
+    /// The watch's first answer when the caller follows rather than opens: a refusal is told on
+    /// this channel, before the worker's stream ever feeds `newest`, so a follower learns it
+    /// without waiting on the frame thread.
+    first: Arc<std::sync::Mutex<Option<mpsc::Receiver<PublishedReading>>>>,
     /// Woken at each reading that arrives, once a view attached one.
     wake: Arc<std::sync::Mutex<Option<tilo_rt::wake::WakeHandle>>>,
     /// Ends the worker's watch when the last handle is dropped.
@@ -80,7 +84,14 @@ impl SessionResource {
     ///
     /// No session is connected to watch through.
     pub fn follow(resource: &str, wake: tilo_rt::wake::WakeHandle) -> Result<Self, String> {
-        Self::watch(resource, Some(wake)).map(|(watched, _first)| watched)
+        let (watched, first) = Self::watch(resource, Some(wake))?;
+        // Kept, not waited on: a refusal arrives here at once and a reading when a service has
+        // one, and both are handed out by [`Self::latest`] without blocking the frame thread.
+        *watched
+            .first
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(first);
+        Ok(watched)
     }
 
     /// Register the watch `resource`, answering the handle and the channel
@@ -113,6 +124,7 @@ impl SessionResource {
             Self {
                 resource: Arc::from(resource),
                 newest,
+                first: Arc::new(std::sync::Mutex::new(None)),
                 wake,
                 _watch: Arc::new(cancel),
             },
@@ -126,10 +138,34 @@ impl SessionResource {
     /// service that starts is followed when it appears.
     #[must_use]
     pub fn latest(&self) -> Option<PublishedReading> {
+        if let Some(answer) = self.take_first() {
+            return Some(answer);
+        }
         self.newest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
+    }
+
+    /// The watch's first answer, once: a refusal the session gave when the watch began, or the
+    /// reading it began at. `None` while it has not come, and after it was taken.
+    fn take_first(&self) -> Option<PublishedReading> {
+        let mut first = self
+            .first
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let receiver = first.as_ref()?;
+        match receiver.try_recv() {
+            Ok(answer) => {
+                *first = None;
+                Some(answer)
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                *first = None;
+                None
+            }
+        }
     }
 
     /// Wake `wake`'s owner at each reading that arrives, so a page showing

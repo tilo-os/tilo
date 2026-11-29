@@ -127,20 +127,24 @@ impl From<Magnify> for settings_store::magnifier::MagnifierStep {
 }
 
 /// The session's own resources, as declared types.
+///
+/// Each kind is what an app's signed manifest declares (`[resources] kinds`) to read that
+/// resource: this device's own state is the person's, and a package reads the part it names —
+/// Settings the screen, its input and its night light — and no other.
 #[derive(tilo_resource::Row)]
-#[row(kind = "session", label = "Input")]
+#[row(kind = "so.tilo.session.input", label = "Input")]
 pub struct Input;
 
 #[derive(tilo_resource::Row)]
-#[row(kind = "session", label = "Screen")]
+#[row(kind = "so.tilo.session.screen", label = "Screen")]
 pub struct Screen;
 
 #[derive(tilo_resource::Row)]
-#[row(kind = "session", label = "Night light")]
+#[row(kind = "so.tilo.session.night-light", label = "Night light")]
 pub struct NightLight;
 
 #[derive(tilo_resource::Row)]
-#[row(kind = "session", label = "Magnifier")]
+#[row(kind = "so.tilo.session.magnifier", label = "Magnifier")]
 pub struct Magnifier;
 
 /// The device's list of installed apps. Its kind is what an app's signed manifest declares

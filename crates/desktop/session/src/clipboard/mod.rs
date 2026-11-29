@@ -848,9 +848,15 @@ fn clipboard_resource() -> ResourceSpec {
     )
 }
 
-/// The clipboard as the session publishes it: what was copied here, and what a paste does.
+/// The clipboard as the session publishes it: what was copied here, and what a paste does. Its
+/// kind is what an app's signed manifest declares to read it: what a person copied is theirs,
+/// and Settings, which offers their paste shortcuts, names the kind.
 #[derive(tilo_resource::Row)]
-#[row(kind = "session", label = "Clipboard", effects = ClipboardAction)]
+#[row(
+    kind = "so.tilo.session.clipboard",
+    label = "Clipboard",
+    effects = ClipboardAction
+)]
 pub(crate) struct ClipboardRoot;
 
 /// How often the copies the person's other devices offer are read when nothing was copied here.

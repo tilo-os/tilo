@@ -1384,9 +1384,14 @@ impl SessionNotifications {
 pub const RESOURCE: &str = "session:notifications";
 
 /// The notification centre as the session publishes it: what was kept there and what each
-/// notification does.
+/// notification does. Its kind is what an app's signed manifest declares to read it: what was
+/// told to the person is theirs, and the app that shows their notifications names the kind.
 #[derive(tilo_resource::Row)]
-#[row(kind = "session", label = "Notifications", effects = CentreAction)]
+#[row(
+    kind = "so.tilo.session.notifications",
+    label = "Notifications",
+    effects = CentreAction
+)]
 pub struct NotificationCentreRoot;
 
 pub(crate) use tilo_device_surfaces::notifications::{

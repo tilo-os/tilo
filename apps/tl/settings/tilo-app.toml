@@ -8,9 +8,18 @@ required = ["Appearance", "Accessibility"]
 action = "Accessibility"
 after_action = ["Screen reader"]
 
-# The device's list of installed apps is the person's own: which apps someone has says
-# things about them, so an app reads it only by declaring it here, as its grant.
-# Settings names the apps installed here: their notifications, their paste
-# shortcuts and their default openers.
+# This device's own state is the person's: an app reads a part of it only by declaring its
+# kind here, as its grant. Settings is the app that shows and changes that state, so it names
+# the parts its pages read: which apps are installed (their notifications, paste shortcuts and
+# default openers), the screen its displays page names, the input it configures, the night
+# light and magnifier its appearance and accessibility pages show, and the clipboard whose
+# shortcuts its accessibility page offers.
 [resources]
-kinds = ["so.tilo.device.apps"]
+kinds = [
+    "so.tilo.device.apps",
+    "so.tilo.session.screen",
+    "so.tilo.session.input",
+    "so.tilo.session.night-light",
+    "so.tilo.session.magnifier",
+    "so.tilo.session.clipboard",
+]
