@@ -2794,10 +2794,14 @@ fn checked_name(devices: &Devices, device: &str, name: &str) -> Result<String, R
         .iter()
         .filter(|(id, _)| id.as_str() != device)
         .any(|(_, other)| match other.cert() {
-            // A key still waiting for its certificate is named by the ask alone.
+            // An entry whose certificate does not read is named by what the record holds of it.
             None => other.name.as_deref() == Some(name.as_str()),
             Some(cert) => !other.revoked(&cert) && other.called(&cert) == name,
-        });
+        })
+        || devices
+            .joins
+            .iter()
+            .any(|(id, asked)| id.as_str() != device && asked.name == name);
     if taken {
         return Err(Refusal::new(format!(
             "another of your devices is already called “{name}”"
@@ -3692,9 +3696,12 @@ mod tests {
         }
         // A name another of their devices reads by is no name this one takes.
         let other = hex::encode([7; 32]);
-        devices
-            .apply(Devices::ADD_NEARBY_DEVICE.with((other, "The tablet".to_owned())))
-            .is_err();
+        assert!(
+            devices
+                .apply(Devices::ADD_NEARBY_DEVICE.with((other, "The tablet".to_owned())))
+                .is_err(),
+            "a name another device reads by is not taken"
+        );
 
         // The certificate the key writes is kept under the name the ask holds, and takes the ask
         // away.
@@ -3709,7 +3716,7 @@ mod tests {
         assert_eq!(
             state
                 .devices
-                .get(&Id::from_raw(nearby.clone()))
+                .get(&Id::from_raw(nearby))
                 .and_then(|kept| kept.name.clone())
                 .as_deref(),
             Some("The tablet")

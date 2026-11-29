@@ -3478,25 +3478,24 @@ impl Workspaces {
         // A workspace this device has not taken in yet may be one its person's other device is
         // handing it right now: the read waits for the hand-over rather than answering as if the
         // workspace were not theirs.
-        let held = match self.held(workspace).await {
-            Some(hosted) => Some(hosted),
-            None => {
-                let mut holds = self.holds_changed();
-                let waited = async {
-                    loop {
-                        if let Some(hosted) = self.held(workspace).await {
-                            return Some(hosted);
-                        }
-                        if holds.changed().await.is_err() {
-                            return None;
-                        }
+        let held = if let Some(hosted) = self.held(workspace).await {
+            Some(hosted)
+        } else {
+            let mut holds = self.holds_changed();
+            let waited = async {
+                loop {
+                    if let Some(hosted) = self.held(workspace).await {
+                        return Some(hosted);
                     }
-                };
-                tokio::time::timeout(COPIES_HELD_WITHIN, waited)
-                    .await
-                    .ok()
-                    .flatten()
-            }
+                    if holds.changed().await.is_err() {
+                        return None;
+                    }
+                }
+            };
+            tokio::time::timeout(COPIES_HELD_WITHIN, waited)
+                .await
+                .ok()
+                .flatten()
         };
         let hosted = held.ok_or(ActionCallError::UnknownAction)?;
         let name = {
