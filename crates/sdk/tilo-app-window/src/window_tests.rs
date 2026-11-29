@@ -5938,3 +5938,259 @@ fn the_window_passes_the_rooms_window_on_to_the_presented_view_inside_it() {
         "closing the room's window ends the presentation"
     );
 }
+
+/// A field a view declares in a modal's body, under the key its widget is found by.
+fn modal_field(key: &str, placeholder: &str) -> UiNode {
+    let mut field = UiNode::empty("ui.TextInput", key);
+    field
+        .props
+        .insert("placeholder".to_owned(), Value::text(placeholder));
+    field
+}
+
+/// The new-connection sheet a view declares: a title, an answer and a cancel, and a body part
+/// holding `fields` one under the next.
+fn connection_sheet(open: bool, fields: Vec<UiNode>) -> UiNode {
+    let mut form = UiNode::empty("stack", "form");
+    form.children = fields;
+    let mut body = UiNode::empty(PART, "body");
+    body.props.insert("name".to_owned(), Value::text("body"));
+    body.children.push(form);
+    let mut sheet = UiNode::empty("ui.ModalDialog", "sheet");
+    sheet
+        .props
+        .insert("title".to_owned(), Value::text("New connection"));
+    sheet.props.insert("open".to_owned(), Value::Bool(open));
+    sheet
+        .props
+        .insert("primary".to_owned(), Value::text("Add connection"));
+    sheet
+        .props
+        .insert("secondary".to_owned(), Value::text("Cancel"));
+    sheet.children.push(body);
+    sheet
+}
+
+/// The window's shell, with `body` as the stack its content shows.
+fn shell_showing(body: UiNode) -> UiNode {
+    let mut content = UiNode::empty(PART, "content");
+    content
+        .props
+        .insert("name".to_owned(), Value::text("content"));
+    content.children.push(body);
+    let mut shell = UiNode::empty("ui.NavShell", "window");
+    shell
+        .props
+        .insert("title".to_owned(), Value::text("Database"));
+    shell.children.push(content);
+    shell
+}
+
+/// The sheet's card as the window drew it.
+fn sheet_card(harness: &ui::headless::Driver) -> ui::kurbo::Rect {
+    let composition = harness.composition();
+    let mut pending: Vec<&ui::composition::Composed> = std::iter::once(&composition.root)
+        .chain(&composition.layers)
+        .collect();
+    while let Some(node) = pending.pop() {
+        if node.widget == "ModalDialog" {
+            let [x, y, width, height] = node.rect;
+            return ui::kurbo::Rect::new(x, y, x + width, y + height);
+        }
+        pending.extend(&node.children);
+    }
+    panic!("the window drew no sheet");
+}
+
+/// Each field of `keys` stands inside the sheet's card, not past its bottom edge: the sheet is
+/// tall enough to hold the body its part declares.
+fn assert_fields_in_sheet(harness: &ui::headless::Driver, keys: &[&str]) {
+    let sheet = sheet_card(harness);
+    let rects = crate::window::widget_rects(
+        harness
+            .root_widget()
+            .as_any()
+            .and_then(|any| any.downcast_ref::<AppWindow>())
+            .expect("the window")
+            .body
+            .as_ref(),
+    );
+    for key in keys {
+        let field = rects
+            .get(*key)
+            .copied()
+            .unwrap_or_else(|| panic!("the {key} field is laid out"));
+        assert!(
+            field.height() > 0.0,
+            "the {key} field is laid out at a size: {field:?}"
+        );
+        assert!(
+            sheet.contains(field.origin())
+                && sheet.contains(ui::kurbo::Point::new(field.x1 - 0.5, field.y1 - 0.5)),
+            "the {key} field {field:?} stands inside the sheet {sheet:?}"
+        );
+    }
+}
+
+/// A modal a view declares with a named body part draws what the body holds, and its sheet is
+/// tall enough to hold it: the fields stand inside the sheet the person reads, not past its
+/// bottom edge.
+#[test]
+fn a_declared_modals_sheet_holds_the_body_its_part_declares() {
+    let sheet = connection_sheet(
+        true,
+        vec![
+            modal_field("name", "Connection name"),
+            modal_field("engine", "SQLite"),
+            modal_field("host", "localhost"),
+            modal_field("database", "database"),
+        ],
+    );
+    let mut body = UiNode::empty("stack", "body~stack");
+    body.children.push(sheet);
+    let (_app, harness) = drawn(&[ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree: shell_showing(body),
+        front: None,
+        capture_protected: false,
+    }]);
+    assert_fields_in_sheet(&harness, &["name", "engine", "host", "database"]);
+}
+
+/// Opening a declared modal the view already holds — its `open` prop becoming true on the tree
+/// the window built closed — draws the body its part holds, sized into the sheet.
+#[test]
+fn a_declared_modal_opened_by_its_prop_holds_its_body() {
+    let sheet = connection_sheet(
+        false,
+        vec![
+            modal_field("name", "Connection name"),
+            modal_field("engine", "SQLite"),
+            modal_field("host", "localhost"),
+        ],
+    );
+    let mut body = UiNode::empty("stack", "body~stack");
+    body.children.push(sheet);
+    let (mut app, mut harness) = drawn(&[ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree: shell_showing(body),
+        front: None,
+        capture_protected: false,
+    }]);
+    send(
+        &mut app,
+        &[ToUi::Patch {
+            level: Level::Root,
+            patches: vec![tilo_render_protocol::patch::Patch::SetProp {
+                path: vec![
+                    "content".to_owned(),
+                    "body~stack".to_owned(),
+                    "sheet".to_owned(),
+                ],
+                name: "open".to_owned(),
+                value: Some(Value::Bool(true)),
+            }],
+        }],
+    );
+    assert!(
+        window_of(&mut harness).receive(),
+        "the window takes the sheet opening"
+    );
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    assert!(
+        window_of(&mut harness).failed().is_none(),
+        "the window took what it built"
+    );
+    assert_fields_in_sheet(&harness, &["name", "engine", "host"]);
+}
+
+/// A press that puts a modal into a window laid out before it — the new-connection form arriving
+/// after "New connection" is pressed — draws the body its part holds, sized into the sheet.
+#[test]
+fn a_declared_modal_inserted_by_a_press_holds_its_body() {
+    let mut state = UiNode::empty("ui.EmptyState", "none");
+    state
+        .props
+        .insert("title".to_owned(), Value::text("No connections yet"));
+    let mut body = UiNode::empty("stack", "body~stack");
+    body.children.push(state);
+    let (mut app, mut harness) = drawn(&[ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree: shell_showing(body),
+        front: None,
+        capture_protected: false,
+    }]);
+    send(
+        &mut app,
+        &[ToUi::Patch {
+            level: Level::Root,
+            patches: vec![tilo_render_protocol::patch::Patch::Insert {
+                parent: vec!["content".to_owned(), "body~stack".to_owned()],
+                index: 1,
+                node: connection_sheet(
+                    true,
+                    vec![
+                        modal_field("name", "Connection name"),
+                        modal_field("engine", "SQLite"),
+                        modal_field("host", "localhost"),
+                    ],
+                ),
+            }],
+        }],
+    );
+    assert!(
+        window_of(&mut harness).receive(),
+        "the window takes the sheet"
+    );
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    assert!(
+        window_of(&mut harness).failed().is_none(),
+        "the window took what it built"
+    );
+    assert_fields_in_sheet(&harness, &["name", "engine", "host"]);
+}
+
+/// A window shorter than the sheet's own chrome still measures the body its part holds: the
+/// room estimate has no answer there, and the body is not taken away for it.
+#[test]
+fn a_declared_modal_in_a_short_window_keeps_its_body() {
+    let sheet = connection_sheet(
+        true,
+        vec![
+            modal_field("name", "Connection name"),
+            modal_field("engine", "SQLite"),
+        ],
+    );
+    let mut body = UiNode::empty("stack", "body~stack");
+    body.children.push(sheet);
+    let (mut app, mut window) = window();
+    send(
+        &mut app,
+        &[ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree: shell_showing(body),
+            front: None,
+            capture_protected: false,
+        }],
+    );
+    window.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (480, 140));
+    harness.relayout();
+    let window = drawn_window(&mut harness);
+    let fields = crate::window::widget_rects(window.body.as_ref());
+    for key in ["name", "engine"] {
+        let field = fields.get(key).copied().expect("the field is laid out");
+        assert!(
+            field.height() > 0.0,
+            "the {key} field keeps its height in a window too short for the sheet: {field:?}"
+        );
+    }
+}

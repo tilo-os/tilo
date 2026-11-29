@@ -2644,6 +2644,12 @@ impl<C: Widget + 'static> Widget for ModalDialog<C> {
         } else {
             body
         };
+        // No room to hold a body at all (a window shorter than the sheet's own chrome): an
+        // estimate, not a measurement, so it takes nothing from the body. Clamping to zero here
+        // would measure the body as nothing on every later pass and leave the sheet empty.
+        if cap <= 0.5 {
+            return changed;
+        }
         // A body of its own that scrolls takes the room above the answers: the sheet's own
         // scroll carries any other content.
         if (cap - self.body_cap).abs() > 0.5

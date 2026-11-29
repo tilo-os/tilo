@@ -99,9 +99,10 @@ pub struct DeclaredModal {
 impl DeclaredModal {
     #[must_use]
     pub fn new(mut props: ModalProps) -> Self {
-        // The sheet's body scrolls in the room the sheet has for it, so a long page keeps the
-        // answers under it reachable.
+        // The sheet follows what the body holds, so the body is measured at its content height;
+        // the room the sheet has when that is too tall is a limit the dialog gives it.
         let body = crate::widget::Scrollable::new_vertical()
+            .fit_content_height()
             .with_child(Box::new(column(std::mem::take(&mut props.body))));
         let mut dialog = ModalDialog::new(props.title.clone(), body).open(props.open);
         if let Some(icon) = props.icon {
@@ -330,13 +331,18 @@ impl Described for DeclaredModal {
         if part != "body" {
             return None;
         }
+        // The body's views stand in the column the scroll holds: a change of the body changes
+        // them by key where they stand, so a field keeps what was typed in it.
         let column = self
             .dialog
             .content_mut()
             .child_mut()?
             .as_any_mut()?
+            .downcast_mut::<Container>()?
+            .child_mut()?
+            .as_any_mut()?
             .downcast_mut::<crate::widget::arrange::Arranged<crate::widget::arrange::FlexLayout>>(
-        )?;
+            )?;
         Some(column)
     }
 }
@@ -1414,5 +1420,20 @@ mod tests {
             "above the control, whose room below cannot hold it: {panel:?}"
         );
         assert!(panel.y0 >= 0.0, "and inside the window: {panel:?}");
+    }
+
+    /// A change of a declared modal's body changes the views it holds where they stand, so a
+    /// field in an open sheet keeps what was typed in it.
+    #[test]
+    fn a_declared_modal_body_changes_where_it_stands() {
+        let mut modal = DeclaredModal::new(ModalProps {
+            title: "New connection".into(),
+            open: true,
+            body: vec![Box::new(tilo_ui_base::widget::Spacer::new()) as Element],
+            ..ModalProps::default()
+        });
+        let views = <DeclaredModal as Described>::part_views(&mut modal, "body")
+            .expect("the body's views stand in the column the sheet's scroll holds");
+        assert_eq!(views.len(), 1, "the body holds the view the view declared");
     }
 }
