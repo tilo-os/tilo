@@ -427,6 +427,63 @@ class CommitHookTests(unittest.TestCase):
         self.assertEqual(configured, ".githooks")
 
 
+    def test_the_staged_package_is_what_the_commit_stages_not_the_worktree(self):
+        """The hook compiles the package the commit stages, never an unstaged edit of it."""
+        package = self.root / "apps/tl/one"
+        package.mkdir(parents=True)
+        (package / "app.tl").write_text("view one() { }\n")
+        self.git("add", "--", "apps/tl/one/app.tl")
+        self.git("commit", "--no-verify", "-qm", "test: a package")
+        # The commit stages one version; the worktree then holds another, unstaged.
+        (package / "app.tl").write_text("view staged() { }\n")
+        self.git("add", "--", "apps/tl/one/app.tl")
+        (package / "app.tl").write_text("view unstaged() { }\n")
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        helper = ROOT / "tools/hooks/staged_package.sh"
+        result = subprocess.run(
+            [shutil.which("bash"), str(helper), "apps/tl/one", str(out)],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((out / "apps/tl/one/app.tl").read_text(), "view staged() { }\n")
+
+    def test_an_answer_is_written_to_both_where_no_edit_is_unstaged_and_to_neither_where_one_is(self):
+        """The formatter's answer lands in the index and the working file, or in neither."""
+        package = self.root / "apps/tl/one"
+        package.mkdir(parents=True)
+        (package / "app.tl").write_text("view one() { }\n")
+        self.git("add", "--", "apps/tl/one/app.tl")
+        self.git("commit", "--no-verify", "-qm", "test: a package")
+        helper = ROOT / "tools/hooks/restage_package.sh"
+        # The commit stages a formatted answer while the working file still holds the old text
+        # that was staged first: both are the same, so both take the answer.
+        (package / "app.tl").write_text("view formatted() { }\n")
+        self.git("add", "--", "apps/tl/one/app.tl")
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        (out / "apps/tl/one").mkdir(parents=True)
+        (out / "apps/tl/one/app.tl").write_text("view formatted() { }\n")
+        result = subprocess.run(
+            [shutil.which("bash"), str(helper), "apps/tl/one", str(out)],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A file with an unstaged edit is rewritten nowhere, and is named.
+        (package / "app.tl").write_text("view unstaged() { }\n")
+        (out / "apps/tl/one/app.tl").write_text("view answer() { }\n")
+        result = subprocess.run(
+            [shutil.which("bash"), str(helper), "apps/tl/one", str(out)],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("apps/tl/one/app.tl", result.stdout)
+        self.assertEqual((package / "app.tl").read_text(), "view unstaged() { }\n")
+        staged = self.git("show", ":apps/tl/one/app.tl").stdout
+        self.assertEqual(staged, "view formatted() { }\n")
+
 @unittest.skipIf(
     any(Path(p).exists() for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3")),
     "the hook looks at these by absolute path, so this machine always has a python3 for it",

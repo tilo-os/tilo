@@ -503,18 +503,35 @@ for line in sys.stdin:
     while IFS= read -r d; do
       [ -n "$d" ] || continue
       if GIT_INDEX_FILE="$full_index" git diff --quiet -- "$d"; then
-        # Formatting is not a judgement call, so do it rather than ask.
+        # Formatting is not a judgement call, so do it rather than ask. The package is written
+        # from the index first: what this commit stages is formatted, never an unstaged edit of
+        # the same file, and the answer is judged against the index alone.
+        tl_staged_dir=$(mktemp -d)
+        GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/staged_package.sh" "$d" "$tl_staged_dir"
         tl_status=0
-        tl_out=$(cd "$root" && "$tl_fmt" fmt "$d" 2>&1) || tl_status=$?
+        tl_out=$(cd "$tl_staged_dir" && "$tl_fmt" fmt "$d" 2>&1) || tl_status=$?
         if [ "$tl_status" -ne 0 ]; then
           # A package that does not parse is the formatter's to report: its
           # message names the file, the line and what it expected.
           printf '%s\n' "$tl_out" | sed 's/^/  /' >&2
+          rm -rf -- "$tl_staged_dir"
           fail=1
           continue
         fi
-        if [ -n "$(GIT_INDEX_FILE="$full_index" git diff --name-only -- "$d")" ]; then
-          GIT_INDEX_FILE="$full_index" git add -u -- "$d"
+        # The answer goes into the index, and into the working file too where that file has no
+        # unstaged edit; a file that has one is rewritten nowhere and named, so an edit is never
+        # silently reverted by the next commit.
+        tl_status=0
+        tl_dirty=$(GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/restage_package.sh" "$d" "$tl_staged_dir") || tl_status=$?
+        rm -rf -- "$tl_staged_dir"
+        if [ "$tl_status" -ne 0 ]; then
+          note "tilolang fmt: the formatter changed files with unstaged edits, stage or stash the \
+rest and commit again:"
+          printf '%s' "$tl_dirty" | sed 's/^/  /' >&2
+          fail=1
+          continue
+        fi
+        if [ -n "$(GIT_INDEX_FILE="$full_index" git diff --cached --name-only -- "$d")" ]; then
           tl_formatted=$((tl_formatted + 1))
         fi
       else
@@ -559,21 +576,32 @@ for line in sys.stdin:
         continue
       fi
       tl_lock_why=""
+      tl_lock_dir=$(mktemp -d)
+      GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/staged_package.sh" "$d" "$tl_lock_dir"
       for c in "${tl_candidates[@]}"; do
-        if tl_lock_out=$(cd "$root" && "$c" check --write-ids "$d" 2>&1); then
+        if tl_lock_out=$(cd "$tl_lock_dir" && "$c" check --write-ids "$d" 2>&1); then
           tl_lock_why=""
           break
         fi
         tl_lock_why=$(printf '%s\n' "$tl_lock_out" | tail -n 1)
       done
       if [ -n "$tl_lock_why" ]; then
+        rm -rf -- "$tl_lock_dir"
         note "tilolang ids: $d: $tl_lock_why"
         continue
       fi
+      tl_status=0
+      tl_dirty=$(GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/restage_package.sh" "$d" "$tl_lock_dir") || tl_status=$?
+      rm -rf -- "$tl_lock_dir"
+      if [ "$tl_status" -ne 0 ]; then
+        note "tilolang ids: the ids changed files with unstaged edits, stage or stash the rest \
+and commit again:"
+        printf '%s' "$tl_dirty" | sed 's/^/  /' >&2
+        fail=1
+        continue
+      fi
       f="$d/app.ids"
-      [ -f "$root/$f" ] || continue
-      if ! GIT_INDEX_FILE="$full_index" git diff --quiet -- "$f"; then
-        GIT_INDEX_FILE="$full_index" git add -- "$f"
+      if [ -f "$root/$f" ] && ! GIT_INDEX_FILE="$full_index" git diff --quiet -- "$f"; then
         tl_lock_wrote=$((tl_lock_wrote + 1))
       fi
     done <<< "$tl_locked_packages"
