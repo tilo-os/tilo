@@ -171,15 +171,18 @@ fn a_paired_device_reaches_the_record_without_the_workspace_list_moving() {
         "the laptop knows the phone through the person's record"
     );
     // One record, no per-device copy: both devices read the same list, each naming the device it
-    // is reading from as the current one and nothing else differently.
+    // is reading from as the current one, and online since it is the one showing the list, and
+    // nothing else differently.
     let without_current = |listed: Vec<Value>| -> std::collections::BTreeMap<String, Value> {
         listed
             .into_iter()
             .map(|mut device| {
-                device
+                let fields = device
                     .as_object_mut()
-                    .expect("a listed device is an object")
-                    .remove("current");
+                    .expect("a listed device is an object");
+                if fields.remove("current") == Some(Value::Bool(true)) {
+                    fields.remove("online");
+                }
                 (
                     device["key_hex"]
                         .as_str()
