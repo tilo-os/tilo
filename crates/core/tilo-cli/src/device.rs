@@ -330,9 +330,13 @@ async fn devices(client: &Calls) -> Result<Vec<FleetDevice>> {
             .context("this computer's daemon reads no record of your devices")?,
         // A person with no browser tab, or no list of workspaces yet, has no such record.
         tab_groups: read(TAB_GROUPS).await.unwrap_or_default(),
-        workspaces: read(tilo_server_protocol::workspaces::IDENTITY_LIST)
-            .await
-            .unwrap_or_default(),
+        // Its app lists the list by the kind it is published as.
+        workspaces: read((
+            tilo_user_identity::workspace_list::APP,
+            tilo_user_identity::workspace_list::KIND,
+        ))
+        .await
+        .unwrap_or_default(),
     };
     // One look at who is here: a watch with no cursor answers who is here at once.
     let watched = client

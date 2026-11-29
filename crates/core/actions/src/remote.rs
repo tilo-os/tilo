@@ -129,7 +129,7 @@ pub use resource_read::{
     RESOURCE_WRITE_REFUSED, ReadingAnswer, ReadsAnswer, ResourceAddress, ResourceAsk, ResourceCopy,
     ResourceReadings, ResourceReads, ResourceWake, answered, device_job_address, device_job_path,
     device_record_address, device_record_space, parse_device_record_space, parse_job_path,
-    reads_answer, unanswered,
+    reads_answer, record_value, unanswered,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use test_provider::TestProvider;

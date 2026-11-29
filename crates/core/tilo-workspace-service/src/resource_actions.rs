@@ -34,14 +34,18 @@ use crate::workspaces::Workspaces;
 use crate::workspaces::person_workspace;
 use crate::workspaces::providers::{RECORD_MOVES, Reach};
 
-/// Apply the typed actions of the resources [`Declared`] names on this device from now on, for
-/// its own callers and the devices of the workspaces it keeps.
+/// The action that reads what a record holds ([`tilo_resource::read::spec`]).
+const READ: &str = "read";
+
+/// Publish the records [`Declared`] names on this device from now on, for its own callers and
+/// the devices of the workspaces it keeps: each read as every read of it is decided, and the
+/// typed actions of those this device answers applied; and the keys each workspace admitted.
 pub fn register(workspaces: &Workspaces) {
     let taken_up = TakenUp::default();
     for declared in Declared::all() {
-        let (kind, app) = (declared.kind.kind(), declared.app);
+        let (provider, app) = (declared.provider().to_owned(), declared.app);
         workspaces.providers().provide(
-            kind,
+            &provider,
             app,
             Reach::Devices,
             Arc::new(ResourceActions {
@@ -61,6 +65,8 @@ pub fn register(workspaces: &Workspaces) {
             taken_up,
         }),
     );
+    // The keys each workspace admitted, a record per key, listed for whoever may read them.
+    crate::key_grants::register(workspaces);
 }
 
 /// The resources of the workspaces a device keeps, as their owners' actions change them.
@@ -148,18 +154,34 @@ struct Declared {
     kind: tilo_resource::ResourceKind,
     /// Whether only the workspace's owner and its administrators act on it.
     governed: bool,
+    /// Whether this device applies its typed actions; a record whose app answers them is only
+    /// read here.
+    answers: bool,
+}
+
+/// Whether `record` is the workspace's files, which Files reads.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+fn is_tree(record: &crate::workspaces::system_records::SystemRecord) -> bool {
+    record.tree
+}
+
+/// Whether `record` is the workspace's files: a build without Files keeps none.
+#[cfg(not(all(feature = "files", not(target_arch = "wasm32"))))]
+fn is_tree(_record: &crate::workspaces::system_records::SystemRecord) -> bool {
+    false
 }
 
 impl Declared {
-    /// The records the system keeps whose typed actions this device answers, from the one
-    /// declaration of them ([`crate::workspaces::system_records`]).
+    /// The records the system keeps, from the one declaration of them
+    /// ([`crate::workspaces::system_records`]), but the workspace's files.
     fn all() -> Vec<Self> {
         crate::workspaces::system_records::records()
             .iter()
-            .filter(|record| record.answers)
+            .filter(|record| !is_tree(record))
             .map(|record| {
                 let kind = (record.kind)();
                 Self {
+                    answers: record.answers,
                     app: record.app,
                     id: record.fixed.map_or_else(
                         || collab_types::workspace_document_id(kind.kind()),
@@ -172,12 +194,47 @@ impl Declared {
             .collect()
     }
 
+    /// The provider it is registered as: its kind, or its id where its app answers its actions,
+    /// since the kind may name that app's own provider.
+    fn provider(&self) -> &str {
+        if self.answers {
+            self.kind.kind()
+        } else {
+            &self.id
+        }
+    }
+
     /// The tree the record publishes when founded: its resource and the actions on it, which a
-    /// call names before the record is read.
+    /// call names before the record is read, with the read of what it holds. A record whose app
+    /// answers its actions publishes its read alone here.
     fn founded(&self) -> Option<tilo_actions::ResourceSpec> {
+        let read = tilo_resource::read::spec(None);
+        let kind = self.kind.kind();
+        if !self.answers {
+            let label = self.kind.label();
+            return Some(tilo_actions::ResourceSpec::new(kind, kind, label).with_action(read));
+        }
         let mut doc = automerge::AutoCommit::new();
         self.kind.initialize(&mut doc).ok()?;
-        self.kind.publish(self.kind.kind(), &doc).ok()
+        Some(self.kind.publish(kind, &doc).ok()?.with_action(read))
+    }
+
+    /// What the record holds in `caller`'s workspace, read by the workspace's record reader as
+    /// every read of it is decided.
+    async fn read(
+        &self,
+        workspaces: &Workspaces,
+        caller: &Caller,
+    ) -> Result<serde_json::Value, ActionCallError> {
+        let address = tilo_actions::remote::ResourceAddress {
+            workspace: caller
+                .workspace()
+                .ok_or(ActionCallError::NotPermitted)?
+                .to_owned(),
+            app: self.app.to_owned(),
+            record: self.id.clone(),
+        };
+        tilo_actions::remote::record_value(workspaces.resource_reads(), caller, address).await
     }
 }
 
@@ -636,17 +693,25 @@ impl ActionProvider for ResourceActions {
             .collect()
     }
 
-    /// Their actions are listed where the resources are read; nothing is listed here.
+    /// The record's resource and its actions, as it publishes them founded: what a walk of its
+    /// app lists and reads it by. The provider moving any app's record lists nothing.
     fn query(
         &self,
         _caller: &Caller,
         query: CatalogueQuery,
     ) -> Pending<Result<CataloguePage, ActionCallError>> {
-        Pending::ready(Ok(CataloguePage::from_rows(
-            "0".to_owned(),
-            Vec::new(),
-            &query,
-        )))
+        let Some(declared) = self.declared.as_deref() else {
+            return Pending::ready(Ok(CataloguePage::from_rows(
+                "0".to_owned(),
+                Vec::new(),
+                &query,
+            )));
+        };
+        let mut page = CataloguePage::published(declared.provider(), &self.published(), &query);
+        for row in &mut page.rows {
+            declared.app.clone_into(&mut row.app_id);
+        }
+        Pending::ready(Ok(page))
     }
 
     /// Answered once the action ran: its receipt says how it ended, and nothing is left to
@@ -672,6 +737,29 @@ impl ActionProvider for ResourceActions {
                     status,
                 })
             };
+            // A read moves nothing: it is answered by what the record holds now.
+            if request.target.address.action == READ {
+                let read = match (actions.here(), actions.declared.as_deref()) {
+                    (Some(workspaces), Some(declared)) => declared.read(&workspaces, &caller).await,
+                    _ => Err(ActionCallError::UnknownAction),
+                };
+                let status = match read {
+                    Ok(value) => ReceiptStatus::Completed {
+                        output: ActionOutput {
+                            value: Some(value),
+                            ..ActionOutput::default()
+                        },
+                    },
+                    Err(error) => rejected(error),
+                };
+                done.complete(receipt(status));
+                return;
+            }
+            // A record whose app answers its actions is only read here.
+            if (actions.declared.as_deref()).is_some_and(|declared| !declared.answers) {
+                done.complete(receipt(rejected(ActionCallError::UnknownAction)));
+                return;
+            }
             let mut done = Some(done);
             if let Some(workspaces) = actions.here()
                 && Self::own_workspace_of(&workspaces, &caller)

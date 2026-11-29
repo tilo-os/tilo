@@ -314,10 +314,11 @@ impl Refused {
 /// # Errors
 /// The record could not be read, or this computer does not hold it yet.
 pub fn accounts(workspace: &mut dyn Workspace) -> Result<accounts::person::AccountList> {
+    // Settings lists the accounts by the kind they are published as.
     let path = format!(
         "{}/{}",
         accounts::person::ACCOUNTS_OWNER,
-        collab_types::workspace_document_id(accounts::person::AccountList::kind())
+        accounts::person::AccountList::kind()
     );
     let read = workspace.read(&path)?;
     let value = read

@@ -610,3 +610,40 @@ pub async fn answered(
         _ => Err(ActionCallError::Unanswered),
     }
 }
+
+/// What the record `address` holds, as `reads` reads it for `caller`: the answer of a provider's
+/// own `read` of a record it keeps, decided as every read of the record is. `null` where the
+/// workspace holds no such record.
+///
+/// # Errors
+///
+/// The reader's refusal, or a record that is still arriving.
+pub async fn record_value(
+    reads: std::sync::Arc<dyn ResourceReads>,
+    caller: &Caller,
+    address: ResourceAddress,
+) -> Result<serde_json::Value, ActionCallError> {
+    let read = super::ResourceReadRequest {
+        workspace: address.workspace,
+        app: address.app,
+        record: address.record,
+        joined: false,
+        after: None,
+        wait_ms: None,
+        answer: super::ReadAnswer::Reading,
+    };
+    let (app, record) = (read.app.clone(), read.record.clone());
+    let answer = answered(reads, caller, read).await?;
+    let reading = answer
+        .pointer("/records/0")
+        .ok_or(ActionCallError::Unanswered)?;
+    if reading.get("absent").and_then(serde_json::Value::as_bool) == Some(true) {
+        return Ok(serde_json::Value::Null);
+    }
+    reading
+        .get("value")
+        .cloned()
+        .ok_or_else(|| ActionCallError::Unavailable {
+            reason: format!("{app}'s record {record} is still arriving on this device"),
+        })
+}

@@ -228,3 +228,171 @@ async fn a_record_is_called_by_its_app_and_the_path_it_publishes() {
     );
     server.shutdown().await;
 }
+
+/// The read of `app`'s record of `kind`, as a walk calls it by `named`, one of the app's
+/// providers.
+fn read_of(named: &str, kind: &str) -> InvokeRequest {
+    InvokeRequest {
+        argument: InvokeArgument::None,
+        ..call(
+            named,
+            tilo_actions::ActionAddress::new(kind, "read"),
+            &json!({}),
+            None,
+        )
+    }
+}
+
+/// The actions the provider `provider` lists for `caller`, each as its app, its resource and its
+/// id.
+async fn listed(
+    workspaces: &crate::workspaces::Workspaces,
+    caller: &Caller,
+    provider: &str,
+) -> Vec<(String, String, String)> {
+    let query = tilo_actions::remote::CatalogueQuery {
+        provider: Some(provider.to_owned()),
+        max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+        ..tilo_actions::remote::CatalogueQuery::default()
+    };
+    let page = workspaces
+        .providers()
+        .query(caller, query)
+        .expect("the record's provider answers a listing")
+        .await
+        .expect("the listing answers")
+        .expect("the listing is read");
+    page.rows
+        .iter()
+        .filter_map(|row| {
+            let action = row.action.as_ref()?;
+            Some((
+                row.app_id.clone(),
+                action.address.resource.clone(),
+                action.address.action.clone(),
+            ))
+        })
+        .collect()
+}
+
+/// A record lists itself with its read beside its actions, and the read answers what it holds,
+/// decided as every read of it is: called by its app or by the provider that listed it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_lists_and_answers_its_read() {
+    use crate::workspaces::person_workspace::{
+        self,
+        devices::{DEVICES, Devices},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    super::register(workspaces);
+    let own = person_workspace::found(workspaces).await.unwrap();
+    person_workspace::apply_when_held(workspaces, DEVICES, Devices::keeping(&cert).unwrap())
+        .await
+        .unwrap();
+    let person = Caller::authenticated(cert.user_public_key, cert.device_public_key)
+        .in_workspace(own.clone());
+    let devices = "tilo.devices";
+
+    let kept = listed(workspaces, &person, devices).await;
+    assert!(
+        kept.iter().any(|(app, resource, action)| app == DEVICES.0
+            && resource == devices
+            && action == "read"),
+        "the devices list their read as their app's: {kept:?}"
+    );
+    assert!(
+        kept.iter().any(|(_, _, action)| action != "read"),
+        "and the actions this device answers on them: {kept:?}"
+    );
+
+    for named in [DEVICES.0, devices] {
+        let ReceiptStatus::Completed { output } =
+            status(workspaces, &person, read_of(named, devices)).await
+        else {
+            panic!("the person reads their devices through {named}");
+        };
+        let record = output.value.expect("the read answers the record");
+        assert!(
+            record["devices"]
+                .as_object()
+                .is_some_and(|kept| kept.contains_key(&hex::encode(cert.device_public_key))),
+            "the read answers what the record holds: {record}"
+        );
+    }
+
+    let (_, stranger) = crate::workspaces::fixtures::guest_device();
+    let outsider = Caller::authenticated(stranger.user_public_key, stranger.device_public_key)
+        .in_workspace(own);
+    let refused_read = status(workspaces, &outsider, read_of(DEVICES.0, devices)).await;
+    assert!(
+        matches!(refused_read, ReceiptStatus::Rejected { .. }),
+        "someone the workspace does not admit reads nothing of it: {refused_read:?}"
+    );
+    server.shutdown().await;
+}
+
+/// Settings answers the accounts' actions: their record lists its read alone, a read reaches it,
+/// and any other action is Settings' own, never this record's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_its_app_answers_lists_and_answers_its_read_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    super::register(workspaces);
+    let own = crate::workspaces::person_workspace::found(workspaces)
+        .await
+        .unwrap();
+    let person =
+        Caller::authenticated(cert.user_public_key, cert.device_public_key).in_workspace(own);
+    let settings = tilo_app_id::apps::SETTINGS;
+    let accounts = accounts::person::AccountList::kind();
+    let record = collab_types::workspace_document_id(accounts);
+
+    assert_eq!(
+        listed(workspaces, &person, &record).await,
+        [(settings.to_owned(), accounts.to_owned(), "read".to_owned())],
+        "the accounts list their read alone"
+    );
+    let read = status(workspaces, &person, read_of(settings, accounts)).await;
+    assert!(
+        matches!(read, ReceiptStatus::Completed { .. }),
+        "the person reads their accounts by Settings and the record's path: {read:?}"
+    );
+    let change = RemoteActionTarget {
+        provider: settings.to_owned(),
+        address: tilo_actions::ActionAddress::new(accounts, "add"),
+    };
+    assert!(
+        workspaces
+            .providers()
+            .answering(&change, crate::workspaces::providers::Reach::ThisDevice)
+            .is_none(),
+        "an action Settings answers on the accounts is not their record's here"
+    );
+    let named = status(
+        workspaces,
+        &person,
+        InvokeRequest {
+            target: RemoteActionTarget {
+                provider: record,
+                ..change
+            },
+            ..read_of(settings, accounts)
+        },
+    )
+    .await;
+    assert!(
+        matches!(
+            named,
+            ReceiptStatus::Rejected {
+                error: ActionCallError::UnknownAction
+            }
+        ),
+        "named by its own provider, the record answers no action but its read: {named:?}"
+    );
+    server.shutdown().await;
+}

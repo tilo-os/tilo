@@ -230,6 +230,9 @@ pub trait WorkspaceAnswers: Send + Sync {
 /// their observations; the oldest are let go beyond it, and their provider is asked no more.
 const TAKEN_KEPT: usize = 4096;
 
+/// The action that reads what a record holds ([`tilo_resource::read::spec`]).
+const READ: &str = "read";
+
 /// The providers registered on a device.
 #[derive(Clone, Default)]
 pub struct Providers(Arc<Inner>);
@@ -819,8 +822,9 @@ impl Providers {
     /// registered under the name it names ([`Self::get`]). An app's records are told apart by
     /// their paths, never by a name of their own: Chat's emoji are `so.tilo.chat` as Chat's own
     /// record is, at the emoji's resource. The resource decides it, not the action: an action the
-    /// record has not is its provider's to refuse. A call from another device
-    /// ([`Reach::Devices`]) reaches only a provider that reaches devices.
+    /// record has not is its provider's to refuse, but for a record published to be read alone,
+    /// whose app answers the rest ([`takes`]). A call from another device ([`Reach::Devices`])
+    /// reaches only a provider that reaches devices.
     #[must_use]
     pub fn answering(&self, target: &RemoteActionTarget, from: Reach) -> Option<Registered> {
         let reaches = |registered: &Registered| !from.devices() || registered.reach.devices();
@@ -832,7 +836,8 @@ impl Providers {
             .find(|registered| {
                 reaches(registered)
                     && *registered.app == *target.provider
-                    && find_resource(&registered.published, &target.address.resource).is_some()
+                    && find_resource(&registered.published, &target.address.resource)
+                        .is_some_and(|held| takes(held, &target.address.action))
             })
             .cloned();
         at_path.or_else(|| self.get(&target.provider).filter(reaches))
@@ -1365,6 +1370,13 @@ impl Providers {
     ) -> Option<Pending<Result<(), ActionCallError>>> {
         Some(self.taker(id)?.cancel(caller, id))
     }
+}
+
+/// Whether the resource `held` takes `action`: any action but where it is published to be read
+/// alone (its one action the read), as a record whose app answers its actions is.
+fn takes(held: &ResourceSpec, action: &str) -> bool {
+    let read_alone = matches!(held.actions.as_slice(), [only] if only.id == READ);
+    !read_alone || action == READ
 }
 
 /// What `answers` offers `caller`, each row's declared words read in the language `query` declares
