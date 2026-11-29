@@ -156,10 +156,9 @@ pub(crate) fn declared(
         }
     }
     // The platform's own verbs write any field of a declared kind, including a field the surface
-    // no longer declares: dropping what a retired field held is one such write.
+    // no longer declares: dropping what a retired field held is one such write. Who may write
+    // under a platform verb is the workspace's decision, not this one's.
     let names = stamp.map(named_verbs).unwrap_or_default();
-    // The platform's own verbs write any field of a declared kind, including a field the surface
-    // no longer declares: dropping what a retired field held is one such write.
     let platform = names
         .iter()
         .any(|name| crate::schema::PLATFORM_VERBS.contains(name));

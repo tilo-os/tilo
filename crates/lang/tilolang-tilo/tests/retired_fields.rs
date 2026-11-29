@@ -135,6 +135,16 @@ fn a_retired_fields_values_are_dropped_once_the_workspace_runs_the_version() {
     let upgraded = earlier.fork("ada", &[(V2, ids.as_str())]);
     let invocation = invocation_of(&upgraded, &letter, &action_id(&package.meta, "mark"));
 
+    // A store with no workspace to ask — a phone's before sign-in — has no version to agree
+    // with, so it waits too and records no platform change a carry could take into a workspace.
+    upgraded.doc.set_running_surface(APP, None);
+    assert_eq!(upgraded.host.migrate(), 0);
+    assert!(upgraded.host.migrations_wait());
+    assert_eq!(
+        indexed(&upgraded, &letter).fields.get("title").cloned(),
+        Some(Cell::One(StoreValue::Text("Dear".into())))
+    );
+
     upgraded.doc.set_running_surface(APP, Some([0x5a; 32]));
     assert_eq!(upgraded.host.migrate(), 0);
     assert!(upgraded.host.migrations_wait());

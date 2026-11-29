@@ -71,9 +71,10 @@ fn placed_by_rules(store: &Store, command: Command) -> Result<Command, Box<Refus
     })
 }
 
-/// Draft the writes the fields `app`'s ids lock `ids` retires make, when the workspace runs the
-/// build whose surface is `own` (or `running` names no version of the app): the writes to keep,
-/// and whether the workspace runs a version that is not this build's yet.
+/// Draft the writes the fields `app`'s ids lock `ids` retires make, once the workspace runs the
+/// build whose surface is `own`: the writes to keep, and whether the drop waits for that
+/// agreement. A store with no workspace to ask — the phone's before sign-in — has no version to
+/// agree with, so it waits there too, and the workspace drops its fields after a carry.
 ///
 /// # Errors
 /// When the store cannot make a write.
@@ -85,9 +86,7 @@ pub fn retire(
     own: Option<[u8; 32]>,
     invoker: &str,
 ) -> Result<(Vec<Written>, usize, bool), String> {
-    if let Some(running) = running
-        && Some(running) != own
-    {
+    if running != own {
         return Ok((Vec::new(), 0, true));
     }
     let scope = DraftScope {
