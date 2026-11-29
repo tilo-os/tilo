@@ -1330,11 +1330,11 @@ impl Decoder<'_> {
         for field in &info.fields {
             let Some((step, value)) = held(json, field) else {
                 // A field the reading leaves out is none, empty (a service leaves out a list
-                // it holds nothing in), or the value the type declares for it; one that has
-                // none of those is missing.
+                // it holds nothing in), off (one leaves out a flag that is not set), or the
+                // value the type declares for it; one that has none of those is missing.
                 if matches!(
                     field.ty,
-                    Ty::Option(_) | Ty::List(_) | Ty::Set(_) | Ty::Map(_)
+                    Ty::Option(_) | Ty::List(_) | Ty::Set(_) | Ty::Map(_) | Ty::Bool
                 ) || field.default.is_some()
                 {
                     continue;

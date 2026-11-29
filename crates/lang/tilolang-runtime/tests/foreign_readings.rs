@@ -331,6 +331,16 @@ view state(m: desktop.MenuState) {
             assert!(why.contains("missing"), "{why}");
         }
 
+        phase a_row_that_leaves_out_a_flag_reads_it_off;
+        // A service leaves out a flag that is not set (`skip_serializing_if`): the row reads it
+        // off, as the view's `not item.enabled` asks it.
+        {
+            let left_out = r#"{"tab": null, "anchor": null, "rows": [
+            { "id": "window-normal", "label": "Normal", "reason": "Not now" }
+        ]}"#;
+            opening(left_out).unwrap_or_else(|why| panic!("a row without its flag opens: {why}"));
+        }
+
         phase a_reading_that_is_no_menu_is_an_error_not_an_empty_one;
         {
             let why = opening("{ \"tab\": null, \"anchor\": null, \"rows\": 3 }")
