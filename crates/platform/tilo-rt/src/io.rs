@@ -147,19 +147,11 @@ mod positioned {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::current_dir()
-            .unwrap()
-            .join("target")
-            .join("tilo-rt-io-tests");
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join(format!("{name}-{}", std::process::id()))
-    }
-
     #[test]
     fn file_io_round_trips_off_the_runtime_and_returns_errors() {
+        let fixture = tilo_test_env::Fixture::new().unwrap();
         {
-            let path = scratch("round-trip");
+            let path = fixture.root().join("round-trip");
             crate::block_on(async {
                 write(path.clone(), b"hello world".to_vec()).await.unwrap();
                 assert_eq!(read(path.clone()).await.unwrap(), b"hello world");
@@ -184,7 +176,7 @@ mod tests {
             std::fs::remove_file(path).unwrap();
         }
         {
-            let missing = scratch("missing").join("absent");
+            let missing = fixture.root().join("missing").join("absent");
             let error = crate::block_on(read(missing)).unwrap().unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         }
