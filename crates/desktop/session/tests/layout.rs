@@ -189,7 +189,9 @@ fn save_layout(device: &Device, tree: &Layout) -> (u16, Vec<WorkspaceId>) {
     let mut session = device.session(None);
     let salt = session.handle().read(|tree| tree.salt);
     let tree = salted(salt, tree);
-    session.step(Duration::from_millis(1)).expect("step");
+    // The layout is laid out in the person's own workspace once the device holds it: the one the
+    // shell started with stands in for it until then, and no device keeps what is written there.
+    in_front(&mut session);
     let mut layout = session.handle().read(Clone::clone);
     for laid in tree.workspaces.iter().skip(layout.workspaces.len()) {
         layout
@@ -235,6 +237,14 @@ fn save_layout(device: &Device, tree: &Layout) -> (u16, Vec<WorkspaceId>) {
     // The desktop ends: what it could not write yet stays on the device for the session after.
     drop(session);
     (salt, workspace_ids)
+}
+
+/// The workspace in front, once a device holds it: the shell's own stands in for the person's
+/// until the daemon names theirs, and nothing acts in that one.
+fn in_front(session: &mut Session) -> String {
+    crate::common::wait_for(session, "the workspace in front", |session| {
+        session.workspace_in_front()
+    })
 }
 
 /// Run frames until the layout shows a window.
@@ -488,9 +498,16 @@ fn a_restart_brings_back_the_strips_groups_widths_and_the_window_in_front() {
 
     let (workspaces, names, widths, maximized, front, strip_in_front) =
         session.handle().read(|tree| {
-            let home = &tree.workspaces[0];
+            let home = tree
+                .workspaces
+                .iter()
+                .find(|held| held.id() == workspace_ids[0])
+                .expect("the saved workspace is shown");
             (
-                tree.workspaces.len(),
+                tree.workspaces
+                    .iter()
+                    .filter(|held| workspace_ids.contains(&held.id()))
+                    .count(),
                 home.strips
                     .iter()
                     .map(|strip| strip.name.clone())
@@ -532,13 +549,20 @@ fn a_restart_brings_back_the_strips_groups_widths_and_the_window_in_front() {
 fn a_restart_brings_back_the_shell_the_session_kept() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut device = Device::new();
-    device.save(&wide_shell());
+    let workspace_ids = device.save(&wide_shell());
+    let home = |tree: &Layout| {
+        tree.workspaces
+            .iter()
+            .position(|held| held.id() == workspace_ids[0])
+            .expect("the saved workspace is shown")
+    };
 
     let kept = {
         let mut session = device.session(None);
         laid_out(&mut session);
         let mut tree = session.handle().read(Clone::clone);
-        tree.workspaces[0].strips[0].name = RENAMED.into();
+        let at = home(&tree);
+        tree.workspaces[at].strips[0].name = RENAMED.into();
         session.handle().replace_tree(tree);
         session.step(Duration::from_millis(1)).expect("step");
         session
@@ -558,7 +582,7 @@ fn a_restart_brings_back_the_shell_the_session_kept() {
     );
 
     let (name, width) = next.handle().read(|tree| {
-        let strip = &tree.workspaces[0].strips[0];
+        let strip = &tree.workspaces[home(tree)].strips[0];
         (strip.name.clone(), strip.window_groups[0].width.permille())
     });
     assert_eq!(name, RENAMED, "the strip as it was renamed");
@@ -574,11 +598,18 @@ fn a_shell_a_session_ends_before_it_can_be_written_is_kept() {
     // A session that lays the shell out and ends before the look that draws it can write it.
     let kept = {
         let mut session = device.session(None);
+        // Laid out in the person's own workspace, once the device holds it.
+        in_front(&mut session);
         let salt = session.handle().read(|tree| tree.salt);
         let tree = salted(salt, &wide_shell());
         let mut layout = session.handle().read(Clone::clone);
-        let shown = layout.workspaces[0].id();
-        layout.workspaces[0]
+        let shown = layout.active;
+        let at = layout
+            .workspaces
+            .iter()
+            .position(|held| held.id() == shown)
+            .expect("the workspace in front is shown");
+        layout.workspaces[at]
             .strips
             .clone_from(&tree.workspaces[0].strips);
         if let Some(strip) = tree.active_strip.get(&tree.workspaces[0].id()) {
@@ -794,8 +825,10 @@ fn a_window_that_opens_again_is_told_which_tab_it_is_in() {
     let launcher = tilo_test_env::stand_in(
         device.home().home().join("tilo-launcher"),
         &format!(
-            "printf '%s\\n' \"$$\" >> '{started}'\n\
+            "if [ \"$1\" = run ]; then\n\
+             printf '%s\\n' \"$$\" >> '{started}'\n\
              printf '%s\\n' \"${{TILO_CONTINUITY_INSTANCE:-}}\" >> '{instances}'\n\
+             fi\n\
              hold\n",
             started = started.display(),
             instances = instances.display(),
@@ -834,8 +867,10 @@ fn a_window_opened_on_content_is_told_the_tab_it_lands_in() {
     let launcher = tilo_test_env::stand_in(
         device.home().home().join("tilo-launcher"),
         &format!(
-            "printf '%s\\n' \"$$\" >> '{started}'\n\
+            "if [ \"$1\" = run ]; then\n\
+             printf '%s\\n' \"$$\" >> '{started}'\n\
              printf '%s\\n' \"${{TILO_CONTINUITY_INSTANCE:-}}\" >> '{instances}'\n\
+             fi\n\
              hold\n",
             started = started.display(),
             instances = instances.display(),
@@ -845,10 +880,7 @@ fn a_window_opened_on_content_is_told_the_tab_it_lands_in() {
 
     let apps = apps_at(device.home(), Some(launcher.path().to_owned()));
     let mut session = device.session(Some(Rc::clone(&apps)));
-    let workspace = session
-        .handle()
-        .read(|tree| tree.active_workspace().map(|held| held.id().to_string()))
-        .expect("a workspace is in front");
+    let workspace = in_front(&mut session);
     apps.start(
         &tilo_app_launch::Launch::Package {
             app: PROBE.into(),
@@ -922,10 +954,7 @@ fn opens_again_after_a_restart(app: &str) {
     let before = {
         let apps = apps_at(device.home(), Some(launcher.path().to_owned()));
         let mut session = device.session(Some(Rc::clone(&apps)));
-        let workspace = session
-            .handle()
-            .read(|tree| tree.active_workspace().map(|held| held.id().to_string()))
-            .expect("a workspace is in front");
+        let workspace = in_front(&mut session);
         apps.start(
             &tilo_app_launch::Launch::Package {
                 app: app.into(),
@@ -996,10 +1025,7 @@ fn a_window_of_the_persons_own_stays_closed() {
     let launcher = launcher(device.home(), &started);
     let apps = apps_at(device.home(), Some(launcher.path().to_owned()));
     let mut session = device.session(Some(Rc::clone(&apps)));
-    let workspace = session
-        .handle()
-        .read(|tree| tree.active_workspace().map(|held| held.id().to_string()))
-        .expect("a workspace is in front");
+    let workspace = in_front(&mut session);
     let open = |app: &str| {
         apps.start(
             &tilo_app_launch::Launch::Package {
@@ -1106,10 +1132,7 @@ fn a_launch_before_the_first_layout_keeps_its_place() {
 
     let apps = apps_at(device.home(), Some(launcher.path().to_owned()));
     let mut session = device.session(Some(Rc::clone(&apps)));
-    let workspace = session
-        .handle()
-        .read(|tree| tree.active_workspace().map(|held| held.id().to_string()))
-        .expect("a workspace is in front");
+    let workspace = in_front(&mut session);
     apps.start(
         &tilo_app_launch::Launch::Package {
             app: PROBE.into(),
@@ -1181,10 +1204,7 @@ fn a_launch_before_the_restore_asks_starts_the_app_into_the_saved_tab() {
     // app, into the tab the window was left in.
     let apps = apps_at(device.home(), Some(launcher.path().to_owned()));
     let mut session = device.session(Some(Rc::clone(&apps)));
-    let workspace = session
-        .handle()
-        .read(|tree| tree.active_workspace().map(|held| held.id().to_string()))
-        .expect("a workspace is in front");
+    let workspace = in_front(&mut session);
     let launch = tilo_app_launch::Launch::Package {
         app: PROBE.into(),
         open: None,
@@ -1231,10 +1251,7 @@ fn a_launch_while_the_saved_window_is_coming_does_not_start_the_app_again() {
     until(&mut session, "the restore asks for the window", |_| {
         starts(&started) == 1
     });
-    let workspace = session
-        .handle()
-        .read(|tree| tree.active_workspace().map(|held| held.id().to_string()))
-        .expect("a workspace is in front");
+    let workspace = in_front(&mut session);
     let record =
         tilo_app_launch::Launch::parse("record:so.tilo.probe:notes").expect("a record launch");
     apps.start(&record, &apps.workspace_named(&workspace))
@@ -1430,10 +1447,7 @@ pub(crate) fn workspace_of(session: &Session, id: TabId) -> Option<WorkspaceId> 
 /// The app's window on the shell of the workspace in front, mapped as the compositor would have it:
 /// what the person is looking at.
 fn showing(session: &mut Session, apps: &Apps, started: &Path) -> TabId {
-    let workspace = session
-        .handle()
-        .read(|tree| tree.active_workspace().map(|held| held.id().to_string()))
-        .expect("a workspace in front");
+    let workspace = in_front(session);
     apps.start(
         &tilo_app_launch::Launch::Package {
             app: PROBE.into(),
@@ -1532,7 +1546,7 @@ fn moving_a_window_into_a_shared_workspace_asks_first() {
     let launcher = recording_launcher(device.home(), &started, &arguments);
     let apps = apps_at(device.home(), Some(launcher.path().to_owned()));
     let mut session = device.session(Some(Rc::clone(&apps)));
-    session.step(Duration::from_millis(1)).expect("step");
+    in_front(&mut session);
     // Someone else is in the workspace the person moves the window to: it is another person's, and
     // this device holds no governance of it.
     let mut away = Workspace::new(WorkspaceId::new(), "Away");
@@ -1606,9 +1620,11 @@ fn item_launcher(
     tilo_test_env::stand_in(
         home.home().join("tilo-launcher"),
         &format!(
-            "printf '%s\\n' \"$$\" >> '{started}'\n\
+            "if [ \"$1\" = run ]; then\n\
+             printf '%s\\n' \"$$\" >> '{started}'\n\
              printf '%s\\n' \"${{TILO_CONTINUITY_INSTANCE:-}}\" >> '{instances}'\n\
              printf '%s\\n' \"${{{reveal}:-}}\" >> '{reveals}'\n\
+             fi\n\
              hold\n",
             started = started.display(),
             instances = instances.display(),
@@ -1636,6 +1652,8 @@ fn a_window_a_send_opened_on_an_item_opens_there_again_after_a_restart() {
     let tab = {
         let apps = apps_at(device.home(), Some(launcher.path().to_owned()));
         let mut session = device.session(Some(Rc::clone(&apps)));
+        // The window opens in the person's own workspace, once the device holds it.
+        in_front(&mut session);
         assert!(
             apps.ask_window(
                 &tilo_app_launch::Launch::Package {
