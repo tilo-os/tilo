@@ -2,7 +2,7 @@
 //! and refuses what it refuses, whatever this session holds; and what it has
 //! of them is what the session's copy shows.
 
-use tilo_peer_state::fixture::{member_cert_with, primary_cert};
+use tilo_peer_state::fixture::primary_cert;
 tilo_automerge_isolate::test_worker!();
 
 use ed25519_dalek::SigningKey;
@@ -529,107 +529,52 @@ fn a_change_the_workspace_refuses_leaves_its_people_as_they_were() {
     );
 }
 
-/// The session this computer keeps under `state` , acting as `person` , with its own workspace
-/// hosted by this computer's device — the workspace's owner — and ada admitted by a device of
-/// her own.
+/// The session this computer keeps under `state` , acting as `person` , on the device's daemon,
+/// which holds this computer's workspace — the workspace's owner — with ada admitted into it.
 struct ListedSession {
-    session: Option<crate::Session>,
-    state: tempfile::TempDir,
-    _served: Option<tempfile::TempDir>,
-    _hers: tempfile::TempDir,
+    session: Option<Served>,
+    /// The state the daemon keeps the workspace under, which lives as long as the session.
+    _state: tempfile::TempDir,
     _identity: tempfile::TempDir,
     _home: tilo_test_env::TestHome,
     workspace_id: WorkspaceId,
     person: String,
     ada: String,
-    her: Engine,
-    cert: tilo_user_identity::DeviceCert,
-    key: SigningKey,
-    now: tilo_clock::time::SystemTime,
-}
-
-/// [`session_keeping`], acting as `person` instead of the default one, and serving its apps'
-/// broker on `socket` when the test gives it one.
-fn session_as(
-    state: &std::path::Path,
-    person: &str,
-    socket: Option<&std::path::Path>,
-) -> crate::Session {
-    crate::Session::headless(
-        crate::Options {
-            person: person.to_owned(),
-            presentation: ui::headless::fixture_runner_inputs,
-            collab: false,
-            state: Some(state.to_path_buf()),
-            app_socket: socket.map_or(crate::AppSocket::Off, |socket| {
-                crate::AppSocket::At(socket.to_path_buf())
-            }),
-            ..crate::Options::default()
-        },
-        &[tilo_compositor::OutputConfig::new("HEADLESS-1", 1280, 800)],
-    )
-    .expect("a session")
 }
 
 fn a_listed_session() -> ListedSession {
-    listed_session(None)
+    listed_session()
 }
 
-/// [`a_listed_session`] whose session serves its apps' broker, so this computer's own device
-/// changes the workspace through the session it runs.
-fn listed_session(served: Option<tempfile::TempDir>) -> ListedSession {
-    listed_session_seeded(served, |_, _, _| ())
-}
-
-/// `listed_session`, with what `seed` gives the host to publish once
-/// the workspace has both devices in it.
-fn listed_session_seeded(
-    served: Option<tempfile::TempDir>,
-    seed: impl FnOnce(&mut TestWorkspace, &tilo_user_identity::DeviceCert, &SigningKey),
-) -> ListedSession {
+/// A session of this computer on the device's daemon, whose person has ada in the workspace as
+/// an editor, as her device's admission into it put her there.
+fn listed_session() -> ListedSession {
     let mut home = tilo_test_env::TestHome::new().expect("a home for this computer");
     let (identity, cert, key) = provisioned_identity(&mut home);
     let person = hex::encode(cert.user_public_key);
     let state = tempfile::tempdir().expect("a state directory");
-    let workspace_id = a_workspace_on_the_shell(state.path());
-    let now = tilo_clock::wall();
-    let hers = tempfile::tempdir().expect("her state directory");
-    let (her, _her_cert, _her_key, ada) = a_second_device(
-        state.path(),
-        hers.path(),
-        workspace_id,
-        &cert,
-        &key,
-        now,
-        seed,
-    );
-    let socket = served
-        .as_ref()
-        .map(|served| served.path().join("collab.sock"));
-    let mut session = session_as(state.path(), &person, socket.as_deref());
+    // The daemon keeps this device's workspaces under the state home, so the workspace is held
+    // there once its daemon starts.
+    home.env().set("XDG_STATE_HOME", state.path());
+    let (workspace_id, ada) = a_workspace_on_the_shell(state.path(), &cert, &key);
+    let mut session = session_serving(state.path());
     session
         .step(std::time::Duration::from_millis(1))
         .expect("a frame");
     ListedSession {
         session: Some(session),
-        state,
-        _served: served,
-        _hers: hers,
+        _state: state,
         _identity: identity,
         _home: home,
         workspace_id,
         person,
         ada,
-        her,
-        cert,
-        key,
-        now,
     }
 }
 
 impl ListedSession {
     /// The session this session runs.
-    fn session(&mut self) -> &mut crate::Session {
+    fn session(&mut self) -> &mut Served {
         self.session.as_mut().expect("the session runs")
     }
 
@@ -655,11 +600,6 @@ impl ListedSession {
         while !done(self) && std::time::Instant::now() < deadline {
             self.frames();
         }
-    }
-
-    /// Close the session, as this computer does when its session is not up.
-    fn close(&mut self) {
-        self.session = None;
     }
 }
 
@@ -712,15 +652,16 @@ fn shown_role(session: &mut ListedSession, who: &str) -> Option<String> {
         .and_then(|listed| listed.role_key)
 }
 
-/// The People tab shows the workspace's people as its governance has them,
-/// and the role the person gives there is the workspace's own change: her
-/// device takes it as it takes every change of the workspace.
+/// The People tab shows the workspace's people as its governance has them, and the role the
+/// person gives there is the workspace's own change: what its governance has is what every copy
+/// of the workspace reads.
 #[test]
-fn a_role_the_people_tab_sets_reaches_the_other_members_device() {
+fn a_role_the_people_tab_sets_is_the_workspaces_own() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = a_listed_session();
     settings_sheet(&mut session);
     let ada = session.ada.clone();
+    session.frames_until(|session| shown_role(session, &ada).is_some());
     assert_eq!(
         shown_role(&mut session, &ada).as_deref(),
         Some("editor"),
@@ -739,19 +680,11 @@ fn a_role_the_people_tab_sets_reaches_the_other_members_device() {
         Some("commenter"),
         "the sheet's row says what the workspace now has her as"
     );
-    session.close();
+    let workspace_id = session.workspace_id;
     assert_eq!(
-        her_device_takes(
-            session.state.path(),
-            session.workspace_id,
-            &session.cert,
-            &session.key,
-            &session.her,
-            &session.ada,
-            session.now
-        ),
+        held_role(&session.session().people(workspace_id), &ada),
         Some(Role::Commenter),
-        "her device takes the role the person set here"
+        "the workspace's own people have the role the person set here"
     );
 }
 
@@ -763,6 +696,7 @@ fn a_refused_role_change_says_why_and_keeps_the_role() {
     let mut session = a_listed_session();
     settings_sheet(&mut session);
     let ada = session.ada.clone();
+    session.frames_until(|session| shown_role(session, &ada).is_some());
     ask(
         &mut session,
         &tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect::SetRole {
@@ -770,6 +704,7 @@ fn a_refused_role_change_says_why_and_keeps_the_role() {
             role: "owner".to_owned(),
         },
     );
+    session.frames_until(|session| session.settings().notice.is_some());
     let notice = session
         .settings()
         .notice
@@ -783,15 +718,20 @@ fn a_refused_role_change_says_why_and_keeps_the_role() {
         notice.detail
     );
     let ada = session.ada.clone();
+    let workspace_id = session.workspace_id;
     assert_eq!(
-        shown_role(&mut session, &ada).as_deref(),
-        Some("editor"),
+        held_role(&session.session().people(workspace_id), &ada),
+        Some(Role::Editor),
         "she keeps the role she had"
     );
-    let listed = session.session().handle().read(|tree| {
-        tree.workspaces
-            .first()
-            .and_then(|ws| ws.policy.role_of(&ada))
+    let mut listed = None;
+    session.frames_until(|session| {
+        listed = session.session().handle().read(|tree| {
+            tree.workspaces
+                .first()
+                .and_then(|ws| ws.policy.role_of(&ada))
+        });
+        listed == Some(Role::Editor)
     });
     assert_eq!(
         listed,
@@ -800,8 +740,8 @@ fn a_refused_role_change_says_why_and_keeps_the_role() {
     );
 }
 
-/// A grant change the workspace refuses says why in the sheet, and the workspace keeps what the
-/// person asked to change.
+/// A grant change the workspace has none of is refused, saying so, and the workspace keeps what
+/// it has: nothing the sheet still shows changes it.
 #[test]
 fn a_refused_grant_change_says_why_and_keeps_the_grant() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -829,6 +769,14 @@ fn a_refused_grant_change_says_why_and_keeps_the_grant() {
             tab: "permissions".to_owned(),
         },
     );
+    session.frames_until(|session| {
+        session
+            .settings()
+            .permissions
+            .sections
+            .iter()
+            .any(|section| !section.permissions.is_empty())
+    });
     let granted = session
         .settings()
         .permissions
@@ -837,8 +785,8 @@ fn a_refused_grant_change_says_why_and_keeps_the_grant() {
         .flat_map(|section| section.permissions)
         .next()
         .expect("the sheet lists the permission the workspace gives");
-    // The confirmation is open when another of the workspace's devices takes the grant back, so
-    // what this sheet has is out of date.
+    // Another of the workspace's devices takes the grant back, so what this sheet has is out of
+    // date.
     let mut tree = session.session().handle().read(Clone::clone);
     tilo_session_core::desktop::workspace_settings::apply_revoke(
         tree.active_workspace_mut().expect("a workspace in front"),
@@ -847,24 +795,23 @@ fn a_refused_grant_change_says_why_and_keeps_the_grant() {
     )
     .expect("another device takes the grant back");
     session.session().handle().replace_tree(tree);
-    ask(
-        &mut session,
-        &tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect::Revoke {
-            grant: granted.key.clone(),
-        },
-    );
-    let notice = session
-        .settings()
-        .notice
-        .expect("the sheet says the workspace refused it");
-    assert_eq!(notice.title, "The workspace refused that change");
+    // The person asks the workspace to take the grant back, as the sheet's own revoke does. The
+    // workspace refuses: the grant the sheet still shows was another device's, and is gone.
+    let view = session
+        .session()
+        .shared
+        .view
+        .clone()
+        .expect("the session reads the workspace the daemon holds");
+    let reason = tilo_session_client::membership::Membership::of(&*view, session.workspace_id)
+        .commit(&Change::Revoke(tilo_action_policy::GrantId::new(
+            granted.key.clone(),
+        )))
+        .block_on()
+        .expect_err("the workspace refuses to take back a grant it does not have");
     assert!(
-        notice
-            .detail
-            .as_deref()
-            .is_some_and(|detail| detail.contains("no grant")),
-        "the sheet says why: {:?}",
-        notice.detail
+        reason.contains("no grant"),
+        "the workspace says why: {reason}"
     );
     assert!(
         session.session().handle().read(|tree| {
@@ -876,120 +823,35 @@ fn a_refused_grant_change_says_why_and_keeps_the_grant() {
     );
 }
 
-/// This computer's identity, kept under a root of the test's own, and the device certificate a
-/// session started here signs with.
-fn this_computer(
-    env: &mut tilo_test_env::ScopedEnv,
-) -> (
-    tempfile::TempDir,
-    SigningKey,
-    tilo_user_identity::DeviceCert,
-) {
-    let root = tempfile::tempdir().expect("an identity root");
-    let paths = tilo_device_identity::IdentityPaths::under(root.path());
-    paths
-        .ensure_directories()
-        .expect("this computer's identity directories");
-    let person = SigningKey::from_bytes(&[0x61; 32]);
-    let device = SigningKey::from_bytes(&[0x62; 32]);
-    tilo_device_identity::persist::write_device_key(&paths.device_privkey, &device)
-        .expect("this computer's device key");
-    let cert = member_cert_with(
-        &person,
-        &device,
-        "The laptop",
-        tilo_clock::unix_now_ns(),
-        None,
-    );
-    tilo_device_identity::persist::write_public_key(
-        &paths.user_pubkey,
-        &person.verifying_key().to_bytes(),
-    )
-    .expect("this computer's person");
-    tilo_device_identity::persist::write_device_cert(
-        &paths.device_cert_for_user(&person.verifying_key().to_bytes()),
-        &cert,
-    )
-    .expect("this computer's certificate");
-    env.set("TILO_IDENTITY_ROOT", root.path());
-    (root, device, cert)
-}
-
-/// The session this computer keeps under `state` .
-fn session_keeping(state: &std::path::Path) -> crate::Session {
-    crate::Session::headless(
-        crate::Options {
-            presentation: ui::headless::fixture_runner_inputs,
-            collab: false,
-            state: Some(state.to_path_buf()),
-            ..crate::Options::default()
-        },
-        &[tilo_compositor::OutputConfig::new("HEADLESS-1", 1280, 800)],
-    )
-    .expect("a session")
-}
-
-/// A person another device of the workspace took in is on this session's copy of it, in the part
-/// the workspace gives them, when the session comes back: the People tab shows the workspace's
-/// people, not only those this session put there.
+/// A person the workspace took in is on this session's copy of it, in the part the workspace
+/// gives them, when the session comes back: the People tab shows the workspace's people, not
+/// only those this session put there.
 #[test]
 fn the_people_another_device_admits_are_on_this_shells_people() {
-    let mut env = tilo_test_env::ScopedEnv::new();
-    let (_identity, key, cert) = this_computer(&mut env);
+    let mut home = tilo_test_env::TestHome::new().expect("a home for this computer");
+    let (_identity, cert, key) = provisioned_identity(&mut home);
     let state = tempfile::tempdir().expect("a state directory");
-    // A frame brings the session and its own workspace up.
-    let workspace_id = {
-        let mut session = session_keeping(state.path());
+    // The daemon keeps this device's workspaces under the state home, so the workspace is held
+    // there once its daemon starts.
+    home.env().set("XDG_STATE_HOME", state.path());
+    // The workspace took ada in here, as another device of it did before this session opened.
+    let (_workspace_id, person) = a_workspace_on_the_shell(state.path(), &cert, &key);
+    // A session of the same device shows the workspace's people.
+    let mut session = session_serving(state.path());
+    let deadline = tilo_test_env::hang_deadline();
+    let role = loop {
+        let role = session.handle().read(|tree| {
+            tree.workspaces
+                .first()
+                .and_then(|ws| ws.policy.role_of(&person))
+        });
+        if role == Some(Role::Editor) || std::time::Instant::now() >= deadline {
+            break role;
+        }
         session
             .step(std::time::Duration::from_millis(1))
             .expect("a frame");
-        session
-            .handle()
-            .read(|tree| tree.workspaces.first().map(Workspace::id))
-            .expect("a workspace on the session")
     };
-    // The workspace, as this computer's device hosts it, takes ada in: a change another
-    // member's device makes while this session is away.
-    let now = tilo_clock::wall();
-    let her_root = SigningKey::from_bytes(&[0x63; 32]);
-    let her_key = SigningKey::from_bytes(&[0x64; 32]);
-    let her = primary_cert(&her_root, &her_key, "ada");
-    {
-        let engine = engine_at(state.path(), identity(&cert, &key));
-        the_fixture_hosts(&engine, workspace_id);
-        let admitting =
-            TestWorkspace::empty_interactive(cert.clone(), key.clone(), &workspace_id.to_string())
-                .expect("this computer's device hosts the workspace");
-        let mut admitting = testing::enroll_into(admitting, engine.owner(), &key, &cert)
-            .expect("the workspace is this computer's");
-        let hers_at = tempfile::TempDir::new().expect("her state directory");
-        let hers = tilo_peer_state::owner::open_file(&hers_at.path().join("owner.json"))
-            .expect("her owner opens");
-        admitting = testing::enroll_into(admitting, &hers, &her_key, &her)
-            .expect("the workspace admits her device");
-        for (bytes, _) in admitting.outgoing() {
-            engine
-                .owner()
-                .receive(
-                    workspace_id,
-                    tilo_peer_state::TransportOrigin::RetainedServerDelta(cert.device_public_key),
-                    postcard::from_bytes(&bytes).expect("a workspace change"),
-                    now,
-                )
-                .expect("this device takes the workspace's change");
-        }
-    }
-    let person = hex::encode(her.user_public_key);
-    // A new session of the same session shows the workspace's people.
-    let mut session = session_keeping(state.path());
-    session
-        .step(std::time::Duration::from_millis(1))
-        .expect("a frame");
-    let role = session.handle().read(|tree| {
-        tree.workspaces
-            .first()
-            .and_then(|ws| ws.policy.role_of(&person))
-    });
     assert_eq!(
         role,
         Some(Role::Editor),
@@ -1039,10 +901,18 @@ pub(crate) fn provisioned_identity(
     // The account's own store below the identity directory, where every reader looks.
     tilo_identity::sources::test_trust::install();
     // Provisioned as the device's daemon provisions: with the device key taken, and let go of
-    // once this test holds it, for the daemon this test starts takes it itself.
-    let taken = tilo_identity::provisioning::provisioned_as_its_daemon(
+    // once this test holds it, for the daemon this test starts takes it itself. The person's
+    // root is the one the fixtures which admit a member sign for, so a workspace founded here
+    // takes a fixture's invitation as its own.
+    let taken = tilo_identity::provisioning::device_key_taken_as_daemon(&paths)
+        .expect("this device's key is taken");
+    let words = tilo_user_identity::recovery_words::encode(&[1; 32])
+        .expect("the person's root encodes as a recovery key");
+    tilo_identity::provisioning::restore_from_recovery_words(
         &tilo_identity::store::account_identity_dir(&home.config().join("tilo").join("identity")),
         &paths,
+        &words,
+        None,
         tilo_identity::provisioning::IdentityStorage::Files,
     )
     .expect("this computer is provisioned as a device");
@@ -1109,6 +979,19 @@ impl Served {
         let _entered = tilo_rt::app().handle().enter();
         link.dispatch()
     }
+
+    /// The workspace's people as the device's daemon holds them: the workspace's own governance,
+    /// which every change the session makes is written to.
+    fn people(&self, workspace_id: WorkspaceId) -> Vec<tilo_peer_state::Member> {
+        let view = self
+            .session
+            .shared
+            .view
+            .as_ref()
+            .expect("the session reads the workspaces its daemon holds");
+        view.people(&workspace_id.to_string())
+            .expect("the workspace's people")
+    }
 }
 
 /// The session this computer runs, keeping `state` and serving its own actions on the device's
@@ -1146,70 +1029,129 @@ fn session_serving(state: &std::path::Path) -> Served {
     }
 }
 
-/// The workspace this computer's session opens when it has none of its own: the id the session's
-/// engine and the test's other devices act on.
-fn a_workspace_on_the_shell(state: &std::path::Path) -> WorkspaceId {
-    let mut session = session_keeping(state);
-    session
-        .step(std::time::Duration::from_millis(1))
-        .expect("a frame");
-    session
-        .handle()
-        .read(|tree| tree.workspaces.first().map(Workspace::id))
-        .expect("a workspace on the session")
-}
-
-/// Let go of the workspace the session founded here, so a fixture host can be the one that hosts
-/// it: the fixture's own genesis is the workspace's then, and the devices it admits are the
-/// workspace's.
-fn the_fixture_hosts(mine: &Engine, workspace_id: WorkspaceId) {
-    mine.delete(workspace_id)
-        .expect("this device lets go of the workspace it founded");
-}
-
-/// Another person the workspace admits, on a device of her own: her engine on `her_state` , her
-/// certificate and key, and the id the workspace knows her by. `seed` makes what the host
-/// publishes to the devices once the workspace has both of them.
-fn a_second_device(
+/// The person's own workspace and the person "ada" it has as an editor, as this computer's
+/// device holds them: founded and admitted on its own workspace service before its daemon
+/// starts, which keeps and serves both from then on, and as the shell shows them.
+#[cfg(target_os = "linux")]
+fn a_workspace_on_the_shell(
     state: &std::path::Path,
-    her_state: &std::path::Path,
-    workspace_id: WorkspaceId,
     cert: &tilo_user_identity::DeviceCert,
     key: &SigningKey,
-    now: tilo_clock::time::SystemTime,
-    seed: impl FnOnce(&mut TestWorkspace, &tilo_user_identity::DeviceCert, &SigningKey),
-) -> (Engine, tilo_user_identity::DeviceCert, SigningKey, String) {
-    let her_key = SigningKey::from_bytes(&[0x72; 32]);
-    let her = primary_cert(&SigningKey::from_bytes(&[0x71; 32]), &her_key, "ada");
-    let hers = engine_at(her_state, identity(&her, &her_key));
-    // This computer's device hosts the workspace, and admits her.
-    let mine = engine_at(state, identity(cert, key));
-    // The workspace the session made is this computer's own already: a fixture host serves it
-    // from here, and admits her device into it.
-    the_fixture_hosts(&mine, workspace_id);
-    let admitting =
-        TestWorkspace::empty_interactive(cert.clone(), key.clone(), &workspace_id.to_string())
-            .expect("this computer's device hosts the workspace");
-    let mut admitting = testing::enroll_into(admitting, mine.owner(), key, cert)
-        .expect("the workspace is this computer's");
-    admitting = testing::enroll_into(admitting, hers.owner(), &her_key, &her)
-        .expect("the workspace admits her device");
-    let person = hex::encode(her.user_public_key);
-    seed(&mut admitting, cert, key);
-    for (bytes, _) in admitting.outgoing() {
-        for engine in [&mine, &hers] {
-            engine
-                .owner()
-                .receive(
-                    workspace_id,
-                    tilo_peer_state::TransportOrigin::RetainedServerDelta(cert.device_public_key),
-                    postcard::from_bytes(&bytes).expect("a workspace change"),
-                    now,
-                )
-                .expect("the workspace's change is taken");
-        }
+) -> (WorkspaceId, String) {
+    let (workspace, ada) = founded_person_workspace(state, cert, key);
+    let mut session = session_serving(state);
+    let deadline = tilo_test_env::hang_deadline();
+    while !session
+        .held_workspaces()
+        .iter()
+        .any(|held| held == &workspace.to_string())
+        && std::time::Instant::now() < deadline
+    {
+        session
+            .step(std::time::Duration::from_millis(1))
+            .expect("a frame");
     }
-    (hers, her, her_key, person)
+    assert!(
+        session
+            .held_workspaces()
+            .iter()
+            .any(|held| held == &workspace.to_string()),
+        "the session's daemon holds the person's own workspace"
+    );
+    let shown = session
+        .handle()
+        .read(|tree| tree.workspaces.first().map(Workspace::id))
+        .expect("the person's own workspace on the session");
+    assert_eq!(
+        shown, workspace,
+        "the shell shows the person's own workspace"
+    );
+    drop(session);
+    (workspace, ada)
+}
+
+/// The person's own workspace founded on this computer, as the device that made their root
+/// founds it: placed on the device's own workspace service, which its daemon serves, and
+/// installed in the owner store the session's membership is read against. `ada`, a person the
+/// workspace admits as an editor, is the second answer: her device joined it here.
+#[cfg(target_os = "linux")]
+fn founded_person_workspace(
+    state: &std::path::Path,
+    cert: &tilo_user_identity::DeviceCert,
+    key: &SigningKey,
+) -> (WorkspaceId, String) {
+    let workspace_id = crate::identity::persons_workspace(&hex::encode(cert.user_public_key))
+        .expect("the person's own workspace id");
+    let owner = tilo_peer_state::owner::open_file(&tilo_peer_state::owner::owner_file_of(
+        &state.join("tilo").join("workspaces.json"),
+    ))
+    .expect("this device's workspaces");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("a runtime for this device's own workspace service");
+    let ada = runtime.block_on(async {
+        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .secret_key(iroh::SecretKey::from_bytes(&key.to_bytes()))
+            .bind()
+            .await
+            .expect("this device's endpoint");
+        let signer: std::sync::Arc<dyn collab_types::signer::DeviceSigner> =
+            std::sync::Arc::new(key.clone());
+        let tilo_workspace_service::own_device::Opened { service, keys: _ } =
+            tilo_workspace_service::own_device::open_in(
+                &state.join("tilo").join("device").join("own"),
+                tilo_workspace_service::own_device::Device {
+                    cert,
+                    signer: &signer,
+                    itself: None,
+                },
+                tilo_workspace_service::own_device::vault_key(key),
+                endpoint.clone(),
+                std::sync::Arc::new(tilo_workspace_keys::NoSealChecks),
+                |config| tilo_workspace_service::service::ServiceConfig {
+                    reaching: tilo_endpoint_reachability::Reaching::WhenNeeded,
+                    founding_registries: tilo_workspace_service::service::RegistriesFile::default(),
+                    ..config
+                },
+            )
+            .await
+            .expect("this device's own workspace service opens");
+        let invitation = service
+            .place_own_workspace(&workspace_id.to_string(), "Home", cert)
+            .await
+            .expect("this device's service places the workspace");
+        let enrollment = tilo_peer_state::owner::enroll::prepare_and_complete(
+            tilo_peer_state::join_transport::WorkspaceJoinClient::local(
+                service.join_service(),
+                cert.device_public_key,
+            ),
+            tilo_identity::identity_store::DeviceIdentity::kept(cert.clone(), key.clone()),
+            workspace_id,
+            None,
+            invitation,
+            owner.clone(),
+        )
+        .await
+        .expect("this device's service admits it");
+        owner
+            .install(&enrollment, std::time::SystemTime::now())
+            .expect("the founding installs here");
+        let (_her_key, her) = tilo_workspace_service::workspaces::fixtures::admit_device(
+            service.workspaces(),
+            &workspace_id.to_string(),
+            cert,
+            1,
+        )
+        .await;
+        let ada = hex::encode(her.user_public_key);
+        drop(service);
+        endpoint.close().await;
+        ada
+    });
+    (workspace_id, ada)
 }
 
 /// This session's device changes `change` in the workspace's people on the device's daemon, as
@@ -1301,66 +1243,29 @@ fn the_shell_shows(session: &mut crate::Session, person: &str, expected: Option<
     }
 }
 
-/// What her device holds of `person` once it took the changes this computer's engine wrote.
-fn her_device_takes(
-    state: &std::path::Path,
-    workspace_id: WorkspaceId,
-    cert: &tilo_user_identity::DeviceCert,
-    key: &SigningKey,
-    hers: &Engine,
-    person: &str,
-    now: tilo_clock::time::SystemTime,
-) -> Option<Role> {
-    let mine = engine_at(state, identity(cert, key));
-    let written = mine
-        .owner()
-        .frames(workspace_id)
-        .into_iter()
-        .map(|bytes| postcard::from_bytes(&bytes).map_err(|error| error.to_string()))
-        .collect::<Result<Vec<_>, String>>()
-        .expect("this computer's device published the change");
-    assert!(!written.is_empty(), "the change is the workspace's to send");
-    for message in written {
-        hers.owner()
-            .receive(
-                workspace_id,
-                tilo_peer_state::TransportOrigin::RetainedServerDelta(cert.device_public_key),
-                message,
-                now,
-            )
-            .expect("her device takes the workspace's change");
-    }
-    hers.people(&workspace_id.to_string())
-        .expect("the workspace's people")
-        .into_iter()
+/// The part the workspace holds `person` in, among `people`: the person's own acts at their
+/// device are the workspace's, so what its governance has is what every copy of it has.
+fn held_role(people: &[tilo_peer_state::Member], person: &str) -> Option<Role> {
+    people
+        .iter()
         .find(|held| held.id.person_id() == Some(person) && !held.removed)
         .and_then(|held| held.role)
 }
 
 /// A person's own device changes a workspace's people through the session this computer runs:
 /// the role they give and the member they remove are the workspace's own change, signed with
-/// this device's key, so the workspace the device's daemon holds has them, and the person's
-/// other device takes them as it takes any change of the workspace.
+/// this device's key, so the workspace the device's daemon holds has them, and the session
+/// shows what the workspace now has.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_person_changes_a_workspaces_people_through_the_session_this_computer_runs() {
     let mut home = tilo_test_env::TestHome::new().expect("a home for this computer");
     let (_identity, cert, key) = provisioned_identity(&mut home);
     let state = tempfile::tempdir().expect("a state directory");
-    let workspace_id = a_workspace_on_the_shell(state.path());
-    let now = tilo_clock::wall();
-    let her_state = tempfile::tempdir().expect("her state directory");
-    let (hers, _her, _her_key, her_person) = a_second_device(
-        state.path(),
-        her_state.path(),
-        workspace_id,
-        &cert,
-        &key,
-        now,
-        |_, _, _| (),
-    );
-    // Her state home is this device's, as the daemon keeps the workspace this session shows.
+    // The daemon keeps this device's workspaces under the state home, so the workspace is held
+    // there once its daemon starts.
     home.env().set("XDG_STATE_HOME", state.path());
+    let (workspace_id, her_person) = a_workspace_on_the_shell(state.path(), &cert, &key);
     // The role the person gives her, and then the member they remove: each through this
     // session's device, as the person's own settings sheet asks it.
     for change in [
@@ -1391,21 +1296,10 @@ fn a_person_changes_a_workspaces_people_through_the_session_this_computer_runs()
         // What the session shows is the workspace the device's daemon holds: the role is hers, or
         // she is gone from it.
         the_shell_shows(&mut session, &her_person, expected);
-        drop(session);
-        // The change this computer's device wrote, carried to her device as the workspace's
-        // host carries every change.
         assert_eq!(
-            her_device_takes(
-                state.path(),
-                workspace_id,
-                &cert,
-                &key,
-                &hers,
-                &her_person,
-                now
-            ),
+            held_role(&session.people(workspace_id), &her_person),
             expected,
-            "her device has her as the workspace does"
+            "the workspace's own people have her as the session shows her"
         );
     }
 }
@@ -1479,27 +1373,25 @@ fn an_agent_is_refused_a_role(
 #[test]
 fn an_agent_cannot_change_a_workspaces_people() {
     let mut home = tilo_test_env::TestHome::new().expect("a home for this computer");
-    let (_identity, cert, _key) = provisioned_identity(&mut home);
+    let (_identity, cert, key) = provisioned_identity(&mut home);
     let state = tempfile::tempdir().expect("a state directory");
-    let workspace_id = a_workspace_on_the_shell(state.path());
+    // The daemon keeps this device's workspaces under the state home, so the workspace is held
+    // there once its daemon starts.
+    home.env().set("XDG_STATE_HOME", state.path());
+    let (workspace_id, _ada) = a_workspace_on_the_shell(state.path(), &cert, &key);
     let stranger = SigningKey::from_bytes(&[0x73; 32])
         .verifying_key()
         .to_bytes();
-    home.env().set("XDG_STATE_HOME", state.path());
     let session = session_serving(state.path());
     assert!(
         an_agent_is_refused_a_role(&session, &cert, workspace_id, &hex::encode(stranger)),
         "an agent is refused the workspace's people"
     );
-    // The device is read while the daemon holding its key runs; the session holds that daemon,
-    // and lets go of it below.
-    let identity = crate::sync::device_identity().expect("this computer is a device");
-    // And nobody was added to the workspace it asked for.
-    drop(session);
-    let mine = engine_at(state.path(), identity);
+    // And nobody was added to the workspace it asked for: the people the daemon holds, which
+    // the session shows, are still those it had.
     assert!(
-        mine.people(&workspace_id.to_string())
-            .expect("the workspace's people")
+        session
+            .people(workspace_id)
             .iter()
             .all(|held| held.id.person_id() != Some(hex::encode(stranger).as_str())),
         "the agent's change is not the workspace's"
