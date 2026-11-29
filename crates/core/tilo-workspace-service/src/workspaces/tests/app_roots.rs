@@ -1,0 +1,218 @@
+//! An app version's types are declared before its root is written: installing an app, or moving
+//! it to a version that declares a type the one before did not, leaves the store judging that
+//! version's kinds, or the root write is refused as `Undeclared`.
+
+use collab_types::store::wire::Command;
+use collab_types::store::{Cell, Resource, Value};
+use tilo_actions::remote::ReceiptStatus;
+use tilo_resource_store::Stamp;
+
+use super::super::fixtures;
+
+/// A host serving its own member copies, as a device does, the workspace it made, and the
+/// service: what makes the app's root, and its record, this device's own write.
+async fn hosting(name: &str) -> (tempfile::TempDir, fixtures::TestHost, String) {
+    let dir = tempfile::tempdir().expect("a state directory");
+    let (key, cert) = super::hosting_device();
+    let server = super::test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    workspaces.set_member_device(std::sync::Arc::new(super::super::MemberDevice {
+        cert: cert.clone(),
+        signer: std::sync::Arc::new(key.clone()),
+    }));
+    let workspace = workspaces
+        .create(name)
+        .await
+        .expect("this host makes a workspace")
+        .workspace;
+    (dir, server, workspace)
+}
+
+/// A compiled surface declaring one record per kind, each with a `title` and the app's own
+/// `type` verb.
+fn surface(kinds: &[&str]) -> Vec<u8> {
+    use std::fmt::Write as _;
+    let mut toml = String::new();
+    for kind in kinds {
+        write!(
+            toml,
+            "[[resources]]\nkind = \"{kind}\"\nlabel = \"{kind}\"\nversion = 1\nfields = [{{ path = \"title\", type = \"text\" }}]\n\n[[resources.verbs]]\nid = \"type\"\nkind = \"undoable\"\n\n"
+        )
+        .expect("a String takes text");
+    }
+    tilo_surface_compile::compile(&toml)
+        .expect("a surface")
+        .into_bytes()
+}
+
+/// Install `app` at the version whose surface is `surface` (`None` for a version that names
+/// none) through the workspace's published `install-app`, as opening an app the device holds
+/// asks for it.
+async fn install(
+    workspaces: &super::super::Workspaces,
+    workspace: &str,
+    app: &str,
+    surface: Option<&[u8]>,
+    version: &str,
+) {
+    let mut release = serde_json::json!({
+        "app": app,
+        "version": version,
+        "package": "00".repeat(32),
+        "publisher": "00".repeat(32),
+        "dev": true,
+    });
+    if let Some(surface) = surface {
+        release["surface"] = blake3::hash(surface).to_hex().to_string().into();
+    }
+    let request = fixtures::request(workspace, "install-app", release);
+    let caller = fixtures::caller(workspaces.device_cert()).in_workspace(workspace);
+    let receipt = workspaces
+        .providers()
+        .invoke(&caller, request)
+        .expect("the device answers its workspace's install")
+        .await
+        .expect("the install answers")
+        .expect("the workspace takes the install");
+    assert!(
+        matches!(receipt.status, ReceiptStatus::Completed { .. }),
+        "the install completes: {:?}",
+        receipt.status
+    );
+}
+
+/// Make `app`'s root of `kind` in `workspace`, as the app's runtime makes it when the app is
+/// installed or its record is first read.
+async fn make_root(
+    workspaces: &super::super::Workspaces,
+    workspace: &str,
+    app: &str,
+    kind: &str,
+) -> Result<(), String> {
+    workspaces
+        .own_resource_command(
+            workspace,
+            app,
+            Command::Put {
+                kind: kind.to_owned(),
+                id: format!("root-{kind}"),
+                resource: Resource {
+                    readers: "*".to_owned(),
+                    parent: None,
+                    order: None,
+                    fields: [("title".to_owned(), Cell::One(Value::Text("root".into())))].into(),
+                },
+                stamp: Stamp {
+                    verb: "type".to_owned(),
+                    invoker: hex::encode(workspaces.device_cert().user_public_key),
+                    invocation: format!("root-{kind}"),
+                    ..Stamp::default()
+                },
+            },
+            Vec::new(),
+        )
+        .await
+        .map(drop)
+}
+
+/// A fresh workspace that installs an app declares the version's types before the app's root is
+/// written: the write is judged, not refused as a kind no surface declares.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_installs_version_is_declared_before_its_root_is_written() {
+    const APP: &str = "test.root.install";
+    const ROOT: &str = "tl.test.root.App";
+    let (_state, server, workspace) = hosting("Roots").await;
+    let workspaces = server.workspaces();
+    let surface = surface(&[ROOT]);
+    workspaces.declare_package_surface(APP, &surface);
+    let refused = make_root(workspaces, &workspace, APP, ROOT)
+        .await
+        .expect_err("a workspace that runs no version of the app declares none of its kinds");
+    assert!(
+        refused.contains("Undeclared"),
+        "the root is refused by no declared type: {refused}"
+    );
+    install(workspaces, &workspace, APP, Some(&surface), "1.0.0").await;
+    make_root(workspaces, &workspace, APP, ROOT)
+        .await
+        .expect("the installed version's root is written");
+    server.shutdown().await;
+}
+
+/// Moving the workspace to a version that declares a type the one before did not declares it
+/// before the new version's root is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upgrades_version_is_declared_before_its_new_root_is_written() {
+    const APP: &str = "test.root.upgrade";
+    const OLD: &str = "tl.test.root.Old";
+    const NEW: &str = "tl.test.root.New";
+    let (_state, server, workspace) = hosting("Upgrades").await;
+    let workspaces = server.workspaces();
+    let first = surface(&[OLD]);
+    workspaces.declare_package_surface(APP, &first);
+    install(workspaces, &workspace, APP, Some(&first), "1.0.0").await;
+    make_root(workspaces, &workspace, APP, OLD)
+        .await
+        .expect("the first version's root is written");
+    let second = surface(&[NEW]);
+    workspaces.declare_package_surface(APP, &second);
+    install(workspaces, &workspace, APP, Some(&second), "2.0.0").await;
+    make_root(workspaces, &workspace, APP, NEW)
+        .await
+        .expect("the new version's root is written");
+    server.shutdown().await;
+}
+
+/// A version installed while its surface is nowhere here declares nothing yet, and the store
+/// looks again once its surface is here — so a surface that arrives between two writes, with
+/// nothing telling this process it did (a surface another start kept in the content store),
+/// declares the version before its root is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_whose_surface_arrives_later_declares_before_its_root_is_written() {
+    const APP: &str = "test.root.late";
+    const ROOT: &str = "tl.test.late.App";
+    if !tilo_test_env::in_own_process_here(
+        module_path!(),
+        "a_version_whose_surface_arrives_later_declares_before_its_root_is_written",
+    ) {
+        return;
+    }
+    let (state, server, workspace) = hosting("Late surface").await;
+    let workspaces = server.workspaces();
+    let surface = surface(&[ROOT]);
+    let hash = blake3::hash(&surface).to_hex().to_string();
+    // The workspace runs a version whose surface this device does not hold.
+    install(workspaces, &workspace, APP, Some(&surface), "1.0.0").await;
+    let refused = make_root(workspaces, &workspace, APP, ROOT)
+        .await
+        .expect_err("the version's surface is nowhere here, so its kind is not declared");
+    assert!(
+        refused.contains("Undeclared"),
+        "the root is refused by no declared type: {refused}"
+    );
+    // The surface arrives as the content store of a start that kept it: no count moves here.
+    let surfaces = state.path().join("surfaces");
+    std::fs::create_dir_all(&surfaces).expect("the content store");
+    std::fs::write(surfaces.join(&hash), &surface).expect("the surface is kept");
+    make_root(workspaces, &workspace, APP, ROOT)
+        .await
+        .expect("the store looks again and writes the version's root");
+    server.shutdown().await;
+}
+
+/// A version the workspace runs whose record names no surface is judged by the surface this
+/// device runs the app with, as a reader of its records reads it: its root is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_that_names_no_surface_declares_what_the_device_runs() {
+    const APP: &str = "test.root.nosurface";
+    const ROOT: &str = "tl.test.nosurface.App";
+    let (_state, server, workspace) = hosting("No surface").await;
+    let workspaces = server.workspaces();
+    let surface = surface(&[ROOT]);
+    workspaces.declare_package_surface(APP, &surface);
+    install(workspaces, &workspace, APP, None, "1.0.0").await;
+    make_root(workspaces, &workspace, APP, ROOT)
+        .await
+        .expect("the surface this device runs the app with judges its record");
+    server.shutdown().await;
+}

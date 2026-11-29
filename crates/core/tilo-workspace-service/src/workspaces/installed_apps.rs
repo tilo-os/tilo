@@ -155,6 +155,46 @@ impl Workspaces {
         }
     }
 
+    /// The compiled surface of the version `workspace` runs of `app`, here: the one this device
+    /// runs the app with, the bytes it keeps, the one its package store holds, or the workspace's
+    /// answer — asked for when it is nowhere here and waited for as long as a call waits. `None`
+    /// for an app the workspace runs no version of, or a version whose surface does not come.
+    ///
+    /// What the store declares the app's types from: a record of it written before its surface is
+    /// here is refused as a kind no surface declares.
+    pub async fn running_surface(&self, workspace: &str, app: &str) -> Option<Vec<u8>> {
+        let state = self.workspace(workspace).await.ok()?;
+        let hash = state
+            .lock()
+            .await
+            .peer()
+            .governance()
+            .app_version(app)?
+            .release
+            .surface;
+        if hash.is_empty() {
+            // A version that names no surface leaves it unknown: the package installed here says
+            // what it publishes.
+            return collab_types::app_surface::bytes_of(app).map(<[u8]>::to_vec);
+        }
+        if let Some(bytes) = crate::surfaces::kept(app, &hash) {
+            // Named here, so the store declares the version's types on its next look.
+            crate::surfaces::keep(&hash, &bytes);
+            return Some(bytes);
+        }
+        // A member that has the version answers with its surface; the wait is bounded, and one
+        // that does not come leaves the app's types not readable here yet.
+        let _ = self.ask_surface(workspace, app, &hash).await;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if let Some(bytes) = crate::surfaces::read(&hash) {
+                crate::surfaces::keep(&hash, &bytes);
+                return Some(bytes);
+            }
+        }
+        None
+    }
+
     /// Whether `workspace` runs a version of `app` now, none of it still to come.
     ///
     /// # Errors

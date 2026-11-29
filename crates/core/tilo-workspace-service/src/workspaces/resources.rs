@@ -180,6 +180,9 @@ pub(super) struct Resources {
     unsnapshotted: BTreeSet<String>,
     /// The surface each app the workspace runs is declared at, by app.
     declared: BTreeMap<String, [u8; 32]>,
+    /// The apps whose version's surface is not here, so their types are not declared yet, by the
+    /// hash that surface names: the store looks again when one arrives, whichever way it comes.
+    undeclared: BTreeMap<String, [u8; 32]>,
     /// The surfaces named and arrived on this device, and the heads of the apps whose versions
     /// the store last read to declare their types: unchanged, there is nothing new to find.
     looked: (u64, [u8; 32]),
@@ -356,6 +359,7 @@ impl Resources {
             used,
             unsnapshotted,
             declared: BTreeMap::new(),
+            undeclared: BTreeMap::new(),
             looked: (u64::MAX, [0; 32]),
             readers: None,
             opened: BTreeMap::new(),
@@ -948,11 +952,27 @@ impl HostedWorkspace {
         // Read from the apps' heads, and the versions read only when they move: a write of a
         // record costs a heads read, not every app's version built into a map again.
         let heads = apps_heads_hash(&self.peer());
-        if self.resources.looked != (named, heads) {
+        // A version whose surface is not here leaves the store declaring none of its types, and a
+        // write of it is refused as a kind no surface declares. Such an app is looked for again
+        // once its surface is here, by whatever route it came: a package installed here, content
+        // a member sent, or a surface another start kept in the store.
+        let retry = self
+            .resources
+            .undeclared
+            .values()
+            .any(|hash| crate::surfaces::holds(&hex::encode(hash)));
+        if self.resources.looked != (named, heads) || retry {
             let running: BTreeMap<String, [u8; 32]> = (self.peer().governance().app_versions())
                 .into_iter()
                 .filter_map(|installed| {
-                    Some((installed.release.surface_hash()?, installed.release))
+                    // A version that names no surface leaves it unknown, never empty: the surface
+                    // this device runs the app with is what its record is judged by, as a reader
+                    // of it reads the same ([`super::InWorkspace`]'s `installed_surface`).
+                    let hash = installed
+                        .release
+                        .surface_hash()
+                        .or_else(|| collab_types::app_surface::hash_of(&installed.release.app))?;
+                    Some((hash, installed.release))
                 })
                 .map(|(hash, release)| (release.app, hash))
                 .collect();
@@ -965,14 +985,28 @@ impl HostedWorkspace {
                             || surfaces.system_resource(app, &surface.kind).is_some())
                 })
                 .collect();
+            let mut unresolvable: BTreeMap<String, [u8; 32]> = BTreeMap::new();
             for (app, hash) in &running {
-                if self.resources.declared.get(app) != Some(hash)
-                    && let Some(resources) = running_types(surfaces, app, hash)
-                {
-                    self.resources.declared.insert(app.clone(), *hash);
-                    types.extend(resources.into_iter().map(|surface| (app.clone(), surface)));
+                if self.resources.declared.get(app) == Some(hash) {
+                    continue;
+                }
+                match running_types(surfaces, app, hash) {
+                    Some(resources) => {
+                        self.resources.declared.insert(app.clone(), *hash);
+                        types.extend(resources.into_iter().map(|surface| (app.clone(), surface)));
+                    }
+                    None => {
+                        unresolvable.insert(app.clone(), *hash);
+                    }
                 }
             }
+            if !unresolvable.is_empty() {
+                tracing::debug!(
+                    apps = %unresolvable.keys().cloned().collect::<Vec<_>>().join(", "),
+                    "the store waits for the surfaces of versions the workspace runs"
+                );
+            }
+            self.resources.undeclared = unresolvable;
             self.resources.looked = (named, heads);
             {
                 let mut store = self.resources.store_mut();

@@ -847,6 +847,11 @@ impl Workspaces {
         app: &str,
         package: Option<&Package>,
     ) -> Result<(), String> {
+        // The store declares the version's types from the surface it names, and a version's
+        // surface is content of the workspace: one this device does not hold yet is asked for
+        // before the root is written, so the write is judged rather than refused as a kind no
+        // surface declares. A surface that does not come leaves the write to say so.
+        let _ = self.running_surface(workspace, app).await;
         let person = hex::encode(self.device_person());
         let records = self.running(app)?;
         let route = tilo_peer_state::document_frame::DocumentRoute {

@@ -17,6 +17,8 @@ use crate::workspaces::fixtures::given;
 use tilo_peer_state::fixture::member_cert;
 
 pub(crate) mod admission_cost;
+#[cfg(feature = "apps")]
+mod app_roots;
 mod change_log;
 mod declared_kinds;
 mod frames;
