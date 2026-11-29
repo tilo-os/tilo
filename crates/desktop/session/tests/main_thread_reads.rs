@@ -34,6 +34,20 @@ fn main() {
     drive();
 }
 
+/// A stand-in for the kernel's accelerometer under `/sys/bus/iio/devices`: the device and the
+/// three axes production reads, held upright, under a root of the test's own.
+#[cfg(target_os = "linux")]
+fn sensor() -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("a sensor root");
+    let device = root.path().join("iio:device0");
+    std::fs::create_dir(&device).expect("a sensor");
+    for (axis, raw) in [("x", 0), ("y", -9), ("z", 0)] {
+        std::fs::write(device.join(format!("in_accel_{axis}_raw")), raw.to_string())
+            .expect("a reading");
+    }
+    root
+}
+
 /// An app's notification arrives: its banner asks for the app's artwork.
 #[cfg(target_os = "linux")]
 fn notification(
@@ -143,7 +157,7 @@ fn drive() {
 
     use tilo_compositor::OutputConfig;
     use tilo_session::desktop_services::{Bus, Buses, DesktopServices};
-    use tilo_session::{Lists, Options, Session};
+    use tilo_session::{Accelerometer, Lists, Options, Session};
     use tilo_session_core::desktop::verbs::{SEARCH_RESOURCE, SHELL_RESOURCE};
 
     let _home = tilo_test_env::TestHome::new().expect("a home of its own");
@@ -169,16 +183,22 @@ fn drive() {
         )
         .expect("the desktop services"),
     );
+    // The sensor the session reads is the test's own, under a root production's constructor is
+    // given: a machine this build host may or may not have takes no part in what it reads. The
+    // panel the output names is a built-in one, so the reader asks it for samples while the test
+    // runs, and the audit says whether any of that reached the main thread.
+    let sensor = sensor();
     let mut session = Session::headless(
         Options {
             desktop: Some(Rc::clone(&desktop)),
             // What the binary reads of this device: the installed apps, the machine's own and the
             // catalogue, followed by a worker.
             lists: Lists::of_device(),
+            accelerometer: Accelerometer::At(sensor.path().to_path_buf()),
             wake,
             ..Options::default()
         },
-        &[OutputConfig::new("HEADLESS-1", 1280, 800)],
+        &[OutputConfig::new("eDP-1", 1280, 800)],
     )
     .expect("the session");
     for _ in 0..3 {
