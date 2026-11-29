@@ -414,7 +414,8 @@ impl DaemonShell {
     /// `serial` the compositor issued: a call an app's window makes that names it runs as the
     /// person, once, and a question it raises stands at `at`. Sent without waiting: a press the
     /// daemon hears late proves nothing, and the call it makes possible waits for it. Presses go
-    /// over the link one at a time, in the order they were pressed ([`serving_presses`]).
+    /// over the link in the order they were pressed, each written and not waited for
+    /// ([`serving_presses`]).
     pub fn press(
         &self,
         window: u64,
@@ -626,10 +627,12 @@ impl DaemonShell {
     }
 }
 
-/// Hand the person's presses to the daemon one at a time, in the order they were pressed: the
-/// compositor issues their serials in order, and the daemon decides a call naming a serial it has
-/// attested past, so an earlier press may never arrive after a later one. The task holds the
-/// shell weakly: a desktop whose shell is gone waits for nothing.
+/// Hand the person's presses to the daemon in the order they were pressed: the compositor issues
+/// their serials in order, and the daemon decides a call naming a serial it has attested past, so
+/// an earlier press may never arrive after a later one. Each is written to the link and not
+/// waited for, so a daemon slow to answer one delays no later press; its answer is matched by the
+/// call's id as it returns and dropped. The task holds the shell weakly: a desktop whose shell is
+/// gone waits for nothing.
 async fn serving_presses(
     inner: std::sync::Weak<Inner>,
     mut waiting: tokio::sync::mpsc::UnboundedReceiver<Press>,
@@ -643,8 +646,11 @@ async fn serving_presses(
             serial: press.serial,
             at: press.at,
         };
-        if let Err(error) = inner.ask(call).await {
-            tracing::debug!(%error, "the device's daemon was not told of the person's press");
+        match inner.link.as_ref() {
+            Ok(link) => link.tell(call),
+            Err(error) => {
+                tracing::debug!(%error, "the device's daemon was not told of the person's press");
+            }
         }
     }
 }

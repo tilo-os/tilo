@@ -1890,6 +1890,14 @@ impl ShellClient {
         }
     }
 
+    /// Tell the device `call` without waiting for its answer: the link writes what it is told in
+    /// the order it is told, so a call made after this one reaches the daemon after it. The answer
+    /// is dropped. What a call that must arrive on the link in order needs, where the daemon's
+    /// answer may be slow.
+    pub fn tell(&self, call: crate::wire::shell::ShellCall) {
+        self.current().client.notify(Operation::Shell(call));
+    }
+
     /// How the person's workspaces stand: the resources of
     /// `tilo_workspace_service::workspace_view`, read and watched.
     #[must_use]
