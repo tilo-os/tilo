@@ -777,11 +777,12 @@ fn main_thread_cpu_ms() -> u64 {
 }
 
 /// Why a thread may not be interrupted to capture its stack, or `None` when it
-/// may: it is blocked inside a system call (`/proc/<tid>/syscall` gives its
-/// number) other than the memory calls the allocator makes while it holds its
-/// lock. A running thread, one blocked outside a system call (a page fault),
-/// and one inside such a memory call may be inside the allocator, where the
-/// capture would wait on itself for ever.
+/// may: it is on a core, or blocked inside a system call (`/proc/<tid>/syscall`
+/// gives its number) other than the memory calls the allocator makes while it
+/// holds its lock. The handler allocates nothing, so a thread busy on a core is
+/// captured wherever it is: a stall that burns CPU names its stack too. One
+/// blocked outside a system call (a page fault) or inside such a memory call is
+/// left alone, as the kernel may hold it there for as long as the fault takes.
 fn not_interruptible(syscall: &str) -> Option<String> {
     /// The system calls glibc's allocator makes with an arena locked.
     const ALLOCATOR_SYSCALLS: [libc::c_long; 6] = [
@@ -799,7 +800,7 @@ fn not_interruptible(syscall: &str) -> Option<String> {
             "it was in memory system call {number}, which the allocator makes with its lock held"
         )),
         Ok(_) => Some("it was blocked outside a system call (a page fault)".into()),
-        Err(_) if first == "running" => Some("it was running".into()),
+        Err(_) if first == "running" => None,
         Err(_) => Some(format!("its system call state is unreadable ({first:?})")),
     }
 }
@@ -849,7 +850,8 @@ fn not_interruptible_waiting_in(wchan: &str) -> Option<String> {
     if wchan.trim_start_matches('_').starts_with("futex_") || BLOCKING_WAITS.contains(&wchan) {
         None
     } else if wchan.is_empty() || wchan == "0" {
-        Some("it was running, and its system call state is unreadable".into())
+        // On a core: captured, as a running thread whose system call reads is.
+        None
     } else {
         Some(format!(
             "it was waiting in {wchan}, which may be inside the allocator, and its system \
@@ -1071,8 +1073,8 @@ fn sample_main_thread() -> ThreadReport {
 }
 
 /// Wait until every thread in `signalled` has answered `ask` or `deadline`
-/// passes. A main thread initially left alone because it was running is
-/// revisited meanwhile: it can already be asleep by the time the others'
+/// passes. A main thread initially left alone (in a page fault, or a memory
+/// call of the allocator) is revisited meanwhile: it can already be asleep by the time the others'
 /// stacks arrive, under the same allocator exclusions and deadline.
 fn wait_for_captures(
     ask: &capture::Ask,
@@ -1277,10 +1279,7 @@ mod tests {
             not_interruptible("-1 0x7ffd 0x7f12").is_some(),
             "a page fault"
         );
-        assert!(
-            not_interruptible("running").is_some(),
-            "on a core, perhaps allocating"
-        );
+        assert_eq!(not_interruptible("running"), None, "on a core");
         assert!(not_interruptible("").is_some(), "unreadable");
         // An undumpable process cannot read its threads' system calls; the
         // wait channel stands in.
@@ -1294,18 +1293,20 @@ mod tests {
         ] {
             assert_eq!(not_interruptible_waiting_in(wait), None, "{wait}");
         }
-        for wait in [
-            "",
-            "0",
-            "rwsem_down_write_slowpath",
-            "folio_wait_bit_common",
-        ] {
+        for wait in ["", "0"] {
+            assert_eq!(
+                not_interruptible_waiting_in(wait),
+                None,
+                "on a core: {wait:?}"
+            );
+        }
+        for wait in ["rwsem_down_write_slowpath", "folio_wait_bit_common"] {
             assert!(not_interruptible_waiting_in(wait).is_some(), "{wait:?}");
         }
     }
 
     #[test]
-    fn a_running_thread_is_reported_without_being_interrupted() {
+    fn a_running_thread_is_captured_where_it_spins() {
         use std::sync::atomic::AtomicBool;
         install_capture_handler();
         let stop = Arc::new(AtomicBool::new(false));
@@ -1333,8 +1334,10 @@ mod tests {
             .find(|thread| thread.name == "liveness-spin")
             .expect("the spinning thread is listed");
         assert!(
-            listed.backtrace.starts_with("not interrupted:"),
-            "a thread on a core must not be interrupted: {listed:#?}"
+            listed
+                .backtrace
+                .contains("a_running_thread_is_captured_where_it_spins"),
+            "a thread busy on a core names where it spins: {listed:#?}"
         );
     }
 
@@ -1392,47 +1395,25 @@ mod tests {
     }
 
     #[test]
-    fn capture_revisits_a_running_thread_after_it_parks() {
-        use std::sync::atomic::AtomicBool;
+    fn capture_revisits_a_thread_left_alone_once_it_waits() {
         install_capture_handler();
         let _one = ONE_DUMP_AT_A_TIME.lock();
-        let park = Arc::new(AtomicBool::new(false));
-        let worker_park = Arc::clone(&park);
         let (ready_tx, ready) = std::sync::mpsc::channel();
         let (release_tx, release) = std::sync::mpsc::channel::<()>();
         let worker = std::thread::spawn(move || {
             ready_tx.send(gettid()).unwrap();
-            while !worker_park.load(Ordering::Acquire) {
-                std::hint::spin_loop();
-            }
             let _ = release.recv();
         });
         let tid = tilo_test_env::recv("the worker's thread id", &ready);
-        // Sending readiness can itself still be finishing a futex wake. Observe
-        // the spin rather than assuming the channel handoff proves it. As in
-        // production, undumpable processes use the wait channel fallback.
-        let deadline = tilo_test_env::hang_deadline();
-        let initially_running = loop {
-            let running = if let Ok(syscall) =
-                std::fs::read_to_string(format!("/proc/self/task/{tid}/syscall"))
-            {
-                syscall.trim() == "running"
-            } else {
-                let observed = report(tid, String::new());
-                observed.state == "R" && not_interruptible_waiting_in(&observed.wait).is_some()
-            };
-            if running {
-                break true;
-            }
-            if Instant::now() >= deadline {
-                break false;
-            }
-            std::thread::yield_now();
-        };
+        tilo_test_env::wait_until("the worker to wait in a system call", || {
+            why_not_interruptible(tid).is_none()
+                && std::fs::read_to_string(format!("/proc/self/task/{tid}/syscall"))
+                    .is_ok_and(|syscall| syscall.trim() != "running")
+        });
+        // Left alone at first, as one in a page fault is: revisited as the dump waits.
         let ask = capture::Ask::new(&[tid]);
-        let mut left_alone = vec![(tid, "it was running".into())];
+        let mut left_alone = vec![(tid, "it was blocked outside a system call".into())];
         let mut signalled = Vec::new();
-        park.store(true, Ordering::Release);
         wait_for_captures(
             &ask,
             tid,
@@ -1443,10 +1424,6 @@ mod tests {
         let frames = ask.frames(tid);
         drop(release_tx);
         worker.join().unwrap();
-        assert!(
-            initially_running,
-            "initial running state was not observable"
-        );
         assert!(left_alone.is_empty(), "never revisited: {left_alone:?}");
         assert!(
             frames.is_some_and(|frames| frames.contains("recv")),
