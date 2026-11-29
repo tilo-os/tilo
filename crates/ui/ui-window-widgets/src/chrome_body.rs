@@ -209,38 +209,6 @@ impl ChromeBody {
         }
     }
 
-    /// The band past a square body's open side its shadow may fall in: the side facing away from
-    /// the screen edge it stands on, as far as the body's own lift can paint. The lift's
-    /// [`shadow_bounds`] are the shadow's real extent, so the band never guesses a reach that
-    /// clips a larger shadow or leaves a smaller one painting where it may not.
-    fn open_side_reach(&self, rect: Rect, theme: &Theme) -> Rect {
-        let Some(bounds) = tilo_ui_base::surface::floating_lift(theme)
-            .iter()
-            .filter_map(|token| tilo_ui_base::surface::shadow_bounds(rect, token))
-            .reduce(|one, two| one.union(two))
-        else {
-            return Rect::new(rect.x0, rect.y1, rect.x1, rect.y1);
-        };
-        match self.edge {
-            ChromeEdge::Top => {
-                let reach = (bounds.y1 - rect.y1).max(0.0);
-                Rect::new(rect.x0, rect.y1, rect.x1, rect.y1 + reach)
-            }
-            ChromeEdge::Bottom => {
-                let reach = (rect.y0 - bounds.y0).max(0.0);
-                Rect::new(rect.x0, rect.y0 - reach, rect.x1, rect.y0)
-            }
-            ChromeEdge::Leading => {
-                let reach = (bounds.x1 - rect.x1).max(0.0);
-                Rect::new(rect.x1, rect.y0, rect.x1 + reach, rect.y1)
-            }
-            ChromeEdge::Trailing => {
-                let reach = (rect.x0 - bounds.x0).max(0.0);
-                Rect::new(rect.x0 - reach, rect.y0, rect.x0, rect.y1)
-            }
-        }
-    }
-
     fn paint_body(&self, scene: &mut Scene, transform: Affine, theme: &Theme) {
         let rect = self.inner().get_rect();
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
@@ -255,14 +223,9 @@ impl ChromeBody {
             // A rounded body floats over what it covers: its shadow falls outside it only,
             // so what shows through is not darkened.
             tilo_ui_base::surface::floating_shadow(scene, transform, rect, radius, 1.0, theme);
-        } else {
-            // A square body stands on its screen edge: its shadow falls only past its open
-            // side, onto what it covers (below a top bar, beside a side rail).
-            let cast = self.open_side_reach(rect, theme);
-            scene.push_clip_layer(vello::peniko::Fill::NonZero, transform, &cast);
-            tilo_ui_base::surface::floating_shadow(scene, transform, rect, 0.0, 1.0, theme);
-            scene.pop_layer();
         }
+        // A square body stands on its screen edge: a bar casts no shadow there, and no rim
+        // either. It reaches the edge in one colour, and one 1 px hairline marks its open side.
         let finish = theme.chrome_material(self.material);
         // A rounded body over the shell's wallpaper — a dock, a floating bar — is a floating
         // surface a person must see above the picture: it stands one level up off the wallpaper,
@@ -304,10 +267,13 @@ impl ChromeBody {
         );
         // The band's edge is the floating surfaces' one (`chrome::panel_border`), or the border a
         // theme draws round everything: a band stands over whatever wallpaper is under it as a
-        // menu or a card does. A square band runs to its screen edges, so it draws the edge only
-        // on its open side.
-        let (width, ink) = tilo_ui_base::surface::border(theme)
-            .unwrap_or_else(|| (1.0, tilo_ui_base::chrome::panel_border(theme)));
+        // menu or a card does. A square band runs to its screen edges, so it draws one 1 px edge
+        // on its open side, kept on the edge itself.
+        let (width, ink) = match self.shape {
+            ChromeShape::Square => (1.0, tilo_ui_base::chrome::panel_border(theme)),
+            ChromeShape::Rounded => tilo_ui_base::surface::border(theme)
+                .unwrap_or_else(|| (1.0, tilo_ui_base::chrome::panel_border(theme))),
+        };
         if ink.components[3] <= 0.0 {
             return;
         }
