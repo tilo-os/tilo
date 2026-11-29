@@ -1783,7 +1783,7 @@ mod wallpaper_tests {
     #[test]
     fn a_wallpaper_url_names_the_content_it_carries() {
         assert_eq!(
-            wallpaper_hash("tilo-blob://b".repeat(64).as_str()),
+            wallpaper_hash(&format!("tilo-blob://{}", "b".repeat(64))),
             Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
         );
         assert_eq!(wallpaper_hash("tilo-blob://"), None);
