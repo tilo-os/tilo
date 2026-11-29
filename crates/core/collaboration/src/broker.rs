@@ -3410,7 +3410,10 @@ async fn drive_shovel(
                     tilo_startup_metrics::startup_mark("collab-settings-linked");
                     live_activity_link = link_live_activity(&route.channel, &inbound_tx);
                     if let Some(link) = live_activity_link.as_ref() {
-                        link.flush(true).await;
+                        // What the app is doing is the shell's to show, not the route's to wait
+                        // for: its write goes now, and the route is ready without the store's
+                        // answer.
+                        link.flush_in_background(true);
                     }
                     tilo_startup_metrics::startup_mark("collab-activity-linked");
                     if let Some(requests) = unrouted_directory.take() {
@@ -4540,6 +4543,20 @@ impl LiveActivityLink {
         if let Err(error) = self.handle.show(unsent.activity.as_ref()).await {
             tracing::warn!(%error, "live activity: the shell did not take it");
         }
+    }
+
+    /// Send the app's activity without the route waiting for the shell to take it: what the app
+    /// shows is written now, and the route it joined is ready before the shell's answer.
+    fn flush_in_background(&self, resend: bool) {
+        let Some(unsent) = super::channel_live_activity::take_unsent(resend) else {
+            return;
+        };
+        let handle = self.handle.clone();
+        tokio::task::spawn_local(async move {
+            if let Err(error) = handle.show(unsent.activity.as_ref()).await {
+                tracing::warn!(%error, "live activity: the shell did not take it");
+            }
+        });
     }
 }
 

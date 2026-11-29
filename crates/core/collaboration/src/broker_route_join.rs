@@ -139,6 +139,16 @@ pub(super) async fn join_route(
     // workspace) names no app, so the store refuses any command on it and it has no record of
     // its own: it asks nothing of the store.
     let cluster_route = spec.app_id.is_empty();
+    // A chain's head names whichever of the chain's parts is the newest and holds nothing of its
+    // own: opening it asks the store for that record, which holds none, and the part arrives on
+    // its own route. It keeps no record, no channel keys and no streams of its own, so it asks for
+    // no launch binding, and the chain's later parts arrive on their routes.
+    let chain_head = spec
+        .document
+        .as_deref()
+        .and_then(collab_types::document::DocumentId::parse)
+        .is_some_and(|record| record.is_chain_head());
+
     // Whether the workspace seals what it keeps: asked first, and where the host admits this
     // connection, so a record the app may not open ends its route here, with the host's reason.
     let sealed = if cluster_route {
@@ -156,16 +166,7 @@ pub(super) async fn join_route(
     };
     tilo_startup_metrics::startup_mark("collab-join-channel");
 
-    // A chain's head names whichever of the chain's parts is the newest and holds nothing of its
-    // own: opening it asks the store for that record, which holds none, and the part arrives on
-    // its own route. So this route keeps no record, no channel keys and no streams of its own,
-    // and the chain's later parts arrive on theirs.
-    if spec
-        .document
-        .as_deref()
-        .and_then(collab_types::document::DocumentId::parse)
-        .is_some_and(|record| record.is_chain_head())
-    {
+    if chain_head {
         inbound_tx.state.document_reads.chain_head(&channel_id)?;
         record_sync::ask_head(&channel, spec, inbound_tx).await?;
         tilo_startup_metrics::startup_mark("collab-join-chain-head");
@@ -224,13 +225,19 @@ pub(super) async fn join_route(
     // what it holds and the app merges it; from then on each notice of the record changing
     // reads the changes the app lacks. A cluster route names no record and follows none.
     let frontier = record_sync::Frontier::default();
-    // The context stream is subscribed before the first read, so a change made while the read
-    // is out is announced and not lost.
+    // The record's context is followed in the background: its subscription is asked for here,
+    // before the first read, so a change made while it is out is announced and not lost, and the
+    // route is joined without waiting for the store to answer it. Its content is subscribed before
+    // the read as well, and is waited for: what the record references is served from it.
     let changed = std::rc::Rc::new(tokio::sync::Notify::new());
-    let ((), ()) = tokio::join!(
-        spawn_context_stream(&channel, Some(std::rc::Rc::clone(&changed)), inbound_tx),
-        spawn_content_stream(&channel, spec.clone(), inbound_tx),
-    );
+    {
+        let (channel, inbound_tx) = (channel.clone(), inbound_tx.clone());
+        let changed = std::rc::Rc::clone(&changed);
+        tokio::task::spawn_local(async move {
+            spawn_context_stream(&channel, Some(changed), &inbound_tx).await;
+        });
+    }
+    spawn_content_stream(&channel, spec.clone(), inbound_tx).await;
     let record = if cluster_route {
         inbound_tx.state.document_reads.ready(&channel_id)?;
         None
