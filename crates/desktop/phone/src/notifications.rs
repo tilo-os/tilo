@@ -47,7 +47,7 @@ impl Notices {
     /// The daemon did not answer what the person was told.
     pub fn catch_up(
         &mut self,
-        device: &tilo_runtime::in_process::Device,
+        device: &tilo_runtime::in_process::PersonActions,
         workspace: &str,
         notifier: &dyn Notifier,
     ) -> Result<(), String> {

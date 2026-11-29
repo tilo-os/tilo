@@ -186,6 +186,7 @@ fn a_phone_is_told_what_waits_while_it_runs_and_through_its_push_endpoint_while_
     told_while_it_runs(&server, &phone, &person);
 
     // What no address is: one naming another device, and one that is no `https` endpoint.
+    let actions = phone.person_actions().expect("the phone's daemon runs");
     let endpoint = push.endpoint("pixel");
     let named = serde_json::json!({
         "kind": "web-push",
@@ -193,7 +194,7 @@ fn a_phone_is_told_what_waits_while_it_runs_and_through_its_push_endpoint_while_
         "key": { "p256dh": p256dh, "auth": auth },
         "device": "aa".repeat(32),
     });
-    let refused = phone.person_action(
+    let refused = actions.person_action(
         &server.workspace,
         person_telling::PROVIDER,
         tilo_person_services::push_addresses::RESOURCE,
@@ -204,7 +205,7 @@ fn a_phone_is_told_what_waits_while_it_runs_and_through_its_push_endpoint_while_
         refused.is_err(),
         "an address naming another device was kept: {refused:?}"
     );
-    let plain = phone.register_web_push_address(
+    let plain = actions.register_web_push_address(
         &server.workspace,
         &format!("http://localhost:{}/push/pixel", push.port),
         &p256dh,
@@ -214,7 +215,7 @@ fn a_phone_is_told_what_waits_while_it_runs_and_through_its_push_endpoint_while_
 
     // The phone hands its host an endpoint; killed, what waits is pushed there with its buttons,
     // and opening the app shows the same notice, not a second.
-    phone
+    actions
         .register_web_push_address(&server.workspace, &endpoint, &p256dh, &auth)
         .expect("the host keeps where the phone is reached");
     let auth = key.auth_bytes().expect("the phone's push auth secret");
@@ -228,6 +229,7 @@ fn told_while_it_runs(
     phone: &tilo_runtime::in_process::Device,
     person: &[u8; 32],
 ) {
+    let actions = phone.person_actions().expect("the phone's daemon runs");
     let told = tilo_person_services::PersonServices::of(&server.workspaces())
         .tell(person, told_with_button("The deploy is waiting", "Deploy"))
         .expect("the person is told");
@@ -236,7 +238,7 @@ fn told_while_it_runs(
     // has.
     let mut notices = Notices::new(None);
     notices
-        .catch_up(phone, &server.workspace, services.notifications.as_ref())
+        .catch_up(&actions, &server.workspace, services.notifications.as_ref())
         .expect("the phone reads what its person was told");
     let shown = recorder.notifications();
     assert_eq!(shown.len(), 1, "one thing waits: {shown:?}");
@@ -275,7 +277,7 @@ fn told_while_it_runs(
     assert_eq!(waiting.link, activation);
     // The app open on the same log shows the one notice, not a second.
     notices
-        .catch_up(phone, &server.workspace, services.notifications.as_ref())
+        .catch_up(&actions, &server.workspace, services.notifications.as_ref())
         .expect("the phone reads the log again");
     assert_eq!(
         recorder.notifications().len(),
@@ -393,7 +395,7 @@ fn pushed_while_it_is_closed(
     let mut notices = Notices::new(Some(auth.to_vec()));
     notices
         .catch_up(
-            &reopened,
+            &reopened.person_actions().expect("the phone's daemon runs"),
             &server.workspace,
             services.notifications.as_ref(),
         )

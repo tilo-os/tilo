@@ -77,8 +77,9 @@ fn a_phone_kept_copy_lists_and_opens_before_its_host_and_joins_it_again_soon() {
 
     // What the person was told is read from the copy the phone keeps, not asked of a host that
     // is away.
+    let actions = phone.person_actions().expect("the phone's daemon runs");
     let told_at = std::time::Instant::now();
-    let told = phone
+    let told = actions
         .told(&server.workspace, 0, 0, "Phone")
         .expect("the phone reads what the person was told from its copy");
     let told_took = told_at.elapsed();
@@ -89,7 +90,7 @@ fn a_phone_kept_copy_lists_and_opens_before_its_host_and_joins_it_again_soon() {
     // A call the host alone answers is refused at once, saying the device keeping the workspace
     // is away, never held for a call's deadline.
     let call_at = std::time::Instant::now();
-    let refused = phone
+    let refused = actions
         .person_action(
             &server.workspace,
             tilo_actions::remote::ACCOUNTS_PROVIDER,

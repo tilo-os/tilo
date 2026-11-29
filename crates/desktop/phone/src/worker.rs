@@ -5,13 +5,13 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tilo_person_services::person_telling;
 use tilo_process_services::notify::Notifier;
-use tilo_runtime::in_process::{App, Device, Devices, FileWatch};
+use tilo_runtime::in_process::{App, Device, Devices, FileWatch, PersonActions};
 
 use crate::notifications::Notices;
 use crate::unified_push;
@@ -111,8 +111,9 @@ impl Worker {
         profile: &Path,
         notifier: Arc<dyn Notifier>,
         runs_apps: Result<(), String>,
-        wake: impl Fn() + Send + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
     ) -> anyhow::Result<Self> {
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         mount();
         let device = Device::start(profile)?;
         let (asks, asked) = std::sync::mpsc::channel();
@@ -132,17 +133,26 @@ impl Worker {
         let serving = Arc::clone(&seen);
         let opened = Arc::clone(&open);
         let watching = Arc::clone(&watches);
+        // What the person was told is read from the workspace's host, which can be away for as
+        // long as a dial waits: that wait is the telling thread's, never the one that answers
+        // the window's asks and reads its workspaces.
+        let (looks, looked) = std::sync::mpsc::sync_channel(1);
+        let telling = Arc::clone(&open);
+        let woken = Arc::clone(&wake);
+        std::thread::Builder::new()
+            .name("tilo-phone-told".into())
+            .spawn(move || tell(&looked, &telling, notifier.as_ref(), woken.as_ref()))?;
         std::thread::Builder::new()
             .name("tilo-phone".into())
             .spawn(move || {
                 serve(
                     device,
                     &asked,
+                    &looks,
                     &serving,
                     &opened,
                     &watching,
-                    notifier.as_ref(),
-                    &wake,
+                    wake.as_ref(),
                 );
             })?;
         Ok(Self {
@@ -291,18 +301,63 @@ struct Watch {
     looked: Instant,
 }
 
+/// What the telling thread looks at: the person's log in `workspace`, through `actions`, with the
+/// workspaces the phone holds (`devices`), where a tapped thing may open.
+struct Look {
+    actions: PersonActions,
+    workspace: String,
+    devices: Devices,
+}
+
+/// Read what the person was told at each look the worker hands over, show what moved, and answer
+/// a tap on one of the phone's notifications: what it is about opens through `open`, which the
+/// worker and then the window take.
+fn tell(
+    looked: &Receiver<Look>,
+    open: &Mutex<Option<(String, String)>>,
+    notifier: &dyn Notifier,
+    wake: &dyn Fn(),
+) {
+    let mut watching = Notices::default();
+    while let Ok(look) = looked.recv() {
+        register(&look.actions, &look.workspace, &mut watching);
+        if let Err(error) = watching.catch_up(&look.actions, &look.workspace, notifier) {
+            tracing::debug!(%error, "what the person was told is not read");
+        }
+        // A tap written by the Android side (`TiloPush`) is taken here, once: a start after it
+        // neither answers it again nor waits on the host for it.
+        let tap_file = unified_push::tap_file();
+        let Some(link) = read_file(tap_file.as_deref()) else {
+            continue;
+        };
+        if let Some(file) = &tap_file {
+            let _ = std::fs::remove_file(file);
+        }
+        // What a tapped thing is about opens in its own workspace where the phone holds it, else
+        // in the one the phone is in.
+        if let Some((there, app)) = tap(&look.actions, &look.workspace, &watching, &link) {
+            let there = there
+                .filter(|there| crate::holds(&look.devices, there))
+                .unwrap_or(look.workspace);
+            *open.lock().unwrap_or_else(PoisonError::into_inner) = Some((there, app));
+            wake();
+        }
+    }
+}
+
 fn serve(
     mut device: Device,
     asked: &Receiver<Ask>,
+    looks: &SyncSender<Look>,
     seen: &Mutex<Seen>,
     open: &Mutex<Option<(String, String)>>,
     watches: &Held,
-    notifier: &dyn Notifier,
     wake: &dyn Fn(),
 ) {
     // The workspace the person picked in the shell's view, while they have picked one.
     let mut picked: Option<String> = None;
-    let mut watching = Notices::default();
+    // The workspace of the tap the phone last moved to, while the window has not taken it.
+    let mut followed: Option<String> = None;
     // Why the person's last sign-in or start was refused: said until they ask again, not only
     // until the next reading of the device, which would take the banner away before it is read.
     let mut told: Option<String> = None;
@@ -327,35 +382,35 @@ fn serve(
                 ..shown.devices.clone()
             }
         });
-        // Before the person picks one, the phone is in their own workspace.
-        let mut workspace = picked.clone().or_else(|| devices.own.clone());
-        let mut opening = None;
-        if let Some(chosen) = workspace.as_deref().filter(|_| devices.signed_in) {
-            register(&device, chosen, &mut watching);
-            if let Err(error) = watching.catch_up(&device, chosen, notifier) {
-                tracing::debug!(%error, "what the person was told is not read");
+        // A tapped thing opens in its own workspace, which the phone moves to as the person's
+        // pick moves it, until the window joined there takes it.
+        let tapped = open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|(there, _)| there.clone());
+        if tapped != followed {
+            if let Some(there) = tapped
+                .as_ref()
+                .filter(|there| crate::holds(&devices, there))
+            {
+                picked = Some(there.clone());
             }
-            // A tap written by the Android side (`TiloPush`) is taken here, once: a start after it
-            // neither answers it again nor waits on the host for it.
-            let tap_file = unified_push::tap_file();
-            if let Some(link) = read_file(tap_file.as_deref()) {
-                if let Some(file) = &tap_file {
-                    let _ = std::fs::remove_file(file);
-                }
-                opening = tap(&device, chosen, &watching, &link);
-            }
+            followed = tapped;
         }
-        // What a tapped thing is about opens in its own workspace where the phone holds it, which
-        // the phone moves to as the person's pick moves it; the window takes it on its next frame.
-        if let Some((there, app)) = opening {
-            let there = there.filter(|there| crate::holds(&devices, there));
-            if there.is_some() {
-                picked.clone_from(&there);
-                workspace.clone_from(&there);
-            }
-            if let Some(there) = &workspace {
-                *open.lock().unwrap_or_else(PoisonError::into_inner) = Some((there.clone(), app));
-                wake();
+        // Before the person picks one, the phone is in their own workspace.
+        let workspace = picked.clone().or_else(|| devices.own.clone());
+        if let Some(chosen) = workspace.as_deref().filter(|_| devices.signed_in) {
+            // A look the telling thread is still busy with is not asked again.
+            match device.person_actions() {
+                Ok(actions) => {
+                    let _ = looks.try_send(Look {
+                        actions,
+                        workspace: chosen.to_owned(),
+                        devices: devices.clone(),
+                    });
+                }
+                Err(error) => tracing::debug!(%error, "what the person was told is not read"),
             }
         }
         let was_picked = picked.is_some() && devices.signed_in;
@@ -419,7 +474,7 @@ fn serve(
 /// Hand this device's push endpoint to the host, once it is one no address was handed over with:
 /// the `UnifiedPush` distributor leaves it where the app's Android half writes it, and a tap or a
 /// push elsewhere uses the same key.
-fn register(device: &Device, workspace: &str, watching: &mut Notices) {
+fn register(device: &PersonActions, workspace: &str, watching: &mut Notices) {
     let (Some(path), Some(data)) = (unified_push::endpoint_file(), tilo_paths::data_dir()) else {
         return;
     };
@@ -458,7 +513,7 @@ fn register(device: &Device, workspace: &str, watching: &mut Notices) {
 /// the button says. Answers what it opens: the app of what the thing is about, and the workspace
 /// that is in where it names one.
 fn tap(
-    device: &Device,
+    device: &PersonActions,
     workspace: &str,
     watching: &Notices,
     link: &str,

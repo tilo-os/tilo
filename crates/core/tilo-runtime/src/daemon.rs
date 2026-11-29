@@ -407,7 +407,7 @@ pub struct Running {
 
 /// The person's services, while they run, for whoever waits for them to.
 #[derive(Default)]
-struct Person {
+pub(crate) struct Person {
     services: Mutex<Starting>,
     /// The part whose services are starting: the copies it opened are readable before the
     /// services they belong to are published ([`Person::set`]).
@@ -476,7 +476,7 @@ impl Person {
     }
 
     /// The person's services once they run, waiting up to `within` for them to start.
-    fn within(&self, within: Duration) -> io::Result<Arc<Daemon>> {
+    pub(crate) fn within(&self, within: Duration) -> io::Result<Arc<Daemon>> {
         let deadline = Instant::now()
             .checked_add(within)
             .unwrap_or_else(Instant::now);
@@ -767,6 +767,12 @@ impl Running {
         within: Duration,
     ) -> io::Result<Arc<crate::device::services::Daemon>> {
         self.person.within(within)
+    }
+
+    /// Where the person's services are waited for, as a thread other than the one keeping this
+    /// daemon holds it.
+    pub(crate) fn person_part(&self) -> Arc<Person> {
+        Arc::clone(&self.person)
     }
 
     /// The person's services once the part started them, before it published them: the copies

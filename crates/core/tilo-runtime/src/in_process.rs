@@ -356,6 +356,133 @@ impl Device {
         })
     }
 
+    /// What reaches the person's own actions as this device: a handle another thread keeps
+    /// while it waits on the workspace's host, so a host that is away holds that thread and
+    /// nothing the device's own thread answers. That thread also waits for the person's services
+    /// to start, as each call does.
+    ///
+    /// # Errors
+    /// The daemon is stopped.
+    pub fn person_actions(&self) -> Result<PersonActions> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the daemon is stopped"))?;
+        Ok(PersonActions {
+            person: running.person_part(),
+            runtime: self.runtime.handle().clone(),
+        })
+    }
+
+    /// Sign this device in with `ticket`, as `tilo login` does: its daemon logs in
+    /// (`devices#logIn`), whether or not a person's identity has the device yet, and its person's
+    /// part starts again as the device the login made, entering where the ticket says. The daemon
+    /// keeps on running: starting it again would lose where it enters until its copy of the
+    /// person's own workspace arrives.
+    ///
+    /// # Errors
+    /// The text is no ticket, the issuing device is not reached, or the ticket is spent or
+    /// wrong: what the person is told.
+    pub fn log_in(&mut self, ticket: &str, label: &str) -> Result<()> {
+        tilo_api::daemon::who::log_in(ticket.trim(), AGENT, label).map_err(anyhow::Error::msg)?;
+        Self::hold_person();
+        Ok(())
+    }
+
+    /// Start a new person on this device, as a person's own computer's first command does
+    /// (`devices#found`), and start its daemon again to take the person's own workspace up, as
+    /// after a login. A device a person's certificate names already goes on as that person: it is
+    /// neither founded again nor started again.
+    ///
+    /// # Errors
+    /// The daemon refused or did not answer: what the person is told.
+    pub fn found(&mut self) -> Result<()> {
+        if Self::claimed()? {
+            return Ok(());
+        }
+        tilo_api::daemon::this_computer()
+            .and_then(|daemon| daemon.found(&tilo_api::daemon::Founding::default()))
+            .map(drop)
+            .map_err(anyhow::Error::msg)?;
+        self.restart()?;
+        Self::hold_person();
+        Ok(())
+    }
+
+    /// The app's windows act as the person this device's certificate names: no launcher binds
+    /// this process to an identity service.
+    fn hold_person() {
+        let read = Self::login_place()
+            .ok()
+            .map(|place| persist::read_owner_cert(place.keys()));
+        if let Some(Ok(Some(cert))) = read {
+            identity::install_source(Some(std::sync::Arc::new(identity::FixedIdentity(
+                identity::LocalIdentity {
+                    group_public_key: cert.user_public_key,
+                    display_name: String::new(),
+                    avatar_color: [0; 3],
+                    device_public_key: Some(cert.device_public_key),
+                },
+            ))));
+        }
+    }
+
+    /// Whether this device's identity names a person its daemon serves.
+    /// Whether a person's identity has this device, whether or not anything answers now.
+    #[must_use]
+    pub fn signed_in() -> bool {
+        Self::claimed().unwrap_or(false)
+    }
+
+    fn claimed() -> Result<bool> {
+        let key = Self::device_key()?;
+        Ok(tilo_device_identity::login::claimed(
+            &Self::login_place()?,
+            &key,
+        ))
+    }
+
+    /// The daemon that served the device before ends, and another takes the device up, as after
+    /// `tilo login`.
+    fn restart(&mut self) -> Result<()> {
+        if let Some(running) = self.running.take() {
+            running.stop()?;
+        }
+        self.running = Some(Running::start(&self.profile)?);
+        Ok(())
+    }
+
+    /// This device's public key: the key the daemon in this process took, never read again.
+    fn device_key() -> Result<[u8; 32]> {
+        tilo_device_identity::persist::device_public_key(&tilo_api::calls::device_keys())
+            .context("this device's key")
+    }
+
+    /// Stop the daemon: what the app does as it ends.
+    ///
+    /// # Errors
+    /// The daemon did not stop cleanly.
+    pub fn stop(mut self) -> Result<()> {
+        if let Some(running) = self.running.take() {
+            running.stop()?;
+        }
+        Ok(())
+    }
+}
+
+/// The agent such a device's login names: the person's own, as `tilo login` names it with no agent
+/// given.
+const AGENT: &str = "Your agent";
+
+/// The person's own actions as a device makes them, off the thread that keeps the device: see
+/// [`Device::person_actions`].
+#[derive(Clone)]
+pub struct PersonActions {
+    person: std::sync::Arc<crate::daemon::Person>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl PersonActions {
     /// A call of one of the person's own actions in `workspace`, made as them on this device,
     /// through the one dispatch every call of theirs takes (`tilo.telling`'s, whose answers the
     /// workspace's host keeps, and any action of the workspace itself): the same path the
@@ -373,12 +500,9 @@ impl Device {
         action: &str,
         arguments: serde_json::Map<String, Value>,
     ) -> Result<Value> {
-        let running = self
-            .running
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("the daemon is stopped"))?;
-        let services = running
-            .services(SERVICES_STARTING)
+        let services = self
+            .person
+            .within(SERVICES_STARTING)
             .context("the person's services did not start")?;
         let pending = services.person_action(
             workspace,
@@ -504,106 +628,7 @@ impl Device {
         )?;
         serde_json::from_value(answer).context("what was acknowledged does not read")
     }
-
-    /// Sign this device in with `ticket`, as `tilo login` does: its daemon logs in
-    /// (`devices#logIn`), whether or not a person's identity has the device yet, and its person's
-    /// part starts again as the device the login made, entering where the ticket says. The daemon
-    /// keeps on running: starting it again would lose where it enters until its copy of the
-    /// person's own workspace arrives.
-    ///
-    /// # Errors
-    /// The text is no ticket, the issuing device is not reached, or the ticket is spent or
-    /// wrong: what the person is told.
-    pub fn log_in(&mut self, ticket: &str, label: &str) -> Result<()> {
-        tilo_api::daemon::who::log_in(ticket.trim(), AGENT, label).map_err(anyhow::Error::msg)?;
-        Self::hold_person();
-        Ok(())
-    }
-
-    /// Start a new person on this device, as a person's own computer's first command does
-    /// (`devices#found`), and start its daemon again to take the person's own workspace up, as
-    /// after a login. A device a person's certificate names already goes on as that person: it is
-    /// neither founded again nor started again.
-    ///
-    /// # Errors
-    /// The daemon refused or did not answer: what the person is told.
-    pub fn found(&mut self) -> Result<()> {
-        if Self::claimed()? {
-            return Ok(());
-        }
-        tilo_api::daemon::this_computer()
-            .and_then(|daemon| daemon.found(&tilo_api::daemon::Founding::default()))
-            .map(drop)
-            .map_err(anyhow::Error::msg)?;
-        self.restart()?;
-        Self::hold_person();
-        Ok(())
-    }
-
-    /// The app's windows act as the person this device's certificate names: no launcher binds
-    /// this process to an identity service.
-    fn hold_person() {
-        let read = Self::login_place()
-            .ok()
-            .map(|place| persist::read_owner_cert(place.keys()));
-        if let Some(Ok(Some(cert))) = read {
-            identity::install_source(Some(std::sync::Arc::new(identity::FixedIdentity(
-                identity::LocalIdentity {
-                    group_public_key: cert.user_public_key,
-                    display_name: String::new(),
-                    avatar_color: [0; 3],
-                    device_public_key: Some(cert.device_public_key),
-                },
-            ))));
-        }
-    }
-
-    /// Whether this device's identity names a person its daemon serves.
-    /// Whether a person's identity has this device, whether or not anything answers now.
-    #[must_use]
-    pub fn signed_in() -> bool {
-        Self::claimed().unwrap_or(false)
-    }
-
-    fn claimed() -> Result<bool> {
-        let key = Self::device_key()?;
-        Ok(tilo_device_identity::login::claimed(
-            &Self::login_place()?,
-            &key,
-        ))
-    }
-
-    /// The daemon that served the device before ends, and another takes the device up, as after
-    /// `tilo login`.
-    fn restart(&mut self) -> Result<()> {
-        if let Some(running) = self.running.take() {
-            running.stop()?;
-        }
-        self.running = Some(Running::start(&self.profile)?);
-        Ok(())
-    }
-
-    /// This device's public key: the key the daemon in this process took, never read again.
-    fn device_key() -> Result<[u8; 32]> {
-        tilo_device_identity::persist::device_public_key(&tilo_api::calls::device_keys())
-            .context("this device's key")
-    }
-
-    /// Stop the daemon: what the app does as it ends.
-    ///
-    /// # Errors
-    /// The daemon did not stop cleanly.
-    pub fn stop(mut self) -> Result<()> {
-        if let Some(running) = self.running.take() {
-            running.stop()?;
-        }
-        Ok(())
-    }
 }
-
-/// The agent such a device's login names: the person's own, as `tilo login` names it with no agent
-/// given.
-const AGENT: &str = "Your agent";
 
 /// `value` as the arguments of an action, which are one JSON object.
 fn arguments_of(value: &impl serde::Serialize) -> Result<serde_json::Map<String, Value>> {
