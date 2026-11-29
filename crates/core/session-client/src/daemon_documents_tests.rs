@@ -449,6 +449,97 @@ fn a_desktop_the_daemon_did_not_start_frames_no_write_of_its_own() {
     );
 }
 
+/// Two presses pressed back to back reach the daemon in the order the compositor issued them: the
+/// shell hands them over one at a time, so a later press never overtakes an earlier one whose
+/// attestation the daemon has not answered yet. That order is what a call naming a serial the
+/// compositor pressed past is decided by.
+#[test]
+fn two_presses_reach_the_daemon_in_the_order_they_were_pressed() {
+    use runtime_collab::wire::shell::{ShellCall, ShellReply};
+    use runtime_collab::wire::{Call, FRAMING, HostFrame, Operation, Reply};
+
+    let runtime = runtime();
+    let (near, far) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (arrived, presses) = std::sync::mpsc::channel();
+    let receiving = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            far.set_nonblocking(true).unwrap();
+            let far = tokio::net::UnixStream::from_std(far).unwrap();
+            let (mut reader, mut writer) = far.into_split();
+            let answered = |id| HostFrame::Reply {
+                id,
+                result: Ok(Reply::Shell(ShellReply::Pressed)),
+            };
+            let Call { id, request } = FRAMING
+                .read_value_async::<_, Call>(&mut reader)
+                .await
+                .unwrap()
+                .unwrap();
+            let Operation::Shell(ShellCall::Press {
+                serial: earlier, ..
+            }) = request
+            else {
+                panic!("the shell told the daemon something else: {request:?}");
+            };
+            arrived.send(earlier).unwrap();
+            // While the earlier press waits for its answer, no later press reaches the daemon.
+            assert!(
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(100),
+                    FRAMING.read_value_async::<_, Call>(&mut reader),
+                )
+                .await
+                .is_err(),
+                "a later press overtook one whose attestation was not answered"
+            );
+            FRAMING
+                .write_value_async(&mut writer, &answered(id))
+                .await
+                .unwrap();
+            let Call { id, request } = FRAMING
+                .read_value_async::<_, Call>(&mut reader)
+                .await
+                .unwrap()
+                .unwrap();
+            let Operation::Shell(ShellCall::Press { serial: later, .. }) = request else {
+                panic!("the shell told the daemon something else: {request:?}");
+            };
+            arrived.send(later).unwrap();
+            FRAMING
+                .write_value_async(&mut writer, &answered(id))
+                .await
+                .unwrap();
+        });
+    });
+    let near = runtime.block_on(async move {
+        near.set_nonblocking(true).unwrap();
+        runtime_collab::ShellClient::open(tokio::net::UnixStream::from_std(near).unwrap()).0
+    });
+    let shell = DaemonShell::new(Ok(near), runtime.handle().clone());
+    shell.press(7, 41, None);
+    shell.press(7, 42, None);
+    assert_eq!(
+        presses
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap(),
+        41,
+        "the earlier press reaches the daemon first"
+    );
+    assert_eq!(
+        presses
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap(),
+        42,
+        "the later press follows it"
+    );
+    drop(shell);
+    receiving.join().unwrap();
+}
+
 #[test]
 fn a_link_is_taken_once() {
     let runtime = runtime();

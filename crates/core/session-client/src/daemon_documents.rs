@@ -253,6 +253,16 @@ struct Inner {
     driver: Arc<std::sync::OnceLock<std::thread::ThreadId>>,
     /// How long a blocking ask waits for the daemon's answer before it fails ([`ASK_DEADLINE`]).
     deadline: std::time::Duration,
+    /// The person's presses waiting to be handed to the daemon, taken one at a time in the order
+    /// they were pressed ([`serving_presses`]).
+    presses: tokio::sync::mpsc::UnboundedSender<Press>,
+}
+
+/// One of the person's presses, waiting to be told to the daemon.
+struct Press {
+    window: u64,
+    serial: u32,
+    at: Option<tilo_actions::remote::asked::PressPoint>,
 }
 
 impl std::fmt::Debug for DaemonShell {
@@ -286,14 +296,18 @@ impl DaemonShell {
                 let _ = noted.set(std::thread::current().id());
             });
         }
-        Self {
-            inner: Arc::new(Inner {
-                link,
-                runtime,
-                driver,
-                deadline,
-            }),
-        }
+        let (presses, waiting) = tokio::sync::mpsc::unbounded_channel();
+        let inner = Arc::new(Inner {
+            link,
+            runtime,
+            driver,
+            deadline,
+            presses,
+        });
+        inner
+            .runtime
+            .spawn(serving_presses(Arc::downgrade(&inner), waiting));
+        Self { inner }
     }
 
     /// The shell link, or why this desktop has none: what its apps' connections are vouched for
@@ -399,19 +413,24 @@ impl DaemonShell {
     /// it), at `at` in it where a pointer or a finger pressed, delivered with the input serial
     /// `serial` the compositor issued: a call an app's window makes that names it runs as the
     /// person, once, and a question it raises stands at `at`. Sent without waiting: a press the
-    /// daemon hears late proves nothing, and the call it makes possible waits for it.
+    /// daemon hears late proves nothing, and the call it makes possible waits for it. Presses go
+    /// over the link one at a time, in the order they were pressed ([`serving_presses`]).
     pub fn press(
         &self,
         window: u64,
         serial: u32,
         at: Option<tilo_actions::remote::asked::PressPoint>,
     ) {
-        let inner = Arc::clone(&self.inner);
-        self.inner.runtime.spawn(async move {
-            if let Err(error) = inner.ask(ShellCall::Press { window, serial, at }).await {
-                tracing::debug!(%error, "the device's daemon was not told of the person's press");
-            }
-        });
+        if self
+            .inner
+            .presses
+            .send(Press { window, serial, at })
+            .is_err()
+        {
+            tracing::debug!(
+                "the device's daemon was not told of the person's press: its connection stopped"
+            );
+        }
     }
 
     /// Ask the device's one dispatch `message` as the person, in `workspace` where it is an
@@ -603,6 +622,29 @@ impl DaemonShell {
         match self.ask(ShellCall::Writes).await? {
             ShellReply::Writes(writes) => Ok(writes),
             other => Err(unexpected(&other)),
+        }
+    }
+}
+
+/// Hand the person's presses to the daemon one at a time, in the order they were pressed: the
+/// compositor issues their serials in order, and the daemon decides a call naming a serial it has
+/// attested past, so an earlier press may never arrive after a later one. The task holds the
+/// shell weakly: a desktop whose shell is gone waits for nothing.
+async fn serving_presses(
+    inner: std::sync::Weak<Inner>,
+    mut waiting: tokio::sync::mpsc::UnboundedReceiver<Press>,
+) {
+    while let Some(press) = waiting.recv().await {
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        let call = ShellCall::Press {
+            window: press.window,
+            serial: press.serial,
+            at: press.at,
+        };
+        if let Err(error) = inner.ask(call).await {
+            tracing::debug!(%error, "the device's daemon was not told of the person's press");
         }
     }
 }
