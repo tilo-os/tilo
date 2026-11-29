@@ -234,7 +234,7 @@ impl AppBrokerState {
                     tilo_actions::InvocationUpdate::Failed {
                         invocation: request.invocation,
                         error: tilo_actions::ActionFailure {
-                            code: "own_device_refused".into(),
+                            code: own_device::REFUSED.into(),
                             message: error.to_string(),
                             details: None,
                             retryable: true,

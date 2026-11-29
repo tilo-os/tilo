@@ -70,6 +70,9 @@ impl Served {
                     serving: seat,
                 }) as Arc<dyn ResourceReads>
             }),
+            published: runtime_collab::wire::shell::device_app(&provider)
+                .map(|app| published(app, &catalogue))
+                .unwrap_or_default(),
             provider: provider.clone(),
             catalogue: RwLock::new(catalogue),
             channel,
@@ -106,6 +109,10 @@ impl Served {
             // The person's own work, run in their session: their apps and programs reach it as
             // any provider, by the workspace's grants.
             (app, Reach::ThisDevice)
+        } else if let Some(app) = runtime_collab::wire::shell::device_app(&provider) {
+            // What only this device has: the person's other devices reach it at its addresses,
+            // through an app the workspace lets drive this one.
+            (app, Reach::Devices)
         } else {
             (crate::shell::SHELL_APP, Reach::ThisDevice)
         };
@@ -146,6 +153,52 @@ impl Served {
     }
 }
 
+/// The resources `catalogue` lists under fixed addresses, as the app `app`'s: where a call naming
+/// one of those addresses finds the provider ([`ActionProvider::published`]).
+pub(super) fn published(app: &str, catalogue: &CataloguePage) -> Vec<tilo_actions::ResourceSpec> {
+    let mut resources: Vec<tilo_actions::ResourceSpec> = Vec::new();
+    let actions = catalogue.rows.iter().filter_map(|row| row.action.as_ref());
+    // A document's edit is its record's, never at an address of its own.
+    for action in actions.filter(|action| action.kind != tilo_actions::OperationKind::Document) {
+        // The call itself reaches the provider over the shell's link: the spec says what the
+        // action is (its contract, its parameters) for the dispatch to admit it, and builds
+        // nothing of its own.
+        let type_id = format!("{app}.{}", action.address.action);
+        let built = type_id.clone();
+        let mut spec = tilo_actions::ActionSpec::typed_operation(
+            action.address.action.clone(),
+            action.action_label.clone(),
+            "",
+            action.kind,
+            type_id,
+            action.params.clone(),
+            move |_| tilo_actions::EncodedAction {
+                type_id: built.clone(),
+                payload: Vec::new(),
+            },
+        );
+        spec.type_mut().contract = action.contract.clone();
+        let resource = &action.address.resource;
+        match resources
+            .iter_mut()
+            .find(|held| held.id.as_str() == resource)
+        {
+            Some(held) => held.actions.push(spec),
+            None => {
+                let mut held = tilo_actions::ResourceSpec::new(
+                    resource.clone(),
+                    action.resource_kind.clone(),
+                    action.resource_label.clone(),
+                )
+                .with_action(spec);
+                held.app_id = Some(app.to_owned());
+                resources.push(held);
+            }
+        }
+    }
+    resources
+}
+
 /// `catalogue`, what the shell says `provider` offers.
 fn read(provider: &str, catalogue: &str) -> Result<CataloguePage, String> {
     serde_json::from_str(catalogue)
@@ -159,6 +212,9 @@ struct LinkProvider {
     /// own snapshot of it ([`crate::seat::SeatReads`]); `None` for every other provider.
     reads: Option<Arc<dyn ResourceReads>>,
     provider: String,
+    /// The resources it publishes under fixed addresses: a device provider's, read off the listing
+    /// it was offered with; none for any other.
+    published: Vec<tilo_actions::ResourceSpec>,
     /// What the shell last said the provider offers.
     catalogue: RwLock<CataloguePage>,
     /// The handle the shell answers this provider's calls on.
@@ -398,6 +454,10 @@ fn standing(receipt: &InvocationReceipt) -> Option<InvocationUpdate> {
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl ActionProvider for LinkProvider {
+    fn published(&self) -> Vec<tilo_actions::ResourceSpec> {
+        self.published.clone()
+    }
+
     /// The seat reads what the session publishes; no other provider a shell serves reads records.
     fn resource_reads(&self) -> Option<Arc<dyn ResourceReads>> {
         self.reads.clone()

@@ -314,6 +314,8 @@ pub(crate) use approval::person_approved;
 mod cancel_tests;
 mod host_action_admission;
 mod invocation_update;
+#[cfg(test)]
+mod two_devices_tests;
 pub use jobs::{JobEffects, JobHandlers};
 mod jobs;
 mod launchable;

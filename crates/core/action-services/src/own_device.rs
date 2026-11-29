@@ -30,6 +30,10 @@ pub fn missing_drive_grant(app: &str, device: &[u8; 32]) -> String {
     )
 }
 
+/// The failure code of an own-device invocation the other device refused: its words are that
+/// device's refusal, which the caller is told as a refusal.
+pub const REFUSED: &str = "own_device_refused";
+
 /// The provider that answers own-device invocations under.
 pub const PROVIDER: &str = "tilo.own-device";
 /// The resource the invocation is an action of.

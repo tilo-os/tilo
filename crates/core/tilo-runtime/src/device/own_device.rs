@@ -160,7 +160,8 @@ fn outcome_of(answer: Option<Result<InvocationUpdate, ActionCallError>>) -> OwnD
             "unsettled",
             format!("the action on that device did not settle: {update:?}"),
         )),
-        Some(Err(error)) => Err(failure("own_device_refused", error.to_string())),
+        Some(Err(ActionCallError::Refused { reason })) => Err(failure(own_device::REFUSED, reason)),
+        Some(Err(error)) => Err(failure(own_device::REFUSED, error.to_string())),
         None => Err(failure(
             "own_device_abandoned",
             "the device's answer was dropped before it arrived".into(),
@@ -415,6 +416,13 @@ mod tests {
                     "unsettled",
                     &format!("the action on that device did not settle: {item:?}"),
                 ),
+            ),
+            (
+                "refused there, in its words",
+                Some(Err(ActionCallError::Refused {
+                    reason: "no grant names the app here".into(),
+                })),
+                ours("own_device_refused", "no grant names the app here"),
             ),
             (
                 "not permitted there",

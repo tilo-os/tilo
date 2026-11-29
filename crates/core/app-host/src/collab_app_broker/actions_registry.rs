@@ -120,7 +120,15 @@ impl AppBrokerState {
             let receipt = self.action_invoke_with_origin(caller, None, None, None, &inner);
             return Ok(self
                 .until_ended(caller.clone(), inner.invocation, receipt)
-                .map(move |result| Ok(answered(outer, started_ms, &verb, &who, result))));
+                .map(move |result| {
+                    Ok(answered(
+                        outer,
+                        started_ms,
+                        &verb,
+                        &who,
+                        refused_there(result),
+                    ))
+                }));
         }
         // The row whose target the address names: what the catalogue lists by the app, the
         // resource and the verb, and whose provider answers it.
@@ -237,6 +245,24 @@ impl AppBrokerState {
             }));
         });
         answer
+    }
+}
+
+/// `ended`, an own-device invocation's end, with a refusal by the other device told as the
+/// refusal it is, in that device's words: it ran nowhere.
+fn refused_there(
+    ended: Result<InvocationReceipt, ActionCallError>,
+) -> Result<InvocationReceipt, ActionCallError> {
+    match ended {
+        Ok(InvocationReceipt {
+            status: ReceiptStatus::Failed { error },
+            ..
+        }) if error.code == tilo_action_services::own_device::REFUSED => {
+            Err(ActionCallError::Refused {
+                reason: error.message,
+            })
+        }
+        other => other,
     }
 }
 

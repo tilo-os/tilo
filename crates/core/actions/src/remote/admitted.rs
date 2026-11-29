@@ -105,6 +105,11 @@ pub trait Admits {
     /// The actions it offers.
     fn rows(&self) -> Vec<PlacedAction>;
 
+    /// The resources it publishes under fixed addresses ([`ActionProvider::published`]).
+    fn published(&self) -> Vec<crate::ResourceSpec> {
+        Vec::new()
+    }
+
     /// Start `request`, which the dispatch admitted for `caller`.
     ///
     /// # Errors
@@ -152,6 +157,10 @@ pub trait Admits {
 }
 
 impl<T: Admits> ActionProvider for T {
+    fn published(&self) -> Vec<crate::ResourceSpec> {
+        Admits::published(self)
+    }
+
     fn query(
         &self,
         _caller: &Caller,

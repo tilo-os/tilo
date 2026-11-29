@@ -18,6 +18,8 @@ pub mod browser;
 /// The workspace's own folder as the device serves it: a file put into it, and Files' verbs on it.
 pub mod device_files;
 
+pub mod device_offers;
+
 pub mod downloaded_apps;
 
 pub mod environment_commands;

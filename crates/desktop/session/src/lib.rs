@@ -361,6 +361,8 @@ mod privacy;
 pub use power::system_service;
 mod backup_disks;
 #[cfg(target_os = "linux")]
+mod device_offers;
+#[cfg(target_os = "linux")]
 mod media_controls;
 #[cfg(target_os = "linux")]
 mod program_asks;

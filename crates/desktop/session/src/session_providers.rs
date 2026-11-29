@@ -33,6 +33,8 @@ pub(crate) struct SeatProviders {
     pub(crate) models: Arc<ModelSteps>,
     /// The person's settings sections, where this session publishes them.
     pub(crate) settings: Option<Arc<SettingsSteps>>,
+    /// What only this device has, as the person's other devices read it.
+    pub(crate) offers: Arc<crate::device_offers::DeviceOffers>,
 }
 
 /// The seat's providers as the daemon reaches them: what tells it they offer something new.
@@ -57,12 +59,14 @@ pub(crate) fn serve_on(shell: &ShellClient, parts: SeatProviders) -> SeatServed 
         machines,
         models,
         settings,
+        offers,
     } = parts;
     provide(shell, &served, activity);
     provide(shell, &served, machines);
     provide(shell, &served, models);
     provide(shell, &served, ServerAccountApi::session());
     provide(shell, &served, crate::backup_disks::BackupDisks::new());
+    provide(shell, &served, offers);
     if let Some(settings) = settings {
         provide(shell, &served, settings);
     }

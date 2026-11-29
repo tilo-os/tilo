@@ -711,6 +711,24 @@ pub const PERSON_PROVIDERS: &[(&str, &str)] = &[
     ("so.tilo.migrate.engine", "so.tilo.migrate"),
 ];
 
+/// The providers a shell serves for its device, each with the application the dispatch admits its
+/// calls under: what only this device has, which the person's other devices read through an app
+/// the workspace lets drive it, decided by that grant. Each is reached at the fixed addresses its
+/// listing names.
+pub const DEVICE_PROVIDERS: &[(&str, &str)] = &[(
+    tilo_actions::remote::DEVICE_OFFERS_PROVIDER,
+    tilo_actions::remote::DEVICE_APP,
+)];
+
+/// The application the dispatch admits the calls of `provider` under, when it is one a shell
+/// serves for its device ([`DEVICE_PROVIDERS`]).
+#[must_use]
+pub fn device_app(provider: &str) -> Option<&'static str> {
+    DEVICE_PROVIDERS
+        .iter()
+        .find_map(|(served, app)| (*served == provider).then_some(*app))
+}
+
 /// The application the dispatch admits the calls of `provider` under, when it is one of the
 /// [`SEAT_PROVIDERS`].
 #[must_use]
@@ -729,13 +747,14 @@ pub fn person_app(provider: &str) -> Option<&'static str> {
         .find_map(|(served, app)| (*served == provider).then_some(*app))
 }
 
-/// Whether `provider` is one a shell serves: its own, one of the [`SEAT_PROVIDERS`], one of the
-/// [`PERSON_PROVIDERS`], never one the device or an app answers.
+/// Whether `provider` is one a shell serves: its own, one of the [`SEAT_PROVIDERS`], the
+/// [`PERSON_PROVIDERS`] or the [`DEVICE_PROVIDERS`], never one the device or an app answers.
 #[must_use]
 pub fn serves(provider: &str) -> bool {
     provider == tilo_actions::remote::session_actions::PROVIDER
         || seat_app(provider).is_some()
         || person_app(provider).is_some()
+        || device_app(provider).is_some()
         || provider
             .strip_prefix(SHELL_PROVIDERS)
             .is_some_and(|name| !name.is_empty())

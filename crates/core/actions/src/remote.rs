@@ -442,6 +442,12 @@ pub const MODERATED_APP: &str = "so.tilo.chat";
 /// workspace's vault (`tilo_workspace_records::models::MODEL_VAULT_STEPS`).
 pub const MODELS_PROVIDER: &str = "tilo.models";
 
+/// The provider a person's session answers what only its device has under, read by another of
+/// the person's devices (`tilo_action_services::device_offers`).
+pub const DEVICE_OFFERS_PROVIDER: &str = "tilo.session.device";
+/// The app those offers are an action of: the device's own resources.
+pub const DEVICE_APP: &str = "so.tilo.device";
+
 /// The provider a person's log of what they were told answers under. Its provider declares its
 /// actions (`tilo_person_services::person_telling`); what this crate knows of it is that a
 /// workspace's host keeps it (`tilo_action_services::WORKSPACE_KEPT_PROVIDERS`).
