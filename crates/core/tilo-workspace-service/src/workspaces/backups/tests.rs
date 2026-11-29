@@ -947,3 +947,159 @@ fn the_plans_surface_file_is_what_the_service_publishes() {
          regenerate it with UPDATE_SNAPSHOTS=1"
     );
 }
+
+/// What `workspace`'s governance says, with its own id taken out of every path: its members
+/// (each one's whole role, the parts given them, whether they administer it and their name), its
+/// own roles and who holds them, and each grant given in it but by whom.
+async fn governance(setup: &Setup, workspace: &str) -> serde_json::Value {
+    use tilo_action_policy::Grantee;
+    let policy = setup.workspaces().policy_of(workspace).await.unwrap();
+    let summary = setup.workspaces().summary(workspace).await.unwrap();
+    let path = |node: &tilo_action_policy::TreePath| node.with_workspace(workspace, "W");
+    let members: BTreeMap<String, serde_json::Value> = summary
+        .members
+        .iter()
+        .map(|member| {
+            let person = member.id.person_id().unwrap_or_default().to_owned();
+            let scopes: Vec<_> = policy
+                .members
+                .get(&person)
+                .into_iter()
+                .flat_map(|held| &held.scopes)
+                .map(|entry| (path(&entry.scope), entry.role))
+                .collect();
+            let view = json!({
+                "role": policy.whole_role_of(&person),
+                "scopes": serde_json::to_value(scopes).unwrap(),
+                "administrator": member.administrator,
+                "name": member.name,
+                "removed": member.removed,
+            });
+            (person, view)
+        })
+        .collect();
+    let mut grants: Vec<_> = policy
+        .grants
+        .iter()
+        .filter(|grant| !matches!(grant.grantee, Grantee::Device(_)))
+        .map(|grant| {
+            serde_json::to_value((
+                &grant.grantee,
+                path(&grant.node),
+                &grant.kinds,
+                &grant.answer,
+            ))
+            .unwrap()
+            .to_string()
+        })
+        .collect();
+    grants.sort();
+    json!({
+        "owner": policy.owner,
+        "members": members,
+        "custom_roles": policy.custom_roles,
+        "assigned_roles": policy.assigned_roles,
+        "everyone": policy.everyone.iter().map(|entry| (path(&entry.scope), entry.role)).collect::<Vec<_>>(),
+        "grants": grants,
+    })
+}
+
+/// A run brought back whole brings the workspace's people back with it: each member in the
+/// place they held and under their name, the parts of it shared with someone, its own roles and
+/// who holds them, and the grants given in it, the one an app's records stand on among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_restore_brings_back_its_members_roles_and_grants() {
+    use crate::workspaces::{AddMemberRequest, MemberPlace};
+    use tilo_action_policy::{Answer, Change, Grant, Grantee, TreePath};
+    use tilo_action_types::KindSet;
+    use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new(dir.path(), None).await;
+    let workspaces = setup.workspaces();
+    let workspace = setup.workspace.as_str();
+    let me = hex::encode(workspaces.device_cert().user_public_key);
+    let (ada, grace, linus) = ([0xa1; 32], [0xb2; 32], [0xc3; 32]);
+    for (person, place, name) in [
+        (ada, MemberPlace::Role(Role::Editor), "Ada"),
+        (grace, MemberPlace::Administrator, "Grace"),
+        (linus, MemberPlace::Role(Role::Viewer), "Linus"),
+    ] {
+        workspaces
+            .add_member(
+                workspace,
+                workspaces.device_cert(),
+                AddMemberRequest {
+                    request_id: rand::random(),
+                    user_public_key: person,
+                    place,
+                    name: Some(name.to_owned()),
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let change = |change: Change| async move {
+        workspaces
+            .commit_own_change(
+                workspace,
+                WorkspaceMembershipCommand::Member { change },
+                None,
+            )
+            .await
+            .unwrap();
+    };
+    change(Change::Grant(tilo_action_policy::roles::app_records_grant(
+        workspace, APP, &me,
+    )))
+    .await;
+    change(Change::Grant(Grant::new(
+        "ada-comments",
+        Grantee::person(hex::encode(ada)),
+        TreePath::workspace(workspace).app(APP),
+        KindSet::READ_UNDOABLE,
+        Answer::Allow,
+        Grantee::person(me.clone()),
+    )))
+    .await;
+    change(Change::DefineRole {
+        id: "reviewers".to_owned(),
+        name: "Reviewers".to_owned(),
+    })
+    .await;
+    change(Change::SetMemberCustomRole {
+        person: hex::encode(linus),
+        role: "reviewers".to_owned(),
+        assigned: true,
+    })
+    .await;
+    change(Change::SetScopedRole {
+        grantee: Grantee::person(hex::encode([0xd4; 32])),
+        scope: TreePath::workspace(workspace).app(APP),
+        role: Some(Role::Commenter),
+    })
+    .await;
+    let before = governance(&setup, workspace).await;
+    assert_eq!(
+        before["members"].as_object().unwrap().len(),
+        5,
+        "{before:#}"
+    );
+
+    let run = Setup::kept(setup.tick(night(0)).await).remove(0);
+    setup
+        .apply(BackupPlans::RESTORE_RUN.with((
+            Id::from_raw(PLAN.to_owned()),
+            run,
+            "Studio, as it was".to_owned(),
+            Vec::new(),
+            night(0).saturating_add(20),
+        )))
+        .await;
+    let ran = setup.tick(night(0).saturating_add(21)).await;
+    let Ran::Restored(restored, _) = ran else {
+        panic!("the run was not restored: {ran:?}");
+    };
+    let after = governance(&setup, &restored).await;
+    assert_eq!(after, before, "before: {before:#}\nafter: {after:#}");
+    setup.host.shutdown().await;
+}

@@ -1,6 +1,7 @@
 //! The devices that run the plans: each device of an owner reads the plans of the workspaces
 //! it holds ([`Runner::tick`]) and claims the work due as a turn ([`crate::work`]).
 
+mod membership;
 mod restore;
 
 use std::collections::BTreeMap;
@@ -990,6 +991,8 @@ pub(super) mod kept {
     pub const MEMBERS: &str = "members";
     /// The workspace's signed member list, which every member's device checks.
     pub const MEMBER_LOG: &str = "member-log";
+    /// Its policy: who holds which role over which part of it, and every grant given in it.
+    pub const POLICY: &str = "policy";
     /// The keys its files were sealed under.
     pub const FILES_KEYS: &str = "files-keys";
     /// The keys its vault was sealed under.
@@ -1137,6 +1140,14 @@ impl Workspaces {
             },
             members,
         ));
+        if let Some(policy) = self.policy_of(workspace).await {
+            items.push(Item::bytes(
+                What::Governance {
+                    name: kept::POLICY.to_owned(),
+                },
+                serde_json::to_vec(&policy).map_err(|error| error.to_string())?,
+            ));
+        }
         let member_log = {
             let held = self
                 .workspace(workspace)

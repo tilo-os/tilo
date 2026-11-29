@@ -22,6 +22,9 @@ struct Kept {
     content: Vec<Entry>,
     files_keys: Option<key_group::ContentKeys>,
     vault_keys: Option<key_group::ContentKeys>,
+    /// The policy of the workspace the run kept, and its members' names by person.
+    policy: Option<tilo_action_policy::WorkspacePolicy>,
+    names: BTreeMap<String, String>,
 }
 
 impl Runner {
@@ -97,6 +100,10 @@ impl Runner {
             tracing::warn!(%staging, %error, "what a restore staged is not let go of yet");
         }
         let made = made.map_err(|not| Failure::Failed(format!("{}: {}", not.part, not.why)))?;
+        if let Some(policy) = &kept.policy {
+            self.bring_membership(&made.workspace, policy, &kept.names)
+                .await?;
+        }
         self.put_rows(&made.workspace, rows, repository, &kept.content)
             .await?;
         Ok(Ran::Restored(made.workspace, Vec::new()))
@@ -283,6 +290,16 @@ impl Runner {
     }
 }
 
+/// The governance record `entry` keeps, read back from `repository`.
+fn governance<T: serde::de::DeserializeOwned>(
+    repository: &Repository,
+    entry: &Entry,
+) -> tilo_workspace_backup::Result<T> {
+    serde_json::from_slice(&repository.read_entry(entry)?).map_err(|error| {
+        tilo_workspace_backup::Error::Format(format!("the governance the run kept: {error}"))
+    })
+}
+
 /// Every document, content entry and key `run` keeps, read back from `repository`.
 fn read_kept(repository: &Repository, run: &Run) -> tilo_workspace_backup::Result<Kept> {
     let body = repository.body(run)?;
@@ -293,6 +310,8 @@ fn read_kept(repository: &Repository, run: &Run) -> tilo_workspace_backup::Resul
         content: Vec::new(),
         files_keys: None,
         vault_keys: None,
+        policy: None,
+        names: BTreeMap::new(),
     };
     let keys = |entry: &Entry| -> tilo_workspace_backup::Result<Option<key_group::ContentKeys>> {
         let bytes = repository.read_entry(entry)?;
@@ -331,6 +350,16 @@ fn read_kept(repository: &Repository, run: &Run) -> tilo_workspace_backup::Resul
             }
             What::Governance { name } if name == kept::VAULT_KEYS => {
                 kept.vault_keys = keys(&entry)?;
+            }
+            What::Governance { name } if name == kept::POLICY => {
+                kept.policy = Some(governance(repository, &entry)?);
+            }
+            What::Governance { name } if name == kept::MEMBERS => {
+                let members: Vec<collab_types::Member> = governance(repository, &entry)?;
+                kept.names = members
+                    .into_iter()
+                    .filter_map(|member| Some((member.id.person_id()?.to_owned(), member.name)))
+                    .collect();
             }
             What::Governance { .. } => {}
         }
