@@ -22,6 +22,7 @@ mod declared_kinds;
 mod frames;
 #[cfg(feature = "agents")]
 mod host_address;
+mod installed_surfaces;
 mod invitation_read;
 #[cfg(all(feature = "apps", feature = "test-support"))]
 mod keys_outside_the_lock;
