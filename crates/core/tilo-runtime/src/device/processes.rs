@@ -117,6 +117,18 @@ fn remember_handover(app: &str, parts: usize, cached: usize) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((app.to_owned(), parts, cached));
 }
 
+/// What the device's providers published and what the last hand-over handed of it, in bytes.
+#[cfg(feature = "test-support")]
+static LAST_PROVIDED: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+
+/// [`LAST_PROVIDED`], for a test.
+#[cfg(feature = "test-support")]
+pub fn last_provided() -> Option<(usize, usize)> {
+    *LAST_PROVIDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// [`LAST_HANDOVER`], for a test.
 #[cfg(feature = "test-support")]
 pub fn last_handover() -> Option<(String, usize, usize)> {
@@ -794,15 +806,26 @@ impl Processes {
         }
     }
 
-    /// What the registered providers publish, as an instance is handed it: how long the JSON
-    /// list is, and the list sealed (none where no provider publishes a package). A device's
-    /// providers publish more than a packet holds, so it travels beside it, as the module does.
-    fn provided(&self) -> std::io::Result<(u64, Option<Descriptor>)> {
-        let packages = self
+    /// What the providers publish of the packages `uses` names, as an instance is handed it: how
+    /// long the JSON list is, and the list sealed (none where it names none). An instance is
+    /// handed only the packages its app compiles against, so its opening costs the same however
+    /// many the device's providers publish.
+    fn provided(&self, uses: &[String]) -> std::io::Result<(u64, Option<Descriptor>)> {
+        let mut packages = self
             .provided
             .get()
             .map(tilo_workspace_service::workspaces::providers::Providers::packages)
             .unwrap_or_default();
+        #[cfg(feature = "test-support")]
+        let published = serde_json::to_string(&packages).map_or(0, |all| all.len());
+        packages.retain(|package| uses.contains(&package.app));
+        #[cfg(feature = "test-support")]
+        let handed = serde_json::to_string(&packages).map_or(0, |some| some.len());
+        #[cfg(feature = "test-support")]
+        LAST_PROVIDED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace((published, handed));
         if packages.is_empty() {
             return Ok((0, None));
         }
@@ -1059,6 +1082,7 @@ impl Processes {
         // A package the app uses that is installed as an app is another app: its instance reads
         // that app's records from where it keeps them.
         let uses_packages = !module.imports.is_empty();
+        let uses = module.uses()?;
         let module = module.encode();
         let build = Build {
             module: hash(&module),
@@ -1073,7 +1097,7 @@ impl Processes {
             std::collections::BTreeMap::new()
         };
         let (verdicts_len, verdicts) = self.launch_verdicts(&instance, &installed)?;
-        let (provided_len, provided) = self.provided()?;
+        let (provided_len, provided) = self.provided(&uses)?;
         let request = InstanceRequest {
             app: instance.app.clone(),
             workspace: instance.workspace.clone(),

@@ -785,6 +785,54 @@ pub const STD_FILE: &str = "lib/tilo.std.wasm";
 pub const MODULE_FILE: &str = "app.wasm";
 
 impl Module {
+    /// The packages the app's own code uses (`use app.id`), as its module's `tilolang.meta`
+    /// section names them: the providers' packages its instance compiles against are among these.
+    ///
+    /// # Errors
+    /// A section that is not the meta the compiler writes.
+    pub fn uses(&self) -> io::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Uses {
+            #[serde(default)]
+            uses: Vec<String>,
+        }
+        let leb = |at: &mut usize| -> Option<usize> {
+            let (mut value, mut shift) = (0usize, 0u32);
+            loop {
+                let byte = *self.wasm.get(*at)?;
+                *at = at.checked_add(1)?;
+                value |= usize::from(byte & 0x7f).checked_shl(shift)?;
+                if byte & 0x80 == 0 {
+                    return Some(value);
+                }
+                shift = shift.checked_add(7)?;
+            }
+        };
+        let mut at = 8;
+        while let Some(&id) = self.wasm.get(at) {
+            let Some(end) = at
+                .checked_add(1)
+                .and_then(|next| {
+                    at = next;
+                    leb(&mut at)
+                })
+                .and_then(|size| at.checked_add(size))
+            else {
+                break;
+            };
+            let mut name = at;
+            let named = leb(&mut name).and_then(|len| Some((name, name.checked_add(len)?)));
+            if let Some((from, to)) = named.filter(|_| id == 0)
+                && self.wasm.get(from..to) == Some(b"tilolang.meta".as_slice())
+            {
+                let meta = self.wasm.get(to..end).unwrap_or_default();
+                return Ok(serde_json::from_slice::<Uses>(meta)?.uses);
+            }
+            at = end;
+        }
+        Ok(Vec::new())
+    }
+
     /// The module the package payload at `payload` holds.
     ///
     /// # Errors

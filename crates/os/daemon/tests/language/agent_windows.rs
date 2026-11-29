@@ -385,5 +385,18 @@ fn a_restarted_computer_opens_an_installed_app_without_compiling() {
             "the install compiled every module the app runs, so its first open compiles none \
              ({cached} of {parts} came from the cache)"
         );
+        // The device keeps the workspace's vault, accounts and models, whose packages together
+        // outgrow a packet; Sheets compiles against none of them, so its window is handed none.
+        let (published, handed) = tilo_runtime::device::processes::last_provided()
+            .expect("the daemon reports what it handed of the providers' packages");
+        assert!(
+            published > runtime_portal::packet::MAX_PACKET,
+            "the device's providers publish more than a packet holds ({published} bytes)"
+        );
+        assert_eq!(
+            handed,
+            "[]".len(),
+            "Sheets is handed an empty list, not {handed} bytes"
+        );
     });
 }
