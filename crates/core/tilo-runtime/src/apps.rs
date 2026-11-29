@@ -1043,6 +1043,16 @@ impl Apps {
         Some(attested)
     }
 
+    /// Whom the launch `pid` is or descends from acts for, as the daemon recorded it when it
+    /// started the process: the app by itself where it recorded no launch of `app` in
+    /// `workspace` there.
+    pub(crate) fn acts_for(&self, pid: u32, app: &str, workspace: &str) -> ActsFor {
+        self.launched
+            .acting(pid)
+            .filter(|(recorded, inside, _)| recorded == app && inside == workspace)
+            .map_or(ActsFor::App, |(_, _, acts_for)| acts_for)
+    }
+
     /// What process of an app `pid` is, as [`Self::attested`] knows it: a sandboxed launch of the
     /// app's own package (and whether it is its held connection), or a tilolang process. A process
     /// below one is that app's, but never its held connection or its own tilolang process.

@@ -1678,11 +1678,13 @@ pub(crate) fn own_lines(session: &Arc<Daemon>) -> crate::device::processes::OwnL
             .upgrade()
             .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
         let (ours, theirs) = tilo_socket::pair()?;
+        // A held connection's program, which the app host started, reaches the daemon on this
+        // line alone: it acts for whom its launch recorded, the person who holds the connection.
         let at = AppAt {
             app: app.to_owned(),
             workspace: workspace.to_owned(),
             pid,
-            acts_for: crate::seats::ActsFor::App,
+            acts_for: session.apps().acts_for(pid, app, workspace),
         };
         // Closed when the person's part ends, as every connection it serves is.
         let held = session.connections().hold(&ours);

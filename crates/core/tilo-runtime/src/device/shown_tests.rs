@@ -175,12 +175,13 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
         after: None,
         wait_ms: None,
     };
-    // What the program's own connection is told of the record's action.
-    let verdict = |at: &crate::seats::AppAt| {
-        let line = super::live_speaking::tests::app_connection(&daemon, at);
+    // What the program's own connection is told of the record's action: once the device answers
+    // it, waited for while it is still opening the workspace when `settles`.
+    let verdict = |at: &crate::seats::AppAt, settles: bool| {
         let caller = Caller::launched(APP).in_workspace(&workspace);
         let deadline = Instant::now() + tilo_test_env::hang_bound();
         loop {
+            let line = super::live_speaking::tests::app_connection(&daemon, at);
             let answer = line
                 .shown_actions(&caller, ask.clone())
                 .wait_timeout(tilo_test_env::hang_bound())
@@ -193,7 +194,9 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
                         .find(|decision| decision.action == here)
                         .map(|decision| decision.verdict));
                 }
-                Some(Err(error)) if Instant::now() >= deadline => break Err(error.to_string()),
+                Some(Err(error)) if !settles || Instant::now() >= deadline => {
+                    break Err(error.to_string());
+                }
                 other => {
                     assert!(
                         Instant::now() < deadline,
@@ -220,7 +223,7 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
         "on behalf of the person who holds its connection"
     );
     assert_eq!(
-        verdict(&held),
+        verdict(&held, true),
         Ok(Some(ActionVerdict::Allowed)),
         "its holder owns the workspace that keeps the record"
     );
@@ -236,7 +239,7 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
         "another holder's connection acts for them, never this device's person"
     );
     assert_ne!(
-        verdict(&held_by_stranger),
+        verdict(&held_by_stranger, false),
         Ok(Some(ActionVerdict::Allowed)),
         "a holder who is no member of the workspace runs nothing of its record"
     );
@@ -250,7 +253,8 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
             .as_deref(),
         Some(crate::seats::NOBODY_HOLDS),
     );
-    let refused = verdict(&unheld).expect_err("a connection nobody holds is answered nothing");
+    let refused =
+        verdict(&unheld, false).expect_err("a connection nobody holds is answered nothing");
     assert!(
         refused.contains(crate::seats::NOBODY_HOLDS),
         "it is told why in those words: {refused}"

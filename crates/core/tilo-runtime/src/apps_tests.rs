@@ -1496,9 +1496,9 @@ fn a_held_connection_runs_at_the_app_host() {
         "a connection from it is admitted as the app's held connection"
     );
     assert_eq!(
-        apps.launched.acting(pid).map(|(_, _, acts_for)| acts_for),
-        Some(crate::seats::ActsFor::Holder(HOLDER.to_owned())),
-        "on behalf of the person who holds the connection, as its launch recorded"
+        apps.acts_for(pid, BRIDGE, WORKSPACE),
+        crate::seats::ActsFor::Holder(HOLDER.to_owned()),
+        "its native line acts for the person who holds the connection, as its launch recorded"
     );
     assert_eq!(
         *lines.lock().unwrap(),
