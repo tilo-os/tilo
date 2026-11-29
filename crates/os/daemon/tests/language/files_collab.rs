@@ -63,10 +63,17 @@ fn a_branch_holds_the_workspaces_files_and_each_goes_its_own_way() {
             );
         }
 
+        // The backend waits as long as the API allows: a branch makes a workspace, as a create
+        // does, then forks every record into it and seals each file again under its keys, which
+        // outlasts the default wait on a busy computer. Waiting is no reason to answer `202`.
         let (status, branched) = key
-            .post(
+            .request(
+                "POST",
                 BRANCH,
-                &json!({"workspace": source, "name": "Contracts: Acme"}),
+                &[("content-type", "application/json"), ("prefer", "wait=60")],
+                json!({"workspace": source, "name": "Contracts: Acme"})
+                    .to_string()
+                    .as_bytes(),
             )
             .await;
         assert_eq!(status, 200, "{branched}");
