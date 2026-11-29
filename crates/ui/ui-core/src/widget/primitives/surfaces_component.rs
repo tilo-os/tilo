@@ -415,6 +415,9 @@ pub struct DeclaredPanel {
     cursor: Point,
     /// What a press off the panel does (`dismiss`).
     dismiss: Event,
+    /// Whether the panel was built taking the height it is given: a panel that starts doing so
+    /// holds its body in a scroll of the panel's, which only a build gives it.
+    fill_height: bool,
     /// The one-view part being changed ([`Described::part_views`]): the header or the footer.
     editing: PanelPart,
 }
@@ -428,6 +431,7 @@ enum PanelPart {
 impl DeclaredPanel {
     #[must_use]
     pub fn new(mut props: FloatingPanelProps) -> Self {
+        let fill_height = props.fill_height;
         let mut panel = FloatingPanel::new(Box::new(column(std::mem::take(&mut props.body))));
         let dismissing = !props.dismiss.is_none();
         if let Some(header) = props.header.take() {
@@ -486,6 +490,7 @@ impl DeclaredPanel {
             panel,
             cursor: Point::ZERO,
             dismiss: props.dismiss,
+            fill_height,
             editing: PanelPart::Header,
         }
     }
@@ -670,7 +675,7 @@ impl Described for DeclaredPanel {
         let FloatingPanelProps {
             width,
             fill,
-            fill_height: _,
+            fill_height,
             label,
             description,
             modal,
@@ -687,6 +692,11 @@ impl Described for DeclaredPanel {
             shown,
             dismiss,
         } = props;
+        // Whether it takes the height it is given is how it was built, as whether it moves or
+        // resizes is: the body stands in a scroll of the panel's, which only a build gives it.
+        if fill_height != self.fill_height {
+            return false;
+        }
         // Whether it moves or resizes is how it was built: a panel that starts or stops is built
         // again.
         if (moved.is_none() && docked.is_none()) == self.panel.is_movable()
@@ -712,9 +722,21 @@ impl Described for DeclaredPanel {
     fn part_views(&mut self, part: &str) -> Option<&mut dyn tilo_ui_base::component::PartViews> {
         match part {
             "body" => {
-                let column = self
-                    .panel
-                    .body_mut()
+                // A panel filling its room holds the body inside a scroll of its own, so the
+                // column the views stand in is the scroll's child.
+                let body = self.panel.body_mut();
+                let holds_the_body_in_a_scroll = body
+                    .as_any()
+                    .is_some_and(|any| any.is::<crate::widget::Scrollable>());
+                let body: &mut dyn Widget = if holds_the_body_in_a_scroll {
+                    body.as_any_mut()?
+                        .downcast_mut::<crate::widget::Scrollable>()?
+                        .child_mut()?
+                        .as_mut()
+                } else {
+                    body.as_mut()
+                };
+                let column = body
                     .as_any_mut()?
                     .downcast_mut::<Container>()?
                     .child_mut()?
@@ -1316,6 +1338,38 @@ mod tests {
         assert!(
             !popover.popover().is_open(),
             "a popover the host closed shut"
+        );
+    }
+    /// A panel that comes to fill its room holds its body inside a scroll of the panel's, which
+    /// only a build can do: it is built again rather than keeping a body that neither scrolls nor
+    /// ends where the panel does, and the views of its body still stand in the scroll it lays
+    /// them in.
+    #[test]
+    fn a_panel_that_comes_to_fill_its_room_scrolls_the_body_it_holds() {
+        let body = || vec![Box::new(crate::widget::arrange::Stack::stack()) as Element];
+        let mut hugging = DeclaredPanel::new(FloatingPanelProps {
+            body: body(),
+            ..FloatingPanelProps::default()
+        });
+        assert!(
+            hugging.part_views("body").is_some(),
+            "the body's views stand in the panel the view declared"
+        );
+        assert!(
+            !hugging.set_props(FloatingPanelProps {
+                fill_height: true,
+                ..FloatingPanelProps::default()
+            }),
+            "a panel that comes to fill its room is built again"
+        );
+        let mut filling = DeclaredPanel::new(FloatingPanelProps {
+            fill_height: true,
+            body: body(),
+            ..FloatingPanelProps::default()
+        });
+        assert!(
+            filling.part_views("body").is_some(),
+            "the body's views stand in the scroll a panel filling its room gives them"
         );
     }
     /// A popover a view declares with no anchor and no point of its own stands beside the control
