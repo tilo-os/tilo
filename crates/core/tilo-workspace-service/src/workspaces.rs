@@ -143,8 +143,21 @@ mod writes_thread;
 pub(crate) use writes_thread::WritesThread;
 #[cfg(not(target_arch = "wasm32"))]
 mod reads_threads;
+
+thread_local! {
+    /// This thread waits for no workspace's store ([`waits_for_no_store`]).
+    static WAITS_FOR_NO_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Mark the thread that calls this as one that waits for no workspace's store: one every app's
+/// commands are answered on, as the app broker's. A read of a store a write holds is then made
+/// on the reads threads while this thread answers other commands, rather than here behind the
+/// write. Every other thread waits for the write itself, as it waits for any lock.
+pub fn waits_for_no_store() {
+    WAITS_FOR_NO_STORE.set(true);
+}
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use reads_threads::ReadsThreads;
+use reads_threads::ReadsThreads;
 // The workspace's one vault, Passwords' document, as this device holds it.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod vault;
@@ -1333,6 +1346,11 @@ struct WorkspacesInner {
     /// one that asked, whose thread may be one that something else waits on.
     #[cfg(not(target_arch = "wasm32"))]
     own_writes: std::sync::OnceLock<Option<WritesThread>>,
+    /// The threads the reads of a store that take its lock are carried on ([`ReadsThreads`]),
+    /// started with the first: never the thread that asked, which may be one every app's commands
+    /// wait on.
+    #[cfg(not(target_arch = "wasm32"))]
+    reads: std::sync::OnceLock<Option<ReadsThreads>>,
     /// Who waits for whom while workspaces are created ([`Creating`]).
     creating: creating::Creating,
     /// The workspace UUID after each settled governance decision.
@@ -1913,6 +1931,8 @@ impl Workspaces {
                 record_writes: std::sync::OnceLock::new(),
                 #[cfg(not(target_arch = "wasm32"))]
                 own_writes: std::sync::OnceLock::new(),
+                #[cfg(not(target_arch = "wasm32"))]
+                reads: std::sync::OnceLock::new(),
                 applications: std::sync::RwLock::new(host.apps.clone()),
                 workspaces,
                 readings: readings::Readings::default(),
@@ -2778,12 +2798,26 @@ impl Workspaces {
         // read at a time. A write holds the workspace across what takes long (asking the key
         // service, a link), and the change read here was kept before the write told anyone of it.
         let reading = self.reading_now(workspace).await?;
-        if collab_types::is_store_document(record) {
-            return Ok(reading.document(record));
-        }
-        // A record of a kind its app declares is the store's.
-        if let Some(stored) = reading.record(&self.inner.host.surfaces, app, record) {
-            return Ok(Some(stored));
+        let surfaces = std::sync::Arc::clone(&self.inner.host.surfaces);
+        // A record of a kind its app declares is the store's, read under the store's lock
+        // ([`Self::read_held_store`]); one the store's index holds none of is not waited for at all.
+        // The kind is `None` for a document of the store's own.
+        let stored = if collab_types::is_store_document(record) {
+            Some(None)
+        } else {
+            resources::stored_kind(&reading.store, &surfaces, app, record).map(Some)
+        };
+        if let Some(kind) = stored {
+            let (root, record) = (reading.root.clone(), record.to_owned());
+            let kept = self
+                .read_held_store(&reading.store, move |store| match kind {
+                    None => Some(resources::document_in(store, &root, &record)),
+                    Some(kind) => resources::record_in(store, &kind, &record).map(Some),
+                })
+                .await;
+            if let Some(kept) = kept {
+                return Ok(kept);
+            }
         }
         match self
             .own_read(workspace, (app, record), &[], usize::MAX)
@@ -3257,6 +3291,74 @@ impl Workspaces {
     #[cfg(target_arch = "wasm32")]
     fn own_writes_runtime(&self) -> Option<tokio::runtime::Handle> {
         None
+    }
+
+    /// The runtime the reads of a store that take its lock are carried on ([`ReadsThreads`]),
+    /// started with the first; `None` where none could start, and the caller reads itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn reads_runtime(&self) -> Option<tokio::runtime::Handle> {
+        self.inner
+            .reads
+            .get_or_init(|| {
+                ReadsThreads::start()
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "the workspace service's reads threads did not start");
+                    })
+                    .ok()
+            })
+            .as_ref()
+            .map(ReadsThreads::runtime)
+    }
+
+    /// `read`, a read of a store that takes its lock, made on the reads threads
+    /// ([`Self::reads_runtime`]) and answered here. A write holds the store's lock while it
+    /// commits, and the thread that asks may be one every app's commands wait on: the read waits
+    /// for the write there, never here. Where no reads thread runs, it is read here.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) async fn carry_read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        let Some(runtime) = self.reads_runtime() else {
+            return read();
+        };
+        match runtime.spawn_blocking(read).await {
+            Ok(answer) => answer,
+            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        }
+    }
+
+    /// `read` of `store`, made under the store's lock: here, at once, where no one holds the
+    /// store. Where a write holds it, a thread that waits for no store ([`waits_for_no_store`])
+    /// has the read wait on the reads threads ([`Self::carry_read`]) and goes on with other work;
+    /// any other thread waits for the write here, as every read of the store did. A read that
+    /// waits for nothing so never leaves the thread that asked, and only a thread every app's
+    /// commands wait on lets go of a read half made: a caller that blocks its thread on another
+    /// one's answer finds that thread's reads made, not parked behind it.
+    async fn read_held_store<T: Send + 'static>(
+        &self,
+        store: &std::sync::Arc<shared_store::SharedStore>,
+        read: impl for<'a> FnOnce(&mut shared_store::StoreGuard<'a>) -> T + Send + 'static,
+    ) -> T {
+        if let Some(mut held) = store.try_lock() {
+            return read(&mut held);
+        }
+        if !WAITS_FOR_NO_STORE.get() {
+            return read(&mut store.lock());
+        }
+        let store = std::sync::Arc::clone(store);
+        self.carry_read(move || read(&mut store.lock())).await
+    }
+
+    /// A page reads on its own runtime, which drives what it awaits: `read` is read here.
+    #[cfg(target_arch = "wasm32")]
+    #[allow(clippy::unused_async, reason = "the same call as the native build's")]
+    pub(crate) async fn carry_read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        read()
     }
 
     /// Carry `work`, this device's write of a record, on the runtime the service named for its

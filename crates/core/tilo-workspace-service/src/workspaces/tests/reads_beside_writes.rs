@@ -199,3 +199,59 @@ async fn an_index_read_answers_while_a_write_holds_the_store() {
     drop(held);
     server.shutdown().await;
 }
+
+/// A read that needs the store itself takes it on the asking thread, without leaving it, when no
+/// one holds it: the read is answered the first time it is asked. While a write holds the store,
+/// a read asked on a thread that waits for no store (the broker's) waits for it off that thread,
+/// which goes on with other work, and is answered once the write lets go.
+#[tokio::test]
+async fn a_store_read_waits_for_a_write_off_the_asking_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let keys = Arc::new(TestGroupKeys::default());
+    let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+    let workspaces = server.workspaces().clone();
+    workspaces.set_member_device(Arc::new(crate::workspaces::MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    declare_app(&server, APP, &surface());
+    let workspace = workspaces.create("Notes").await.unwrap().workspace;
+    crate::workspaces::fixtures::install_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
+    let written = workspaces
+        .own_resource_command(&workspace, APP, titled(1, "on"), Vec::new())
+        .await;
+    assert!(matches!(written, Ok(Reply::Written)), "{written:?}");
+    let reading = workspaces.inner.readings.held(&workspace).unwrap();
+    let notes =
+        |store: &mut crate::workspaces::shared_store::StoreGuard<'_>| store.ids_of(NOTE).count();
+
+    let free = futures::FutureExt::now_or_never(workspaces.read_held_store(&reading.store, notes));
+    assert_eq!(
+        free,
+        Some(1),
+        "a free store is read at once, on the asking thread"
+    );
+
+    crate::workspaces::waits_for_no_store();
+    let held = reading.store.lock();
+    let read = tokio::spawn({
+        let (workspaces, store) = (workspaces.clone(), Arc::clone(&reading.store));
+        async move { workspaces.read_held_store(&store, notes).await }
+    });
+    // The asking thread's runtime runs on while the read waits: this sleep ends.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        !read.is_finished(),
+        "the read waits for the write that holds the store"
+    );
+    drop(held);
+    let read = tokio::time::timeout(std::time::Duration::from_secs(10), read)
+        .await
+        .expect("the read is answered once the write lets go")
+        .unwrap();
+    assert_eq!(read, 1);
+    server.shutdown().await;
+}

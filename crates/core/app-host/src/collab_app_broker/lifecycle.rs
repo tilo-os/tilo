@@ -87,6 +87,9 @@ pub(crate) fn spawn_configured(
     let thread = std::thread::Builder::new()
         .name("tilo-collab-broker".into())
         .spawn(move || {
+            // Every app's commands are answered here: a read of a store a write holds waits
+            // for the write on the workspace service's reads threads, not on this one.
+            tilo_workspace_service::workspaces::waits_for_no_store();
             // Declaration order is intentional: shutdown first makes every
             // surviving facade inert and releases the journal, then socket
             // ownership removes only this broker's still-owned inode.

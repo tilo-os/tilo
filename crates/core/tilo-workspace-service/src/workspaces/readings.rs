@@ -312,7 +312,9 @@ impl Reading {
         super::resources::kept_fields(&self.store, surfaces, app, record)
     }
 
-    /// The store, a command at a time, without the workspace's lock.
+    /// The store, a command at a time, without the workspace's lock. Its lock's waits and
+    /// holds are said as the caller's.
+    #[track_caller]
     pub(super) fn store(&self) -> super::shared_store::StoreGuard<'_> {
         self.store.lock()
     }

@@ -142,6 +142,19 @@ pub struct Wrote {
 /// write of it does not walk, so a cycle a damaged document holds never loops.
 const MOST_PARENTS: usize = 32;
 
+impl Index {
+    /// The indexed fields of the resource `id` of `kind`, as JSON: a scalar as itself, a set as
+    /// the list of its members. `None` for a resource the index holds none of.
+    #[must_use]
+    pub fn fields_of(
+        &self,
+        kind: &str,
+        id: &str,
+    ) -> Option<serde_json::Map<String, serde_json::Value>> {
+        self.get(kind, id).map(|held| fields_json(&held.fields))
+    }
+}
+
 /// Indexed `fields` as JSON: a scalar as itself, a set as the list of its members.
 fn fields_json(fields: &BTreeMap<String, Cell>) -> serde_json::Map<String, serde_json::Value> {
     let scalar = |value: &Value| match value {
@@ -2497,9 +2510,7 @@ impl Store {
         kind: &str,
         id: &str,
     ) -> Option<serde_json::Map<String, serde_json::Value>> {
-        self.index
-            .get(kind, id)
-            .map(|held| fields_json(&held.fields))
+        self.index.fields_of(kind, id)
     }
 
     /// The content of the resource `id` of `kind`, as JSON; `None` while nothing was written to

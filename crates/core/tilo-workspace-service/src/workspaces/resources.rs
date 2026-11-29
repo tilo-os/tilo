@@ -85,7 +85,15 @@ pub(super) fn kept_document(
     root: &Path,
     doc: &str,
 ) -> Option<Vec<u8>> {
-    let mut kept = store.lock();
+    document_in(&mut store.lock(), root, doc)
+}
+
+/// [`kept_document`], of the store `kept` holds.
+pub(super) fn document_in(
+    kept: &mut super::shared_store::StoreGuard<'_>,
+    root: &Path,
+    doc: &str,
+) -> Option<Vec<u8>> {
     if kept.document(doc).is_none() {
         let bytes = fs::read(root.join(DOCS).join(file_name(doc))).ok()?;
         kept.load(doc, &bytes).ok()?;
@@ -102,12 +110,32 @@ pub(super) fn kept_record(
     app: &str,
     record: &str,
 ) -> Option<Vec<u8>> {
-    let mut kept = store.lock();
-    let kind = record_changes::kind_of(surfaces, &kept, app, None, record)?;
-    kept.content_document(&kind, record)
+    let kind = stored_kind(store, surfaces, app, record)?;
+    record_in(&mut store.lock(), &kind, record)
+}
+
+/// The content document of the store's record `record` of `kind`, of the store `kept` holds,
+/// saved: [`kept_record`] once the record's kind is known.
+pub(super) fn record_in(
+    kept: &mut super::shared_store::StoreGuard<'_>,
+    kind: &str,
+    record: &str,
+) -> Option<Vec<u8>> {
+    kept.content_document(kind, record)
         .ok()
         .flatten()
         .map(Automerge::save)
+}
+
+/// The kind of `app`'s record `record` the store holds, as the index its last write published
+/// says: read without the store's lock. `None` for a record the store holds nothing of.
+pub(super) fn stored_kind(
+    store: &super::shared_store::SharedStore,
+    surfaces: &collab_types::app_surface::Surfaces,
+    app: &str,
+    record: &str,
+) -> Option<String> {
+    record_changes::kind_in(surfaces, &store.index(), app, None, record)
 }
 
 /// The indexed fields of `app`'s record `record`, for a record the store holds: what it holds
@@ -118,9 +146,9 @@ pub(super) fn kept_fields(
     app: &str,
     record: &str,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
-    let kept = store.lock();
-    let kind = record_changes::kind_of(surfaces, &kept, app, None, record)?;
-    kept.fields_of(&kind, record)
+    let index = store.index();
+    let kind = record_changes::kind_in(surfaces, &index, app, None, record)?;
+    index.fields_of(&kind, record)
 }
 
 /// Every document kept below `dir`, by its id, with its file: what [`file_name`] named.
@@ -522,7 +550,9 @@ impl Resources {
         self.store_mut()
     }
 
-    /// The store, while its workspace is held alone.
+    /// The store, while its workspace is held alone. Its lock's waits and holds are said as
+    /// the caller's.
+    #[track_caller]
     pub(super) fn store_mut(&self) -> super::shared_store::StoreGuard<'_> {
         self.store.lock()
     }
@@ -2861,16 +2891,28 @@ impl Workspaces {
                 serde_json::json!({ "people": self.members(workspace).await? }),
             )));
         }
-        if let Some(answer) = self.read_record_now(workspace, reader, command) {
-            return answer;
-        }
         // A workspace whose reading is not kept here reads as it opens: it waits for the
         // workspace's lock once.
-        let reading = self
-            .reading_of(workspace)
-            .await
-            .ok_or_else(|| "this device does not have that workspace".to_owned())?;
-        read_from(&reading, reader, command)
+        let reading = match self.inner.readings.held(workspace) {
+            Some(reading) => reading,
+            None => self
+                .reading_of(workspace)
+                .await
+                .ok_or_else(|| "this device does not have that workspace".to_owned())?,
+        };
+        // What the store's index holds is read off the copy its last write published, here;
+        // anything else takes the store's lock, on the reads threads.
+        let may_read = may_read_in(&reading, reader);
+        if let Some(answer) =
+            tilo_resource_store::wire::read_index(&reading.store.index(), command, &may_read)
+        {
+            return Ok(answer);
+        }
+        let command = command.clone();
+        self.read_held_store(&reading.store, move |store| {
+            read_held(store, &may_read, &command)
+        })
+        .await
     }
 
     /// Who is in `workspace` now, one row each, as its members' resource lists them
@@ -2884,12 +2926,18 @@ impl Workspaces {
             .reading_of(workspace)
             .await
             .ok_or_else(|| "this device does not have that workspace".to_owned())?;
+        // The workspace's agents are read under the store's lock ([`Self::read_held_store`]).
+        let agents = {
+            let workspace = workspace.to_owned();
+            self.read_held_store(&reading.store, move |store| agents_in(store, &workspace))
+                .await
+        };
         let peer = reading.replica.read(tilo_peer_state::StatePeer::clone);
         workspace_members(
             self,
             workspace,
             &peer,
-            &agents_named(&reading, workspace),
+            &agents,
             &reading.invitations.now().owner_invitations,
         )
     }
@@ -3047,8 +3095,6 @@ fn read_from(
     reader: &str,
     command: &collab_types::store::wire::Command,
 ) -> Result<collab_types::store::wire::Reply, String> {
-    use collab_types::store::wire::{Command, Reply};
-    use tilo_resource_store::wire::read;
     let may_read = may_read_in(reading, reader);
     // What the index holds is read off the copy the last write published, without the store's
     // lock: a resource, a page or a count never waits for a write.
@@ -3057,7 +3103,17 @@ fn read_from(
     {
         return Ok(answer);
     }
-    let mut store = reading.store.lock();
+    read_held(&mut reading.store.lock(), &may_read, command)
+}
+
+/// [`read_from`] of what the index does not answer, from the store `store` holds.
+fn read_held(
+    store: &mut super::shared_store::StoreGuard<'_>,
+    may_read: &dyn Fn(&str) -> bool,
+    command: &collab_types::store::wire::Command,
+) -> Result<collab_types::store::wire::Reply, String> {
+    use collab_types::store::wire::{Command, Reply};
+    use tilo_resource_store::wire::read;
     let answer = match command {
         Command::Versions { kind, id } if store.get(kind, id, &may_read).is_some() => {
             Reply::Versions(
@@ -3081,7 +3137,7 @@ fn read_from(
             invoker,
             kinds,
             redo,
-        } => tilo_resource_store::wire::steps(&mut store, *steps, invoker, kinds, *redo),
+        } => tilo_resource_store::wire::steps(store, *steps, invoker, kinds, *redo),
         Command::ChildrenAt {
             parent,
             change,
@@ -3094,14 +3150,14 @@ fn read_from(
         ),
         // A review reads the documents of what it restores, wherever they are kept.
         Command::ReviewRestore { resources, change } => {
-            let readable = tilo_resource_store::wire::readable(&store, resources, &may_read);
+            let readable = tilo_resource_store::wire::readable(store, resources, &may_read);
             Reply::Review(
                 store
                     .review_restore(&readable, change)
                     .map_err(|error| error.to_string()),
             )
         }
-        _ => read(&store, command, &may_read).unwrap_or(Reply::Written),
+        _ => read(store, command, &may_read).unwrap_or(Reply::Written),
     };
     Ok(answer)
 }
@@ -3119,14 +3175,12 @@ pub(super) fn place(owner: bool, administrator: bool, role: Option<&str>) -> Opt
 }
 
 /// The agents that work in `workspace`, as its record of its agents names them, for the members'
-/// resource: read from the store `reading` shares, never through the workspace's lock. An app
+/// resource: read from the store `store` holds, never through the workspace's lock. An app
 /// reads the members' resource while it answers a call, and whatever waits on that call may have
 /// the workspace locked: a read that took the lock would wait for itself.
-fn agents_named(reading: &super::readings::Reading, workspace: &str) -> Vec<AgentRow> {
+fn agents_in(store: &mut super::shared_store::StoreGuard<'_>, workspace: &str) -> Vec<AgentRow> {
     let list = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
-    let bytes = reading
-        .store
-        .lock()
+    let bytes = store
         .content_document(tilo_workspace_agent::KIND, &list)
         .ok()
         .flatten()
@@ -4304,6 +4358,17 @@ impl Workspaces {
         {
             context = context.on_record(record.clone());
         }
+        // Asked on a thread that waits for no store (the broker's, where the shell's commands are
+        // answered beside every app's), a write is made on the service's writes thread; a read
+        // waits for the store off that thread itself ([`Self::read_held_store`]).
+        if command.writes() && super::WAITS_FOR_NO_STORE.get() {
+            let workspaces = self.clone();
+            return self
+                .carry_write(async move {
+                    Box::pin(workspaces.resource_command(&context, command)).await
+                })
+                .await;
+        }
         self.resource_command(&context, command).await
     }
 }
@@ -5185,7 +5250,7 @@ fn may_read(reader: String) -> impl Fn(&str) -> bool {
 pub(super) fn may_read_in(
     reading: &super::readings::Reading,
     reader: &str,
-) -> impl Fn(&str) -> bool {
+) -> impl Fn(&str) -> bool + Send + use<> {
     let peer = reading.replica.read(tilo_peer_state::StatePeer::clone);
     let person = person_bytes(reader);
     let now = tilo_clock::wall();

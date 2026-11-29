@@ -4,6 +4,9 @@
 //! waited for it, and how long it was held, is said at the `store_lock` target: a read that waits
 //! behind a write is the time an app's command spends queued, whatever the machine's load.
 //!
+//! A read that needs the store itself takes it where no one holds it, and otherwise waits for it
+//! on the reads threads ([`super::Workspaces::read_held_store`]), never on the thread that asked.
+//!
 //! What the store's index holds is read without the lock at all ([`SharedStore::index`]): whoever
 //! changed the store publishes a copy of its index as it lets the store go, and a reader reads the
 //! copy last published. A copy costs what the commits since the last one changed, since the
@@ -60,6 +63,24 @@ impl SharedStore {
             taken,
             at,
         }
+    }
+
+    /// The store, held by this caller alone until the guard drops, if no one holds it now:
+    /// `None` rather than a wait.
+    #[track_caller]
+    pub(super) fn try_lock(&self) -> Option<StoreGuard<'_>> {
+        let store = match self.store.try_lock() {
+            Ok(store) => store,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        Some(StoreGuard {
+            store,
+            published: &self.published,
+            changed: false,
+            taken: tilo_clock::now(),
+            at: Location::caller(),
+        })
     }
 
     /// The store's index as the last holder that changed the store left it: read without the

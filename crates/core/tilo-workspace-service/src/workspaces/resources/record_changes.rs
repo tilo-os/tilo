@@ -58,11 +58,23 @@ pub(super) fn kind_of(
     kind: Option<&str>,
     record: &str,
 ) -> Option<String> {
+    kind_in(surfaces, store.index(), app, kind, record)
+}
+
+/// [`kind_of`], read off `index`: a copy of the store's index its last write published reads
+/// without the store's lock.
+pub(super) fn kind_in(
+    surfaces: &collab_types::app_surface::Surfaces,
+    index: &tilo_resource_store::Index,
+    app: &str,
+    kind: Option<&str>,
+    record: &str,
+) -> Option<String> {
     surfaces
         .kinds_of(app)
         .iter()
         .filter(|declared| kind.is_none_or(|kind| kind == declared.as_str()))
-        .find(|declared| store.index().get(declared, record).is_some())
+        .find(|declared| index.get(declared, record).is_some())
         .cloned()
 }
 
@@ -260,9 +272,9 @@ impl Workspaces {
                 .map_err(|error| error.to_string())?;
             let mut records = Vec::new();
             {
-                let store = reading.store();
+                let index = reading.store.index();
                 for (app, kind) in workspaces.inner.host.surfaces.kinds() {
-                    records.extend(store.ids_of(&kind).map(|id| (app.clone(), id.to_owned())));
+                    records.extend(index.ids_of(&kind).map(|id| (app.clone(), id.to_owned())));
                 }
             }
             Ok(records)

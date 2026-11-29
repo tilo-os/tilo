@@ -27,7 +27,7 @@ impl ServiceResources {
         Self {
             workspaces: service.workspaces().clone(),
             runtime: service.writes_runtime(),
-            reads: service.reads_runtime(),
+            reads: service.workspaces().reads_runtime(),
         }
     }
 }

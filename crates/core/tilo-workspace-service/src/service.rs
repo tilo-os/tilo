@@ -693,9 +693,6 @@ pub struct WorkspaceService {
     /// handles that write on it ([`crate::workspaces::Workspaces::carry_record_writes_on`]),
     /// which keep it running for as long as they can write.
     writes: std::sync::OnceLock<Option<Arc<crate::workspaces::WritesThread>>>,
-    /// The threads the service carries the reads of a store that take its lock on, once one
-    /// asked.
-    reads: std::sync::OnceLock<Option<crate::workspaces::ReadsThreads>>,
 }
 
 impl std::fmt::Debug for WorkspaceService {
@@ -756,28 +753,10 @@ impl WorkspaceService {
             actions: std::sync::RwLock::new(Some(actions)),
             handlers,
             writes: std::sync::OnceLock::new(),
-            reads: std::sync::OnceLock::new(),
         };
         // The writes thread starts with the service, so the first write is carried there too.
         let _ = service.writes_runtime();
         Ok(service)
-    }
-
-    /// The runtime the service carries the reads of a store that take its lock on
-    /// ([`crate::workspaces::ReadsThreads`]), started with the first: never the thread that asked,
-    /// which may be one every app's commands wait on.
-    #[must_use]
-    pub fn reads_runtime(&self) -> Option<tokio::runtime::Handle> {
-        self.reads
-            .get_or_init(|| {
-                crate::workspaces::ReadsThreads::start()
-                    .inspect_err(|error| {
-                        tracing::warn!(%error, "the workspace service's reads threads did not start");
-                    })
-                    .ok()
-            })
-            .as_ref()
-            .map(crate::workspaces::ReadsThreads::runtime)
     }
 
     /// The runtime the service makes its writes on ([`WritesThread`]), started with the first;

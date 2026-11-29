@@ -33,7 +33,10 @@ impl Workspaces {
         since: &[[u8; 32]],
         maximum: usize,
     ) -> Result<DocumentRead, String> {
-        if let Some(read) = self.stored_read(workspace, (app, resource), since, maximum)? {
+        if let Some(read) = self
+            .stored_read(workspace, (app, resource), since, maximum)
+            .await?
+        {
             return Ok(read);
         }
         let (peer, device) = self
@@ -75,7 +78,7 @@ impl Workspaces {
     ///
     /// # Errors
     /// The person may not read the record, its document does not read, or it exceeds `maximum`.
-    fn stored_read(
+    async fn stored_read(
         &self,
         workspace: &str,
         (app, resource): (&str, &str),
@@ -85,17 +88,34 @@ impl Workspaces {
         let Some(held) = self.inner.readings.held(workspace) else {
             return Ok(None);
         };
+        // A record the store holds none of (a document of the workspace's own) is told off the
+        // index its last write published, without waiting for the store.
+        let index = held.store.index();
+        let surfaces = &self.inner.host.surfaces;
+        if !surfaces
+            .kinds_of(app)
+            .iter()
+            .any(|kind| index.get(kind, resource).is_some())
+        {
+            return Ok(None);
+        }
+        drop(index);
         let reader = hex::encode(self.device_cert().user_public_key);
         let may_read = super::resources::may_read_in(&held, &reader);
-        let mut store = held.store.lock();
-        stored_read_in(
-            &mut store,
-            &self.inner.host.surfaces,
-            (app, resource),
-            &may_read,
-            since,
-            maximum,
-        )
+        // The record's document is read under the store's lock ([`Self::read_held_store`]).
+        let surfaces = std::sync::Arc::clone(surfaces);
+        let (app, resource, since) = (app.to_owned(), resource.to_owned(), since.to_vec());
+        self.read_held_store(&held.store, move |store| {
+            stored_read_in(
+                store,
+                &surfaces,
+                (&app, &resource),
+                &may_read,
+                &since,
+                maximum,
+            )
+        })
+        .await
     }
 
     /// The records `workspace`'s store holds, by their app, id and kind, for its listings.
@@ -103,8 +123,7 @@ impl Workspaces {
         let Some(held) = self.inner.readings.held(workspace) else {
             return Vec::new();
         };
-        let store = held.store.lock();
-        stored_routes_in(&store, &self.inner.host.surfaces, workspace)
+        stored_routes_in(&held.store.index(), &self.inner.host.surfaces, workspace)
     }
 
     /// Whether `app`'s `resource` of `workspace` reads for this service's own device now, decided
@@ -120,6 +139,7 @@ impl Workspaces {
     ) -> bool {
         if self
             .stored_read(workspace, (app, resource), &[], usize::MAX)
+            .await
             .is_ok_and(|read| read.is_some())
         {
             return true;
@@ -465,13 +485,12 @@ fn stored_read_in(
     }))
 }
 
-/// [`Workspaces::stored_routes`] of the records `store` holds of the kinds `surfaces` declare.
+/// [`Workspaces::stored_routes`] of the records `index` holds of the kinds `surfaces` declare.
 fn stored_routes_in(
-    store: &tilo_resource_store::Store,
+    index: &tilo_resource_store::Index,
     surfaces: &collab_types::app_surface::Surfaces,
     workspace: &str,
 ) -> Vec<ListedResource> {
-    let index = store.index();
     let mut routes = Vec::new();
     for (app, kind) in surfaces.kinds() {
         for id in index.ids_of(&kind) {
