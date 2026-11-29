@@ -1263,11 +1263,17 @@ impl Watches {
             return Err(format!("{path} is not a folder"));
         }
         let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let watcher = watcher_for(
-            folder,
-            std::sync::Arc::clone(&changed),
-            std::sync::Arc::clone(&self.wake),
-        )?;
+        let (events, arrivals) = std::sync::mpsc::channel::<()>();
+        let watcher = watcher_for(folder, events)?;
+        // The watcher's events arrive on its own thread, several for one write. A change is
+        // announced once the burst is over, so the frame reads the folder as it now is and runs
+        // its action once for one change however the platform reports it.
+        let debounced = std::sync::Arc::clone(&changed);
+        let debounce_wake = std::sync::Arc::clone(&self.wake);
+        std::thread::Builder::new()
+            .name("tilolang-watch".to_owned())
+            .spawn(move || announce_changes(&arrivals, &debounced, &*debounce_wake))
+            .map_err(|error| format!("no thread settles {path}'s changes: {error}"))?;
         let mut inner = locked(&self.inner);
         inner.next = inner.next.saturating_add(1);
         let token = format!("watch-{}", inner.next);
@@ -1316,12 +1322,41 @@ impl Watches {
     }
 }
 
+/// How long one change's events are folded together: a write alerts the platform's watcher as
+/// the entry it made and the bytes written into it, and a copy alerts it entry by entry. The
+/// action that follows reads the folder as it is now, so the events of one burst are one run.
+const WATCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Announce each burst of `arrivals` as one change: wait for the first event, then for the quiet
+/// that ends the burst, and only then mark `changed` and wake the host. A burst's events after
+/// the frame took the change extend the quiet rather than announce a second change.
+fn announce_changes(
+    arrivals: &std::sync::mpsc::Receiver<()>,
+    changed: &std::sync::atomic::AtomicBool,
+    wake: &(dyn Fn() + Send + Sync),
+) {
+    loop {
+        if arrivals.recv().is_err() {
+            // The watch ended: its watcher, and with it the events' sender, is gone.
+            return;
+        }
+        loop {
+            match arrivals.recv_timeout(WATCH_DEBOUNCE) {
+                Ok(()) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        changed.store(true, std::sync::atomic::Ordering::SeqCst);
+        wake();
+    }
+}
+
 /// The watcher for `folder`: the platform's own, or a poll for a mount whose entries change
 /// without passing through this kernel, or where the platform's watcher cannot be made.
 fn watcher_for(
     folder: &std::path::Path,
-    changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    wake: tilolang_tilo::background::Waker,
+    events: std::sync::mpsc::Sender<()>,
 ) -> Result<Box<dyn notify::Watcher + Send>, String> {
     // A read of an entry's metadata is not a change of the folder's listing.
     let handler = move |event: notify::Result<notify::Event>| {
@@ -1331,8 +1366,8 @@ fn watcher_for(
         if matches!(event.kind, notify::EventKind::Access(_)) {
             return;
         }
-        changed.store(true, std::sync::atomic::Ordering::SeqCst);
-        wake();
+        // The debounce thread settles the burst; a watch that ended takes no more.
+        let _ = events.send(());
     };
     let mut watcher: Box<dyn notify::Watcher + Send> =
         if tilo_files::native::watch_sees_every_change(folder) {
@@ -1820,6 +1855,37 @@ mod tests {
         );
         watches.unwatch(&token);
         assert!(!watches.watching());
+    }
+
+    #[test]
+    fn a_burst_of_folder_events_is_one_change() {
+        let (events, arrivals) = std::sync::mpsc::channel::<()>();
+        // The two events a write makes, the entry and its bytes, are already in when the
+        // watcher's thread starts: one burst, whatever the machine is doing.
+        events.send(()).unwrap();
+        events.send(()).unwrap();
+        let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (woken, woke) = std::sync::mpsc::channel::<()>();
+        let waker: tilolang_tilo::background::Waker = std::sync::Arc::new(move || {
+            let _ = woken.send(());
+        });
+        let announcing = std::sync::Arc::clone(&changed);
+        let thread = std::thread::spawn(move || announce_changes(&arrivals, &announcing, &*waker));
+        woke.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the burst wakes the host once");
+        assert!(changed.swap(false, std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            woke.recv_timeout(std::time::Duration::from_millis(300))
+                .is_err(),
+            "the same burst wakes the host once"
+        );
+        // An event after the burst ends is a change of its own.
+        events.send(()).unwrap();
+        woke.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("a later event wakes the host again");
+        assert!(changed.swap(false, std::sync::atomic::Ordering::SeqCst));
+        drop(events);
+        thread.join().unwrap();
     }
 
     #[test]
