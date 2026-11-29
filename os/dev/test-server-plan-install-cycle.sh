@@ -615,8 +615,9 @@ await_owner_unlock_ask() {
 # evidence of what asked.
 # What a live installer that never enrolled says about itself: its recovery console's root shell
 # (tty2, choice 5) writes the installer's runtime files with their labels, the window's process
-# context, the live module list, its setup units and the boot's AVCs to the serial line, each line
-# marked, and only the marked lines are kept. No secret is in any of them.
+# context, the live module list, its setup units, the boot's AVCs, what the install said and what
+# this machine's daemon said to the serial line, each line marked, and only the marked lines are
+# kept. No secret is in any of them.
 installer_diagnosis() {
   local label=$1 serial="$server_dir/serial.log"
   [ -f "$serial" ] || return 0
@@ -624,7 +625,7 @@ installer_diagnosis() {
   sleep 3
   server_vm type 5 >/dev/null 2>&1 && server_vm keys ret >/dev/null 2>&1 || return 0
   sleep 3
-  server_vm type "(id greetd; ls -laZ /run/tilo-installer; ps -eZ | grep -E 'installer|cage'; semodule -l | grep tilo; systemctl --no-pager status tilo-installer-setup tilo-staging-handoff; ausearch -m avc,user_avc -ts boot; systemctl --no-pager status 'tilo-install-*'; journalctl -b --no-pager -g 'avc|tilo-install|staging-handoff' | tail -n 80) 2>&1 | sed 's/.*/TILO-DIAG: &/' > /dev/ttyS0" \
+  server_vm type "(id greetd; ls -laZ /run/tilo-installer; ps -eZ | grep -E 'installer|cage'; semodule -l | grep tilo; systemctl --no-pager status tilo-installer-setup tilo-staging-handoff; ausearch -m avc,user_avc -ts boot; systemctl --no-pager status 'tilo-install-*'; journalctl -b --no-pager -g 'avc|staging-handoff' | tail -n 30; journalctl -b --no-pager -t tilo-install -t tilo-installer | tail -n 60; journalctl -b --no-pager -u tilo-runtime | grep -vE 'moq_net|not indexed' | tail -n 40) 2>&1 | sed 's/.*/TILO-DIAG: &/' > /dev/ttyS0" \
     >/dev/null 2>&1 && server_vm keys ret >/dev/null 2>&1 || return 0
   sleep 15
   tr -d '\000' < "$serial" | grep -a 'TILO-DIAG: ' > "$out/installer-diagnosis-$label.txt" || true
