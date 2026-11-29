@@ -2686,7 +2686,7 @@ fn cloud_label(folder: device.CloudFolder) -> Text {
 /// keeps the sign-in, and the account's folder picks it up when it syncs next.
 action reconnect_cloud(f: Files, account: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    accounts.reconnect(accounts.accounts, account: account)
+    accounts.reconnect(account: account)
     s.notice = "Signing in to the cloud account again…"
 }
 
