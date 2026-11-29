@@ -488,6 +488,22 @@ pub fn person_device(cert: &tilo_user_identity::DeviceCert) -> bool {
             .is_none_or(|issuer| issuer.capabilities.stand_in || issuer.is_root_signed_device())
 }
 
+/// Whether `cert` is a key its person's root itself granted to one of their
+/// agents in `workspace`, by name: it comes in by its own row as their further
+/// device does, the grant bounding what it does there, never as the person. A
+/// grant for all their workspaces names none, and admits no key this way.
+pub fn granted_agent_key(cert: &tilo_user_identity::DeviceCert, workspace: &str) -> bool {
+    let capabilities = &cert.capabilities;
+    cert.issuer.is_none()
+        && !capabilities.stand_in
+        && !capabilities.workspace_service
+        && capabilities.records.is_none()
+        && capabilities
+            .agent
+            .as_ref()
+            .is_some_and(|scope| scope.workspaces().is_some() && scope.reaches(workspace))
+}
+
 /// The rule for a hosted browser environment's device, whose scope the server
 /// registered when it placed the environment ([`crate::environment`]): its one
 /// workspace, on the protocols a window's session works on, and no other. Its

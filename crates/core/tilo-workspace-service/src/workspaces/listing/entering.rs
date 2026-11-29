@@ -693,8 +693,9 @@ impl Workspaces {
     /// its own, and every further one its person opens comes in this way.
     ///
     /// `None` when this is not for it, and the entry decides as it does for
-    /// anyone: a key acting for the person rather than a device of theirs
-    /// (an agent's grant), a person the workspace does not have in it, or
+    /// anyone: a key acting for the person under no grant their root signed
+    /// for this workspace ([`crate::workspace_access::granted_agent_key`]),
+    /// a person the workspace does not have in it, or
     /// one it banned or removed within the day.
     async fn member_device(
         &self,
@@ -702,7 +703,7 @@ impl Workspaces {
         (workspace, request_id): (&str, [u8; 32]),
         admission: &[Vec<u8>],
     ) -> Option<Entered> {
-        if !person_device(cert) {
+        if !person_device(cert) && !crate::workspace_access::granted_agent_key(cert, workspace) {
             return None;
         }
         let now = tilo_clock::unix_now_ns();
@@ -915,73 +916,37 @@ impl Workspaces {
     }
 
     /// Bring the key `cert` certifies for an agent of its person into `workspace`, named `name`,
-    /// as every key of theirs comes into one: by an invitation this host issues its person, as
-    /// it answers a key asking for the workspace it holds, which the key redeems with the
-    /// admission it signs itself (`signer`). The workspace records it as that agent, within its
-    /// certificate's scope. A key already listed there is let in as it is.
+    /// as a further device of its person's comes into one: by the row it signs itself
+    /// (`signer`), which the grant its person's root signed for that agent in that workspace
+    /// admits, and no invitation of this host's. A computer its person let in may invite nobody,
+    /// yet its agent comes in. The workspace records it as that agent, within its certificate's
+    /// scope, and a key it lists already is let in as it is.
     ///
     /// # Errors
-    /// The key's scope does not reach the workspace, this host does not invite its person
-    /// there, the workspace does not let the key in, or the key does not sign.
+    /// The key's scope does not reach the workspace, its person is not in it, the workspace does
+    /// not let the key in, or the key does not sign.
     pub async fn enter_agent_key(
         &self,
         (signer, cert): (&dyn collab_types::signer::DeviceSigner, &DeviceCert),
         workspace: &str,
         name: &str,
     ) -> Result<(), String> {
-        if !cert
-            .capabilities
-            .agent
-            .as_ref()
-            .is_some_and(|scope| scope.reaches(workspace))
-        {
+        if !crate::workspace_access::granted_agent_key(cert, workspace) {
             return Err("the agent's key is not granted this workspace".to_owned());
         }
-        // A key the workspace lists already comes in as it is, as a member's device asking the
-        // entry again does ([`Self::member_already`]). Another invitation for it would be one
-        // more change to the member list, sent to every device of the workspace's, each time
-        // the key opens a session: every `tilo mcp` connection is one. A key the workspace
-        // revoked is decided below, as any other.
-        if self.refuse_revoked_key(workspace, cert).await.is_ok()
-            && self.member_already(cert, workspace).await.is_some()
-        {
-            return Ok(());
-        }
-        // The key comes in at its person's own place, an Editor's at most, as a device of
-        // theirs entering is invited: never above them, and for no one the workspace lacks. A
-        // redemption by a person the list has adds the key and leaves their place as it is.
-        let role = match self.member_role(workspace, cert.user_public_key).await {
-            Some(
-                role @ (tilo_peer_state::join::Role::Viewer
-                | tilo_peer_state::join::Role::Commenter),
-            ) => role,
-            Some(_) => tilo_peer_state::join::Role::Editor,
-            None => return Err("the agent's person is not in this workspace".to_owned()),
-        };
-        let invitation = self
-            .issue(
-                workspace,
-                &self.inner.host.cert,
-                crate::workspaces::IssueInvitationRequest {
-                    request_id: rand::random(),
-                    role,
-                    recipient_user_public_key: Some(cert.user_public_key),
-                    invitee_name: None,
-                    inviter_name: None,
-                    expires_at_ns: tilo_clock::unix_now_ns().saturating_add(600_000_000_000),
-                },
-            )
+        if self
+            .member_role(workspace, cert.user_public_key)
             .await
-            .map_err(|error| error.to_string())?;
+            .is_none()
+        {
+            return Err("the agent's person is not in this workspace".to_owned());
+        }
         let entry = Entry {
             entering: Entering {
                 workspace: workspace.to_owned(),
                 name: name.to_owned(),
                 request_id: rand::random(),
-                through: Through::Invitation {
-                    invitation: invitation.signed_invitation,
-                    token: None,
-                },
+                through: Through::Entry,
                 admission: Vec::new(),
             },
             access: None,
@@ -1416,8 +1381,8 @@ mod tests {
     }
 
     /// A person the workspace banned, or removed, brings no new device in
-    /// through the entry; nor does a key acting for a member, an agent's grant,
-    /// which comes in by its delegation and never as the person.
+    /// through the entry; nor does a key acting for a member under a grant
+    /// naming no workspace of theirs, which never comes in as the person.
     #[tokio::test]
     async fn a_banned_or_removed_persons_device_and_a_members_agent_stay_out() {
         let dir = tempfile::tempdir().unwrap();
@@ -1572,9 +1537,9 @@ mod tests {
         server.shutdown().await;
     }
 
-    /// An agent's key comes into its workspace at its person's own place and never above it: a
-    /// Viewer's agent edits nothing, and the key of someone the workspace does not have is
-    /// refused.
+    /// An agent's key comes into its workspace by its own row, under its person's root's grant
+    /// and no invitation, at its person's own place and never above it: a Viewer's agent edits
+    /// nothing, and the key of someone the workspace does not have is refused.
     #[tokio::test]
     async fn an_agents_key_enters_at_its_persons_place_and_never_for_a_stranger() {
         let dir = tempfile::tempdir().unwrap();
@@ -1623,6 +1588,17 @@ mod tests {
                 .await
                 .is_some_and(|role| role.contains("Viewer")),
             "the person keeps their place"
+        );
+        // The grant is what admits it: the same person's agent granted another workspace is
+        // refused at this one's entry.
+        let elsewhere = DeviceCapabilities::agent_grant(AgentScope::agent_in(rand::random(), "x"));
+        let (other_key, other) = device_of(&viewer, elsewhere);
+        assert!(
+            matches!(
+                through_the_entry(workspaces, &workspace, (&other_key, &other)).await,
+                Entered::Refused(_)
+            ),
+            "an agent granted another workspace is refused here"
         );
         let stranger = SigningKey::from_bytes(&rand::random());
         let (stranger_key, strangers) = device_of(&stranger, scope());
