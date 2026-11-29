@@ -392,19 +392,27 @@ pub fn open_app(ready: &str, app: &str) -> Result<(), String> {
             .map_err(|error| format!("tilo-control: {error}"))?;
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    if drawn_window(&windows()?, app).is_none() {
-        let status = Command::new(Path::new(&bin).join("tilo"))
+    let began = Instant::now();
+    // The session answers before every app it installed is offered to open: a refusal is asked
+    // again until the app opens or the time it has is up, and then said as the session said it.
+    while drawn_window(&windows()?, app).is_none() {
+        let out = Command::new(Path::new(&bin).join("tilo"))
             .args(["open", app])
             .env("TILO_TEST_CONTROL", &control)
             .env("XDG_RUNTIME_DIR", &runtime)
-            .stdout(std::process::Stdio::null())
-            .status()
+            .output()
             .map_err(|error| format!("{bin}/tilo: {error}"))?;
-        if !status.success() {
-            return Err(format!("`tilo open {app}` failed (above)"));
+        if out.status.success() {
+            break;
         }
+        if began.elapsed() > APP_OPENS_WITHIN {
+            return Err(format!(
+                "`tilo open {app}` failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
-    let began = Instant::now();
     while drawn_window(&windows()?, app) != Some(true) {
         if began.elapsed() > APP_OPENS_WITHIN {
             return Err(format!(
