@@ -501,6 +501,33 @@ impl DeclaredPanel {
         }
     }
 
+    /// The column the body's views stand in, through whatever the panel built around it: a scroll
+    /// of its own when it fills its room, the wrapper that keeps short content at the viewport's
+    /// height, the card's container. Each of those holds one child; the column is the layout of
+    /// views the walk meets first.
+    fn body_views(&mut self) -> Option<&mut dyn tilo_ui_base::component::PartViews> {
+        fn column_of(
+            widget: &mut dyn Widget,
+        ) -> Option<&mut dyn tilo_ui_base::component::PartViews> {
+            use crate::widget::arrange::{Arranged, FlexLayout};
+            if widget
+                .as_any_mut()
+                .is_some_and(|any| any.is::<Arranged<FlexLayout>>())
+            {
+                return widget
+                    .as_any_mut()?
+                    .downcast_mut::<Arranged<FlexLayout>>()
+                    .map(|column| column as &mut dyn tilo_ui_base::component::PartViews);
+            }
+            let children = widget.children_mut();
+            if children.len() == 1 {
+                return children.into_iter().next().and_then(column_of);
+            }
+            None
+        }
+        column_of(self.panel.body_mut().as_mut())
+    }
+
     fn part(&mut self) -> &mut Option<Element> {
         match self.editing {
             PanelPart::Header => self.panel.header_mut(),
@@ -727,31 +754,7 @@ impl Described for DeclaredPanel {
     /// shows keeps the header's field, and with it focus and what is being typed.
     fn part_views(&mut self, part: &str) -> Option<&mut dyn tilo_ui_base::component::PartViews> {
         match part {
-            "body" => {
-                // A panel filling its room holds the body inside a scroll of its own, so the
-                // column the views stand in is the scroll's child.
-                let body = self.panel.body_mut();
-                let holds_the_body_in_a_scroll = body
-                    .as_any()
-                    .is_some_and(|any| any.is::<crate::widget::Scrollable>());
-                let body: &mut dyn Widget = if holds_the_body_in_a_scroll {
-                    body.as_any_mut()?
-                        .downcast_mut::<crate::widget::Scrollable>()?
-                        .child_mut()?
-                        .as_mut()
-                } else {
-                    body.as_mut()
-                };
-                let column = body
-                    .as_any_mut()?
-                    .downcast_mut::<Container>()?
-                    .child_mut()?
-                    .as_any_mut()?
-                    .downcast_mut::<crate::widget::arrange::Arranged<
-                        crate::widget::arrange::FlexLayout,
-                    >>()?;
-                Some(column)
-            }
+            "body" => self.body_views(),
             "header" => {
                 self.editing = PanelPart::Header;
                 Some(self)
