@@ -2460,12 +2460,10 @@ impl Workspaces {
             hosted.keys_wanted.notify_one();
         }
         self.follow_apps(&mut hosted);
-        if matches!(taken?, Taken::Kept | Taken::Held) {
-            // Whoever follows the workspace's writes (its bots) is woken by a resource's
-            // change as by any, while the workspace is held, so it reads the change.
-            self.tell_followers(&hosted, author, &message, false).await;
-            self.wrote_frame(hosted.workspace(), &message);
-        }
+        // The write is told to whoever follows the workspace's records once, where the
+        // workspace's replica takes it in ([`Workspaces::absorb_carried`]): the store's
+        // projection of a write is no second write to tell them of.
+        let _ = taken?;
         drop(hosted);
         // The workspace's own replica keeps the document the store indexed, as it keeps every
         // document a member wrote: a change of it is drafted after it, and the workspace's other

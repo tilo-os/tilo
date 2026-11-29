@@ -1858,6 +1858,98 @@ async fn a_serving_devices_write_reaches_a_member_copys_followers() {
     member.shutdown().await;
 }
 
+/// The device serving a workspace hands a member's write of a store record to the apps
+/// following the workspace once: the store's projection and the workspace's replica are one
+/// write, so the broker is told of it once and not twice.
+#[tokio::test]
+async fn a_store_write_reaches_the_serving_devices_followers_once() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Once", 54).await;
+    let workspace = created.workspace.clone();
+    // The serving device founds the record its store keeps.
+    serving_writes_record(
+        &serving,
+        &workspace,
+        ("test.app", "record"),
+        ("value", "founded"),
+    )
+    .await;
+    let member = member_service(member_state.path(), device).await;
+    let copies = member.workspaces().clone();
+    let kind = super::super::fixtures::declare_record_kind(&copies, "test.app");
+    let workspace_id = copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    catching_up(&copies, workspace_id).await;
+    // What the device serving the workspace takes in of this member's writes, from now on.
+    let mut admitted = serving.workspaces().admitted_writes();
+    let change = record_change_of(
+        &copies,
+        &workspace,
+        ("test.app", "record"),
+        ("value", "from-the-copy"),
+    )
+    .await;
+    copies
+        .own_record_write(
+            &workspace,
+            ("test.app", Some(kind.as_str()), "record"),
+            &change,
+        )
+        .await
+        .expect("the copy writes the record");
+    served_value_became(
+        serving.workspaces(),
+        &workspace,
+        ("test.app", "record"),
+        "value",
+        "from-the-copy",
+    )
+    .await;
+    // The write's deliveries, as the host hands them to whoever follows its records: the same
+    // envelope is the same write, and one write reaches a follower once.
+    let document = record_document("test.app", "record");
+    let mut delivered = Vec::new();
+    tilo_test_env::within("the host's followers to hear the write", async {
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_millis(300), admitted.recv()).await
+            {
+                Ok(Ok(write)) => {
+                    if let NeighbourMsg::AppDocument {
+                        document_id,
+                        envelope,
+                        ..
+                    } = write.message.as_ref()
+                        && document_id == &document
+                    {
+                        delivered.push(envelope.seq);
+                    }
+                }
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => break,
+                // The host has said nothing for a while: it has told all it will of the write.
+                Err(_) => {
+                    if !delivered.is_empty() {
+                        break;
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
+    })
+    .await;
+    assert_eq!(
+        delivered.len(),
+        1,
+        "the member's write of a store record reaches the host's followers once, not twice: \
+         delivered as {delivered:?}"
+    );
+    drop(copies);
+    member.shutdown().await;
+    serving.shutdown().await;
+}
+
 /// When a device's keys arrive, its copy takes in again every write it kept, and on a large
 /// workspace that is minutes of work on the thread that also runs the device's endpoint. The
 /// device's other work runs between two kept writes, not after the last: a follower hears of
