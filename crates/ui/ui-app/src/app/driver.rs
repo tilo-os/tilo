@@ -1129,17 +1129,19 @@ impl Driver {
         if tilo_ui_base::image_store::loads_in_flight() != 0 {
             return false;
         }
-        if !self.app.surface_moving(now) {
-            return true;
+        // A widget the window shows that asks for the next frame is not at rest, whether or not
+        // a motion was registered for it: a view that runs its entrance out in frames the window
+        // draws keeps the capture going. One that stands outside what the window shows — a page
+        // scrolled past, a column folded away — asks for frames no frame draws, and is at rest.
+        if self.any_within(shown, |widget| {
+            widget.needs_animation_frame()
+                || widget.next_wake_deadline().is_some_and(|at| at <= now)
+        }) {
+            return false;
         }
         // A motion a person can see keeps the capture going; one that stands outside what the
-        // window shows — a page scrolled past, a column folded away — is at rest as it is seen,
-        // though the widget asks for frames no frame draws.
-        !tilo_ui_base::motion::frames_wanted(now)
-            && !self.any_within(shown, |widget| {
-                widget.needs_animation_frame()
-                    || widget.next_wake_deadline().is_some_and(|at| at <= now)
-            })
+        // window shows is at rest as it is seen.
+        !self.app.surface_moving(now) || !tilo_ui_base::motion::frames_wanted(now)
     }
 
     /// What keeps a capture from settling, each as the widget's path, its type and the reason it
@@ -1182,11 +1184,12 @@ impl Driver {
             wanted: &mut dyn FnMut(&dyn Widget) -> bool,
             path: &mut Vec<String>,
             out: &mut Vec<String>,
+            root: bool,
         ) -> (bool, bool) {
             path.push(widget.name().to_owned());
             let (mut answered, mut within) = (false, false);
             let mut see = |child: &dyn Widget| {
-                let (asks, inside) = visit(child, shown, wanted, path, out);
+                let (asks, inside) = visit(child, shown, wanted, path, out, false);
                 answered |= asks;
                 within |= inside;
             };
@@ -1198,7 +1201,7 @@ impl Driver {
                 return (true, within);
             }
             let asks = wanted(widget);
-            let inside = asks && widget.get_rect().intersect(shown).area() > 0.0;
+            let inside = asks && (root || widget.get_rect().intersect(shown).area() > 0.0);
             if inside {
                 let detail = widget.animation_detail().unwrap_or_default();
                 out.push(format!(
@@ -1212,7 +1215,7 @@ impl Driver {
         }
         let mut out = Vec::new();
         for root in self.app.presentation_roots() {
-            visit(root, shown, &mut wanted, &mut Vec::new(), &mut out);
+            visit(root, shown, &mut wanted, &mut Vec::new(), &mut out, true);
         }
         out
     }
@@ -1232,10 +1235,11 @@ impl Driver {
             widget: &dyn Widget,
             shown: Rect,
             wanted: &mut dyn FnMut(&dyn Widget) -> bool,
+            root: bool,
         ) -> (bool, bool) {
             let (mut answered, mut within) = (false, false);
             let mut see = |child: &dyn Widget| {
-                let (asks, inside) = visit(child, shown, wanted);
+                let (asks, inside) = visit(child, shown, wanted, false);
                 answered |= asks;
                 within |= inside;
             };
@@ -1247,13 +1251,15 @@ impl Driver {
                 return (true, within);
             }
             let asks = wanted(widget);
-            let inside = asks && widget.get_rect().intersect(shown).area() > 0.0;
+            // A presented root stands where the window does, whether or not it reports a rect of
+            // its own: its demand is one the capture can see.
+            let inside = asks && (root || widget.get_rect().intersect(shown).area() > 0.0);
             (asks, inside)
         }
         self.app
             .presentation_roots()
             .iter()
-            .any(|root| visit(*root, shown, &mut wanted).1)
+            .any(|root| visit(*root, shown, &mut wanted, true).1)
     }
 
     /// Run frames until the visual work the widgets asked for (an image decode, a fixture read) is
