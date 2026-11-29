@@ -2933,6 +2933,37 @@ fn a_computer_given_the_persons_root_founds_no_second_workspace() {
     }
 }
 
+/// A device no start listed with its person's — the settling that lists it failed — is listed by
+/// the first call in their workspace, before that call is answered.
+#[test]
+fn a_first_call_lists_the_device_its_start_did_not() {
+    use super::super::first_workspace::{
+        FOUNDED_NAME, FirstWorkspace, Settling, hold_person, own_workspace,
+    };
+    let (workspaces, _directory, _key, cert, _lock) = tilo_rt::app()
+        .block_on(ServiceWorkspaces::test_of_person())
+        .expect("the fixture opens");
+    let own = own_workspace(&cert.user_public_key);
+    tilo_rt::app()
+        .block_on(workspaces.found(own, FOUNDED_NAME))
+        .expect("the runtime runs")
+        .expect("the person's workspace is founded");
+    let first = FirstWorkspace::open(Arc::clone(&workspaces), None);
+    let copies = workspaces.copies().clone();
+    let settling: Settling = {
+        let (copies, cert) = (copies.clone(), cert.clone());
+        Arc::new(move || {
+            let (copies, cert) = (copies.clone(), cert.clone());
+            Box::pin(async move { hold_person(&copies, &cert).await.map(|()| true) })
+        })
+    };
+    first.when_here(settling);
+    let listed = || copies.blocked_keys().certified(&cert.device_public_key);
+    assert!(!listed(), "no start listed this device with its person's");
+    first.here_blocking().expect("the first call finds it");
+    assert!(listed(), "the first call lists this device");
+}
+
 /// The owner's root a deployment hands the daemon is kept here as on any of its
 /// person's own devices: a root record under it and a certificate for this device's
 /// key that root signed, so the device acts as the owner and founds as the root

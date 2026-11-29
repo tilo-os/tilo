@@ -277,28 +277,15 @@ pub(crate) async fn entered_while_running(
     // is the login's to say, not one to pass over: the person's list reads what the part keeps.
     let workspace = WorkspaceId::parse(&device.workspace)
         .ok_or_else(|| format!("the login names no workspace: {}", device.workspace))?;
-    let kept = workspaces.entered();
-    let deadline = std::time::Instant::now().checked_add(ENTER_WITHIN);
-    loop {
-        let heard = kept.notified();
-        tokio::pin!(heard);
-        heard.as_mut().enable();
-        if workspaces.keeps_now(workspace) {
-            break;
-        }
-        let left = deadline.map_or(ENTER_WITHIN, |deadline| {
-            deadline.saturating_duration_since(std::time::Instant::now())
-        });
-        if left.is_zero() || tokio::time::timeout(left, heard).await.is_err() {
-            entered.close();
-            return Err(format!(
-                "the workspace {workspace} this computer logged into is not kept here yet: the \
-                 device keeping it did not answer within {} seconds",
-                ENTER_WITHIN.as_secs()
-            ));
-        }
-    }
+    let kept = workspaces.kept_within(workspace, ENTER_WITHIN).await;
     entered.close();
+    if !kept {
+        return Err(format!(
+            "the workspace {workspace} this computer logged into is not kept here yet: the \
+             device keeping it did not answer within {} seconds",
+            ENTER_WITHIN.as_secs()
+        ));
+    }
     list_the_persons_workspaces(Arc::clone(workspaces), cert.clone(), device.clone()).await;
     Ok(())
 }
@@ -417,7 +404,12 @@ async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &st
         }
     };
     workspaces.hold(&entered).await;
-    let held = kept_within(workspaces, own).await;
+    // The copy its entry brings is taken in over the link the admission named, so it is here a
+    // moment after the admission and never by entering again.
+    let held = match WorkspaceId::parse(own) {
+        Some(id) => workspaces.kept_within(id, KEPT_WITHIN).await,
+        None => false,
+    };
     entered.close();
     (admitted, held)
 }
@@ -436,29 +428,6 @@ async fn kept_here(workspaces: &Arc<ServiceWorkspaces>, own: &str) {
             return std::future::pending().await;
         }
     }
-}
-
-/// Wait until this device keeps `own`, at most [`KEPT_WITHIN`]: the copy its entry brings is
-/// taken in over the link the admission named, so it is here a moment after the admission and
-/// never by entering again. Whether it is here now.
-async fn kept_within(workspaces: &Arc<ServiceWorkspaces>, own: &str) -> bool {
-    let copies = workspaces.copies();
-    if copies.state(own).await.is_some() {
-        return true;
-    }
-    let entered = workspaces.entered();
-    let waited = tokio::time::timeout(KEPT_WITHIN, async {
-        loop {
-            // Taken before the copy is read: a copy taken in between is not waited for again.
-            let taken = entered.notified();
-            if copies.state(own).await.is_some() {
-                return true;
-            }
-            taken.await;
-        }
-    })
-    .await;
-    matches!(waited, Ok(true))
 }
 
 /// The device `cert` certifies as `own`'s copy of the person's workspace names its server: a

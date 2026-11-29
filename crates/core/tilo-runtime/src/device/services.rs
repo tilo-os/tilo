@@ -3078,7 +3078,13 @@ impl Daemon {
                     attempt = true;
                 }
             };
-            if let Err(error) = enter_beside(entering) {
+            // It runs on a runtime and a thread of its own, beside the person's part: the part
+            // serves its person as soon as its own workspaces are open, and its own work never
+            // waits behind a host that has not answered.
+            if let Err(error) = std::thread::Builder::new()
+                .name("tilo-login-enter".into())
+                .spawn(move || super::workspaces::block_on_owned(entering))
+            {
                 tracing::warn!(%error, "no thread enters the workspace this login named");
             }
         }
@@ -3183,8 +3189,7 @@ impl Daemon {
                 .block_on(workspaces.claim_workspaces_here(&identity.cert.user_public_key));
             // The computer that just made the person's root founds their workspace further on,
             // once settling it is part of the step: a founding made here could settle nothing
-            // yet, and a shell asking for their first workspace would found a second one in the
-            // gap. Any other start founds nothing, and a device placed for one workspace of
+            // yet. Any other start founds nothing, and a device placed for one workspace of
             // theirs founds none: it holds no keys.
             //
             // A start a login names a keeping device for enters that workspace there instead:
@@ -10079,20 +10084,6 @@ impl crate::other_devices::Whereabouts for Known {
                 .collect()
         })
     }
-}
-
-/// Start `entering`, the workspace a login named, beside the person's part, never in its way:
-/// the part serves its person as soon as its own workspaces are open, and the workspace the
-/// login named is taken in when the device keeping it answers. It runs on a runtime and a thread
-/// of its own: the part's own work never waits behind a host that has not answered.
-pub(crate) fn enter_beside(
-    entering: impl std::future::Future<Output = ()> + Send + 'static,
-) -> std::io::Result<std::thread::JoinHandle<()>> {
-    std::thread::Builder::new()
-        .name("tilo-login-enter".into())
-        .spawn(move || {
-            super::workspaces::block_on_owned(entering);
-        })
 }
 
 #[cfg(test)]

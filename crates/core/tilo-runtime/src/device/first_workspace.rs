@@ -145,18 +145,6 @@ impl FirstWorkspace {
         }
     }
 
-    /// [`Self::settle`], from a caller that does not run on the runtime.
-    ///
-    /// # Errors
-    /// As [`Self::settle`].
-    pub(crate) fn settle_blocking(self: &Arc<Self>) -> Result<(), String> {
-        if self.settled.initialized() {
-            return Ok(());
-        }
-        let first = Arc::clone(self);
-        super::workspaces::block_on_owned(async move { first.settle().await })
-    }
-
     /// Whether this computer keeps its person's account itself: it has no login, and holds their
     /// workspace, which was founded here with their root. A computer that logged in reaches the
     /// account through the device it entered from, and one holding their root without their
@@ -220,11 +208,8 @@ impl FirstWorkspace {
     /// # Errors
     /// As [`Self::here`].
     pub(crate) fn here_blocking(self: &Arc<Self>) -> Result<String, String> {
-        let workspace = self.get().ok_or_else(not_held)?.to_owned();
-        // One that came in from the person's desktop is settled by the first that reaches it.
-        self.settle_blocking()?;
-        self.bound_blocking(&workspace)?;
-        Ok(workspace)
+        let first = Arc::clone(self);
+        super::workspaces::block_on_owned(async move { first.here().await })
     }
 
     /// Whether this device's workspace service holds `workspace`, which is what admitting a call
@@ -235,19 +220,6 @@ impl FirstWorkspace {
             .copies()
             .workspace(workspace)
             .await
-            .map(drop)
-            .map_err(|error| {
-                format!(
-                    "this device's workspace service does not hold your own workspace yet: {error}"
-                )
-            })
-    }
-
-    /// [`Self::bound`], from a caller that does not run on the runtime.
-    fn bound_blocking(self: &Arc<Self>, workspace: &str) -> Result<(), String> {
-        let copies = Arc::clone(&self.workspaces);
-        let named = workspace.to_owned();
-        super::workspaces::block_on_owned(async move { copies.copies().workspace(&named).await })
             .map(drop)
             .map_err(|error| {
                 format!(

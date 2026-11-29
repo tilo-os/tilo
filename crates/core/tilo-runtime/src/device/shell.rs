@@ -916,7 +916,6 @@ pub(super) async fn listed(
             Ok(Value::String(workspace.to_string()))
         }
         FIRST => {
-            let _ = (text("id")?, text("name")?);
             let (workspace, name) = first(workspaces).await?;
             Ok(serde_json::json!({ "workspace": workspace, "name": name }))
         }

@@ -513,20 +513,15 @@ impl WorkspaceView {
     }
 
     /// Ask this device's daemon which workspace the person's shell starts in
-    /// (`account/workspaces#first`): the first their list names, or, when it names none, one it
-    /// founds at once as `workspace`, called `name`. Its id and name.
+    /// (`account/workspaces#first`): the first their list names, or their own workspace when it
+    /// names none, which one step founds and settles. Its id and name.
     pub fn first(
         &self,
-        workspace: WorkspaceId,
-        name: &str,
     ) -> impl std::future::Future<Output = Result<(WorkspaceId, String), String>> + use<> {
         let asked = self.asks.account(
             LIST,
             tilo_peer_state::workspace_view::FIRST,
-            serde_json::Map::from_iter([
-                ("name".to_owned(), name.into()),
-                ("id".to_owned(), workspace.to_string().into()),
-            ]),
+            serde_json::Map::new(),
         );
         async move {
             let answer = asked.await?;
