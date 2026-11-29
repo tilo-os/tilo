@@ -155,10 +155,6 @@ impl BuiltInRecords {
             .may_read_record(caller, workspace, self.app, "")
             .await
             .map_err(|refused| refused.to_string())?;
-        // The root a call acts on is there where the workspace runs the app, as an install
-        // leaves it: the apps a workspace was brought over with, and an instance that runs the
-        // app's turns with no window, make one here rather than leaving a call with no row.
-        self.workspaces.root_before_call(workspace, self.app).await;
         // The action is read where its address says, by running the app's program as a page is
         // read ([`Self::query`]): never every row of the record.
         let offered = {
@@ -394,7 +390,7 @@ mod tests {
     use tilo_action_types::KindSet;
     use tilo_actions::remote::ReceiptStatus;
     use tilo_workspace_service::workspaces::fixtures::{
-        hosting_device, install_app, record_grants, revoke_grants, test_host,
+        hosting_device, record_grants, revoke_grants, test_host,
     };
 
     const CHAT: &str = "so.tilo.chat";
@@ -645,19 +641,15 @@ mod tests {
         server.shutdown().await;
     }
 
-    /// A call of an app's action on its whole (Discussion's `comment` on its comments) finds the
-    /// action where its address says: the call makes the root of the app the workspace runs, as
-    /// an install does, where no install of this build and no window made one — a workspace
-    /// brought over with the app it runs, an install an older build wrote, or an instance
-    /// running the app's turns with no window. Discussion is no fleet app, so creating the
-    /// workspace makes no root of it: it is installed below as an older build's install leaves
-    /// one.
+    /// An app installed through the workspace's own install has its root from that install: the
+    /// page a call asks for the action on its whole finds it where its address says, and the
+    /// call runs. Discussion is no fleet app, so nothing roots it before the install.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[allow(
         clippy::too_many_lines,
         reason = "one scenario, end to end, reads as one test"
     )]
-    async fn a_call_finds_the_action_of_an_installed_app_whose_root_was_never_made() {
+    async fn an_install_makes_the_root_a_page_of_one_action_finds() {
         let dir = tempfile::tempdir().unwrap();
         let (key, owner) = hosting_device();
         let server = test_host(dir.path(), &key, &owner).await;
@@ -668,19 +660,34 @@ mod tests {
         tilo_app_host::test_support::decide_record_reads(&workspaces);
         let workspace = workspaces.create("Team").await.unwrap().workspace;
         register(&workspaces);
-        declare(&workspaces, DISCUSSION);
-        install_app(&workspaces, &workspace, DISCUSSION)
-            .await
-            .expect("the workspace runs Discussion");
         let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
             .in_workspace(workspace.clone());
         let person = hex::encode(owner.user_public_key);
+        install(&workspaces, &caller, DISCUSSION).await;
         let address = tilo_actions::ActionAddress::new(DISCUSSION_ROOT, DISCUSSION_FIRST);
         let route = DocumentRoute {
             app_id: DISCUSSION.to_owned(),
             cluster_id: workspace.clone(),
             document: String::new(),
         };
+        let discussion = || BuiltInRecords {
+            workspaces: workspaces.clone(),
+            app: DISCUSSION,
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let offered = {
+            let (records, caller) = (discussion(), caller.clone());
+            tokio::task::spawn_blocking(move || records.rows(&caller))
+                .await
+                .unwrap()
+        };
+        assert!(
+            offered
+                .iter()
+                .filter_map(|row| row.action.as_ref())
+                .any(|action| action.address == address),
+            "the whole record offers the action the install made the root for: {offered:?}"
+        );
         let page = |query: &tilo_actions::remote::CatalogueQuery| {
             workspaces
                 .record_page(&workspace, &route, &person, query)
@@ -692,22 +699,29 @@ mod tests {
                 .filter_map(|row| row.action)
                 .any(|action| action.address == address)
         };
+        let target_page = page(&tilo_actions::remote::CatalogueQuery {
+            target: Some(address.clone()),
+            max_results: 1,
+            ..tilo_actions::remote::CatalogueQuery::default()
+        });
         assert!(
-            !offers(page(&tilo_actions::remote::CatalogueQuery {
-                target: Some(address.clone()),
-                max_results: 1,
-                ..tilo_actions::remote::CatalogueQuery::default()
-            })),
-            "an app installed with no root offers nothing on its whole"
+            offers(target_page.clone()),
+            "the install leaves the root the action stands on: {target_page:?}, the whole \
+             record offering {:?}",
+            offered
+                .iter()
+                .filter_map(|row| row.action.as_ref())
+                .map(|action| action.address.encode())
+                .collect::<Vec<_>>()
         );
 
-        // The call makes the root and runs, and what the app offers on its whole reads after it.
+        // The call the lookup answers runs, and the comment it made stands in the record.
         let request = InvokeRequest {
             asks: false,
             invocation: tilo_actions::InvocationId::new(),
             target: tilo_actions::remote::RemoteActionTarget {
                 provider: DISCUSSION.to_owned(),
-                address: address.clone(),
+                address,
             },
             argument: InvokeArgument::Json(
                 serde_json::json!({ "text": "The standup notes are ready." })
@@ -726,14 +740,6 @@ mod tests {
         run_app(&workspaces, &caller, DISCUSSION, request)
             .await
             .expect("the call finds Discussion's comment on its root");
-        assert!(
-            offers(page(&tilo_actions::remote::CatalogueQuery {
-                target: Some(address.clone()),
-                max_results: 1,
-                ..tilo_actions::remote::CatalogueQuery::default()
-            })),
-            "the root the call made offers the action it ran"
-        );
         let discussed = {
             let records = BuiltInRecords {
                 workspaces: workspaces.clone(),
@@ -755,8 +761,11 @@ mod tests {
     }
 
     /// The person at `caller` installs `app` in the workspace `caller` is in, through its
-    /// governance: what the app offers on its whole is there from the install on.
+    /// governance, naming the surface this build's package of it carries: what the install makes
+    /// of the app's whole is there from the install on, its writes judged by that surface.
     async fn install(workspaces: &Workspaces, caller: &Caller, app: &str) {
+        let surface =
+            collab_types::app_surface::hash_of(app).expect("the app's surface is declared");
         let installed = workspaces
             .device_actions()
             .invoke(
@@ -772,7 +781,7 @@ mod tests {
                         serde_json::json!({
                             "app": app,
                             "version": "0.1.0",
-                            "surface": "00".repeat(32),
+                            "surface": hex::encode(surface),
                             "package": "00".repeat(32),
                             "publisher": "00".repeat(32),
                             "dev": true,

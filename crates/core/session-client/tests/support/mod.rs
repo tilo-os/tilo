@@ -323,6 +323,22 @@ impl DaemonHost {
     pub fn origin(&self) -> String {
         format!("https://{}", self.daemon.web())
     }
+
+    /// The release of `app` the server has installed, as a workspace's `install-app` records
+    /// one: what a flow installs into a workspace the server keeps, as a person's own install
+    /// does.
+    pub fn app_release(&self, app: &str) -> Option<serde_json::Value> {
+        self.daemon.app_release(app)
+    }
+
+    /// The end of the server's log, `lines` of it, for a failure that says why.
+    #[must_use]
+    pub fn log_tail(&self, lines: usize) -> String {
+        let log = self.daemon.log();
+        let mut tail: Vec<&str> = log.lines().rev().take(lines).collect();
+        tail.reverse();
+        tail.join("\n")
+    }
 }
 
 /// The person's server, a machine started as one and signed in with a ticket their computer

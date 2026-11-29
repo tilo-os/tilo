@@ -519,7 +519,11 @@ async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
     let laptop = f.client(&f.laptop_session, &f.laptop, "laptop");
     flow::run_work_on(&laptop, f.work_id(), &fake.openai_api_url(), "custom-model").await;
     flow::make_agent(&laptop, &f.work, "Scout", "scout").await;
-    flow::start_app(&laptop, &f.work, "so.tilo.chat").await;
+    let chat = f
+        .host
+        .app_release("so.tilo.chat")
+        .expect("the server has Chat installed");
+    flow::start_app(&laptop, &f.work, "so.tilo.chat", Some(chat)).await;
 
     let sent = flow::write_to(&laptop, f.work_id(), f.person, "scout", QUESTION)
         .await

@@ -49,6 +49,9 @@ pub fn install(root: &Path, data: &Path, apps: &[&str]) -> Vec<(&'static str, Os
     };
     let publisher = tilolang_cli::identity_at(&root.join("publisher.json")).unwrap();
     let source = root.join("tl");
+    // The release each app's `.tapp` names, as a workspace's `install-app` asks it: what a test
+    // installs into a workspace the way a person's own install does.
+    let mut releases = serde_json::Map::new();
     for app in apps {
         // A build writes each package's ids lock and source catalogue: the tree's own copy is
         // never built, a scratch copy of the app and the packages it uses is.
@@ -77,12 +80,43 @@ pub fn install(root: &Path, data: &Path, apps: &[&str]) -> Vec<(&'static str, Os
         #[cfg(target_os = "linux")]
         engines.bring(&store, &app.manifest);
         install_tapp(&store, &app.tapp);
+        releases.insert(app.app.clone(), release_of(&app.tapp));
     }
+    std::fs::write(
+        root.join("releases.json"),
+        serde_json::to_vec_pretty(&serde_json::Value::Object(releases)).unwrap(),
+    )
+    .unwrap();
     // Installing compiles the machine code each app runs, into the device's own cache: what a
     // computer that installs an app does, so its first open does not compile it.
     tilo_runtime::device::packages::compile_installed_at(&store, data);
     env.push(("TILO_APPS_DATA_DIR", store.into()));
     env
+}
+
+/// The release `tapp` names, as a workspace's `install-app` records one: the app, its version,
+/// package root and publisher, and the surface its payload carries.
+fn release_of(tapp: &Path) -> serde_json::Value {
+    let bytes = std::fs::read(tapp).expect("the package file reads");
+    let mut blobs = std::collections::BTreeMap::new();
+    let read = tilo_app_package::tapp::read(std::io::BufReader::new(bytes.as_slice()), &mut blobs)
+        .expect("the package is a signed .tapp");
+    let package = read.meta.manifest.package.clone();
+    let surface = read
+        .meta
+        .collection
+        .entries
+        .get("surface.json")
+        .and_then(|hash| blobs.remove(hash))
+        .map(|file| blake3::hash(&file).to_hex().to_string())
+        .unwrap_or_default();
+    serde_json::json!({
+        "app": package.id,
+        "version": package.version,
+        "package": hex::encode(read.meta.id.0),
+        "publisher": hex::encode(read.meta.root.publisher_identity),
+        "surface": surface,
+    })
 }
 
 /// Build the package `source` (an `app.tl`), written into a scratch directory as `name`, and

@@ -398,30 +398,6 @@ impl Workspaces {
         }
     }
 
-    /// Make the root of `app`, which `workspace` runs, before a call reaches what the app
-    /// publishes on its whole: a call is an ask of an app the workspace keeps, and its root is
-    /// there for it even where an install this build did not make it — the apps a workspace was
-    /// brought over with — and no window of the app ever opened. A device that does not keep
-    /// `workspace` makes nothing, as [`Self::root_installed_apps`] makes nothing there.
-    pub async fn root_before_call(&self, workspace: &str, app: &str) {
-        let Some(workspace_id) = WorkspaceId::parse(workspace) else {
-            return;
-        };
-        if !self.hosts_here(workspace_id).await {
-            return;
-        }
-        let Ok(versions) = self.app_versions(workspace).await else {
-            return;
-        };
-        let Some(installed) = versions
-            .into_iter()
-            .find(|installed| installed.release.app == app)
-        else {
-            return;
-        };
-        self.root_release(workspace, installed.release).await;
-    }
-
     /// Make the root of `release`'s app in `workspace`, once: a release this device confirmed
     /// keeps its root without the record opened again, and one the workspace names but runs no
     /// version of has nothing to root yet.

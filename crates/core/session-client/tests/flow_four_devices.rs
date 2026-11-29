@@ -549,7 +549,11 @@ async fn flow_laptop_asleep_mid_turn_the_server_finishes_it() {
     let laptop = f.client(&f.laptop_session, &f.laptop, "snapdragon-laptop");
     flow::run_work_on(&laptop, f.work_id(), &fake.openai_api_url(), "custom-model").await;
     flow::make_agent(&laptop, &f.work, "Scout", "scout").await;
-    flow::start_app(&laptop, &f.work, "so.tilo.chat").await;
+    let chat = f
+        .host
+        .app_release("so.tilo.chat")
+        .expect("the server has Chat installed");
+    flow::start_app(&laptop, &f.work, "so.tilo.chat", Some(chat)).await;
     flow::write_to(
         &laptop,
         f.work_id(),
@@ -558,7 +562,12 @@ async fn flow_laptop_asleep_mid_turn_the_server_finishes_it() {
         "Write the standup notes.",
     )
     .await
-    .unwrap_or_else(|error| panic!("the laptop writes to the person's agent: {error:?}"));
+    .unwrap_or_else(|error| {
+        panic!(
+            "the laptop writes to the person's agent: {error:?}\n{}",
+            f.host.log_tail(80)
+        )
+    });
 
     // The laptop goes away mid-turn.
     f.laptop_session.close();

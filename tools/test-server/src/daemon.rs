@@ -162,6 +162,16 @@ impl ServerDaemon {
         self.home.path().join("runtime/tilo/native.sock")
     }
 
+    /// The release of `app` this server has installed, as a workspace's `install-app` records
+    /// one: the app, its version, package root and publisher, and the surface its payload
+    /// carries. `None` for an app it does not have.
+    #[must_use]
+    pub fn app_release(&self, app: &str) -> Option<serde_json::Value> {
+        let releases = std::fs::read(self.home.path().join("installed/releases.json")).ok()?;
+        let releases: serde_json::Value = serde_json::from_slice(&releases).ok()?;
+        releases.get(app).cloned()
+    }
+
     /// What the daemon logged, for a failure that says why.
     #[must_use]
     pub fn log(&self) -> String {

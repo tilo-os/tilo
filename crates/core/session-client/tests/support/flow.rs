@@ -175,6 +175,17 @@ pub async fn ask(
         provider: provider.to_owned(),
         address: ActionAddress::new(resource, action),
     };
+    ask_target(device, workspace, target, arguments).await
+}
+
+/// [`ask`] at an address the caller names in full, as its own address rather than a provider's
+/// and a resource's: a workspace's governance, which names its workspace itself.
+pub async fn ask_target(
+    device: &Device,
+    workspace: WorkspaceId,
+    target: RemoteActionTarget,
+    arguments: Value,
+) -> Result<Value, DeviceRefusal> {
     let arguments: Map<String, Value> = match arguments {
         Value::Object(map) => map,
         Value::Null => Map::new(),
@@ -758,12 +769,37 @@ pub async fn make_agent(device: &Device, workspace: &str, name: &str, id: &str) 
 }
 
 /// Start `app` in `workspace` (its UUID) on the workspace's host, with no window, as `device`
-/// asks it: the instance its records and its agents' turns run in there.
-pub async fn start_app(device: &Device, workspace: &str, app: &str) {
+/// asks it: the instance its records and its agents' turns run in there. The workspace runs the
+/// app first: `release`, as the server's own install names it, is installed through the
+/// workspace's install, as a person opening the app here installs it, so the record its instance
+/// serves has its root before it starts. `None` starts an app the workspace already runs.
+pub async fn start_app(device: &Device, workspace: &str, app: &str, release: Option<Value>) {
     use tilo_actions::remote::{APPLICATION_RESOURCE_PREFIX, APPLICATION_START_ACTION};
+    let id = WorkspaceId::parse(workspace).expect("a workspace's id");
+    if let Some(release) = release {
+        let mut arguments = release.as_object().cloned().unwrap_or_default();
+        // The install leaves alone a version the workspace already runs.
+        arguments.insert("if_absent".to_owned(), Value::Bool(true));
+        ask_target(
+            device,
+            id,
+            RemoteActionTarget::workspace_governance(
+                workspace,
+                tilo_action_policy::roles::governance::INSTALL_APP,
+            ),
+            Value::Object(arguments),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("the workspace installs {app}: {error:?}"));
+        let running = apps(device, id, workspace).await;
+        assert!(
+            running.iter().any(|listed| listed == app),
+            "the workspace runs {app}, whose instance it starts: {running:?}"
+        );
+    }
     ask(
         device,
-        WorkspaceId::parse(workspace).expect("a workspace's id"),
+        id,
         &tilo_actions::remote::workspace_provider(workspace),
         &format!("{APPLICATION_RESOURCE_PREFIX}{app}"),
         APPLICATION_START_ACTION,
