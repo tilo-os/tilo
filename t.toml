@@ -6097,7 +6097,7 @@ name = "server-installer-medium-dev-x86_64"
 # Pinned, as server-installer-medium-x86_64.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/server-installer-medium.sh /target/publish/host-dev-sealed /target/publish/server-installer-medium-dev/x86_64 /target/publish/server-installer-bundle-dev/x86_64"
-needs = ["os-image-x86_64", "seal-host-dev", "bootc-alongside-x86_64"]
+needs = ["os-image-x86_64", "seal-host-dev", "sign-dev-host", "bootc-alongside-x86_64"]
 image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
 env = { TILO_INSTALLER_BOOTC_ALONGSIDE = "/target/bootc-alongside/x86_64/bootc" }
 requires = ["arch=x86_64", "disk-100g"]

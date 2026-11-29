@@ -82,6 +82,14 @@ if [ "${TILO_INSTALLER_DEV_TARGET:-0}" = 1 ]; then
   [ -n "$OFFLINE_TARGET_DIR" ] && [ "${TILO_UNVERIFIED_VM_INSTALL:-0}" = 1 ] \
     || die "development target requires an explicit offline transport and disposable VM installer"
 fi
+# A development medium of the server channel carries the development key, and its installer
+# accepts the channel's images signed with it (crates/os/install-helpers offline_target).
+case "${TILO_INSTALLER_DEV_KEY:-0}" in
+  0) ;;
+  1) [ -n "$OFFLINE_TARGET_DIR" ] && [ "${TILO_INSTALLER_DEV_TARGET:-0}" = 0 ] \
+       || die "the development key comes with a signed offline target of the development channel" ;;
+  *) die "TILO_INSTALLER_DEV_KEY must be 0 or 1" ;;
+esac
 if [ -n "$OFFLINE_TARGET_DIR" ]; then
   [ "$COMPACT_EXT4" = 0 ] || die "--compact-ext4 cannot hold an offline target image"
   python3 "$TILO_OS_DIR/dev/installer-offline-target.py" verify "$OFFLINE_TARGET_DIR" "${OFFLINE_TARGET_FLAGS[@]}" >/dev/null \
@@ -184,7 +192,8 @@ else
 fi
 chmod 0755 "$INSTALLER_CONTEXT/rootfs/usr/libexec/tilo-bootc-alongside"
 if [ "${TILO_UNVERIFIED_VM_INSTALL:-0}" = 1 ]; then
-  { [ -z "$OFFLINE_TARGET_DIR" ] || [ "${TILO_INSTALLER_DEV_TARGET:-0}" = 1 ]; } \
+  { [ -z "$OFFLINE_TARGET_DIR" ] || [ "${TILO_INSTALLER_DEV_TARGET:-0}" = 1 ] \
+      || [ "${TILO_INSTALLER_DEV_KEY:-0}" = 1 ]; } \
     && [ "${TILO_REQUIRE_PCR_PREDICTION:-0}" = 0 ] \
     || die "unverified VM install requires self-copy or an explicit development target"
   install -Dm0444 /dev/null \
@@ -201,7 +210,11 @@ install -Dm0644 "$TILO_OS_DIR/etc/greetd/config.toml" \
   "$INSTALLER_CONTEXT/rootfs/usr/share/tilo/greetd-config.toml"
 install -Dm0644 "$TILO_OS_DIR/etc/greetd/config.installer.toml" \
   "$INSTALLER_CONTEXT/rootfs/etc/greetd/config.toml"
-if [ -n "$OFFLINE_TARGET_DIR" ] && [ "${TILO_INSTALLER_DEV_TARGET:-0}" = 0 ]; then
+if [ "${TILO_INSTALLER_DEV_KEY:-0}" = 1 ]; then
+  # The image's own Cosign (/usr/libexec/tilo-cosign) checks it.
+  install -Dm0444 "$TILO_REPO/keys/cosign-dev.pub" \
+    "$INSTALLER_CONTEXT/rootfs/usr/share/tilo/cosign-dev.pub"
+elif [ -n "$OFFLINE_TARGET_DIR" ] && [ "${TILO_INSTALLER_DEV_TARGET:-0}" = 0 ]; then
   # The guest verifies the signed target without network access. This is the
   # architecture-pinned Cosign binary already authenticated by the CI asset
   # manifest, copied into the sealed installer layer (never from host PATH).

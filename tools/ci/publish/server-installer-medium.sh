@@ -9,7 +9,9 @@
 # The installed server updates from main's development server image, the channel t's
 # publish-host-dev moves (registry.tilo.so/tilo/tilo-vm:server-x86_64-ci, signed with the
 # development key, which the image's own policy accepts); the target is named in that
-# repository, so its first update is the channel's newest build.
+# repository, so its first update is the channel's newest build. The medium carries the image
+# with that same development-key signature (SEALED/payload.json and SEALED/signature, which
+# sign-dev-host leaves), and the development key its installer checks it with.
 #
 # usage: server-installer-medium.sh SEALED MEDIUM BUNDLE
 set -euo pipefail
@@ -26,6 +28,7 @@ export TILO_INSTALLER_TARGET_DIGEST=$digest
 export TILO_INSTALLER_TARGET_ARCHITECTURE=x86_64
 export TILO_INSTALLER_TARGET_PROFILE=generic
 export TILO_INSTALLER_TARGET_UPDATE_ORIGIN=$TILO_INSTALLER_TARGET_REPOSITORY:server-x86_64-ci
+export TILO_INSTALLER_TARGET_SIGNATURE=$sealed
 export TILO_INSTALLER_ROOTFS=btrfs TILO_QCOW2_COMPRESS=0
 bash tools/ci/publish/installer-medium.sh x86_64 /target/os/x86_64/image "$medium"
 started=$SECONDS

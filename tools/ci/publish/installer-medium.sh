@@ -13,7 +13,10 @@
 #
 # A preloaded target is optional and is any OCI archive the same run built
 # (TILO_INSTALLER_TARGET_OCI), with TILO_INSTALLER_TARGET_REPOSITORY,
-# _DIGEST, _ARCHITECTURE, _PROFILE and _UPDATE_ORIGIN naming it. The target's
+# _DIGEST, _ARCHITECTURE, _PROFILE and _UPDATE_ORIGIN naming it. With
+# TILO_INSTALLER_TARGET_SIGNATURE, the directory where oci-sign.sh left the target's
+# development-key signature (payload.json, signature), the target is the signed image of the
+# development server channel and the medium carries the development key to check it. The target's
 # architecture may differ from the live medium's; the transport records every
 # field explicitly, and source.json carries the same identity.
 #
@@ -151,11 +154,25 @@ Path(target).write_text(json.dumps({
     "ci_run_id": run,
 }, sort_keys=True) + "\n")
 PY
-  python3 os/dev/installer-offline-target.py verify "$target_dir" --development >/dev/null \
-    || die "the preloaded target is not a verified development transport"
+  if [ -n "${TILO_INSTALLER_TARGET_SIGNATURE:-}" ]; then
+    signature=$TILO_INSTALLER_TARGET_SIGNATURE
+    python3 tools/ci/publish/layout-signature.py "$target_dir/oci" "$TILO_INSTALLER_TARGET_DIGEST" \
+      "$signature/payload.json" "$signature/signature" \
+      || die "could not attach $signature's signature to the preloaded target"
+    jq -cS '{schema: "tilo.installer-offline-target.v1", repository, target_digest,
+             architecture, hardware_profile, update_origin}' "$target_dir/target.json" \
+      > "$target_dir/target.signed.json"
+    mv "$target_dir/target.signed.json" "$target_dir/target.json"
+    python3 os/dev/installer-offline-target.py verify "$target_dir" >/dev/null \
+      || die "the preloaded target is not a signed offline transport"
+    export TILO_INSTALLER_DEV_TARGET=0 TILO_INSTALLER_DEV_KEY=1
+  else
+    python3 os/dev/installer-offline-target.py verify "$target_dir" --development >/dev/null \
+      || die "the preloaded target is not a verified development transport"
+    export TILO_INSTALLER_DEV_TARGET=1
+  fi
   target_json="$target_dir/target.json"
   export TILO_INSTALLER_OFFLINE_TARGET_DIR="$target_dir"
-  export TILO_INSTALLER_DEV_TARGET=1
 fi
 # A unique local tag keeps the medium apart from another architecture's images in one guest.
 tag="dev-installer-medium-$arch-${actual_digest:7:12}"
