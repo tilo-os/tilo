@@ -247,6 +247,9 @@ fn the_accounts_row_opens_settings_either_way_it_is_pressed() {
     press(&mut a11y.session, ACCOUNTS);
     leaves_setup(&mut a11y.session, ACCOUNTS);
     opens_settings(&mut a11y.session);
+    // Setup reads its session through one process-wide hook: the first session ends before the
+    // second starts, or the second takes the hook while the first still stands.
+    drop(a11y);
     let mut hand = at_the_hand_off();
     crate::common::press_control(&mut hand.session, ACCOUNTS);
     leaves_setup(&mut hand.session, ACCOUNTS);
