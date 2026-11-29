@@ -215,11 +215,12 @@ impl PartBar {
         let own_frame = window.app_draws_frame(app.input.platform);
         self.controls = if !may_hold && !own_frame {
             crate::widget::window_header::FurnitureControls::Desktop
-        } else if size.0 > f64::from(app.theme.tokens.metrics.window_min_width) {
+        } else if size.0 >= f64::from(app.theme.tokens.metrics.compact_breakpoint) {
             crate::widget::window_header::FurnitureControls::OwnWindow
         } else {
-            // A row no wider than a phone's is held in a hand: it keeps the close alone and
-            // gives the app the rest of the row.
+            // A row of a compact window is no wider than a phone's: it is held in a hand, and
+            // keeps the close alone, giving the app's title the rest of the row. The window's
+            // minimize and maximize come back where the row has a desktop's width.
             crate::widget::window_header::FurnitureControls::Close
         };
         // The app's own header row takes the window's bar where it stands as the bar's parts: the

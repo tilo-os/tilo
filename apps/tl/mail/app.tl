@@ -3370,7 +3370,9 @@ view compose_form(d: Draft) {
         }
         recipient_notice(mail, d.to, "{d.cc}, {d.bcc}")
     }
-    if headers_open or d.cc != "" or d.bcc != "" {
+    // A phone's column keeps the writing in view: a draft that came with Cc or Bcc addresses
+    // grows them at the toggle there, rather than opening on two rows of addresses and no body.
+    if headers_open or not space.compact and (d.cc != "" or d.bcc != "") {
         field("Cc") {
             ui.Autocomplete(bind: d.cc, open_list: true, filter: false, max_visible: 6) {
                 for person in offered_recipients(people, d.cc) {

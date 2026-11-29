@@ -1009,3 +1009,46 @@ fn the_sidebar_rows_stand_under_the_windows_bar() {
         );
     }
 }
+
+/// A compact window's row is held in a hand: it keeps the window's Close alone, giving the app's
+/// title the rest of the row. A desktop's row carries all three of its controls.
+#[test]
+fn a_compact_row_keeps_the_close_alone_and_a_desktop_row_all_three() {
+    use crate::testing::TestLeaf;
+    use crate::widget::window_header::{FurnitureControls, merged_row_width_with};
+    use tilo_ui::shell_tabs::take_requests;
+    let shell = || {
+        let mut shell = tilo_ui_nav::NavShell::new()
+            .sidebar(TestLeaf::fill("sidebar").boxed().0)
+            .content(TestLeaf::fill("content").boxed().0)
+            .sidebar_header("Channels", Vec::new())
+            .content_header("Design review", Vec::new());
+        shell = shell.content_header("Design review", Vec::new());
+        shell
+    };
+    for (width, kind) in [
+        (320_u32, FurnitureControls::Close),
+        (390, FurnitureControls::Close),
+        (1280, FurnitureControls::OwnWindow),
+    ] {
+        let mut driver = Driver::for_root(
+            crate::State::new(),
+            shell(),
+            (width, 800),
+            tilo_ui_base::theme::Theme::light().with_reduce_motion(true),
+        );
+        driver.present_in_window_bar();
+        driver.resize((width, 800)).expect("layout");
+        take_requests();
+        let kept = driver
+            .root::<tilo_ui_nav::NavShell>()
+            .geometry()
+            .window_controls
+            .width();
+        let want = merged_row_width_with(f64::from(width), kind);
+        assert!(
+            (kept - want).abs() < 0.5,
+            "{width} px keeps {kept} for {kind:?}, not {want}: the row's controls follow its width"
+        );
+    }
+}
