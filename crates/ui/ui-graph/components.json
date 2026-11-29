@@ -3312,6 +3312,104 @@
       }
     },
     {
+      "name": "Readout",
+      "doc": "A transient pill that answers something that just changed: the level a key set, the mode a chord switched, the track a transport key moved. It leads with a glyph and shows an amount as a bar with its value in a column of its own. It takes no focus and no pointer, comes in and goes on one spring, and tells its line politely while it stands.",
+      "props": [
+        {
+          "name": "name",
+          "doc": "What it reads, in words: the device a level is about, or what a mode now is.",
+          "type": "text",
+          "required": true,
+          "positional": true
+        },
+        {
+          "name": "value",
+          "doc": "The value, in a column of its own.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "value_widest",
+          "doc": "The widest the value column reads, so 9% and 100% are one shape.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "level",
+          "doc": "The level, 0 to 1, as a bar under the words; none when it reads words only. A muted level keeps the bar and empties its fill.",
+          "type": {
+            "option": "float"
+          }
+        },
+        {
+          "name": "glyph",
+          "doc": "The glyph it leads with: a speaker, headphones, a display, a keyboard, or what a mode is.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
+          "name": "glyph_ink",
+          "doc": "How the glyph is inked: on, off or warning.",
+          "type": {
+            "choice": {
+              "name": "GlyphInk",
+              "cases": [
+                "lit",
+                "dim",
+                "warn"
+              ]
+            }
+          }
+        },
+        {
+          "name": "value_dim",
+          "doc": "What it reads stands for nothing (a muted output): its value is drawn dimmed.",
+          "type": "bool"
+        },
+        {
+          "name": "chord",
+          "doc": "The chord that asked for it, drawn as the shared keycaps after the words.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "visible",
+          "doc": "Whether it stands now: one spring in and out, a reversal going on from where it is drawn.",
+          "type": "bool"
+        },
+        {
+          "name": "spoken",
+          "doc": "What a person who cannot see it is told instead of the words.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "motion",
+          "doc": "The pace it comes and goes at.",
+          "type": {
+            "choice": {
+              "name": "Motion",
+              "cases": [
+                "standard",
+                "brisk",
+                "calm",
+                "still"
+              ]
+            }
+          }
+        }
+      ],
+      "semantics": {
+        "role": "Label",
+        "label": "name"
+      }
+    },
+    {
       "name": "Scroll",
       "doc": "A body that scrolls under its column's fixed header, showing the part of the content the column fits.",
       "props": [
