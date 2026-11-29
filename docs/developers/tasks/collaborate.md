@@ -21,8 +21,7 @@ concurrent typing character by character; a `Bool` or a number is a register
 and settles on one value everywhere. What a window holds for itself (the title
 of the item about to be added, a scroll position) stays in the view and is
 nobody's change until an action records it. External effects need their own
-effect contract; replaying a resource edit must not repeat a network request
-or file write.
+contract: replaying a resource edit must not repeat a request or write.
 
 The example's tests (`crates/lang/tilolang-tilo/tests/example_shared_checklist.rs`)
 show what to assert:
@@ -41,15 +40,15 @@ The runtime supplies storage, history, per-member undo and merge semantics. On
 Tilo, workspace members and roles govern access; agents use the same
 permission-filtered resource and action API as other members. Device delivery
 uses the host's collaboration transport. Replica tests prove merge behaviour;
-sign-in, authorization and delivery between actual devices still need host
-integration tests, such as
+sign-in, authorization and delivery between devices still need
+host integration tests, such as
 `crates/desktop/session/tests/shared_checklist_between_devices.rs`, which runs
-the same example on two signed-in devices. None of this needs an app-local
-database, undo stack, identity service or sync loop.
+it on two signed-in devices. None of it needs an app-local database, undo
+stack, identity or sync loop.
 
 ## Evolve an existing resource
 
-Changing a field's type does not convert documents stored on other devices. A
+Changing a field's type converts no document already stored. A
 field the type no longer declares is dropped once the workspace runs the
 version that retired it, so to move data keep the old field declared and add a
 `migration action` on the type. The platform runs it once on each resource of
