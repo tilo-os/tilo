@@ -44,6 +44,10 @@ fn key(id: &str, label: &str, kind: &str) -> serde_json::Value {
         "expires_ms": null,
         "last_active_ms": 1_760_003_600_000_i64,
         "workspace": "",
+        // What the key does for the person, which its row says.
+        "runs_work": true,
+        "offers_compute": false,
+        "keeps": [],
     })
 }
 

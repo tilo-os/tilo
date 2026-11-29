@@ -2176,6 +2176,12 @@ impl ViewInstance {
         if let Some(action) = crate::registry::settling_action(&pkg, &field.id) {
             return self.settle(action, &target, &field, &value, view_module, gesture);
         }
+        // A resource of an app this host does not run is the app's own: the edit goes to it,
+        // as an edit of a record held in one of its readings does, and never to this store,
+        // which keeps none of the app's documents.
+        if crate::foreign::is_foreign(&target) {
+            return self.edit_foreign(pkg.meta.app.clone(), &target, &field, &value);
+        }
         let value = &value;
         let mutation = field_mutation(&field, value)?;
         // A control hands over the whole of what it holds, so a field drawn again and given
