@@ -680,8 +680,9 @@ pub const SHELL_PROVIDERS: &str = "session.";
 /// application the dispatch admits its calls under (the one whose window offers them). Each needs
 /// the person's seat, so the desktop session answers it: the activity the shell shows, the person's
 /// settings and model keys on this computer, the account this computer is signed in to, the
-/// machines it plans, the workspace's events, which read the shortcuts this session saves, and the
-/// device's migrations, whose steps read and write the person's own files.
+/// machines it plans, and the workspace's events, which read the shortcuts this session saves.
+/// They answer the person's shell alone: what they hold is their secrets, which no other program
+/// of the person's reaches ([`PERSON_PROVIDERS`] is the contrary).
 pub const SEAT_PROVIDERS: &[(&str, &str)] = {
     use tilo_actions::remote::{
         MACHINES_PROVIDER, MODELS_PROVIDER, SERVER_ACCOUNT_PROVIDER, WORKSPACE_EVENTS_PROVIDER,
@@ -695,13 +696,20 @@ pub const SEAT_PROVIDERS: &[(&str, &str)] = {
         (SERVER_ACCOUNT_PROVIDER, SETTINGS),
         (settings_resources::PROVIDER, SETTINGS),
         (WORKSPACE_EVENTS_PROVIDER, WORKSPACE_EVENTS_PROVIDER),
-        // A device's migrations (provider `so.tilo.migrate.engine`): a device whose daemon is
-        // the computer's own never reads a person's files as its own account, so the person's
-        // session runs every step, and lands each in the workspace through the agent session the
-        // device keeps ([`ShellCall::Agent`]).
-        ("so.tilo.migrate.engine", "so.tilo.migrate"),
     ]
 };
+
+/// The providers a shell serves for the person rather than for their seat, each with the
+/// application the dispatch admits its calls under: the person's own work, run in their session
+/// because it reads and writes their files, and reached by their apps and programs as any other
+/// provider is, by the workspace's grants.
+pub const PERSON_PROVIDERS: &[(&str, &str)] = &[
+    // A device's migrations (provider `so.tilo.migrate.engine`): a device whose daemon is the
+    // computer's own never reads a person's files as its own account, so the person's session
+    // runs every step, and lands each in the workspace through the agent session the device
+    // keeps ([`ShellCall::Agent`]).
+    ("so.tilo.migrate.engine", "so.tilo.migrate"),
+];
 
 /// The application the dispatch admits the calls of `provider` under, when it is one of the
 /// [`SEAT_PROVIDERS`].
@@ -712,12 +720,22 @@ pub fn seat_app(provider: &str) -> Option<&'static str> {
         .find_map(|(served, app)| (*served == provider).then_some(*app))
 }
 
-/// Whether `provider` is one a shell serves: its own, or one of the [`SEAT_PROVIDERS`], never one
-/// the device or an app answers.
+/// The application the dispatch admits the calls of `provider` under, when it is one a shell
+/// serves for the person rather than for their seat ([`PERSON_PROVIDERS`]).
+#[must_use]
+pub fn person_app(provider: &str) -> Option<&'static str> {
+    PERSON_PROVIDERS
+        .iter()
+        .find_map(|(served, app)| (*served == provider).then_some(*app))
+}
+
+/// Whether `provider` is one a shell serves: its own, one of the [`SEAT_PROVIDERS`], one of the
+/// [`PERSON_PROVIDERS`], never one the device or an app answers.
 #[must_use]
 pub fn serves(provider: &str) -> bool {
     provider == tilo_actions::remote::session_actions::PROVIDER
         || seat_app(provider).is_some()
+        || person_app(provider).is_some()
         || provider
             .strip_prefix(SHELL_PROVIDERS)
             .is_some_and(|name| !name.is_empty())

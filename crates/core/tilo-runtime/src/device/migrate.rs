@@ -208,7 +208,7 @@ impl Daemon {
         // reads their home with it and answers alone. The computer's own daemon runs as its own
         // account, so it never reads their files with it: its steps are refused saying so, and
         // the person's session serves them in its place
-        // (`runtime_collab::wire::shell::SEAT_PROVIDERS`).
+        // (`runtime_collab::wire::shell::PERSON_PROVIDERS`).
         let answers = Arc::new(Migrations::new(
             resource(&self.device_key()),
             Arc::new(host),

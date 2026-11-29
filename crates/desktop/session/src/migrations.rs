@@ -6,7 +6,8 @@
 //! the whole engine itself.
 //!
 //! The provider is served on the device's dispatch under the id the Migrations app calls it by
-//! ([`PROVIDER`]), as a seat provider ([`runtime_collab::wire::shell::SEAT_PROVIDERS`]): where the
+//! ([`PROVIDER`]), a provider the shell serves for the person
+//! ([`runtime_collab::wire::shell::PERSON_PROVIDERS`]): where the
 //! device's daemon acts as the person it answers the steps itself, and this registration is
 //! refused; where it is the computer's own daemon, the device's answer until a session is signed
 //! in is replaced by this one, and answers again when the session ends.

@@ -102,6 +102,10 @@ impl Served {
             (session_actions::PROVIDER, Reach::Turns)
         } else if let Some(app) = runtime_collab::wire::shell::seat_app(&provider) {
             (app, Reach::ThisDevice)
+        } else if let Some(app) = runtime_collab::wire::shell::person_app(&provider) {
+            // The person's own work, run in their session: their apps and programs reach it as
+            // any provider, by the workspace's grants.
+            (app, Reach::ThisDevice)
         } else {
             (crate::shell::SHELL_APP, Reach::ThisDevice)
         };
