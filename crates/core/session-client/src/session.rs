@@ -476,6 +476,7 @@ fn session_task(
         begun: BTreeSet::new(),
         unadmitted: BTreeMap::new(),
         admitted_here: BTreeSet::new(),
+        refused_workspaces: BTreeSet::new(),
     };
     // The link's own queue is there before the session says anything.
     let link = Link::new(
@@ -743,6 +744,9 @@ struct Task {
     /// The workspaces whose governance, as this device's replica holds it, admitted this device
     /// on this session.
     admitted_here: BTreeSet<WorkspaceId>,
+    /// The workspaces whose host refused this device as not admitted: asked again when this
+    /// device's copy of the workspace changes, and cleared once it is admitted.
+    refused_workspaces: BTreeSet<WorkspaceId>,
 }
 
 /// A barrier waiting on what this device owes: the writes still unanswered of those it was
@@ -920,18 +924,7 @@ impl Task {
                     }
                 }
                 Err(error) => {
-                    let stop = match refusal(&error) {
-                        Refusal::Final(code, message) => Some((code, message)),
-                        Refusal::Unexplained => {
-                            attempt = attempt.saturating_add(1);
-                            (attempt >= REFUSALS_BEFORE_FAILING)
-                                .then(|| (NOT_ADMITTED.0, NOT_ADMITTED.1.to_owned()))
-                        }
-                        Refusal::Reachability => {
-                            attempt = 0;
-                            None
-                        }
-                    };
+                    let stop = Self::stop_reason(&error, &mut attempt);
                     if let Some((code, message)) = stop
                         && !self.stop_until_asked(code, message, &mut commands).await
                     {
@@ -1607,6 +1600,14 @@ impl Task {
     /// `workspace_id`'s link listens: whatever this device writes reaches it from now on.
     fn link_up(&mut self, workspace_id: WorkspaceId) {
         self.emptied = false;
+        if self.refused_workspaces.remove(&workspace_id) {
+            // Admitted at last: the refusal this device read is no longer true of it.
+            self.reports.change(|status| {
+                status
+                    .failures
+                    .retain(|failure| failure.code != NOT_ADMITTED.0);
+            });
+        }
         // An ask for content the workspace's link was not yet up to carry goes on it now: a
         // page that asks as it joins loses nothing to the order its link opens in.
         if let Some(held) = self.wants_held.remove(&workspace_id)
@@ -1860,6 +1861,29 @@ impl Task {
         .await
     }
 
+    /// What a failed dial of the session's workspaces comes to: a refusal the session stops
+    /// with, or none, and the attempt count it leaves. A workspace whose host has not admitted
+    /// this device fails that workspace's link alone; a host that turned the device away without
+    /// a code of its own is said as no answer, never as one that did not admit the device.
+    fn stop_reason(error: &LinkError, attempt: &mut u32) -> Option<(&'static str, String)> {
+        match refusal(error) {
+            Refusal::Final(code, message) => Some((code, message)),
+            Refusal::Unexplained => {
+                *attempt = attempt.saturating_add(1);
+                (*attempt >= REFUSALS_BEFORE_FAILING).then(|| {
+                    (
+                        "host-unanswered",
+                        "The device keeping this workspace did not answer.".to_owned(),
+                    )
+                })
+            }
+            Refusal::Reachability | Refusal::NotAdmitted => {
+                *attempt = 0;
+                None
+            }
+        }
+    }
+
     /// Serve what the session owes, take commands and what the links bring, until it ends.
     async fn serve(&mut self, commands: &mut mpsc::UnboundedReceiver<Command>) -> Exit {
         let mut tick = n0_future::time::interval(CHANNEL_TICK);
@@ -1928,6 +1952,10 @@ impl Task {
                         "a workspace's link is refused for good; the session stops"
                     );
                     return Some(Exit::Reconnect);
+                }
+                if matches!(refusal(&error), Refusal::NotAdmitted) {
+                    self.refused_here(workspace_id);
+                    continue;
                 }
                 // With no link up, a server that does not answer is lost: the session says it
                 // is offline and dials it again as it waits.
@@ -2226,9 +2254,23 @@ impl Task {
         let Err(error) = self.dial_link(workspace_id).await else {
             return;
         };
-        if let Refusal::Final(code, message) = refusal(&error) {
-            self.stop(code, message);
+        match refusal(&error) {
+            Refusal::Final(code, message) => self.stop(code, message),
+            Refusal::NotAdmitted => self.refused_here(workspace_id),
+            Refusal::Reachability | Refusal::Unexplained => {}
         }
+    }
+
+    /// `workspace_id`'s host refused this device as not admitted, though its entry let it in:
+    /// the person reads why, and the workspace is remembered as refused until it is admitted.
+    /// One workspace's refusal fails nothing beside its own link.
+    fn refused_here(&mut self, workspace_id: WorkspaceId) {
+        tracing::info!(
+            %workspace_id,
+            "a workspace's link refused this device; its governance is what is waited for"
+        );
+        self.refused_workspaces.insert(workspace_id);
+        self.fail(NOT_ADMITTED.0, NOT_ADMITTED.1);
     }
 
     fn join(&mut self, workspace_id: WorkspaceId) -> bool {
@@ -2947,6 +2989,10 @@ enum Refusal {
     /// The host turned the device away without saying why: counted, and taken as
     /// [`NOT_ADMITTED`] after [`REFUSALS_BEFORE_FAILING`] in a row.
     Unexplained,
+    /// The workspace's host did not admit this device as its entry let it in: a judgement made
+    /// against the copy its host held then, asked again when this device's copy of the
+    /// workspace changes. It fails nothing beside the workspace's own link.
+    NotAdmitted,
     /// The host said why: the session stops with this failure code and copy.
     Final(&'static str, String),
 }
@@ -2971,13 +3017,12 @@ fn refusal(error: &LinkError) -> Refusal {
         LinkError::Refused(code) if code.as_str() == "device-revoked" => {
             Refusal::Final(DEVICE_REVOKED.0, DEVICE_REVOKED.1.to_owned())
         }
-        LinkError::Refused(code) if code.as_str() == NOT_ADMITTED.0 => {
-            Refusal::Final(NOT_ADMITTED.0, NOT_ADMITTED.1.to_owned())
-        }
+        LinkError::Refused(code) if code.as_str() == NOT_ADMITTED.0 => Refusal::NotAdmitted,
         LinkError::Refused(code) if code.as_str() == "certificate-rejected" => Refusal::Final(
             "certificate-rejected",
             "This workspace’s server refused this browser’s certificate.".to_owned(),
         ),
+        LinkError::RefusedTyped(code, _) if *code == NOT_ADMITTED.0 => Refusal::NotAdmitted,
         // A typed refusal keeps its code, for the session to stop on, and its words, to read.
         LinkError::RefusedTyped(code, message) => Refusal::Final(code, message.clone()),
         LinkError::Refused(_) => Refusal::Unexplained,
@@ -3009,6 +3054,11 @@ fn dialed_refusal(refusal: tilo_server_protocol::refusal::Refusal) -> LinkError 
     match refusal {
         tilo_server_protocol::refusal::Refusal::Revoked(_)
         | tilo_server_protocol::refusal::Refusal::DeviceRevoked => LinkError::DeviceRevoked,
+        // The workspace did not admit the device its entry let in: a judgement made against
+        // the copy its host held then, which asks again on the governance.
+        tilo_server_protocol::refusal::Refusal::NotAMember(message) => {
+            LinkError::RefusedTyped(NOT_ADMITTED.0, message)
+        }
         other => LinkError::Refused(other.to_string()),
     }
 }
@@ -5634,6 +5684,7 @@ mod tests {
             Refusal::Final(code, _) => code,
             Refusal::Unexplained => "unexplained",
             Refusal::Reachability => "reachability",
+            Refusal::NotAdmitted => "not-admitted",
         };
         assert_eq!(code(LinkError::ServerChanged), "host-changed");
         assert_eq!(
@@ -5646,10 +5697,27 @@ mod tests {
         );
         assert_eq!(code(LinkError::Sign("locked".into())), "reachability");
         assert_eq!(code(LinkError::Refused("io: closed".into())), "unexplained");
-        // A workspace's refusal keeps its code for the session to stop on, and its words.
+        // A workspace's refusal of the entry's device asks again on its governance: the session
+        // keeps its other workspaces and reads why beside them.
+        assert_eq!(
+            code(LinkError::Refused(NOT_ADMITTED.0.into())),
+            "not-admitted"
+        );
+        assert!(matches!(
+            refusal(&LinkError::Refused(NOT_ADMITTED.0.into())),
+            Refusal::NotAdmitted
+        ));
+        // A workspace that has not admitted the device its entry let in is asked again on its
+        // governance, so the session keeps its other workspaces; another typed refusal keeps its
+        // code for the session to stop on.
         let said = LinkError::RefusedTyped(NOT_ADMITTED.0, "gone".into());
-        assert!(matches!(refusal(&said), Refusal::Final("not-admitted", words) if words == "gone"));
+        assert!(matches!(refusal(&said), Refusal::NotAdmitted));
         assert_eq!(said.to_string(), "the server refused: gone");
+        let deleted = LinkError::RefusedTyped("workspace-deleted", "gone".into());
+        assert!(matches!(
+            refusal(&deleted),
+            Refusal::Final("workspace-deleted", _)
+        ));
     }
 
     /// A dial the host ends with a key its person's root retired is the one refusal it says

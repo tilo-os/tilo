@@ -300,10 +300,21 @@ impl Device {
         self.peer
             .send(Cmd::Join(id))
             .map_err(|closed| CertifyError::Request(closed.to_string()))?;
-        if !self.admitted(id).await {
-            return Err(CertifyError::Denied(
-                "The workspace did not admit this device.".to_owned(),
-            ));
+        match self.answer_of_admission(id).await {
+            Some(true) => {}
+            // The host said, in its own code, that this device is not one it admits here.
+            Some(false) => {
+                return Err(CertifyError::Denied(
+                    "The workspace did not admit this device.".to_owned(),
+                ));
+            }
+            // Nothing answered: the device keeping the workspace is away, or has not got to
+            // this join. Saying it refused would be a refusal it never made.
+            None => {
+                return Err(CertifyError::Denied(
+                    "The device keeping this workspace did not answer.".to_owned(),
+                ));
+            }
         }
         Ok(id)
     }
