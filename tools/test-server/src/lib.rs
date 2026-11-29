@@ -288,14 +288,28 @@ pub fn loopback() -> EndpointRelays {
 }
 
 /// The loopback relay the test that started this process handed it, if it did.
+///
+/// A test hands its relay to the processes it starts, and one of those processes relays through
+/// it rather than starting a second one. The same variable is the person's own fallback relay, so
+/// a test that points it at an address of its own (a dead one, to prove a device falls back to
+/// the person's relays) sets it in its *own* process too: that address is not a relay handed to
+/// this process, and using it as this process's relay would leave the test's own hosts
+/// unreachable. A handed relay answers, so one that does not is the person's setting alone.
 fn handed_loopback() -> Option<EndpointRelays> {
     let url = std::env::var(settings_store::relay::ENV).ok()?;
     let parsed = url.parse::<iroh::RelayUrl>().ok()?;
-    let on_loopback = parsed
+    let addr = parsed
         .host_str()
         .and_then(|host| host.parse::<std::net::IpAddr>().ok())
-        .is_some_and(|ip| ip.is_loopback());
-    on_loopback.then(|| EndpointRelays::for_choice(&settings_store::relay::Relays::Own(url)))
+        .filter(std::net::IpAddr::is_loopback)
+        .zip(parsed.port_or_known_default())
+        .map(|(ip, port)| std::net::SocketAddr::new(ip, port))?;
+    // Short: a relay this process was handed is already serving, and one that is not answers
+    // nothing. A connect that stays open says the relay is there.
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(250)).ok()?;
+    Some(EndpointRelays::for_choice(
+        &settings_store::relay::Relays::Own(url),
+    ))
 }
 
 /// [`loopback`] as the mode a host binds its endpoint with: a relay under test relays through the

@@ -203,12 +203,14 @@ impl Second {
     }
 
     /// Mount this computer's workspace folder, as `tilo login` mounts it, and answer the folder
-    /// it stands at: the files daemon serves the workspace's tree there, and what the person
-    /// writes into it is this computer's record write.
+    /// its tree is rooted at: the files daemon lays the device out at the mount's root and serves
+    /// the workspace's tree at `.workspaces/<id>`, where what the person writes is this
+    /// computer's record write.
     ///
     /// # Panics
     ///
-    /// The mount does not come up, or the platform cannot mount a FUSE tree.
+    /// The mount does not come up, the workspace's tree is not laid out, or the platform cannot
+    /// mount a FUSE tree.
     pub fn mount(&self, name: &str) -> PathBuf {
         let point = self.home.join("Tilo").join(name);
         std::fs::create_dir_all(&point).expect("the folder to mount at");
@@ -239,18 +241,25 @@ impl Second {
             .spawn_locked()
             .expect("the files daemon starts");
         self.mounts.borrow_mut().push(files);
+        // The mount stands before the session names its workspace, and shows this device's
+        // folders until then; the tree the person's files are in appears at
+        // `.workspaces/<id>` once it does.
+        let tree = point
+            .join(tilo_paths::WORKSPACE_TREES_DIR)
+            .join(&self.workspace);
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let mounted = std::fs::read_to_string("/proc/self/mountinfo")
                 .unwrap_or_default()
                 .lines()
                 .any(|line| line.contains(point.to_str().expect("the mount point is text")));
-            if mounted {
-                return point;
+            if mounted && tree.is_dir() {
+                return tree;
             }
             assert!(
                 Instant::now() < deadline,
-                "the workspace's folder mounts: {}\n{}",
+                "the workspace's folder mounts at {}: {}\n{}",
+                tree.display(),
                 std::fs::read_to_string(&log).unwrap_or_default(),
                 std::fs::read_to_string(self.home.join("fs.err")).unwrap_or_default(),
             );
