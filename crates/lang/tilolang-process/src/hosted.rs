@@ -4252,7 +4252,13 @@ impl Hosted {
             // work: it stays open until the check ends, and is answered then.
             Ok(Ran::Done(output)) if self.checks.continues(id, invocation, &output) => None,
             Ok(Ran::Done(output)) => {
-                self.show_what_it_opened(&output);
+                // An app with no window of its own shows what the call made where a person
+                // sees it. One with a window is the person's: a call delivered from outside it,
+                // an agent's or a script's, moves nobody's view, and the person's own press
+                // opened what it made as it ran.
+                if self.spec.shows == Shows::Nothing {
+                    self.show_what_it_opened(&output);
+                }
                 Some(InvocationUpdate::Succeeded { invocation, output })
             }
             // What it calls answers later: the invocation ends with the run, not now.
