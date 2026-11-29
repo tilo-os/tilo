@@ -21,8 +21,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-tilo-ui-app = "0.5"
+tilo-ui-app = { version = "0.5", features = ["model"] }
 ```
+
+The `model` feature is the app's document, its typed actions and the views bound to them, and
+the `App` and `Driver` that drive them; `native`, on by default, is the window.
 
 `App::from_factory` opens a window whose root widget the closure builds. A
 `LocalState` is a value the program owns; `Text::from_state` shows it and
