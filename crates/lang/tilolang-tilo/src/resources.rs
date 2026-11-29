@@ -4251,6 +4251,17 @@ impl ResourceStore {
         *self.inner.serving_invoker.borrow_mut() = invoker;
     }
 
+    /// Who signed the call the writes made now serve ([`Self::serve_signed`]), as a stamp names
+    /// its invoker ([`Self::serve_invoker`]): `None` while they serve no signed call.
+    #[must_use]
+    pub fn serving_signer(&self) -> Option<String> {
+        self.inner
+            .serving_signed
+            .borrow()
+            .as_ref()
+            .and_then(|_| self.inner.serving_invoker.borrow().clone())
+    }
+
     /// The writes made from now on are made for `person`, whom the invoker acts for, as
     /// `acting` (how it acts: handed its person's session, or under a key of its own), until the
     /// guard drops: the records an agent makes are that person's, so a type that names

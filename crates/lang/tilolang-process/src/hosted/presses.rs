@@ -143,14 +143,23 @@ pub(super) struct PressLine {
 
 impl PressCalls for PressLine {
     fn begin(&self, address: &ActionAddress) -> Option<InvocationId> {
-        // What the window does while it serves a call its person signed (a visitor's page) is
-        // that call's already.
-        if !self.recorded || self.store.serving().is_some() {
+        if !self.recorded {
             return None;
         }
-        let press = InvocationId::new();
+        let press = match self.store.serving() {
+            None => {
+                let press = InvocationId::new();
+                self.store.serve(Some(press.0.to_string()));
+                press
+            }
+            // A press the window's own person signed (each of theirs at a window their session
+            // shows) is the call they signed: it goes through the dispatch under that call's id.
+            Some(signed) if self.signed_by_the_person() => signed.parse().ok()?,
+            // What the window does while it serves a call someone else signed (a visitor's page)
+            // is that call's already.
+            Some(_) => return None,
+        };
         self.presses.borrow_mut().open(press);
-        self.store.serve(Some(press.0.to_string()));
         SERVING.with(|slot| {
             *slot.borrow_mut() = Some(Serving {
                 invocation: press,
@@ -163,6 +172,31 @@ impl PressCalls for PressLine {
 
     fn end(&self) {
         SERVING.with(|slot| *slot.borrow_mut() = None);
-        self.store.serve(None);
+        // The call a person signed is served until the window ends it.
+        if self.store.serving_signer().is_none() {
+            self.store.serve(None);
+        }
+    }
+}
+
+impl PressLine {
+    /// Whether the call the store serves now was signed by the person at the window.
+    fn signed_by_the_person(&self) -> bool {
+        self.store
+            .serving_signer()
+            .and_then(
+                |signer| match serde_json::from_str::<tilo_actions::Actor>(&signer) {
+                    Ok(signer) => Some(signer),
+                    Err(error) => {
+                        tracing::warn!(%error, "the served call's signer is no actor: not the person's");
+                        None
+                    }
+                },
+            )
+            .and_then(|signer| match signer.member_id()? {
+                tilo_actions::MemberId::Person(person) => Some(person.to_string()),
+                _ => None,
+            })
+            .is_some_and(|signer| signer.eq_ignore_ascii_case(&self.person))
     }
 }
