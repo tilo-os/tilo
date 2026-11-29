@@ -1,7 +1,8 @@
 //! An app the person installed, held at its first start in a workspace while they are asked
-//! what network it may reach ([`crate::network_reach`]). A tilolang app's window is never held:
-//! its code runs in the host of its workspace and app, and only its connector waits for the
-//! answer, so the window the person opened draws while the question stands.
+//! what network it may reach ([`crate::network_reach`]). A tilolang app's window is held only when
+//! it draws its own page: its code runs in the host of its workspace and app, and only its
+//! connector waits for the answer, while a page engine runs in the window and reaches the network
+//! itself, so the answer fixes that window's sandbox.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -66,11 +67,11 @@ impl Apps {
     /// window the person opens while its program's question waits shows that question, and
     /// opens once they answer. Whether it was held.
     ///
-    /// A tilolang app's window is never held: its code runs in the host of its workspace and app,
-    /// not in a launcher sandbox the answer fixes, and what reaches the network is the connector
-    /// the answer starts. The question is asked all the same, standing where the person looks
-    /// while the window they opened draws: a window that waits for it would stand empty until
-    /// they answered, and no window's first frame may wait on anything but its own view.
+    /// A tilolang app's window is held only when it draws its own page: its code runs in the host
+    /// of its workspace and app, not in a launcher sandbox the answer fixes, and what reaches the
+    /// network from its code is the connector the answer starts. A window that draws a page has
+    /// its engine in the window itself, which reaches the network, so it waits for the answer as
+    /// a native app's window does, and opens once they allow it.
     pub(super) fn held_for_reach(
         &self,
         launch: &Launch,
@@ -92,8 +93,10 @@ impl Apps {
             reveal: reveal.map(str::to_owned),
         };
         // A hosted app's window opens now: the answer starts no window of it later, and its
-        // connector is what waits for the grants.
-        let hosted = self.runs_in_process(app);
+        // connector is what waits for the grants. One whose window draws its own page is the
+        // exception: the page engine runs in that window and reaches the network itself, so the
+        // answer fixes the sandbox its window starts in, as it does a native app's.
+        let hosted = self.runs_in_process(app) && !super::window_is_its_page(app);
         if let Some((_, first)) = self
             .reach
             .waiting
