@@ -12,6 +12,9 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
+// The platform watchers' `watch` and `unwatch`.
+use notify::Watcher as _;
+
 use tilo_content::ContentStore;
 use tilo_dialogs::FilePicker;
 use tilo_dialogs::portal::{
@@ -1203,11 +1206,13 @@ pub fn restore(name: &str) -> Result<Entry, String> {
 /// A watch is the platform's own: `inotify` on Linux, `FSEvents` on macOS and
 /// `ReadDirectoryChangesW` on Windows, through `notify`; a mount whose entries change without
 /// passing through this kernel (FUSE, NFS, SMB) is polled, and so is a folder whose watcher cannot
-/// be made. The handler runs on the watcher's thread: it records that the folder changed and wakes
-/// the host, and the frame that follows runs the action. Nothing is polled or woken while nothing
-/// changes.
+/// be made. Every folder of a kind shares one platform watcher, and every watch shares one settle
+/// thread: a workspace with hundreds of watched folders keeps a thread or two, not one a folder.
+/// The settle thread folds the several events one change makes into one announcement, waking the
+/// host at the earliest watch whose burst has ended, and the frame that follows runs its action.
+/// Nothing is polled or woken while nothing changes, and the thread ends with the registry.
 pub struct Watches {
-    inner: std::sync::Mutex<Inner>,
+    inner: std::sync::Arc<std::sync::Mutex<Inner>>,
     /// What wakes the host when a watched folder changes.
     wake: tilolang_tilo::background::Waker,
 }
@@ -1215,7 +1220,32 @@ pub struct Watches {
 #[derive(Default)]
 struct Inner {
     next: u64,
-    watches: std::collections::BTreeMap<String, Watched>,
+    /// Every watch, by its id.
+    watches: std::collections::BTreeMap<u64, Watched>,
+    /// The watches on each folder: one platform watch stands for all of them.
+    folders: std::collections::HashMap<std::path::PathBuf, FolderWatch>,
+    /// The platform's own watcher, made when a folder first needs one, and the poll for a mount
+    /// whose entries change without passing through this kernel or a folder it cannot watch:
+    /// one instance of each watches every folder of its kind.
+    native: Option<notify::RecommendedWatcher>,
+    poll: Option<notify::PollWatcher>,
+    /// Where the watchers' threads tell the settle thread what changed, made with the first
+    /// watch and closed when the registry goes.
+    events: Option<std::sync::mpsc::Sender<Settled>>,
+}
+
+/// A folder the platform watches, and the watches standing on it.
+struct FolderWatch {
+    /// The watches on it, by id.
+    ids: Vec<u64>,
+    /// The platform polls it: the native watcher cannot see every change there.
+    polled: bool,
+}
+
+/// What a watcher's thread tells the settle thread: one folder's event, or the registry going.
+enum Settled {
+    Changed(std::path::PathBuf),
+    Stop,
 }
 
 /// The registry's state, read even if a thread panicked while holding it: a watch that failed
@@ -1231,11 +1261,14 @@ struct Watched {
     run: String,
     /// The member it runs for.
     actor: String,
-    /// Set from the watcher's thread when the folder changed, and taken by the frame that runs
-    /// the action.
+    /// The folder it watches.
+    folder: std::path::PathBuf,
+    /// Set by the settle thread when the folder changed, and taken by the frame that runs the
+    /// action.
     changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// What watches the folder; dropping it stops the watch.
-    _watcher: Box<dyn notify::Watcher + Send>,
+    /// When the current burst of its folder's events ends: the settle thread announces the
+    /// change then, and waits for the earliest of these.
+    due: Option<std::time::Instant>,
 }
 
 impl Watches {
@@ -1243,7 +1276,7 @@ impl Watches {
     #[must_use]
     pub fn new(wake: tilolang_tilo::background::Waker) -> Self {
         Self {
-            inner: std::sync::Mutex::new(Inner::default()),
+            inner: std::sync::Arc::new(std::sync::Mutex::new(Inner::default())),
             wake,
         }
     }
@@ -1257,50 +1290,102 @@ impl Watches {
     /// made for it).
     pub fn watch(&self, path: &str, run: &str, actor: &str) -> Result<String, String> {
         let folder = std::path::PathBuf::from(path);
-        let folder = folder.as_path();
-        let meta = std::fs::metadata(folder).map_err(|error| format!("{path}: {error}"))?;
+        let meta = std::fs::metadata(&folder).map_err(|error| format!("{path}: {error}"))?;
         if !meta.is_dir() {
             return Err(format!("{path} is not a folder"));
         }
-        let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (events, arrivals) = std::sync::mpsc::channel::<()>();
-        let watcher = watcher_for(folder, events)?;
-        // The watcher's events arrive on its own thread, several for one write. A change is
-        // announced once the burst is over, so the frame reads the folder as it now is and runs
-        // its action once for one change however the platform reports it.
-        let debounced = std::sync::Arc::clone(&changed);
-        let debounce_wake = std::sync::Arc::clone(&self.wake);
-        std::thread::Builder::new()
-            .name("tilolang-watch".to_owned())
-            .spawn(move || announce_changes(&arrivals, &debounced, &*debounce_wake))
-            .map_err(|error| format!("no thread settles {path}'s changes: {error}"))?;
         let mut inner = locked(&self.inner);
+        // The settle thread and the platform's watchers are made once, by the first watch that
+        // needs them: a workspace with many watched folders keeps a thread or two, never one a
+        // folder.
+        if inner.events.is_none() {
+            let (events, settled) = std::sync::mpsc::channel::<Settled>();
+            let settling = std::sync::Arc::clone(&self.inner);
+            let settle_wake = std::sync::Arc::clone(&self.wake);
+            std::thread::Builder::new()
+                .name("tilolang-watch-settle".to_owned())
+                .spawn(move || settle(&settled, &settling, &*settle_wake))
+                .map_err(|error| format!("no thread settles watched folders: {error}"))?;
+            inner.events = Some(events);
+        }
+        let events = inner
+            .events
+            .as_ref()
+            .ok_or_else(|| "the settle thread is not running".to_owned())?
+            .clone();
+        // One platform watch per folder; a second watch on it joins the first.
+        if !inner.folders.contains_key(&folder) {
+            let polled = !tilo_files::native::watch_sees_every_change(&folder);
+            watch_folder(&mut inner, &folder, polled, events)?;
+            inner.folders.insert(
+                folder.clone(),
+                FolderWatch {
+                    ids: Vec::new(),
+                    polled,
+                },
+            );
+        }
         inner.next = inner.next.saturating_add(1);
-        let token = format!("watch-{}", inner.next);
+        let id = inner.next;
+        if let Some(on) = inner.folders.get_mut(&folder) {
+            on.ids.push(id);
+        }
         inner.watches.insert(
-            token.clone(),
+            id,
             Watched {
                 run: run.to_owned(),
                 actor: actor.to_owned(),
-                changed,
-                _watcher: watcher,
+                folder,
+                changed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                due: None,
             },
         );
         drop(inner);
-        Ok(token)
+        Ok(format!("watch-{id}"))
     }
 
     /// Stop the watch `token` names.
     pub fn unwatch(&self, token: &str) {
+        let Some(id) = token.strip_prefix("watch-") else {
+            return;
+        };
+        let Some(id) = tilo_failure::ignored!(
+            "a token no watch of this registry made names no watch",
+            id.parse::<u64>().ok()
+        ) else {
+            return;
+        };
         let mut inner = locked(&self.inner);
-        inner.watches.remove(token);
+        let Some(watched) = inner.watches.remove(&id) else {
+            return;
+        };
+        let empty = match inner.folders.get_mut(&watched.folder) {
+            Some(on) => {
+                on.ids.retain(|held| *held != id);
+                on.ids.is_empty()
+            }
+            None => false,
+        };
+        if empty && let Some(on) = inner.folders.remove(&watched.folder) {
+            // The last watch on the folder goes: the platform watch goes with it.
+            if on.polled {
+                if let Some(watcher) = inner.poll.as_mut() {
+                    let _ = watcher.unwatch(&watched.folder);
+                }
+            } else if let Some(watcher) = inner.native.as_mut() {
+                let _ = watcher.unwatch(&watched.folder);
+            }
+        }
+        drop(inner);
     }
 
     /// Whether anything is watched.
     #[must_use]
     pub fn watching(&self) -> bool {
         let inner = locked(&self.inner);
-        !inner.watches.is_empty()
+        let watching = !inner.watches.is_empty();
+        drop(inner);
+        watching
     }
 
     /// The watches whose folder changed since they last ran, each with the action to run and the
@@ -1322,42 +1407,123 @@ impl Watches {
     }
 }
 
+impl Drop for Watches {
+    fn drop(&mut self) {
+        // The settle thread holds the registry's state alive; tell it to end, and the platform
+        // watchers go with it.
+        let inner = locked(&self.inner);
+        let events = inner.events.clone();
+        drop(inner);
+        if let Some(events) = events {
+            let _ = events.send(Settled::Stop);
+        }
+    }
+}
+
 /// How long one change's events are folded together: a write alerts the platform's watcher as
 /// the entry it made and the bytes written into it, and a copy alerts it entry by entry. The
 /// action that follows reads the folder as it is now, so the events of one burst are one run.
-const WATCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
+const WATCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// Announce each burst of `arrivals` as one change: wait for the first event, then for the quiet
-/// that ends the burst, and only then mark `changed` and wake the host. A burst's events after
-/// the frame took the change extend the quiet rather than announce a second change.
-fn announce_changes(
-    arrivals: &std::sync::mpsc::Receiver<()>,
-    changed: &std::sync::atomic::AtomicBool,
-    wake: &(dyn Fn() + Send + Sync),
-) {
-    loop {
-        if arrivals.recv().is_err() {
-            // The watch ended: its watcher, and with it the events' sender, is gone.
-            return;
-        }
-        loop {
-            match arrivals.recv_timeout(WATCH_DEBOUNCE) {
-                Ok(()) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+/// Announce every watch whose burst has ended, once each, and wake the host: the frame that
+/// follows runs each watch's action.
+fn announce_due(inner: &std::sync::Mutex<Inner>, wake: &(dyn Fn() + Send + Sync)) {
+    let now = std::time::Instant::now();
+    let mut announced = false;
+    {
+        let mut inner = locked(inner);
+        for watched in inner.watches.values_mut() {
+            if watched.due.is_some_and(|due| due <= now) {
+                watched.due = None;
+                watched
+                    .changed
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                announced = true;
             }
         }
-        changed.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(inner);
+    }
+    if announced {
         wake();
     }
 }
 
-/// The watcher for `folder`: the platform's own, or a poll for a mount whose entries change
-/// without passing through this kernel, or where the platform's watcher cannot be made.
-fn watcher_for(
+/// Settle every watch's events on one thread for the whole registry. Each arrival pushes its
+/// folder's watches to the end of that burst; the loop then sleeps until the earliest of them,
+/// announces the watches whose burst has ended, and sleeps again. A folder's write is one
+/// change however many events it makes, and an event after the burst is a change of its own.
+/// The loop ends when the registry goes.
+fn settle(
+    events: &std::sync::mpsc::Receiver<Settled>,
+    inner: &std::sync::Arc<std::sync::Mutex<Inner>>,
+    wake: &(dyn Fn() + Send + Sync),
+) {
+    loop {
+        let earliest = {
+            let inner = locked(inner);
+            let earliest = inner
+                .watches
+                .values()
+                .filter_map(|watched| watched.due)
+                .min();
+            drop(inner);
+            earliest
+        };
+        let settled = if let Some(due) = earliest {
+            let wait = due.saturating_duration_since(std::time::Instant::now());
+            if wait.is_zero() {
+                announce_due(inner, wake);
+                continue;
+            }
+            match events.recv_timeout(wait) {
+                Ok(settled) => settled,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    announce_due(inner, wake);
+                    continue;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match events.recv() {
+                Ok(settled) => settled,
+                Err(_) => return,
+            }
+        };
+        match settled {
+            Settled::Changed(path) => {
+                let now = std::time::Instant::now();
+                let mut inner = locked(inner);
+                let Inner {
+                    folders, watches, ..
+                } = &mut *inner;
+                // The folder an event is in: its own directory, or the folder the platform
+                // names as changed.
+                let mut due: Vec<u64> = Vec::new();
+                for folder in [path.parent(), Some(path.as_path())].into_iter().flatten() {
+                    if let Some(on) = folders.get(folder) {
+                        due.extend(on.ids.iter().copied());
+                    }
+                }
+                for id in due {
+                    if let Some(watched) = watches.get_mut(&id) {
+                        watched.due = Some(now.checked_add(WATCH_DEBOUNCE).unwrap_or(now));
+                    }
+                }
+                drop(inner);
+            }
+            Settled::Stop => return,
+        }
+    }
+}
+
+/// Watch `folder` through the registry's shared watcher of its kind, making that watcher when
+/// the first folder needs it: every folder of a kind goes through one platform instance.
+fn watch_folder(
+    inner: &mut Inner,
     folder: &std::path::Path,
-    events: std::sync::mpsc::Sender<()>,
-) -> Result<Box<dyn notify::Watcher + Send>, String> {
+    polled: bool,
+    events: std::sync::mpsc::Sender<Settled>,
+) -> Result<(), String> {
     // A read of an entry's metadata is not a change of the folder's listing.
     let handler = move |event: notify::Result<notify::Event>| {
         let Ok(event) = event else {
@@ -1366,25 +1532,39 @@ fn watcher_for(
         if matches!(event.kind, notify::EventKind::Access(_)) {
             return;
         }
-        // The debounce thread settles the burst; a watch that ended takes no more.
-        let _ = events.send(());
+        for path in event.paths {
+            if events.send(Settled::Changed(path)).is_err() {
+                return;
+            }
+        }
     };
-    let mut watcher: Box<dyn notify::Watcher + Send> =
-        if tilo_files::native::watch_sees_every_change(folder) {
-            Box::new(notify::recommended_watcher(handler).map_err(|error| error.to_string())?)
-        } else {
-            Box::new(
-                notify::PollWatcher::new(
-                    handler,
-                    notify::Config::default().with_poll_interval(std::time::Duration::from_secs(2)),
-                )
-                .map_err(|error| error.to_string())?,
+    if polled {
+        if inner.poll.is_none() {
+            let poll = notify::PollWatcher::new(
+                handler,
+                notify::Config::default().with_poll_interval(std::time::Duration::from_secs(2)),
             )
-        };
-    watcher
-        .watch(folder, notify::RecursiveMode::NonRecursive)
-        .map_err(|error| error.to_string())?;
-    Ok(watcher)
+            .map_err(|error| error.to_string())?;
+            inner.poll = Some(poll);
+        }
+        inner
+            .poll
+            .as_mut()
+            .ok_or_else(|| "the poll watcher is not running".to_owned())?
+            .watch(folder, notify::RecursiveMode::NonRecursive)
+            .map_err(|error| error.to_string())
+    } else {
+        if inner.native.is_none() {
+            let native = notify::recommended_watcher(handler).map_err(|error| error.to_string())?;
+            inner.native = Some(native);
+        }
+        inner
+            .native
+            .as_mut()
+            .ok_or_else(|| "the platform's watcher is not running".to_owned())?
+            .watch(folder, notify::RecursiveMode::NonRecursive)
+            .map_err(|error| error.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -1859,33 +2039,107 @@ mod tests {
 
     #[test]
     fn a_burst_of_folder_events_is_one_change() {
-        let (events, arrivals) = std::sync::mpsc::channel::<()>();
-        // The two events a write makes, the entry and its bytes, are already in when the
-        // watcher's thread starts: one burst, whatever the machine is doing.
-        events.send(()).unwrap();
-        events.send(()).unwrap();
-        let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let folder = std::path::PathBuf::from("/watched");
+        let inner = std::sync::Arc::new(std::sync::Mutex::new(Inner::default()));
+        {
+            let mut inner = locked(&inner);
+            inner.watches.insert(
+                7,
+                Watched {
+                    run: "scan".to_owned(),
+                    actor: "person".to_owned(),
+                    folder: folder.clone(),
+                    changed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    due: None,
+                },
+            );
+            inner.folders.insert(
+                folder.clone(),
+                FolderWatch {
+                    ids: vec![7],
+                    polled: false,
+                },
+            );
+        }
+        let (events, arrivals) = std::sync::mpsc::channel::<Settled>();
         let (woken, woke) = std::sync::mpsc::channel::<()>();
         let waker: tilolang_tilo::background::Waker = std::sync::Arc::new(move || {
             let _ = woken.send(());
         });
-        let announcing = std::sync::Arc::clone(&changed);
-        let thread = std::thread::spawn(move || announce_changes(&arrivals, &announcing, &*waker));
+        let settling = std::sync::Arc::clone(&inner);
+        let thread = std::thread::spawn(move || settle(&arrivals, &settling, &*waker));
+        // The two events a write makes, the entry and its bytes.
+        events
+            .send(Settled::Changed(folder.join("new.epub")))
+            .unwrap();
+        events
+            .send(Settled::Changed(folder.join("new.epub")))
+            .unwrap();
         woke.recv_timeout(std::time::Duration::from_secs(5))
             .expect("the burst wakes the host once");
-        assert!(changed.swap(false, std::sync::atomic::Ordering::SeqCst));
+        let changed = |inner: &std::sync::Mutex<Inner>| {
+            let mut inner = locked(inner);
+            inner
+                .watches
+                .get_mut(&7)
+                .expect("the watch")
+                .changed
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+        };
+        assert!(changed(&inner));
         assert!(
             woke.recv_timeout(std::time::Duration::from_millis(300))
                 .is_err(),
             "the same burst wakes the host once"
         );
         // An event after the burst ends is a change of its own.
-        events.send(()).unwrap();
+        events
+            .send(Settled::Changed(folder.join("other.epub")))
+            .unwrap();
         woke.recv_timeout(std::time::Duration::from_secs(5))
             .expect("a later event wakes the host again");
-        assert!(changed.swap(false, std::sync::atomic::Ordering::SeqCst));
-        drop(events);
+        assert!(changed(&inner));
+        events.send(Settled::Stop).unwrap();
         thread.join().unwrap();
+    }
+
+    /// How many threads this process runs, as Linux counts them.
+    #[cfg(target_os = "linux")]
+    fn threads_running() -> usize {
+        std::fs::read_to_string("/proc/self/status")
+            .expect("the process's status")
+            .lines()
+            .find_map(|line| line.strip_prefix("Threads:"))
+            .and_then(|count| count.trim().parse().ok())
+            .expect("the process counts its threads")
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_thousand_watches_stand_on_one_settle_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = threads_running();
+        let watches = Watches::new(std::sync::Arc::new(|| {}));
+        let mut tokens = Vec::new();
+        for folder in 0..50 {
+            let path = dir.path().join(format!("folder-{folder}"));
+            std::fs::create_dir(&path).unwrap();
+            for _ in 0..20 {
+                tokens.push(
+                    watches
+                        .watch(path.to_str().unwrap(), "scan", "person")
+                        .expect("the folder is watched"),
+                );
+            }
+        }
+        assert_eq!(tokens.len(), 1_000);
+        let after = threads_running();
+        assert!(
+            after <= before + 3,
+            "1,000 watches over 50 folders stand on one settle thread and one platform watcher: \
+             {before} then {after} threads"
+        );
+        assert!(watches.watching());
     }
 
     #[test]
