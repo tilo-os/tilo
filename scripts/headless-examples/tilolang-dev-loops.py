@@ -297,7 +297,7 @@ def main() -> int:
     shutil.rmtree(out / "src", ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
     state = out / "state"
-    tool = (args.tool or REPO / "target/nested/tilolang").resolve()
+    tool = (args.tool or REPO / "target/nested-session/bin/tilolang").resolve()
     if not args.no_build:
         # The tool of this checkout: one built before would time the loops of older code.
         run(["cargo", "build", *PROFILE_ARGS, "-p", "tilolang-cli", "--bin", "tilolang"], cwd=REPO)

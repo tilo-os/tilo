@@ -4018,20 +4018,103 @@ requires = ["arch=any"]
 timeout_secs = 1800
 default = false
 
+# The development session's programs, one check per cargo build (`dist/dev/nested-session-build.sh
+# --builds`, which tools/tests/test_nested_session_build.py holds these `cargo` fields to): each
+# names its build, so its job starts on the node's kept build holding the most of its units and
+# keeps its own, and an edit compiles the crates it reaches and links. Five builds, because their
+# features must not unify (the script says why). A check names its own needs and environment, not
+# a family's: each is given the seeds `[cargo_builds]` gives a build script that reads them. Built of main's newest head before anyone asks
+# (`warm`), so a session started from main, an app walk's or `cargo headless`'s, finds them kept.
+[[check]]
+name = "session-host"
+# The development session's host piece: the session and the programs beside it (`tilo` among
+# them), with `dev-overrides`.
+run = "bash dist/dev/nested-session-build.sh --piece host /target/session-pieces/host"
+cargo = "build --locked --profile lounge-local -p tilo-session --bin tilo-session -p tilo-daemon --bin tilo-runtime -p launcher --bin tilo-launcher -p install --bin tilo-install -p ush --bin tilo-ush -p tilo-app-package-cli --bin tilo-app-package -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilo-control --bin tilo-control -p tilo-cli --bin tilo -p tilo-fs --bin fs -p projector-stand-in --bin projector-stand-in -p fake-model-providers --bin fake-model-providers -p nested-session-bus --bin nested-session-bus -p tilo-unlock-helper --bin tilo-unlock-helper -p tilo-model-gateway --bin tilo-model-gateway --features tilo-session/dev-overrides,tilo-daemon/dev-overrides,launcher/dev-overrides,install/dev-overrides,ush/dev-overrides,tilo-model-gateway/server,tilo-model-gateway/host-backend,tilo-model-gateway/local-models,tilo-model-gateway/runtime-client"
+needs = ["font-seed", "test-assets"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
+on = ["warm"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+outputs = ["/target/session-pieces/host/**"]
+timeout_secs = 5400
+default = false
+
+[[check]]
+name = "session-tilolang"
+# The development session's tilolang piece: the tilolang host.
+run = "bash dist/dev/nested-session-build.sh --piece tilolang /target/session-pieces/tilolang"
+cargo = "build --locked --profile lounge-local -p tilolang-process --bin tilolang-process"
+needs = ["font-seed", "test-assets"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
+on = ["warm"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+outputs = ["/target/session-pieces/tilolang/**"]
+timeout_secs = 5400
+default = false
+
+[[check]]
+name = "session-cli"
+# The development session's cli piece: the `tilolang` CLI and `tilolang-std`.
+run = "bash dist/dev/nested-session-build.sh --piece cli /target/session-pieces/cli"
+cargo = "build --locked --profile lounge-local -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std"
+needs = ["font-seed", "test-assets"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
+on = ["warm"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+outputs = ["/target/session-pieces/cli/**"]
+timeout_secs = 5400
+default = false
+
+[[check]]
+name = "session-audio"
+# The development session's audio piece: the audio service.
+run = "bash dist/dev/nested-session-build.sh --piece audio /target/session-pieces/audio"
+cargo = "build --locked --profile lounge-local -p tilo-audio-service --bin tilo-audio"
+needs = ["font-seed", "test-assets"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
+on = ["warm"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+outputs = ["/target/session-pieces/audio/**"]
+timeout_secs = 5400
+default = false
+
+[[check]]
+name = "session-examples"
+# The development session's examples piece: the stand-ins user stories start beside the session.
+run = "bash dist/dev/nested-session-build.sh --piece examples /target/session-pieces/examples"
+cargo = "build --locked --profile lounge-local -p tilo-account-probe --example mail_stand_in --example icloud_double -p tilo-power-mgmt --example fake_power"
+needs = ["font-seed", "test-assets"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
+on = ["warm"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+outputs = ["/target/session-pieces/examples/**"]
+timeout_secs = 5400
+default = false
+
 [[check]]
 name = "nested-session"
-# No network of its own: the engine, the fonts and the pinned test assets are their checks'
-# (`chromium-engine`, `nested-session-fonts` and `font-seed`, `test-assets`). A job that reached no
-# network can fail only for its own reasons, so its failure is served to a later ask instead of
-# being kept outbound: a tree that fails the build is not asked again for another 20 minutes.
+# The session assembled: the programs are the `session-*` checks', the engine and the fonts their
+# checks', keyed by their pins alone. The env-runtime is sealed here with the host piece's packer
+# from the tree `image-env-runtime-dev-tree-x86_64` publishes (the tree's RPM set, which rarely
+# changes), so no release build of the packer stands in the way of a session. No network of its
+# own: a job that reached none can fail only for its own reasons, so its failure is served to a
+# later ask instead of being kept outbound.
 run = "bash dist/dev/nested-session-build.sh /target/nested-session"
-needs = ["image-env-runtime-dev-tree-x86_64", "chromium-engine", "nested-session-fonts", "font-seed", "test-assets"]
+# Assembled of main's newest head too, so a walk started from main finds the session whole.
+on = ["warm"]
+needs = ["session-host", "session-tilolang", "session-cli", "session-audio", "session-examples", "image-env-runtime-dev-tree-x86_64", "chromium-engine", "nested-session-fonts", "font-seed", "test-assets"]
 # The build's own default app set, Discord and Calendar among it: a user story walks a person
 # connecting their calendar in it (stories/shell/calendar-invite.py), and the screenshots
 # photograph every app of the collection through a session installs only the apps its build
-# carries. The paths are those checks' outputs: the engine runtime and product fonts this build
-# stages, the pinned font artifacts and test assets its build scripts read instead of fetching.
-env = { TILO_NESTED_APPS = "files discord", TILO_NESTED_SESSION_ON_T = "1", TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees", TILO_CHROMIUM_ENGINE = "/target/chromium-engine", TILO_NESTED_FONTS = "/target/nested-session-fonts", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_TEST_ASSET_CACHE = "/target/test-assets" }
+# carries. Discord is a Rust app, so its thin build is made here with the runtime it links, in one
+# graph. The paths are the needs' outputs; the font artifacts and test assets are what its build
+# scripts read instead of fetching.
+env = { TILO_NESTED_APPS = "files discord", TILO_NESTED_SESSION_ON_T = "1", TILO_NESTED_PIECES = "/target/session-pieces", TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees", TILO_CHROMIUM_ENGINE = "/target/chromium-engine", TILO_NESTED_FONTS = "/target/nested-session-fonts", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_TEST_ASSET_CACHE = "/target/test-assets" }
 requires = ["arch=x86_64"]
 outputs = ["/target/nested-session/**"]
 timeout_secs = 5400
@@ -4202,6 +4285,8 @@ default = false
 name = "tilolang-runtime"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash dist/dev/tilolang-runtime-build.sh /target/tilolang-runtime"
+# Built of main's newest head before the sessions that start from it (`cargo headless`).
+on = ["warm"]
 requires = ["arch=x86_64"]
 outputs = ["/target/tilolang-runtime/**"]
 timeout_secs = 5400
@@ -4220,8 +4305,8 @@ default = false
 name = "nested-session-arm64"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash dist/dev/nested-session-build.sh /target/nested-session"
-needs = ["image-env-runtime-dev-tree-aarch64"]
-env = { TILO_NESTED_SESSION_ON_T = "1", TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees" }
+needs = ["tilolang-runtime-arm64", "image-env-runtime-dev-tree-aarch64"]
+env = { TILO_NESTED_SESSION_ON_T = "1", TILO_TILOLANG_RUNTIME = "/target/tilolang-runtime", TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees" }
 requires = ["arch=arm64"]
 outputs = ["/target/nested-session/**"]
 timeout_secs = 5400
@@ -4714,6 +4799,8 @@ run = "bash tools/ci/publish/env-runtime.sh dev {arch} /target/publish/env-runti
 needs = ["image-env-runtime-dev-tree-{arch}", "env-runtime-packer"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/env-runtime/dev/{arch}/**"]
+# Built of main's newest head before the sessions that start from it (`cargo headless`).
+on = ["warm"]
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
@@ -4723,6 +4810,8 @@ name = "env-runtime-packer"
 # Pinned: its crates come by Cargo.lock.
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/publish/env-runtime.sh packer /target/publish/env-runtime/packer"
+# Built of main's newest head before the sessions that start from it (`cargo headless`).
+on = ["warm"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/env-runtime/packer/tilo-app-package"]
 default = false

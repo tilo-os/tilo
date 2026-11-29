@@ -32,9 +32,10 @@
 # Options:
 #   --no-build    use the binaries already built (target/debug, or the --profile's)
 #   --profile P   run the session and its tools from the build profile P: `debug` (the default,
-#                 built here) or `nested`, the optimised development build
-#                 `dist/dev/nested-session-build.sh` makes into target/nested (release without
-#                 LTO, with the development overrides the test-control socket needs). What a
+#                 built here) or `nested`, the optimised development session
+#                 `dist/dev/nested-session-build.sh` makes into target/nested-session in Cargo.toml's
+#                 `lounge-local` profile (release without LTO, with the development overrides the
+#                 test-control socket needs). What a
 #                 person feels — frame times, a pan's cost — is measured on `nested`: a debug
 #                 build's frames are the unoptimised code's, not the product's
 #   --no-apps     start without the seeded apps, as a bare session does
@@ -98,10 +99,18 @@ case $profile in
     *) die "unknown profile $profile (debug or nested)" ;;
 esac
 bin=$repo_root/target/$profile
+# The thin-app build every Tilo runtime here is made of (below): one made here in `target/thin-dev`,
+# else the one the nested session's build staged.
+thin=$repo_root/target/thin-dev
+[[ -f $thin/libruntime_dylib.so ]] || thin=$repo_root/target/nested-session/thin-app
+if [[ $profile == nested ]]; then
+    bin=$repo_root/target/nested-session/bin
+    thin=$repo_root/target/nested-session/thin-app
+fi
 if ((build)) && [[ $profile == nested ]]; then
     # The optimised development build is the nested session's own: its host programs, its thin
     # apps (the Rust apps this session installs) and its tilolang host, from one script, so the
-    # build a session is measured on is the one a nested session runs.
+    # build a session is measured on is the one a nested session runs, optimised.
     say "building the nested profile (dist/dev/nested-session-build.sh)"
     TILO_NESTED_APPS="${rust_apps[*]}" "$repo_root/dist/dev/nested-session-build.sh"
 elif ((build)); then
@@ -132,11 +141,10 @@ for tool in tilo-session tilo-runtime tilolang tilo-control tilo-launcher tilo-i
     [[ -x $bin/$tool ]] || die "no $bin/$tool (run without --no-build)"
 done
 # The thin-app build every Tilo runtime here is made of: `dist/dev/nested-session-build.sh`
-# makes one in `target/thin-dev` (the shared runtime library, its engines and the tilolang
-# binary; the `thin-dev` profile, a development build), and
+# stages one in `target/nested-session/thin-app` (the shared runtime library, its engines and the
+# tilolang binary; the `thin-dev` profile, a development build), and
 # `dist/dev/tilolang-runtime-build.sh` one in `target/tilolang-runtime` of the tilolang binary
 # alone. A tree with neither runs no app at all.
-thin=$repo_root/target/thin-dev
 [[ -f $thin/libruntime_dylib.so && -f $thin/runtime-engines ]] \
     || die "no thin-app build in $thin: run dist/dev/nested-session-build.sh"
 # The tilolang binary a runtime bundle is baked of: the one `dist/dev/tilolang-runtime-build.sh`

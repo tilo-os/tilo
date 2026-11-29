@@ -11,33 +11,48 @@
 # env-runtime image Terminal's environments start from, and the build
 # environment's dbus-daemon (nested-session-bus) for hosts that have none.
 #
-# The thin apps and libruntime_dylib.so must come from one Cargo graph (a
-# Rust dylib's symbols carry crate hashes), so one run of this script builds
-# them together.
-#
 # Usage:
 #   dist/dev/nested-session-build.sh [OUT]      build into OUT (replaced), by
 #                                               default the target directory's
 #                                               nested-session
 #   dist/dev/nested-session-build.sh --apps     print the apps it builds
+#   dist/dev/nested-session-build.sh --builds   print its cargo builds, one a line: the
+#                                               `session-*` checks in t.toml name the same
+#                                               (`cargo =`), and main builds them ahead
+#   dist/dev/nested-session-build.sh --piece NAME DIR
+#                                               build one of them and copy its programs
+#                                               into DIR: what its `session-*` check runs
 #   dist/dev/nested-session-build.sh --program NAME
-#                                               build the one program NAME of
-#                                               the session's build (tilo-session,
-#                                               tilo-runtime, tilolang, ...) and
-#                                               put it in place in the existing
+#                                               build the one program NAME of the session's
+#                                               build (tilo-session, tilo-runtime, tilolang,
+#                                               ...) and put it in place in the existing
 #                                               build: `cargo headless swap`
 #
-# The env-runtime is sealed from the tree built from the tree's own RPM package set, as a run's dev images get
-# theirs: TILO_ENV_RUNTIME_TREES names the directory holding
-# env-runtime-tree-ARCH.tar, which the image-env-runtime-dev-tree check
-# publishes. Without it the script stops rather than resolving a registry
-# image by name, which is egress no check pins.
+# The build is pieces, each made and kept by its own inputs, and an assembly of them at the end
+# that copies nothing it can link:
 #
-# With Browser among the apps, the Chromium engine it renders with is staged
-# in chromium-engine/, which nested-session.sh signs as the engine runtime. It
-# comes from the chromium-engine check's output where TILO_CHROMIUM_ENGINE
-# names it (scripts/browser/build-host.py, CMake and the pinned CEF SDK, which
-# that check builds once for every tree); a developer's run builds it here.
+#   * the programs: five cargo builds in the `lounge-local` profile, the one the local tilo.sh
+#     stack's programs build in, whose features must not unify (below). On t each is a
+#     `session-*` check that names its build (`cargo =`), so its job starts on the kept build
+#     holding the most of its units: an edit compiles the crates it reaches and nothing else,
+#     and a tree t built before answers at once.
+#   * the thin runtime: the shared runtime library the apps link, its engines and the tilolang
+#     runtime binary, from the `tilolang-runtime` check (dist/dev/tilolang-runtime-build.sh),
+#     keyed by the crates of that graph alone. A session asked for Rust apps (TILO_NESTED_APPS)
+#     builds them with the runtime here instead, as they must come from one graph.
+#   * the env-runtime Terminal's environments start from: the `env-runtime-dev-ARCH` check,
+#     sealed from the tree's own RPM package set with the dev key, as a run's dev images get
+#     theirs. It changes only when that package set or the packer does.
+#   * the Chromium engine (`chromium-engine`) and the product fonts (`nested-session-fonts`),
+#     each keyed by its own pins.
+#   * the translations, packed from the tree's catalogues in a few seconds wherever this runs.
+#
+# Where t is at hand and this is no t job, every piece is its check's outputs, fetched into one
+# copy every checkout of the account shares, and nothing compiles on this machine. In a t job
+# (the `nested-session` check) every piece is a need's output, named by TILO_NESTED_PIECES,
+# TILO_TILOLANG_RUNTIME, TILO_ENV_RUNTIME, TILO_CHROMIUM_ENGINE and TILO_NESTED_FONTS. Without t,
+# a developer's run builds every piece here, the env-runtime from the tree
+# TILO_ENV_RUNTIME_TREES names.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
@@ -51,384 +66,368 @@ if [[ ${1:-} == --apps ]]; then
     printf '%s\n' "$apps"
     exit 0
 fi
+print_builds=
+if [[ ${1:-} == --builds ]]; then print_builds=1; shift; fi
+piece=
+if [[ ${1:-} == --piece ]]; then piece=${2:?--piece names a piece and a directory}; shift 2; fi
 program=
 if [[ ${1:-} == --program ]]; then
     program=${2:?--program needs the NAME of a program in the session build}
     shift 2
 fi
-(($# <= 1)) || { echo "usage: nested-session-build.sh [OUT] | --apps | --program NAME" >&2; exit 2; }
+(($# <= 1)) || { echo "usage: nested-session-build.sh [OUT] | --apps | --builds | --piece NAME DIR | --program NAME" >&2; exit 2; }
 out=${1:+$(realpath -m "$1")}
 cd "$repo_root"
 arch=$(uname -m)
-env_runtime_trees=
-if [[ -n ${TILO_ENV_RUNTIME_TREES:-} ]]; then
-    env_runtime_trees=$(realpath -m "$TILO_ENV_RUNTIME_TREES")
-    [[ -f $env_runtime_trees/env-runtime-tree-$arch.tar && -f $env_runtime_trees/env-runtime-rpms-$arch.txt ]] \
-        || { echo "no env-runtime tree for $arch in $env_runtime_trees" >&2; exit 1; }
-fi
 target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
+out=${out:-$target/nested-session}
+in_t_job=
+[[ -z ${T_RUN_ID:-}${T_COMMIT:-} ]] || in_t_job=1
+# Every piece from t: a person's checkout with t at hand, outside a t job.
+from_t=
+if [[ -z $in_t_job ]] && command -v t >/dev/null; then from_t=1; fi
 # The Rust apps among those asked for (a directory under apps/ with a manifest): a tilolang app
 # builds nothing here, as the session builds its package from the runtime this build bakes.
 rust_apps=()
 for app in $apps; do
     if [[ -f apps/$app/tilo-app.toml ]]; then rust_apps+=("$app"); fi
 done
-# A person's checkout with t at hand takes the whole build from the `nested-session` check, which
-# builds this default app set on t from the tree as it stands here, local edits included, and
-# answers at once when nothing it reads changed. Nothing compiles on this machine, and the
-# build is the one every other checkout of this state shares. Tilolang apps need nothing beyond
-# it; a build of other Rust apps (TILO_NESTED_APPS) is made below.
-if [[ -z $program && -z ${T_RUN_ID:-}${T_COMMIT:-} && -z $env_runtime_trees && ${#rust_apps[@]} -eq 0 ]] \
-    && command -v t >/dev/null; then
-    out=${out:-$target/nested-session}
-    # One fetched copy for every checkout of this account, kept from one fetch to the next: t
-    # brings only the files that are not there already (a build is 2.2 GiB, of which another
-    # commit's build changes a few programs), writing each aside and moving it in place, so a
-    # session running from an earlier build is never changed under. A new worktree takes its
-    # build in seconds rather than downloading it whole. One checkout fetches at a time.
-    fetched=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/nested-session.t
-    mkdir -p "$fetched"
-    # Where a checkout kept a copy of its own before.
-    rm -rf "$target/nested-session.t" "$target/nested-session.fetching"
-    exec 8>"$fetched.lock"
-    flock 8
-    echo "==> building the session on t (the nested-session check)" >&2
-    listing=$target/nested-session.files
-    mkdir -p "$target"
-    t outputs nested-session --to "$fetched" --json > "$listing" \
-        || { echo "t gave no session build; see \`t log nested-session\`" >&2; exit 1; }
-    built=$fetched/target/nested-session
-    [[ -d $built/bin ]] || { echo "no session build in what t gave ($fetched)" >&2; exit 1; }
-    rm -rf "$out"
-    mkdir -p "$out"
-    # Exactly this build's files, which the fetched copy holds beside other builds' leftovers:
-    # hard links, no bytes copied, and the next fetch replaces a file rather than writing into
-    # it, so what the session runs from stays as it was.
-    jq -rs --arg built "$built/" 'map(select(type == "object" and has("files"))) | last | .files[]
-        | select(startswith($built)) | ltrimstr($built)' "$listing" > "$listing.rel"
-    [[ -s $listing.rel ]] || { echo "t listed no file of the session build ($listing)" >&2; exit 1; }
-    (cd "$built" && xargs -d '\n' cp -l --parents -t "$out" < "$listing.rel" 2>/dev/null) \
-        || (cd "$built" && xargs -d '\n' cp -p --reflink=auto --parents -t "$out" < "$listing.rel")
-    exec 8>&-
-    # t built it from this tree as it stands, so it is this tree's build: recorded here, as t's
-    # job records none (below).
-    "$repo_root/dist/dev/build-provenance.sh" write "$out" "$out/thin-app"
-    echo "==> the session build is in $out" >&2
-    exit 0
+# Before anything builds: a t job assembling the session is handed the env-runtime by its need, and never resolves a
+# registry image by name, which is egress no check pins.
+if [[ -n $in_t_job && -z $piece && -z ${TILO_ENV_RUNTIME:-}${TILO_ENV_RUNTIME_TREES:-} ]]; then
+    echo 'the env-runtime comes from the env-runtime-dev check: a t job names its output in TILO_ENV_RUNTIME' >&2
+    exit 1
 fi
-# One program builds no env-runtime: the build it goes into has one.
-if [[ -z $env_runtime_trees && -z $program ]]; then
-    # A person's checkout takes the tree that check published for this commit, through t,
-    # which builds it first if no run has: one command, `cargo headless`, works from a
-    # checkout. A t job never fetches: its needs hand it the tree, and nothing it reaches
-    # may be unpinned.
-    if [[ -n ${T_RUN_ID:-}${T_COMMIT:-} ]] || ! command -v t >/dev/null; then
-        echo 'the env-runtime tree comes from the image-env-runtime-dev-tree check; run through `t test nested-session` or `t exec --needs nested-session`' >&2
-        exit 1
-    fi
-    fetched=$target/env-runtime-dev-trees/$arch
-    if [[ ! -f $fetched/.complete ]]; then
-        echo "==> fetching the env-runtime tree for $arch from t (image-env-runtime-dev-tree-$arch)" >&2
-        rm -rf "$fetched"
-        mkdir -p "$fetched"
-        t outputs "image-env-runtime-dev-tree-$arch" --to "$fetched" >&2 \
-            || { echo "t gave no env-runtime tree; see t log image-env-runtime-dev-tree-$arch" >&2; exit 1; }
-        touch "$fetched/.complete"
-    fi
-    tree=$(find "$fetched" -name "env-runtime-tree-$arch.tar" -print -quit)
-    [[ -n $tree && -f $(dirname "$tree")/env-runtime-rpms-$arch.txt ]] \
-        || { echo "no env-runtime tree for $arch in what t gave ($fetched)" >&2; exit 1; }
-    env_runtime_trees=$(dirname "$tree")
-fi
-out=${out:-$target/nested-session}
 # Build scripts fetch their test assets into the build directory; on t the
 # sources are read-only.
 export TILO_TEST_ASSET_CACHE=${TILO_TEST_ASSET_CACHE:-$target/test-assets}
-
-# The thin apps' graph shares no compiled unit with the host programs' (its
-# profile, features and wrapper differ), and each build spends minutes on a few
-# large crates (tilo-ui, the session) with most cores idle: one after another, the
-# job used a third of its cores. So the thin build runs beside the host and
-# tilolang-process builds, under one jobserver holding the job's cores: together they never
-# run more compilers (or take more memory) than one build of that width would.
-jobs=${CARGO_BUILD_JOBS:-$(nproc)}
-mkdir -p "$target"
-jobserver=$target/nested-session.jobserver
-rm -f "$jobserver"
-mkfifo "$jobserver"
-exec 9<>"$jobserver"
-# Each cargo keeps one implicit token; the fifo holds the rest.
-if (( jobs > 2 )); then head -c $((jobs - 2)) /dev/zero | tr '\0' + >&9; fi
-export MAKEFLAGS="-j$jobs --jobserver-auth=fifo:$jobserver"
-# Per-unit timings of every build, staged beside the programs: what the
-# session's rebuild spends its time on.
-timings=$target/cargo-timings
-rm -rf "$timings"
-
-# --- Host programs -----------------------------------------------------------
-# Release optimisation without the shipped profile's fat LTO and single
-# codegen unit, whose link alone takes tens of minutes on every session change.
-# No line tables: release strips debug information from the binaries anyway.
-# `dev-overrides` lets the session mint a throwaway identity and serve the
-# control socket, and lets the launcher and installer take the runtime and
-# trust inputs from the session's state directory (the installer installs the
-# session's own builds, signed with its key, under the local-build size
-# ceiling: package_store::size_limit). Never ship it.
-profile_args() {
-    printf '%s\n' --profile "$1" \
-        --config "profile.$1.inherits=\"release\"" --config "profile.$1.lto=false" \
-        --config "profile.$1.codegen-units=16" --config "profile.$1.incremental=true" \
-        --config "profile.$1.debug=false"
-}
-# Each line of a build's output carries its name, as the builds interleave.
+# Each line of a build's output carries its name, as the pieces build side by side.
 label() { sed -u "s/^/$1: /"; }
-host_profile=nested
-# The staged session runs under the machine's own device daemon where a check installs
-# the system unit (`tools/ci/app-walk.sh`), and starts none of its own; this build starts
-# no daemon either way.
+
+# --- Host programs -----------------------------------------------------------------------------
+# The `lounge-local` profile (Cargo.toml): release optimisation, compiled incrementally in many
+# codegen units and linked without LTO, the profile the local tilo.sh stack's programs build in, so
+# the units the daemon's build there made are this build's too, and a one-line edit re-optimises
+# the parts of the crate it touched. Optimised, because what the session runs is what a walk and a
+# person time: a `dev` session took four to twenty times as long for the app walk's steps.
 #
-# tilo-runtime is the agent's end of the session's MCP server
-# (`tilo-runtime --connect`), so a check that drives the session as an
-# admitted agent runs against the staged build without building its own.
-# tilo-unlock-helper is what checks the person's password at the lock screen,
-# the one a device installs: a check that runs the session as a machine's
-# account installs it where the session looks for it, and the session locks.
-host_bins=(tilo-session tilo-runtime tilo-launcher tilo-install tilo-app-package tilo-runtime-bundle
-           tilo-model-gateway tilo-ush tilo-control tilolang-process tilolang tilolang-std nested-session-bus
-           fs projector-stand-in fake-model-providers tilo-unlock-helper)
-build_host() {
-    local args
-    mapfile -t args < <(profile_args "$host_profile")
-    # The session, the launcher and the installer read the session's own
-    # inputs (system interfaces, runtimes, trust) through the crates they
-    # share, whose `dev-overrides` features unify only when the three build
-    # together under the plain feature name: a `package/feature` form leaves
-    # the session reading the host's declarations through a remote builder.
-    build_host_overridden "${args[@]}" || return 1
-    build_host_tools "${args[@]}" || return 1
-    build_host_ush "${args[@]}" || return 1
-    build_host_examples "${args[@]}" || return 1
-    build_host_gateway "${args[@]}"
-}
-build_host_overridden() {
-    cargo build --locked --timings "$@" \
-        -p tilo-session --bin tilo-session \
-        -p tilo-daemon --bin tilo-runtime \
-        -p launcher --bin tilo-launcher \
-        -p install --bin tilo-install \
-        --features dev-overrides
-}
-build_host_tools() {
-    cargo build --locked --timings "$@" \
-        -p tilo-app-package-cli --bin tilo-app-package \
-        -p tilo-runtime-bundle --bin tilo-runtime-bundle \
-        -p tilo-control --bin tilo-control \
-        -p tilo-fs --bin fs \
-        -p projector-stand-in --bin projector-stand-in \
-        -p fake-model-providers --bin fake-model-providers \
-        -p nested-session-bus --bin nested-session-bus \
-        -p tilo-unlock-helper --bin tilo-unlock-helper
-}
-build_host_ush() {
-    # The supervisor reads the session's own system store, the one nested-session.sh
-    # installs the env-runtime into: a device's supervisor reads /usr/share/tilo-apps,
-    # and without `dev-overrides` this one would read that path on the developer's
-    # machine and open no shell. Its own build, as the trio above, so the plain
-    # feature name reaches the packages it shares.
-    cargo build --locked --timings "$@" \
-        -p ush --bin tilo-ush --features dev-overrides
-}
-build_host_examples() {
-    # The stand-in mail server a user story rehearses connecting a mail account against: the
-    # example a tilo.sh stack starts as mail-stand-in, so a story in a shell can start it beside
-    # the session without a stack (stories/shell/mail-password.py).
-    cargo build --locked --timings "$@" \
-        -p tilo-account-probe --example mail_stand_in || return 1
-    # The iCloud-shaped double: the same mail servers beside a linked CalDAV server under one
-    # app password, so a story rehearses one connect feeding Mail and Calendar.
-    cargo build --locked --timings "$@" \
-        -p tilo-account-probe --example icloud_double || return 1
-    # The power authorities a session serves on its own system bus, for a machine with no battery,
-    # no platform profile and no polkit behind them (a check's VM,
-    # crates/os/power/examples/fake_power.rs).
-    cargo build --locked --timings "$@" \
-        -p tilo-power-mgmt --example fake_power
-}
-build_host_gateway() {
-    # The gateway, on a build of its own: its binary needs `server`, which no
-    # longer comes from building beside the session, and the session's gateway
-    # runs with the features the workspace builds it with.
-    cargo build --locked --timings "$@" \
-        -p tilo-model-gateway --bin tilo-model-gateway \
-        --features server,host-backend,local-models,runtime-client
-}
-# The audio service is a helper the session starts from beside its own executable. A session
-# without it is a desktop with no sound, so the dev session installs it.
+# `dev-overrides` lets the session mint a throwaway identity and serve the control socket, and
+# lets the launcher and installer take the runtime and trust inputs from the session's state
+# directory (the installer installs the session's own builds, signed with its key, under the
+# local-build size ceiling: package_store::size_limit). Never ship it. The session, the launcher,
+# the installer, the daemon and the supervisor read those inputs through the crates they share, so
+# they build in one graph, where the feature reaches every one of them.
 #
-# In a build of their own: the panel is an app whose features the session's build must not
-# unify (and vice versa), and `dev-overrides` belongs to the session alone.
-build_surfaces() {
-    local args
-    mapfile -t args < <(profile_args "$host_profile")
-    cargo build --locked --timings "${args[@]}" \
-        -p tilo-audio-service --bin tilo-audio
-}
-# The tilolang host, in a build of its own: built with the session, the features the session
-# turns on in the crates both use (media, the toolkit's services) would unify into it, and its
-# binary would link libraries its sandbox, the tilolang runtime on the app runtime alone, does
-# not hold.
+# `tilo` is the CLI a person and an agent drive the session with (`cargo headless --apps X` opens
+# X with `tilo open X` before it is ready).
 #
-# Without a symbol table: the session bakes this binary into the signed runtime bundle it
-# installs, and that bundle takes no binary over 64 MiB (runtime-bundle). At this profile's 16
-# codegen units and no LTO its linked names alone are 19 MB of the 67 MB file, and nothing that
-# reads the bundle reads them; the session's other programs keep theirs, which their crash logs
-# do read.
-build_tilolang_process() {
-    local args
-    mapfile -t args < <(profile_args "$host_profile")
-    cargo build --locked --timings "${args[@]}" \
-        --config "profile.$host_profile.package.tilolang-process.strip=\"symbols\"" \
-        -p tilolang-process --bin tilolang-process
+# tilo-runtime is the agent's end of the session's MCP server (`tilo-runtime --connect`), so a
+# check that drives the session as an admitted agent runs against the staged build without
+# building its own. tilo-unlock-helper is what checks the person's password at the lock screen,
+# the one a device installs. The model gateway's binary needs `server`, and the session's gateway
+# runs with the features a workspace image builds it with.
+host_build=(
+    -p tilo-session --bin tilo-session
+    -p tilo-daemon --bin tilo-runtime
+    -p launcher --bin tilo-launcher
+    -p install --bin tilo-install
+    -p ush --bin tilo-ush
+    -p tilo-app-package-cli --bin tilo-app-package
+    -p tilo-runtime-bundle --bin tilo-runtime-bundle
+    -p tilo-control --bin tilo-control
+    -p tilo-cli --bin tilo
+    -p tilo-fs --bin fs
+    -p projector-stand-in --bin projector-stand-in
+    -p fake-model-providers --bin fake-model-providers
+    -p nested-session-bus --bin nested-session-bus
+    -p tilo-unlock-helper --bin tilo-unlock-helper
+    -p tilo-model-gateway --bin tilo-model-gateway
+    --features "tilo-session/dev-overrides,tilo-daemon/dev-overrides,launcher/dev-overrides,install/dev-overrides,ush/dev-overrides,tilo-model-gateway/server,tilo-model-gateway/host-backend,tilo-model-gateway/local-models,tilo-model-gateway/runtime-client"
+)
+# The tilolang host, in a build of its own: built with the session, the features the session turns
+# on in the crates both use (media, the toolkit's services) would unify into it, and its binary
+# would link libraries its sandbox, the tilolang runtime on the app runtime alone, does not hold.
+tilolang_build=(-p tilolang-process --bin tilolang-process)
+# The `tilolang` CLI authors run against the session (`tilolang dev --session`), and
+# `tilolang-std`, which compiles the standard library the tilolang runtime bundle carries: their
+# toolkit features stay out of the host programs and the tilolang host.
+cli_build=(-p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std)
+# The audio service, which the session starts from beside its own executable: a session without
+# it is a desktop with no sound. The panel is an app whose features the session's build must not
+# unify, and `dev-overrides` belongs to the session alone.
+audio_build=(-p tilo-audio-service --bin tilo-audio)
+# Stand-ins a user story starts beside the session: the mail server and the iCloud-shaped double a
+# story connects an account against (stories/shell/mail-password.py), and the power authorities a
+# session serves on its own system bus for a machine with no battery and no polkit
+# (crates/os/power/examples/fake_power.rs). Examples build with their packages' dev-dependencies,
+# whose test features (tilo-ui-base's fixture fonts among them) must not unify into the session.
+examples_build=(-p tilo-account-probe --example mail_stand_in --example icloud_double
+                -p tilo-power-mgmt --example fake_power)
+# TILO_NESTED_PROFILE=dev builds them in `dev` instead, the profile every test and lint build
+# compiles in: a session that runs slowly, for a debugger.
+profile=${TILO_NESTED_PROFILE:-lounge-local}
+case $profile in
+    lounge-local) host_dir=$target/lounge-local ;;
+    dev) host_dir=$target/debug ;;
+    *) echo "TILO_NESTED_PROFILE is lounge-local or dev, not $profile" >&2; exit 2 ;;
+esac
+profile_args=()
+[[ $profile == dev ]] || profile_args=(--profile "$profile")
+# What the session's directory holds of each build: cargo's file under the profile's directory,
+# and the name the session runs it under.
+pieces=(host tilolang cli audio examples)
+host_files=(tilo-session tilo-runtime tilo-launcher tilo-install tilo-ush tilo-app-package
+            tilo-runtime-bundle tilo-control tilo fs projector-stand-in fake-model-providers
+            nested-session-bus tilo-unlock-helper tilo-model-gateway)
+tilolang_files=(tilolang-process)
+cli_files=(tilolang tilolang-std)
+audio_files=(tilo-audio)
+examples_files=(examples/mail_stand_in:mail-stand-in examples/icloud_double:icloud-double
+                examples/fake_power:fake-power)
+# Copies piece NAME's programs out of the profile's directory into DIR, each under its name in the
+# session. Copied, never linked or moved: cargo's own files stay as cargo wrote them, so the build
+# t keeps of a check finds them fresh. Their modes and times are kept, not their owner: a file the
+# kept build the job started on gave it is another account's.
+copy_piece() {
+    local name=$1 to=$2 file
+    local -n files="${name}_files"
+    mkdir -p "$to"
+    for file in "${files[@]}"; do cp --preserve=mode,timestamps "$host_dir/${file%%:*}" "$to/${file#*:}"; done
+    unset -n files
 }
-# The `tilolang` CLI authors run against the session (`tilolang dev --session`), in
-# a build of its own for the same reason: its toolkit features stay out of the
-# host programs and the tilolang host. `tilolang-std` beside it compiles the
-# standard library the tilolang runtime bundle carries.
-build_tilolang_cli() {
-    local args
-    mapfile -t args < <(profile_args "$host_profile")
-    cargo build --locked --timings "${args[@]}" -p tilolang-cli --bin tilolang \
-        -p tilolang --bin tilolang-std
-}
-# --- Thin apps and the shared runtime -----------------------------------------
-# Resolved against the default collection's runtime, so the runtime is the one
-# every app of the collection links, whichever of them the session installs.
-# In the `thin-dev` profile: a development session's build, never published
-# (Cargo.toml). It compiles for build speed — opt-level 1, 256 codegen units and
-# incremental, no debug information — where the shipping `thin-app` profile
-# optimises for size in one codegen unit, which made a one-crate change rebuild
-# the whole collection for ten minutes. The session installs its apps, signed
-# with its own key, under the local-build size ceiling (package_store::
-# size_limit), so the larger apps are installable; dist/dev/
-# tilolang-runtime-build.sh builds in the same profile, so its tilolang runtime
-# links the library this session runs.
-thin_profile=thin-dev
-# A tilolang app (`apps/tl/<name>`) builds no thin app: it is interpreted, and
-# nested-session.sh builds its signed package from the runtime it bakes here.
-# Only the apps with a thin build name the catalogue.
-selected=()
-for app in $apps; do
-    if [[ -f apps/$app/tilo-app.toml ]]; then selected+=("$app"); fi
-done
-packages=tilolang-process
-if ((${#selected[@]})); then
-    packages="$packages $(python3 tools/apps/app_release.py --apps "${selected[*]}" | jq -r '.packages | join(" ")')"
+# Main keeps these builds of its newest head before anyone asks: the `session-*` families in t.toml
+# build the same packages with the same features (`on = ["warm"]`), so a checkout made from main
+# finds every unit compiled and its own build has nothing to do.
+if [[ -n $print_builds ]]; then
+    for name in "${pieces[@]}"; do
+        declare -n args="${name}_build"
+        printf '%s\n' "${profile_args[*]} ${args[*]}"
+        unset -n args
+    done
+    exit 0
 fi
-runtime_plan=$(python3 tools/apps/app_release.py --collection default)
+# One piece alone, as its check on t builds it: that check's `cargo` names this very build, so t
+# starts its job on the kept build holding the most of its units and keeps the job's build for the
+# next, and the check's outputs are the programs copied out of it.
+if [[ -n $piece ]]; then
+    to=$(realpath -m "${1:?--piece $piece needs a directory}")
+    declare -n args="${piece}_build" 2>/dev/null || { echo "no piece $piece: ${pieces[*]}" >&2; exit 2; }
+    [[ -v args[@] ]] || { echo "no piece $piece: ${pieces[*]}" >&2; exit 2; }
+    cargo build --locked "${profile_args[@]}" "${args[@]}"
+    rm -rf "$to"
+    copy_piece "$piece" "$to"
+    printf 'copied the %s piece into %s\n' "$piece" "$to"
+    exit 0
+fi
+# Where each piece's programs are, under the names the session runs them by: a t job's needs
+# (TILO_NESTED_PIECES, the `session-*` checks' outputs), or a person's fetch of those checks from t.
+# Without either, they are cargo's files under the profile's directory, built here.
+pieces_from=
+if [[ -n ${TILO_NESTED_PIECES:-} ]]; then pieces_from=$TILO_NESTED_PIECES/
+elif [[ -n $from_t ]]; then pieces_from=$target/session-parts/session-; fi
+piece_dir() { printf '%s%s\n' "$pieces_from" "$1"; }
+# The five builds. With t at hand each is its `session-*` check, started on t's kept build of its
+# units and fetched as the check's outputs; here they share the machine's cores through one
+# jobserver, so they never run more compilers than one build of that width would.
+build_piece() {
+    local name=$1
+    if [[ -n $from_t ]]; then
+        from_check "session-$name" "session-pieces/$name" >/dev/null
+    else
+        local -n args="${name}_build"
+        cargo build --locked "${profile_args[@]}" "${args[@]}"
+    fi
+}
+build_host() {
+    # A t job given the pieces by its needs compiles none of them.
+    [[ -z ${TILO_NESTED_PIECES:-} ]] || return 0
+    local pids=() failed=0 name
+    for name in "${pieces[@]}"; do
+        (build_piece "$name" 2>&1 | label "$name"; exit "${PIPESTATUS[0]}") & pids+=($!)
+    done
+    for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+    return "$failed"
+}
+
+
+# --- The thin runtime -------------------------------------------------------------------------
+# The shared runtime library every thin app and the tilolang runtime link, its engines, the
+# tilolang runtime binary and the exact libstd they link, in the `thin-dev` profile (Cargo.toml),
+# resolved against the default collection's native apps. With no Rust app asked for it is the
+# `tilolang-runtime` check's build; Rust apps join its graph here, since a Rust dylib's symbols
+# carry crate hashes and an app must come from the graph whose library it links.
+thin_profile=thin-dev
+thin_dir=
 build_thin() {
-    INCLUDE_PACKAGES=$(jq -r '.packages | join(" ")' <<<"$runtime_plan") \
-        BUILD_PACKAGES=$packages \
-        TARGET_DIR=$target PROFILE=$thin_profile \
-        EXTRA_CARGO_ARGS="${EXTRA_CARGO_ARGS:+$EXTRA_CARGO_ARGS }--timings" \
-        os/scripts/build-thin-apps.sh
+    if ((${#rust_apps[@]} == 0)); then
+        if [[ -n ${TILO_TILOLANG_RUNTIME:-} ]]; then
+            thin_dir=$TILO_TILOLANG_RUNTIME
+        elif [[ -n $from_t ]]; then
+            thin_dir=$(from_check tilolang-runtime tilolang-runtime) || return 1
+        else
+            bash dist/dev/tilolang-runtime-build.sh "$target/tilolang-runtime" || return 1
+            thin_dir=$target/tilolang-runtime
+        fi
+        printf '%s\n' "$thin_dir" > "$target/nested-session.thin"
+        return 0
+    fi
+    local packages
+    packages="tilolang-process $(python3 tools/apps/app_release.py --apps "${rust_apps[*]}" | jq -r '.packages | join(" ")')"
+    INCLUDE_PACKAGES=$(python3 tools/apps/app_release.py --collection default --native-packages | xargs) \
+        BUILD_PACKAGES=$packages TARGET_DIR=$target PROFILE=$thin_profile \
+        os/scripts/build-thin-apps.sh || return 1
+    printf '%s\n' "$target/$thin_profile" > "$target/nested-session.thin"
 }
 
-# The env-runtime Terminal's environments start from, sealed with a throwaway
-# key into the layout os/scripts/install-env-runtime.sh installs from, as a
-# run's dev images get theirs (os/scripts/ensure-dev-env-runtime.sh): the
-# session ships it in a system store of its own, with that key as the store's
-# image publisher, and the ush supervisor finds it there as on a Tilo device.
-# Sealing takes minutes; it needs only the host build's packer, so it runs
-# beside the thin build rather than after everything.
-env_runtime=$target/nested-session-env-runtime
+# A check's outputs from t. One fetched copy of each check for every checkout of this account,
+# kept from one fetch to the next: t brings only the files it does not hold yet, writing each aside
+# and moving it into place, so a session running from an earlier build is never changed under, and
+# a new worktree takes what another already fetched in seconds. One checkout fetches a check at a
+# time. The checkout gets hard links to exactly the files t listed for this tree, under its target
+# directory: the shared copy also holds earlier builds' files. Prints the directory of the outputs
+# named `dir` within that.
+from_check() {
+    local check=$1 dir=$2 cache listing found
+    cache=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/session-parts/$check
+    listing=$target/session-parts/$check.files
+    mkdir -p "$cache" "$target/session-parts"
+    echo "==> $check from t" >&2
+    # What t says it waits on goes to the person; the files it placed, one a line ("PATH" or
+    # "PATH (unchanged)"), are this build's list.
+    (
+        flock 8
+        t outputs "$check" --to "$cache" > "$listing" \
+            || { echo "t gave no $check; see \`t log $check\`" >&2; exit 1; }
+    ) 8>"$cache.lock" || return 1
+    sed -i 's/ (unchanged)$//' "$listing"
+    # The outputs' directory named `dir`, found below the fetched copy (whose own name may be the
+    # same).
+    found=$(awk -v cache="$cache" -v dir="/$dir/" 'index($0, cache "/") == 1 {
+        rest = substr($0, length(cache) + 1); at = index(rest, dir)
+        if (at) { print cache substr(rest, 1, at + length(dir) - 2); exit } }' "$listing")
+    [[ -n $found && -d $found ]] || { echo "no $dir in what t gave for $check ($cache)" >&2; return 1; }
+    local mine=$target/session-parts/$check
+    rm -rf "$mine"
+    mkdir -p "$mine"
+    awk -v dir="$found/" 'index($0, dir) == 1 { print substr($0, length(dir) + 1) }' "$listing" > "$listing.rel"
+    (cd "$found" && xargs -d '\n' cp -l --parents -t "$mine" < "$listing.rel" 2>/dev/null) \
+        || (cd "$found" && xargs -d '\n' cp -p --reflink=auto --parents -t "$mine" < "$listing.rel") \
+        || return 1
+    printf '%s\n' "$mine"
+}
+
+# --- The env-runtime --------------------------------------------------------------------------
+# Sealed with the dev key into the layout os/scripts/install-env-runtime.sh installs from, as a
+# run's dev images get theirs (tools/ci/publish/env-runtime.sh dev): the session ships it in a
+# system store of its own, and the ush supervisor finds it there as on a Tilo device.
+env_runtime_dir=
 seal_env_runtime() {
-    rm -rf "$env_runtime"
-    local began=$SECONDS
-    bash tools/ci/publish/env-runtime.sh dev "$arch" "$env_runtime_trees" "$target/$host_profile" "$env_runtime"
-    printf 'sealed the env-runtime in %s s\n' "$((SECONDS - began))"
+    if [[ -n ${TILO_ENV_RUNTIME:-} ]]; then
+        env_runtime_dir=$TILO_ENV_RUNTIME
+    elif [[ -n $from_t ]]; then
+        env_runtime_dir=$(from_check "env-runtime-dev-$arch" "dev/$arch") || return 1
+    elif [[ -n ${TILO_ENV_RUNTIME_TREES:-} ]]; then
+        local trees
+        trees=$(realpath -m "$TILO_ENV_RUNTIME_TREES")
+        [[ -f $trees/env-runtime-tree-$arch.tar && -f $trees/env-runtime-rpms-$arch.txt ]] \
+            || { echo "no env-runtime tree for $arch in $trees" >&2; return 1; }
+        env_runtime_dir=$target/nested-session-env-runtime
+        rm -rf "$env_runtime_dir"
+        # The packer (tilo-app-package) is the host build's: the host piece, where a need gave it.
+        local packer_dir=$host_dir
+        [[ -z $pieces_from ]] || packer_dir=$(piece_dir host)
+        bash tools/ci/publish/env-runtime.sh dev "$arch" "$trees" "$packer_dir" "$env_runtime_dir" || return 1
+    else
+        echo 'the env-runtime comes from the env-runtime-dev check: run where t is at hand, or name the tree the image-env-runtime-dev-tree check published in TILO_ENV_RUNTIME_TREES' >&2
+        return 1
+    fi
+    printf '%s\n' "$env_runtime_dir" > "$target/nested-session.env-runtime"
 }
 
-# The Browser's Chromium engine (scripts/browser/build-host.py: the pinned CEF
-# SDK and the native host), which the session signs as the
-# `tilo-runtime/<RUNTIME_VERSION>` bundle Browser requires
-# (ui::webview::chromium::runtime). The tilolang Browser (apps/tl/browser) pins
-# that runtime, and a session installs it from the tree whatever app set this
-# build carries, so the engine is there whenever the tree has that Browser.
-# Its inputs are the CEF pin and the host's sources alone, so on t the
-# `chromium-engine` check builds it once and every tree is given it
-# (`TILO_CHROMIUM_ENGINE`): nothing here downloads or compiles Chromium. A
-# developer's run, which no check builds it for, builds it here, again only
-# when the CEF pin or the host's sources change. The key hashes the sources
-# themselves: a build copy of the tree (a builder's, synced without `.git`) has
+# --- The Chromium engine and the fonts ---------------------------------------------------------
+# The Browser's Chromium engine (scripts/browser/build-host.py: the pinned CEF SDK and the native
+# host), which the session signs as the `tilo-runtime/<RUNTIME_VERSION>` bundle Browser requires
+# (ui::webview::chromium::runtime). The tilolang Browser (apps/tl/browser) pins that runtime, so
+# the engine is there whenever the tree has that Browser. Its inputs are the CEF pin and the host's
+# sources alone: the `chromium-engine` check builds it once for every tree. A developer's run
+# without t builds it here, again only when the CEF pin or the host's sources change. The key
+# hashes the sources themselves: a build copy of the tree (a builder's, synced without `.git`) has
 # no index to list them from.
 chromium_engine=$target/nested-session-chromium
-if [[ -n ${TILO_CHROMIUM_ENGINE:-} ]]; then
-    chromium_runtime=$TILO_CHROMIUM_ENGINE/chromium
-else
-    chromium_runtime=$chromium_engine/runtime/chromium
-fi
+chromium_dir=
 build_chromium_engine() {
     if [[ -n ${TILO_CHROMIUM_ENGINE:-} ]]; then
-        [[ -x $chromium_runtime/tilo-chromium-host ]] \
-            || { echo "no Chromium engine in $TILO_CHROMIUM_ENGINE" >&2; return 1; }
-        echo "the Chromium engine comes from the chromium-engine check"
-        return 0
+        chromium_dir=$TILO_CHROMIUM_ENGINE/chromium
+    elif [[ -n $from_t ]]; then
+        chromium_dir=$(from_check chromium-engine chromium-engine/chromium) || return 1
+    else
+        local key began=$SECONDS
+        key=$( { cat scripts/browser/cef-lock.json scripts/browser/build-host.py
+                 find crates/engines/chromium-host/chromium crates/engines/chromium-blocker -type f -print \
+                     | LC_ALL=C sort | xargs sha256sum; } \
+               | sha256sum | cut -c1-64)
+        if [[ ! -f $chromium_engine/.key || $(<"$chromium_engine/.key") != "$key" \
+              || ! -x $chromium_engine/runtime/chromium/tilo-chromium-host ]]; then
+            rm -rf "$chromium_engine"
+            mkdir -p "$chromium_engine"
+            python3 scripts/browser/build-host.py --runtime "$chromium_engine/runtime" \
+                --jobs "${CARGO_BUILD_JOBS:-$(nproc)}" || return 1
+            printf '%s\n' "$key" > "$chromium_engine/.key"
+            printf 'built the Chromium engine in %s s\n' "$((SECONDS - began))"
+        fi
+        chromium_dir=$chromium_engine/runtime/chromium
     fi
-    local key began=$SECONDS
-    key=$( { cat scripts/browser/cef-lock.json scripts/browser/build-host.py
-             find crates/engines/chromium-host/chromium crates/engines/chromium-blocker -type f -print \
-                 | LC_ALL=C sort | xargs sha256sum; } \
-           | sha256sum | cut -c1-64)
-    if [[ -f $chromium_engine/.key && $(<"$chromium_engine/.key") == "$key" \
-          && -x $chromium_engine/runtime/chromium/tilo-chromium-host ]]; then
-        echo "the Chromium engine is up to date"
-        return 0
-    fi
-    rm -rf "$chromium_engine"
-    mkdir -p "$chromium_engine"
-    python3 scripts/browser/build-host.py --runtime "$chromium_engine/runtime" \
-        --jobs "${CARGO_BUILD_JOBS:-$(nproc)}" || return 1
-    printf '%s\n' "$key" > "$chromium_engine/.key"
-    printf 'built the Chromium engine in %s s\n' "$((SECONDS - began))"
+    [[ -x $chromium_dir/tilo-chromium-host ]] || { echo "no Chromium engine in $chromium_dir" >&2; return 1; }
+    printf '%s\n' "$chromium_dir" > "$target/nested-session.chromium"
 }
-build_host_then_tilolang() {
-    build_host 2>&1 | label host || return 1
-    local seal
-    seal_env_runtime 2>&1 | label seal & seal=$!
-    build_tilolang_process 2>&1 | label tilolang-process || { wait "$seal"; return 1; }
-    build_tilolang_cli 2>&1 | label tilolang || { wait "$seal"; return 1; }
-    wait "$seal"
+# The product fonts: a session started from this build (an app walk's, in a VM that reaches
+# nothing) sets its text in these and never fetches a font of its own, whichever pinned version
+# the tree names. The `nested-session-fonts` check materializes them once for every tree.
+fonts_dir=
+prepare_fonts() {
+    if [[ -n ${TILO_NESTED_FONTS:-} ]]; then
+        fonts_dir=$TILO_NESTED_FONTS
+    elif [[ -n $from_t ]]; then
+        fonts_dir=$(from_check nested-session-fonts nested-session-fonts) || return 1
+    else
+        fonts_dir=$target/nested-session-fonts
+        python3 tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$fonts_dir" --scope product || return 1
+    fi
+    printf '%s\n' "$fonts_dir" > "$target/nested-session.fonts"
 }
 
-# One program, built as the whole build builds it and put in place in the build there is: a
-# session started on that build runs the edit after its next start. Each file is written aside
-# and moved in place, so a program running from the build, or the fetched build it links to, is
-# never written into. The build is then recorded as this tree's: the person who asked for this
-# program said that is where the edit is.
+# One program, built as the whole build builds it (its piece) and put in place in the build there
+# is: a session started on that build runs the edit after its next start (`cargo headless swap`).
+# Each file is written aside and moved in place, so a program running from the build, or the
+# fetched copy it links to, is never written into. The build is then recorded as this tree's: the
+# person who asked for this program said that is where the edit is.
 if [[ -n $program ]]; then
     out=${out:-$target/nested-session}
     [[ -d $out/bin ]] || { echo "no session build in $out to put $program in: run \`cargo headless\` first" >&2; exit 1; }
-    mapfile -t args < <(profile_args "$host_profile")
-    built=$target/$host_profile/$program
-    case $program in
-        tilo-session|tilo-runtime|tilo-launcher|tilo-install) build_host_overridden "${args[@]}" ;;
-        tilo-app-package|tilo-runtime-bundle|tilo-control|fs|projector-stand-in|fake-model-providers|nested-session-bus|tilo-unlock-helper)
-            build_host_tools "${args[@]}" ;;
-        tilo-ush) build_host_ush "${args[@]}" ;;
-        mail-stand-in|icloud-double|fake-power)
-            build_host_examples "${args[@]}"
-            built=$target/$host_profile/examples/${program//-/_} ;;
-        tilo-model-gateway) build_host_gateway "${args[@]}" ;;
-        tilo-audio) build_surfaces ;;
-        tilolang-process) build_tilolang_process ;;
-        tilolang|tilolang-std) build_tilolang_cli ;;
-        *)
-            echo "$program is no program of the session's build: one of ${host_bins[*]} tilo-audio mail-stand-in icloud-double fake-power" >&2
-            echo "(an app's or the shared runtime's edit is the whole build's: \`cargo headless\` again)" >&2
-            exit 1 ;;
-    esac
-    exec 9<&-
-    rm -f "$jobserver"
+    found= built=
+    for name in "${pieces[@]}"; do
+        declare -n files="${name}_files"
+        for file in "${files[@]}"; do
+            [[ ${file#*:} == "$program" ]] || continue
+            found=$name
+            built=$host_dir/${file%%:*}
+        done
+        unset -n files
+    done
+    if [[ -z $found ]]; then
+        names=()
+        for name in "${pieces[@]}"; do
+            declare -n files="${name}_files"
+            for file in "${files[@]}"; do names+=("${file#*:}"); done
+            unset -n files
+        done
+        echo "$program is no program of the session's build: one of ${names[*]}" >&2
+        echo "(an app's or the shared runtime's edit is the whole build's: \`cargo headless\` again)" >&2
+        exit 1
+    fi
+    build_piece "$found" 2>&1 | label "$found"
+    [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
+    [[ -z $pieces_from ]] || built=$(piece_dir "$found")/$program
     for place in "$out/bin/$program" "$out/thin-app/$program"; do
         [[ -e $place ]] || continue
         cp -p "$built" "$place.swapping"
@@ -439,89 +438,112 @@ if [[ -n $program ]]; then
     exit 0
 fi
 
-pids=()
-build_host_then_tilolang & pids+=($!)
-(build_thin 2>&1 | label thin) & pids+=($!)
-(build_surfaces 2>&1 | label surfaces) & pids+=($!)
-if [[ " $apps " == *" browser "* || -f apps/tl/browser/app.tl ]]; then
-    (build_chromium_engine 2>&1 | label chromium) & pids+=($!)
+# --- Build the pieces side by side ------------------------------------------------------------
+# Under t the pieces are separate asks, answered at once where t has them. Here the host build
+# and the thin build share the machine through one jobserver.
+mkdir -p "$target"
+began=$SECONDS
+if [[ -z $from_t ]]; then
+    jobs=${CARGO_BUILD_JOBS:-$(nproc)}
+    jobserver=$target/nested-session.jobserver
+    rm -f "$jobserver"
+    mkfifo "$jobserver"
+    exec 9<>"$jobserver"
+    # Each cargo keeps one implicit token; the fifo holds the rest.
+    if (( jobs > 2 )); then head -c $((jobs - 2)) /dev/zero | tr '\0' + >&9; fi
+    export MAKEFLAGS="-j$jobs --jobserver-auth=fifo:$jobserver"
 fi
+rm -f "$target"/nested-session.{thin,env-runtime,chromium,fonts}
+# The env-runtime sealed here needs the host build's packer, so without t it follows that build.
+pids=()
+if [[ -n ${TILO_ENV_RUNTIME:-} || -n $from_t ]]; then
+    (build_host) & pids+=($!)
+    (seal_env_runtime 2>&1 | label env-runtime; exit "${PIPESTATUS[0]}") & pids+=($!)
+else
+    (build_host && { seal_env_runtime 2>&1 | label env-runtime; exit "${PIPESTATUS[0]}"; }) & pids+=($!)
+fi
+(build_thin 2>&1 | label thin; exit "${PIPESTATUS[0]}") & pids+=($!)
+(build_chromium_engine 2>&1 | label chromium; exit "${PIPESTATUS[0]}") & pids+=($!)
+(prepare_fonts 2>&1 | label fonts; exit "${PIPESTATUS[0]}") & pids+=($!)
+# The tree's translations, packed as the OS image packs them: every language a catalogue is
+# translated into, one directory per language, beside the apps that read them. An app package
+# carries its source language alone, so without these a session started from this build shows
+# every app in English whatever language the session speaks.
+language_packs=$target/nested-session-language-packs
+rm -rf "$language_packs"
+(python3 tools/apps/language_packs.py build . "$language_packs" 2>&1 | label languages; exit "${PIPESTATUS[0]}") & pids+=($!)
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-exec 9<&-
-rm -f "$jobserver"
-unset MAKEFLAGS
+if [[ -z $from_t ]]; then
+    exec 9<&-
+    rm -f "$jobserver"
+    unset MAKEFLAGS
+fi
 (( failed == 0 )) || { echo "a nested-session build failed (see above)" >&2; exit 1; }
+printf 'built the pieces in %s s\n' "$((SECONDS - began))" >&2
+thin_dir=$(<"$target/nested-session.thin")
+env_runtime_dir=$(<"$target/nested-session.env-runtime")
+chromium_dir=$(<"$target/nested-session.chromium")
+fonts_dir=$(<"$target/nested-session.fonts")
+rm -f "$target"/nested-session.{thin,env-runtime,chromium,fonts}
 
-# --- Stage ----------------------------------------------------------------------
+# --- Assemble -------------------------------------------------------------------------------------
+# Hard links where the piece is on this file system: no bytes copied, and the next build
+# replaces a file rather than writing into it, so what a running session reads stays as it was.
+place() { cp -al "$@" 2>/dev/null || cp -a "$@"; }
+place_dir() { cp -al "$1" "$2" 2>/dev/null || { rm -rf "$2"; cp -a "$1" "$2"; }; }
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/thin-app"
-# The product fonts, materialized here, where the build may reach the release store: a session
-# started from this build (an app walk's, in a VM that reaches nothing) sets its text in these
-# and never fetches a font of its own, whichever pinned version the tree names. On t the
-# `nested-session-fonts` check fetches and materializes them once (`TILO_NESTED_FONTS`), so this
-# build reaches no network of its own; a developer's run, which no check answers, fetches here.
-if [[ -n ${TILO_NESTED_FONTS:-} ]]; then
-    [[ -d $TILO_NESTED_FONTS ]] || { echo "no fonts in $TILO_NESTED_FONTS" >&2; exit 1; }
-    cp -rp "$TILO_NESTED_FONTS" "$out/fonts"
-else
-    python3 tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$out/fonts" --scope product
+for name in "${pieces[@]}"; do
+    if [[ -n $pieces_from ]]; then
+        place "$(piece_dir "$name")"/* "$out/bin/"
+    else
+        declare -n files="${name}_files"
+        for file in "${files[@]}"; do place "$host_dir/${file%%:*}" "$out/bin/${file#*:}"; done
+        unset -n files
+    fi
+done
+place "$thin_dir/libruntime_dylib.so" "$thin_dir/runtime-engines" "$thin_dir/tilolang-process" "$out/thin-app/"
+while IFS= read -r engine; do place "$thin_dir/$engine" "$out/thin-app/"; done < "$thin_dir/runtime-engines"
+if ((${#rust_apps[@]})); then
+    while IFS= read -r binary; do place "$thin_dir/$binary" "$out/thin-app/"; done \
+        < <(python3 tools/apps/app_release.py --apps "${rust_apps[*]}" | jq -r '.catalog[].binary')
 fi
-for name in "${host_bins[@]}"; do cp -p "$target/$host_profile/$name" "$out/bin/"; done
-# The session's audio service, which it starts from beside its own executable under the name the
-# OS image installs it as.
-cp -p "$target/$host_profile/tilo-audio" "$out/bin/"
-# The stand-in mail server a user story starts beside its shells, under the name that says what
-# it is (the stack stages the same example as `mail-stand-in`).
-cp -p "$target/$host_profile/examples/mail_stand_in" "$out/bin/mail-stand-in"
-cp -p "$target/$host_profile/examples/icloud_double" "$out/bin/icloud-double"
-cp -p "$target/$host_profile/examples/fake_power" "$out/bin/fake-power"
-# Cargo writes the timings where it ran; a build forwarded to a builder leaves none here.
-[[ ! -d $timings ]] || cp -rp "$timings" "$out/timings"
-cp -p "$target/$thin_profile/libruntime_dylib.so" "$target/$thin_profile/runtime-engines" "$out/thin-app/"
-while IFS= read -r file; do
-    cp -p "$target/$thin_profile/$file" "$out/thin-app/"
-done < <(cat "$target/$thin_profile/runtime-engines"
-         echo tilolang-process
-         ((${#selected[@]})) && python3 tools/apps/app_release.py --apps "${selected[*]}" | jq -r '.catalog[].binary')
-[[ ! -d $env_runtime ]] || cp -rp "$env_runtime" "$out/env-runtime"
-[[ ! -d $chromium_runtime ]] || cp -rp "$chromium_runtime" "$out/chromium-engine"
-# The tree's translations, packed as the OS image packs them: every language a
-# catalogue is translated into, one directory per language, beside the apps
-# that read them. An app package carries its source language alone, so without
-# these a session started from this build shows every app in English whatever
-# language the session speaks.
-python3 tools/apps/language_packs.py build . "$out/language-packs" \
-    || { echo "cannot build the language packs" >&2; exit 1; }
-# The runtime bundle carries the exact libstd the runtime links, so the
-# session needs no local Rust toolchain.
+# The runtime bundle carries the exact libstd the runtime links, so the session needs no local
+# Rust toolchain: the thin build's own, beside it, or this toolchain's for a build made here.
 needed_std=$(readelf -dW "$out/thin-app/libruntime_dylib.so" \
     | sed -n 's/.*Shared library: \[\(libstd-[^]]*\)\].*/\1/p')
 [[ -n $needed_std ]] || { echo "libruntime_dylib.so links no libstd" >&2; exit 1; }
-cp -p "$(rustc --print target-libdir)/$needed_std" "$out/thin-app/"
-# The session's private D-Bus: Tilo OS hosts run their user bus on
-# dbus-broker and carry no dbus-daemon, which the nested session starts one
-# of per session (dist/dev/session-bus.sh). nested-session-bus carries the
-# build environment's (the build image's, the same Fedora release's, linking
-# only libraries every Tilo host has) inside a cargo-built executable, so it
-# comes back with the other programs from a build on another machine. A build
-# environment without one builds it empty, and it refuses to run.
-"$out/bin/nested-session-bus" --version >/dev/null \
-    || { echo "nested-session-bus carries no working dbus-daemon: build where dbus-daemon is installed" >&2; exit 1; }
-printf 'staged the nested session in %s\n' "$out"
+if [[ -f $thin_dir/$needed_std ]]; then
+    place "$thin_dir/$needed_std" "$out/thin-app/"
+else
+    cp -p "$(rustc --print target-libdir)/$needed_std" "$out/thin-app/"
+fi
+place_dir "$env_runtime_dir" "$out/env-runtime"
+place_dir "$chromium_dir" "$out/chromium-engine"
+place_dir "$fonts_dir" "$out/fonts"
+place_dir "$language_packs" "$out/language-packs"
+# The session's private D-Bus: Tilo OS hosts run their user bus on dbus-broker and carry no
+# dbus-daemon, which the nested session starts one of per session (dist/dev/session-bus.sh).
+# nested-session-bus carries the build environment's (the build image's, the same Fedora
+# release's, linking only libraries every Tilo host has) inside a cargo-built executable, so it
+# comes back with the other programs from a build on another machine. A build environment
+# without one builds it empty, and it refuses to run. Checked where it was built: a build that came
+# from t carries the build image's, which runs on a Tilo host and not necessarily on the machine
+# that fetched it (a builder's container with an older libdbus), and t's own `nested-session`
+# check makes this check in that image.
+if [[ -z $from_t ]]; then
+    "$out/bin/nested-session-bus" --version >/dev/null \
+        || { echo "nested-session-bus carries no working dbus-daemon: build where dbus-daemon is installed" >&2; exit 1; }
+fi
+printf 'staged the nested session in %s (%s s)\n' "$out" "$((SECONDS - began))"
 # Which tree made this build: a run that uses it without rebuilding checks this record before
 # it starts, so another tree's build is refused by name rather than run as this tree's code
-# (dist/dev/build-provenance.sh). The staged session directory and the staged `thin-app` copy a
-# session runs apps from are recorded, and so are the build directories they came from, which a
-# session of the same tree also reads directly (`shell-run.sh` runs `target/thin-dev` beside
-# `target/debug`).
+# (dist/dev/build-provenance.sh). The staged session directory and its `thin-app` are recorded.
 #
-# On t (TILO_NESTED_SESSION_ON_T) nothing is recorded: the check's key, every file its job read,
-# says which tree made it, and the record's digest is a hash of every file of the tree, which
-# made each of them one of the build's inputs: a change to a walk's steps, a CI script or an
-# interpreted app missed the build and made the session again for an hour. Whoever takes the
-# build from t records it then (above).
-if [[ -z ${TILO_NESTED_SESSION_ON_T:-} ]]; then
-    "$repo_root/dist/dev/build-provenance.sh" write \
-        "$out" "$out/thin-app" "$target/$thin_profile" "$target/$host_profile"
+# In a t job nothing is recorded: the check's key, every file its job read, says which tree made
+# it, and the record's digest is a hash of every file of the tree, which would make each of them
+# one of the build's inputs. Whoever takes the build from t records it then.
+if [[ -z $in_t_job ]]; then
+    "$repo_root/dist/dev/build-provenance.sh" write "$out" "$out/thin-app"
 fi
