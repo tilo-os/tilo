@@ -160,10 +160,6 @@ pub const SHELL_FILES: &[(&str, &str)] = &[
         include_str!("../../../../apps/tl/shell/widgets.tl"),
     ),
     (
-        "window_menu.tl",
-        include_str!("../../../../apps/tl/shell/window_menu.tl"),
-    ),
-    (
         "workspace_settings.tl",
         include_str!("../../../../apps/tl/shell/workspace_settings.tl"),
     ),

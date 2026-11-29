@@ -93,7 +93,9 @@ view pad_edge_row(along: List<device.PadMapControl>) {
     if not along.is_empty() {
         row(gap: .section, wrap: true, distribute: .center) {
             for c in along {
-                ui.KeyHint([c.cap], c.does)
+                ui.KeyHints {
+                    ui.KeyHint([c.cap], c.does)
+                }
             }
         }
     }

@@ -7,15 +7,15 @@
 // this machine plays or runs that no resource holds (a player heard over MPRIS, an app's
 // activity) is drawn here from what the session reads of it, and its controls go back through
 // the session.
-view live_pill(phone: Bool, wide: Bool) {
+view live_pill(compact: Bool, wide: Bool) {
     // What the person kept off this bar stays in quick settings.
     let rows = device.live.rows.filter(r -> not r.collapsed)
-    // The pill's own slot is only as wide as what it shows: the bar's width (`phone`, `wide`)
+    // The pill's own slot is only as wide as what it shows: the bar's width (`compact`, `wide`)
     // says how much room there is. Only a wide bar has room for what is live itself: its name,
     // what it reads now and its play button.
     let roomy = wide
     if let newest = rows.last() {
-        if phone {
+        if compact {
             // A phone's bar has room for one control and what it reads now ("4:32"): the
             // control pulls what went live last out as a card, dropped from under the bar, and
             // folds it back.
@@ -97,7 +97,7 @@ fn live_name(r: device.LiveItem) -> Text {
 }
 
 /// Quick settings' section of what is live, the one live longest first: nothing while nothing is.
-view live_section(phone: Bool) {
+view live_section(compact: Bool) {
     let rows = device.live.rows
     if not rows.is_empty() {
         stack(gap: .related) {
@@ -106,7 +106,7 @@ view live_section(phone: Bool) {
                 ui.Card {
                     stack(gap: .tight) {
                         live_row(r, compact: false)
-                        live_card_controls(r, phone)
+                        live_card_controls(r, compact)
                     }
                 }
             }
@@ -135,7 +135,7 @@ view live_row(r: device.LiveItem, compact: Bool) {
 
 /// A live card's own controls in quick settings: whether the bar shows it, and, for what an app
 /// here runs that offers no end of its own, putting it away.
-view live_card_controls(r: device.LiveItem, phone: Bool) {
+view live_card_controls(r: device.LiveItem, compact: Bool) {
     row(gap: .tight, align: .center) {
         ui.Button(
             if r.collapsed { "Show on the bar" } else { "Keep off the bar" },
@@ -145,7 +145,7 @@ view live_card_controls(r: device.LiveItem, phone: Bool) {
         ) {
             on press: device.keep_off_bar(device.live, key: r.key, off: not r.collapsed)
         }
-        if not phone {
+        if not compact {
             ui.Button(
                 if r.card { "Back to the bar" } else { "Show as a card" },
                 icon: if r.card { .minimize_2 } else { .maximize_2 },
@@ -235,20 +235,20 @@ fn live_on_bar() -> Bool {
 /// The cards over the windows: what is live and stands as a card (`r.card`, which its app asks for
 /// or the person pulls out of the pill), docked in a column in the corner of the display this
 /// device's person chose (`shell.cards_corner`, the person's own), the one touched last nearest the
-/// corner. A phone-width display (`phone`, which the band says, since this view's own room is only
+/// corner. A phone-width display (`compact`, which the band says, since this view's own room is only
 /// what it holds) has room for one card only, the one the person pulled out of the pill, dropped
 /// full width from under the bar. The column changes at the shared pace, so a card that comes
 /// slides in and one that goes slides out. A card stands on the display in use only.
-view live_cards(phone: Bool) {
+view live_cards(compact: Bool) {
     let cards = device.live.rows.filter(r -> r.card)
     // They stand on the display the person works on, as the bar's pill does in full; another
     // display's compact bar keeps to a glance.
     if not cards.is_empty() and on_primary() {
-        if phone {
+        if compact {
             if let r = cards.find(r -> r.expanded) {
                 // Across the phone under the bar, as tall as what it holds.
                 stack(fill, align: .stretch, padding: .group, motion: .standard) {
-                    live_card(r, phone)
+                    live_card(r, compact)
                 }
             }
         } else {
@@ -278,14 +278,14 @@ view live_cards(phone: Bool) {
                         .sort_by(
                             r -> if top { r.place } else { 0 - r.place },
                         ) {
-                        live_card(r, phone)
+                        live_card(r, compact)
                     }
                 }
                 // A card the person moved stands where they left it, in the whole band: the room
                 // it is dragged in.
                 stack(fill, padding: .group) {
                     for r in cards.filter(r -> r.x != .none) {
-                        live_card(r, phone)
+                        live_card(r, compact)
                     }
                 }
             }
@@ -296,13 +296,13 @@ view live_cards(phone: Bool) {
 /// One live thing as a card over the windows: its app's glyph and name, a way back into the bar's
 /// pill and its end; then what it is — its resource's own `view live`, or what the session reads of
 /// it, where it is along its length and its controls.
-view live_card(r: device.LiveItem, phone: Bool) {
+view live_card(r: device.LiveItem, compact: Bool) {
     ui.FloatingPanel(
-        width: if not phone { 320.0 },
-        fill: phone,
+        width: if not compact { 320.0 },
+        fill: compact,
         label: "{live_name(r)} card",
-        x: if not phone { r.x?.to_float() },
-        y: if not phone { r.y?.to_float() },
+        x: if not compact { r.x?.to_float() },
+        y: if not compact { r.y?.to_float() },
     ) {
         on moved(at): device.move_live(device.live, r.key, at)
         header: {
@@ -330,7 +330,7 @@ view live_card(r: device.LiveItem, phone: Bool) {
                         truncate,
                     )
                 }
-                if not phone {
+                if not compact {
                     // Where this device's cards stand: a corner of each display, or back in it
                     // for a card the person moved.
                     ui.MenuButton(

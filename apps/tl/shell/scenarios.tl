@@ -5072,6 +5072,37 @@ fn staged_ws_as(
                 until_time: "At",
                 grant: "Give",
             ),
+            documents: .some(
+                device.DocumentAccess(
+                    title: "Document access",
+                    documents: [
+                        device.Document(
+                            app: "so.tilo.notes",
+                            document: "release-notes",
+                            label: "Quotes for the release notes",
+                            rules: [],
+                        ),
+                        device.Document(
+                            app: "so.tilo.notes",
+                            document: "trip",
+                            label: "Trip",
+                            rules: [],
+                        ),
+                    ],
+                    recipients: [
+                        device.Choice(key: "member:bo", label: "Bo Lindqvist"),
+                        device.Choice(key: "everyone", label: "Everyone here"),
+                    ],
+                    levels: [
+                        device.Choice(key: "inherit", label: "As their role says"),
+                        device.Choice(key: "view", label: "Read"),
+                        device.Choice(key: "no-access", label: "No access"),
+                    ],
+                    document_label: "Document",
+                    access_label: "Access",
+                    empty: "No documents here yet",
+                ),
+            ),
             sections: [
                 device.Holders(
                     title: "People",
@@ -5307,14 +5338,492 @@ scenario "workspace settings, emoji" {
     stage(device.workspace_settings, staged_ws(.emoji))
 }
 
-/// The display sheet after the displays refused the layout chosen on it.
+/// The display sheet after the displays refused the layout chosen on it: the screen that went
+/// away keeps its row, greyed, and the receiver that was streaming is still listed.
 scenario "the display sheet, a layout refused" {
+    stage(device.overlays, device.Overlays(here: "displays"))
     stage(
         device.display_sheet,
         device.DisplaySheet(
             open: true,
+            layouts: [
+                device.DisplayLayoutSurface(
+                    key: "extend",
+                    title: "Extend",
+                    detail: "Studio display to the right of the laptop screen",
+                    number: "1",
+                    current: true,
+                    enabled: true,
+                    highlighted: true,
+                ),
+                device.DisplayLayoutSurface(
+                    key: "mirror",
+                    title: "Mirror",
+                    detail: "Both screens show the same",
+                    number: "2",
+                    enabled: false,
+                ),
+                device.DisplayLayoutSurface(
+                    key: "builtin-only",
+                    title: "Laptop screen only",
+                    detail: "The studio display turns off",
+                    number: "3",
+                    enabled: true,
+                ),
+            ],
+            receivers: [
+                device.DisplayReceiverSurface(
+                    id: "living-room",
+                    name: "Living room TV",
+                    line: "Wireless",
+                    link: "Connected",
+                    button: "Disconnect",
+                    chosen: true,
+                ),
+            ],
+            discovery: device.DisplayDiscoverySurface(
+                title: "Wireless displays",
+                detail: "None found yet",
+                retry: .some("Look again"),
+            ),
+            words: device.DisplaySheetWords(
+                title: "Displays",
+                description: "Where the desktop appears",
+                heading: "Wireless displays",
+                search_again: "Look again",
+                share_audio: "Share audio",
+                stream: "Stream",
+                pin_label: "PIN",
+                pin_placeholder: "The PIN the screen shows",
+                pin_hint: "The screen shows a PIN to type here",
+                protocols: "Miracast and AirPlay",
+            ),
             status: "Couldn't apply this layout: the second display is gone",
-            words: device.DisplaySheetWords(title: "Displays"),
+        ),
+    )
+}
+
+/// The shortcut guide over the desktop, as a person reading the keyboard sees it.
+scenario "the shortcut guide" {
+    stage(device.overlays, device.Overlays(here: "shortcut-guide"))
+    stage(
+        device.shortcut_guide,
+        device.ShortcutGuide(
+            open: true,
+            modality: "keyboard",
+            pairs: [
+                device.GuidePair(
+                    label: "Between workspaces",
+                    previous: device.GuideShortcut(
+                        action: "workspace-previous",
+                        label: "The workspace before",
+                        keys: ["Super", "PageUp"],
+                    ),
+                    next: device.GuideShortcut(
+                        action: "workspace-next",
+                        label: "The workspace after",
+                        keys: ["Super", "PageDown"],
+                    ),
+                ),
+                device.GuidePair(
+                    label: "Between strips",
+                    previous: device.GuideShortcut(
+                        action: "strip-previous",
+                        label: "The strip before",
+                        keys: ["Super", "Left"],
+                    ),
+                    next: device.GuideShortcut(
+                        action: "strip-next",
+                        label: "The strip after",
+                        keys: ["Super", "Right"],
+                    ),
+                    changed: true,
+                ),
+            ],
+            groups: [
+                device.GuideGroup(
+                    title: "Windows",
+                    rows: [
+                        device.GuideRow(
+                            label: "Close the window",
+                            keys: [device.GuideKeys(keys: ["Super", "Q"])],
+                        ),
+                        device.GuideRow(
+                            label: "Switch windows",
+                            keys: [device.GuideKeys(keys: ["Alt", "Tab"])],
+                        ),
+                    ],
+                ),
+                device.GuideGroup(
+                    title: "The shell",
+                    rows: [
+                        device.GuideRow(
+                            label: "Search",
+                            keys: [device.GuideKeys(keys: ["Super"])],
+                        ),
+                        device.GuideRow(
+                            label: "Lock the screen",
+                            keys: [
+                                device.GuideKeys(keys: ["Super", "Escape"]),
+                                device.GuideKeys(keys: ["Super", "L"], alternative: true),
+                            ],
+                        ),
+                        device.GuideRow(label: "Take a screenshot", keys: []),
+                    ],
+                ),
+            ],
+            notes: ["Holding Super shows what the other keys reach."],
+            touch: .some(
+                device.GuideTouch(
+                    intro: "On a touchscreen",
+                    rows: [
+                        device.GuideGesture(
+                            label: "Back",
+                            gesture: "Swipe in from the left edge",
+                            fingers: 1,
+                        ),
+                        device.GuideGesture(
+                            label: "Switch windows",
+                            gesture: "Swipe up and hold",
+                            fingers: 3,
+                        ),
+                    ],
+                ),
+            ),
+            host: .some(
+                device.GuideHost(
+                    host: "the session",
+                    keys: ["Super", "Q"],
+                    note: "The desktop takes these keys before the app in front.",
+                ),
+            ),
+            words: device.GuideWords(
+                title: "Keyboard shortcuts",
+                done: "Done",
+                reopen: "Press Super and the slash key to see this again",
+                cancel: "Cancel",
+                navigation: "Move around",
+                essentials: "Essentials",
+                pointer: "Pointer",
+                reset: "Reset",
+                unassigned: "Not assigned",
+                controller_intro: "On a controller",
+            ),
+        ),
+    )
+}
+
+/// The shortcut guide for a controller in the person's hands.
+scenario "the shortcut guide, a controller" {
+    stage(device.overlays, device.Overlays(here: "shortcut-guide"))
+    stage(
+        device.shortcut_guide,
+        device.ShortcutGuide(
+            open: true,
+            modality: "controller",
+            buttons: [
+                device.GuideButtons(
+                    label: "Switch windows",
+                    first: ["Bumper left"],
+                    second: .some(["Bumper right"]),
+                ),
+                device.GuideButtons(label: "Quick settings", first: ["Guide"]),
+                device.GuideButtons(
+                    label: "Close the window",
+                    first: ["B"],
+                    second: .some(["X"]),
+                ),
+            ],
+            words: device.GuideWords(
+                title: "Controller",
+                done: "Done",
+                reopen: "Hold the guide button to see this again",
+                cancel: "Cancel",
+                navigation: "Move around",
+                essentials: "Essentials",
+                pointer: "Pointer",
+                reset: "Reset",
+                unassigned: "Not assigned",
+                controller_intro: "What the buttons in your hands do",
+            ),
+        ),
+    )
+}
+
+/// Inviting someone into the workspace in front: the part a link brings them in at, the link
+/// made at it and the invitations that still work.
+scenario "inviting someone" {
+    let d = root Layout
+    d.person = "Ada Lovelace"
+    d.workspaces.insert(LayoutWorkspace(key: "studio", name: "Studio", current: true))
+    stage(device.overlays, device.Overlays(here: "invite"))
+    stage(
+        device.invite_sheet,
+        device.InviteSheet(
+            open: true,
+            may_invite: true,
+            roles: [
+                device.InviteRole(
+                    key: "viewer",
+                    label: "Viewer",
+                    brings: "Reads what is shared with them",
+                ),
+                device.InviteRole(
+                    key: "editor",
+                    label: "Editor",
+                    brings: "Writes and shares what they open",
+                ),
+                device.InviteRole(
+                    key: "owner",
+                    label: "Owner",
+                    brings: "Runs the workspace with you",
+                ),
+            ],
+            role: "editor",
+            role_at: 1,
+            brings: "Writes and shares what they open",
+            asks_whose: true,
+            people: [
+                device.InvitePerson(key: "mia", name: "Mia Clayton"),
+                device.InvitePerson(key: "sam", name: "Sam Okafor"),
+            ],
+            recipient: "mia",
+            whose_at: 0,
+            shown: .some(
+                device.InviteLink(
+                    invite: "i-3f2",
+                    link: "tilo.sh/j/7c3f9a",
+                    link_label: "Link",
+                    lasts: "Works for seven days",
+                    copy: "Copy link",
+                    revoke: "Take the link back",
+                    alt: "Let Mia scan a code instead",
+                ),
+            ),
+            pending: [
+                device.InvitePending(
+                    key: "i-2a1",
+                    title: "Link for anyone",
+                    whose: "Anyone with the link",
+                    lasts: "Expires tomorrow",
+                    revoke: "Take back",
+                ),
+            ],
+            words: device.InviteWords(
+                title: "Invite people",
+                description: "Bring someone into Studio",
+                close: "Close",
+                refusal: "Only the workspace's owners can invite people",
+                role_label: "They join as",
+                for_label: "For",
+                anyone: "Anyone with the link",
+                create: "Make a link",
+                create_another: "Make another link",
+                pending_title: "Invitations that still work",
+            ),
+        ),
+    )
+}
+
+/// Joining a workspace: what the sites this computer knows list as public.
+scenario "joining a workspace" {
+    stage(device.overlays, device.Overlays(here: "workspace-directory"))
+    stage(
+        device.workspace_directory,
+        device.WorkspaceDirectory(
+            open: true,
+            status: "ready",
+            listings: [
+                device.DirectoryListing(
+                    key: "lobby",
+                    name: "Lobby",
+                    about: "The community workspace for the site",
+                    host: "tilo.so",
+                    tag: .some("Official"),
+                    activity: "42 messages this week",
+                    members: .some("1,208 people"),
+                    joins_as: "Joins as Viewer",
+                    more: .some("and 3 people you know"),
+                    button: "Join",
+                    button_named: "Join Lobby",
+                    enabled: true,
+                    primary: true,
+                ),
+                device.DirectoryListing(
+                    key: "design",
+                    name: "Design",
+                    about: "People making things and showing them",
+                    host: "relay.example",
+                    activity: "8 messages this week",
+                    members: .some("231 people"),
+                    joins_as: "Joins as Viewer",
+                    button: "Join",
+                    button_named: "Join Design",
+                    enabled: true,
+                ),
+                device.DirectoryListing(
+                    key: "fieldwork",
+                    name: "Fieldwork",
+                    about: "Trip notes from the field",
+                    host: "relay.example",
+                    activity: "Last active yesterday",
+                    joins_as: "Already yours",
+                    button: "Open",
+                    button_named: "Open Fieldwork",
+                    opens: true,
+                    enabled: true,
+                ),
+            ],
+            words: device.DirectoryWords(
+                title: "Join a workspace",
+                search: "Search workspaces and sites",
+                link_or_code: "Use a link or code",
+                loading: "Looking for workspaces",
+                failed_title: "Couldn't reach the sites this computer knows",
+                try_again: "Try again",
+                empty_title: "None found",
+                empty: "The sites this computer knows list nothing yet",
+                no_match_title: "Nothing matches \{query\}",
+                no_match: "Try another name, or a site's address",
+            ),
+        ),
+    )
+}
+
+/// A tablet's pad map, drawn where the tablet lies, while the person holds the button that shows
+/// it.
+scenario "a tablet's pad map" {
+    stage(
+        device.pad_map,
+        device.PadMap(
+            visible: true,
+            name: "Intuos Pro M",
+            hint: "Holding the ring button shows this map",
+            drawn: true,
+            controls: [
+                device.PadMapControl(
+                    name: "Dial",
+                    cap: "Dial",
+                    does: "Scrolls and zooms",
+                    active: true,
+                ),
+                device.PadMapControl(name: "Ring button", cap: "Ring", does: "Shows the map"),
+            ],
+            top: [
+                device.PadMapControl(name: "Key 1", cap: "K1", does: "Undo", active: true),
+                device.PadMapControl(name: "Key 2", cap: "K2", does: "Redo"),
+            ],
+            left: [device.PadMapControl(name: "Touch ring", cap: "Ring", does: "Scrolls")],
+            right: [device.PadMapControl(name: "Key 9", cap: "K9", does: "Save")],
+            bottom: [device.PadMapControl(name: "Key 5", cap: "K5", does: "Switch window")],
+            spoken: "A tablet's controls and what they do",
+        ),
+    )
+}
+
+/// The widgets the person keeps on the shell: what plays, who is here, today's date and what the
+/// machine is doing, each in its quiet form where they left it.
+scenario "the shell's widgets" {
+    let d = root Layout
+    d.person = "Ada Lovelace"
+    d.people.insert(LayoutPerson(key: "mia", name: "Mia Clayton"))
+    d.people.insert(LayoutPerson(key: "sam", name: "Sam Okafor"))
+    stage(device.overlays, device.Overlays(here: "none"))
+    stage(
+        device.time,
+        device.Time(
+            clock: "4:28 PM",
+            year: 2026,
+            month: 11,
+            day: 29,
+            weekday: 6,
+            week_start: 1,
+            month_name: "November",
+            days_in_month: 30,
+            first_weekday: 6,
+            weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            weekday_names: [
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+                "Saturday",
+                "Sunday",
+            ],
+        ),
+    )
+    stage(device.live, playing_here_and_on_the_phone())
+    stage(device.people, device.People(rows: people_rows(), me: me_here()))
+    stage(
+        device.processes,
+        device.Processes(
+            serving: true,
+            sampled_ms: 1795500600000,
+            interval_ms: 1500,
+            machine: device.Machine(
+                hostname: "ada-laptop",
+                kernel: "6.17.1-200.fc43.x86_64",
+                logical_cpus: 8,
+                uptime_secs: 93784,
+                cpu: device.Cpu(
+                    total: 23.4,
+                    history: [14.0, 16.5, 19.0, 18.2, 21.0, 25.4, 28.0, 26.2, 22.5, 20.0],
+                ),
+                memory: device.Memory(
+                    total: 34359738368,
+                    available: 20615843020,
+                    history: [36.0, 36.5, 37.2, 38.0, 37.4],
+                ),
+                thermal: [device.Thermal(name: "cpu", celsius: 47.0)],
+            ),
+        ),
+    )
+    stage(
+        settings.widgets,
+        settings.Widgets(
+            music: settings.WidgetPrefs(enabled: true, show: .always),
+            team: settings.WidgetPrefs(enabled: true, show: .always),
+            calendar: settings.WidgetPrefs(enabled: true, show: .always),
+            system_monitor: settings.WidgetPrefs(enabled: true, show: .always),
+            people_overlay: settings.PeopleOverlayPrefs(pinned: false, edge: .right),
+        ),
+    )
+}
+
+/// A display change waiting for the person: keep it, put the previous layout back, or keep it and
+/// stop asking about the tool that made it.
+scenario "a display change to keep" {
+    stage(
+        device.display_confirm,
+        device.DisplayConfirm(
+            open: true,
+            title: "Keep this display layout?",
+            status: "Putting the previous layout back in 14 seconds",
+            description: "The tool gnome-randr changed the screens. Keep the change, or the previous layout comes back.",
+            keep: "Keep",
+            revert: "Put it back",
+            trust: .some("Keep it and stop asking about gnome-randr"),
+        ),
+    )
+}
+
+/// The dictation card asking to listen once, for the field the person was in.
+scenario "the dictation card" {
+    stage(device.overlays, device.Overlays(here: "dictation"))
+    stage(
+        device.dictation_card,
+        device.DictationCard(
+            open: true,
+            session: 4,
+            stage: "asking",
+            title: "Let Tilo listen?",
+            state: .some("Waiting for your answer"),
+            body: "The microphone listens once, for the field you were in. Nothing is heard before you allow it.",
+            caption: .some("Tilo says the words as it hears them, then stops."),
+            primary: .some(device.DictationAnswerSurface(answer: "allow", label: "Allow once")),
+            secondary: .some(device.DictationAnswerSurface(answer: "deny", label: "Not now")),
+            escape: "cancel",
         ),
     )
 }
@@ -5332,4 +5841,121 @@ scenario "logging out, apps holding unsaved work" {
             cancel: "Stay",
         ),
     )
+}
+
+/// A window whose app ended, in its place: what happened, what the app said, and the two ways
+/// out.
+scenario "a window whose app ended" {
+    let v = viewing
+    v.style = "so.tilo.shell:strips"
+    let a = root Layout
+    let row = a_workspace(a, "Main")
+    let one = a_strip(a, row, "Notes", 1000)
+    let place = a_foreign_place(a, one, 1, "Notes")
+    a.front = one
+    stage(
+        device.windows,
+        device.Windows(
+            all: [
+                device.Window(
+                    key: place,
+                    title: "Release planning",
+                    origin_app: "Notes",
+                    app_key: "so.tilo.notes",
+                    icon: "notebook",
+                    strip: "Notes",
+                    workspace: "Main",
+                    recency: 1,
+                    focused: true,
+                    preview: "none",
+                    ended: device.Ended(
+                        what: "Notes ended",
+                        why: "It ran out of memory while opening a large notebook",
+                        said: "Could not open Release planning: not enough memory",
+                        details: "notes 0.1.0\nthread 'main' panicked at src/notebook.rs:412",
+                        retry: .some("Open it again"),
+                        missing: false,
+                    ),
+                ),
+            ],
+        ),
+    )
+}
+
+/// A call live on the shell, open as its card: what it is, where it is along, and its controls.
+scenario "a call live in a card" {
+    let d = root Layout
+    d.person = "Ada Lovelace"
+    d.workspaces.insert(LayoutWorkspace(key: "studio", name: "Studio", current: true))
+    d.rows.insert(LayoutRow(key: "r-drafts", workspace: "studio", name: "Drafts", current: true))
+    stage(device.time, device.Time(clock: "4:28 PM"))
+    stage(device.overlays, device.Overlays(here: "none"))
+    stage(
+        device.live,
+        device.Live(
+            rows: [
+                device.LiveItem(
+                    key: "call-1",
+                    kind: "call",
+                    source: "Chat",
+                    app: "so.tilo.chat",
+                    title: "Design huddle",
+                    subtitle: "Mia Clayton and 3 others",
+                    icon: "phone",
+                    here: true,
+                    playing: true,
+                    card: true,
+                    expanded: true,
+                    progress: .some(0.4),
+                    elapsed: "12:04",
+                    remaining: "—",
+                    controls: [
+                        device.LiveControl(
+                            id: "mute",
+                            label: "Mute",
+                            icon: "mic",
+                            transport: "mute",
+                        ),
+                        device.LiveControl(
+                            id: "leave",
+                            label: "Leave",
+                            icon: "phone_off",
+                            transport: "leave",
+                            ends: true,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// A window that just left the layout, playing its departure where it stood.
+scenario "a window leaving" {
+    let v = viewing
+    v.style = "so.tilo.shell:strips"
+    let a = root Layout
+    let row = a_workspace(a, "Main")
+    let one = a_strip(a, row, "Drafts", 1000)
+    a_note_place(a, one, 0)
+    if let leaving = a.strips.find(s -> s.key == one) {
+        leaving.leaving = true
+    }
+    a.front = one
+    a
+}
+
+/// The strips list open at the shell's leading edge, as the strip switcher asks for it.
+scenario "the strips list" {
+    let v = viewing
+    v.style = "so.tilo.shell:strips"
+    let a = root Layout
+    stage(device.overlays, device.Overlays(here: "none", strips_open: true))
+    let row = a_workspace(a, "Main")
+    let here = a_strip(a, row, "Drafts", 667)
+    a_note_place(a, here, 0)
+    let there = a_strip(a, row, "Money", 500)
+    a_note_place(a, there, 1)
+    a.front = here
+    a
 }

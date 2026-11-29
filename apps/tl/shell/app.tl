@@ -359,7 +359,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
         row(gap: .related, align: .center) {
             // What is live now — a video playing, a timer running — by its own view, on every
             // bar, compact or not: it is what a glance at the bar is for while it lasts.
-            live_pill(phone: compact, wide: wide)
+            live_pill(compact: compact, wide: wide)
             if not compact and not device.tray.items.is_empty() {
                 row(gap: .related, align: .center) {
                     for item in device.tray.items {
@@ -606,11 +606,11 @@ view strips_list() {
                 on press: session.show_strip(workspace: workspace, strip: front_row_key())
             }
         }
-        // The workspace's history is the system's, drawn by the Activity app: the menu opens that
+        // The workspace's history is the system's, drawn by the Activity app: the row opens that
         // window on this workspace, so what happened, who did it and what can be taken back stand
         // where the person expects the system's own views.
-        ui.MenuItem("History", icon: .history) {
-            on choose: session.activity(workspace: front_workspace(), view: "explore")
+        ui.Button("History", icon: .history, role: .plain) {
+            on press: session.activity(workspace: front_workspace(), view: "explore")
         }
     }
 }

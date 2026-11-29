@@ -591,7 +591,7 @@ template view over_band(body: View) {
         // What is live and stands as a card, over the windows and under a banner rising.
         // The band is the display's width, which the cards' own view cannot see: a phone takes
         // one card across under the bar.
-        live_cards(phone: space.compact, fill)
+        live_cards(compact: space.compact, fill)
         // Who is here, kept on screen at an edge of the band, where the person works: never on a
         // phone, where it would stand over the one window there is.
         if not space.compact {
