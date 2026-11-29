@@ -521,6 +521,7 @@ async fn watched(
             asking = %asking,
             "a shell's call is still running"
         );
+        crate::shell::dumped_stall(&asking);
         patience = patience.saturating_mul(2);
     }
 }

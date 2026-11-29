@@ -276,6 +276,48 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// What a shell's call that has not been answered for long reaches: the call as it was asked,
+/// and every thread of the daemon with the stack it waits in, so a stall is found where it
+/// happens rather than guessed at from what stopped moving.
+pub type StuckCalls = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Who is told of a shell's call that has not been answered for long, once one is.
+static STUCK_CALLS: std::sync::OnceLock<StuckCalls> = std::sync::OnceLock::new();
+
+/// Tell a shell's calls who hears of one that has not been answered for long: the device's own
+/// thread dump, which names where this program waits.
+pub fn watch_stuck_calls(told: StuckCalls) {
+    let _ = STUCK_CALLS.set(told);
+}
+
+/// When a stall was last dumped: a stall is dumped once, not on every wait it says it still runs
+/// through.
+static LAST_STALL_DUMP: std::sync::Mutex<Option<tilo_clock::time::Instant>> =
+    std::sync::Mutex::new(None);
+
+/// How often a stall is dumped at most: one dump names every thread, and a stall that says it
+/// still runs every doubling of its wait is one stall.
+const STALL_DUMP_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Tell who watches them that the call `asking` has not been answered for long, at most once
+/// every [`STALL_DUMP_EVERY`].
+pub(crate) fn dumped_stall(asking: &str) {
+    let Some(told) = STUCK_CALLS.get() else {
+        return;
+    };
+    {
+        let mut last = LAST_STALL_DUMP
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = tilo_clock::now();
+        if last.is_some_and(|at| now.saturating_duration_since(at) < STALL_DUMP_EVERY) {
+            return;
+        }
+        *last = Some(now);
+    }
+    told(asking);
+}
+
 /// The dispatch a shell's calls reach, and the caller they are made as there.
 pub type ShellDispatch = Pin<
     Box<

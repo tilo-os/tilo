@@ -566,6 +566,8 @@ impl Running {
         let liveness = tilo_liveness::serve_threads(&path, |liveness| {
             tilo_files::native::private::bind_socket(liveness)
         });
+        #[cfg(target_os = "linux")]
+        watch_shell_stalls();
         #[cfg(unix)]
         if serves_the_computer(profile) {
             use std::os::unix::fs::PermissionsExt as _;
@@ -1679,6 +1681,27 @@ pub(crate) fn own_lines(session: &Arc<Daemon>) -> crate::device::processes::OwnL
         serve_as_app(ours, Frames::of_an_app(&session, &at), None, held)?;
         Ok(runtime_portal::packet::descriptor_of(theirs))
     })
+}
+
+/// Tell a shell's calls who hears of one the daemon has not answered for long: every thread of
+/// this program with the stack it waits in, logged where the stall is, so a slow answer is found
+/// where it happens rather than guessed at from what stopped moving.
+#[cfg(target_os = "linux")]
+fn watch_shell_stalls() {
+    tilo_liveness::install_capture_handler();
+    tilo_app_host::shell::watch_stuck_calls(std::sync::Arc::new(|asking: &str| {
+        let mut shown = String::new();
+        for thread in tilo_liveness::dump_threads() {
+            let _ = std::fmt::Write::write_fmt(
+                &mut shown,
+                format_args!(
+                    "\nthread {} {} {} waits in {}:\n{}",
+                    thread.tid, thread.name, thread.state, thread.wait, thread.backtrace
+                ),
+            );
+        }
+        tracing::warn!(asking, threads = %shown, "a shell's call is stuck: the daemon's threads");
+    }));
 }
 
 #[cfg(unix)]
