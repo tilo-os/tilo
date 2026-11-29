@@ -1340,10 +1340,12 @@ view print_pane(p: PrintCentre, doc: PrintDocument, printers: device.Printers) {
             ui.NumberInput(bind: doc.copies, min: 1.0, max: 99.0, precision: 0)
         }
         field("Pages", help: "Empty for all of them; `1-3,5` for a range.") {
-            ui.TextInput(bind: doc.pages, placeholder: "1-3")
-        }
-        if page_range_error(doc.pages) != "" {
-            ui.StatusLine(page_range_error(doc.pages), status: .error)
+            ui.TextInput(
+                bind: doc.pages,
+                placeholder: "1-3",
+                message: page_range_error(doc.pages),
+                message_tone: .error,
+            )
         }
         field("Both sides") {
             ui.Toggle(bind: doc.two_sided, label: "Print on both sides") {
