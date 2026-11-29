@@ -789,7 +789,8 @@ class PrePushLintTests(unittest.TestCase):
         self.commit("feat: an app's surface file")
         result = self.push(t_scope="app-surfaces sdk-policy", t_scope_status=0)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls(), ["t test app-surfaces sdk-policy --json"])
+        # A tilolang app's package also asks for the check that compiles its bodies.
+        self.assertEqual(self.calls(), ["t test app-surfaces sdk-policy lounge-check-apps --json"])
 
     def test_a_crate_change_does_not_run_the_surfaces_gate(self):
         # The surfaces' gate builds a compiler and an app collection; a crate change reaches the
@@ -1605,6 +1606,24 @@ class ShellGateTests(unittest.TestCase):
 
     def test_another_app_names_nothing(self):
         self.assertEqual(self.names("apps/tl/tasks/app.tl"), [])
+
+
+class AppGateTests(unittest.TestCase):
+    """A push that changes a tilolang app's package names t's lounge-check-apps."""
+
+    def names(self, *files: str) -> list[str]:
+        module = pre_push_lint()
+        return module.app_checks(module.Push(set(files), [], [], []))
+
+    def test_an_apps_source_names_the_apps_compile(self):
+        self.assertEqual(self.names("apps/tl/settings/workspace.tl"), ["lounge-check-apps"])
+
+    def test_an_apps_ids_and_words_name_it(self):
+        self.assertEqual(self.names("apps/tl/settings/app.ids", "apps/tl/settings/locales/de-DE.ftl"),
+                         ["lounge-check-apps"])
+
+    def test_a_rust_app_or_a_crate_names_nothing(self):
+        self.assertEqual(self.names("apps/discord/surface.json", "crates/core/tilo-actions/src/lib.rs"), [])
 
 
 class CatalogueGateTests(unittest.TestCase):

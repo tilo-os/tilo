@@ -935,6 +935,25 @@ def shell_checks(push: Push) -> list[str]:
     return []
 
 
+# What the Lounge's tilolang apps are compiled from: their packages. The published-surface checks
+# read an app's declarations, not its bodies, so a package whose view calls a field its type no
+# longer has passes them and fails only where the apps are compiled and packed.
+APP_PACKAGE_INPUTS = ("apps/tl/",)
+
+
+def app_checks(push: Push) -> list[str]:
+    """t's `lounge-check-apps` when the push changes a tilolang app's package.
+
+    It compiles and packs every app of apps/tl the way the Lounge and the local stack get them,
+    so an app that no longer compiles refuses its push here instead of failing every Lounge
+    publish and every check of the stack after it lands. t keys it by the packages and the
+    programs it packs them with, so a rebase that changes none of them reuses the pass.
+    """
+    if any(path.startswith(APP_PACKAGE_INPUTS) for path in push.files):
+        return ["lounge-check-apps"]
+    return []
+
+
 # The check that judges the fluent catalogues a change leaves behind.
 CATALOGUE_COVERAGE = TOOLS / "policy/check_catalogue_coverage.py"
 
@@ -1990,7 +2009,7 @@ def surface_only(root: Path, push: Push, options: argparse.Namespace,
     otherwise say there is nothing to do. The checks that judge the generated files are t's; without t there
     is none to run, as no other check of this lint runs without a cargo.
     """
-    checks = surface_checks(push, scoped_checks(root, push))
+    checks = [*surface_checks(push, scoped_checks(root, push)), *app_checks(push)]
     if options.plan:
         catalogue_plan(push)
         if checks:
@@ -2115,7 +2134,7 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
             members = set(package_maps(selection.metadata, work)[0])
             named = t_checks(work, selection.linted, members)[0]
             scoped = scoped_checks(work, push)
-            extra = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push),
+            extra = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push), *app_checks(push),
                      *policy_checks(work, push, scoped)]
             named += [name for name in extra if name not in named]
             print(f"t: {' '.join(named)}")
@@ -2127,7 +2146,7 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
             members = set(package_maps(selection.metadata, work)[0])
             checks, uncovered = t_checks(work, selection.linted, members)
             scoped = scoped_checks(work, push)
-            extra = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push),
+            extra = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push), *app_checks(push),
                      *policy_checks(work, push, scoped)]
             checks += [name for name in extra if name not in checks]
         except (OSError, ValueError, KeyError) as error:

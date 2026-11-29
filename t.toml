@@ -8394,7 +8394,11 @@ needs = ["tilolang-runtime", "lounge-fonts", "lounge-check-app-programs"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge-check/apps/**"]
 timeout_secs = 7200
-default = false
+# On main's newest head as well: it is the one check that compiles every tilolang app's bodies
+# (the surface checks read declarations only), so an app that stops compiling is named on the
+# commit that broke it rather than found by the next Lounge publish. A push that changes
+# apps/tl runs it first (tools/ci/pre_push_lint.py).
+on = ["idle"]
 
 # The programs the apps above are packed with (tools/ci/publish/lounge-app-programs.sh), one
 # check per profile: they need neither the thin tilolang runtime nor the fonts, so they compile
