@@ -27,6 +27,7 @@ pub static HISTORY: HistoryDefinition = HistoryDefinition {
     }],
 };
 /// An app whose registered framework History has two committed changes.
+#[cfg(feature = "native")]
 pub fn app() -> App {
     app_on(historical_state())
 }
@@ -40,6 +41,7 @@ pub fn historical_state() -> State {
     state
 }
 /// An app on `state` whose History is the framework's registered History.
+#[cfg(feature = "native")]
 pub fn app_on(state: State) -> App {
     app_with_root(state, Box::new(crate::widget::Column::new()))
 }
@@ -61,6 +63,7 @@ pub fn history_root(root: Box<dyn tilo_ui_base::widget::Widget>) -> ManagedRoot 
     ManagedRoot::new(root, registration)
 }
 /// An app on `state` showing `root` under the framework's registered History.
+#[cfg(feature = "native")]
 pub fn app_with_root(state: State, root: Box<dyn tilo_ui_base::widget::Widget>) -> App {
     App::from_managed_root_with_controlled_inputs(state, history_root(root)).unwrap()
 }
@@ -108,6 +111,7 @@ impl App {
     }
 
     #[doc(hidden)]
+    #[cfg(feature = "native")]
     pub fn native_input_snapshot_for_test(&self) -> Option<serde_json::Value> {
         self.native_input_snapshot()
     }

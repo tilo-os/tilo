@@ -3113,26 +3113,26 @@ impl TabBar {
         &self.tab_rects
     }
     /// The rect each tab's close control stands in, by tab index: `Rect::ZERO` for a tab without
-    /// one. Guarded `cfg(any(test, debug_assertions))` rather than `cfg(test)`, so integration
-    /// tests in other crates can resolve the control from live geometry.
-    #[cfg(any(test, debug_assertions))]
+    /// one. Guarded by `test-support` rather than `cfg(test)`, so integration tests in other
+    /// crates can resolve the control from live geometry in every profile, the fast one included.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn close_rects(&self) -> &[Rect] {
         &self.close_rects
     }
 
-    /// Guarded `cfg(any(test, debug_assertions))` rather than `cfg(test)`, so integration tests in
-    /// other crates can resolve the chip from live geometry.
-    #[cfg(any(test, debug_assertions))]
+    /// Guarded by `test-support` rather than `cfg(test)`, so integration tests in other crates
+    /// can resolve the chip from live geometry in every profile, the fast one included.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn max_rects(&self) -> &[Rect] {
         &self.max_rects
     }
 
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn search_rects(&self) -> &[Rect] {
         &self.search_rects
     }
 
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn history_rects(&self) -> &[Rect] {
         &self.history_rects
     }
