@@ -48,6 +48,10 @@ impl TurnDispatch {
 }
 
 impl ActionProvider for TurnDispatch {
+    fn wrapped(&self) -> Option<&dyn ActionProvider> {
+        Some(&*self.host)
+    }
+
     fn serves(&self, provider: &str) -> bool {
         self.host.serves(provider)
     }

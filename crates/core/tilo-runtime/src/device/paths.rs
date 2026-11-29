@@ -38,6 +38,10 @@ impl Paths {
 }
 
 impl ActionProvider for Paths {
+    fn wrapped(&self) -> Option<&dyn ActionProvider> {
+        Some(&*self.inner)
+    }
+
     fn serves(&self, provider: &str) -> bool {
         self.inner.serves(provider)
     }
@@ -233,5 +237,20 @@ impl Pause for Paused {
 
     fn now(&self) -> Duration {
         self.0.elapsed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_actions::remote::probe::{Probe, assert_every_method_reaches};
+
+    /// The resolver forwards every answer of the provider it wraps, so a window's ask reaches
+    /// the device's own decision through it.
+    #[test]
+    fn every_method_reaches_the_provider_a_path_wraps() {
+        let probe = Probe::new();
+        let paths = Paths::wrapping(Arc::new(probe.clone()), "a-workspace");
+        assert_every_method_reaches(&paths, &probe, &[]);
     }
 }

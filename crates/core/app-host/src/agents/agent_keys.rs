@@ -570,6 +570,10 @@ impl<P> Signed<P> {
 }
 
 impl<P: ActionProvider> ActionProvider for Signed<P> {
+    fn wrapped(&self) -> Option<&dyn ActionProvider> {
+        Some(&self.provider)
+    }
+
     fn retire_execution(&self, caller: &Caller) {
         self.provider.retire_execution(caller);
     }
@@ -994,5 +998,16 @@ mod tests {
         let mut asked = request();
         assert!(keys.sign(workspace, &[7; 32], &mut asked).is_err());
         assert!(asked.signed.is_none());
+    }
+
+    /// A run signed for an agent forwards every answer of the provider it signs for: what a
+    /// window's ask reads from there is not lost to the signature around the calls it makes.
+    #[test]
+    fn every_method_reaches_the_provider_a_run_signs_for() {
+        use tilo_actions::remote::probe::{Probe, assert_every_method_reaches};
+
+        let probe = Probe::new();
+        let signed = Signed::new(probe.clone(), None);
+        assert_every_method_reaches(&signed, &probe, &[]);
     }
 }

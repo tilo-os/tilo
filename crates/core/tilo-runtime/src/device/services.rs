@@ -4176,6 +4176,10 @@ struct AdmittedAgain {
 }
 
 impl ActionProvider for AdmittedAgain {
+    fn wrapped(&self) -> Option<&dyn ActionProvider> {
+        Some(&*self.provider)
+    }
+
     fn serves(&self, provider: &str) -> bool {
         self.provider.serves(provider)
     }

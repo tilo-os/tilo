@@ -175,6 +175,10 @@ struct Stopped {
 }
 
 impl ActionProvider for Stopped {
+    fn wrapped(&self) -> Option<&dyn ActionProvider> {
+        Some(&self.api)
+    }
+
     fn retire_execution(&self, caller: &tilo_actions::remote::Caller) {
         self.api.retire_execution(caller);
     }
@@ -548,6 +552,61 @@ impl ActionProvider for Current {
         request: &tilo_actions::remote::InvokeRequest,
     ) -> Result<tilo_actions::remote::LiveView, String> {
         self.provider().watch(caller, request)
+    }
+
+    fn serves(&self, provider: &str) -> bool {
+        self.provider().serves(provider)
+    }
+
+    fn tool_started(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+        id: &tilo_actions::InvocationId,
+        tool: &str,
+    ) -> Option<tilo_actions::remote::RunningTool> {
+        self.provider().tool_started(caller, id, tool)
+    }
+
+    fn observed(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+        id: &tilo_actions::InvocationId,
+        state: Option<&tilo_actions::remote::InvocationState>,
+    ) {
+        self.provider().observed(caller, id, state);
+    }
+
+    fn session_state(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+    ) -> Option<tilo_actions::remote::SessionState> {
+        self.provider().session_state(caller)
+    }
+
+    fn session_state_changed(&self, caller: &tilo_actions::remote::Caller) -> Option<Pending<()>> {
+        self.provider().session_state_changed(caller)
+    }
+
+    fn introduced(&self, caller: &tilo_actions::remote::Caller, client: &str) {
+        self.provider().introduced(caller, client);
+    }
+
+    fn store_commands(&self) -> Option<Arc<dyn tilo_actions::remote::StoreCommands>> {
+        self.provider().store_commands()
+    }
+
+    fn shown_actions(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+        ask: tilo_actions::shown::ShownAsk,
+    ) -> Pending<
+        Result<Vec<tilo_actions::shown::ActionDecision>, tilo_actions::remote::ActionCallError>,
+    > {
+        self.provider().shown_actions(caller, ask)
+    }
+
+    fn installed_surface(&self, app_id: &str) -> Pending<Option<Vec<u8>>> {
+        self.provider().installed_surface(app_id)
     }
 }
 

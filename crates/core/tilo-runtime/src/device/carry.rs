@@ -151,6 +151,10 @@ fn refuse(mut stream: Stream, why: &str) {
 struct Carried(RemoteDevice, Option<RemoteActionTarget>);
 
 impl ActionProvider for Carried {
+    fn wrapped(&self) -> Option<&dyn ActionProvider> {
+        Some(&self.0)
+    }
+
     fn query(
         &self,
         caller: &Caller,

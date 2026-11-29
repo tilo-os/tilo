@@ -67,6 +67,8 @@ pub use vault::{
     calls_answering_a_secret, calls_by_address, item_param, takes_item, vault_target,
 };
 pub mod press_points;
+#[cfg(any(test, feature = "test-support"))]
+pub mod probe;
 mod providers;
 mod resource_read;
 pub mod secret_arguments;
@@ -1515,9 +1517,20 @@ pub type Serve = fn(
 /// with [`ActionCallError::InvocationConflict`]. `tilo_action_calls::InvocationLog`
 /// implements that rule.
 pub trait ActionProvider {
+    /// The provider this one answers through, when it is a decorator, a filter or a router
+    /// around another: every method whose behaviour this trait decides asks it, so a wrapper that
+    /// changes a few methods loses nothing it did not change. `None` for a provider that stands
+    /// alone, which keeps this trait's answers.
+    fn wrapped(&self) -> Option<&dyn ActionProvider> {
+        None
+    }
+
     /// End this admitted transport run without cancelling its app jobs.
     fn retire_execution(&self, caller: &Caller) {
-        caller.retire_execution();
+        match self.wrapped() {
+            Some(wrapped) => wrapped.retire_execution(caller),
+            None => caller.retire_execution(),
+        }
     }
 
     /// Whether this provider answers the actions published under `provider`, the name a request
@@ -1525,8 +1538,8 @@ pub trait ActionProvider {
     /// action service serves beside it (`ActionService::add_provider`) answers the one it names,
     /// so one request reaches the provider it was meant for.
     fn serves(&self, provider: &str) -> bool {
-        let _ = provider;
-        false
+        self.wrapped()
+            .is_some_and(|wrapped| wrapped.serves(provider))
     }
 
     /// The resources this provider publishes under fixed addresses, with every action it
@@ -1535,7 +1548,10 @@ pub trait ActionProvider {
     /// its calls against ([`ProvidedPackage`]). Empty for a provider whose resources are
     /// found only by querying it.
     fn published(&self) -> Vec<crate::ResourceSpec> {
-        Vec::new()
+        match self.wrapped() {
+            Some(wrapped) => wrapped.published(),
+            None => Vec::new(),
+        }
     }
 
     /// One page of what `caller` is offered. An action the caller may not
@@ -1562,8 +1578,8 @@ pub trait ActionProvider {
     /// tool's own work. `None` for a host that keeps no such record, or none for
     /// this caller.
     fn tool_started(&self, caller: &Caller, id: &InvocationId, tool: &str) -> Option<RunningTool> {
-        let _ = (caller, id, tool);
-        None
+        self.wrapped()
+            .and_then(|wrapped| wrapped.tool_started(caller, id, tool))
     }
 
     /// The latest state of an invocation `caller` started, or `None` for an
@@ -1573,7 +1589,9 @@ pub trait ActionProvider {
     /// The state [`Self::observe`] answered for `id` was read for `caller`'s call, on the
     /// caller's own thread: what a provider that counts the looks a tool makes of it keeps here.
     fn observed(&self, caller: &Caller, id: &InvocationId, state: Option<&InvocationState>) {
-        let _ = (caller, id, state);
+        if let Some(wrapped) = self.wrapped() {
+            wrapped.observed(caller, id, state);
+        }
     }
 
     /// Resolves the next time invocation `id` (owned by `caller`) may have
@@ -1588,23 +1606,23 @@ pub trait ActionProvider {
     /// latency, never a stalled waiter: a waiting answer (`tilo_action_calls::settle_with`)
     /// checks its deadline only when woken.
     fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {
-        let _ = (caller, id);
-        None
+        self.wrapped()
+            .and_then(|wrapped| wrapped.next_change(caller, id))
     }
 
     /// Where `caller`'s workspace and this device's writes stand on the session that serves
     /// it; `None` for a provider that serves from no session.
     fn session_state(&self, caller: &Caller) -> Option<SessionState> {
-        let _ = caller;
-        None
+        self.wrapped()
+            .and_then(|wrapped| wrapped.session_state(caller))
     }
 
     /// Resolves the next time [`Self::session_state`] changed, so a waiter reads it again then
     /// instead of on a timer; `None` when this provider cannot tell. It may never resolve when
     /// nothing changes: a waiter bounds its own wait.
     fn session_state_changed(&self, caller: &Caller) -> Option<Pending<()>> {
-        let _ = caller;
-        None
+        self.wrapped()
+            .and_then(|wrapped| wrapped.session_state_changed(caller))
     }
 
     /// Resolves the next time what a watch of the workspace follows under `scope` may have
@@ -1621,8 +1639,8 @@ pub trait ActionProvider {
         caller: &Caller,
         scope: WatchScope,
     ) -> Option<Pending<Result<(), ActionCallError>>> {
-        let _ = (caller, scope);
-        None
+        self.wrapped()
+            .and_then(|wrapped| wrapped.changed(caller, scope))
     }
 
     /// Ask a running invocation to stop, answered once the provider has kept
@@ -1637,7 +1655,7 @@ pub trait ActionProvider {
     /// Where this provider's callers put content into their workspace's content
     /// store ([`ContentPuts`]); `None` for a provider without one.
     fn content_puts(&self) -> Option<std::sync::Arc<dyn ContentPuts>> {
-        None
+        self.wrapped()?.content_puts()
     }
 
     /// Where this provider's callers put content the action `target` names reads: an action of
@@ -1648,14 +1666,16 @@ pub trait ActionProvider {
         &self,
         target: Option<&RemoteActionTarget>,
     ) -> Option<std::sync::Arc<dyn ContentPuts>> {
-        let _ = target;
-        self.content_puts()
+        match self.wrapped() {
+            Some(wrapped) => wrapped.content_puts_for(target),
+            None => self.content_puts(),
+        }
     }
 
     /// Where this provider's callers read content back out of their workspace's
     /// content store ([`ContentGets`]); `None` for a provider without one.
     fn content_gets(&self) -> Option<std::sync::Arc<dyn ContentGets>> {
-        None
+        self.wrapped()?.content_gets()
     }
 
     /// The client of a connection this provider admits named itself `client` in its
@@ -1663,15 +1683,16 @@ pub trait ActionProvider {
     /// answers what that names from then on, and a host that names its own connections has
     /// nothing to do here.
     fn introduced(&self, caller: &Caller, client: &str) {
-        let _ = (caller, client);
+        if let Some(wrapped) = self.wrapped() {
+            wrapped.introduced(caller, client);
+        }
     }
 
     /// Who is in the workspace now, as this provider's collaboration knows it:
     /// its people and the agents its roster names. `None` for a provider that
     /// keeps no roster, which reports no presence rather than an empty one.
     fn here(&self, caller: &Caller) -> Option<Vec<Here>> {
-        let _ = caller;
-        None
+        self.wrapped().and_then(|wrapped| wrapped.here(caller))
     }
 
     /// Where an agent task reads its workspace's records outside their apps ([`ResourceReads`]);
@@ -1679,14 +1700,14 @@ pub trait ActionProvider {
     /// device, its windows, its styles, Settings' sections) are read on the same API, as a
     /// [`ResourceCopy::Reading`], so a program and the shell's parts read one resource one way.
     fn resource_reads(&self) -> Option<std::sync::Arc<dyn ResourceReads>> {
-        None
+        self.wrapped()?.resource_reads()
     }
 
     /// Where the process this provider serves reads and writes its app's records
     /// ([`StoreCommands`]): an app's own connection to its device. `None` for every other
     /// provider.
     fn store_commands(&self) -> Option<std::sync::Arc<dyn StoreCommands>> {
-        None
+        self.wrapped()?.store_commands()
     }
 
     /// What this provider says of the actions a window shows ([`crate::shown::ShownAction`]),
@@ -1697,25 +1718,29 @@ pub trait ActionProvider {
         caller: &Caller,
         ask: crate::shown::ShownAsk,
     ) -> Pending<Result<Vec<crate::shown::ActionDecision>, ActionCallError>> {
-        let _ = (caller, ask);
-        Pending::ready(Err(ActionCallError::Unavailable {
-            reason: crate::shown::UNAVAILABLE.into(),
-        }))
+        match self.wrapped() {
+            Some(wrapped) => wrapped.shown_actions(caller, ask),
+            None => Pending::ready(Err(ActionCallError::Unavailable {
+                reason: crate::shown::UNAVAILABLE.into(),
+            })),
+        }
     }
 
     /// Every change to the records of a caller's workspace, as this provider
     /// keeps them ([`ChangeFeed`]): what a watch of the whole workspace
     /// reads. `None` for a provider that keeps no records.
     fn change_feed(&self) -> Option<std::sync::Arc<dyn ChangeFeed>> {
-        None
+        self.wrapped()?.change_feed()
     }
 
     /// The surface the signed package `app_id` the workspace installed
     /// publishes, running or not: what an agent reads its types from, and a
     /// change of its records is decided against, before the app opens.
     fn installed_surface(&self, app_id: &str) -> Pending<Option<Vec<u8>>> {
-        let _ = app_id;
-        Pending::ready(None)
+        match self.wrapped() {
+            Some(wrapped) => wrapped.installed_surface(app_id),
+            None => Pending::ready(None),
+        }
     }
 
     /// The action at `address` as one invocation with `argument` (its slot form) is: `None` for the
@@ -1727,8 +1752,8 @@ pub trait ActionProvider {
         address: &crate::ActionAddress,
         argument: Option<&str>,
     ) -> Option<crate::api::ActionDescriptor> {
-        let _ = (address, argument);
-        None
+        self.wrapped()
+            .and_then(|wrapped| wrapped.invocation(address, argument))
     }
 
     /// Carry out `request`, which this device's dispatch admitted for `caller`, with what the
@@ -1739,8 +1764,10 @@ pub trait ActionProvider {
         request: InvokeRequest,
         admitted: Admitted,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        let _ = admitted;
-        self.invoke(caller, request)
+        match self.wrapped() {
+            Some(wrapped) => wrapped.run(caller, request, admitted),
+            None => self.invoke(caller, request),
+        }
     }
 
     /// Before the dispatch takes `request`, a call nobody approved yet: whether it waits for its
@@ -1755,8 +1782,8 @@ pub trait ActionProvider {
         request: &InvokeRequest,
         admitted: &Admitted,
     ) -> Option<Pending<Result<(), ActionCallError>>> {
-        let _ = (caller, request, admitted);
-        None
+        self.wrapped()
+            .and_then(|wrapped| wrapped.asks_first(caller, request, admitted))
     }
 
     /// Follow `request`, an admitted call of an action whose contract is
@@ -1767,8 +1794,10 @@ pub trait ActionProvider {
     ///
     /// The action has no live result here, or `caller` may not follow it.
     fn watch(&self, caller: &Caller, request: &InvokeRequest) -> Result<LiveView, String> {
-        let _ = (caller, request);
-        Err("this action has no live result".into())
+        match self.wrapped() {
+            Some(wrapped) => wrapped.watch(caller, request),
+            None => Err("this action has no live result".into()),
+        }
     }
 }
 

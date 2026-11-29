@@ -1411,6 +1411,12 @@ impl Joined {
 }
 
 impl ActionProvider for Joined {
+    fn wrapped(&self) -> Option<&dyn ActionProvider> {
+        self.actions
+            .as_ref()
+            .map(|actions| &**actions as &dyn ActionProvider)
+    }
+
     fn retire_execution(&self, caller: &Caller) {
         match &self.actions {
             Some(actions) => actions.retire_execution(caller),
